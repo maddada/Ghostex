@@ -10,11 +10,16 @@ use std::{
 
 use ghostex_spaceo_heal::{Health, LogCursor, Outcome, Spaceo, State};
 
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::os_cli::spaceo_job::*;
+use crate::app::helpers::os_cli::spaceo_status::*;
+use crate::app::helpers::project::contract_and_paths::*;
 use crate::app::window::{
     GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
 };
-use crate::*;
 
 const NOTICE_ID: &str = "spaceo-health-notice";
 /// Lets the window draw before the first check.

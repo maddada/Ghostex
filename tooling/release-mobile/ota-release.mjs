@@ -3,7 +3,7 @@
  * OTA-only release of the phone app: main's JavaScript, signed and published to ota.ghostex.dev
  * for the apps phones already have. No desktop builds, no Sparkle appcast, no tag, no GitHub release.
  *
- *   bun run release:ota [--platform android|ios] [--dry-run] [--force] [--urgent] [--skip-local-tests]
+ *   bun run release:ota [--platform android|android-play|ios] [--dry-run] [--force] [--urgent] [--skip-local-tests]
  *                       [--whats-new "<line>" | --whats-new '<json array>']
  *       (= ota-release.mjs start) Checks the checkout like release:actions (gh auth, main, clean,
  *       HEAD == origin/main), shows what would publish and dispatches release-mobile-ota.yml.
@@ -16,13 +16,18 @@
  *       shows as a bulleted list; the dispatch hands it to the workflow (input whats_new). The plan
  *       prints the exact lines phones will see. --whats-new replaces them with lines in customer
  *       words: one line as plain text (a newline starts another), or a JSON array of lines.
- *   ota-release.mjs check [--platform both|android|ios] [--expected-sha <sha>] [--plan-out <file>]
+ *       Phones with Ghostex from Google Play are included (--platform android too, android-play is
+ *       only them) as long as the app on Google Play has this checkout's native code.
+ *   ota-release.mjs check [--platform both|android|android-play|ios] [--expected-sha <sha>] [--plan-out <file>]
  *                         [--whats-new <json array>]
  *       The workflow's gate: refuses when a platform's runtime version has no installed app. The plan
  *       it writes carries the update's "What's new": the dispatcher's list, or one built here when the
  *       checkout holds the phone commits since the last update.
  *   ota-release.mjs verify-export <bundle-dir> --plan <file>
  *       The workflow's check that ota-export.sh exported exactly what the gate approved.
+ *   ota-release.mjs release-targets
+ *       The targets a full release exports, space separated: every one, minus the Google Play app when
+ *       the version on Google Play has other native code (ota-export.sh's default).
  *
  * Rules and their reasons: ota-release-lib.mjs (CDXC:Release 2026-10-28 DECISION).
  */
@@ -33,6 +38,8 @@ import path from 'node:path';
 
 import {
   MOBILE_APP,
+  OTA_TARGETS,
+  PLAY_TARGET,
   REPO_ROOT,
   bundledMainChanges,
   changesSince,
@@ -45,6 +52,8 @@ import {
   parsePlatforms,
   parseWhatsNewOption,
   planOtaRelease,
+  playProduction,
+  playRefusal,
   runtimeInputFiles,
   verifyExport,
   whatsNewFromCommits,
@@ -101,12 +110,21 @@ async function resolvePlan(platforms) {
   const runtimes = checkoutRuntimes(platforms);
   /** @type {Record<string, Awaited<ReturnType<typeof fetchServed>>>} */
   const served = {};
-  for (const platform of platforms) served[platform] = await fetchServed({ platform, runtime: runtimes[platform] });
-  return { plan: planOtaRelease({ platforms, runtimes, served, latestRelease: latestRelease() }), served };
+  for (const target of platforms) served[target] = await fetchServed({ target, runtime: runtimes[target] });
+  const plan = planOtaRelease({
+    platforms,
+    runtimes,
+    served,
+    latestRelease: latestRelease(),
+    production: playProduction(),
+  });
+  return { plan, served };
 }
 
-function describeServed(record) {
-  if (record.kind === 'none') return 'nothing (no installed app runs it)';
+function describeServed(target, record) {
+  if (record.kind === 'none') {
+    return target === PLAY_TARGET ? 'nothing yet' : 'nothing (no installed app runs it)';
+  }
   if (record.kind === 'rollBackToEmbedded') return 'a rollback to the code inside the app';
   return `${record.version ?? 'unknown version'} from ${record.createdAt}, main ${record.gitSha?.slice(0, 12) ?? 'unknown'}`;
 }
@@ -129,10 +147,13 @@ function printPlan(plan, served) {
   console.log(`Platforms:     ${plan.platforms.join(', ')}`);
   for (const platform of plan.platforms) {
     console.log(
-      `  ${platform.padEnd(8)} runtime ${plan.runtimes[platform]}, served now: ${describeServed(served[platform])}`
+      `  ${platform.padEnd(12)} runtime ${plan.runtimes[platform]}, served now: ${describeServed(platform, served[platform])}`
     );
   }
-  for (const warning of plan.warnings) console.log(`Warning: ${warning}`);
+  for (const warning of plan.warnings) {
+    console.log(`Warning: ${warning}`);
+    if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning::${warning}`);
+  }
 }
 
 function printChanges(changes, label) {
@@ -262,6 +283,17 @@ function verifyExportCommand(options) {
   console.log(`The export matches the check: ${plan.platforms.join(', ')} at ${plan.version}`);
 }
 
+/** Prints the targets on stdout; why Google Play is left out goes to stderr and the run's annotations. */
+function releaseTargets() {
+  const problem = playRefusal(checkoutRuntimes([PLAY_TARGET])[PLAY_TARGET], playProduction());
+  if (problem !== null) {
+    console.error(
+      `${process.env.GITHUB_ACTIONS === 'true' ? '::warning::' : ''}Google Play phones get NO update: ${problem}`
+    );
+  }
+  console.log(OTA_TARGETS.filter((target) => target !== PLAY_TARGET || problem === null).join(' '));
+}
+
 /** release:actions' source checks. A dry run only reports them, since it dispatches nothing. */
 function validateLocalSource({ dryRun }) {
   run('gh', ['auth', 'status'], { capture: false });
@@ -335,7 +367,7 @@ async function start(options) {
 }
 
 const { command, options } = parseArgs(process.argv.slice(2));
-const commands = { start, check, 'verify-export': verifyExportCommand };
+const commands = { start, check, 'verify-export': verifyExportCommand, 'release-targets': releaseTargets };
 if (options.help || !commands[command]) {
   console.log(
     readFileSync(new URL(import.meta.url), 'utf8')

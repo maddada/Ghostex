@@ -78,12 +78,38 @@ pub fn elided_path_tail(path: &str) -> Option<String> {
     Some(names.join("/"))
 }
 
+/// What a chat link names: `at`, the path it was found under, before the last name is followed when
+/// that is itself a link, and `real`, the file or folder there ([`real_path`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundChatLink {
+    pub at: PathBuf,
+    pub real: PathBuf,
+}
+
+impl FoundChatLink {
+    /// What is at `at`, or `None` when nothing is there.
+    pub fn at(at: PathBuf) -> Option<Self> {
+        let real = real_path(&at)?;
+        Some(Self { at, real })
+    }
+
+    /// Whether `at` itself leads to another path. A place that can't be looked at counts as one.
+    pub fn leads_elsewhere(&self) -> bool {
+        !fs::symlink_metadata(&self.at).is_ok_and(|found| !found.file_type().is_symlink())
+    }
+}
+
 /// The real file or folder a relative chat link names: `link` joined to each of `bases` in turn
 /// (the project's folder, then the session's working folder), and for a shortened link
 /// ([`elided_path_tail`]) the one file under those folders whose path ends with its tail. `None`
 /// when nothing there exists, or when a shortened link matches more than one file.
 pub fn resolve_relative_chat_link(link: &str, bases: &[PathBuf]) -> Option<PathBuf> {
-    resolve_relative_chat_link_near(link, bases, &[])
+    find_relative_chat_link(link, bases).map(|found| found.real)
+}
+
+/// [`resolve_relative_chat_link`], with the path the file was found under.
+pub fn find_relative_chat_link(link: &str, bases: &[PathBuf]) -> Option<FoundChatLink> {
+    find_relative_chat_link_near(link, bases, &[])
 }
 
 /// How many folders up from a file the chat touched a relative link is tried against.
@@ -105,21 +131,31 @@ pub fn resolve_relative_chat_link_near(
     bases: &[PathBuf],
     near: &[PathBuf],
 ) -> Option<PathBuf> {
+    find_relative_chat_link_near(link, bases, near).map(|found| found.real)
+}
+
+fn find_relative_chat_link_near(
+    link: &str,
+    bases: &[PathBuf],
+    near: &[PathBuf],
+) -> Option<FoundChatLink> {
+    let under_bases = |name: &str| {
+        bases
+            .iter()
+            .find_map(|base| FoundChatLink::at(base.join(name)))
+    };
     if let Some(tail) = elided_path_tail(link) {
-        for base in bases {
-            if let Some(found) = real_path(&base.join(&tail)) {
-                return Some(found);
-            }
-        }
-        return find_unique_path_ending_with(&tail, bases);
+        return under_bases(&tail).or_else(|| find_unique_path_ending_with(&tail, bases));
     }
-    if let Some(found) = bases.iter().find_map(|base| real_path(&base.join(link))) {
+    if let Some(found) = under_bases(link) {
         return Some(found);
     }
     let tail = plain_relative_tail(link)?;
     for folder in near.iter().filter(|folder| folder.is_absolute()) {
         for candidate in folder.ancestors().take(NEAR_FOLDER_MAX_LEVELS + 1) {
-            if let Some(found) = real_path(&candidate.join(&tail)).filter(|found| found.is_file()) {
+            if let Some(found) =
+                FoundChatLink::at(candidate.join(&tail)).filter(|found| found.real.is_file())
+            {
                 return Some(found);
             }
         }
@@ -146,11 +182,12 @@ fn plain_relative_tail(link: &str) -> Option<String> {
 
 /// The one file below `roots` whose path ends with the names of `tail`, skipping hidden folders,
 /// dependencies and build output. `None` when none or several do, or the search ran past its
-/// limits without an answer.
-fn find_unique_path_ending_with(tail: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+/// limits without an answer. When several names lead to that one file, a name that is itself a
+/// link is the one answered.
+fn find_unique_path_ending_with(tail: &str, roots: &[PathBuf]) -> Option<FoundChatLink> {
     let wanted: Vec<&str> = tail.split('/').collect();
     let file_name = *wanted.last()?;
-    let mut found: Option<PathBuf> = None;
+    let mut found: Option<FoundChatLink> = None;
     let mut seen_roots: Vec<PathBuf> = Vec::new();
     let mut visited = 0usize;
     for root in roots {
@@ -193,10 +230,11 @@ fn find_unique_path_ending_with(tail: &str, roots: &[PathBuf]) -> Option<PathBuf
                 if !ends_with_names(&path, &wanted) {
                     continue;
                 }
-                let real = real_path(&path)?;
+                let next = FoundChatLink::at(path)?;
                 match &found {
-                    Some(earlier) if earlier != &real => return None,
-                    _ => found = Some(real),
+                    Some(earlier) if earlier.real != next.real => return None,
+                    Some(earlier) if earlier.leads_elsewhere() => {}
+                    _ => found = Some(next),
                 }
             }
         }
@@ -231,6 +269,11 @@ fn ends_with_names(path: &Path, wanted: &[&str]) -> bool {
 /// writes a `.../docs/page.html` link of a project at `/home/me/proj`): the one file under the
 /// part before the ellipsis whose path ends with the part after it. `None` for a path without one.
 pub fn resolve_elided_absolute_path(path: &str) -> Option<PathBuf> {
+    find_elided_absolute_path(path).map(|found| found.real)
+}
+
+/// [`resolve_elided_absolute_path`], with the path the file was found under.
+pub fn find_elided_absolute_path(path: &str) -> Option<FoundChatLink> {
     let (start, length) = ["/.../", "\\...\\", "/\u{2026}/", "\\\u{2026}\\"]
         .iter()
         .filter_map(|marker| path.find(marker).map(|start| (start, marker.len())))
@@ -240,7 +283,7 @@ pub fn resolve_elided_absolute_path(path: &str) -> Option<PathBuf> {
         return None;
     }
     let tail = &path[start + length..];
-    resolve_relative_chat_link(&format!(".../{tail}"), &[PathBuf::from(root)])
+    find_relative_chat_link(&format!(".../{tail}"), &[PathBuf::from(root)])
 }
 
 /// What a log may keep about a chat link that did not open, with no folder names in it (Ghostex's

@@ -10,8 +10,8 @@ pub(super) const VALUE_GAP: f32 = 4.0;
 pub(super) const ICON_SIZE: f32 = 14.0;
 
 /// CDXC:SessionChat 2026-12-13 DECISION:
-/// Q1587, Q1589: keep the four controls on one row, use a map for Plan and show values when
-/// they fit. Fold the switch labels together, then Context, and keep Reasoning as long as possible.
+/// Q1587, Q1589: keep the controls on one row, use a map for Plan and show values when they fit.
+/// Plan's label folds first. Reasoning, Context and Fast stand on the slider's line (2026-12-30).
 /// The full value remains in the tooltip and accessible name. Phone: ModelMenuTray.tsx.
 pub(super) fn compact_buttons(
     settings: &[Value],
@@ -46,7 +46,7 @@ pub(super) fn compact_buttons(
         let value = setting["valueLabel"].as_str().unwrap_or_default();
         used += 2.0 * BUTTON_PADDING
             + match icon {
-                Some("reasoning" | "context" | "fast" | "plan" | "account") => ICON_SIZE,
+                Some("plan" | "account") => ICON_SIZE,
                 _ => measure(label),
             };
         let width = if value.is_empty() {
@@ -58,15 +58,9 @@ pub(super) fn compact_buttons(
         labels.push((icon, width));
     }
     let mut compact = vec![false; settings.len()];
-    for group in [&["fast", "plan"][..], &["context"], &["reasoning"]] {
-        if used <= available {
-            break;
-        }
-        for (index, (icon, width)) in labels.iter().enumerate() {
-            if icon.is_some_and(|name| group.contains(&name)) {
-                used -= width;
-                compact[index] = true;
-            }
+    if used > available {
+        for (index, (icon, _)) in labels.iter().enumerate() {
+            compact[index] = *icon == Some("plan");
         }
     }
     compact

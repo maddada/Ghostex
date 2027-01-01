@@ -28,6 +28,7 @@ fn icon_path(name: &str) -> Option<&'static str> {
         "terminal-2" => "titlebar/terminal-2.svg",
         "trash" => "titlebar/trash.svg",
         "pencil" => "titlebar/pencil.svg",
+        "info-circle" => "titlebar/info-circle.svg",
         _ => return None,
     })
 }
@@ -54,14 +55,18 @@ impl NativeChatView {
             // The spinner beside the bubble already turns; the card's own mark stays still.
             _ => ("titlebar/clock.svg", None),
         };
-        let title = card["title"].as_str().unwrap_or_default().to_string();
-        let sentence = card["sentence"].as_str().unwrap_or_default().to_string();
+        // The core's words are English; a sentence with no translation shows as it came.
+        let words = |value: &Value| ghostex_i18n::tr(value.as_str().unwrap_or_default()).to_owned();
+        let title = ghostex_i18n::tr_sent(card["title"].as_str().unwrap_or_default());
+        let sentence = ghostex_i18n::tr_sent(card["sentence"].as_str().unwrap_or_default());
+        let details = card["details"].as_str().map(str::to_string);
         let menu: Vec<Value> = card["menu"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|item| {
-                let mut row = json!({"label": item["label"], "command": item_command(item)});
+                let mut row =
+                    json!({"label": words(&item["label"]), "command": item_command(item)});
                 if let Some(path) = item["icon"].as_str().and_then(icon_path) {
                     row["iconPath"] = json!(path);
                 }
@@ -74,7 +79,7 @@ impl NativeChatView {
             .flatten()
             .enumerate()
             .map(|(at, item)| {
-                let label = item["label"].as_str().unwrap_or_default();
+                let label = words(&item["label"]);
                 let kind = if item["primary"] == true {
                     ToneButton::Primary
                 } else {
@@ -84,7 +89,7 @@ impl NativeChatView {
                 let icon = item["icon"].as_str().and_then(icon_path);
                 self.tone_button(
                     gpui::SharedString::from(format!("delivery-card:{prompt_id}:{at}")),
-                    label,
+                    &label,
                     icon,
                     kind,
                     None,
@@ -127,9 +132,7 @@ impl NativeChatView {
                 .on_click(
                     cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        if chat.chat_menu_toggled_shut(DELIVERY_MENU_TRIGGER, cx) {
-                            return;
-                        }
+                        chat.menu_toggle.arm(DELIVERY_MENU_TRIGGER);
                         let at = event.position();
                         let in_main = chat
                             .open_main_window(cx)
@@ -196,6 +199,23 @@ impl NativeChatView {
                     .text_color(p.card_muted)
                     .child(sentence),
             )
+            // gxserver's own text, only while Details are open.
+            .when_some(details, |card, details| {
+                card.child(
+                    div()
+                        .mt(px(4.0 * s))
+                        .mr(px(4.0 * s))
+                        .px(px(8.0 * s))
+                        .py(px(6.0 * s))
+                        .rounded(px(8.0 * s))
+                        .border_1()
+                        .border_color(p.border)
+                        .text_size(px(11.5 * s))
+                        .line_height(px(16.0 * s))
+                        .text_color(p.muted)
+                        .child(details),
+                )
+            })
             .when(!buttons.is_empty(), |card| {
                 card.child(
                     div()

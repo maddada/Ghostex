@@ -39,6 +39,7 @@ freshen-before-read and rename-on-rewrite contract as the Cursor and Hermes
 mirrors applies, so `session_chat_decode_antigravity.rs` stays line-local.
 */
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::hash::Hasher;
@@ -50,8 +51,10 @@ use std::time::{Duration, SystemTime};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde_json::{json, Map, Value};
 
+use crate::read_on::ReadOn;
 use crate::resume_lookup::home_dir;
 use crate::session_chat::{extract_string, parse_json_object};
+use crate::session_chat_antigravity_turn_error::{database_stamp, step_errors, Stamp, StepError};
 
 const ANTIGRAVITY_SESSION_ID_MAX_LENGTH: usize = 128;
 pub(crate) const ANTIGRAVITY_TRANSCRIPT_FILE_NAMES: [&str; 2] =
@@ -604,6 +607,11 @@ impl BackgroundTasks {
 /// CDXC:SessionChat 2026-11-24 WHY:
 /// agy keeps a prompt's pictures out of its text: the step's `media` lists each one (`mime_type`, and `uri`, the path of the copy it saved under `brain/<id>/.user_uploaded/`). The mirror kept only the text, so a picture sent from the chat vanished from the message once the transcript row replaced the local echo (found testing Native Antigravity on Linux).
 fn antigravity_user_images(record: &Map<String, Value>) -> Vec<String> {
+    antigravity_media(record, "image/")
+}
+
+/// The files of one kind a step's `media` lists, as absolute paths.
+fn antigravity_media(record: &Map<String, Value>, kind: &str) -> Vec<String> {
     let Some(Value::Array(media)) = record.get("media") else {
         return Vec::new();
     };
@@ -613,7 +621,7 @@ fn antigravity_user_images(record: &Map<String, Value>) -> Vec<String> {
         .filter(|item| {
             item.get("mime_type")
                 .and_then(Value::as_str)
-                .is_some_and(|mime| mime.starts_with("image/"))
+                .is_some_and(|mime| mime.starts_with(kind))
         })
         .filter_map(|item| extract_string(item.get("uri")))
         .map(|uri| {
@@ -721,6 +729,10 @@ fn mirror_rows_for_step(
             if step_failed || antigravity_tool_output_is_error(&output) {
                 extra.insert("isError".into(), Value::Bool(true));
             }
+            let sounds = antigravity_media(record, "audio/");
+            if !sounds.is_empty() {
+                extra.insert("sounds".into(), Value::from(sounds));
+            }
             row("tool", extra).into_iter().collect()
         }
         // CDXC:SessionChat 2026-11-24 WHY: agy compacts (`/compact`, or on its own near the
@@ -757,69 +769,157 @@ fn is_compact_command(record: &Map<String, Value>) -> bool {
         .is_some_and(|text| text.trim() == "/compact")
 }
 
-/// The whole mirror for a raw log. Only complete lines are read: the CLI
-/// appends a step in one write, but a torn tail would otherwise be mirrored
-/// as a parse failure and never revisited.
-fn build_mirror(raw: &[u8]) -> Vec<u8> {
-    let complete = match raw.iter().rposition(|byte| *byte == b'\n') {
-        Some(end) => &raw[..=end],
-        None => &[][..],
-    };
-    let text = String::from_utf8_lossy(complete);
-    let mut out = Vec::with_capacity(complete.len());
-    let mut background_tasks = BackgroundTasks::default();
-    // A `/compact` waiting for its compaction: no model step has answered it yet.
-    let mut compact_pending = false;
-    // CDXC:SessionChat 2026-11-28 WHY: a sub-agent's log opens with the task its parent sent it, as a
-    // message (`SYSTEM` step, `sender=<parent>`) rather than a prompt, so its viewer started at the
-    // child's first tool call with no task. A conversation whose first step is such a message is a
-    // sub-agent; that sender's messages are its prompts and become user rows.
-    let mut parent: Option<String> = None;
-    for line in text.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let Some(record) = parse_json_object(line) else {
-            continue;
-        };
-        // A task that ended in this step no longer holds the step's own prose open.
-        let mut rows = background_tasks.end_rows(&record);
-        if let Some((sender, text)) = conversation_message(&record) {
-            if parent.is_none() && record.get("step_index").and_then(Value::as_u64) == Some(0) {
-                parent = Some(sender.clone());
+/// The row that closes a turn agy ended with an error (session_chat_antigravity_turn_error.rs).
+fn error_row(error: &StepError) -> Value {
+    json!({
+        "stepIndex": error.step_index,
+        "part": "error",
+        "createdAt": error.at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "text": error.closing_text(),
+        "usageLimit": error.is_usage_limit(),
+    })
+}
+
+/// Context tokens used by an Antigravity `PLANNER_RESPONSE` step (same formula as
+/// `session_chat_antigravity_status.rs`), returning `(input_plus_cache, total_with_output)`.
+fn step_token_counts(record: &Map<String, Value>) -> Option<(u64, u64)> {
+    let count = |key: &str| record.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let input = count("input_tokens") + count("cache_read_tokens");
+    let total = input + count("output_tokens");
+    (total > 0).then_some((input, total))
+}
+
+/// Turns a conversation's steps into the mirror's rows, going on where it stopped when the log
+/// gained steps. Only complete lines are read: the CLI appends a step in one write, but a torn
+/// tail would otherwise be mirrored as a parse failure and never revisited.
+#[derive(Default)]
+struct MirrorRows {
+    background_tasks: BackgroundTasks,
+    /// A `/compact` waiting for its compaction: no model step has answered it yet.
+    compact_pending: bool,
+    /// CDXC:SessionChat 2026-11-28 WHY: a sub-agent's log opens with the task its parent sent it, as a
+    /// message (`SYSTEM` step, `sender=<parent>`) rather than a prompt, so its viewer started at the
+    /// child's first tool call with no task. A conversation whose first step is such a message is a
+    /// sub-agent; that sender's messages are its prompts and become user rows.
+    parent: Option<String>,
+    /// How many of the conversation's errors have found their place among the steps.
+    errors_placed: usize,
+    /// The context's size at the newest model step since the last compaction.
+    last_total_tokens: Option<u64>,
+    /// A compaction row waits for the size the next model step reports (`tokensAfter`), so the
+    /// rows written so far are not final.
+    compaction_unmeasured: bool,
+}
+
+impl MirrorRows {
+    /// The rows of `steps`, whole lines of the log.
+    fn of_steps(&mut self, steps: &[u8], errors: &[StepError]) -> Vec<u8> {
+        let mut out_rows: Vec<Value> = Vec::new();
+        let mut pending_compactions: Vec<usize> = Vec::new();
+        for line in String::from_utf8_lossy(steps).lines() {
+            if line.trim().is_empty() {
+                continue;
             }
-            if parent.as_deref() == Some(sender.as_str()) {
-                rows.extend(step_row(
-                    &record,
-                    "user",
-                    Map::from_iter([("text".into(), Value::from(text))]),
-                ));
+            let Some(record) = parse_json_object(line) else {
+                continue;
+            };
+            // Track pre-compaction context size and backfill `tokensAfter` on any preceding
+            // CHECKPOINT compaction row once the next model step reports its real post-compact input
+            // size (CDXC:Coordinators 2026-12-27 Q1135 RT-5).
+            if let Some((input_tokens, total_tokens)) = step_token_counts(&record) {
+                let after = if input_tokens > 0 {
+                    input_tokens
+                } else {
+                    total_tokens
+                };
+                for idx in pending_compactions.drain(..) {
+                    if let Some(obj) = out_rows.get_mut(idx).and_then(Value::as_object_mut) {
+                        obj.insert("tokensAfter".into(), Value::from(after));
+                    }
+                }
+                self.last_total_tokens = Some(total_tokens);
+            }
+            let step_index = record.get("step_index").and_then(Value::as_u64);
+            // An error the model went on from did not end the turn, so it is no row of the chat.
+            let model_went_on = record.get("source").and_then(Value::as_str) == Some("MODEL");
+            while let Some(error) = errors
+                .get(self.errors_placed)
+                .filter(|error| step_index.is_some_and(|at| error.step_index < at))
+            {
+                self.errors_placed += 1;
+                if !model_went_on {
+                    out_rows.push(error_row(error));
+                }
+            }
+            // A task that ended in this step no longer holds the step's own prose open.
+            let mut rows = self.background_tasks.end_rows(&record);
+            if let Some((sender, text)) = conversation_message(&record) {
+                if self.parent.is_none() && step_index == Some(0) {
+                    self.parent = Some(sender.clone());
+                }
+                if self.parent.as_deref() == Some(sender.as_str()) {
+                    rows.extend(step_row(
+                        &record,
+                        "user",
+                        Map::from_iter([("text".into(), Value::from(text))]),
+                    ));
+                }
+            }
+            let is_checkpoint = record.get("source").and_then(Value::as_str) == Some("SYSTEM")
+                && record.get("type").and_then(Value::as_str) == Some("CHECKPOINT");
+            rows.extend(mirror_rows_for_step(
+                &record,
+                self.background_tasks.any_running(),
+                self.compact_pending,
+            ));
+            self.background_tasks.observe(&record);
+            match (
+                record.get("source").and_then(Value::as_str),
+                record.get("type").and_then(Value::as_str),
+            ) {
+                (Some("USER_EXPLICIT"), Some("USER_INPUT")) => {
+                    self.compact_pending = is_compact_command(&record)
+                }
+                (Some("MODEL"), _) | (Some("SYSTEM"), Some("CHECKPOINT")) => {
+                    self.compact_pending = false
+                }
+                _ => {}
+            }
+            for mut row in rows {
+                if is_checkpoint && row.get("part").and_then(Value::as_str) == Some("compaction") {
+                    if let Some(before) = self.last_total_tokens.take() {
+                        if let Some(obj) = row.as_object_mut() {
+                            obj.insert("tokensBefore".into(), Value::from(before));
+                        }
+                    }
+                    pending_compactions.push(out_rows.len());
+                }
+                out_rows.push(row);
             }
         }
-        rows.extend(mirror_rows_for_step(
-            &record,
-            background_tasks.any_running(),
-            compact_pending,
-        ));
-        background_tasks.observe(&record);
-        match (
-            record.get("source").and_then(Value::as_str),
-            record.get("type").and_then(Value::as_str),
-        ) {
-            (Some("USER_EXPLICIT"), Some("USER_INPUT")) => {
-                compact_pending = is_compact_command(&record)
-            }
-            (Some("MODEL"), _) | (Some("SYSTEM"), Some("CHECKPOINT")) => compact_pending = false,
-            _ => {}
+        self.compaction_unmeasured = !pending_compactions.is_empty();
+        let mut out = Vec::with_capacity(steps.len());
+        for row in &out_rows {
+            push_row(&mut out, row);
         }
-        for row in rows {
-            if let Ok(serialized) = serde_json::to_vec(&row) {
-                out.extend_from_slice(&serialized);
-                out.push(b'\n');
-            }
-        }
+        out
     }
-    out
+
+    /// The errors after the last step, which end the chat until another step follows.
+    fn errors_after(&self, errors: &[StepError]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for error in errors.iter().skip(self.errors_placed) {
+            push_row(&mut out, &error_row(error));
+        }
+        out
+    }
+}
+
+fn push_row(out: &mut Vec<u8>, row: &Value) {
+    if let Ok(serialized) = serde_json::to_vec(row) {
+        out.extend_from_slice(&serialized);
+        out.push(b'\n');
+    }
 }
 
 /* ------------------------------------------------------------ sync */
@@ -829,16 +929,36 @@ struct AntigravityMirrorState {
     raw_path: Option<PathBuf>,
     raw_len: u64,
     raw_modified: Option<std::time::SystemTime>,
+    /// The database `errors` were read from.
+    database: Option<Stamp>,
+    errors: Vec<StepError>,
+    /// Where the log was read to, and what the mirror's next rows depend on there.
+    log: ReadOn,
+    rows: MirrorRows,
     output_len: usize,
-    output_hash: u64,
+    output_hash: DefaultHasher,
 }
 
-static MIRROR_STATES: Mutex<Option<HashMap<String, AntigravityMirrorState>>> = Mutex::new(None);
+static MIRROR_STATES: Mutex<
+    Option<HashMap<String, std::sync::Arc<Mutex<AntigravityMirrorState>>>>,
+> = Mutex::new(None);
 
-fn content_hash(bytes: &[u8]) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    hasher.write(bytes);
-    hasher.finish()
+fn session_mirror_state(session_id: &str) -> Option<std::sync::Arc<Mutex<AntigravityMirrorState>>> {
+    let mut guard = MIRROR_STATES.lock().ok()?;
+    let states = guard.get_or_insert_with(HashMap::new);
+    Some(
+        states
+            .entry(session_id.to_string())
+            .or_insert_with(|| std::sync::Arc::new(Mutex::new(AntigravityMirrorState::default())))
+            .clone(),
+    )
+}
+
+/// Row by row, so rows added later give the hash the whole mirror has.
+fn hash_rows(hasher: &mut DefaultHasher, rows: &[u8]) {
+    for row in rows.split_inclusive(|byte| *byte == b'\n') {
+        hasher.write(row);
+    }
 }
 
 /// Append when the new output extends the old byte-for-byte; otherwise write
@@ -851,10 +971,12 @@ fn write_mirror(
     mirror_exists: bool,
 ) -> Option<()> {
     fs::create_dir_all(mirror_path.parent()?).ok()?;
-    let pure_append = mirror_exists
-        && state.output_len > 0
-        && output.len() >= state.output_len
-        && content_hash(&output[..state.output_len]) == state.output_hash;
+    let pure_append =
+        mirror_exists && state.output_len > 0 && output.len() >= state.output_len && {
+            let mut known = DefaultHasher::new();
+            hash_rows(&mut known, &output[..state.output_len]);
+            known.finish() == state.output_hash.finish()
+        };
     if pure_append {
         if output.len() > state.output_len {
             let mut file = fs::OpenOptions::new().append(true).open(mirror_path).ok()?;
@@ -933,10 +1055,13 @@ pub(crate) fn compress_inactive_mirrors(
         if !metadata.is_file() || !is_older(&metadata, Since::Modified, MIRROR_GZIP_MIN_AGE, now) {
             continue;
         }
-        let Ok(mut states_guard) = MIRROR_STATES.lock() else {
+        let Some(state_lock) = session_mirror_state(session_id) else {
             continue;
         };
-        // Re-check under the mirror lock so an active sync cannot race with compression.
+        let Ok(mut state) = state_lock.lock() else {
+            continue;
+        };
+        // Re-check under the per-session mirror lock so an active sync cannot race with compression.
         let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
@@ -965,12 +1090,7 @@ pub(crate) fn compress_inactive_mirrors(
         match compressed {
             Ok(gz_len) => {
                 if fs::remove_file(&path).is_ok() {
-                    if let Some(states) = states_guard.as_mut() {
-                        if let Some(state) = states.get_mut(session_id) {
-                            state.output_len = 0;
-                            state.output_hash = 0;
-                        }
-                    }
+                    state.output_len = 0;
                     tally.files += 1;
                     tally.bytes += plain_len.saturating_sub(gz_len);
                 }
@@ -995,9 +1115,8 @@ fn sync_antigravity_transcript_mirror(
     let mirror_path = antigravity_mirror_dir().join(format!("{session_id}.jsonl"));
     let gz_path = compressed_mirror_path(&mirror_path);
 
-    let mut states_guard = MIRROR_STATES.lock().ok()?;
-    let states = states_guard.get_or_insert_with(HashMap::new);
-    let state = states.entry(session_id.to_string()).or_default();
+    let state_lock = session_mirror_state(session_id)?;
+    let mut state = state_lock.lock().ok()?;
     let raw_path = raw_hint
         .filter(|path| path.is_file())
         .map(Path::to_path_buf)
@@ -1012,7 +1131,6 @@ fn sync_antigravity_transcript_mirror(
         if gz_path.is_file() && decompress_mirror(&gz_path, &mirror_path).is_ok() {
             let _ = fs::remove_file(&gz_path);
             state.output_len = 0;
-            state.output_hash = 0;
             return Some(mirror_path);
         }
         return None;
@@ -1026,25 +1144,69 @@ fn sync_antigravity_transcript_mirror(
     let mirror_exists = mirror_path.is_file();
     if !mirror_exists {
         state.output_len = 0;
-        state.output_hash = 0;
     }
+    let database = database_stamp(session_id);
+    // `None` keeps the errors last read: the database is unchanged, or cannot be read now.
+    let new_errors = match &database {
+        None => Some(Vec::new()),
+        Some(_) if state.database == database => None,
+        Some(_) => step_errors(session_id),
+    };
     let up_to_date = mirror_exists
+        && new_errors
+            .as_ref()
+            .is_none_or(|errors| *errors == state.errors)
         && state.output_len > 0
         && state.raw_len == raw_len
         && state.raw_modified == raw_modified;
     if up_to_date {
+        if new_errors.is_some() {
+            state.database = database;
+        }
         return Some(mirror_path);
     }
-    let raw = fs::read(&raw_path).ok()?;
-    let output = build_mirror(&raw);
-    write_mirror(&mirror_path, &output, state, mirror_exists)?;
+    // Out of the state until the mirror holds what was read, so a failed write starts over.
+    let mut log = std::mem::take(&mut state.log);
+    let mut rows = std::mem::take(&mut state.rows);
+    let errors = new_errors.as_ref().unwrap_or(&state.errors);
+    let goes_on = state.output_len > 0
+        && *errors == state.errors
+        && rows.errors_placed == errors.len()
+        && !rows.compaction_unmeasured;
+    if !goes_on {
+        log = ReadOn::default();
+    }
+    let steps = log.lines(&raw_path).ok()?;
+    if steps.from_start {
+        rows = MirrorRows::default();
+        let mut output = rows.of_steps(&steps.bytes, errors);
+        output.extend(rows.errors_after(errors));
+        write_mirror(&mirror_path, &output, &state, mirror_exists)?;
+        state.output_len = output.len();
+        state.output_hash = DefaultHasher::new();
+        hash_rows(&mut state.output_hash, &output);
+    } else {
+        let added = rows.of_steps(&steps.bytes, errors);
+        let known = std::mem::take(&mut state.output_len);
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(&mirror_path)
+            .ok()?;
+        file.write_all(&added).ok()?;
+        state.output_len = known + added.len();
+        hash_rows(&mut state.output_hash, &added);
+    }
+    state.log = log;
+    state.rows = rows;
     if gz_path.is_file() {
         let _ = fs::remove_file(&gz_path);
     }
+    if let Some(errors) = new_errors {
+        state.database = database;
+        state.errors = errors;
+    }
     state.raw_len = raw_len;
     state.raw_modified = raw_modified;
-    state.output_len = output.len();
-    state.output_hash = content_hash(&output);
     Some(mirror_path)
 }
 

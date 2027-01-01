@@ -2,8 +2,14 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::resource_urls_and_drop_actions::*;
+use crate::app::helpers::board_gxserver::os_integration::*;
+use crate::app::helpers::os_cli::cli_settings_actions::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::remote::previous_sessions::*;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_settings_tools_command(
@@ -171,25 +177,6 @@ impl GhostexGpuiApp {
             }
             "repairSpaceo" => {
                 self.repair_gpui_spaceo(cx);
-            }
-            "requestToolPermissionStatus" => {
-                self.refresh_gpui_tool_permission_status(cx);
-            }
-            "grantToolPermission" => {
-                let text = |key: &str| {
-                    command
-                        .get(key)
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_string()
-                };
-                self.grant_gpui_tool_permission(&text("tool"), &text("permission"), cx);
-            }
-            "restartSpaceo" => {
-                self.restart_gpui_spaceo(cx);
-            }
-            "restartCuaDriver" => {
-                self.restart_gpui_cua_driver(cx);
             }
             // Settings > Updates' Update on the Linux AppImage: its own download-and-swap dialog.
             "openLinuxAppImageUpdate" => {

@@ -1,4 +1,4 @@
-//! Preview fixtures for Settings > Browser Profiles: the app's `browserProfiles` answers from a
+//! Preview fixtures for Settings > Browser > Browser Profiles: the app's `browserProfiles` answers from a
 //! scripted list (Default, a renamed "Work" with an icon used by two projects, an unnamed
 //! Profile 3 used by nothing), which rename, icon and delete change like the app does.
 //!
@@ -24,10 +24,13 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
     owns(state).then(|| json!({ "initialTab": "browserProfiles" }))
 }
 
-/// The app's answer to a `browserProfiles` post.
-pub(super) fn answers(message: &Value) -> Vec<Value> {
+/// The app's answer to a `browserProfiles` post; the other states have the Default profile alone.
+pub(super) fn answers(state: &str, message: &Value) -> Vec<Value> {
     if message["type"] != "browserProfiles" {
         return Vec::new();
+    }
+    if !owns(state) {
+        PROFILES.with(|profiles| profiles.borrow_mut().truncate(1));
     }
     let id = message["profileId"].as_u64();
     PROFILES.with(|profiles| {

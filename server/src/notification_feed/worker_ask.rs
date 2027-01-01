@@ -26,11 +26,14 @@ use crate::domain::DomainRepository;
 use crate::server::AppState;
 
 use super::api::broadcast_notification_feed_changed;
+use super::blocks::{RESET_ASK_LAST_DAY_PREFIX, WORKER_ASK_HOLDS_PREFIX};
 use super::producer::session_row_heading;
 use super::store::{
-    bounded_notification_body, insert_notification_feed_row, mark_worker_ask_notifications_read,
-    notification_agent_icon, update_unread_notification_feed_body, NewNotificationFeedRow,
-    NOTIFICATION_FEED_KIND_NEEDS_INPUT, WORKER_ASK_NOTIFICATION_PREFIX,
+    bounded_notification_body, insert_notification_feed_row, mark_event_notifications_read,
+    mark_worker_ask_holds, mark_worker_ask_notifications_read, notification_agent_icon,
+    update_unread_notification_feed_body, NewNotificationFeedRow,
+    NOTIFICATION_FEED_KIND_NEEDS_INPUT, OWNER_ASK_NOTIFICATION_PREFIX,
+    RESET_ASK_NOTIFICATION_PREFIX, WORKER_ASK_NOTIFICATION_PREFIX,
 };
 
 /// Burst window used to coalesce multiple asks from the same worker when its session has no
@@ -69,7 +72,8 @@ fn worker_turn_stamp(repository: &DomainRepository<'_>, worker: &SessionKey) -> 
 }
 
 fn format_worker_ask_body(first_title: &str, count: usize, any_holds: bool) -> String {
-    let clean = first_title.trim();
+    let clean = ghostex_gx_chat_core::transcript::reference_words::reference_words(first_title);
+    let clean = clean.trim();
     let raw = if count <= 1 {
         let prefix = if any_holds { "Blocked" } else { "Question" };
         if clean.is_empty() {
@@ -95,6 +99,7 @@ fn format_worker_ask_body(first_title: &str, count: usize, any_holds: bool) -> S
 /// phone `Question` push opening the coordinator) when a worker files one or more questions into
 /// its coordinator's Inbox. Coalesces multiple asks filed during the same worker turn into a
 /// single alert. Never mutates the coordinator's activity or wakes the coordinator.
+/// `holds` words the alert as Blocked; `stands_still` counts it in the bell's number (blocks.rs).
 pub(crate) fn notify_coordinator_worker_ask(
     state: &AppState,
     db: &Connection,
@@ -104,6 +109,7 @@ pub(crate) fn notify_coordinator_worker_ask(
     tag: &str,
     titles: &[String],
     holds: bool,
+    stands_still: bool,
 ) {
     let non_empty_titles: Vec<&str> = titles
         .iter()
@@ -143,6 +149,9 @@ pub(crate) fn notify_coordinator_worker_ask(
                 if update_unread_notification_feed_body(db, &prev.row_id, &next_body)
                     .unwrap_or(false)
                 {
+                    if stands_still {
+                        let _ = mark_worker_ask_holds(db, &prev.row_id);
+                    }
                     prev.count = next_count;
                     prev.any_holds = next_holds;
                     prev.recorded_at = now;
@@ -177,7 +186,11 @@ pub(crate) fn notify_coordinator_worker_ask(
             subtitle,
             body,
             agent_name: notification_agent_icon(&coordinator_session),
-            attention_event_id: Some(format!("{WORKER_ASK_NOTIFICATION_PREFIX}{event_tag}")),
+            attention_event_id: Some(if stands_still {
+                format!("{WORKER_ASK_HOLDS_PREFIX}{event_tag}")
+            } else {
+                format!("{WORKER_ASK_NOTIFICATION_PREFIX}{event_tag}")
+            }),
         },
     ) else {
         return;
@@ -214,6 +227,104 @@ pub(crate) fn notify_coordinator_worker_ask(
         crate::push::message::AlertKind::Question,
         crate::push::PushRoute::default(),
     );
+}
+
+/// One alert for the questions Ghostex just asked for itself in a chat (accounts/reset_asks/): the
+/// same bell row, sound, banner and phone push as a worker's. `last_day`: a reset is lost within a
+/// day, so the row counts in the bell's number. Returns the row's id.
+pub(crate) fn notify_ghostex_questions(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    chat: &SessionKey,
+    first_tag: &str,
+    first_title: &str,
+    count: usize,
+    last_day: bool,
+) -> Option<String> {
+    let session = repository.get_session(&chat.0, &chat.1).ok()??;
+    let (title, subtitle) = session_row_heading(repository, &chat.0, &session).ok()?;
+    let row = insert_notification_feed_row(
+        db,
+        NewNotificationFeedRow {
+            project_id: chat.0.clone(),
+            session_id: chat.1.clone(),
+            kind: NOTIFICATION_FEED_KIND_NEEDS_INPUT,
+            title,
+            subtitle,
+            body: format_worker_ask_body(first_title, count, false),
+            agent_name: notification_agent_icon(&session),
+            attention_event_id: Some(if last_day {
+                format!("{RESET_ASK_LAST_DAY_PREFIX}{first_tag}")
+            } else {
+                format!("{RESET_ASK_NOTIFICATION_PREFIX}{first_tag}")
+            }),
+        },
+    )
+    .ok()?;
+    broadcast_notification_feed_changed(state);
+    crate::push::announce_feed_row_as(
+        state,
+        repository,
+        &session,
+        &row,
+        crate::push::message::AlertKind::Question,
+        crate::push::PushRoute::default(),
+    );
+    row["id"].as_str().map(str::to_string)
+}
+
+/// The alert of a question only the user may answer for gxserver (owner_asks/), on the chat whose
+/// Inbox shows it: like a worker's Blocked question.
+pub(crate) fn notify_owner_ask(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    chat: &SessionKey,
+    request_id: &str,
+    asked: &str,
+) {
+    let Ok(Some(session)) = repository.get_session(&chat.0, &chat.1) else {
+        return;
+    };
+    let Ok((title, subtitle)) = session_row_heading(repository, &chat.0, &session) else {
+        return;
+    };
+    let Ok(row) = insert_notification_feed_row(
+        db,
+        NewNotificationFeedRow {
+            project_id: chat.0.clone(),
+            session_id: chat.1.clone(),
+            kind: NOTIFICATION_FEED_KIND_NEEDS_INPUT,
+            title,
+            subtitle,
+            body: format_worker_ask_body(asked, 1, true),
+            agent_name: notification_agent_icon(&session),
+            attention_event_id: Some(owner_ask_event(request_id)),
+        },
+    ) else {
+        return;
+    };
+    broadcast_notification_feed_changed(state);
+    crate::push::announce_feed_row_as(
+        state,
+        repository,
+        &session,
+        &row,
+        crate::push::message::AlertKind::Question,
+        crate::push::PushRoute::default(),
+    );
+}
+
+fn owner_ask_event(request_id: &str) -> String {
+    format!("{OWNER_ASK_NOTIFICATION_PREFIX}{request_id}")
+}
+
+/// It was answered or ended: its row goes read.
+pub(crate) fn read_owner_ask(state: &AppState, db: &Connection, request_id: &str) {
+    if mark_event_notifications_read(db, &owner_ask_event(request_id)).unwrap_or(0) > 0 {
+        broadcast_notification_feed_changed(state);
+    }
 }
 
 /// Clears any unread worker-ask feed row on `coordinator` once it has no open unsnoozed work-item

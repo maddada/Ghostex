@@ -7,6 +7,7 @@
 //! (`test_mic.rs`) replaces what any backend hears.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::audio_backend::VoiceAudioBackend;
 use super::test_mic::TestMic;
@@ -40,7 +41,8 @@ const PERMISSION_HINT: &str = if cfg!(target_os = "windows") {
 } else if cfg!(target_os = "linux") {
     "Ghostex can't use the microphone. Check that this user may use the sound devices (a desktop login does this; otherwise add it to the audio group)."
 } else {
-    "Ghostex can't use the microphone. Allow Ghostex under Microphone in System Settings > Privacy & Security."
+    // The Allow button beside it opens the right list (app/mac_permissions/).
+    "macOS blocks the microphone until you allow it."
 };
 
 /// What to check when the microphone gives only silence.
@@ -55,6 +57,11 @@ pub(crate) const MICROPHONE_KEPT_STOPPING: &str =
     "The microphone kept stopping. Check your sound devices, then try again.";
 
 impl AudioStartError {
+    /// macOS refuses Ghostex the microphone, which an Allow button can help with.
+    pub(crate) fn refused_by_macos(&self) -> bool {
+        cfg!(target_os = "macos") && matches!(self, Self::PermissionDenied)
+    }
+
     /// A sentence for the user, naming the setting to change when there is one.
     pub(crate) fn message(&self) -> String {
         match self {
@@ -69,6 +76,30 @@ impl AudioStartError {
 /// A running microphone (and, for a conversation, speaker). Dropping it stops both.
 pub(crate) struct VoiceAudio {
     backend: Box<dyn VoiceAudioBackend>,
+    _conversation: Option<Conversation>,
+}
+
+/// The open conversations with the voice agent.
+static CONVERSATIONS: AtomicUsize = AtomicUsize::new(0);
+
+struct Conversation;
+
+impl Conversation {
+    fn begin() -> Self {
+        CONVERSATIONS.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for Conversation {
+    fn drop(&mut self) {
+        CONVERSATIONS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// The user is on a call with the voice agent: what the microphone hears is for it.
+pub(crate) fn in_conversation() -> bool {
+    CONVERSATIONS.load(Ordering::Relaxed) > 0
 }
 
 impl VoiceAudio {
@@ -137,7 +168,10 @@ impl VoiceAudio {
             );
             return Err(AudioStartError::Unsupported);
         };
-        Ok(Self { backend })
+        Ok(Self {
+            backend,
+            _conversation: playback.then(Conversation::begin),
+        })
     }
 
     /// Queues agent audio (PCM16 24 kHz mono, little-endian bytes) after what is playing.

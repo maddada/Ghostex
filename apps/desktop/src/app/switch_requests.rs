@@ -99,7 +99,7 @@ impl GhostexGpuiApp {
             if let Some(GpuiAppToastAction::SwitchRequest(sr)) = &mut toast.action {
                 if !sr.paused {
                     let elapsed = now.saturating_sub(sr.started_at_ms);
-                    sr.remaining_ms = sr.remaining_ms.saturating_sub(elapsed).max(250);
+                    sr.remaining_ms = sr.remaining_ms.saturating_sub(elapsed).max(3_000);
                     sr.paused = true;
                     toast.epoch = next_epoch;
                     changed = true;
@@ -154,7 +154,7 @@ impl GhostexGpuiApp {
                 .as_deref()
                 .and_then(crate::app::helpers::default_browser_page_url)
         {
-            gpui_open_external_url(&page, cx);
+            self.open_link_outside(&page, sr.machine_id.as_deref(), cx);
             return true;
         }
         if let Some(remote_machine_id) = sr.machine_id.as_deref() {
@@ -326,6 +326,31 @@ impl GhostexGpuiApp {
                     });
                 } else if let Some(url) = request.external_url.as_deref() {
                     gpui_open_external_url(url, cx);
+                }
+            }
+            "openPage" => {
+                let text = |key: &str| {
+                    request
+                        .payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                };
+                let page = text("page").unwrap_or_default();
+                let coordinator = text("projectId").zip(text("sessionId"));
+                let machine = MachineId::Remote(remote_machine_id.to_string());
+                if let Some(window) = window {
+                    let _ = self.open_agent_page(&page, machine, coordinator, window, cx);
+                } else if let Some(main_window) = self.main_window_handle {
+                    let app = cx.entity().downgrade();
+                    cx.defer(move |cx| {
+                        let _ = main_window.update(cx, |_, window, cx| {
+                            let _ = app.update(cx, |app, cx| {
+                                let _ =
+                                    app.open_agent_page(&page, machine, coordinator, window, cx);
+                            });
+                        });
+                    });
                 }
             }
             "openSettings" => {

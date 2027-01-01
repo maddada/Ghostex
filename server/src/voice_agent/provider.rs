@@ -421,6 +421,7 @@ pub(super) fn refused_sentence(label: &str, status: u16, body: Option<&[u8]>) ->
     }
 }
 
+#[crate::one_copy]
 async fn open(url: &str, key: &str, label: &str) -> Result<ProviderSocket, ConnectError> {
     let mut request = url
         .into_client_request()

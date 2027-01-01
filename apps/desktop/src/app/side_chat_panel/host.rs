@@ -3,10 +3,17 @@
 
 use gpui::{AppContext as _, Entity, Window};
 
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 use crate::app::native_chat::state::{NativeChatConfig, NativeChatEvent, NativeChatView};
-use crate::*;
 
 /// Panel chats get shell ids from here up, far above the Agents workspace's own counter, so a
 /// panel chat's id can never name an Agents tab.
@@ -88,7 +95,7 @@ impl GhostexGpuiApp {
             };
             if needs_remote {
                 let machine_id = view.read(cx).config.machine_id.clone();
-                if let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) {
+                if let Some(target) = self.gpui_remote_gxserver_chat_target(&machine_id) {
                     if let Some(base_url) = target.tunnel_origin() {
                         crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &target.token);
                     }
@@ -111,7 +118,7 @@ impl GhostexGpuiApp {
             ),
             GpuiWorkspaceTerminalSessionKey::Remote(key) => (
                 key.remote_machine_id.clone(),
-                self.gpui_remote_gxserver_request_target(&key.remote_machine_id),
+                self.gpui_remote_gxserver_chat_target(&key.remote_machine_id),
                 gpui_remote_scoped_session_id(
                     &key.remote_machine_id,
                     &key.project_id,
@@ -133,6 +140,7 @@ impl GhostexGpuiApp {
             initial_snapshot: None,
             initial_presentation: self.initial_session_chat_presentation(Some(&key)),
             in_flow: false,
+            page_box: None,
         };
         let view = cx.new(|cx| NativeChatView::new(config, cx));
         let view_id = view.entity_id();
@@ -159,7 +167,7 @@ impl GhostexGpuiApp {
                             cx.notify();
                         }
                     }
-                    NativeChatEvent::DraftState(_) => {}
+                    NativeChatEvent::DraftState(_) | NativeChatEvent::PageBox(_) => {}
                     // The header names a pane's chat, never the side panel's.
                     NativeChatEvent::WherePillProject => {}
                     NativeChatEvent::SessionDetailsRing | NativeChatEvent::WorkButton => {
@@ -242,9 +250,7 @@ impl GhostexGpuiApp {
             }
             chat.shown = shown;
             chat.view.update(cx, |view, cx| {
-                if let Some(runtime) = &view.runtime {
-                    runtime.set_paused(!shown);
-                }
+                view.set_document_paused(!shown, cx);
                 if shown {
                     view.restore_windows_for_shown_pane(cx);
                     cx.notify();

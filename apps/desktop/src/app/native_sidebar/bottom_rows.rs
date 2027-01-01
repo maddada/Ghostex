@@ -1,6 +1,5 @@
-//! The slim rows docked at the sidebar's bottom (Connect a Phone in phone_card.rs, Report a bug or
-//! feedback in feedback_bar.rs, and a computer short of room): one shape, [`bottom_bar_row`], and
-//! the low-room rows themselves, one per computer (`app/computer_load_warning.rs` keeps what they
+//! The slim rows docked at the sidebar's bottom, for a computer short of room: their shape,
+//! [`bottom_bar_row`], and the rows themselves, one per computer (`app/computer_load_warning.rs` keeps what they
 //! say and starts the fix a click asks for).
 
 use gpui::{

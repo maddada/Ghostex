@@ -4,9 +4,16 @@ use std::time::SystemTime;
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::command_pane_delayed_send::*;
+use crate::app::model::command_pane_docks::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::focus_close_targets::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn gpui_command_delayed_send_open_message(

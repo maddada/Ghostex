@@ -167,7 +167,7 @@ impl GeneralTab {
             style.is_dark = !chat.light;
             gpui_component::text::TextView::markdown(id, content)
                 .parse_synchronously(true)
-                .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
+                .on_link_secondary_click(crate::app::link_menu::text_view_link_menu(None))
                 .min_w_0()
                 .style(style)
                 .text_size(px(14.0))
@@ -200,7 +200,9 @@ impl GeneralTab {
                             div()
                                 .text_size(px(14.0))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(name.to_string()),
+                                .child(crate::app::window::native_modal_kit::tr_text(
+                                    name.to_string(),
+                                )),
                         )
                         // The heading of the style in use says so.
                         .when(chosen, |row| {

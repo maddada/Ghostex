@@ -182,11 +182,13 @@ fn assert_all_gone(leftovers: &mut Leftovers, what: &str) {
 fn a_child_left_holding_the_input_is_ended_at_the_deadline() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut leftovers = Leftovers::new(dir.path());
-    // More input than a pipe holds, so the write waits on the child that never reads it.
+    // More input than a pipe holds, so the write waits on the child that never reads it. The child gets
+    // the input through a descriptor of its own: dash (Ubuntu's /bin/sh) points a background command's
+    // stdin at /dev/null before `<&0` is read.
     let input = vec![b'x'; MIB];
     let output = run_bounded(
         shell(&format!(
-            "sleep 600 <&0 >/dev/null 2>&1 &\n{}\nexit 0",
+            "exec 3<&0\nsleep 600 <&3 >/dev/null 2>&1 &\n{}\nexit 0",
             leftovers.write_pids("$!")
         )),
         RunLimits {

@@ -4,8 +4,10 @@ use gpui::Bounds;
 use gpui::Pixels;
 use gpui::Window;
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     /// CDXC:FocusRouting 2026-09-20 WHY:

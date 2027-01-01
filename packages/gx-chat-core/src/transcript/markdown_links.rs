@@ -91,6 +91,15 @@ pub fn markdown_link(href: &str, label: &str) -> Option<Value> {
         entry.insert("kind".to_string(), "answer".into());
         return Some(Value::Object(entry));
     }
+    if crate::transcript::item_references::parse_project_href(href).is_some() {
+        let mut entry = Map::new();
+        entry.insert("href".to_string(), href.into());
+        entry.insert("sourceLabel".to_string(), label.into());
+        entry.insert("label".to_string(), label.into());
+        entry.insert("title".to_string(), "Show this project".into());
+        entry.insert("kind".to_string(), "url".into());
+        return Some(Value::Object(entry));
+    }
     if let LinkTarget::Url(url) = classify_link_href(href) {
         let mut entry = Map::new();
         entry.insert("href".to_string(), href.into());

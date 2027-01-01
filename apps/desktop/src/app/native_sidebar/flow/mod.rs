@@ -1,41 +1,9 @@
-//! Ghostex Flow's list in the sidebar: lanes with their chats, then Ungrouped. gx-core's
-//! `flow_lanes/sidebar.rs` says which rows there are and gx_store/flow_sidebar.rs keeps them up to
-//! date; everything else of the sidebar is the one Ghostex Classic draws.
+//! What the sidebar has only in Ghostex Flow: the panel of what a Space holds, from its tile's menu (`space_panel.rs`, `space_panel_view.rs`).
 //!
-//! - `state.rs`: the rows, the folds in motion and the chats as their rows draw them.
-//! - `layout.rs`: where each row sits, folds in motion included.
-//! - `list.rs`: the rows on screen.
-//! - `lane_row.rs`, `page_row.rs`, `other_rows.rs`: the rows that are not chats.
-//! - `header.rs`: New chat, New lane and the Space row.
-//! - `agent_row.rs`: the chat with Flow, on top of the list.
-//! - `merge_card.rs`: the lanes Flow thinks belong together, in a card under the list.
-//! - `filed_notice.rs`: the notice after Flow filed a chat.
-//! - `drag.rs`: dragging lanes and chats.
-//! - `menus.rs`: the right-click menus.
-//! - `actions.rs`: what a click on a lane does.
-//! - `new_lane.rs`, `suggestions.rs`: the New lane box.
-//! - `space_panel.rs`, `space_panel_view.rs`: what a Space holds, from its tile's menu.
+//! CDXC:Islands 2026-12-25 DECISION: User (Q135): "just revert the sidebar in flow mode to work exactly like the one in classic mode". So both windows have the one sidebar of Ghostex Classic, with its projects, rows, menus and dragging, and a click opens a chat in the strip of its project (since 2026-12-26 in the place of the chat used last there, app/row_open.rs). The lanes Flow listed in its place are gone, with their headers, their menus, the New lane box and the merges Flow suggested. Supersedes the 2026-12-24 decision here, which kept the lanes in Classic's look.
 
-mod actions;
-mod agent_row;
-mod drag;
-mod filed_notice;
-mod header;
-mod lane_row;
-mod layout;
-mod list;
-mod menus;
-mod merge_card;
-mod new_lane;
-mod other_rows;
-mod page_row;
 mod space_panel;
 mod space_panel_view;
 mod state;
-mod suggestions;
 
-pub(crate) use agent_row::AgentRow;
-pub(super) use drag::{LANE_DRAG, PAGE_DRAG};
-pub(super) use lane_row::LANE_NAME;
-pub(super) use page_row::{PAGE_ICON, PAGE_INDENT};
-pub(crate) use state::{FlowListState, FlowView, lane_row_id, ungrouped_row_id};
+pub(crate) use state::FlowListState;

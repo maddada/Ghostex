@@ -74,7 +74,7 @@ fn phase_line(
             .text_size(px(12.5))
             .line_height(px(17.0))
             .text_color(hsla(p.muted))
-            .child(detail)
+            .child(crate::app::window::native_modal_kit::tr_text(detail))
             .into_any_element(),
     }
 }
@@ -107,36 +107,15 @@ pub(crate) fn waiting_line(
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child(title.into()),
+                        .child(crate::app::window::native_modal_kit::tr_text(title)),
                 )
                 .child(
                     div()
                         .text_size(px(12.5))
                         .line_height(px(17.0))
                         .text_color(hsla(p.muted))
-                        .child(detail.into()),
+                        .child(crate::app::window::native_modal_kit::tr_text(detail)),
                 ),
-        )
-        .into_any_element()
-}
-
-/// A row's right side while its sign-in runs: the spinner and a short muted word (the private
-/// profile's Profile account row, mockup d9).
-pub(crate) fn waiting_readout(
-    p: &SettingsPalette,
-    id: impl Into<SharedString>,
-    text: impl Into<SharedString>,
-) -> AnyElement {
-    h_flex()
-        .flex_none()
-        .gap(px(8.0))
-        .items_center()
-        .child(spinner(id, p.muted))
-        .child(
-            div()
-                .text_size(px(13.0))
-                .text_color(hsla(p.muted))
-                .child(text.into()),
         )
         .into_any_element()
 }

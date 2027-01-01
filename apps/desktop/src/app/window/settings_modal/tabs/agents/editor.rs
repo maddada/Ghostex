@@ -413,7 +413,7 @@ impl AgentsTab {
                 "agent-editor-command-row",
                 command_spec,
                 None,
-                settings_textarea(p, command_state, 64.0, false, false, window, cx),
+                settings_textarea(p, command_state, 64.0, 12, false, false, window, cx),
                 cx,
             ));
         }
@@ -428,15 +428,17 @@ impl AgentsTab {
             .or_else(|| default_agent_by_icon(icon_for_check).map(|agent| agent.agent_id.clone()))
             .unwrap_or_default();
         let accept_supported = supports_accept_all(&resolved_agent_id, icon_for_check);
+        let every_agent = self.every_agents_permission(cx);
         let mode_select = settings_select_described(
             self,
             p,
             "agent-editor-approvals",
-            &permission_mode_options(&resolved_agent_id, icon_for_check),
+            &permission_mode_options(&resolved_agent_id, icon_for_check, &every_agent),
             &mode,
             Some(SELECT_WIDTH),
             !accept_supported,
-            Some("This agent doesn’t support approval policy changes.".into()),
+            Some("Ghostex can't change this for this agent.".into()),
+            None,
             |page: &mut Self, value, _window, cx| {
                 if let Some(editor) = page.editor.as_mut() {
                     editor.accept_all_mode = value;
@@ -449,10 +451,10 @@ impl AgentsTab {
         rows.push(setting_row(
             p,
             "agent-editor-approvals-row",
-            RowSpec::new("Permission mode").description(if accept_supported {
-                "Use app default follows the global Agents setting. Full permissions: the agent won't ask for permission before edits or commands. At your own risk."
+            RowSpec::new("What it may do").description(if accept_supported {
+                "What the agent does without asking you when Ghostex starts it."
             } else {
-                "This agent does not expose a supported approval policy in Ghostex."
+                "Ghostex can't change this for this agent."
             }),
             None,
             mode_select,
@@ -481,7 +483,9 @@ impl AgentsTab {
                 None,
             ),
         };
-        let mut text = div().text_size(px(12.5)).child(description);
+        let mut text = div()
+            .text_size(px(12.5))
+            .child(crate::app::window::native_modal_kit::tr_text(description));
         text = match ok {
             Some(true) => text.text_color(p.foreground),
             Some(false) => text.text_color(p.destructive),

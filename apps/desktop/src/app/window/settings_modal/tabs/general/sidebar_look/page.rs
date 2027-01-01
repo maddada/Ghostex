@@ -13,18 +13,18 @@ use super::super::super::super::fields::{
     Chip, PageAction, RowSpec, SettingsPage as _, chips_field, reset_key, segmented_field,
     select_field, settings_note_row, settings_section, toggle_field_with,
 };
-use super::super::super::super::page::{PageBlock, PinnedPreview};
+use super::super::super::super::page::{PageBlock, PinnedPreview, preview_with_caption};
 use super::super::super::super::palette::SettingsPalette;
 use super::super::super::super::store::SettingsStore;
 use super::super::{GeneralCx, GeneralTab, save};
 use super::motion::{Layout, Part};
-use super::preview::{PreviewState, WIDTH, preview};
+use super::preview::{FULL_HEIGHT, PreviewState, WIDTH, preview};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::h_flex;
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
@@ -142,6 +142,18 @@ fn rows(
         ));
     }
     layout_rows(page, g, window, cx, &mut rows);
+    // CDXC:Projects 2026-12-30 DECISION in native_sidebar/header_click.rs.
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "sidebarProjectClickOpens",
+        "Click a project to open it",
+        "The first click brings back its chats as you left them, a second one folds or unfolds it. The arrow folds right away. Off: every click folds or unfolds. GBots always open first.",
+        false,
+        cx,
+    ) {
+        rows.push(("sidebarProjectClickOpens", row));
+    }
     // CDXC:Sidebar 2026-12-07 DECISION in native_sidebar/new_session_row.rs (#1353).
     if let Some(row) = page.toggle(
         g,
@@ -269,7 +281,7 @@ fn rows(
         s,
         "sidebarSessionLinks",
         "Session links in the sidebar",
-        "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: a small count on the card, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing.",
+        "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: the number of one link on the card, with + and how many more there are, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Badge while open: the badge, gone once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing: they are then under Links in the session's right-click menu and in its chat.",
         g.options("SIDEBAR_SESSION_LINKS_OPTIONS"),
         None,
         false,
@@ -386,7 +398,10 @@ fn session_tooltips_row(
         options.insert(
             2,
             SettingOption {
-                label: format!("After {delay} ms"),
+                label: ghostex_i18n::tr_args(
+                    "After {milliseconds} ms",
+                    &[("milliseconds", &delay.to_string())],
+                ),
                 value: delay.to_string(),
             },
         );
@@ -603,6 +618,28 @@ fn layout_rows(
             rows.push(("projectSessionOrder", row));
         }
     }
+    #[cfg(not(ghostex_web))]
+    if g.visible(s, "sidebarWhenClosed") {
+        let picked = g.values.string("sidebarWhenClosed");
+        rows.push((
+            "sidebarWhenClosed",
+            segmented_field(
+                &g.p,
+                "sidebarWhenClosed",
+                RowSpec::new("When the sidebar is closed")
+                    .description("Hide the sidebar fully (the default), or keep a narrow column of your projects beside the icons.")
+                    .modified(g.values.is_modified("sidebarWhenClosed")),
+                Some(reset_key::<GeneralTab>("sidebarWhenClosed")),
+                &g.options("SIDEBAR_WHEN_CLOSED_OPTIONS"),
+                Some(picked.as_str()),
+                None,
+                |page: &mut GeneralTab, next, _window, cx| {
+                    save(page, "sidebarWhenClosed", json!(next), cx)
+                },
+                cx,
+            ),
+        ));
+    }
     // After the Sidebar switch's own rows (Unified's and Project's), so their ↳ sits under it. One list for every
     // computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
     // sidebar_view/merged.rs).
@@ -683,7 +720,7 @@ fn layout_rows(
             s,
             ghostex_settings_catalog::spaces::ACTIVE_PROJECTS_KEY,
             "Show the Active projects star in the Spaces bar",
-            "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
+            "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy session, one that started waiting for you in the last 24 hours, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
             // A ↳ of Spaces in the page body; in the Power User Flags fold Spaces is not above it.
             !g.search.is_fold_pass(),
             cx,
@@ -739,11 +776,19 @@ fn change_chip(p: &SettingsPalette, part: Part, shown: bool) -> AnyElement {
         .into_any_element()
 }
 
+/// The Settings window's width from which the rows have room beside the preview; under it the
+/// preview is above them, and lower so they keep some of the window.
+const BESIDE_FROM: f32 = 980.0;
+/// The height from which that preview stays in view; in a lower window it scrolls with the rows,
+/// which would have no room under it.
+const PINNED_FROM: f32 = 640.0;
+
 /// The preview and the line under it that names what just changed.
 fn preview_column(
     page: &GeneralTab,
     g: &GeneralCx,
     shown: std::collections::HashMap<Part, bool>,
+    height: f32,
     cx: &mut gpui::App,
 ) -> AnyElement {
     let motion = &page.sidebar_look;
@@ -774,12 +819,9 @@ fn preview_column(
             )
             .into_any_element()
     };
-    v_flex()
-        .flex_shrink_0()
+    preview_with_caption(preview(&g.p, &state, height, cx), caption)
         .w(px(WIDTH))
-        .gap(px(10.0))
-        .child(preview(&g.p, &state, cx))
-        .child(div().px(px(4.0)).child(caption))
+        .max_w_full()
         .into_any_element()
 }
 
@@ -809,9 +851,29 @@ pub(in super::super) fn sections(
     if page.sidebar_look.animating() {
         window.request_animation_frame();
     }
-    // The preview stays on the left while only the rows and their fold scroll (page.rs).
-    page.pinned = Some(PinnedPreview::Left(preview_column(page, g, shown, cx)));
-    settings_section(&g.p, "", None, None, rows)
-        .map(|section| vec![PageBlock::section(SECTION, section)])
-        .unwrap_or_default()
+    let size = window.viewport_size();
+    let mut blocks = Vec::new();
+    if f32::from(size.width) >= BESIDE_FROM {
+        // The preview stays in view while only the rows and their fold scroll (page.rs).
+        page.pinned = Some(PinnedPreview::Left(preview_column(
+            page,
+            g,
+            shown,
+            FULL_HEIGHT,
+            cx,
+        )));
+    } else {
+        let height = (f32::from(size.height) * 0.35).min(FULL_HEIGHT);
+        let preview = preview_column(page, g, shown, height, cx);
+        if f32::from(size.height) >= PINNED_FROM {
+            page.pinned = Some(PinnedPreview::Top(preview));
+        } else {
+            blocks.push(PageBlock::plain(div().flex_shrink_0().child(preview)));
+        }
+    }
+    blocks.extend(
+        settings_section(&g.p, "", None, None, rows)
+            .map(|section| PageBlock::section(SECTION, section)),
+    );
+    blocks
 }

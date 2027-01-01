@@ -20,7 +20,7 @@ use gpui_component::table::TableState;
 
 use crate::app::native_docs::data_table::{self, DocsDataTable};
 use crate::app::native_docs::json_view::{self, DocsJsonTree};
-use crate::app::native_docs::{grammars, palette::DocsPalette};
+use crate::app::native_docs::palette::DocsPalette;
 use crate::{assets, env, register_mono, ui_fonts};
 
 enum Body {
@@ -140,7 +140,6 @@ pub(crate) fn run(file: &Path, text: String, light: bool, width: f32, height: f3
         .with_assets(assets::GhostexAssets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
-            grammars::register();
             gpui_component::Theme::change(
                 if light {
                     gpui_component::ThemeMode::Light

@@ -6,7 +6,7 @@
 
 use super::*;
 
-use crate::coordinators::{list_remote_threads_for, read_thread, RemoteThreadRecord};
+use crate::coordinators::{list_remote_threads_for, read_thread};
 
 pub(crate) async fn handle_open_coordinator_thread_http(
     state: &AppState,
@@ -50,7 +50,8 @@ fn param<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, Domai
 }
 
 /// `projectId`/`sessionId` name the coordinator (the chat that asks), `threadProjectId`/
-/// `threadSessionId` the thread. Answers `{projectId, sessionId, resumed}` for the thread.
+/// `threadSessionId` the thread. Answers `{projectId, sessionId, resumed}` for the thread. With
+/// `read` (added 2026-12-28) no agent is started.
 fn open_thread(
     state: &AppState,
     repository: &DomainRepository<'_>,
@@ -62,6 +63,9 @@ fn open_thread(
         param(params, "projectId")?.to_string(),
         param(params, "sessionId")?.to_string(),
     );
+    // The jump from an Inbox item or a Live page to its sender: a closed one
+    // comes back asleep, to be read; the next message sent to it starts its agent.
+    let read = params.get("read") == Some(&Value::Bool(true));
     let project_id = param(params, "threadProjectId")?;
     let session_id = param(params, "threadSessionId")?;
     let server_id = params
@@ -80,9 +84,44 @@ fn open_thread(
                     .flatten()
                     .filter(|link| link.lead_key() == coordinator)
                     .map(|link| (link.project_id, link.session_id))
+            })
+            .or_else(|| {
+                crate::agents::subworker_links::is_subworker_under(
+                    db,
+                    "",
+                    project_id,
+                    session_id,
+                    &coordinator,
+                )
+                .then(|| (project_id.to_string(), session_id.to_string()))
             }),
     };
     let Some((thread_project_id, thread_session_id)) = local else {
+        // A subworker on another computer.
+        if let Some(subworker) = crate::agents::subworker_links::list_subworker_links(db)
+            .into_iter()
+            .find(|link| {
+                link.is_remote()
+                    && link.project_id == project_id
+                    && link.session_id == session_id
+                    && server_id.is_none_or(|server_id| link.server_id == server_id)
+                    && crate::agents::subworker_links::is_subworker_under(
+                        db,
+                        &link.server_id,
+                        project_id,
+                        session_id,
+                        &coordinator,
+                    )
+            })
+        {
+            return open_remote_thread(
+                subworker.server_id,
+                subworker.project_id,
+                subworker.session_id,
+                subworker.state == "closed",
+                read,
+            );
+        }
         // A client that sends no server id (the phone, an older build) still finds a thread on
         // another computer by its ids.
         let remote = list_remote_threads_for(db, &coordinator)?
@@ -95,7 +134,14 @@ fn open_thread(
             .ok_or_else(|| {
                 DomainStateError::not_found("That session is not a thread of this coordinator.")
             })?;
-        return open_remote_thread(remote);
+        let closed = remote.state() == "closed";
+        return open_remote_thread(
+            remote.server_id,
+            remote.project_id,
+            remote.session_id,
+            closed,
+            read,
+        );
     };
     let session = repository
         .get_session(&thread_project_id, &thread_session_id)?
@@ -105,6 +151,9 @@ fn open_thread(
         let mut wake = Map::new();
         wake.insert("projectId".into(), json!(thread_project_id));
         wake.insert("sessionId".into(), json!(thread_session_id));
+        if read {
+            wake.insert("asleep".into(), json!(true));
+        }
         let woken = dispatch_zmx_lifecycle_http_blocking(
             state,
             "/api/wakeSession".to_string(),
@@ -135,7 +184,7 @@ fn open_thread(
     Ok(json!({
         "projectId": thread_project_id,
         "sessionId": thread_session_id,
-        "resumed": closed,
+        "resumed": closed && !read,
     }))
 }
 
@@ -144,10 +193,15 @@ fn open_thread(
 ///
 /// CDXC:RemoteMachines 2026-11-04 WHY:
 /// The Workers list now lists a coordinator's threads on other computers (coordinators/panel.rs), and a click must open the session on the computer that runs it, as the sidebar's nested row does. The same rule as a local thread: a closed one is resumed first, so it never opens as a dead transcript.
-fn open_remote_thread(thread: RemoteThreadRecord) -> std::result::Result<Value, DomainStateError> {
-    let closed = thread.state() == "closed";
+fn open_remote_thread(
+    server_id: String,
+    project_id: String,
+    session_id: String,
+    closed: bool,
+    read: bool,
+) -> std::result::Result<Value, DomainStateError> {
     if closed {
-        let computer = crate::connected_computers::find(&thread.server_id)
+        let computer = crate::connected_computers::find(&server_id)
             .filter(|computer| computer.agent_access)
             .ok_or_else(|| {
                 DomainStateError::not_found(
@@ -157,7 +211,7 @@ fn open_remote_thread(thread: RemoteThreadRecord) -> std::result::Result<Value, 
         let woken = super::coordinator_remote_runtime::remote_rpc(
             &computer,
             "/api/wakeSession",
-            json!({ "projectId": thread.project_id, "sessionId": thread.session_id }),
+            json!({ "projectId": project_id, "sessionId": session_id, "asleep": read }),
         );
         if woken.is_none() {
             return Err(DomainStateError::corrupt_state(format!(
@@ -167,9 +221,9 @@ fn open_remote_thread(thread: RemoteThreadRecord) -> std::result::Result<Value, 
         }
     }
     Ok(json!({
-        "serverId": thread.server_id,
-        "projectId": thread.project_id,
-        "sessionId": thread.session_id,
-        "resumed": closed,
+        "serverId": server_id,
+        "projectId": project_id,
+        "sessionId": session_id,
+        "resumed": closed && !read,
     }))
 }

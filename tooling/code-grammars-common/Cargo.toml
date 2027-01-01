@@ -1,0 +1,67 @@
+# The `code-grammars-common` first-use part: the code-colouring languages the desktop used to build
+# in, as one shared library it downloads the first time it needs one of them.
+#
+# CDXC:Highlighting 2026-12-26 DECISION: User (the app size plan, "all the above sound good to me"):
+# the other 28 code-colouring languages leave the app and download on first use, as the ten heaviest
+# did on 2026-12-03 (tooling/code-grammars). The versions are the ones the desktop linked
+# (apps/desktop/Cargo.lock on that day), so the colours do not change.
+[package]
+name = "ghostex-code-grammars-common"
+version = "1.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[[bin]]
+# Loads the built library with the desktop's tree-sitter and compiles every query, as for the other
+# pack, so one that would fail to colour is never published (tooling/first-use-parts/recipes).
+name = "code-grammars-check"
+path = "../code-grammars/src/check.rs"
+required-features = ["check"]
+
+[features]
+check = ["dep:tree-sitter", "dep:libloading"]
+
+[dependencies]
+tree-sitter-language = "0.1"
+tree-sitter-astro-next = "=0.1.1"
+tree-sitter-bash = "=0.23.3"
+tree-sitter-c = "=0.24.2"
+tree-sitter-cmake = "=0.7.6"
+tree-sitter-containerfile = "=0.9.2"
+tree-sitter-css = "=0.23.2"
+tree-sitter-diff = "=0.1.0"
+tree-sitter-embedded-template = "=0.23.2"
+tree-sitter-go = "=0.23.4"
+tree-sitter-graphql = "=0.1.0"
+tree-sitter-hcl = "=1.1.0"
+tree-sitter-html = "=0.23.2"
+tree-sitter-java = "=0.23.5"
+tree-sitter-javascript = "=0.23.1"
+tree-sitter-jsdoc = "=0.23.2"
+tree-sitter-lua = "=0.4.1"
+tree-sitter-make = "=1.1.1"
+tree-sitter-md = "=0.5.4"
+tree-sitter-proto = "=0.2.0"
+tree-sitter-python = "=0.23.6"
+tree-sitter-rust = "=0.24.2"
+tree-sitter-svelte-next = "=0.1.1"
+tree-sitter-toml-ng = "=0.7.0"
+tree-sitter-typescript = "=0.23.2"
+tree-sitter-yaml = "=0.7.2"
+tree-sitter-zig = "=1.1.2"
+# The check binary only: the runtime the desktop links (apps/desktop/Cargo.lock).
+tree-sitter = { version = "=0.26.13", optional = true }
+libloading = { version = "0.8", optional = true }
+
+[profile.release]
+opt-level = 2
+strip = true
+panic = "abort"
+codegen-units = 1
+
+[workspace]

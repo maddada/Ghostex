@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::{
     agent_hooks::{
         install_agent_hooks, read_agent_hook_status, read_codex_hook_session_identities,
-        uninstall_agent_hooks,
+        uninstall_agent_hooks_for_server,
     },
     agents::{
         agent_metadata_title_revision, apply_created_session_identity,
@@ -112,6 +112,7 @@ use crate::{
 use axum::http::Request;
 
 pub(crate) mod accounts_http;
+pub(crate) mod after_approval;
 pub(crate) mod agent_cli_http;
 pub mod agent_http;
 mod agent_message_delivery_runtime;
@@ -119,16 +120,19 @@ pub mod agent_prompt_search_http;
 pub(crate) mod agentbox_http;
 mod app_state;
 mod autopilot_answers;
+mod autopilot_ask;
 mod autopilot_checkup;
 mod autopilot_command_phrases;
+mod autopilot_command_prose;
 mod autopilot_folder_access;
 mod autopilot_github_check;
 mod autopilot_hard_limits;
+pub(crate) use autopilot_hard_limits::names_person_step;
 mod autopilot_http;
 mod autopilot_judge;
 mod autopilot_limit_words;
 mod autopilot_safe_command;
-mod autopilot_terminal_card;
+pub(crate) mod autopilot_terminal_card;
 /// An in-process call of a gxserver endpoint as gxserver itself (no_project/move_chat.rs uses it).
 pub(crate) use autopilot_judge::internal_rpc;
 mod agent_default_model_menu;
@@ -146,33 +150,45 @@ pub(crate) mod chat_frame_dedupe;
 mod chat_import_http;
 mod close_after_done_runtime;
 pub mod commit_message_generation;
+mod coordinator_active_sends;
 mod coordinator_close;
 mod coordinator_compaction;
+pub(crate) use coordinator_compaction::compaction_holds;
 mod coordinator_copy;
+mod coordinator_held_cards;
 mod coordinator_open_http;
 mod coordinator_remote_note;
+pub(crate) use coordinator_remote_note::unsent_words_of;
 mod coordinator_remote_runtime;
 mod coordinator_work_menu;
 mod machine_settings;
 mod sent_agent_messages;
 mod title_agent_menu;
 pub(crate) use coordinator_remote_runtime::{
-    deliver_remote_page_answers, remote_rpc, sync_moved_remote_thread_peer,
+    deliver_remote_page_answers, remote_rpc, send_to_moved_chat, send_to_other_computer,
+    shown_elsewhere, sync_moved_remote_thread_peer,
 };
 mod coordinator_report_retry;
 mod coordinator_resolve;
 mod coordinator_runtime;
+mod coordinator_upkeep;
 pub(crate) use coordinator_runtime::send_handover_notice_to_running_source;
 mod empty_session_cleanup_runtime;
 mod flagged_card_gate;
 pub(crate) use flagged_card_gate::native_answer_refusal;
+mod blocking_pool;
 pub(crate) mod delete_check;
+mod finished_worker_backlog;
+mod finished_worker_runtime;
 mod foreground;
 mod fork_bring_back_http;
+pub(crate) use blocking_pool::blocking_background;
+pub use blocking_pool::{set_blocking_pool_thread_hooks, BlockingPoolThreadHooks};
 mod http_dispatch;
 pub mod http_endpoints;
 pub mod http_infra;
 mod lead_runtime;
+mod left_workers_refresh;
 mod link_compression;
 pub(crate) mod machine_integrations_http;
 #[cfg(target_os = "macos")]
@@ -182,14 +198,19 @@ mod memory_guard_runtime;
 mod network_status_runtime;
 pub(crate) mod never_stop;
 mod open_conversation_http;
-mod own_call_card_gate;
+pub(crate) mod own_call_card_gate;
 mod peer_http;
 mod phone_link_log;
 pub mod presentation_delta;
 mod previous_session_restore_http;
+mod session_keep_open;
+mod session_made;
+pub(crate) use session_made::{began as chat_began, own_work, Asked as AskedWork, OwnWork};
+pub(crate) mod subworker_runtime;
 pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
-mod held_answers;
-mod inbox_http;
+pub(crate) mod held_answers;
+pub(crate) mod inbox_http;
+pub(crate) use inbox_http::INBOX_MAX_WAIT_MS;
 mod project_docs_http;
 pub mod project_paths;
 mod project_picker;
@@ -203,15 +224,17 @@ mod port_takeover_linux;
 mod security_http;
 mod session_auto_sleep_sweep;
 mod session_clear_http;
+mod session_delete_http;
 mod session_idle_compaction_sweep;
 mod session_links_auto_watch;
 mod session_links_sync;
 mod session_links_watch;
+mod session_links_watch_own;
 mod session_native_release_sweep;
 mod session_remove;
 mod session_self_heal_runtime;
 mod session_stall_runtime;
-mod sessions_list_stream;
+pub(crate) mod sessions_list_stream;
 mod stall_watch;
 pub(crate) use crate::collab_shim::http::{handle_collab_http, COLLAB_ENDPOINTS};
 pub(crate) use agent_default_model_menu::{
@@ -220,11 +243,10 @@ pub(crate) use agent_default_model_menu::{
 pub(crate) use autopilot_http::{handle_autopilot_http, AUTOPILOT_ENDPOINTS};
 pub(crate) use boosts_http::handle_boosts_http;
 pub(crate) use coordinator_runtime::handle_coordinator_http;
-pub(crate) use coordinator_runtime::notify_after_approval_for_session;
 pub(crate) use coordinator_work_menu::{
     handle_coordinator_work_menu, COORDINATOR_WORK_MENU_ENDPOINT,
 };
-pub(crate) use http_dispatch::{blocking_section, request_client_address};
+pub(crate) use http_dispatch::{blocking_section, mark_off_worker, request_client_address};
 pub(crate) use security_http::approvals_require_presence;
 pub(crate) use security_http::approved_on;
 pub(crate) use security_http::require_owner_presence;
@@ -266,31 +288,35 @@ pub(crate) use background_tasks::*;
 pub(crate) use beads_view_http::*;
 pub(crate) use board_start_work_target_http::*;
 pub(crate) use commit_message_generation::*;
+pub(crate) use coordinator_active_sends::{enqueue_active_send, PendingActiveSend};
 pub(crate) use coordinator_report_retry::request_report_retry;
 pub(crate) use coordinator_runtime::queue_session_chat_prompt;
 pub(crate) use coordinator_runtime::republish_session_chat;
 pub(crate) use coordinator_runtime::{
-    note_thread_resumed_after_limit, prepare_coordinator_create_params, send_to_coordinator,
-    start_orchestrator_role,
+    note_thread_resumed_after_limit, pick_start_model, prepare_coordinator_create_params,
+    send_to_coordinator, start_orchestrator_role,
 };
 pub use foreground::*;
 use http_dispatch::*;
 pub(crate) use http_endpoints::*;
 pub(crate) use http_infra::*;
-pub(crate) use memory_guard_runtime::resume_after_memory_stop;
+pub(crate) use memory_guard_runtime::{agent_ended_by_kernel, resume_after_memory_stop};
 pub(crate) use presentation_delta::*;
 pub(crate) use project_paths::*;
 pub(crate) use project_picker::{
     add_entry_details, enclosing_repository_root, folder_details,
     handle_project_picker_places_http, invalidate_places_cache, is_network_filesystem,
-    note_recent_location, registered_project_paths,
+    note_recent_location, registered_project_paths, visible_project_paths,
 };
+pub(crate) use route_http::broadcast_workspaces;
 use route_http::*;
 pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};
-pub(crate) use session_remove::remove_session_row;
+pub(crate) use session_remove::{
+    note_made_there, note_started, remove_session_row, remove_unstarted_terminal,
+};
 pub(crate) use session_repair_gate::{
-    all_snapshot_sessions_fresh, has_fresh_full_repair, run_due_full_repair_passes,
-    run_due_repair_passes,
+    all_snapshot_sessions_fresh, has_fresh_full_repair, has_fresh_full_repair_at_revision,
+    repair_all_sometimes, run_due_full_repair_passes, run_due_repair_passes,
 };
 pub(crate) use session_state_sync::*;
 pub(crate) use side_chat_http::{after_side_chat_start, handle_side_chat_http};

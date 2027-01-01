@@ -9,7 +9,9 @@ use crate::app::model::GpuiAppModalKind;
 use crate::app::window::settings_modal::{
     GpuiSettingsModalWindow, GpuiThemeEditorWindow, SETTINGS_MODAL_HEIGHT, SETTINGS_MODAL_WIDTH,
     SettingsModalCommand, SettingsModalConfig, SettingsOpenRequest, THEME_EDITOR_HEIGHT,
-    THEME_EDITOR_WIDTH, model::SettingsTabId,
+    THEME_EDITOR_WIDTH,
+    model::SettingsTabId,
+    store::{SETTINGS_WINDOW_MEMORY_KEYS, with_list_rows},
 };
 
 /// The sentence a command answers with when only the app can do it.
@@ -26,6 +28,7 @@ impl GhostexGpuiApp {
         };
         use gpui::AppContext as _;
         let kind = GpuiAppModalKind::Settings;
+        request.drawn_by_app = true;
         request.gxserver_rpc_available = true;
         let state = self.web_settings_sidebar_state();
         let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
@@ -119,27 +122,11 @@ impl GhostexGpuiApp {
         // A new Settings window starts Devices fresh: its graph reloads when it shows.
         self.close_device_checks(cx);
         if request.preview_state.is_none()
-            && (request.initial_tab
-                == Some(crate::app::window::settings_modal::model::SettingsTabId::Remote)
-                || request.initial_remote_section.is_some()
-                || request.initial_remote_machine_id.is_some()
-                || (request.initial_tab.is_none()
-                    && request.initial_section.as_deref().is_some_and(|section| {
-                        matches!(
-                            section,
-                            "remoteMachines"
-                                | "easyConnect"
-                                | "currentMachine"
-                                | "remoteAdvanced"
-                                | "remoteScreen"
-                                | "tailscale"
-                        )
-                    })))
+            && let Some(page) = request.devices_page()
         {
-            // Settings opens on Devices, whose page the app draws on what was asked.
+            // Settings opens on a Devices page, which the app draws on what was asked.
             self.prepare_devices(request.clone(), cx);
-            request.initial_tab =
-                Some(crate::app::window::settings_modal::model::SettingsTabId::Remote);
+            request.initial_tab = Some(page);
         }
         request.account_launch_group = self.local_account_launch_group();
         if !self.show_terminal
@@ -231,7 +218,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Manage saved computers on desktop",
-                "On the host, open Settings → Devices → Saved computers to make this change.",
+                "On the host, open Settings → Devices to make this change.",
                 cx,
             );
             self.refresh_web_settings_window(cx);
@@ -243,6 +230,13 @@ impl GhostexGpuiApp {
         settings.extend(patch.clone());
         crate::shared_settings::install(settings);
         crate::app::helpers::apply_settings_theme_colours();
+        // Where Settings was left belongs to the app's own window; gxserver takes no such key from
+        // a page and would refuse the real settings saved with it.
+        let mut patch = patch;
+        patch.retain(|key, _| !SETTINGS_WINDOW_MEMORY_KEYS.contains(&key.as_str()));
+        if patch.is_empty() {
+            return;
+        }
         cx.spawn(async move |_, _| {
             if let Err(error) = crate::app::gx_store::gx_rpc(
                 None,
@@ -276,6 +270,13 @@ impl GhostexGpuiApp {
                 self.save_web_settings_patch(patch, source, cx);
                 cx.refresh_windows();
             }
+            SettingsModalCommand::SaveListRows(rows) => {
+                let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+                let saved = settings.object().get("settingsModalNavigation");
+                let memory = with_list_rows(saved.unwrap_or(&Value::Null), &rows);
+                let patch = Map::from_iter([("settingsModalNavigation".to_string(), memory)]);
+                self.save_web_settings_patch(patch, "settings:navigation".to_string(), cx);
+            }
             // The desktop's bridge wraps it as `{ type: "sidebarCommand", message }` for its
             // handler, which needs the page's own window.
             SettingsModalCommand::PostMessage(message) => {
@@ -302,8 +303,9 @@ impl GhostexGpuiApp {
                 level,
                 title,
                 description,
+                undo,
             } => {
-                self.dispatch_gpui_workspace_action_toast(&level, &title, &description, cx);
+                self.show_settings_toast(&level, title, description, undo, cx);
             }
             SettingsModalCommand::PreviewAppearance(_) => {}
             SettingsModalCommand::GxserverRpc {
@@ -357,6 +359,8 @@ impl GhostexGpuiApp {
                 self.close_device_checks(cx);
             }
             SettingsModalCommand::OpenThemeEditor => self.open_web_theme_editor_modal(cx),
+            // The page has no Gx Air.
+            SettingsModalCommand::SwitchToGxMax => {}
             SettingsModalCommand::OpenThemeSettings => {
                 self.open_gpui_settings_modal(
                     GpuiAppModalKind::Settings,
@@ -364,22 +368,27 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
-            SettingsModalCommand::OpenAccounts => {
-                let switched = self.update_native_app_modal::<GpuiSettingsModalWindow, _>(
-                    GpuiAppModalKind::Settings,
-                    cx,
-                    |settings, window, cx| {
-                        settings.select_page(SettingsTabId::Accounts, window, cx)
-                    },
-                );
-                if switched.is_none() {
-                    self.open_gpui_settings_modal(
-                        GpuiAppModalKind::Settings,
-                        &json!({ "modal": "settings", "initialTab": "accounts", "type": "open" }),
-                        cx,
-                    );
-                }
-            }
+            SettingsModalCommand::OpenAccounts => self.open_gpui_settings_accounts_page(None, cx),
+        }
+    }
+
+    /// Settings › Accounts, in the Settings already open when it is.
+    pub(crate) fn open_gpui_settings_accounts_page(
+        &mut self,
+        _window: Option<&mut gpui::Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let switched = self.update_native_app_modal::<GpuiSettingsModalWindow, _>(
+            GpuiAppModalKind::Settings,
+            cx,
+            |settings, window, cx| settings.select_page(SettingsTabId::Accounts, window, cx),
+        );
+        if switched.is_none() {
+            self.open_gpui_settings_modal(
+                GpuiAppModalKind::Settings,
+                &json!({ "modal": "settings", "initialTab": "accounts", "type": "open" }),
+                cx,
+            );
         }
     }
 }

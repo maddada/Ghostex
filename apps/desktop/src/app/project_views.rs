@@ -7,7 +7,8 @@ use std::{collections::HashMap, time::Duration};
 #[derive(Default)]
 pub(crate) struct ProjectViews {
     entries: HashMap<String, Entry>,
-    pub(crate) website_editor: Option<super::project_websites::WebsiteHomeEditor>,
+    /// The address cards that are open, one for a website and project.
+    pub(crate) website_editors: Vec<super::project_websites::WebsiteHomeEditor>,
 }
 struct Entry {
     fingerprint: String,
@@ -22,6 +23,16 @@ struct Entry {
 }
 
 impl ProjectViews {
+    pub(crate) fn website_editor(
+        &self,
+        id: ExtensionId,
+        project_id: &str,
+    ) -> Option<&super::project_websites::WebsiteHomeEditor> {
+        self.website_editors
+            .iter()
+            .find(|editor| editor.is_for(id, project_id))
+    }
+
     /// Every parked website or extension page, as its entry key, project, view and page, for the
     /// idle sweep (`web_page_sleep.rs`).
     pub(crate) fn parked_views(
@@ -127,7 +138,7 @@ impl GhostexGpuiApp {
             .map(|e| &e.status)
     }
     pub(crate) fn custom_project_view_visible(&self, view: &GpuiCustomView) -> bool {
-        if !view.enabled {
+        if !view.enabled && !self.in_own_pane(TitlebarMode::Extension(view.id)) {
             return false;
         }
         if view.definition.get("source").is_none() {
@@ -271,7 +282,7 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        if action.operation == "output" {
+        if action.operation == "output" && self.view_scope().is_none() {
             self.set_active_mode(TitlebarMode::Extension(id), window, cx);
         }
         if let Some(entry) = self
@@ -294,16 +305,22 @@ impl GhostexGpuiApp {
         cx.notify();
     }
     pub(crate) fn ensure_custom_project_views(&mut self, cx: &mut gpui::Context<Self>) {
+        // What Classic knows of its project stands still while Flow is on screen. It took GitHub
+        // away again from the strip of that project. Flow asks for the strip's (view_pages.rs).
+        #[cfg(not(ghostex_web))]
+        if self.wants_strip_project() {
+            return;
+        }
         let Some(snapshot) = self.latest_sidebar_project_snapshot.as_ref() else {
             return;
         };
         let Some(project_id) = snapshot.active_project_id.as_ref().map(|id| id.0.clone()) else {
             return;
         };
-        for view in super::project_websites::website_views()
-            .into_iter()
-            .filter(|view| view.enabled)
-        {
+        for view in super::project_websites::website_views() {
+            if !view.enabled && !self.pane_holds_extension(view.id, &project_id) {
+                continue;
+            }
             let provider =
                 super::project_websites::website_provider(view.id).expect("website provider");
             let home = self.website_home(provider, &project_id);
@@ -351,10 +368,12 @@ impl GhostexGpuiApp {
                 .unwrap_or(id)
         });
         for view in gpui_custom_views_from_settings().iter().filter(|v| {
-            v.enabled
-                && v.definition.get("source").is_some()
+            v.definition.get("source").is_some()
                 && super::project_websites::website_provider(v.id).is_none()
         }) {
+            if !view.enabled && !self.pane_holds_extension(view.id, &project_id) {
+                continue;
+            }
             let key = format!("{project_id}\n{}", view.id.as_str());
             if text(&view.definition, "availability") == "selected"
                 && !view.definition["projectIds"]
@@ -379,6 +398,8 @@ impl GhostexGpuiApp {
             }
             let mut definition = view.definition.clone();
             if let Some(object) = definition.as_object_mut() {
+                // An open pane goes on when the view is turned off.
+                object.remove("enabled");
                 object.remove("projectBindings");
                 object.remove("projectIds");
             }
@@ -417,15 +438,18 @@ impl GhostexGpuiApp {
             );
             let target = target.clone();
             let project_id = project_id.clone();
+            let owner_project = project_id.clone();
             let id = view.id;
             let background = cx.background_executor().clone();
             cx.spawn(async move |this, cx| {
                 loop {
                     let request = this
                         .update(cx, |app, _cx| {
-                            let active = app.active_mode == TitlebarMode::Extension(id)
-                                && app.project_view_key(id).as_deref() == Some(key.as_str());
-                            let enabled = gpui_enabled_custom_view(id).is_some();
+                            let active = (app.active_mode == TitlebarMode::Extension(id)
+                                && app.project_view_key(id).as_deref() == Some(key.as_str()))
+                                || app.pane_shows_extension(id, &project_id);
+                            let enabled = gpui_enabled_custom_view(id).is_some()
+                                || app.pane_holds_extension(id, &project_id);
                             let request_target =
                                 match gpui_remote_project_reference_from_project_id(&project_id) {
                                     Some(remote) => Some(app.gpui_remote_gxserver_request_target(
@@ -433,6 +457,7 @@ impl GhostexGpuiApp {
                                     )?),
                                     None => None,
                                 };
+                            let kept = app.pane_is_of_project(&project_id);
                             let entry = app.project_views.entries.get_mut(&key)?;
                             if entry.fingerprint != fingerprint || !enabled {
                                 return None;
@@ -444,6 +469,7 @@ impl GhostexGpuiApp {
                                     .and_then(|s| s.active_project_id.as_ref())
                                     .map(|p| p.0.as_str())
                                     != Some(entry.project_id.as_str())
+                                && !kept
                             {
                                 return None;
                             }
@@ -480,17 +506,22 @@ impl GhostexGpuiApp {
                             if entry.fingerprint != fingerprint {
                                 return false;
                             }
-                            entry.status = match result {
+                            let status = match result {
                                 Ok(value) => value["status"].clone(),
                                 Err(error) => {
                                     json!({"state":"failed","available":id.as_str() != "storybook" || entry.status["available"].as_bool().unwrap_or(false),"error":error})
                                 }
                             };
+                            // CDXC:Extensions 2026-12-26 WHY: This asks every 2 to 15 seconds for as long as the project is open, and the answer is nearly always the one already shown. Redrawing for each one kept a still window drawing, which takes several processor cores for seconds where there is no graphics card.
+                            let changed = entry.status != status;
+                            entry.status = status;
                             app.ensure_project_workarea_runtime_cef_surfaces_for_current_context(
                                 cx,
                             );
                             app.update_project_workarea_runtime_cef_surface_visibility(cx);
-                            cx.notify();
+                            if changed {
+                                cx.notify();
+                            }
                             true
                         })
                         .unwrap_or(false);
@@ -504,6 +535,7 @@ impl GhostexGpuiApp {
                             });
                             if id.as_str() == "storybook"
                                 && app.active_mode != TitlebarMode::Extension(id)
+                                && !app.pane_shows_extension(id, &owner_project)
                                 && undetected
                             {
                                 15

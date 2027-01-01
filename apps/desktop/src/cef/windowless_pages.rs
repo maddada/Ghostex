@@ -194,14 +194,19 @@ pub(crate) fn start_windowless_pages(saved_setting: bool) {
     let _ = START.set(choice);
 }
 
-/// Whether GPUI draws on a software renderer. Linux reads GPUI's wgpu adapter, which exists once
-/// a window is open; macOS (Metal) and Windows have no software adapter check.
-fn gpui_draws_in_software() -> bool {
+/// Whether GPUI draws on a software renderer. Linux reads GPUI's wgpu adapter and Windows checks
+/// `DXGI_ADAPTER_FLAG_SOFTWARE` on GPUI's D3D11 adapter (both exist once a window is open);
+/// macOS (Metal) has no software adapter check.
+pub(crate) fn gpui_draws_in_software() -> bool {
     #[cfg(target_os = "linux")]
     {
         gpui_wgpu::WgpuContext::current().is_some_and(|context| context.is_software_adapter())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        gpui_windows::is_software_adapter().unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         false
     }
@@ -263,7 +268,7 @@ pub(crate) fn arm_blank_page_watchdog(
     }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(FIRST_FRAME_DEADLINE).await;
-        if ANY_FRAME.load(Ordering::Relaxed) || first_page_drew() {
+        if ANY_FRAME.load(Ordering::Relaxed) || first_page_drew() || super::gpu_pages_paused() {
             return;
         }
         eprintln!(

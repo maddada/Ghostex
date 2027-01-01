@@ -1,6 +1,9 @@
 use std::{env, fs, path::Path};
 
-use crate::app::helpers::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::board_gxserver::os_integration::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::process_and_constants::*;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn gpui_macos_os_integration_bundle_info() -> Option<GpuiOSIntegrationBundleInfo> {

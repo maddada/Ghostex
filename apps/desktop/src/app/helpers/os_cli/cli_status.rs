@@ -5,7 +5,15 @@ use std::{
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::os_cli::cli_install::*;
+use crate::app::helpers::os_cli::cli_settings_actions::*;
+use crate::app::helpers::os_cli::cua_driver_skill::*;
+use crate::app::helpers::os_cli::cua_driver_status::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::install_job::*;
+use crate::app::helpers::os_cli::spaceo_status::*;
 
 pub(crate) fn gpui_status_generated_at() -> String {
     gpui_iso8601_utc(SystemTime::now())
@@ -309,7 +317,6 @@ pub(crate) fn gpui_ghostex_cli_status_message_with_cua_update_check(
         "browserSkillInstalled": cua_driver_skill_installed,
         "computerUseSkillInstalled": cua_driver_skill_installed,
         "cuaAppInstalled": cua_app_installed,
-        "cuaDriverAccessibilityPermissionGranted": cua_permission_status.accessibility_granted,
         "cuaDriverInstalled": cua_driver_installed,
         /*
         CDXC:Extensions 2026-08-24:
@@ -320,9 +327,7 @@ pub(crate) fn gpui_ghostex_cli_status_message_with_cua_update_check(
         "cuaDriverInstallCommand": GPUI_TRYCUA_INSTALL_COMMAND,
         "cuaDriverLatestVersion": cua_driver_update_status.latest_version,
         "cuaDriverManagedUpdatesSupported": cfg!(target_os = "macos"),
-        "cuaDriverPermissionDetail": cua_permission_status.detail,
         "cuaDriverPath": cua_driver_path.as_ref().map(|path| gpui_path_string(path)),
-        "cuaDriverScreenRecordingPermissionGranted": cua_permission_status.screen_recording_granted,
         "cuaDriverSkillInstalled": cua_driver_skill_path.is_some(),
         "cuaDriverSkillPath": cua_driver_skill_path.as_ref().map(|path| gpui_path_string(path)),
         "cuaDriverUpdateAvailable": cua_driver_update_status.update_available,
@@ -350,7 +355,6 @@ pub(crate) fn gpui_ghostex_cli_status_message_with_cua_update_check(
     ) {
         payload.extend(spaceo);
     }
-    gpui_cua_driver_add_permission_fields(&mut payload, &cua_permission_status);
     gpui_decorate_ghostex_cli_status(&mut payload);
     payload
 }

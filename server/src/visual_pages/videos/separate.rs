@@ -20,7 +20,71 @@ use super::{
 
 /// A content-addressed, immutable copy. A temporary recording can disappear as soon as
 /// show returns. Never keep a symlink, or use a public URL based on a guessable filename.
-pub(super) fn snapshot(mut reader: impl Read) -> Result<PathBuf, String> {
+pub(super) fn snapshot(reader: impl Read) -> Result<PathBuf, String> {
+    store(
+        reader,
+        recording_kind,
+        "Use a recording in MP4, MOV, WebM or Ogg format.",
+    )
+}
+
+/// [`snapshot`] of whatever a page keeps beside itself: a recording or a picture.
+pub(super) fn snapshot_any(reader: impl Read) -> Result<PathBuf, String> {
+    store(
+        reader,
+        |first| recording_kind(first).or_else(|| picture_kind(first)),
+        "This is neither a recording nor a picture.",
+    )
+}
+
+/// Keeps a picture beside the page and returns its address. An SVG is refused: opened by its
+/// address it would be a document of Ghostex's own origin, which may run scripts.
+pub(in crate::visual_pages) fn keep_picture(bytes: &[u8]) -> Result<String, String> {
+    let file = store(bytes, picture_kind, "not a picture that can be kept")?;
+    files::stream_link(&file).ok_or_else(|| "it could not be kept".to_string())
+}
+
+fn picture_kind(first: &[u8]) -> Option<&'static str> {
+    if first.starts_with(b"\x89PNG") {
+        Some("png")
+    } else if first.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("jpg")
+    } else if first.starts_with(b"GIF8") {
+        Some("gif")
+    } else if first.starts_with(b"RIFF") && first.get(8..12) == Some(b"WEBP") {
+        Some("webp")
+    } else if first.get(4..8) == Some(b"ftyp")
+        && matches!(first.get(8..12), Some(b"avif" | b"avis" | b"mif1"))
+    {
+        Some("avif")
+    } else {
+        None
+    }
+}
+
+fn recording_kind(first: &[u8]) -> Option<&'static str> {
+    if picture_kind(first).is_some() {
+        None
+    } else if first.get(4..8) == Some(b"ftyp") {
+        Some(if first.get(8..12) == Some(b"qt  ") {
+            "mov"
+        } else {
+            "mp4"
+        })
+    } else if first.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        Some("webm")
+    } else if first.starts_with(b"OggS") {
+        Some("ogv")
+    } else {
+        None
+    }
+}
+
+fn store(
+    mut reader: impl Read,
+    kind: impl Fn(&[u8]) -> Option<&'static str>,
+    refusal: &str,
+) -> Result<PathBuf, String> {
     let dir = files::records_dir().join("clips");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
@@ -38,19 +102,7 @@ pub(super) fn snapshot(mut reader: impl Read) -> Result<PathBuf, String> {
         digest.update(&buffer[..n]);
         temp.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
     }
-    let ext = if first.get(4..8) == Some(b"ftyp") {
-        if first.get(8..12) == Some(b"qt  ") {
-            "mov"
-        } else {
-            "mp4"
-        }
-    } else if first.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-        "webm"
-    } else if first.starts_with(b"OggS") {
-        "ogv"
-    } else {
-        return Err("Use a recording in MP4, MOV, WebM or Ogg format.".into());
-    };
+    let ext = kind(&first).ok_or(refusal)?;
     let dest = dir.join(format!("{}.{ext}", hex::encode(digest.finalize())));
     if let Err(err) = temp.persist_noclobber(&dest) {
         if err.error.kind() != std::io::ErrorKind::AlreadyExists {
@@ -96,6 +148,25 @@ fn recording(src: &str, dir: &Path) -> Result<Option<PathBuf>, String> {
     snapshot(file).map(Some)
 }
 
+/// A copy of `file` in the normal colour range, when it is one a Mac's decoder fails on
+/// (convert.rs `breaks_mac_decoder`).
+pub(super) fn normal_range_copy(converter: &Converter, file: &Path) -> Option<PathBuf> {
+    if !converter
+        .probe(&file.to_string_lossy())?
+        .breaks_mac_decoder()
+    {
+        return None;
+    }
+    let done = converter.webm(
+        file,
+        Target {
+            video: true,
+            max_height: None,
+        },
+    )?;
+    snapshot(fs::File::open(done.path).ok()?).ok()
+}
+
 pub(super) fn video(
     html: &str,
     element: &MediaElement,
@@ -115,8 +186,7 @@ pub(super) fn video(
         let Some(file) = recording(&source.src, dir)? else {
             continue;
         };
-        let url = files::stream_link(&file).ok_or("Could not save this recording.")?;
-        edits.push((source.span.clone(), url.clone()));
+        let mut url = files::stream_link(&file).ok_or("Could not save this recording.")?;
         let mp4 = matches!(
             file.extension().and_then(|s| s.to_str()),
             Some("mp4" | "mov")
@@ -133,7 +203,13 @@ pub(super) fn video(
                 extra.push_str(" data-gx-native=\"1\"");
             }
             extra.push_str(&format!(" data-gx-bytes=\"{total}\""));
-            if let Some(c) = Converter::find() {
+            // Only a file it can add something for is worth fetching the converter.
+            let converter = if mp4 {
+                Converter::find()
+            } else {
+                Converter::here()
+            };
+            if let Some(c) = converter {
                 if let Some(probe) = c.probe(&file.to_string_lossy()) {
                     if mp4 && probe.video_codec.as_deref() == Some("h264") {
                         h264 = Some(url.clone());
@@ -166,9 +242,21 @@ pub(super) fn video(
                             }
                         }
                     }
-                    if probe
+                    let short = probe
                         .seconds
-                        .is_some_and(|s| s > 0. && s <= super::embed::MAX_CONVERT_SECONDS)
+                        .is_some_and(|s| s > 0. && s <= super::embed::MAX_CONVERT_SECONDS);
+                    if short && probe.breaks_mac_decoder() {
+                        // A longer one gets its copy when a reader's decoder fails (check.rs).
+                        let start = std::time::Instant::now();
+                        if let Some(link) =
+                            normal_range_copy(&c, &file).and_then(|copy| files::stream_link(&copy))
+                        {
+                            url = link;
+                            report.converted += 1;
+                            report.seconds += start.elapsed().as_secs_f64();
+                        }
+                    }
+                    if short
                         && (matches!(probe.video_codec.as_deref(), Some("h264" | "hevc"))
                             || probe.audio_codec.as_deref() == Some("aac"))
                     {
@@ -194,6 +282,7 @@ pub(super) fn video(
                 }
             }
         }
+        edits.push((source.span.clone(), url));
     }
     if let Some(url) = variant {
         extra.push_str(&format!(" data-gx-webm=\"{url}\""))

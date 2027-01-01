@@ -339,6 +339,7 @@ async fn follower_adopts_a_successor_and_delivers_its_tail() {
                 working: false,
                 agent_session_id: Some(agent_session_id),
                 agent_session_path: Some(agent_session_path),
+                native: false,
             }
         })
     };

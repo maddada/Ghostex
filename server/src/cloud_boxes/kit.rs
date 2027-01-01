@@ -42,21 +42,25 @@ fn phone_start_enabled(state: &AppState) -> bool {
 
 /// The connected providers (not `local`, which only this computer's Docker runs) with their keys.
 fn providers(state: &AppState) -> Vec<CloudKitProvider> {
-    [CloudProviderId::Instabox, CloudProviderId::Boat]
-        .into_iter()
-        .filter_map(|provider| {
-            let stored = store::read_provider(&state.paths, &provider).ok()??;
-            if stored.row.state != CloudProviderConnectionState::Connected {
-                return None;
-            }
-            let key = store::unseal(&state.paths, stored.key_sealed.as_deref()?).ok()?;
-            Some(CloudKitProvider {
-                provider,
-                key,
-                plan: stored.row.plan.clone(),
-            })
+    [
+        CloudProviderId::Instabox,
+        CloudProviderId::Boat,
+        CloudProviderId::Agent37,
+    ]
+    .into_iter()
+    .filter_map(|provider| {
+        let stored = store::read_provider(&state.paths, &provider).ok()??;
+        if stored.row.state != CloudProviderConnectionState::Connected {
+            return None;
+        }
+        let key = store::unseal(&state.paths, stored.key_sealed.as_deref()?).ok()?;
+        Some(CloudKitProvider {
+            provider,
+            key,
+            plan: stored.row.plan.clone(),
         })
-        .collect()
+    })
+    .collect()
 }
 
 /// Every project with a ready Default snapshot on a provider the kit carries.

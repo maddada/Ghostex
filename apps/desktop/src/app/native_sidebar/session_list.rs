@@ -1,11 +1,9 @@
-use std::rc::Rc;
-use std::sync::Arc;
-
 use gpui::{AnyElement, Bounds, IntoElement, Styled, canvas, point, px, size};
 
 use super::{
     appearance::SidebarAppearance,
     model::{NativeSidebarGroup, NativeSidebarSession},
+    section_rows::SessionRun,
     session_hover::SessionHoverProbes,
 };
 use crate::GhostexGpuiApp;
@@ -46,29 +44,22 @@ impl GhostexGpuiApp {
     pub(super) fn render_native_session_list(
         &self,
         group: &NativeSidebarGroup,
-        sessions: Vec<Arc<NativeSidebarSession>>,
+        run: SessionRun,
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let snapshot = self.native_sidebar.snapshot.clone();
+        let snapshot = self.native_sidebar.listed().cloned();
         let group_id = group.group_id.clone();
+        let hint_rows = self.native_sidebar.hint_rows.clone();
         let appearance = appearance.clone();
         let scale = appearance.scale;
-        let sessions: Rc<[Arc<NativeSidebarSession>]> = sessions.into();
-        let card_heights: Rc<[f32]> = sessions
-            .iter()
-            .map(|session| session_card_height(session, self.native_session_extra_lines(session)))
-            .collect();
-        // Each row's top in unscaled pixels, plus the list's total height as the last entry.
-        let mut tops: Vec<f32> = Vec::with_capacity(sessions.len() + 1);
-        let mut y = 0.0;
-        for height in card_heights.iter() {
-            tops.push(y);
-            y += height + SESSION_SPACING;
-        }
-        tops.push(y);
-        let tops: Rc<[f32]> = tops.into();
-        let height = px(y * scale);
+        let SessionRun {
+            sessions,
+            heights: card_heights,
+            tops,
+            ..
+        } = run;
+        let height = px(tops[sessions.len()] * scale);
         let view = cx.entity();
         let hover_view = view.clone();
         canvas(
@@ -139,7 +130,7 @@ impl GhostexGpuiApp {
                                 scale,
                                 tops: tops.clone(),
                                 heights: card_heights.clone(),
-                                rows: super::focus_order::SpanRows::Sessions(sessions.clone()),
+                                sessions: sessions.clone(),
                                 built: built.clone(),
                                 kept,
                             },
@@ -171,6 +162,13 @@ impl GhostexGpuiApp {
                     })
                 };
                 let inset = px(SESSION_INSET_X * scale);
+                for (index, _) in &rows {
+                    let place = Bounds::new(
+                        bounds.origin + point(inset, top_of(*index)),
+                        size(bounds.size.width - inset * 2.0, card_of(*index)),
+                    );
+                    hint_rows.note(&sessions[*index].session_id, place);
+                }
                 let hover = SessionHoverProbes::insert(
                     sessions,
                     rows.iter().map(|(index, _)| {

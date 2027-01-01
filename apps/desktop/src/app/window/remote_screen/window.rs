@@ -33,17 +33,22 @@ use std::time::Duration;
 
 use gpui::{
     AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, point, prelude::FluentBuilder as _, px, rgb, size,
+    ParentElement as _, Pixels, Render, Styled as _, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, point, prelude::FluentBuilder as _, px, rgb, size,
 };
 use serde_json::{Value, json};
 
 #[cfg(not(target_os = "linux"))]
 use super::files_panel::FILES_PANEL_WIDTH;
 use super::files_panel::{FilesEvent, FilesPanel};
+use super::key_map::{self, System};
+use super::keys_dialog::{KeysDialog, KeysDialogEvent};
 #[cfg(target_os = "linux")]
 use super::native_viewer::{NativeRemoteScreenViewer, ViewerEvent};
+#[cfg(not(target_os = "linux"))]
+use super::page_clipboard::PageClipboard;
 use super::screen_link::ScreenLink;
+use super::scroll_direction;
 use super::shared_bar::{LOCKED_STRIP_HEIGHT, PROBLEM_STRIP_HEIGHT};
 use super::shared_bar::{locked_strip, problem_card, problem_strip};
 use super::top_bar::{BarEvent, ScreenBar, ScreenCommand, TOP_BAR_HEIGHT, TRAFFIC_LIGHTS};
@@ -85,6 +90,46 @@ pub(crate) fn notify_remote_screen_windows(cx: &mut gpui::App) {
         .filter(|handle| handle.update(cx, |_, _, cx| cx.notify()).is_ok())
         .collect();
     OPEN_WINDOWS.with(|windows| *windows.borrow_mut() = open);
+}
+
+/// Whether this app currently has any Remote screen viewer window open.
+pub(crate) fn any_open(cx: &gpui::App) -> bool {
+    let open_windows = cx.windows();
+    OPEN_WINDOWS.with(|open| {
+        open.borrow().iter().any(|handle| {
+            let any: gpui::AnyWindowHandle = (*handle).into();
+            open_windows.contains(&any)
+        })
+    })
+}
+
+/// The settings were read again: the open screens follow the ones about viewing another computer
+/// at once (scroll_direction.rs, key_map.rs, clipboard_sync.rs).
+pub(crate) fn remote_screen_settings_changed(
+    settings: &crate::shared_settings::SharedSidebarSettingsSnapshot,
+    cx: &mut gpui::App,
+) {
+    super::clipboard_sync::read(settings);
+    let scrolling = scroll_direction::read(settings);
+    if !key_map::read(settings.object()) && !scrolling {
+        return;
+    }
+    // The Linux viewer looks both up as it sends.
+    #[cfg(target_os = "linux")]
+    let _ = cx;
+    // Not now: a choice in a screen's own pop-up comes while that window is being updated, and
+    // it can't be reached until that is over.
+    #[cfg(not(target_os = "linux"))]
+    cx.defer(|cx| {
+        for handle in OPEN_WINDOWS.with(|open| open.borrow().clone()) {
+            let _ = handle.update(cx, |root, _, _| {
+                if let Some(web_view) = &root.web_view {
+                    web_view.tell(&scroll_direction::for_page());
+                }
+                root.tell_keys();
+            });
+        }
+    });
 }
 
 /// Whose gxserver serves the screen.
@@ -305,6 +350,18 @@ fn refusal_words(code: &str) -> Option<&'static str> {
     })
 }
 
+/// The computer's report with the system it was viewed from, which only this side knows (no names:
+/// CDXC:RemoteScreen 2026-12-24 in server/src/remote_screen/report.rs).
+fn with_viewer(report: &str) -> String {
+    format!(
+        "{}\n\nViewed from:\n- System: {}, {}\n- Ghostex: {}\n",
+        report.trim_end(),
+        crate::crash_report::os_description(),
+        std::env::consts::ARCH,
+        crate::crash_report::APP_VERSION,
+    )
+}
+
 struct RemoteScreenWindowRoot {
     bar: Entity<ScreenBar>,
     /// Kept once opened, with the files it is moving, while `files_open` is off.
@@ -332,6 +389,9 @@ struct RemoteScreenWindowRoot {
     status_key: Option<String>,
     #[cfg(not(target_os = "linux"))]
     web_view: Option<RemoteScreenWebView>,
+    /// The clipboard shared with the viewed computer, through its page.
+    #[cfg(not(target_os = "linux"))]
+    clipboard: PageClipboard,
     #[cfg(target_os = "linux")]
     native_viewer: Option<Entity<NativeRemoteScreenViewer>>,
     /// This computer viewing itself: sound played here would be captured and played again, so its
@@ -349,6 +409,14 @@ struct RemoteScreenWindowRoot {
     _heartbeat: Option<gpui::Task<()>>,
     /// Copy fix steps was clicked (its label says Copied).
     copied: bool,
+    /// The kind of computer viewed, once it says.
+    #[cfg(not(target_os = "linux"))]
+    viewed: Option<System>,
+    /// The page takes Windows' own shortcuts, and it is getting them now.
+    #[cfg(target_os = "windows")]
+    system_keys: (bool, Option<super::system_keys::SystemKeys>),
+    /// The Remote screen keys pop-up while it is open.
+    keys_dialog: Option<(Entity<KeysDialog>, Subscription)>,
     /// The viewed computer's Picture while things move as its status last said, so the bar's
     /// own choice stands until the status moves.
     status_quality: Option<String>,
@@ -386,6 +454,31 @@ impl Render for RemoteScreenWindowRoot {
             if quality != self.status_quality {
                 self.status_quality = quality.clone();
                 self.bar.update(cx, |bar, cx| bar.set_quality(quality, cx));
+            }
+        }
+        // The helper there ended by itself: say so, in place of a picture that stands still.
+        if self.error.is_none()
+            && let (Some(key), Some(started_at_ms)) =
+                (self.status_key.as_deref(), self.started_at_ms)
+            && let Some(problem) =
+                crate::app::remote_screen_state::remote_screen_stop_problem(key, started_at_ms)
+        {
+            self.error = Some(ScreenProblem::from_status(problem));
+            self._heartbeat = None;
+            #[cfg(not(target_os = "linux"))]
+            {
+                self.web_view = None;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                self.covered = false;
+                if let Some(picture) = self.picture.take() {
+                    window.drop_image(picture).ok();
+                }
+            }
+            #[cfg(target_os = "linux")]
+            {
+                self.native_viewer = None;
             }
         }
         let partial = self.partial.is_some() && !self.waiting && self.error.is_none();
@@ -454,7 +547,7 @@ impl Render for RemoteScreenWindowRoot {
         let copied = self.copied;
         let on_copy = |fix_steps: String| {
             cx.listener(move |root: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(fix_steps.clone()));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(with_viewer(&fix_steps)));
                 root.copied = true;
                 cx.notify();
             })
@@ -539,6 +632,22 @@ impl Render for RemoteScreenWindowRoot {
                     ),
             )
             .children(picture)
+            .children(self.keys_dialog.as_ref().map(|(dialog, _)| {
+                div()
+                    .id("remote-screen-keys-overlay")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(gpui::rgba(0x00000099))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|root, _, window, cx| root.close_keys(window, cx)),
+                    )
+                    .child(dialog.clone())
+            }))
             .when(self.bar_over_screen, |root| {
                 root.child(
                     div()
@@ -625,9 +734,19 @@ impl GhostexGpuiApp {
                 "This computer".to_string(),
             ),
         };
+        remote_screen_settings_changed(
+            &crate::shared_settings::shared_sidebar_settings_snapshot(),
+            cx,
+        );
         let background = cx.background_executor().clone();
         let ending = Ending::default();
-        let handle = open_window(title, name, server.clone(), ending.clone(), cx);
+        let place = crate::app::window::opener_screen::centered_on_screen_of(
+            self.main_window_popup_owner(),
+            crate::app::app_zoom::main_window_scale(),
+            size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)),
+            cx,
+        );
+        let handle = open_window(title, name, server.clone(), ending.clone(), place, cx);
         let viewer_url_given = viewer_url.clone();
         cx.spawn(async move |_this, cx| {
             let starter = server.clone();
@@ -738,7 +857,10 @@ impl RemoteScreenWindowRoot {
                 let heard = self.hear_page(window, cx);
                 #[cfg(not(target_os = "linux"))]
                 match RemoteScreenWebView::new(window, &url, heard) {
-                    Ok(web_view) => self.web_view = Some(web_view),
+                    Ok(web_view) => {
+                        self.web_view = Some(web_view);
+                        self.share_clipboard(window, cx);
+                    }
                     Err(error) => {
                         self.error = Some(ScreenProblem::plain(format!(
                             "The screen could not be shown: {error}"
@@ -757,6 +879,7 @@ impl RemoteScreenWindowRoot {
                             root.bar.update(cx, |bar, cx| match event {
                                 ViewerEvent::Info(info) => bar.set_info(info.clone(), window, cx),
                                 ViewerEvent::SoundFailed => bar.sound_failed(window, cx),
+                                ViewerEvent::CopyTooLarge => bar.show_notice(copy_too_large(), cx),
                             })
                         },
                     ));
@@ -799,6 +922,7 @@ impl RemoteScreenWindowRoot {
                     web_view.tell(&menu);
                 }
             }
+            BarEvent::ChangeKeys => self.change_keys(window, cx),
             BarEvent::Refocus => self.focus_screen(window, cx),
         }
         cx.notify();
@@ -925,6 +1049,52 @@ impl RemoteScreenWindowRoot {
         }
     }
 
+    /// What this computer's modifier keys are on the viewed one.
+    #[cfg(not(target_os = "linux"))]
+    fn tell_keys(&self) {
+        if let (Some(web_view), Some(viewed)) = (&self.web_view, self.viewed) {
+            web_view.tell(&key_map::current(viewed).for_page());
+            #[cfg(target_os = "macos")]
+            web_view.set_plain_left_option(viewed != System::Mac);
+        }
+    }
+
+    /// Change keys…: the pop-up shows over the screen, the viewed computer's kind first.
+    fn change_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let setting = crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get(key_map::SETTING)
+            .cloned();
+        let viewed = self.bar.read(cx).info().map(|info| System::named(&info.os));
+        // The viewer is dark whatever the theme (top_bar.rs).
+        let palette = super::super::native_modal_kit::ModalPalette::resolve(false, None);
+        let dialog = cx.new(|cx| KeysDialog::new(palette, setting, viewed, window, cx));
+        let events = cx.subscribe_in(&dialog, window, |root, _, event, window, cx| match event {
+            KeysDialogEvent::Changed(setting) => save_keys(setting.clone(), cx),
+            KeysDialogEvent::Closed => root.close_keys(window, cx),
+        });
+        self.keys_dialog = Some((dialog, events));
+        #[cfg(target_os = "macos")]
+        self.step_aside(true, window, cx);
+        #[cfg(target_os = "windows")]
+        if let Some(web_view) = &self.web_view {
+            web_view.set_covered(true);
+        }
+        cx.notify();
+    }
+
+    fn close_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys_dialog = None;
+        #[cfg(target_os = "macos")]
+        self.step_aside(false, window, cx);
+        #[cfg(target_os = "windows")]
+        if let Some(web_view) = &self.web_view {
+            web_view.set_covered(false);
+        }
+        self.focus_screen(window, cx);
+        cx.notify();
+    }
+
     /// Full screen: the mouse reached the top edge, or left the bar. An open menu keeps the bar.
     fn show_bar_over_screen(&mut self, show: bool, cx: &mut Context<Self>) {
         self.mouse_at_bar = show;
@@ -933,6 +1103,73 @@ impl RemoteScreenWindowRoot {
         }
         self.bar_over_screen = show;
         cx.notify();
+    }
+
+    /// Windows' own shortcuts go to the viewed computer while its screen fills this one and has the
+    /// keyboard.
+    #[cfg(target_os = "windows")]
+    fn follow_system_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use futures::StreamExt as _;
+        let wanted = self.system_keys.0
+            && window.is_fullscreen()
+            && window.is_window_active()
+            && self.keys_dialog.is_none();
+        if wanted == self.system_keys.1.is_some() {
+            return;
+        }
+        self.system_keys.1 = None;
+        if !wanted {
+            return;
+        }
+        let Some((taken, mut keys)) = super::system_keys::SystemKeys::take() else {
+            // Not tried again on every look.
+            self.system_keys.0 = false;
+            log::warn!("remote screen: Windows' own shortcuts stay here");
+            return;
+        };
+        self.system_keys.1 = Some(taken);
+        cx.spawn(async move |root, cx| {
+            while let Some(key) = keys.next().await {
+                let open = root.update(cx, |root, _| {
+                    if let Some(web_view) = &root.web_view {
+                        web_view.tell(&key);
+                    }
+                });
+                if open.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Looks for new copies while the window is open. Dropped with the window.
+    #[cfg(not(target_os = "linux"))]
+    fn share_clipboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+        const EVERY: Duration = Duration::from_millis(100);
+        cx.spawn_in(window, async move |root, cx| {
+            loop {
+                cx.background_executor().timer(EVERY).await;
+                let open = root.update_in(cx, |root, window, cx| {
+                    #[cfg(target_os = "windows")]
+                    root.follow_system_keys(window, cx);
+                    #[cfg(not(target_os = "windows"))]
+                    let _ = window;
+                    let (command, too_large) = root.clipboard.look();
+                    if let (Some(command), Some(web_view)) = (command, &root.web_view) {
+                        web_view.tell(&command);
+                    }
+                    if too_large {
+                        root.bar
+                            .update(cx, |bar, cx| bar.show_notice(copy_too_large(), cx));
+                    }
+                });
+                if open.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Where the viewer page's messages go (the vendored page's web/src/client/host.ts).
@@ -962,9 +1199,42 @@ impl RemoteScreenWindowRoot {
     #[cfg(not(target_os = "linux"))]
     fn page_said(&mut self, message: &Value, window: &mut Window, cx: &mut Context<Self>) {
         match message["t"].as_str().unwrap_or_default() {
-            "state" => self.bar.update(cx, |bar, cx| {
-                bar.set_info(ScreenInfo::from_page(message), window, cx)
-            }),
+            "bridgeReady" => {
+                if let Some(web_view) = &self.web_view {
+                    web_view.tell(&scroll_direction::for_page());
+                }
+                self.tell_keys();
+            }
+            "state" => {
+                let info = ScreenInfo::from_page(message);
+                let viewed = Some(info.os.as_str())
+                    .filter(|os| !os.is_empty())
+                    .map(System::named);
+                if viewed.is_some() && viewed != self.viewed {
+                    self.viewed = viewed;
+                    self.tell_keys();
+                }
+                let share = info.connected && info.clipboard && !info.read_only && !self.own_screen;
+                #[cfg(target_os = "windows")]
+                {
+                    let takes = message["capabilities"]
+                        .as_array()
+                        .is_some_and(|all| all.iter().any(|able| able == "systemKeysV1"));
+                    self.system_keys.0 = takes && info.connected && !info.read_only;
+                }
+                self.clipboard.page_state(share, message);
+                self.bar
+                    .update(cx, |bar, cx| bar.set_info(info, window, cx));
+            }
+            "clipboard" | "clipboardCopied" | "clipboardResult" => {
+                if let Some(copy) = self.clipboard.page_said(message) {
+                    self.clipboard.put(copy, cx);
+                }
+            }
+            "clipTooLarge" => {
+                self.bar
+                    .update(cx, |bar, cx| bar.show_notice(copy_too_large(), cx));
+            }
             "pick" => {
                 let row = message["id"].as_u64().unwrap_or(u64::MAX) as usize;
                 self.bar.update(cx, |bar, cx| bar.pick(row, cx));
@@ -980,6 +1250,25 @@ impl RemoteScreenWindowRoot {
             _ => {}
         }
     }
+}
+
+/// Saves the choices of the Remote screen keys pop-up; the open screens follow at once.
+fn save_keys(setting: Value, cx: &mut gpui::App) {
+    let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .clone();
+    settings.insert(key_map::SETTING.to_string(), setting);
+    if let Err(error) = crate::shared_settings::write_shared_sidebar_settings_object(settings) {
+        log::warn!("remote screen: keys not saved: {error:?}");
+    }
+    remote_screen_settings_changed(
+        &crate::shared_settings::shared_sidebar_settings_snapshot(),
+        cx,
+    );
+}
+
+fn copy_too_large() -> gpui::SharedString {
+    ghostex_i18n::tr("That copy is too large to share").into()
 }
 
 /// How a window ends the lease it started without disconnecting other viewers.
@@ -1005,20 +1294,19 @@ impl Ending {
 }
 
 /// Opens the window with its waiting card. Closing it stops the stream there, once this window
-/// started one. `name` is the computer's, for the top bar.
+/// started one. `name` is the computer's, for the top bar, and `bounds` the middle of the screen it
+/// was opened from.
 fn open_window(
     title: String,
     name: String,
     server: ScreenServer,
     ending: Ending,
+    (bounds, display_id): (Bounds<Pixels>, Option<gpui::DisplayId>),
     cx: &mut gpui::App,
 ) -> Option<gpui::WindowHandle<RemoteScreenWindowRoot>> {
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)),
-            cx,
-        ))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         titlebar: Some(TitlebarOptions {
             title: Some(title.clone().into()),
             // The top bar is the title bar (top_bar.rs): the Mac's traffic lights sit in it,
@@ -1085,6 +1373,8 @@ fn open_window(
                 status_key,
                 #[cfg(not(target_os = "linux"))]
                 web_view: None,
+                #[cfg(not(target_os = "linux"))]
+                clipboard: PageClipboard::default(),
                 #[cfg(target_os = "linux")]
                 native_viewer: None,
                 own_screen,
@@ -1094,6 +1384,11 @@ fn open_window(
                 lease_id: None,
                 _heartbeat: None,
                 copied: false,
+                #[cfg(not(target_os = "linux"))]
+                viewed: None,
+                #[cfg(target_os = "windows")]
+                system_keys: (false, None),
+                keys_dialog: None,
                 status_quality: None,
                 #[cfg(target_os = "macos")]
                 covered: false,

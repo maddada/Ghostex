@@ -1,7 +1,7 @@
 pub(crate) mod agent_notes;
 pub(crate) mod canvas_migration;
 pub(crate) mod catalog;
-pub(crate) mod ext_api;
+pub mod ext_api;
 pub(crate) mod http;
 pub(crate) mod install;
 pub(crate) mod open_view;
@@ -12,6 +12,7 @@ pub(crate) mod script;
 pub(crate) mod serve;
 pub(crate) mod server_record;
 pub(crate) mod sidebar;
+pub(crate) mod sidebar_dev;
 pub(crate) mod skills;
 pub(crate) mod store;
 pub(crate) mod tokens;

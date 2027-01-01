@@ -89,7 +89,7 @@ fn ed25519_line() -> String {
 
 fn owned() -> TailnetOwnerCheck {
     TailnetOwnerCheck::Owned {
-        peer_ip: "100.71.245.28".parse().unwrap(),
+        peer_ip: "100.64.0.9".parse().unwrap(),
         node_name: "test-phone".to_string(),
     }
 }
@@ -110,10 +110,9 @@ struct Computer {
     key_lines: Mutex<Vec<String>>,
 }
 
-/// A pairing that lets a key in with Easy Connect on starts a real `tailcat serve` helper (when the
-/// computer running the tests has one). The helper runs in a process group of its own, so it
-/// outlived the test binary: every suite run left two of them running, each serving a temp folder
-/// that no longer existed. Each test's helpers stop with its computer, before the folder goes.
+/// A pairing that lets a key in with Easy Connect on starts `serve` helpers (the tests' pretend one,
+/// `test_home.rs`). A helper runs in a process group of its own, so it can outlive the test binary:
+/// each test's helpers stop with its computer, before the folder they serve goes.
 impl Drop for Computer {
     fn drop(&mut self) {
         self.state.tailcat_runtime.stop();
@@ -324,6 +323,47 @@ fn pairing_for_easy_connect_replaces_the_phones_ssh_only_entry() {
     assert_eq!(devices.len(), 1, "{devices:?}");
     assert_ne!(devices[0].id, "earlier");
     assert_eq!(devices[0].tailcat_client_key.as_deref(), Some(TAILCAT_KEY));
+}
+
+/// CDXC:RemotePairing 2026-12-26 WHY: a phone updated while its request waited asked again with a PIN and got the waiting
+/// request back, whose card shows words: the phone showed a PIN and the computer words, so nobody could compare them.
+#[test]
+fn a_phone_updated_while_it_waits_never_shows_a_pin_against_words() {
+    let (_one_at_a_time, computer) = Computer::new();
+    let phone = Phone::new();
+    let ask = |supports_pin: bool| {
+        let db = crate::storage::open_gxserver_database(&computer.state.paths).unwrap();
+        let mut body = phone.body(false);
+        body["supportsPin"] = json!(supports_pin);
+        begin_ssh_pairing(
+            &db,
+            &computer.state.remote_pairing_runtime,
+            &computer.state.security,
+            parse_ssh_pairing_params(&body).expect("params"),
+            &asks(),
+        )
+        .expect("begin")
+    };
+    let card_pin = |pending_id: &str| {
+        crate::remote_access::waiting_devices(
+            &computer.state.remote_pairing_runtime,
+            &computer.state.security,
+        )
+        .iter()
+        .find(|device| device.id == pending_id)
+        .map(|device| device.pin.clone())
+        .expect("the card waits")
+    };
+    let words = ask(false);
+    assert!(card_pin(&words.started.pending_id).is_none());
+    assert!(ask(false).reused, "the same ask keeps its request");
+    let pin = ask(true);
+    assert!(!pin.reused);
+    assert_eq!(
+        card_pin(&pin.started.pending_id),
+        Some(pin.started.pin.clone())
+    );
+    assert!(ask(true).reused);
 }
 
 #[test]

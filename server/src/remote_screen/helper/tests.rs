@@ -37,6 +37,7 @@ fn make_session_with_leases(leases: Vec<ViewerLease>) -> RunningHelper {
         // `SESSION_MUTED`; the preserve_session_state test explicitly exercises both true and false.
         preserve_session_state: true,
         clipboard_setting: None,
+        shares_clipboard: true,
         file_transfers_enabled: true,
         sound_enabled: true,
         mic_enabled: false,
@@ -401,7 +402,7 @@ async fn agent_use_keeps_the_viewers_window_scope_display_and_max_pixels() {
         std::fs::write(
             &stub,
             r#"#!/usr/bin/python3
-import http.server, json, os, sys
+import http.server, json, os, sys, threading
 port = int(next(a.split('=')[1] for a in sys.argv if a.startswith('--port=')))
 with open(os.environ['GX_TEST_LAUNCH_LOG'], 'a') as f:
     f.write(json.dumps(sys.argv[1:]) + '\n')
@@ -410,7 +411,10 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
+server = http.server.HTTPServer(('127.0.0.1', port), H)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+# Like the real helper, end when stdin closes. It closes too when the test fails or is killed.
+sys.stdin.buffer.read()
 "#,
         )
         .unwrap();
@@ -463,6 +467,7 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
             file_transfers: true,
             sound: true,
             clipboard_setting: Some(false),
+            shares_clipboard: true,
             mic: false,
             idle_timeout: Duration::from_secs(90),
             display: None,
@@ -510,6 +515,7 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
             file_transfers: true,
             sound: true,
             clipboard_setting: Some(false),
+            shares_clipboard: true,
             mic: false,
             idle_timeout: Duration::from_secs(90),
             display: Some("2".into()),

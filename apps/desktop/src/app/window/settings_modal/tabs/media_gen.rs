@@ -1,50 +1,103 @@
-//! Settings > Media Gen (id `mediaGen`): main computer selection, Direct API keys (OpenRouter,
-//! Google AI Studio, fal.ai — sealed in Vault or 1Password `op://`), subscription worker toggles
-//! (Antigravity `agy`, Codex `codex`), Main + Secondary fallback default models per kind (Image,
-//! Edit, Video), per-call video model prompt toggle, and spending guardrails ($0.25 / $5.00).
+//! Settings > Media Gen (id `mediaGen`): first what needs the user, then the gallery, what pictures,
+//! videos and sounds cost, which model makes them, the plans and the paid services behind them, and where
+//! it all is kept. Someone who has set nothing up sees what to start with instead.
+//!
+//! gxserver keeps everything on one computer (server/src/media/main_computer/); this page reads and
+//! changes it there through `/api/readMediaGen`, `/api/setMediaGenConfig` and `/api/setMediaGenKey`.
+mod cost;
+mod kept;
+mod models;
+mod opened;
+mod plan_sign_in;
+mod services;
+mod snapshot;
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests;
 
-use super::super::super::native_modal_kit::*;
-use super::super::catalog::SettingOption;
+use super::super::super::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
+use super::super::computer_title::names_computers;
+use super::super::fields::notice::{
+    SERVICE_UNREACHABLE, is_service_unreachable, service_unreachable_state, settings_notice_colors,
+};
+use super::super::fields::word_width::settings_text_width;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, SettingsPage, settings_button,
-    settings_list_item_wrapped_with_status, settings_section, settings_select, settings_text_input,
-    switch_control,
+    ButtonVariant, DropdownState, FieldStates, HasMoreMenu, Off, OpenMenu, RoomSide, SettingsPage,
+    Wait, keep_answer, last_answer, room_for, say_unread, settings_button,
+    settings_list_item_wrapped, settings_section, skeleton, unread_line, unseen, waiting_bar,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
-use gpui::prelude::FluentBuilder as _;
+use super::HoldsUnsavedInput;
+use super::agents::model::agents_from_hud;
+use super::extensions::cards::page_column_width;
+use super::extensions::place::{extension_place, open_place};
+use cost::wrapped_row;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Window, div, px,
 };
 use gpui_component::input::InputState;
-use gpui_component::{h_flex, v_flex};
+use gpui_component::v_flex;
+use opened::Opened;
+use plan_sign_in::PlanSignIn;
 use serde_json::{Value, json};
+use services::{KeyService, key_service};
+use snapshot::{Likely, Snapshot};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
+/// The page's last answers (fields/steady.rs).
+const ANSWERS: &str = "media-gen";
+/// How many cards the page had the last time: which of its two pages it was, before the first
+/// answer (`SettingsStore::skeleton_rows`).
+pub(crate) const CARDS: &str = "mediaGen/cards";
+/// The start page's, and the usual page's.
+const START_CARDS: usize = 3;
+const USUAL_CARDS: usize = 6;
+/// How many services had a key: their lines are of other lengths then.
+const KEYS: &str = "mediaGen/keys";
+/// How many computers' rows "Where everything is kept" had: one, or none.
+const COMPUTER_ROW: &str = "mediaGen/computer";
+const ICON_ALERT: &str = "modals/settings/alert-triangle.svg";
+const ICON_KEY: &str = "modals/settings/key.svg";
+const ICON_COMPUTER: &str = "modals/settings/device-desktop.svg";
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
-const SAVE_KEY_TIMEOUT: Duration = Duration::from_secs(90);
-const SAVE_CFG_TIMEOUT: Duration = Duration::from_secs(20);
+/// The plans' CLIs are started to ask whether they are signed in.
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(45);
+const SAVE_TIMEOUT: Duration = Duration::from_secs(20);
 
-const API_PROVIDERS: [(&str, &str, &str); 3] = [
-    (
-        "openrouter",
-        "OpenRouter",
-        "sk-or-... or op://vault/item/field",
-    ),
-    (
-        "gemini",
-        "Google AI Studio",
-        "AIza... or op://vault/item/field",
-    ),
-    (
-        "fal",
-        "fal.ai",
-        "key_id:key_secret or op://vault/item/field",
-    ),
-];
+/// What says how long the page is before anyone opens it. Unlike `/api/readMediaGen` it opens no
+/// saved key, which can bring up a Keychain question on a Mac; a gxserver without it refuses it.
+pub(crate) const SHAPE_ENDPOINT: &str = "/api/readMediaGenShape";
+
+/// What [`MediaGenTab::likely`] needs of an answer of `/api/readMediaGen` or [`SHAPE_ENDPOINT`], for
+/// `remember_rows`: nothing when it says too little.
+pub(crate) fn rows_of(answer: &Value) -> Vec<(&'static str, usize)> {
+    serde_json::from_value::<Snapshot>(answer.clone())
+        .map(|media| parts_of(&media))
+        .unwrap_or_default()
+}
+
+fn parts_of(media: &Snapshot) -> Vec<(&'static str, usize)> {
+    // The computer with the keys can't be reached, so only its picker is known.
+    if media.paused {
+        return Vec::new();
+    }
+    let cards = if media.starts_empty() {
+        START_CARDS
+    } else {
+        USUAL_CARDS
+    };
+    vec![
+        (CARDS, cards),
+        (KEYS, media.keys()),
+        (COMPUTER_ROW, usize::from(media.computers().is_some())),
+    ]
+}
 
 pub(crate) fn media_gen_tab_view(
     store: &Entity<SettingsStore>,
@@ -55,30 +108,59 @@ pub(crate) fn media_gen_tab_view(
         .into()
 }
 
-struct KeyRowState {
-    provider_id: &'static str,
-    input: Entity<InputState>,
-    busy: bool,
-    note: Option<(bool, String)>,
-}
-
 pub(crate) struct MediaGenTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
-    snapshot: Option<Value>,
-    loading: bool,
+    media: Option<Snapshot>,
     read_error: Option<String>,
-    keys: Vec<KeyRowState>,
-    custom_image_primary: Entity<InputState>,
-    custom_edit_primary: Entity<InputState>,
-    custom_video_primary: Entity<InputState>,
-    confirm_above_input: Entity<InputState>,
-    daily_cap_input: Entity<InputState>,
-    output_dir_input: Entity<InputState>,
-    inputs_synced: bool,
-    saving_config: bool,
-    config_note: Option<(bool, String)>,
+    /// A read is under way (`read_error` may still be the last one's).
+    reading: bool,
+    /// `media` is this visit's own answer, not what an earlier one knew.
+    fresh: bool,
+    /// Since when the page waits for its first answer.
+    wait: Wait,
+    /// Counts the reads, so an answer that a newer read overtook is dropped.
+    reads: u64,
+    /// What the page keeps until it is opened again.
+    opened: Option<Opened>,
+    /// The user set something up on the page, and the answer about it is still to come.
+    acted: bool,
+    /// The one form open on the page.
+    form: Option<OpenForm>,
+    sign_in: Option<PlanSignIn>,
+    menus: [DropdownState; models::MENU_COUNT],
+    /// The key whose ⋯ menu is open.
+    more_menu: Option<OpenMenu>,
+    /// The width of the models' table at the last frame.
+    table_width: Rc<Cell<f32>>,
     was_active: bool,
+    preview_applied: bool,
+}
+
+enum OpenForm {
+    Key(KeyForm),
+    /// "Remove the key?", by service.
+    RemoveKey(&'static str),
+    Folder(FolderForm),
+}
+
+impl OpenForm {
+    fn busy(&self) -> bool {
+        matches!(self, Self::Key(form) if form.testing)
+    }
+}
+
+struct KeyForm {
+    service: &'static KeyService,
+    input: Entity<InputState>,
+    testing: bool,
+    error: Option<String>,
+    _enter: Subscription,
+}
+
+struct FolderForm {
+    input: Entity<InputState>,
+    _enter: Subscription,
 }
 
 impl SettingsPage for MediaGenTab {
@@ -91,28 +173,20 @@ impl SettingsPage for MediaGenTab {
     }
 }
 
-fn text_field(v: &Value, key: &str) -> String {
-    v.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_string()
+impl HasMoreMenu for MediaGenTab {
+    fn open_more_menu(&mut self) -> &mut Option<OpenMenu> {
+        &mut self.more_menu
+    }
 }
 
-fn flag_field(v: &Value, key: &str) -> bool {
-    v.get(key).and_then(Value::as_bool).unwrap_or(false)
-}
-
-fn model_spec_of(v: Option<&Value>) -> String {
-    let Some(obj) = v.and_then(Value::as_object) else {
-        return String::new();
-    };
-    let p = obj.get("provider").and_then(Value::as_str).unwrap_or("");
-    let m = obj.get("model").and_then(Value::as_str).unwrap_or("");
-    if p.is_empty() || m.is_empty() {
-        String::new()
-    } else {
-        format!("{p}:{m}")
+impl HoldsUnsavedInput for MediaGenTab {
+    /// A key or a folder is being typed.
+    fn holds_unsaved_input(&self, cx: &App) -> bool {
+        match &self.form {
+            Some(OpenForm::Key(form)) => !form.input.read(cx).value().is_empty(),
+            Some(OpenForm::Folder(_)) => true,
+            Some(OpenForm::RemoveKey(_)) | None => false,
+        }
     }
 }
 
@@ -121,233 +195,138 @@ impl MediaGenTab {
         cx.observe(&store, |page: &mut Self, store, cx| {
             let active = store.read(cx).active_tab() == SettingsTabId::MediaGen;
             if active && !page.was_active {
+                page.opened = None;
+                page.fresh = false;
                 page.reload(cx);
             }
             page.was_active = active;
             cx.notify();
         })
         .detach();
-
-        let keys = API_PROVIDERS
-            .into_iter()
-            .map(|(id, _, placeholder)| KeyRowState {
-                provider_id: id,
-                input: cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .masked(true)
-                        .placeholder(placeholder)
-                }),
-                busy: false,
-                note: None,
-            })
-            .collect();
-
-        let mk_input = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
-        };
-
+        // Back from the browser or a terminal: a key, a sign-in or what was spent may be new.
+        cx.observe_window_activation(window, |page: &mut Self, window, cx| {
+            if window.is_window_active() && page.was_active {
+                page.reload(cx);
+            }
+        })
+        .detach();
         let mut page = Self {
             store,
             fields: FieldStates::default(),
-            snapshot: None,
-            loading: false,
+            media: last_answer(ANSWERS, None, "media"),
             read_error: None,
-            keys,
-            custom_image_primary: mk_input(
-                "Or type provider:model (e.g. openrouter:...)",
-                window,
-                cx,
-            ),
-            custom_edit_primary: mk_input("Or type provider:model for editing", window, cx),
-            custom_video_primary: mk_input("Or type provider:model for video", window, cx),
-            confirm_above_input: mk_input("0.25", window, cx),
-            daily_cap_input: mk_input("5.00", window, cx),
-            output_dir_input: mk_input("Default (~/.ghostex/media/files)", window, cx),
-            inputs_synced: false,
-            saving_config: false,
-            config_note: None,
+            reading: false,
+            fresh: false,
+            wait: Wait::begin(cx),
+            reads: 0,
+            opened: None,
+            acted: false,
+            form: None,
+            sign_in: None,
+            menus: Default::default(),
+            more_menu: None,
+            table_width: Rc::new(Cell::new(page_column_width(window) - models::CARD_BORDERS)),
             was_active: true,
+            preview_applied: false,
         };
         page.reload(cx);
         page
     }
 
+    /// Reads the page, and once more with whether the plans are signed in, which takes their CLIs
+    /// some seconds to say.
     fn reload(&mut self, cx: &mut Context<Self>) {
         if !self.store.read(cx).request().gxserver_rpc_available {
-            self.read_error = Some("Ghostex's background service is not reachable.".to_string());
+            self.read_error = Some(SERVICE_UNREACHABLE.to_string());
             cx.notify();
             return;
         }
-        self.loading = true;
-        self.read_error = None;
+        self.reads += 1;
+        self.reading = true;
+        self.read(self.reads, false, cx);
+        self.read(self.reads, true, cx);
+    }
+
+    fn read(&mut self, number: u64, check_sign_in: bool, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
             "/api/readMediaGen",
-            json!({}),
-            READ_TIMEOUT,
+            json!({ "checkSignIn": check_sign_in }),
+            if check_sign_in {
+                SIGN_IN_TIMEOUT
+            } else {
+                READ_TIMEOUT
+            },
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    page.loading = false;
-                    match result {
-                        Ok(value) => {
-                            page.snapshot = Some(value);
-                            page.inputs_synced = false;
-                            page.read_error = None;
-                        }
-                        Err(err) => {
-                            page.read_error = Some(err);
-                        }
-                    }
-                    cx.notify();
+                    page.received(number, check_sign_in, result, cx)
                 });
             },
             cx,
         );
     }
 
-    fn sync_inputs_if_needed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.inputs_synced {
-            return;
-        }
-        let Some(ref snap) = self.snapshot else {
-            return;
-        };
-        self.inputs_synced = true;
-        let confirm = snap
-            .pointer("/config/confirmAboveUsd")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.25);
-        let daily = snap
-            .pointer("/config/dailyCapUsd")
-            .and_then(Value::as_f64)
-            .unwrap_or(5.0);
-        let out_dir = snap
-            .pointer("/config/outputDir")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-
-        self.confirm_above_input
-            .update(cx, |i, cx| i.set_value(format!("{confirm:.2}"), window, cx));
-        self.daily_cap_input
-            .update(cx, |i, cx| i.set_value(format!("{daily:.2}"), window, cx));
-        self.output_dir_input
-            .update(cx, |i, cx| i.set_value(out_dir, window, cx));
-    }
-
-    fn save_api_key(
+    fn received(
         &mut self,
-        provider_id: &'static str,
-        remove: bool,
-        window: &mut Window,
+        number: u64,
+        checked_sign_in: bool,
+        result: Result<Value, String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(row) = self.keys.iter_mut().find(|k| k.provider_id == provider_id) else {
-            return;
-        };
-        let raw_key = row.input.read(cx).value().to_string();
-        if !remove && raw_key.trim().is_empty() {
-            row.note = Some((
-                false,
-                "Paste an API key or op:// reference first.".to_string(),
-            ));
-            cx.notify();
+        if number != self.reads {
             return;
         }
-        row.busy = true;
-        row.note = Some((
-            true,
-            if remove {
-                "Removing key...".to_string()
-            } else {
-                "Checking key with provider...".to_string()
-            },
-        ));
-        if !remove {
-            row.input
-                .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        self.reading &= checked_sign_in;
+        let read = result.and_then(|answer| {
+            serde_json::from_value::<Snapshot>(answer).map_err(|error| error.to_string())
+        });
+        match read {
+            Ok(mut media) => {
+                if !checked_sign_in {
+                    // What the plans said last stays until they are asked again.
+                    for service in &mut media.providers {
+                        service.signed_in = self
+                            .media
+                            .as_ref()
+                            .and_then(|shown| shown.service(&service.id))
+                            .and_then(|shown| shown.signed_in);
+                    }
+                }
+                self.settle_parts(&media, checked_sign_in);
+                self.remember_parts(&media, cx);
+                keep_answer(ANSWERS, None, "media", media.clone());
+                self.media = Some(media);
+                self.fresh = true;
+                self.read_error = None;
+            }
+            Err(error) if !checked_sign_in => self.read_error = Some(error),
+            Err(_) => {}
         }
         cx.notify();
-
-        let params = if remove {
-            json!({ "provider": provider_id, "remove": true })
-        } else {
-            json!({ "provider": provider_id, "apiKey": raw_key.trim() })
-        };
-        let this = cx.weak_entity();
-        store_gxserver_rpc(
-            &self.store.clone(),
-            "/api/setMediaGenKey",
-            params,
-            SAVE_KEY_TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    if let Some(row) = page.keys.iter_mut().find(|k| k.provider_id == provider_id) {
-                        row.busy = false;
-                        match result {
-                            Ok(val) => {
-                                let detail = val
-                                    .get("detail")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("Saved.")
-                                    .to_string();
-                                row.note = Some((true, detail));
-                            }
-                            Err(err) => {
-                                row.note = Some((false, err));
-                            }
-                        }
-                    }
-                    page.reload(cx);
-                });
-            },
-            cx,
-        );
     }
 
-    fn save_config_patch(&mut self, patch: Value, ok_msg: &'static str, cx: &mut Context<Self>) {
-        self.saving_config = true;
-        self.config_note = None;
-        cx.notify();
+    /// Shows the change right away. What gxserver answers after it stands, also when it said no.
+    fn change_config(&mut self, patch: Value, cx: &mut Context<Self>) {
+        // An answer that is still on its way is from before this: it would take the change back.
+        self.reads += 1;
+        if let Some(media) = &mut self.media {
+            media.change(&patch);
+            if let Some(opened) = &mut self.opened {
+                opened.limit_notice &= media.limit_reached();
+            }
+            cx.notify();
+        }
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
             "/api/setMediaGenConfig",
             patch,
-            SAVE_CFG_TIMEOUT,
+            SAVE_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    page.saving_config = false;
-                    match result {
-                        Ok(_) => {
-                            page.config_note = Some((true, ok_msg.to_string()));
-                            page.reload(cx);
-                        }
-                        Err(err) => {
-                            page.config_note = Some((false, err));
-                            cx.notify();
-                        }
-                    }
-                });
-            },
-            cx,
-        );
-    }
-
-    fn set_main_computer(&mut self, pick: String, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        store_gxserver_rpc(
-            &self.store.clone(),
-            "/api/setMediaMainComputer",
-            json!({ "pick": pick }),
-            SAVE_CFG_TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    if let Err(err) = result {
-                        page.store.update(cx, |store, cx| {
-                            store.toast("error", "Couldn't change the main computer", &err, cx)
-                        });
+                    if let Err(error) = result {
+                        page.toast_error("Not saved", &error, cx);
                     }
                     page.reload(cx);
                 });
@@ -356,757 +335,368 @@ impl MediaGenTab {
         );
     }
 
-    fn model_options(&self, kind: &str, include_none: bool) -> Vec<SettingOption> {
-        let mut opts = vec![SettingOption {
-            label: if include_none {
-                "None (no fallback)".to_string()
-            } else if kind == "video" {
-                "Unset (ask with options)".to_string()
-            } else {
-                "Unset (ask on first use)".to_string()
-            },
-            value: String::new(),
-        }];
-        let Some(ref snap) = self.snapshot else {
-            return opts;
-        };
-        let ready_set: std::collections::HashSet<String> = snap["providers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|p| flag_field(p, "ready"))
-            .map(|p| text_field(p, "id"))
-            .collect();
-
-        if let Some(models) = snap["models"].as_array() {
-            for m in models {
-                let supports = m["kinds"]
-                    .as_array()
-                    .is_some_and(|ks| ks.iter().any(|k| k.as_str() == Some(kind)));
-                if !supports {
-                    continue;
-                }
-                let spec = text_field(m, "spec");
-                let label = text_field(m, "label");
-                let price = text_field(m, "priceLabel");
-                let prov = text_field(m, "provider");
-                let ready_tag = if ready_set.contains(&prov) {
-                    ""
-                } else {
-                    " [not configured]"
-                };
-                opts.push(SettingOption {
-                    label: format!("{label} · {price}{ready_tag}"),
-                    value: spec,
-                });
-            }
-        }
-        opts
+    fn toast_error(&self, title: &str, detail: &str, cx: &mut Context<Self>) {
+        self.store
+            .update(cx, |store, cx| store.toast("error", title, detail, cx));
     }
 
-    fn main_computer_section(
+    /// What needs the user, above everything else: what was known when the page was opened.
+    fn notices(
         &mut self,
         p: &SettingsPalette,
-        window: &mut Window,
+        media: &Snapshot,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let main = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.get("mediaMain"))
-            .filter(|m| m.is_object())?
-            .clone();
-        let choices = main["choices"].as_array().cloned().unwrap_or_default();
-        let sync_main = main
-            .get("syncMain")
-            .filter(|s| s.is_object())
-            .map(|s| text_field(s, "name"))
-            .unwrap_or_else(|| "this computer".to_string());
-
-        let mut options = vec![
-            SettingOption {
-                label: format!("Auto ({sync_main})"),
-                value: "auto".to_string(),
-            },
-            SettingOption {
-                label: "This computer".to_string(),
-                value: "this".to_string(),
-            },
-        ];
-        for choice in &choices {
-            if flag_field(choice, "thisComputer") {
-                continue;
-            }
-            let name = text_field(choice, "name");
-            options.push(SettingOption {
-                label: if flag_field(choice, "connected") {
-                    name
-                } else {
-                    format!("{name} (offline)")
-                },
-                value: text_field(choice, "serverId"),
+    ) -> Vec<AnyElement> {
+        let colors = settings_notice_colors(p);
+        let Some(opened) = &self.opened else {
+            return Vec::new();
+        };
+        let mut notices = Vec::new();
+        let keys = opened.key_notices.clone();
+        if opened.limit_notice {
+            let raise = bind_press(cx, |page: &mut Self, window, cx| {
+                page.focus_day_limit(window, cx);
             });
+            let notice =
+                NoticeCard::new("media-gen-limit", ICON_ALERT, "Today's limit is reached")
+                    .body("Until midnight your agents ask you before each paid picture, video or sound. Your plans still work.")
+                    .action(NoticeAction::primary("Raise the Limit", raise))
+                    .render(&colors);
+            notices.push((media.limit_reached(), notice));
         }
-        let value = match text_field(&main, "pick").as_str() {
-            "computer" if flag_field(&main, "thisComputer") => "this".to_string(),
-            "computer" => text_field(&main, "serverId"),
-            other => other.to_string(),
+        for known in keys.into_iter().filter_map(key_service) {
+            let paste = bind_press(cx, move |page: &mut Self, window, cx| {
+                page.open_key_form(known.id, window, cx);
+            });
+            let notice = NoticeCard::new(
+                format!("media-gen-unreadable-{}", known.id),
+                ICON_KEY,
+                ghostex_i18n::tr_args("{service} needs its key again", &[("service", known.name)]),
+            )
+            .body("Ghostex can't read the saved one anymore. Paste it again to go on.")
+            .action(NoticeAction::primary("Paste Key…", paste))
+            .render(&colors);
+            let needed = (media.service(known.id)).is_some_and(|service| service.unreadable);
+            notices.push((needed, notice));
+        }
+        // One that an answer took back leaves its room, so the page under it stays where it is.
+        notices
+            .into_iter()
+            .map(|(needed, notice)| if needed { notice } else { unseen(notice) })
+            .collect()
+    }
+
+    /// Nothing is known of the page yet but what it looked like the last time: what an answer
+    /// brings is drawn as a skeleton.
+    fn waiting(&self) -> bool {
+        self.media.is_none()
+    }
+
+    /// The buttons that are there from the first frame, but need the answer to do something.
+    fn until_read(&self, cx: &App) -> Off {
+        (self.wait).off(!self.waiting(), self.read_error.is_some(), cx)
+    }
+
+    /// The page until the first answer: which parts it has, and what gives its skeletons their size.
+    fn likely(&self, cx: &App) -> Snapshot {
+        let store = self.store.read(cx);
+        let plan_on = || {
+            agents_from_hud(store.hud())
+                .iter()
+                .any(|agent| services::is_plan(&agent.agent_id))
         };
-        let status = match text_field(&main, "state").as_str() {
-            "paused" | "older" => ListItemStatus::Warning,
-            _ => ListItemStatus::Success,
-        };
-        let control = if choices.len() > 1 || !flag_field(&main, "thisComputer") {
-            Some(settings_select(
-                self,
-                p,
-                "media-gen-main-computer",
-                &options,
-                &value,
-                Some(220.0),
-                false,
-                None,
-                |page: &mut Self, pick, _w, cx| page.set_main_computer(pick, cx),
-                window,
-                cx,
-            ))
+        // Where nothing was set up, an agent whose plan makes pictures already fills the page.
+        let set_up = store.set_up_here(SettingsTabId::MediaGen);
+        let cards = if set_up || plan_on() {
+            USUAL_CARDS
         } else {
-            None
+            START_CARDS
         };
-        let msg = text_field(&main, "message");
-        let rows = vec![settings_list_item_wrapped_with_status(
-            p,
-            status,
-            "Main computer for Media Gen",
-            div()
-                .text_size(px(12.5))
-                .text_color(hsla(p.muted))
-                .child(msg)
-                .into_any_element(),
-            control,
-        )];
-        settings_section(
-            p,
-            "Main computer",
-            Some(
-                "Keys, default models, spending limits, and your unified gallery live once on the main computer."
-                    .into(),
-            ),
-            None,
-            rows,
-        )
+        Snapshot::likely(Likely {
+            start: store.skeleton_rows(CARDS, cards) <= START_CARDS,
+            keys: store.skeleton_rows(KEYS, usize::from(set_up)),
+            other_computers: store.skeleton_rows(COMPUTER_ROW, usize::from(names_computers(store)))
+                > 0,
+        })
     }
 
-    fn providers_section(
+    /// Keeps what [`Self::likely`] needs the next time: only how many there are.
+    fn remember_parts(&self, media: &Snapshot, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| {
+            for (list, rows) in parts_of(media) {
+                store.remember_rows(list, rows, cx);
+            }
+        });
+    }
+
+    /// The computer with the keys can't be reached: nothing else on the page would work.
+    fn away_section(
         &mut self,
         p: &SettingsPalette,
+        media: &Snapshot,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let providers = self
-            .snapshot
+    ) -> AnyElement {
+        let name = media
+            .media_main
             .as_ref()
-            .and_then(|s| s.get("providers"))
-            .and_then(Value::as_array)
-            .cloned()
+            .map(|main| main.name.clone())
             .unwrap_or_default();
-
-        let mut rows: Vec<AnyElement> = Vec::new();
-
-        // Direct API providers (OpenRouter, Google AI Studio, fal.ai)
-        for (idx, (prov_id, prov_label, _)) in API_PROVIDERS.into_iter().enumerate() {
-            let info = providers
-                .iter()
-                .find(|entry| text_field(entry, "id") == prov_id);
-            let configured = info.is_some_and(|i| flag_field(i, "configured"));
-            let unreadable = info.is_some_and(|i| flag_field(i, "unreadable"));
-            let badge = info
-                .map(|i| text_field(i, "costBadge"))
-                .unwrap_or_else(|| "Costs money per use".to_string());
-            let detail_text = info
-                .map(|i| text_field(i, "detail"))
-                .unwrap_or_else(|| "Not set".to_string());
-            let status = if unreadable {
-                ListItemStatus::Warning
-            } else if configured {
-                ListItemStatus::Success
-            } else {
-                ListItemStatus::Neutral
-            };
-
-            let key_input = self.keys[idx].input.clone();
-            let busy = self.keys[idx].busy;
-            let note = self.keys[idx].note.clone();
-
-            let input_el = settings_text_input(p, &key_input, Some(230.0), true, window, cx);
-            let save_btn = settings_button(
-                p,
-                SharedString::from(format!("media-save-{prov_id}")),
-                if busy {
-                    "Checking..."
-                } else if configured {
-                    "Update & Test"
-                } else {
-                    "Save & Test"
-                },
-                None,
-                ButtonVariant::Primary,
-                busy,
-                None,
-                move |page: &mut Self, window, cx| page.save_api_key(prov_id, false, window, cx),
-                cx,
-            );
-            let mut controls = h_flex()
-                .gap(px(8.0))
-                .items_center()
-                .child(input_el)
-                .child(save_btn);
-            if configured || unreadable {
-                controls = controls.child(settings_button(
-                    p,
-                    SharedString::from(format!("media-rm-{prov_id}")),
-                    "Remove",
-                    None,
-                    ButtonVariant::Ghost,
-                    busy,
-                    None,
-                    move |page: &mut Self, window, cx| page.save_api_key(prov_id, true, window, cx),
-                    cx,
-                ));
-            }
-
-            let detail = v_flex()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(hsla(p.muted))
-                        .child(format!("{badge} · {detail_text}")),
-                )
-                .when_some(note, |el, (ok, msg)| {
-                    el.child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(hsla(if ok {
-                                p.modal.success
-                            } else {
-                                p.modal.destructive
-                            }))
-                            .child(msg),
-                    )
-                })
-                .into_any_element();
-
-            rows.push(settings_list_item_wrapped_with_status(
-                p,
-                status,
-                prov_label,
-                detail,
-                Some(controls.into_any_element()),
-            ));
-        }
-
-        // Subscription workers (Antigravity agy & OpenAI codex)
-        for (prov_id, prov_label, cfg_key) in [
-            (
-                "antigravity",
-                "Antigravity worker (agy)",
-                "antigravityEnabled",
-            ),
-            ("codex", "Codex worker (codex)", "codexEnabled"),
-        ] {
-            let info = providers
-                .iter()
-                .find(|entry| text_field(entry, "id") == prov_id);
-            let ready = info.is_some_and(|i| flag_field(i, "ready"));
-            let installed = info.is_some_and(|i| flag_field(i, "configured"));
-            let enabled = info.map(|i| flag_field(i, "enabled")).unwrap_or(true);
-            let detail_text = info
-                .map(|i| text_field(i, "detail"))
-                .unwrap_or_else(|| "Checking CLI...".to_string());
-            let badge = info
-                .map(|i| text_field(i, "costBadge"))
-                .unwrap_or_else(|| "Included in your plan".to_string());
-            let status = if ready {
-                ListItemStatus::Success
-            } else if installed {
-                ListItemStatus::Neutral
-            } else {
-                ListItemStatus::Warning
-            };
-            let sw = switch_control(
-                p,
-                SharedString::from(format!("media-worker-{prov_id}")),
-                prov_label,
-                enabled,
-                self.saving_config,
-                None,
-                move |page: &mut Self, next, _w, cx| {
-                    page.save_config_patch(
-                        json!({ cfg_key: next }),
-                        "Updated subscription worker setting.",
-                        cx,
-                    );
-                },
-                cx,
-            );
-            let (sw_el, _) = sw.into_row_parts();
-            let detail = div()
-                .text_size(px(12.5))
-                .text_color(hsla(p.muted))
-                .child(format!("{badge} · {detail_text}"))
-                .into_any_element();
-            rows.push(settings_list_item_wrapped_with_status(
-                p,
-                status,
-                prov_label,
-                detail,
-                Some(sw_el),
-            ));
-        }
-
-        settings_section(
-            p,
-            "Providers & API keys",
-            Some(
-                "API keys are sealed in Ghostex Vault (or read from 1Password op:// references) on the main computer and are never visible to agents."
-                    .into(),
-            ),
-            None,
-            rows,
+        let notice = NoticeCard::new(
+            "media-gen-away",
+            ICON_COMPUTER,
+            ghostex_i18n::tr_args("Can't reach {computer}", &[("computer", &name)]),
         )
+        .body("Your keys, models and pictures are on it. Turn it on, or keep them on another computer.")
+        .render(&settings_notice_colors(p));
+        let picker = self.computer_picker(p, media, window, cx).map(|dropdown| {
+            wrapped_row(
+                p,
+                "Computer",
+                "Another computer starts with its own keys and pictures.".into(),
+                dropdown,
+            )
+        });
+        v_flex()
+            .w_full()
+            .gap(px(16.0))
+            .child(notice)
+            .children(settings_section(
+                p,
+                "",
+                None,
+                None,
+                picker.into_iter().collect(),
+            ))
+            .into_any_element()
     }
 
-    fn defaults_section(
+    /// "Your pictures, videos and sounds", with the button to where they are made and kept.
+    fn gallery_row(
+        &mut self,
+        p: &SettingsPalette,
+        media: &Snapshot,
+        main_button: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (message, place) = extension_place(self, "mediaGen", cx)?;
+        let made = match media.made() {
+            0 => ghostex_i18n::tr("None yet.").to_string(),
+            made => ghostex_i18n::tr_args("{count} so far.", &[("count", &made.to_string())]),
+        };
+        let open = settings_button(
+            p,
+            "media-gen-open",
+            "Open Media Gen",
+            None,
+            if main_button {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Outline
+            },
+            false,
+            None,
+            move |page: &mut Self, window, cx| open_place(page, message.clone(), window, cx),
+            cx,
+        );
+        let line = format!("{made} {}", ghostex_i18n::tr(place));
+        let line = if self.waiting() {
+            words_to_come(p, line, 0.0, LINE, window)
+        } else {
+            line.into_any_element()
+        };
+        Some(settings_list_item_wrapped(
+            p,
+            ghostex_i18n::tr("Your pictures, videos and sounds").to_string(),
+            line,
+            Some(open),
+        ))
+    }
+
+    fn blocks(
         &mut self,
         p: &SettingsPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let snap = self.snapshot.clone().unwrap_or(Value::Null);
-        let mut rows: Vec<AnyElement> = Vec::new();
-
-        for (kind, title, custom_input) in [
-            (
-                "image",
-                "Image generation",
-                self.custom_image_primary.clone(),
-            ),
-            ("edit", "Image editing", self.custom_edit_primary.clone()),
-            (
-                "video",
-                "Video generation",
-                self.custom_video_primary.clone(),
-            ),
-        ] {
-            let cur_primary = model_spec_of(snap.pointer(&format!("/config/{kind}/primary")));
-            let cur_secondary = model_spec_of(snap.pointer(&format!("/config/{kind}/secondary")));
-
-            let mut primary_opts = self.model_options(kind, false);
-            if !cur_primary.is_empty() && !primary_opts.iter().any(|o| o.value == cur_primary) {
-                primary_opts.push(SettingOption {
-                    label: format!("Custom: {cur_primary}"),
-                    value: cur_primary.clone(),
-                });
+    ) -> Vec<PageBlock> {
+        let error = self.read_error.clone();
+        let unreachable = error.as_deref().is_some_and(is_service_unreachable);
+        let media = match self.media.clone() {
+            Some(media) => media,
+            None if unreachable => return vec![PageBlock::plain(self.no_answer(p, cx))],
+            None => self.likely(cx),
+        };
+        let mut blocks = self.parts(p, &media, window, cx);
+        let Some(error) = error else {
+            return blocks;
+        };
+        // What was known stays, to look at only.
+        if !self.waiting() && !self.fresh {
+            for block in &mut blocks {
+                let shown = std::mem::replace(&mut block.element, gpui::Empty.into_any_element());
+                block.element = only_shown(shown);
             }
-            let mut secondary_opts = self.model_options(kind, true);
-            if !cur_secondary.is_empty() && !secondary_opts.iter().any(|o| o.value == cur_secondary)
-            {
-                secondary_opts.push(SettingOption {
-                    label: format!("Custom: {cur_secondary}"),
-                    value: cur_secondary.clone(),
-                });
-            }
-
-            let primary_sel = settings_select(
-                self,
-                p,
-                SharedString::from(format!("media-primary-{kind}")),
-                &primary_opts,
-                &cur_primary,
-                Some(270.0),
-                self.saving_config,
-                None,
-                move |page: &mut Self, picked, _w, cx| {
-                    let val = if picked.is_empty() {
-                        Value::Null
-                    } else {
-                        json!(picked)
-                    };
-                    page.save_config_patch(
-                        json!({ "kind": kind, "primary": val }),
-                        "Saved main model.",
-                        cx,
-                    );
-                },
-                window,
-                cx,
-            );
-            let secondary_sel = settings_select(
-                self,
-                p,
-                SharedString::from(format!("media-secondary-{kind}")),
-                &secondary_opts,
-                &cur_secondary,
-                Some(270.0),
-                self.saving_config,
-                None,
-                move |page: &mut Self, picked, _w, cx| {
-                    let val = if picked.is_empty() {
-                        Value::Null
-                    } else {
-                        json!(picked)
-                    };
-                    page.save_config_patch(
-                        json!({ "kind": kind, "secondary": val }),
-                        "Saved secondary fallback model.",
-                        cx,
-                    );
-                },
-                window,
-                cx,
-            );
-
-            let custom_el = settings_text_input(p, &custom_input, Some(220.0), true, window, cx);
-            let custom_input_for_btn = custom_input.clone();
-            let set_custom_btn = settings_button(
-                p,
-                SharedString::from(format!("media-custom-btn-{kind}")),
-                "Use custom",
-                None,
-                ButtonVariant::Secondary,
-                self.saving_config,
-                None,
-                move |page: &mut Self, _w, cx| {
-                    let raw = custom_input_for_btn.read(cx).value().trim().to_string();
-                    if raw.is_empty() {
-                        return;
-                    }
-                    page.save_config_patch(
-                        json!({ "kind": kind, "primary": raw }),
-                        "Saved custom main model.",
-                        cx,
-                    );
-                },
-                cx,
-            );
-
-            let detail =
-                v_flex()
-                    .gap(px(8.0))
-                    .child(div().text_size(px(12.5)).text_color(hsla(p.muted)).child(
-                        "Main runs first; if it fails, Ghostex automatically tries Secondary.",
-                    ))
-                    .child(
-                        h_flex()
-                            .gap(px(10.0))
-                            .flex_wrap()
-                            .items_center()
-                            .child(
-                                v_flex()
-                                    .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(hsla(p.muted))
-                                            .child("Main model"),
-                                    )
-                                    .child(primary_sel),
-                            )
-                            .child(
-                                v_flex()
-                                    .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(hsla(p.muted))
-                                            .child("Secondary fallback"),
-                                    )
-                                    .child(secondary_sel),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(8.0))
-                            .items_center()
-                            .child(custom_el)
-                            .child(set_custom_btn),
-                    )
-                    .into_any_element();
-
-            rows.push(settings_list_item_wrapped_with_status(
-                p,
-                if cur_primary.is_empty() {
-                    ListItemStatus::Neutral
-                } else {
-                    ListItemStatus::Success
-                },
-                title,
-                detail,
-                None,
-            ));
         }
+        if unreachable {
+            blocks.push(PageBlock {
+                margin_top: 12.0,
+                ..PageBlock::plain(self.no_answer(p, cx))
+            });
+        } else {
+            let line = unread_line(
+                p,
+                "media-gen-unread",
+                &error,
+                self.reading,
+                |page: &mut Self, _window, cx| page.reload(cx),
+                cx,
+            );
+            say_unread(line, cx);
+        }
+        blocks
+    }
 
-        // Video ask-every-time switch
-        let video_ask = snap
-            .pointer("/config/videoAskBeforePick")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let sw = switch_control(
-            p,
-            "media-video-ask-each-time",
-            "Ask which video model to use each time",
-            video_ask,
-            self.saving_config,
-            None,
-            |page: &mut Self, next, _w, cx| {
-                page.save_config_patch(
-                    json!({ "videoAskBeforePick": next }),
-                    "Saved video picker setting.",
-                    cx,
-                );
-            },
-            cx,
+    /// The page's parts, with skeletons in them until the first answer.
+    fn parts(
+        &mut self,
+        p: &SettingsPalette,
+        media: &Snapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<PageBlock> {
+        if media.paused {
+            return vec![PageBlock::section(
+                "mediaGenMainComputer",
+                self.away_section(p, media, window, cx),
+            )];
+        }
+        let first_visit = if self.waiting() {
+            media.first_visit()
+        } else {
+            self.opened
+                .get_or_insert_with(|| Opened::known(media))
+                .first_visit
+        };
+        let mut blocks: Vec<PageBlock> = self
+            .notices(p, media, cx)
+            .into_iter()
+            .map(|notice| PageBlock {
+                margin_top: 12.0,
+                ..PageBlock::plain(notice)
+            })
+            .collect();
+        let mut section = |anchor: &str, element: Option<gpui::Div>| {
+            blocks.extend(element.map(|element| PageBlock::section(anchor, element)));
+        };
+        if first_visit {
+            let [plans, keys] = self.start_sections(p, media, window, cx);
+            section("mediaGenPlans", plans);
+            section("mediaGenProviders", keys);
+            let gallery = self.gallery_row(p, media, false, window, cx);
+            section(
+                "mediaGenMainComputer",
+                self.kept_section(p, media, gallery, window, cx),
+            );
+            return blocks;
+        }
+        let gallery = self.gallery_row(p, media, true, window, cx);
+        section(
+            "mediaGenOpen",
+            settings_section(p, "", None, None, gallery.into_iter().collect()),
         );
-        let (sw_el, _) = sw.into_row_parts();
-        rows.push(settings_list_item_wrapped_with_status(
+        section("mediaGenSpending", self.cost_section(p, media, window, cx));
+        section(
+            "mediaGenDefaults",
+            self.models_section(p, media, window, cx),
+        );
+        section("mediaGenPlans", self.plans_section(p, media, window, cx));
+        section("mediaGenProviders", self.keys_section(p, media, window, cx));
+        section(
+            "mediaGenMainComputer",
+            self.kept_section(p, media, None, window, cx),
+        );
+        blocks
+    }
+
+    /// Ghostex's background service isn't there at all.
+    fn no_answer(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        service_unreachable_state(
             p,
-            if video_ask {
-                ListItemStatus::Success
-            } else {
-                ListItemStatus::Neutral
-            },
-            "Ask which video model each time (recommended)",
+            "media-gen-unreachable",
+            |page: &mut Self, _window, cx| page.reload(cx),
+            cx,
+        )
+    }
+
+    /// The preview binary's states that no answer reaches (bin/native_modal_demo).
+    fn apply_preview_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_applied || self.media.is_none() {
+            return;
+        }
+        self.preview_applied = true;
+        match self.store.read(cx).request().preview_state.as_deref() {
+            Some("media-gen-add-key") => self.open_key_form("gemini", window, cx),
+            Some("media-gen-remove-key") => self.form = Some(OpenForm::RemoveKey("openrouter")),
+            _ => {}
+        }
+    }
+}
+
+/// The size and the height of a row's quiet line.
+const LINE: (f32, f32) = (13.0, 18.2);
+
+/// Words that are still to come: a quiet bar as long as `likely`, which starts `after` its place's
+/// left end, in the room `likely` takes.
+fn words_to_come(
+    p: &SettingsPalette,
+    likely: String,
+    after: f32,
+    (size, line_height): (f32, f32),
+    window: &Window,
+) -> AnyElement {
+    let width = after + settings_text_width(&likely, size, FontWeight::NORMAL, window);
+    room_for(
+        RoomSide::Start,
+        Some(waiting_bar(p, width, line_height).into_any_element()),
+        vec![
             div()
-                .text_size(px(12.5))
-                .text_color(hsla(p.muted))
-                .child("Because video quality and price vary widely across OpenRouter, fal.ai, and Google AI Studio, show options with prices in chat before generating.")
+                .min_w_0()
+                .pl(px(after))
+                .text_size(px(size))
+                .line_height(px(line_height))
+                .child(likely)
                 .into_any_element(),
-            Some(sw_el),
-        ));
+        ],
+    )
+    .into_any_element()
+}
 
-        settings_section(
-            p,
-            "Default models (Main & Secondary fallback)",
-            Some(
-                "Leave unset to have Ghostex ask you in chat on first use (with options + write-your-own) and save your pick."
-                    .into(),
-            ),
-            None,
-            rows,
-        )
+/// `control` once it is known, else a skeleton as large as it.
+fn control_to_come(p: &SettingsPalette, waiting: bool, control: AnyElement) -> AnyElement {
+    if waiting {
+        skeleton(p, control).into_any_element()
+    } else {
+        control
     }
+}
 
-    fn spending_section(
-        &mut self,
-        p: &SettingsPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let today_spend = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.get("todaySpendUsd"))
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
-        let daily_cap = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.pointer("/config/dailyCapUsd"))
-            .and_then(Value::as_f64)
-            .unwrap_or(5.0);
-        let total_items = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.get("totalCount"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let effective_dir = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.get("effectiveOutputDir"))
-            .and_then(Value::as_str)
-            .unwrap_or("~/.ghostex/media/files")
-            .to_string();
-
-        let confirm_el =
-            settings_text_input(p, &self.confirm_above_input, Some(96.0), true, window, cx);
-        let cap_el = settings_text_input(p, &self.daily_cap_input, Some(96.0), true, window, cx);
-        let out_el = settings_text_input(p, &self.output_dir_input, Some(280.0), true, window, cx);
-
-        let save_btn = settings_button(
-            p,
-            "media-save-guardrails",
-            if self.saving_config {
-                "Saving..."
-            } else {
-                "Save limits & folder"
-            },
-            None,
-            ButtonVariant::Primary,
-            self.saving_config,
-            None,
-            |page: &mut Self, _w, cx| {
-                let confirm: f64 = page
-                    .confirm_above_input
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .trim_start_matches('$')
-                    .parse()
-                    .unwrap_or(0.25);
-                let daily: f64 = page
-                    .daily_cap_input
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .trim_start_matches('$')
-                    .parse()
-                    .unwrap_or(5.0);
-                let out_raw = page.output_dir_input.read(cx).value().trim().to_string();
-                let out_val = if out_raw.is_empty() {
-                    Value::Null
-                } else {
-                    json!(out_raw)
-                };
-                page.save_config_patch(
-                    json!({
-                        "confirmAboveUsd": confirm,
-                        "dailyCapUsd": daily,
-                        "outputDir": out_val,
-                    }),
-                    "Saved spending guardrails and save folder.",
-                    cx,
-                );
-            },
-            cx,
-        );
-
-        let rows = vec![
-            settings_list_item_wrapped_with_status(
-                p,
-                if today_spend >= daily_cap && daily_cap > 0.0 {
-                    ListItemStatus::Warning
-                } else {
-                    ListItemStatus::Success
-                },
-                "Paid spend guardrails",
-                v_flex()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(hsla(p.muted))
-                            .child(format!(
-                                "Today's paid spend: ${today_spend:.2} of ${daily_cap:.2} daily cap ({total_items} items in main gallery). Antigravity and Codex workers count as $0."
-                            )),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(14.0))
-                            .flex_wrap()
-                            .items_end()
-                            .child(
-                                v_flex()
-                                    .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(hsla(p.muted))
-                                            .child("Confirm single call above ($)"),
-                                    )
-                                    .child(confirm_el),
-                            )
-                            .child(
-                                v_flex()
-                                    .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(hsla(p.muted))
-                                            .child("Daily spending cap ($)"),
-                                    )
-                                    .child(cap_el),
-                            ),
-                    )
-                    .into_any_element(),
-                None,
-            ),
-            settings_list_item_wrapped_with_status(
-                p,
-                ListItemStatus::Neutral,
-                "Gallery save folder (on main computer)",
-                v_flex()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(hsla(p.muted))
-                            .child(format!("Currently saving to: {effective_dir}")),
-                    )
-                    .child(h_flex().gap(px(8.0)).items_center().child(out_el).child(save_btn))
-                    .when_some(self.config_note.clone(), |el, (ok, msg)| {
-                        el.child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(hsla(if ok {
-                                    p.modal.success
-                                } else {
-                                    p.modal.destructive
-                                }))
-                                .child(msg),
-                        )
-                    })
-                    .into_any_element(),
-                None,
-            ),
-        ];
-
-        settings_section(
-            p,
-            "Spending guardrails & gallery",
-            Some(
-                "All generations from every computer are saved in the main computer's Media Gen gallery (open Media Gen from the left rail)."
-                    .into(),
-            ),
-            None,
-            rows,
-        )
-    }
+/// What an earlier visit knew, while gxserver doesn't answer: to look at, not to change.
+fn only_shown(element: AnyElement) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .opacity(0.6)
+        .child(element)
+        .child(div().absolute().inset_0().occlude())
+        .into_any_element()
 }
 
 impl Render for MediaGenTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_inputs_if_needed(window, cx);
+        self.apply_preview_state(window, cx);
         let p = self.store.read(cx).palette();
-        let mut blocks: Vec<PageBlock> = Vec::new();
-
-        if let Some(ref err) = self.read_error {
-            blocks.push(PageBlock::plain(
-                div()
-                    .p(px(12.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(hsla(p.modal.destructive))
-                    .text_size(px(12.5))
-                    .text_color(hsla(p.modal.destructive))
-                    .child(err.clone()),
-            ));
-        }
-
-        if let Some(sec) = self.main_computer_section(&p, window, cx) {
-            blocks.push(PageBlock::section("mediaGenMainComputer", sec));
-        }
-        if let Some(sec) = self.providers_section(&p, window, cx) {
-            blocks.push(PageBlock::section("mediaGenProviders", sec));
-        }
-        if let Some(sec) = self.defaults_section(&p, window, cx) {
-            blocks.push(PageBlock::section("mediaGenDefaults", sec));
-        }
-        if let Some(sec) = self.spending_section(&p, window, cx) {
-            blocks.push(PageBlock::section("mediaGenSpending", sec));
-        }
-
+        let blocks = self.blocks(&p, window, cx);
         settings_page(&self.store, SettingsTabId::MediaGen, &p, blocks, cx)
     }
 }

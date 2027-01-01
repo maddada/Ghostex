@@ -16,13 +16,15 @@ export type SessionChatTextEditCommand =
   | 'lineEnd';
 
 /**
- * CDXC:SessionChat 2026-09-08 DECISION:
- * User: Ctrl+U, Ctrl+K, Ctrl+Y, Ctrl+E, and Ctrl+A behave like the terminal in the chat input.
+ * CDXC:SessionChat 2026-12-25 DECISION:
+ * User: Ctrl+U, Ctrl+K, Ctrl+Y, Ctrl+E, and Ctrl+A behave like the terminal in the chat input (2026-09-08); on Windows and Linux deleting to the end of the line is Ctrl+Shift+K instead, because the user picked that Ctrl+K opens the search there.
  * Use logical line boundaries, retain killed text for yank, and keep Cmd+A as select-all.
  */
 export function sessionChatTerminalShortcut(event: SessionChatComposerKeyEvent): SessionChatTextEditCommand | null {
-  if (event.isComposing || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
-  switch (shortcutKeyFromKeyboardEvent(event)) {
+  if (event.isComposing || !event.ctrlKey || event.metaKey || event.altKey) return null;
+  const key = shortcutKeyFromKeyboardEvent(event);
+  if (event.shiftKey !== (key === 'k' && detectghostexHotkeyPlatform() !== 'mac')) return null;
+  switch (key) {
     case 'u':
       return 'killLineLeft';
     case 'k':

@@ -814,9 +814,34 @@ impl GhostexGpuiApp {
                     );
                 }),
             )
+            .on_action(
+                cx.listener(|this, action: &DuplicateBrowserTab, window, cx| {
+                    this.duplicate_browser_tab(
+                        BrowserPaneId(action.pane_id),
+                        BrowserTabId(action.tab_id),
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .on_action(
+                cx.listener(|this, action: &ReopenClosedBrowserTab, window, cx| {
+                    this.reopen_closed_browser_tab(
+                        BrowserPaneId(action.pane_id),
+                        BrowserTabId(action.tab_id),
+                        window,
+                        cx,
+                    );
+                }),
+            )
             .on_action(cx.listener(|this, action: &PopOutBrowserTab, _window, cx| {
                 this.pop_out_browser_tab(BrowserTabId(action.tab_id), cx);
             }))
+            .on_action(
+                cx.listener(|this, action: &ToggleBrowserTabMuted, _window, cx| {
+                    this.toggle_browser_tab_muted(BrowserTabId(action.tab_id), cx);
+                }),
+            )
             .on_action(cx.listener(|this, action: &SleepBrowserTabInPane, _window, cx| {
                 this.sleep_browser_tab_from_action(
                     BrowserPaneId(action.pane_id),
@@ -825,7 +850,8 @@ impl GhostexGpuiApp {
                 );
             }))
             .on_action(cx.listener(|this, _: &ToggleAnnotate, window, cx| {
-                if this.active_mode == TitlebarMode::Browser {
+                // In Flow this page is Classic's, behind it.
+                if this.active_mode == TitlebarMode::Browser && !this.islands_on() {
                     this.run_browser_feedback_tool_from_toolbar(
                         this.browser_tabs.focused_pane,
                         window,

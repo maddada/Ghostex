@@ -48,24 +48,49 @@ impl GhostexGpuiApp {
             .collect();
         let now = now_ms();
         let host = &mut self.gx_store.indicators;
-        host.models.retain(|machine, _| machines.contains(machine));
+        // Move disconnected machines' models out so dropping their cached groups/cores happens
+        // off the UI main thread.
+        let mut removed_models: Vec<SidebarViewModel> = Vec::new();
+        let removed_keys: Vec<MachineId> = host
+            .models
+            .keys()
+            .filter(|machine| !machines.contains(*machine))
+            .cloned()
+            .collect();
+        for key in removed_keys {
+            if let Some(model) = host.models.remove(&key) {
+                removed_models.push(model);
+            }
+        }
         let machines_moved = host.last_machines != machines;
         let mut any_changed = machines_moved || host.posted_status.is_none();
+        let mut retired_caches: Vec<ghostex_gx_core::RetiredSidebarCache> = Vec::new();
         for machine in &machines {
-            let inputs = neutral_indicator_inputs(list_inputs, machine);
+            let mut inputs = neutral_indicator_inputs(list_inputs, machine);
+            // Status indicators never read git diff stats; clearing them avoids rebuilding
+            // `groups_only` models on every background git diff poll.
+            inputs.host.project_diff_stats.clear();
             // Narrow to this machine's changes so a remote delta does not re-run
             // `SidebarViewModel::update` on local or untouched remote computers.
             let machine_changes = changes.for_machine(machine);
             // Only the groups are read (`indicator_candidates`), so the list is never laid out.
-            any_changed |= host
+            let (changed, retired) = host
                 .models
                 .entry(machine.clone())
                 .or_insert_with(SidebarViewModel::groups_only)
-                .update(&self.gx_store.core, &inputs, &machine_changes, now);
+                .update_deferring_drops(&self.gx_store.core, &inputs, &machine_changes, now);
+            any_changed |= changed;
+            if !retired.is_empty() {
+                retired_caches.push(retired);
+            }
+        }
+        if !removed_models.is_empty() || !retired_caches.is_empty() {
+            super::super::defer_background_drop((removed_models, retired_caches), cx);
         }
         if !any_changed {
             return;
         }
+        let host = &mut self.gx_store.indicators;
         host.last_machines = machines.clone();
         let models: Vec<(MachineId, &SidebarViewModel)> = machines
             .iter()

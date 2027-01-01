@@ -45,7 +45,7 @@ const ALREADY_SAVED: &str = "already registered";
 /// `auth.json` from there once Codex exits. The shim runs the real Codex with the same arguments and
 /// keeps a copy of that `auth.json`; on replay it writes the kept copy there instead, so xswap saves
 /// the same login again without a browser.
-pub(crate) fn shim() -> Option<i32> {
+pub fn shim() -> Option<i32> {
     let keep = PathBuf::from(std::env::var_os(SHIM_KEEP)?);
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if !args.iter().any(|arg| arg == "login") {

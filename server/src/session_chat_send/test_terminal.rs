@@ -11,6 +11,8 @@ use super::constants::{AGENT_TUI_CLEAR_INPUT_LINE, BRACKETED_PASTE_END, BRACKETE
 pub(crate) struct TestTerminal {
     /// `None` draws the input box; `Some` returns the fixed screen, with `Some(None)` unreadable.
     pub(crate) screen: Option<Option<String>>,
+    /// It ended. `screen` is `Some(None)` then.
+    pub(crate) gone: bool,
     /// How often the screen was read.
     pub(crate) captures: usize,
     /// What the input box shows.
@@ -27,6 +29,12 @@ pub(crate) struct TestTerminal {
     pub(crate) writes: Vec<String>,
     /// The screen the first write leaves behind: an agent's dialog closing on its answer.
     pub(crate) screen_after_write: Option<String>,
+    /// Draw Claude Code's input box instead of OMP's, and take Claude's keys.
+    pub(crate) claude: bool,
+    /// What Claude's empty input box shows after its marker: its example, with its styles.
+    pub(crate) claude_example: String,
+    /// Claude does not act on a Ctrl+C while the test runs.
+    pub(crate) ignores_interrupt: bool,
 }
 
 thread_local! {
@@ -39,6 +47,11 @@ pub(crate) fn open(name: &str, terminal: TestTerminal) {
     TERMINALS.with(|terminals| {
         terminals.borrow_mut().insert(name.to_string(), terminal);
     });
+}
+
+/// Whether no process of the terminal opened as `name` is left; `None` when it is no test terminal.
+pub(crate) fn is_gone(name: &str) -> Option<bool> {
+    TERMINALS.with(|terminals| terminals.borrow().get(name).map(|terminal| terminal.gone))
 }
 
 /// The terminal opened as `name`, as it is now.
@@ -58,6 +71,16 @@ pub(super) fn capture(name: &str) -> Option<Option<String>> {
             return Some(screen.clone());
         }
         let rule = "\u{2500}".repeat(40);
+        if terminal.claude {
+            let shown = if terminal.input.is_empty() {
+                terminal.claude_example.clone()
+            } else {
+                terminal.input.replace(['\r', '\n'], "\n  ")
+            };
+            return Some(Some(format!(
+                " Ready when you are.\n\n{rule}\n\u{276f}\u{a0}{shown}\n{rule}\n  \u{23f5}\u{23f5} auto mode on (shift+tab to cycle)"
+            )));
+        }
         Some(Some(format!(
             " Ready when you are.\n\n{rule}\n {}\n{rule}\n \u{2b22} Opus 5.5 \u{b7} \u{25d2} high",
             terminal.input
@@ -101,6 +124,12 @@ pub(super) fn write(name: &str, payload: &str) -> Option<Result<(), String>> {
             }
         } else if payload == AGENT_TUI_CLEAR_INPUT_LINE {
             terminal.input.clear();
+        } else if terminal.claude && payload == "\u{3}" {
+            if !terminal.ignores_interrupt {
+                terminal.input.clear();
+            }
+        } else if terminal.claude && !payload.chars().any(char::is_control) {
+            terminal.input.push_str(payload);
         }
         Some(Ok(()))
     })

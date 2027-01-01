@@ -135,3 +135,92 @@ describe('publish-component.mjs --metadata-only with --require-sha256-sidecars',
     });
   });
 });
+
+describe('optional component seal scripts under a build-only run', () => {
+  const optionalSealScripts = [
+    {
+      args: (manifest) => ['linux-x64', manifest],
+      name: 'collab',
+      optionalEnv: 'GHOSTEX_COLLAB_OPTIONAL',
+      script: 'tooling/collab/seal-component.sh',
+      sealEnv: 'GHOSTEX_COLLAB_SEAL',
+      waitEnv: 'GHOSTEX_COLLAB_WAIT_SECONDS',
+    },
+    {
+      args: (manifest) => ['linux-x64', manifest],
+      name: 'storage',
+      optionalEnv: 'GHOSTEX_STORAGE_OPTIONAL',
+      script: 'tooling/storage/seal-component.sh',
+      sealEnv: 'GHOSTEX_STORAGE_SEAL',
+      waitEnv: 'GHOSTEX_STORAGE_WAIT_SECONDS',
+    },
+    {
+      args: (manifest) => ['linux-x64', manifest],
+      name: 'code-grammars',
+      optionalEnv: 'GHOSTEX_CODE_GRAMMARS_OPTIONAL',
+      script: 'tooling/code-grammars/seal-component.sh',
+      sealEnv: 'GHOSTEX_CODE_GRAMMARS_SEAL',
+      waitEnv: 'GHOSTEX_CODE_GRAMMARS_WAIT_SECONDS',
+    },
+    {
+      args: (manifest) => [manifest],
+      name: 'languages',
+      optionalEnv: 'GHOSTEX_LANGUAGES_OPTIONAL',
+      script: 'tooling/i18n/seal-languages.sh',
+      sealEnv: 'GHOSTEX_LANGUAGES_SEAL',
+      waitEnv: 'GHOSTEX_LANGUAGES_WAIT_SECONDS',
+    },
+  ];
+
+  test.each(optionalSealScripts)(
+    '$name defaults wait to 0 when $optionalEnv=1 and keeps 1800 for real releases',
+    ({ args, optionalEnv, script, sealEnv, waitEnv }) => {
+      const content = readFileSync(path.join(repoRoot, script), 'utf8');
+      expect(content).toContain(`default_wait=1800`);
+      expect(content).toContain(`[ "\${${optionalEnv}:-0}" = 1 ] && default_wait=0`);
+      expect(content).toContain(`wait_seconds="\${${waitEnv}:-$default_wait}"`);
+
+      // Execute the script with a stubbed `gh` (always 404) and `node` returning a fixed version
+      // so the test proves OPTIONAL=1 checks once and exits 0 without sleeping 1800s.
+      const root = temporaryRoot();
+      const binDir = path.join(root, 'bin');
+      mkdirSync(binDir);
+      const ghLog = path.join(root, 'gh.log');
+      const gh = path.join(binDir, 'gh');
+      writeFileSync(gh, `#!/bin/sh\necho "$@" >> "${ghLog}"\nexit 1\n`);
+      chmodSync(gh, 0o755);
+      const fakeNode = path.join(binDir, 'node');
+      writeFileSync(
+        fakeNode,
+        [
+          '#!/bin/sh',
+          'case "$*" in',
+          '  *components-repo.mjs*) echo "maddada/ghostex-components" ;;',
+          '  *build-language-files.mjs*) echo "lang-fr 1.0.0" ;;',
+          '  *) echo "1.0.0-test" ;;',
+          'esac',
+        ].join('\n') + '\n'
+      );
+      chmodSync(fakeNode, 0o755);
+      const manifest = path.join(root, 'components.json');
+      writeFileSync(manifest, '{"components":{}}\n');
+
+      const started = Date.now();
+      const env = {
+        ...process.env,
+        PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
+        [sealEnv]: '1',
+        [optionalEnv]: '1',
+      };
+      delete env[waitEnv];
+      const result = spawnSync('bash', [path.join(repoRoot, script), ...args(manifest)], {
+        encoding: 'utf8',
+        env,
+        timeout: 5000,
+      });
+      expect(result.status).toBe(0);
+      expect(Date.now() - started).toBeLessThan(3000);
+      expect(readFileSync(ghLog, 'utf8').trim().split('\n')).toHaveLength(1);
+    }
+  );
+});

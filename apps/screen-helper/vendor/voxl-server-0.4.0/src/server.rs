@@ -979,6 +979,8 @@ async fn stats(State(s): State<AppState>) -> Response {
 
 async fn ws_handler(ws: WebSocketUpgrade, State(s): State<AppState>) -> Response {
     ws.max_message_size(64 << 20)
+        // Ghostex: a large paste comes in one frame, and the default of 16 MB ended the connection.
+        .max_frame_size(64 << 20)
         .on_upgrade(move |socket| handle_socket(socket, s))
 }
 
@@ -1249,6 +1251,17 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
         "c" => input(InputEvent::Clipboard(crate::desktop::ClipContent::Text(
             rest.to_string(),
         ))),
+        // Ghostex: formatted text.
+        "cf" => {
+            if let Ok(copy) = serde_json::from_str::<serde_json::Value>(rest) {
+                if let (Some(text), Some(html)) = (copy["text"].as_str(), copy["html"].as_str()) {
+                    input(InputEvent::Clipboard(crate::desktop::ClipContent::Rich {
+                        text: text.to_string(),
+                        html: html.to_string(),
+                    }));
+                }
+            }
+        }
         "v" => {
             let on = rest == "1";
             c.video.store(on, Ordering::Relaxed);

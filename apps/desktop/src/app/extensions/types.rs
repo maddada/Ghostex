@@ -10,6 +10,14 @@ pub(crate) enum GpuiExtensionPermission {
     Ssh,
     Network,
     Clipboard,
+    ProjectsRead,
+    SessionsRead,
+    SpacesRead,
+    InboxRead,
+    SessionsOpen,
+    SessionsManage,
+    UsageRead,
+    AgentsStart,
 }
 
 impl GpuiExtensionPermission {
@@ -20,6 +28,14 @@ impl GpuiExtensionPermission {
             "ssh" => Self::Ssh,
             "network" => Self::Network,
             "clipboard" => Self::Clipboard,
+            "projects.read" => Self::ProjectsRead,
+            "sessions.read" => Self::SessionsRead,
+            "spaces.read" => Self::SpacesRead,
+            "inbox.read" => Self::InboxRead,
+            "sessions.open" => Self::SessionsOpen,
+            "sessions.manage" => Self::SessionsManage,
+            "usage.read" => Self::UsageRead,
+            "agents.start" => Self::AgentsStart,
             _ => return None,
         })
     }
@@ -31,6 +47,14 @@ impl GpuiExtensionPermission {
             Self::Ssh => "ssh",
             Self::Network => "network",
             Self::Clipboard => "clipboard",
+            Self::ProjectsRead => "projects.read",
+            Self::SessionsRead => "sessions.read",
+            Self::SpacesRead => "spaces.read",
+            Self::InboxRead => "inbox.read",
+            Self::SessionsOpen => "sessions.open",
+            Self::SessionsManage => "sessions.manage",
+            Self::UsageRead => "usage.read",
+            Self::AgentsStart => "agents.start",
         }
     }
 }
@@ -71,7 +95,7 @@ pub(crate) enum GpuiExtensionScope {
     App,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GpuiInstalledExtension {
     pub(crate) id: String,
     pub(crate) title: String,
@@ -149,13 +173,13 @@ impl GpuiInstalledExtension {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GpuiExtensionPopupSize {
     pub(crate) width: f32,
     pub(crate) height: f32,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct GpuiExtensionsSnapshot {
     pub(crate) installed: HashMap<String, GpuiInstalledExtension>,
     /// The one-time note after the Community Canvas extension's boards became drawings
@@ -163,7 +187,7 @@ pub(crate) struct GpuiExtensionsSnapshot {
     pub(crate) canvas_moved: Option<serde_json::Value>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct GpuiExtensionProjectMetadata {
     pub(crate) git_remote_origin_url: Option<String>,
     pub(crate) project_id: String,
@@ -181,6 +205,10 @@ pub(crate) struct GpuiExtensionProjectMetadata {
 pub(crate) struct GpuiExtensionSurfaceContext {
     pub(crate) placement: GpuiExtensionPlacement,
     pub(crate) start_session: Option<serde_json::Value>,
+    /// Its page is a view: Classic's, or one in a pane of Flow.
+    pub(crate) is_view: bool,
+    /// Its page fills the sidebar (`sidebar_page_context`).
+    pub(crate) is_sidebar_page: bool,
 }
 
 pub(crate) type GpuiExtensionBridgeResponder = std::rc::Rc<dyn Fn(serde_json::Value)>;

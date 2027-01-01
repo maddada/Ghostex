@@ -52,9 +52,17 @@ Pages to answer, questions with a recommended answer, blocked work and to-dos. A
 
 Who does what, on which computer, and how long it takes. Ask an agent for a page about anything, at any time.
 
-## Click to Connect GrokBot:
+## Use Ghostex from Grok Bot, Claude, ChatGPT and more
 
-Manage your agents from Grok Bot and send tasks from any thread to any coordinator or session running in Ghostex!
+Ask Grok Bot, Claude, ChatGPT, Poke, Muse, Instinct, OpenClaw, Hermes Agent or any other app that speaks MCP what your agents are doing, send them messages, and start new chats from there.
+
+1. In Ghostex, open **Settings > Devices > Apps** (on your phone **Settings > Apps**) and click **Connect an app**.
+2. Pick the app and add Ghostex there. Its sign-in page shows a six-character code.
+3. Type the code into Ghostex, choose what the app may do and in which projects, and approve.
+
+An app sees only the projects you pick, also on your other computers if you want. It can never approve anything for you, and you can switch it off or remove it at any time. Your computer has to be awake with Ghostex running.
+
+Grok Bot can also use a ready-made Ghostex bot, which steers your agents with the `ghostex` command on your computer:
 
 <p align="center"><a href="https://x.ai/bot/W-heW_JNPbQxU7bWKxNP5" target="_blank"><img width="400" alt="2026-11-19_Grok Bot_09-49-08@2x" src="media/readme/gx-grokbot.webp" /></a></p>
 
@@ -88,11 +96,11 @@ The recommended choice is marked, and every question opens with the details behi
 
 Projects, coordinators and their threads in one list. Boosts ask the agent to answer with a page, a chart, a form or a browser run.
 
-![Theme settings with a live preview and artwork, and Experience settings with Chill, Regular and Advanced](media/readme/gx-readme-phones-5.png)
+![Theme settings with a live preview and artwork on one phone, and the chat settings on another](media/readme/gx-readme-phones-5.png)
 
 **Make it yours.**
 
-Themes, artwork, and how much each screen shows: Chill, Regular or Advanced.
+Themes and artwork.
 
 **Also in the box:** an on-demand VS Code editor · remote computers over Easy Connect or SSH · Claude and Codex usage with account switching · worktrees, splits and spaces · automations (scheduled prompts) with menu bar and sound notifications · optional extensions such as the Beads board.
 
@@ -179,7 +187,10 @@ Turning off the analytics switch on the last setup screen or in **Settings > Abo
 
 ## Ghostex builds on open source work from these projects and communities:
 
-- [Ghostty](https://github.com/ghostty-org/ghostty) and [Zed / GPUI](https://github.com/zed-industries/zed) for the terminal and native shell
+- [Zed / GPUI](https://github.com/zed-industries/zed)
+- [GPUI Kit](https://github.com/longbridge/gpui-kit)
+- [T3code](https://github.com/pingdotgg/t3code)
+- [Ghostty](https://github.com/ghostty-org/ghostty)
 - [CEF](https://github.com/chromiumembedded/cef) for embedded Chromium panes
 - [Trycua](https://github.com/trycua/cua) for built-in Computer Use
 - [VS Code](https://github.com/microsoft/vscode) and [code-server](https://github.com/coder/code-server) for the embedded IDE
@@ -189,7 +200,6 @@ Turning off the analytics switch on the last setup screen or in **Settings > Abo
 - [cmux](https://github.com/manaflow-ai/cmux) for agent hook and notification patterns
 - [zehn](https://github.com/al3rez/zehn) by [al3rez](https://github.com/al3rez) for prompt-history search
 - [vvterm](https://github.com/vivy-company/vvterm) and [Termux](https://github.com/termux/termux-app) for mobile terminal components
-- [Pierre](https://github.com/pierrecomputer/pierre) for diff and file rendering components
 
 ## More screenshots:
 
@@ -237,5 +247,7 @@ Ask the agent to create one for you at any time! This and Coordinators are the 2
 ## Credits
 
 - The Storage extension's disk scanner is built on [disktree](https://github.com/tobi/disktree) by Tobi Lütke, MIT License.
+
+To run the newest code from `main`, clone the repository and type `cargo up` in it; it builds Ghostex and installs it over yours ([what it needs](CONTRIBUTING.md#building-from-source)).
 
 Free and open source under the [MIT License](LICENSE).

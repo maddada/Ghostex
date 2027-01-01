@@ -27,6 +27,8 @@ pub(crate) struct CachedSessionChatScreenState {
     pub(crate) probed: bool,
     /// The agent is gone with no notice saying so (`agentGone`).
     pub(crate) agent_gone: bool,
+    /// When the screen was read, and whether that reading saw all of it.
+    pub(crate) read: Option<(std::time::Instant, bool)>,
 }
 
 impl CachedSessionChatScreenState {
@@ -72,27 +74,29 @@ pub(crate) fn cached_session_chat_screen_state(
     project_id: &str,
     session_id: &str,
 ) -> CachedSessionChatScreenState {
-    let (prompt, screen_notice, activity, fleet, tasks, workflows, probed, agent_gone) = state
-        .session_chat_option_cache
-        .lock()
-        .ok()
-        .and_then(|cache| {
-            cache
-                .get(&session_observer_key(project_id, session_id))
-                .map(|entry| {
-                    (
-                        entry.value.prompt.clone(),
-                        entry.value.notice.clone(),
-                        entry.value.activity.clone(),
-                        entry.value.fleet.clone(),
-                        entry.value.tasks.clone(),
-                        entry.value.workflows.clone(),
-                        entry.value.attempted,
-                        entry.value.agent_gone,
-                    )
-                })
-        })
-        .unwrap_or_default();
+    let (prompt, screen_notice, activity, fleet, tasks, workflows, probed, agent_gone, read) =
+        state
+            .session_chat_option_cache
+            .lock()
+            .ok()
+            .and_then(|cache| {
+                cache
+                    .get(&session_observer_key(project_id, session_id))
+                    .map(|entry| {
+                        (
+                            entry.value.prompt.clone(),
+                            entry.value.notice.clone(),
+                            entry.value.activity.clone(),
+                            entry.value.fleet.clone(),
+                            entry.value.tasks.clone(),
+                            entry.value.workflows.clone(),
+                            entry.value.attempted,
+                            entry.value.agent_gone,
+                            Some((entry.fetched_at, entry.value.captured)),
+                        )
+                    })
+            })
+            .unwrap_or_default();
     CachedSessionChatScreenState {
         prompt,
         notice: crate::session_chat_notice::resolve_session_chat_terminal_notice(
@@ -106,6 +110,7 @@ pub(crate) fn cached_session_chat_screen_state(
         workflows,
         probed,
         agent_gone,
+        read,
     }
 }
 
@@ -277,6 +282,7 @@ pub(crate) fn session_chat_watchdog_state_reader(
 /// screen whose composer verdict is worthless has worthless pills too) would be
 /// splitting an entry that is only ever written whole.
 pub(crate) fn forget_session_chat_options(state: &AppState, project_id: &str, session_id: &str) {
+    crate::acp::channel::invalidate_channel_state(project_id, session_id);
     let mut writing = crate::session_chat_compacting::lock_screen_approval_marker_writes();
     if let Ok(mut cache) = state.session_chat_option_cache.lock() {
         cache.remove(&session_observer_key(project_id, session_id));

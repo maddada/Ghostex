@@ -31,8 +31,28 @@ immediately, before the transcript can confirm anything.
 #[path = "session_chat_rewind_codex.rs"]
 mod codex;
 
+#[path = "session_chat_rewind_latest.rs"]
+mod latest;
+
 #[path = "session_chat_rewind_native.rs"]
-mod native;
+pub(crate) mod native;
+
+#[path = "session_chat_rewind_step.rs"]
+mod step;
+
+pub(crate) use latest::rewind_last_message_for_input_rejected;
+pub(crate) use native::{go_back_to, rewind_in_flight};
+
+/// A chat that is going back, until the answer is dropped.
+#[cfg(test)]
+pub(crate) fn going_back(
+    project_id: &str,
+    session_id: &str,
+) -> Result<impl Sized, DomainStateError> {
+    RewindInFlightGuard::claim(project_id, session_id)
+}
+
+pub(crate) use step::{stopped_at, went_on_since, StoppedPart};
 
 #[cfg(test)]
 #[path = "session_chat_rewind_tests.rs"]
@@ -193,7 +213,7 @@ fn agent_busy(message: impl Into<String>) -> DomainStateError {
 fn before_compaction() -> DomainStateError {
     DomainStateError {
         code: "beforeCompaction",
-        message: "Claude Code can't go back this far, because this message was compacted before Claude Code last started. Pick a later message.".to_string(),
+        message: "Claude Code can't go back this far, because this message was compacted before Claude Code last started. Pick a later message, or use Fork from here.".to_string(),
     }
 }
 
@@ -448,6 +468,20 @@ fn claude_compaction(line: &str) -> Option<ClaudeCompaction> {
     })
 }
 
+/// The row the conversation sits on once `prompt` is rewound. The first prompt after a rewind hangs off the note Claude writes when it starts again, which stands after the rewound messages: that note is passed, or they would show again.
+fn row_before(rows: &[ClaudeTranscriptRow], prompt: &ClaudeTranscriptRow) -> Option<String> {
+    let mut before = prompt.lineage.parent_id.clone()?;
+    for row in rows.iter().rev() {
+        if row.lineage.id == before && row.lineage.start_hook {
+            let Some(above) = row.lineage.parent_id.clone() else {
+                break;
+            };
+            before = above;
+        }
+    }
+    Some(before)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ClaudeRewindTarget {
     /// `uuid` of the row the caller named.
@@ -656,7 +690,7 @@ fn resolve_rewind_target(
     }
     Ok(ClaudeRewindTarget {
         message_id: target.lineage.id.clone(),
-        leaf_id: target.lineage.parent_id.clone(),
+        leaf_id: row_before(&rows, target),
         first_line,
         confirm_cap: claude_confirm_quote_cap(&text),
         prompts_after: prompts.len() - position - 1,
@@ -754,17 +788,27 @@ struct RewindInFlightGuard {
 }
 
 impl RewindInFlightGuard {
-    fn claim(project_id: &str, session_id: &str) -> Option<Self> {
+    fn claim(project_id: &str, session_id: &str) -> Result<Self, DomainStateError> {
+        let runs = || agent_busy("This chat is already going back.");
         let key = format!("{project_id}|{session_id}");
         let mut in_flight = REWINDS_IN_FLIGHT
             .get_or_init(|| Mutex::new(Vec::new()))
             .lock()
-            .ok()?;
+            .map_err(|_| runs())?;
         if in_flight.contains(&key) {
-            return None;
+            return Err(runs());
         }
         in_flight.push(key.clone());
-        Some(Self { key })
+        drop(in_flight);
+        let claimed = Self { key };
+        // Asked after the claim, and a move marks the chat before it looks for one
+        // (joined_chat/computer.rs `stand_still`): of two at once, one always sees the other.
+        if crate::joined_chat::computer::is_moving(project_id, session_id) {
+            return Err(agent_busy(
+                "This chat is moving to another computer. Go back there once it has arrived.",
+            ));
+        }
+        Ok(claimed)
     }
 }
 
@@ -1240,6 +1284,7 @@ impl RewindDriver<'_> {
 
 /// The `SessionChatSendStep::DriveSessionChatRewind` body. Runs on the session's own
 /// send worker, so nothing else can write to that pty while the dialog is open.
+#[crate::one_copy]
 pub(crate) async fn run_session_chat_rewind_job(
     project_id: &str,
     session_id: &str,
@@ -1325,6 +1370,18 @@ async fn rewind_session_chat(
         });
     }
     let target = resolve_session_chat_send_target(state, params, "rewindSessionChat")?;
+    let check_session = target.session.clone();
+    let check_message_id = message_id.clone();
+    if crate::server::blocking_section(move || {
+        crate::joined_chat::from_before_the_change(&check_session, &check_message_id)
+    })
+    .await
+    {
+        return Err(DomainStateError {
+            code: "beforeChange",
+            message: "This message is from before the chat changed agent or place, so it can't be edited. You can fork from it.".to_string(),
+        });
+    }
     let agent = crate::session_chat_follower::session_chat_agent_for_session(&target.session);
     if agent.as_deref() == Some("opencode") && !crate::acp::session_is_acp(&target.session) {
         let id = crate::session_chat_opencode::session_id(&target.session)?;
@@ -1378,21 +1435,24 @@ async fn rewind_session_chat(
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp_millis());
-    let rewind_target = crate::server::blocking_section(|| {
+    let resolve_transcript_path = transcript_path.clone();
+    let resolve_message_id = message_id.clone();
+    let rewind_target = crate::server::blocking_section(move || {
         resolve_rewind_target(
-            &transcript_path,
-            &message_id,
+            &resolve_transcript_path,
+            &resolve_message_id,
             returned_row.as_deref(),
             claude_started_ms,
         )
     })
     .await?;
 
-    let Some(_guard) = RewindInFlightGuard::claim(&target.project_id, &target.session_id) else {
-        return Err(agent_busy(
-            "A rewind is already running for this session.".to_string(),
-        ));
-    };
+    let _guard = RewindInFlightGuard::claim(&target.project_id, &target.session_id)?;
+    let prior_input_rejected = crate::session_chat_notice_progress::current_input_rejected_identity(
+        state,
+        &target.project_id,
+        &target.session_id,
+    );
     let job_id = register_rewind_job(RewindPlan {
         codex: None,
         claude_target: Some((transcript_path, rewind_target.clone())),
@@ -1428,10 +1488,23 @@ async fn rewind_session_chat(
         (Ok(()), Some(Ok(()))) => {}
     }
 
+    if let Some(identity) = prior_input_rejected {
+        crate::session_chat_notice_progress::mark_input_rejected_rewound(
+            &target.project_id,
+            &target.session_id,
+            identity,
+        );
+    }
     crate::session_chat_follower::request_session_chat_resnapshot(
         state,
         &target.project_id,
         &target.session_id,
+    );
+    crate::session_chat_options::schedule_session_chat_option_redetect(
+        state,
+        &target.project_id,
+        &target.session_id,
+        agent.as_deref(),
     );
     log_session_chat_rewind(
         LogLevel::Info,

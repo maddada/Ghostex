@@ -31,11 +31,42 @@ impl GhostexGpuiApp {
         let Some(intent) = self.sidebar_command_intent(command) else {
             return false;
         };
+        #[cfg(not(ghostex_web))]
+        if let SidebarUiIntent::ToggleGroupCollapsed { group_id } = &intent
+            && self.unfolds_project_swiped_past(group_id)
+        {
+            self.gx_store_update_sidebar_list(cx);
+            return true;
+        }
         self.gx_store_apply_sidebar_ui_intent(intent, cx);
         // Whether the command WAS one of the sidebar's own, not whether it changed anything: the
         // caller uses it to decide there is nothing left for the runtime to be told
         // (gx_store/sidebar_runtime_route.rs).
         true
+    }
+
+    /// The user unfolds the project they are in, or a session group of it. One the list drew folded
+    /// only because they swiped to it (gx-core `OpenedLast`) may be open already as they left it: then
+    /// there is nothing to toggle. Unfolding another project leaves the one they are in as it is.
+    #[cfg(not(ghostex_web))]
+    fn unfolds_project_swiped_past(&mut self, group_id: &str) -> bool {
+        let view = self.gx_store.sidebar_list.view();
+        let folded =
+            |group: &ghostex_gx_core::GroupView| group.core.collapsed && group.core.lane.is_none();
+        let owner = ghostex_gx_core::owner_project_group_id(group_id);
+        let owner = owner.unwrap_or_else(|| group_id.to_string());
+        let here = |group: &ghostex_gx_core::GroupView| {
+            group.core.is_active || group.holds_active_session_group
+        };
+        if !self.islands_on()
+            || !view.group(group_id).is_some_and(folded)
+            || !view.group(&owner).is_some_and(here)
+        {
+            return false;
+        }
+        self.islands_opened_group(&owner);
+        let left = &self.gx_store.sidebar_ui.state().collapse;
+        !left.collapsed_groups.contains(group_id)
     }
 
     fn sidebar_command_intent(&mut self, command: &Value) -> Option<SidebarUiIntent> {
@@ -53,10 +84,13 @@ impl GhostexGpuiApp {
             "toggleHoverActions" => Some(SidebarUiIntent::ToggleHoverActions {
                 storage_id: text("groupId")?,
             }),
-            "toggleSection" => Some(SidebarUiIntent::ToggleSection {
-                storage_id: text("groupId")?,
-                section: section_id(command.get("section").and_then(Value::as_str)?)?,
-            }),
+            "toggleSection" => {
+                let section = command.get("section").and_then(Value::as_str)?;
+                Some(SidebarUiIntent::ToggleSection {
+                    storage_id: text("groupId")?,
+                    section: SectionId::from_id(section)?,
+                })
+            }
             "toggleCoordinator" => Some(SidebarUiIntent::ToggleCoordinatorCollapsed {
                 sidebar_session_id: text("sessionId")?,
             }),
@@ -149,8 +183,11 @@ impl GhostexGpuiApp {
                 machine_id: storage_id,
                 // Its projects only: a project's session groups, which follow it in the
                 // collection's ids, keep their own collapse.
-                group_ids: ghostex_gx_core::toggle_all_project_ids(
-                    &self.sidebar_collection_group_ids(collection_id),
+                group_ids: ghostex_gx_core::foldable_project_ids(
+                    ghostex_gx_core::collection_groups(
+                        &self.gx_store.sidebar_list.view().groups,
+                        &self.sidebar_collection_group_ids(collection_id),
+                    ),
                 ),
             })),
             _ => None,
@@ -219,14 +256,7 @@ impl GhostexGpuiApp {
 impl GhostexGpuiApp {
     /// The projects the machine draws, which Collapse All and Expand Previous act on, without their session groups.
     fn sidebar_drawn_project_group_ids(&self) -> Vec<String> {
-        ghostex_gx_core::toggle_all_project_ids(
-            self.gx_store
-                .sidebar_list
-                .view()
-                .groups
-                .iter()
-                .map(|group| &group.core.group_id),
-        )
+        ghostex_gx_core::foldable_project_ids(self.gx_store.sidebar_list.view().groups.iter())
     }
 
     /// The `<section key>:<collection id>` a collection's own state is stored under.
@@ -291,7 +321,7 @@ impl GhostexGpuiApp {
                     .unwrap_or_default(),
             })
             .filter_map(|group_id| view.group(&group_id))
-            .filter(|group| !group.core.collapsed)
+            .filter(|group| !group.is_folded())
             .flat_map(|group| {
                 group
                     .core
@@ -303,12 +333,17 @@ impl GhostexGpuiApp {
             .collect()
     }
 
+    /// The selected rows the list draws, in its order.
+    pub(crate) fn gx_store_selected_sidebar_rows(&self) -> Vec<String> {
+        let selected = &self.gx_store.sidebar_ui.state().selected_session_ids;
+        let mut rows = self.sidebar_rendered_session_ids();
+        rows.retain(|row| selected.iter().any(|id| id == row));
+        rows
+    }
+
     fn sidebar_focused_row_id(&self) -> Option<String> {
         self.gx_store
-            .core
-            .focus()
-            .focused_session
-            .as_ref()
+            .session_in_front()
             .map(ghostex_gx_core::SessionKey::to_sidebar_session_id)
     }
 
@@ -317,9 +352,7 @@ impl GhostexGpuiApp {
             .sidebar_ui
             .state()
             .hidden_items
-            .group_ids
-            .iter()
-            .any(|held| held == group_id)
+            .hides_group(group_id)
     }
 
     fn sidebar_collection_hidden(&self, storage_id: &str) -> bool {
@@ -327,24 +360,8 @@ impl GhostexGpuiApp {
             .sidebar_ui
             .state()
             .hidden_items
-            .collection_keys
-            .iter()
-            .any(|held| held == storage_id)
+            .hides_collection(storage_id)
     }
-}
-
-fn section_id(value: &str) -> Option<SectionId> {
-    Some(match value {
-        "browser" => SectionId::Browser,
-        "pinned" => SectionId::Pinned,
-        "autopilot" => SectionId::Autopilot,
-        "drafts" => SectionId::Drafts,
-        "working" => SectionId::Working,
-        "sessions" => SectionId::Sessions,
-        "parked" => SectionId::Parked,
-        "snoozed" => SectionId::Snoozed,
-        _ => return None,
-    })
 }
 
 impl GhostexGpuiApp {
@@ -411,11 +428,6 @@ impl GhostexGpuiApp {
         sidebar_session_id: &str,
         cx: &mut gpui::Context<Self>,
     ) -> Option<usize> {
-        // Ghostex Flow's list opens the lane, and its Space is not the project's.
-        #[cfg(not(ghostex_web))]
-        if self.gx_store_flow_reveal(sidebar_session_id, cx) {
-            return None;
-        }
         // The Unified list draws none of the Project sidebar's headings, so it opens its own shelf,
         // project group and filter first, whether or not the Project list can place the row.
         self.gx_store_unified_reveal(sidebar_session_id, cx);
@@ -430,16 +442,6 @@ impl GhostexGpuiApp {
                 now_ms,
             )
         }?;
-        // In Ghostex Flow only a lane's chat picks a Space, and a bot is in none.
-        #[cfg(not(ghostex_web))]
-        let plan = match self.islands_on() {
-            true => ghostex_gx_core::SidebarRevealPlan {
-                select_space: None,
-                remember_space: None,
-                ..plan
-            },
-            false => plan,
-        };
         let mut changed = 0;
         for intent in plan.intents(self.gx_store.sidebar_ui.state()) {
             if self.gx_store_apply_sidebar_ui_intent_unbuilt(intent, cx) {

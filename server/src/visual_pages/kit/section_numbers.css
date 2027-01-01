@@ -1,0 +1,4 @@
+/* Section numbers (kit/section_numbers.js): one quiet style in front of a heading and of its link in a contents list. */
+.gx-n{display:inline-block;margin-inline-end:.35em;color:var(--gx-muted);font-size:max(11px,.86em);font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:0;text-transform:none;white-space:pre;unicode-bidi:isolate}
+.gx-n-line{min-width:0}
+:where(ol):has(>li>a>.gx-n){list-style:none;padding-inline-start:0}

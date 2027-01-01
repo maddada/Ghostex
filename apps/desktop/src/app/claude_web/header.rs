@@ -13,8 +13,8 @@ use gpui::px;
 use gpui_component::ElementExt as _;
 use gpui_component::h_flex;
 
+use crate::app::core::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
-use crate::*;
 
 /// A control of the work area header, for whether it stays while Claude is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +65,7 @@ impl HeaderControl {
 impl GhostexGpuiApp {
     /// Whether the header draws `control` now.
     pub(crate) fn header_control_shown(&self, control: HeaderControl) -> bool {
-        !self.claude_on() || control.shown_with_claude()
+        !self.claude_on() || self.islands_on() || control.shown_with_claude()
     }
 
     /// The sidebar's top row stands in for the hidden sidebar: Claude is on and nothing else draws
@@ -132,13 +132,23 @@ impl GhostexGpuiApp {
                 |this| {
                     this.child(
                         div()
-                            .h(px(TITLEBAR_CONTROL_HEIGHT))
+                            .self_stretch()
                             .flex()
                             .items_center()
                             .child(self.render_titlebar_update_button(cx)),
                     )
                 },
             )
+            .when(crate::whats_new::seen::button_due(), |this| {
+                this.child(
+                    div()
+                        .self_stretch()
+                        .ml(px(4.0))
+                        .flex()
+                        .items_center()
+                        .child(self.render_whats_new_button(true, cx)),
+                )
+            })
             .into_any_element()
     }
 

@@ -12,9 +12,9 @@ use crate::connectors::{
     connectors_enabled, connectors_off_message, disconnect_composio_app, install_executor_cli,
     list_composio_tools, list_connector_agent_tools, read_connector_rules, read_connectors,
     read_connectors_map, refresh_composio, refresh_connector_server, remove_connector_server,
-    remove_old_executor, set_connector_cli_client, set_connector_rule, sign_in_composio,
-    sign_in_connector_cli, sign_in_connector_server, sign_in_executor_cli, sign_out_composio,
-    sign_out_connector_cli, sign_out_executor_cli, wait_connector_agent_tools,
+    remove_old_executor, set_connector_app_rule, set_connector_cli_client, set_connector_rule,
+    sign_in_composio, sign_in_connector_cli, sign_in_connector_server, sign_in_executor_cli,
+    sign_out_composio, sign_out_connector_cli, sign_out_executor_cli, wait_connector_agent_tools,
 };
 use crate::domain::DomainStateError;
 use crate::protocol::rpc_success;
@@ -45,10 +45,10 @@ pub(super) async fn route_connectors_http(
         "/api/cancelExecutorCliSignIn" => Some(cancel_executor_cli_sign_in),
         "/api/signOutExecutorCli" => Some(sign_out_executor_cli),
         "/api/removeOldExecutor" => Some(remove_old_executor),
-        "/api/listConnectorAgentTools" => Some(list_connector_agent_tools),
         "/api/cancelConnectorAgentToolCall" => Some(cancel_connector_agent_tool_call),
         "/api/readConnectorRules" => Some(read_connector_rules),
         "/api/setConnectorRule" => Some(set_connector_rule),
+        "/api/setConnectorAppRule" => Some(set_connector_app_rule),
         "/api/signInConnectorCli" => Some(sign_in_connector_cli),
         "/api/cancelConnectorCliSignIn" => Some(cancel_connector_cli_sign_in),
         "/api/signOutConnectorCli" => Some(sign_out_connector_cli),
@@ -68,9 +68,15 @@ pub(super) async fn route_connectors_http(
         crate::connectors::ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT => {
             Some(crate::connectors::add_server_to_claude_login)
         }
-        // Answered on their own below: a call may wait on the user's card for 30 minutes, and a
-        // helper's wait for a change for a few.
-        "/api/callConnectorAgentTool" | "/api/waitConnectorAgentTools" => None,
+        "/api/signInClaudeSlack" => Some(crate::connectors::sign_in_claude_slack),
+        "/api/finishClaudeSlackSignIn" => Some(crate::connectors::finish_claude_slack_sign_in),
+        "/api/cancelClaudeSlackSignIn" => Some(crate::connectors::cancel_claude_slack_sign_in),
+        "/api/signOutClaudeSlack" => Some(crate::connectors::sign_out_claude_slack),
+        // Answered on their own below: a call may wait on the user's card for 30 minutes, a helper's
+        // wait for a change for a few, and its tool list on another helper's lookup.
+        "/api/callConnectorAgentTool"
+        | "/api/waitConnectorAgentTools"
+        | "/api/listConnectorAgentTools" => None,
         _ => return Err(request),
     };
     let RouteHttpRequest {
@@ -162,6 +168,16 @@ pub(super) async fn route_connectors_http(
             Err(error) => domain_error_response(endpoint.path, request_id, error),
         });
     }
+    if endpoint.path == "/api/listConnectorAgentTools" {
+        return Ok(match list_connector_agent_tools(state, params).await {
+            Ok(value) => routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, value),
+            ),
+            Err(error) => domain_error_response(endpoint.path, request_id, error),
+        });
+    }
     let Some(action) = action else {
         let result = if endpoint.path == "/api/waitConnectorAgentTools" {
             wait_connector_agent_tools(&state, params).await
@@ -177,7 +193,7 @@ pub(super) async fn route_connectors_http(
     // These change what Settings shows without going through a provider's own change listener.
     let broadcasts = matches!(
         endpoint.path.as_str(),
-        "/api/signOutComposio" | "/api/setConnectorRule"
+        "/api/signOutComposio" | "/api/setConnectorRule" | "/api/setConnectorAppRule"
     );
     let worker_state = state.clone();
     let path = endpoint.path.clone();

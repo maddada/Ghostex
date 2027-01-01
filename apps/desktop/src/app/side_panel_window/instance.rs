@@ -85,7 +85,7 @@ pub(super) fn open_instance_window(
     let instance_project = project.clone();
     let opened = cx.open_window(options, move |window, cx| {
         window.set_window_title(&title);
-        let app = GhostexGpuiApp::new_workspace_window(window, &start, cx)
+        let app = GhostexGpuiApp::new_workspace_window(window, &start, true, cx)
             .expect("failed to create the side panel's app");
         app.update(cx, |app, cx| {
             app.side_panel_instance = Some(SidePanelInstance {
@@ -296,6 +296,7 @@ impl GhostexGpuiApp {
             .child(inner)
             // Its menus drawn in its window with Windowless web views on (titlebar/in_window_popup.rs).
             .children(self.render_in_window_titlebar_popup(window, cx))
+            .children(self.render_outside_notice(window, cx))
             .into_any_element()
     }
 }

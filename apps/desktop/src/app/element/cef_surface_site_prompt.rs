@@ -9,7 +9,13 @@ use futures::channel::oneshot;
 use gpui::{KeyDownEvent, MouseDownEvent, WeakEntity};
 use gpui_component::ActiveTheme as _;
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::prelude::*;
 
 thread_local! {
     /// Every CEF page's surface by its browser id, so a question reaches the page that asked.
@@ -241,7 +247,7 @@ impl CefSurface {
                 if self.site_prompts.owns_focus(window) {
                     cx.defer_in(window, |surface, window, cx| {
                         surface.focus_handle.focus(window, cx);
-                        surface.browser.focus();
+                        surface.focus();
                     });
                 }
             }
@@ -253,7 +259,7 @@ impl CefSurface {
         if self.site_prompts.presented != Some(front_id) {
             self.site_prompts.presented = Some(front_id);
             let page_has_keyboard = window.is_window_active()
-                && (self.focus_handle.is_focused(window) || self.browser.owns_native_focus());
+                && (self.focus_handle.is_focused(window) || self.has_keyboard());
             if page_has_keyboard && !self.site_prompts.holds_focus {
                 self.site_prompts.holds_focus = true;
                 let row_focus = self.site_prompts.row_focus.clone();

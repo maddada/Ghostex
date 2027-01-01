@@ -126,7 +126,8 @@ pub(crate) fn check_agent_asks(
     agent_id: &str,
     approval: &str,
 ) -> Result<(), DomainStateError> {
-    if approval == "full" {
+    // A GBot that follows the computer runs its agent as every other chat here does.
+    if matches!(approval, "full" | super::level::FOLLOW) {
         return Ok(());
     }
     let Some(row) = rows
@@ -181,6 +182,19 @@ pub(super) fn first_message(bot: &Bot, family: Option<&str>, task: Option<&str>)
         task,
         &gbots_guide_line(&skill),
         "Before your first reply, and again after any context compaction, run `ghostex gbots guide` and `ghostex gbots brief`.",
+    )
+}
+
+/// What an agent that takes over one of `bot`'s chats is told (joined_chat/role.rs).
+pub(crate) fn role_for_new_agent(bot: &Bot) -> String {
+    let title = if bot.title.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", bot.title)
+    };
+    format!(
+        "You are {}{title}, one of the user's GBots in Ghostex. Before your next reply, and again after any context compaction, run `ghostex gbots guide` and `ghostex gbots brief` and follow them for the whole session.",
+        bot.name
     )
 }
 
@@ -290,14 +304,14 @@ pub(super) fn chat_title(bot: &Bot, task: Option<&str>) -> String {
 
 /*
 CDXC:GBots 2026-11-08 WHY:
-The approval level is applied through the launch the way every session's is: `ask` and `edits` turn off a "Run without asking" the launcher or the user's global setting would add (`acceptAllMode: disabled`), `edits` adds the agent's own accept-edits mode (Claude `--permission-mode acceptEdits`, Codex `--sandbox workspace-write --ask-for-approval on-request`), and `full` runs without asking (`acceptAllMode: enabled`). `auto` launches like `edits` for now: Autopilot never acts in bot chats (CDXC:Bots 2026-11-08 in bot_projects.rs), and its Decide tier would also answer the bot's questions, which Chief of Staff does for the bots it leads; whether `auto` should mean Autopilot is decided with delegation.
+The approval level is applied through the launch the way every session's is: `ask` and `edits` turn off a "Run without asking" the launcher or the user's global setting would add (`acceptAllMode: disabled`), `edits` adds the agent's own accept-edits mode (Claude `--permission-mode acceptEdits`, Codex `--sandbox workspace-write --ask-for-approval on-request`), and `full` runs without asking (`acceptAllMode: enabled`). `auto` launches like `edits` for now: Autopilot never acts in bot chats (CDXC:Bots 2026-11-08 in bot_projects.rs), and its Decide tier would also answer the bot's questions, which Chief of Staff does for the bots it leads; whether `auto` should mean Autopilot is decided with delegation. `follow` (level.rs) names nothing, so the launch falls back to the computer's permission level.
 */
 /*
-CDXC:GBots 2026-11-09 DECISION:
-User: "Codex GBots start at Edits or Full", no sandbox carve-out. Codex's own sandbox below Full (`workspace-write`, which Edits maps to, and the `ghostex-home` profile's workspace shape) has the network off, and that blocks the loopback connection, so every `ghostex` call fails with "Could not connect to local gxserver"; only Full reaches gxserver. A new Codex GBot therefore starts at Full unless its approval is given; Claude's start at Ask as before.
+CDXC:GBots 2026-12-25 WHY:
+Codex's own sandbox below Full (`workspace-write`, which Edits maps to, and the `ghostex-home` profile's workspace shape) has the network off, and that blocks the loopback connection, so every `ghostex` call fails with "Could not connect to local gxserver"; only Full reaches gxserver (the user's rule of 2026-11-09 had no sandbox carve-out). Every new GBot started at this level then; since level.rs a new GBot follows the computer, and only the Day Watcher still starts here.
 */
-/// The approval level a new bot on `agent_id` starts at when none is given.
-pub(crate) fn default_approval(rows: &[Value], agent_id: &str) -> &'static str {
+/// The level of its own the Day Watcher starts at on `agent_id` (day_watch/ops.rs).
+pub(crate) fn unattended_approval(rows: &[Value], agent_id: &str) -> &'static str {
     let family = rows
         .iter()
         .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id))
@@ -309,13 +323,31 @@ pub(crate) fn default_approval(rows: &[Value], agent_id: &str) -> &'static str {
     }
 }
 
-fn apply_approval(params: &mut Map<String, Value>, approval: &str, family: Option<&str>) {
+/// The flags that let `family` edit files without asking.
+pub(crate) fn edits_flags(family: &str) -> Option<&'static str> {
+    match family {
+        "claude" => Some("--permission-mode acceptEdits"),
+        "codex" => Some("--sandbox workspace-write --ask-for-approval on-request"),
+        _ => None,
+    }
+}
+
+pub(crate) fn apply_approval(
+    params: &mut Map<String, Value>,
+    approval: &str,
+    family: Option<&str>,
+) {
     let launch = params
         .entry("launchSettings".to_string())
         .or_insert_with(|| Value::Object(Map::new()));
     let Some(launch) = launch.as_object_mut() else {
         return;
     };
+    // As every other chat: the agent's own permission mode, else the project's or computer's level.
+    if approval == super::level::FOLLOW {
+        launch.remove("acceptAllMode");
+        return;
+    }
     let mode = if approval == "full" {
         "enabled"
     } else {
@@ -325,10 +357,8 @@ fn apply_approval(params: &mut Map<String, Value>, approval: &str, family: Optio
     if !matches!(approval, "edits" | "auto") {
         return;
     }
-    let extra = match family {
-        Some("claude") => "--permission-mode acceptEdits",
-        Some("codex") => "--sandbox workspace-write --ask-for-approval on-request",
-        _ => return,
+    let Some(extra) = family.and_then(edits_flags) else {
+        return;
     };
     let Some(command) = launch
         .get("agentCommand")
@@ -415,115 +445,20 @@ pub(crate) fn create_bot_chat_with(
     bot: &Bot,
     opening: &ChatOpening<'_>,
 ) -> Result<(Value, bool), DomainStateError> {
-    let (opened_by, task) = (opening.opened_by, opening.task);
+    let task = opening.task;
     // A GBot given a connected computer opens its chats there (computer/).
     if let Some(opened) = super::computer::start_elsewhere(state, db, repository, bot, opening)? {
         return Ok(opened);
     }
-    let agent_rows = bot_agent_rows(repository)?;
-    check_agent(&agent_rows, &bot.agent_id)?;
-    let project = super::project::bot_project(repository, bot)?.ok_or_else(|| {
-        DomainStateError::not_found(format!(
-            "{}'s project is gone. Remove the GBot and add it again.",
-            bot.name
-        ))
-    })?;
-    let project_id = project
-        .get("projectId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    // A chat starts with the memory as it is now, edits made by hand included.
-    let refreshed = super::brief::refresh_instruction_files(&state.paths, db, bot);
-    let family = bot_agent_family(&agent_rows, &bot.agent_id);
-    // The Bot API has its own isolated working folder and reduced brief.
-    let local_claude = refreshed && opening.cwd.is_none() && family.as_deref() == Some("claude");
+    super::computer::box_may_start(state, db, bot, opening)?;
+    let ChatStart {
+        params,
+        project,
+        project_id,
+        family,
+        local_claude,
+    } = chat_start(state, db, repository, bot, opening)?;
     let task = task.map(str::trim).filter(|task| !task.is_empty());
-    let goal = if bot.title.is_empty() {
-        format!("Be {}, one of the user's GBots.", bot.name)
-    } else {
-        bot.title.clone()
-    };
-    let mut params = coordinator_create_params(CoordinatorLaunch {
-        agent_rows: &agent_rows,
-        project_id: &project_id,
-        agent_id: &bot.agent_id,
-        title: Some(
-            opening
-                .title
-                .map(str::to_string)
-                .unwrap_or_else(|| chat_title(bot, task)),
-        ),
-        goal,
-        task: task.unwrap_or_default().to_string(),
-        model: bot.model.clone(),
-        effort: bot.effort.clone(),
-    })
-    .as_object()
-    .cloned()
-    .unwrap_or_default();
-    if bot.model.is_some() {
-        params.insert(
-            crate::agent_model_follow::SAVED_PICK_PARAM.to_string(),
-            Value::Bool(true),
-        );
-    }
-    if family.as_deref() == Some("opencode")
-        && bot.model.is_none()
-        && bot.effort.is_none()
-        && crate::session_chat_opencode::terminal_launch_default(
-            &crate::agents::read_agent_settings(db)?,
-        )
-        .is_some()
-    {
-        params.remove("agentModel");
-        params.remove("agentEffort");
-    }
-    if let Some(coordinator) = params.get_mut("coordinator").and_then(Value::as_object_mut) {
-        coordinator.insert(
-            "instructions".to_string(),
-            if local_claude {
-                json!(CLAUDE_INSTRUCTIONS)
-            } else {
-                json!("Your standing instructions are in SOUL.md and your memory in MEMORY.md, in your folder. Run `ghostex gbots brief` to read them.")
-            },
-        );
-    }
-    params.insert("surface".into(), json!("workspace"));
-    if let Some(cwd) = opening.cwd {
-        params.insert("cwd".into(), json!(cwd));
-    }
-    params.insert("requireLaunchCommand".into(), json!(true));
-    if let Some(runtime) = params
-        .get_mut("runtimeSettings")
-        .and_then(Value::as_object_mut)
-    {
-        let mut record = json!({
-            "botId": bot.bot_id,
-            "openedBy": opened_by,
-            "purpose": opening
-                .purpose
-                .unwrap_or(if task.is_some() { "task" } else { "chat" }),
-        });
-        if let Some(from) = opening.from {
-            record["from"] = json!(from);
-        }
-        if opening.standing {
-            record["standing"] = json!(true);
-        }
-        if opening.main {
-            record["main"] = json!(true);
-        }
-        // Whether its launch keeps the screen tools (agents/gbot_computer_use.rs).
-        record["computerUse"] = json!(super::computer::computer_use(db, &bot.bot_id));
-        runtime.insert(CHAT_KEY.to_string(), record);
-    }
-    apply_approval(
-        &mut params,
-        opening.approval.unwrap_or(&bot.approval),
-        family.as_deref(),
-    );
-    let params = prepare_coordinator_create_params(&params)?;
     let create_params = create_agent_session_params_for_project(db, &project, &params)?;
     let created = repository.create_session(&create_params, false)?;
     let session = apply_created_session_identity(repository, &created, &create_params)?;
@@ -595,6 +530,141 @@ pub(crate) fn create_bot_chat_with(
         .get_session(&project_id, &session_id)?
         .unwrap_or(session);
     Ok((session, started))
+}
+
+/// What a new chat is created from ([`chat_start`]).
+struct ChatStart {
+    /// The params of `create_agent_session_params_for_project`.
+    params: Map<String, Value>,
+    project: Value,
+    project_id: String,
+    family: Option<String>,
+    /// Whether its agent is Claude reading the brief from the GBot folder's CLAUDE.md.
+    local_claude: bool,
+}
+
+/// The project, agent and launch of a new chat with `bot` on this computer, before anything is
+/// created.
+fn chat_start(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    bot: &Bot,
+    opening: &ChatOpening<'_>,
+) -> Result<ChatStart, DomainStateError> {
+    let (opened_by, task) = (opening.opened_by, opening.task);
+    let agent_rows = bot_agent_rows(repository)?;
+    check_agent(&agent_rows, &bot.agent_id)?;
+    let project = super::project::bot_project(repository, bot)?.ok_or_else(|| {
+        DomainStateError::not_found(format!(
+            "{}'s project is gone. Remove the GBot and add it again.",
+            bot.name
+        ))
+    })?;
+    let project_id = project
+        .get("projectId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    // A chat starts with the memory as it is now, edits made by hand included.
+    let refreshed = super::brief::refresh_instruction_files(&state.paths, db, bot);
+    let family = bot_agent_family(&agent_rows, &bot.agent_id);
+    // The Bot API has its own isolated working folder and reduced brief.
+    let local_claude = refreshed && opening.cwd.is_none() && family.as_deref() == Some("claude");
+    let task = task.map(str::trim).filter(|task| !task.is_empty());
+    let goal = if bot.title.is_empty() {
+        format!("Be {}, one of the user's GBots.", bot.name)
+    } else {
+        bot.title.clone()
+    };
+    let mut params = coordinator_create_params(CoordinatorLaunch {
+        agent_rows: &agent_rows,
+        project_id: &project_id,
+        agent_id: &bot.agent_id,
+        title: Some(
+            opening
+                .title
+                .map(str::to_string)
+                .unwrap_or_else(|| chat_title(bot, task)),
+        ),
+        goal,
+        task: task.unwrap_or_default().to_string(),
+        model: bot.model.clone(),
+        effort: bot.effort.clone(),
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default();
+    if bot.model.is_some() {
+        params.insert(
+            crate::agent_model_follow::SAVED_PICK_PARAM.to_string(),
+            Value::Bool(true),
+        );
+    }
+    if family.as_deref() == Some("opencode")
+        && bot.model.is_none()
+        && bot.effort.is_none()
+        && crate::session_chat_opencode::terminal_launch_default(
+            &bot.agent_id,
+            &crate::agents::read_agent_settings(db)?,
+        )
+        .is_some()
+    {
+        params.remove("agentModel");
+        params.remove("agentEffort");
+    }
+    if let Some(coordinator) = params.get_mut("coordinator").and_then(Value::as_object_mut) {
+        coordinator.insert(
+            "instructions".to_string(),
+            if local_claude {
+                json!(CLAUDE_INSTRUCTIONS)
+            } else {
+                json!("Your standing instructions are in SOUL.md and your memory in MEMORY.md, in your folder. Run `ghostex gbots brief` to read them.")
+            },
+        );
+    }
+    params.insert("surface".into(), json!("workspace"));
+    if let Some(cwd) = opening.cwd {
+        params.insert("cwd".into(), json!(cwd));
+    }
+    params.insert("requireLaunchCommand".into(), json!(true));
+    let approval = opening.approval.unwrap_or(&bot.approval);
+    if let Some(runtime) = params
+        .get_mut("runtimeSettings")
+        .and_then(Value::as_object_mut)
+    {
+        let mut record = json!({
+            "botId": bot.bot_id,
+            "openedBy": opened_by,
+            "purpose": opening
+                .purpose
+                .unwrap_or(if task.is_some() { "task" } else { "chat" }),
+        });
+        if let Some(from) = opening.from {
+            record["from"] = json!(from);
+        }
+        if opening.standing {
+            record["standing"] = json!(true);
+        }
+        if opening.main {
+            record["main"] = json!(true);
+        }
+        if approval == super::level::FOLLOW {
+            record[super::level::FOLLOWS_KEY] = json!(true);
+        }
+        // Whether its launch keeps the screen tools (agents/gbot_computer_use.rs).
+        record["computerUse"] = json!(super::computer::computer_use(db, &bot.bot_id));
+        runtime.insert(CHAT_KEY.to_string(), record);
+    }
+    apply_approval(&mut params, approval, family.as_deref());
+    let params = prepare_coordinator_create_params(&params)?;
+    Ok(ChatStart {
+        params,
+        project,
+        project_id,
+        family,
+        local_claude,
+    })
 }
 
 /// A chat as `/api/gbots` answers it.
@@ -687,4 +757,46 @@ pub(crate) fn sleep_chat(state: &AppState, project_id: &str, session_id: &str) {
         "gbots-turned-off".to_string(),
         params,
     );
+}
+
+#[cfg(test)]
+#[path = "session_level_tests.rs"]
+mod level_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_task() {
+        let mut bot: Bot = serde_json::from_value(json!({
+            "botId": "B1", "name": "Nova", "title": "", "description": "", "soul": "",
+            "icon": "", "color": "", "agentId": "claude", "approval": "", "isLead": false,
+            "computer": "", "projectId": "P1", "memoryEnabled": true, "createdBy": "user",
+            "createdAt": "", "updatedAt": "",
+        }))
+        .expect("a bot");
+        for title in ["", "Research Lead"] {
+            bot.title = title.to_string();
+            for family in ["claude", "codex"] {
+                for message in [
+                    first_message(&bot, Some(family), None),
+                    message_with_instructions(
+                        &bot,
+                        None,
+                        "Read and adhere to this skill: the GBot playbook in CLAUDE.md.",
+                        CLAUDE_INSTRUCTIONS,
+                    ),
+                ] {
+                    shows(&message, "");
+                }
+                let task = Some("Compare the two vendors.");
+                shows(
+                    &first_message(&bot, Some(family), task),
+                    "Compare the two vendors.",
+                );
+            }
+        }
+    }
 }

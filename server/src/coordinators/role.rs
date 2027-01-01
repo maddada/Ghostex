@@ -10,7 +10,7 @@ use ghostex_settings_catalog::MarkedHandovers;
 
 /// CDXC:Coordinators 2026-10-17 DECISION:
 /// User: "we should just include a line that can't be removed saying: "Read and adhere to this skill: /ghostex-orchestrator" and we should install this orchestrator skill when user picks the orchstrator option so no need to inject things the other way." The playbook comes through the bundled skill `skills/ghostex-coordinator/SKILL.md` (since 2026-11-11 a pointer to `ghostex coordinator guide`, which prints server/src/coordinators/playbook.md; see `COORDINATOR_PLAYBOOK_MD`); creating or promoting an orchestrator installs it for that agent ([`ensure_coordinator_skill_installed`]) and queues [`orchestrator_first_message`] (since 2026-11-18 New Coordinator and `ghostex coordinator create` type it into the agent's box unsent until the user starts it: CDXC:Coordinators 2026-11-18 in server/src/session_chat_first_message.rs), which always starts with [`coordinator_skill_line`] in the agent's own skill spelling. Nothing is added to the agent's command any more. Supersedes the 2026-09-30 WHY that carried the role as a system prompt flag (Claude's role file, Codex `developer_instructions`, ZCode's SessionStart context, Empryo's `/agent` profile): those channels now serve only orchestrators created before this change, whose saved commands or records still name them, so they keep their role on resume, sleep and wake, and account switches.
-/// SEE-ALSO: server/src/server/coordinator_runtime.rs (`start_orchestrator_role`), server/src/agents/marked_handovers.rs and server/src/agents/activity.rs (the older channels), apps/desktop/src/app/window/new_coordinator_modal.rs (the locked line in the dialog).
+/// SEE-ALSO: server/src/server/coordinator_runtime/start_role.rs (`start_orchestrator_role`), server/src/agents/marked_handovers.rs and server/src/agents/activity.rs (the older channels), apps/desktop/src/app/window/new_coordinator_modal.rs (the locked line in the dialog).
 ///
 /// CDXC:Coordinators 2026-10-09 DECISION:
 /// User: "If a tool call got rejected with ("STOP and wait") just as a thread report arrives then this is Ghostex's delivery Escape, not the owner pausing your work: retry the tool call and carry on." The playbook's "While threads run" section says so.
@@ -121,7 +121,7 @@ pub const COORDINATOR_SKILL_OLD_NAMES: &[&str] = &["ghostex-orchestrator"];
 /// renamed knows the playbook it was told to read by an old name.
 ///
 /// CDXC:Coordinators 2026-11-11 WHY:
-/// A coordinator started before the rename has "Read and adhere to this skill: /ghostex-orchestrator" (or `$ghostex-orchestrator`) as its first message, and that skill is removed at the first start after the update (agent_skills_renamed.rs). Its playbook never depended on the folder: `ghostex coordinator guide` prints it from the app, and the playbook sends it there before its first reply and after every compaction. The line changes the guide's text, so every existing coordinator also gets the "playbook changed" note with its next message (playbook.rs `playbook_update_note`) and reads this line once it runs the guide. No new note text: phone apps already out recognise only the notes they know (packages/gx-chat-core/src/session/appended_notes.rs).
+/// A coordinator started before the rename has "Read and adhere to this skill: /ghostex-orchestrator" (or `$ghostex-orchestrator`) as its first message, and that skill is removed at the first start after the update (agent_skills_renamed.rs). Its playbook never depended on the folder: `ghostex coordinator guide` prints it from the app, and the playbook sends it there before its first reply and after every compaction. The line changes the guide's text, so every existing coordinator also gets the "playbook changed" note with its next message (playbook/guide_reads.rs `playbook_update_note`) and reads this line once it runs the guide. No new note text: phone apps already out recognise only the notes they know (packages/gx-chat-core/src/session/appended_notes.rs).
 ///
 /// CDXC:AgentSkills 2026-11-20 WHY:
 /// User (Q4262 "B"): the coordinator skill is retired for CLI help, so a coordinator started before that has "Read and adhere to this skill: /ghostex-coordinator" (or an older name) as its first message while the skill is gone. The line now names every name the skill had and says this guide is the playbook; the changed text also gives every coordinator the "playbook changed" note, as at the 2026-11-11 rename.
@@ -188,7 +188,7 @@ pub const PLAYBOOK_OVERRIDES_HEADING: &str = "## The user's overrides";
 pub const PLAYBOOK_OVERRIDES_PRECEDENCE: &str = "The user wrote these overrides for every coordinator. They take precedence over the playbook instructions above: the playbook is general and written for everyone who uses Ghostex, while these overrides are this user's own. Where the two disagree, follow the overrides.";
 
 /// [`coordinator_guide`] for a given playbook and the user's overrides: the playbook in effect for
-/// an orchestrator's project (playbook.rs `resolve_playbook`), then the reply format, then the
+/// an orchestrator's project (playbook/resolve.rs `resolve_playbook`), then the reply format, then the
 /// overrides, last so nothing above outranks them. `ghostex orchestrator guide` prints it. The
 /// older role channels, written once for every orchestrator they serve, keep the shipped playbook
 /// without overrides; their playbook still sends them to the guide.
@@ -222,7 +222,16 @@ pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1
 /// quick direct factual questions may get a 1-2 line chat reply while answers with steps or
 /// research go to Inbox (`ghostex coordinator answer` or Live page), and `Needs you:` / `Done:` /
 /// `In progress:` / `Since last time:` chat footers are forbidden.
-pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): Inbox is where the user reads, not chat, with zero decorative emojis anywhere. On every internal wake (thread report, note, pipeline check, peer message, reminder), never narrate in chat: put user-facing updates in Inbox (`item done`, `coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (folded in Quiet View, zero unread dot). After starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare W<n>) and put any catch in Inbox > Pings. Quick factual questions the user typed directly may get a 1-2 line chat answer; opinions (\"what do you think?\") and answers with steps or research go to Inbox (`ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` or a Live page), starting the title with the subject it replies to, standing on its own without chat, covering one topic only, and not repeated in chat. Never write `Needs you:`, `Done:`, `In progress:`, or `Since last time:` sections in chat.";
+/// CDXC:Coordinators 2026-12-30 DECISION (Q4005 "It keeps you posted", Q4006 "A short answer"):
+/// User, whose messages to coordinators got no answer: "let the coordinator reply a bit more
+/// sometimes", then, on how long an answer may be, picked up to four lines and added: "if there's
+/// more to explain to the user or images to show etc we must show it in a live page to the user
+/// and say in this short answer that a live page is coming explaining things". So a message the
+/// user typed always gets a reply, opinions included, and the Inbox no longer takes an answer's
+/// place. Supersedes Q1123's "1-2 line" limit and its Inbox-only opinions, and Q1096's three
+/// sentences. Reports still get only `ok`: the news from them is the one line Ghostex writes
+/// itself (step_lines.rs).
+pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): zero decorative emojis anywhere. Every message the user typed gets a reply in chat, never only `ok`, even when reports came in during the same turn. After starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare W<n>) and put any catch in Inbox > Pings. A question or a request for your opinion gets the answer and its reason in at most four short lines. When there is more to explain, or pictures to show, that goes on a Live page, and the short answer says that the page is coming. When the user asks how it is going or wants an update, run `ghostex coordinator progress` (it puts a Live page with the progress in the Inbox) and answer at once: where it stands, and that the page is there. On every internal wake (thread report, note, pipeline check, peer message, reminder), never narrate in chat: put user-facing updates in Inbox (`item done`, `coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (folded in Quiet View, zero unread dot). Ghostex writes one line per step into your chat itself, from `item now`, `item done` and `coordinator answer`: write those in plain words the user understands, never repeat them in chat. Never write `Needs you:`, `Done:`, `In progress:`, or `Since last time:` sections in chat.";
 
 /// The reply format a coordinator's guide ends with while Marked handovers is Coordinators only or
 /// Every session, after the line that names the value ([`coordinator_marked_reply_format`]): what a
@@ -248,7 +257,7 @@ pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): In
 pub const COORDINATOR_MARKED_REPLY_FORMAT: &str = "Keep chat replies ultra-short (the Inbox is the user's primary view). Use non-empty marked sections, marker + title alone on their line, capitalized bullets below, only for what changed this turn: ✅ Done, 🚀 Shipped, 📣 Comms, 🛫 Kicked off, 🔄 In progress, 📦 Held for release, 🧪 Untested; then ⚠️ Read this, 🛑 Blocked, 💡 Suggestions, ❓ Needs you (last). Hard length cap: one short line per bullet (about 15 words max, single clause; no multi-sentence explanations, background, or spec recaps). Do not repeat what the Inbox already shows: its In progress fold lists started and running threads (keep 🛫 Kicked off to name + tiny phrase, omit the 🔄 In progress section for unchanged running threads); Statuses holds Done cards and status pages (keep ✅ Done to outcome + commit/link); drop any section that only echoes Inbox cards. Point ❓/🛑 bullets at an existing ping tag only (never duplicate page questions or approval cards). Keep ⚠️ Read this to genuine 1-line caveats. Answer the user's own question in a plain section, never under 💡, which is only for unasked ideas (1 short line each). Name work in plain words (no bare W<n>).";
 
 /// The marked reply format with its opening, which says what the user picked: the guide changes
-/// with the setting, so a coordinator re-reads it after a change (playbook.rs `playbook_update_note`).
+/// with the setting, so a coordinator re-reads it after a change (playbook/guide_reads.rs `playbook_update_note`).
 pub fn coordinator_marked_reply_format(setting: MarkedHandovers) -> String {
     let picked = match setting {
         MarkedHandovers::Every => "Every session",
@@ -292,7 +301,7 @@ pub fn coordinator_guide_for_version(
     // answer in prose even while Marked handovers is on. Supersedes the part of the 2026-11-10
     // decision that took the setting away from coordinators, and the 2026-10-11 rule that
     // coordinators mark whatever the setting says. The guide's version follows its text, so a
-    // changed setting reaches every coordinator with its next message (playbook.rs
+    // changed setting reaches every coordinator with its next message (playbook/
     // `playbook_update_note`).
     //
     // CDXC:MarkedHandovers 2026-11-13 DECISION:
@@ -335,7 +344,7 @@ pub fn coordinator_guide_for_version(
 /// Returns how many it changed.
 ///
 /// CDXC:Coordinators 2026-11-11 WHY:
-/// A coordinator created just before the update keeps its first message in the queue until its agent takes it, and that message named `ghostex-orchestrator`, which the first start after the update removes (agent_skills_renamed.rs). A new coordinator gets no "playbook changed" note before its first guide read (playbook.rs `mark_new_coordinator`), so nothing else would tell it the name. gxserver rewrites such lines at startup, before any queue is sent.
+/// A coordinator created just before the update keeps its first message in the queue until its agent takes it, and that message named `ghostex-orchestrator`, which the first start after the update removes (agent_skills_renamed.rs). A new coordinator gets no "playbook changed" note before its first guide read (playbook/guide_reads.rs `mark_new_coordinator`), so nothing else would tell it the name. gxserver rewrites such lines at startup, before any queue is sent.
 pub fn rename_queued_coordinator_skill_lines(db: &rusqlite::Connection) -> rusqlite::Result<usize> {
     use ghostex_gx_chat_core::composer::skill_invocation::{
         skill_invocation, COORDINATOR_GUIDE_LINE, SKILL_LINE_PREFIX,
@@ -422,7 +431,8 @@ pub fn with_current_coordinator_line(text: &str) -> Option<String> {
 }
 
 /// What a coordinator is handed again when its agent starts a conversation that no longer holds its
-/// first message: after `/clear` (Claude, Codex), a compaction, or a fresh start of the session.
+/// first message: after `/clear` (Claude, Codex), a compaction, a fresh start of the session, or a
+/// change of agent (`switch`).
 /// `None` for a start that keeps it (a resume, a fork) and for a fresh start whose first message
 /// is still waiting in its queue (a coordinator just created or promoted).
 ///
@@ -438,6 +448,8 @@ pub fn coordinator_role_again(
     let why = match source {
         "clear" => "Your conversation was cleared",
         "compact" => "Your conversation was compacted",
+        // Another agent has the chat now (joined_chat/role.rs).
+        "switch" => "Another agent had this chat until now",
         "startup" => {
             // A coordinator's first message still on its way says all of this itself.
             let prefix = ghostex_gx_chat_core::composer::skill_invocation::SKILL_LINE_PREFIX;
@@ -455,11 +467,18 @@ pub fn coordinator_role_again(
         }
         _ => return None,
     };
-    let mut text = format!(
-        "{why}, but this session is still this project's Ghostex coordinator: the user talks only to you, and you hand real work to thread sessions. {}\n\nBefore your next reply, run `ghostex coordinator guide` and follow it for the rest of the session, then `ghostex coordinator status` for your goal, standing instructions, threads and work items. Your threads keep reporting to this session.",
-        coordinator_skill_line(family)
-    );
-    if super::v2_rollout::is_coordinator_v2(db, key) {
+    let is_v2 = super::v2_rollout::is_coordinator_v2(db, key);
+    let still = format!("{why}, but this session is still this project's Ghostex coordinator: the user talks only to you, and you hand real work to thread sessions.");
+    // The rules themselves come with the next message (playbook/guide_reads.rs `rules_after_compaction`).
+    let mut text = if source == "compact" && is_v2 {
+        format!("{still} Your threads keep reporting to this session.\n\nYour current rules and memory notes come with the next message you get. Only if you are in the middle of a turn, read them now with `ghostex coordinator guide` and `ghostex coordinator status memory`.")
+    } else {
+        format!(
+            "{still} {}\n\nBefore your next reply, run `ghostex coordinator guide` and follow it for the rest of the session, then `ghostex coordinator status` for your goal, standing instructions, threads and work items. Your threads keep reporting to this session.",
+            coordinator_skill_line(family)
+        )
+    };
+    if is_v2 {
         text.push_str("\n\nProject CLAUDE.md/AGENTS.md is omitted on coordinators to keep context slim; worker threads load it automatically, and you can read or rg it only when a specific project rule comes up.");
     }
     if let Some((summary, _)) = super::work::compaction_summary(db, key) {
@@ -602,7 +621,7 @@ pub const EMPRYO_COORDINATOR_AGENT_NAME: &str = "ghostex-coordinator";
 ///
 /// CDXC:Coordinators 2026-10-06 WHY:
 /// Empryo 3.9.0-beta's interactive app reads neither `--agent` nor `--system` (its argv parser returns early without `--headless`) and ignores hook `additionalContext`, so a launch flag cannot carry the role. The role spike (card agent-bo-95422941) proved the TUI's `/agent <name>` command does: the profile's body joins the tab's system prompt (35,520 to 44,990 characters), and the tab keeps it across `--session` resume. So gxserver writes the playbook as the global profile `~/.empryo/agents/ghostex-coordinator.md`; since 2026-10-17 no new Empryo orchestrator is made, and the supervisor only keeps the line typed into the ones that exist.
-/// SEE-ALSO: server/src/server/coordinator_runtime.rs (`repair_empryo_coordinator_roles`).
+/// SEE-ALSO: server/src/server/coordinator_runtime/empryo.rs (`repair_empryo_coordinator_roles`).
 pub fn coordinator_role_queued_command(family: &str) -> Option<String> {
     (family == "empryo").then(|| format!("/agent {EMPRYO_COORDINATOR_AGENT_NAME}"))
 }
@@ -637,4 +656,21 @@ pub fn codex_developer_instructions_arg(text: &str) -> String {
         "-c {}",
         crate::agents::quote_shell_arg(&format!("developer_instructions={value}"))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_users_first_request() {
+        for family in COORDINATOR_AGENT_FAMILIES {
+            shows(&orchestrator_first_message(family, ""), "");
+            shows(
+                &orchestrator_first_message(family, "Clean up the notes.\n\nStart with 12.13."),
+                "Clean up the notes.\n\nStart with 12.13.",
+            );
+        }
+    }
 }

@@ -6,7 +6,49 @@
 use crate::domain::DomainStateError;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
-use std::{fs, io::Cursor, path::PathBuf, time::Duration};
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Minimum remaining budget before starting another `/message` page in a bounded resumable fetch,
+/// avoiding doomed requests right as the chunk deadline expires.
+const MIN_PAGE_START_REMAINING: Duration = Duration::from_millis(500);
+/// Hard ceiling on pages per conversation fetch (200,000 messages) so a buggy cursor cannot OOM.
+const MAX_MESSAGE_PAGES: usize = 1_000;
+
+pub(crate) struct MessagePageProgress {
+    pub(crate) messages: Vec<Value>,
+    pub(crate) next_cursor: String,
+    pub(crate) cursors: std::collections::HashSet<String>,
+}
+
+pub(crate) enum MessagesFetch {
+    Complete(Vec<Value>),
+    Partial {
+        progress: MessagePageProgress,
+        /// A page could not be read (rather than the time being up after some were), so the
+        /// caller should wait before it goes on from here.
+        failed: bool,
+        error: DomainStateError,
+    },
+}
+
+fn request_timeout_for(deadline: Option<Instant>) -> Result<Option<Duration>, RequestFailure> {
+    let Some(deadline) = deadline else {
+        return Ok(None);
+    };
+    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        return Err(error("Timed out reading the OpenCode conversation.").into());
+    };
+    if remaining.is_zero() {
+        return Err(error("Timed out reading the OpenCode conversation.").into());
+    }
+    Ok(Some(remaining.min(DEFAULT_REQUEST_TIMEOUT)))
+}
 
 /// CDXC:Clipboard 2026-11-01 DECISION: User chose to shrink OpenCode images at send to about 7.5 MB raw, after the shared upload accepts up to 32 MiB.
 pub(crate) const OPENCODE_IMAGE_TARGET_BYTES: usize = 7_500_000;
@@ -84,10 +126,11 @@ pub(crate) fn safe_id(id: &str) -> bool {
 }
 
 pub(crate) fn state_directory() -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate::resume_lookup::home_dir().join(".local/state"))
-        .join("opencode")
+    state_directory_for(&crate::resume_lookup::home_dir())
+}
+
+pub(crate) fn state_directory_for(home: &Path) -> PathBuf {
+    ghostex_paths::xdg_dir_for_home(home, "XDG_STATE_HOME", ".local/state").join("opencode")
 }
 
 #[derive(Clone)]
@@ -99,7 +142,15 @@ pub(crate) struct Client {
 
 impl Client {
     pub(crate) fn discover() -> Result<Self, DomainStateError> {
-        let registration: Value = fs::read(state_directory().join("service.json"))
+        Self::discover_in(&state_directory())
+    }
+
+    pub(crate) fn discover_for_home(home: &Path) -> Result<Self, DomainStateError> {
+        Self::discover_in(&state_directory_for(home))
+    }
+
+    fn discover_in(state_dir: &Path) -> Result<Self, DomainStateError> {
+        let registration: Value = fs::read(state_dir.join("service.json"))
             .ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .ok_or_else(|| error("OpenCode's background service is unavailable. Start OpenCode and open a session."))?;
         let url = registration["url"]
@@ -124,7 +175,7 @@ impl Client {
             url: url.trim_end_matches('/').to_string(),
             authorization: format!("Basic {}", STANDARD.encode(format!("opencode:{password}"))),
             agent: crate::http_agent::config()
-                .timeout_global(Some(Duration::from_secs(5)))
+                .timeout_global(Some(DEFAULT_REQUEST_TIMEOUT))
                 .max_redirects(0)
                 .build()
                 .into(),
@@ -141,6 +192,18 @@ impl Client {
             .map_err(|failure| failure.error)
     }
 
+    pub(crate) fn request_until(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        deadline: Option<Instant>,
+    ) -> Result<Value, DomainStateError> {
+        let timeout = request_timeout_for(deadline).map_err(|failure| failure.error)?;
+        self.try_request_with_timeout(method, path, body, timeout)
+            .map_err(|failure| failure.error)
+    }
+
     /// [`Self::request`] for a caller that needs the HTTP status of a refusal.
     pub(crate) fn try_request(
         &self,
@@ -148,19 +211,33 @@ impl Client {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, RequestFailure> {
+        self.try_request_with_timeout(method, path, body, None)
+    }
+
+    fn try_request_with_timeout(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        timeout_override: Option<Duration>,
+    ) -> Result<Value, RequestFailure> {
         let request = ureq::http::Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.url))
             .header("Authorization", &self.authorization);
-        let long = method == "POST" && path.ends_with("/shell");
+        let timeout = if method == "POST" && path.ends_with("/shell") {
+            Some(Duration::from_secs(3600))
+        } else {
+            timeout_override
+        };
         let response = match body {
             Some(body) => self.run(
                 request
                     .header("Content-Type", "application/json")
                     .body(body.to_string()),
-                long,
+                timeout,
             ),
-            None => self.run(request.body(()), long),
+            None => self.run(request.body(()), timeout),
         }?;
         if response.status() == 204 {
             return Ok(Value::Null);
@@ -169,16 +246,17 @@ impl Client {
             .map_err(|_| error("OpenCode returned an invalid response.").into())
     }
 
-    /// Sends a request built with a method chosen at run time; `long` lifts the time limit to an hour.
+    /// Sends a request built with a method chosen at run time; `timeout_override` replaces the
+    /// default per-request limit (an hour for `/shell`, or the remaining budget of a bounded fetch).
     fn run(
         &self,
         request: Result<ureq::http::Request<impl ureq::AsSendBody>, ureq::http::Error>,
-        long: bool,
+        timeout_override: Option<Duration>,
     ) -> Result<ureq::http::Response<ureq::Body>, RequestFailure> {
         let request = request.map_err(|_| error("Invalid OpenCode request."))?;
         let mut config = self.agent.configure_request(request);
-        if long {
-            config = config.timeout_global(Some(Duration::from_secs(3600)));
+        if let Some(timeout) = timeout_override {
+            config = config.timeout_global(Some(timeout));
         }
         self.agent
             .run(config.build())
@@ -206,7 +284,7 @@ impl Client {
             .header("Authorization", &self.authorization)
             .header("x-opencode-directory", directory)
             .body(());
-        let response = self.run(request, false).map_err(|failure| failure.error)?;
+        let response = self.run(request, None).map_err(|failure| failure.error)?;
         if response.status() == 204 {
             return Ok(Value::Null);
         }
@@ -238,10 +316,48 @@ impl Client {
         method: &str,
         body: Option<Value>,
     ) -> Result<Value, DomainStateError> {
+        self.try_session(id, suffix, method, body)
+            .map_err(|failure| failure.error)
+    }
+
+    pub(crate) fn session_until(
+        &self,
+        id: &str,
+        suffix: &str,
+        method: &str,
+        body: Option<Value>,
+        deadline: Option<Instant>,
+    ) -> Result<Value, DomainStateError> {
+        self.try_session_until(id, suffix, method, body, deadline)
+            .map_err(|failure| failure.error)
+    }
+
+    pub(crate) fn try_session_until(
+        &self,
+        id: &str,
+        suffix: &str,
+        method: &str,
+        body: Option<Value>,
+        deadline: Option<Instant>,
+    ) -> Result<Value, RequestFailure> {
         if !safe_id(id) {
-            return Err(error("Invalid OpenCode session ID."));
+            return Err(error("Invalid OpenCode session ID.").into());
         }
-        self.request(method, &format!("/api/session/{id}{suffix}"), body)
+        let timeout = request_timeout_for(deadline)?;
+        self.try_request_with_timeout(method, &format!("/api/session/{id}{suffix}"), body, timeout)
+    }
+
+    pub(crate) fn try_session(
+        &self,
+        id: &str,
+        suffix: &str,
+        method: &str,
+        body: Option<Value>,
+    ) -> Result<Value, RequestFailure> {
+        if !safe_id(id) {
+            return Err(error("Invalid OpenCode session ID.").into());
+        }
+        self.try_request(method, &format!("/api/session/{id}{suffix}"), body)
     }
 
     /// Whether the service holds conversation `id`; only its "not found" answer reads as no.
@@ -269,15 +385,114 @@ impl Client {
     }
 
     pub(crate) fn messages(&self, id: &str) -> Result<Vec<Value>, DomainStateError> {
-        let mut messages = Vec::new();
-        let mut query = "?limit=200&order=asc".to_string();
-        let mut cursors = std::collections::HashSet::new();
+        self.messages_until(id, None)
+    }
+
+    /// Reads every page of conversation `id`.
+    ///
+    /// CDXC:SessionChat 2026-12-30 WHY:
+    /// Each page has a 5-second timeout, so a slow 44-page history ran up to 220 seconds with no
+    /// overall bound. Background refreshes pass a total `deadline` across pages and keep the
+    /// pages read so far (`messages_until_resumable`) so long histories yield to other chats
+    /// without discarding progress and still finish in full; interactive sends (`Client::send`)
+    /// keep `deadline = None` so long conversations can still send.
+    pub(crate) fn messages_until(
+        &self,
+        id: &str,
+        deadline: Option<Instant>,
+    ) -> Result<Vec<Value>, DomainStateError> {
+        match self.messages_until_resumable(id, deadline, None)? {
+            MessagesFetch::Complete(messages) => Ok(messages),
+            MessagesFetch::Partial { error, .. } => Err(error),
+        }
+    }
+
+    /// Reads pages of conversation `id` up to `deadline`, optionally resuming from a prior
+    /// [`MessagePageProgress`]. When `deadline` expires or a page gets no answer, returns
+    /// [`MessagesFetch::Partial`] so callers can yield to other conversations and finish the
+    /// remaining pages later without discarding work.
+    pub(crate) fn messages_until_resumable(
+        &self,
+        id: &str,
+        deadline: Option<Instant>,
+        resume: Option<MessagePageProgress>,
+    ) -> Result<MessagesFetch, DomainStateError> {
+        let (mut messages, mut cursors, mut next_cursor, mut query) = match resume {
+            Some(progress) => {
+                let encoded: String =
+                    url::form_urlencoded::byte_serialize(progress.next_cursor.as_bytes()).collect();
+                let query = format!("?limit=200&cursor={encoded}");
+                (
+                    progress.messages,
+                    progress.cursors,
+                    Some(progress.next_cursor),
+                    query,
+                )
+            }
+            None => (
+                Vec::new(),
+                std::collections::HashSet::new(),
+                None,
+                "?limit=200&order=asc".to_string(),
+            ),
+        };
+        let mut pages_added = 0usize;
         loop {
-            let page = self.session(id, &format!("/message{query}"), "GET", None)?;
+            if cursors.len() >= MAX_MESSAGE_PAGES {
+                return Err(error(
+                    "OpenCode conversation exceeded the maximum page limit.",
+                ));
+            }
+            if let Some(deadline) = deadline {
+                let remaining = deadline
+                    .checked_duration_since(Instant::now())
+                    .unwrap_or_default();
+                if pages_added > 0 && remaining < MIN_PAGE_START_REMAINING {
+                    if let Some(next) = next_cursor {
+                        return Ok(MessagesFetch::Partial {
+                            progress: MessagePageProgress {
+                                messages,
+                                next_cursor: next,
+                                cursors,
+                            },
+                            failed: false,
+                            error: error("Timed out reading the OpenCode conversation."),
+                        });
+                    }
+                }
+            }
+            let page = match self.try_session_until(
+                id,
+                &format!("/message{query}"),
+                "GET",
+                None,
+                deadline,
+            ) {
+                Ok(page) => page,
+                Err(failure) => {
+                    let deadline_reached = deadline.is_some_and(|d| Instant::now() >= d);
+                    // Without an answer from OpenCode nothing says the pages read are wrong.
+                    if failure.status.is_none() {
+                        if let Some(next) = next_cursor {
+                            return Ok(MessagesFetch::Partial {
+                                progress: MessagePageProgress {
+                                    messages,
+                                    next_cursor: next,
+                                    cursors,
+                                },
+                                failed: !deadline_reached || pages_added == 0,
+                                error: failure.error,
+                            });
+                        }
+                    }
+                    return Err(failure.error);
+                }
+            };
             let rows = page["data"]
                 .as_array()
                 .ok_or_else(|| error("OpenCode returned an invalid message page."))?;
             messages.extend(rows.iter().cloned());
+            pages_added += 1;
             let Some(next) = page["cursor"]["next"].as_str() else {
                 break;
             };
@@ -285,9 +500,10 @@ impl Client {
                 return Err(error("OpenCode repeated a message pagination cursor."));
             }
             let encoded: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
+            next_cursor = Some(next.to_string());
             query = format!("?limit=200&cursor={encoded}");
         }
-        Ok(messages)
+        Ok(MessagesFetch::Complete(messages))
     }
 
     pub(crate) fn send(
@@ -459,7 +675,7 @@ impl Client {
             }
             if started.elapsed() > Duration::from_secs(10) {
                 return Err(error(
-                    "OpenCode has not confirmed the shell command. Check its terminal before retrying.",
+                    "OpenCode has not confirmed the shell command. Check the chat before you send it again.",
                 ));
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -470,5 +686,5 @@ impl Client {
 pub(crate) fn session_id(session: &Value) -> Result<String, DomainStateError> {
     crate::server::read_runtime_text(session, "agentSessionId")
         .filter(|id| safe_id(id))
-        .ok_or_else(|| error("OpenCode is still starting in the terminal. Send again in a moment."))
+        .ok_or_else(|| error("OpenCode is still starting. Send again in a moment."))
 }

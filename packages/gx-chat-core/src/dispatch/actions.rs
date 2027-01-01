@@ -48,7 +48,6 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::ToggleSummary
         | ActionKind::SetVerbose
         | ActionKind::SetDetailLevel
-        | ActionKind::SetQuietView
         | ActionKind::LoadWork
         | ActionKind::RewindOpen
         | ActionKind::RewindCancel
@@ -74,7 +73,6 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::FormText
         | ActionKind::FormNotes
         | ActionKind::FormSend
-        | ActionKind::FormSkipAll
         | ActionKind::FormToggle
         | ActionKind::InsertDictation
         | ActionKind::InlineAnswer
@@ -82,6 +80,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InlineAnswerText
         | ActionKind::PreviousQuestion
         | ActionKind::JumpToQuestion
+        | ActionKind::StepPage
         | ActionKind::QuestionForLater
         | ActionKind::ImportPageAnswers
         | ActionKind::ExportPage
@@ -95,6 +94,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::PageOpened
         | ActionKind::QuestionsReply
         | ActionKind::QuestionListFilter
+        | ActionKind::QuestionListSearch
         | ActionKind::OpenResource
         | ActionKind::CloseResource
         | ActionKind::GoToResource
@@ -108,6 +108,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::AsyncQuestionSend
         | ActionKind::AsyncQuestionSkip
         | ActionKind::DismissNotice
+        | ActionKind::StopAsking
         | ActionKind::SignInCode
         | ActionKind::NoticePrimary
         | ActionKind::NoticeSecondary => Family::Questions,
@@ -130,9 +131,11 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::RefreshComposerChrome
         | ActionKind::Stash
         | ActionKind::RestoreReturned
+        | ActionKind::BoxAnswersPlaced
         | ActionKind::ApplyReturned
         | ActionKind::RestoreSubmission
         | ActionKind::EditUnsent
+        | ActionKind::ToggleDeliveryDetails
         | ActionKind::AttachmentsStarted
         | ActionKind::AttachmentsFinished
         | ActionKind::AttachPaths
@@ -161,6 +164,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::TakeBackQueued
         | ActionKind::Unsend
         | ActionKind::SendWaitingNow
+        | ActionKind::QueueWaiting
         | ActionKind::FirstMessageStart
         | ActionKind::FirstMessageEdit
         | ActionKind::FirstMessageToggle
@@ -209,6 +213,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SwitchToTerminal
         | ActionKind::SelectForkBranch
         | ActionKind::BringBackFork
+        | ActionKind::GoBackToModel
         | ActionKind::ContextEdit
         | ActionKind::ContextCancel
         | ActionKind::ContextQuery
@@ -234,26 +239,37 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::PageSubmitPending
         | ActionKind::PageSubmitSettled
         | ActionKind::PageSubmitFailed
+        | ActionKind::PageChangePending
+        | ActionKind::PageChangeSettled
+        | ActionKind::PageChangeFailed
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread
+        | ActionKind::RecentReply
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk
         | ActionKind::BeingBuilt
         | ActionKind::InboxStatuses
+        | ActionKind::InboxReview
         | ActionKind::InboxPings
+        | ActionKind::InboxSearch
         | ActionKind::InboxCatchUp
+        | ActionKind::InboxAnswer
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
+        | ActionKind::TakeBackAnswer
+        | ActionKind::PutAnswerBack
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
+        | ActionKind::OpenConnectStep
         | ActionKind::ShowInChat
         | ActionKind::HideWorkDock
         | ActionKind::ShowWorkDock
         | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::SetAutopilot
         | ActionKind::RunChatExtensionAction
         | ActionKind::ApplyChatExtensionEffects
         | ActionKind::UndoChatExtension
@@ -262,7 +278,6 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
         | ActionKind::SaveAsBoost
-        | ActionKind::DismissBoostHint
         | ActionKind::DismissNativeSwitchOffer
         | ActionKind::SetCoordinatorQualityCollapsed
         | ActionKind::SetGbotDeskOpen
@@ -274,8 +289,11 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::BringBackSideChat
         | ActionKind::DeleteSideChat
         | ActionKind::AnswerSecretRequest
+        | ActionKind::AnswerOwnerAsk
+        | ActionKind::OwnerAskSettled
         | ActionKind::ComposerCard
         | ActionKind::AnswerRelayedApproval
+        | ActionKind::DismissThreadCard
         | ActionKind::SearchOpen
         | ActionKind::SearchClose
         | ActionKind::SearchQuery
@@ -329,12 +347,14 @@ pub fn dispatch(state: &mut ChatState, action: &UserAction, context: &ChatContex
     // Every `action` call is its own promise, so what it awaits is a chain of its own. A dispatch
     // nested inside another (the controller's own `restoreReturned` effect) hands the outer chain
     // back when it returns.
-    // An answer given in Catch up waits behind its Undo first (extras/inbox_catch_up/held.rs).
+    // An answer given in the Inbox or in Catch up waits behind its Undo first
+    // (extras/inbox_catch_up/held.rs).
     if state.core.controller_started {
         if let Some(effects) = crate::extras::inbox_catch_up::intercept(state, action, context) {
             return effects;
         }
     }
+    let action = &*crate::extras::inbox_undo::plain(action);
     state.core.quiet_action = renders_nothing(&action.kind);
     let outer_chain = state.core.publish_chain;
     state.core.begin_publish_chain();
@@ -358,7 +378,10 @@ fn dispatch_action(
             // needed.
             ActionKind::SearchOpen => {
                 let query = action.param("query").and_then(serde_json::Value::as_str);
-                crate::extras::search::open_with_query(&mut state.extras.search, query);
+                let message = action
+                    .param("messageId")
+                    .and_then(serde_json::Value::as_str);
+                crate::extras::search::open_with_query(&mut state.extras.search, query, message);
                 Vec::new()
             }
             ActionKind::SearchQuery => {
@@ -371,6 +394,11 @@ fn dispatch_action(
             }
             ActionKind::SearchClose => {
                 crate::extras::search::close(&mut state.extras.search);
+                Vec::new()
+            }
+            // The app tells a chat of an answer still on its way as it opens it, and only then.
+            ActionKind::InboxAnswer => {
+                crate::extras::inbox_catch_up::elsewhere::note(state, context, action);
                 Vec::new()
             }
             _ => Vec::new(),
@@ -470,26 +498,37 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::PageSubmitPending
         | ActionKind::PageSubmitSettled
         | ActionKind::PageSubmitFailed
+        | ActionKind::PageChangePending
+        | ActionKind::PageChangeSettled
+        | ActionKind::PageChangeFailed
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread
+        | ActionKind::RecentReply
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk
         | ActionKind::BeingBuilt
         | ActionKind::InboxStatuses
+        | ActionKind::InboxReview
         | ActionKind::InboxPings
+        | ActionKind::InboxSearch
         | ActionKind::InboxCatchUp
+        | ActionKind::InboxAnswer
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
+        | ActionKind::TakeBackAnswer
+        | ActionKind::PutAnswerBack
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
+        | ActionKind::OpenConnectStep
         | ActionKind::ShowInChat
         | ActionKind::HideWorkDock
         | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::SetAutopilot
         | ActionKind::RunChatExtensionAction
         | ActionKind::ApplyChatExtensionEffects
         | ActionKind::UndoChatExtension
@@ -498,7 +537,6 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
         | ActionKind::SaveAsBoost
-        | ActionKind::DismissBoostHint
         | ActionKind::DismissNativeSwitchOffer
         | ActionKind::SetCoordinatorQualityCollapsed
         | ActionKind::SetGbotDeskOpen
@@ -510,8 +548,11 @@ fn clears_error(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::AnswerOwnerAsk
+            | ActionKind::OwnerAskSettled
             | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
+            | ActionKind::DismissThreadCard
             | ActionKind::SearchOpen
             | ActionKind::SearchClose
             | ActionKind::SearchQuery
@@ -571,15 +612,20 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::UnsnoozeWorkAsk
             | ActionKind::BeingBuilt
             | ActionKind::InboxStatuses
+            | ActionKind::InboxReview
             | ActionKind::InboxPings
+            | ActionKind::InboxSearch
             | ActionKind::InboxCatchUp
+            | ActionKind::InboxAnswer
             | ActionKind::RunNeedsYouCommand
             | ActionKind::StopNeedsYouCommand
+            | ActionKind::OpenConnectStep
             | ActionKind::ShowInChat
             | ActionKind::HideWorkDock
             | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
             | ActionKind::ToggleAutopilot
+            | ActionKind::SetAutopilot
             | ActionKind::RunChatExtensionAction
             | ActionKind::ApplyChatExtensionEffects
             | ActionKind::UndoChatExtension
@@ -588,7 +634,6 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::SetBoostTab
             | ActionKind::RefreshBoosts
             | ActionKind::SaveAsBoost
-            | ActionKind::DismissBoostHint
             | ActionKind::DismissNativeSwitchOffer
             | ActionKind::SetCoordinatorQualityCollapsed
             | ActionKind::SetGbotDeskOpen
@@ -600,8 +645,11 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::AnswerOwnerAsk
+            | ActionKind::OwnerAskSettled
             | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
+            | ActionKind::DismissThreadCard
             | ActionKind::SearchOpen
             | ActionKind::SearchClose
             | ActionKind::SearchQuery

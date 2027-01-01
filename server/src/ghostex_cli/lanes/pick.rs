@@ -78,6 +78,13 @@ impl Loaded {
         if wanted.eq_ignore_ascii_case("none") {
             return Ok(FlowSpaceRef::default());
         }
+        let home = FlowSpaceRef::home();
+        if [&home.id, &home.name]
+            .iter()
+            .any(|name| wanted.eq_ignore_ascii_case(name))
+        {
+            return Ok(home);
+        }
         let spaces: Vec<&FlowSpaceRef> = self
             .list
             .spaces

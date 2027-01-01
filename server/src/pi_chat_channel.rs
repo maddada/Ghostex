@@ -50,12 +50,14 @@ enum Outcome {
     Done(Value),
     Refused(String),
     Unsupported(String),
+    Withdrawn,
 }
 
 struct Waiter {
     channel_key: ChannelKey,
     reply: mpsc::Sender<Outcome>,
     picked: bool,
+    is_state_probe: bool,
 }
 
 type ChannelKey = (String, String);
@@ -63,6 +65,11 @@ type ChannelKey = (String, String);
 static CHANNELS: LazyLock<Mutex<HashMap<ChannelKey, Channel>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static WAITERS: LazyLock<Mutex<HashMap<String, Waiter>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Instances dropped by `close_for_session` (sleep / kill), kept briefly so a dying host's final
+/// in-flight poll cannot re-register its channel after the session already transitioned to sleep.
+const CLOSED_INSTANCE_TTL: Duration = Duration::from_secs(60);
+static CLOSED_INSTANCES: LazyLock<Mutex<HashMap<(ChannelKey, String), Instant>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// What an open channel said about itself on its last poll.
@@ -122,9 +129,22 @@ pub(crate) fn live(project_id: &str, session_id: &str) -> Option<ChannelInfo> {
     })
 }
 
+/// The Native chats whose host is connected now.
+pub(crate) fn live_native_chats() -> Vec<ChannelKey> {
+    lock(&CHANNELS)
+        .iter()
+        .filter(|(_, channel)| {
+            channel.agent.starts_with("acp:")
+                && (channel.polling > 0 || channel.last_seen.elapsed() < LIVE_GRACE)
+        })
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
 /// Mark an existing ACP channel so its very next poll pushes the persisted `acpApprovalLevel`
 /// once (covering busy/slow `acp-host` dropouts where `instance` did not change).
 pub(crate) fn mark_approval_sync_needed(project_id: &str, session_id: &str) {
+    crate::acp::channel::invalidate_channel_state(project_id, session_id);
     let mut channels = lock(&CHANNELS);
     if let Some(channel) = channels.get_mut(&key(project_id, session_id)) {
         channel.pending_approval_sync = true;
@@ -132,15 +152,51 @@ pub(crate) fn mark_approval_sync_needed(project_id: &str, session_id: &str) {
     }
 }
 
-/// Immediately drop any cached chat channel for `(project_id, session_id)` when its session
-/// sleeps or closes, so an immediate send does not hit the stale `LIVE_GRACE` window and wait on a
-/// dead host instead of waking the session.
+/// Immediately drop any cached chat channel for `(project_id, session_id)` WITHOUT banning its
+/// instance or clearing `startup_error` (used after a wake so a startup error reported by the new
+/// host while wake was returning stays visible).
+pub(crate) fn forget_for_session(project_id: &str, session_id: &str) {
+    close_session_channel(project_id, session_id, false, false);
+}
+
+/// Immediately drop any cached chat channel for `(project_id, session_id)` WITHOUT banning its
+/// instance, so a healthy live host reconnects on its very next poll.
 pub(crate) fn close_for_session(project_id: &str, session_id: &str) {
-    crate::acp::startup_error::clear(project_id, session_id);
+    close_session_channel(project_id, session_id, false, true);
+}
+
+/// Immediately drop any cached chat channel for `(project_id, session_id)` after its host process
+/// was actually stopped (non-declined sleep/kill/transition) and briefly reject polls from that
+/// exact dying instance so a final in-flight poll cannot re-register the dead host.
+pub(crate) fn close_and_ban_for_session(project_id: &str, session_id: &str) {
+    close_session_channel(project_id, session_id, true, true);
+}
+
+fn close_session_channel(
+    project_id: &str,
+    session_id: &str,
+    ban_instance: bool,
+    clear_startup_error: bool,
+) {
+    if clear_startup_error {
+        crate::acp::startup_error::clear(project_id, session_id);
+    }
+    crate::acp::channel::invalidate_channel_state(project_id, session_id);
     let target = key(project_id, session_id);
+    // Remove the channel and record the banned instance atomically under the `CHANNELS` lock so a
+    // poll from the dying host cannot slip in between and re-register itself.
     let removed = {
         let mut channels = lock(&CHANNELS);
-        channels.remove(&target)
+        let removed = channels.remove(&target);
+        if ban_instance {
+            if let Some(instance) = removed.as_ref().and_then(|c| c.instance.clone()) {
+                let now = Instant::now();
+                let mut closed = lock(&CLOSED_INSTANCES);
+                closed.retain(|_, at| now.duration_since(*at) < CLOSED_INSTANCE_TTL);
+                closed.insert((target.clone(), instance), now);
+            }
+        }
+        removed
     };
     if let Some(channel) = removed {
         channel.wake.notify_waiters();
@@ -162,13 +218,32 @@ pub(crate) type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
 const WITHDRAWABLE: &str = "withdrawable";
 
 /// Takes back the commands `request_while` queued that no agent picked up yet; their senders read
-/// `Unavailable`. The caller has already made `StillWanted` answer no, so with the check and the
-/// push under one lock nothing slips in behind this.
+/// `Unavailable` immediately instead of waiting for `PICKUP_TIMEOUT`. The caller has already made
+/// `StillWanted` answer no, so with the check and the push under one lock nothing slips in behind
+/// this, and any command already picked up (`drain`) stays untouched.
 pub(crate) fn withdraw_unwanted(project_id: &str, session_id: &str) {
-    if let Some(channel) = lock(&CHANNELS).get_mut(&key(project_id, session_id)) {
-        channel
-            .queue
-            .retain(|command| command.get(WITHDRAWABLE).is_none());
+    crate::acp::channel::invalidate_channel_state(project_id, session_id);
+    let mut withdrawn_ids = Vec::new();
+    let mut channels = lock(&CHANNELS);
+    if let Some(channel) = channels.get_mut(&key(project_id, session_id)) {
+        channel.queue.retain(|command| {
+            if command.get(WITHDRAWABLE).is_some() {
+                if let Some(id) = command.get("id").and_then(Value::as_str) {
+                    withdrawn_ids.push(id.to_string());
+                }
+                false
+            } else {
+                true
+            }
+        });
+    }
+    if !withdrawn_ids.is_empty() {
+        let mut waiters = lock(&WAITERS);
+        for id in withdrawn_ids {
+            if let Some(waiter) = waiters.remove(&id) {
+                let _ = waiter.reply.send(Outcome::Withdrawn);
+            }
+        }
     }
 }
 
@@ -197,6 +272,27 @@ pub(crate) fn request_while(
     if live(project_id, session_id).is_none() {
         return Err(ChannelError::Unavailable("no open channel"));
     }
+    let is_state_probe = kind == "state";
+    struct MutationInvalidator<'a> {
+        project_id: &'a str,
+        session_id: &'a str,
+        active: bool,
+    }
+    impl Drop for MutationInvalidator<'_> {
+        fn drop(&mut self) {
+            if self.active {
+                crate::acp::channel::invalidate_channel_state(self.project_id, self.session_id);
+            }
+        }
+    }
+    if !is_state_probe {
+        crate::acp::channel::invalidate_channel_state(project_id, session_id);
+    }
+    let _invalidate_on_return = MutationInvalidator {
+        project_id,
+        session_id,
+        active: !is_state_probe,
+    };
     let target_key = key(project_id, session_id);
     let id = format!("gx-{}", uuid::Uuid::new_v4());
     let (reply, answer) = mpsc::channel();
@@ -206,6 +302,7 @@ pub(crate) fn request_while(
             channel_key: target_key.clone(),
             reply,
             picked: false,
+            is_state_probe,
         },
     );
     {
@@ -260,6 +357,7 @@ fn answered(outcome: Outcome) -> Result<Value, ChannelError> {
         Outcome::Done(result) => Ok(result),
         Outcome::Refused(message) => Err(ChannelError::Failed(message)),
         Outcome::Unsupported(message) => Err(ChannelError::Unsupported(message)),
+        Outcome::Withdrawn => Err(ChannelError::Unavailable("withdrawn")),
     }
 }
 
@@ -368,56 +466,81 @@ async fn poll(
         })
         .unwrap_or_default();
     let is_acp = agent.starts_with("acp:");
-    if is_acp {
-        crate::acp::startup_error::clear(&channel_key.0, &channel_key.1);
-    }
     let agent_for_reconcile = agent.clone();
     let mut newly_registered = false;
     let mut needs_approval_sync = false;
-    let (wake, immediate_commands) = {
+    let registered = {
         let mut channels = lock(&CHANNELS);
-        let channel = channels.entry(channel_key.clone()).or_insert_with(|| {
-            newly_registered = true;
-            needs_approval_sync = true;
-            log_channel("piChatChannel.opened", &channel_key, &agent, version, pid);
-            Channel {
-                agent: agent.clone(),
-                pid,
-                instance: instance.clone(),
-                version,
-                capabilities: Vec::new(),
-                last_seen: Instant::now(),
-                polling: 0,
-                queue: VecDeque::new(),
-                wake: Arc::new(Notify::new()),
-                pending_approval_sync: false,
+        let banned = if let Some(ref inst) = instance {
+            let mut closed = lock(&CLOSED_INSTANCES);
+            let closed_key = (channel_key.clone(), inst.clone());
+            if closed
+                .get(&closed_key)
+                .is_some_and(|at| at.elapsed() < CLOSED_INSTANCE_TTL)
+            {
+                true
+            } else {
+                closed.remove(&closed_key);
+                false
             }
-        });
-        if channel.instance != instance {
-            // The session's agent was restarted, or Pi replaced its runtime (/new, /resume, reload).
-            newly_registered = true;
-            needs_approval_sync = true;
-            log_channel("piChatChannel.reopened", &channel_key, &agent, version, pid);
-            channel.pid = pid;
-            channel.instance = instance;
-        }
-        if std::mem::take(&mut channel.pending_approval_sync) {
-            needs_approval_sync = true;
-        }
-        channel.agent = agent;
-        channel.version = version;
-        channel.capabilities = capabilities;
-        channel.last_seen = Instant::now();
-        if !channel.queue.is_empty() {
-            (None, Some(drain(&mut channel.queue)))
         } else {
-            (Some(channel.wake.clone()), None)
+            false
+        };
+        if banned {
+            None
+        } else {
+            let channel = channels.entry(channel_key.clone()).or_insert_with(|| {
+                newly_registered = true;
+                needs_approval_sync = true;
+                log_channel("piChatChannel.opened", &channel_key, &agent, version, pid);
+                Channel {
+                    agent: agent.clone(),
+                    pid,
+                    instance: instance.clone(),
+                    version,
+                    capabilities: Vec::new(),
+                    last_seen: Instant::now(),
+                    polling: 0,
+                    queue: VecDeque::new(),
+                    wake: Arc::new(Notify::new()),
+                    pending_approval_sync: false,
+                }
+            });
+            if channel.instance != instance {
+                // The session's agent was restarted, or Pi replaced its runtime (/new, /resume, reload).
+                newly_registered = true;
+                needs_approval_sync = true;
+                log_channel("piChatChannel.reopened", &channel_key, &agent, version, pid);
+                channel.pid = pid;
+                channel.instance = instance;
+            }
+            if std::mem::take(&mut channel.pending_approval_sync) {
+                needs_approval_sync = true;
+            }
+            channel.agent = agent;
+            channel.version = version;
+            channel.capabilities = capabilities;
+            channel.last_seen = Instant::now();
+            if !channel.queue.is_empty() {
+                Some((None, Some(drain(&mut channel.queue))))
+            } else {
+                Some((Some(channel.wake.clone()), None))
+            }
         }
     };
+    let Some((wake, immediate_commands)) = registered else {
+        // Hold the answer briefly so a host that survived its stop does not spin-poll for 60 s.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        return Ok(json!({ "commands": [], "holdMs": 0 }));
+    };
+    if is_acp {
+        crate::acp::startup_error::clear(&channel_key.0, &channel_key.1);
+    }
 
     // Push the persisted ACP approval level ONCE on channel open/reconnect or when an earlier
     // live `"mode"` command timed out (`pending_approval_sync`). Normal polls never reconcile.
     let initial_approval_level = if is_acp && needs_approval_sync {
+        crate::acp::channel::invalidate_channel_state(&channel_key.0, &channel_key.1);
         // Reconcile stored `nonCliMode`/`acpMode` with this authenticated live `acp-host` BEFORE
         // kicking the queue so any message queued on a half-switched session routes via Native.
         crate::acp::channel::reconcile_live_host_mode(
@@ -533,6 +656,7 @@ async fn poll(
     drop(guard);
     let mut resp = json!({ "commands": commands, "holdMs": hold_duration.as_millis() as u64 });
     if woken_for_approval_sync {
+        crate::acp::channel::invalidate_channel_state(&channel_key.0, &channel_key.1);
         if let Some(level) =
             read_persisted_acp_approval_level(state, &channel_key.0, &channel_key.1).await
         {
@@ -562,6 +686,9 @@ fn ack(params: &Map<String, Value>) -> Result<Value, DomainStateError> {
     let Some(waiter) = waiter else {
         return Ok(json!({ "accepted": false }));
     };
+    if !waiter.is_state_probe {
+        crate::acp::channel::invalidate_channel_state(&caller_key.0, &caller_key.1);
+    }
     let message =
         || read_string(params, "error").unwrap_or_else(|| "The agent refused it.".to_string());
     let outcome = if params.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -584,6 +711,8 @@ fn close(params: &Map<String, Value>) -> Result<Value, DomainStateError> {
         .is_some_and(|channel| channel.instance == instance)
     {
         if let Some(channel) = channels.remove(&channel_key) {
+            drop(channels);
+            crate::acp::channel::invalidate_channel_state(&channel_key.0, &channel_key.1);
             log_channel(
                 "piChatChannel.closed",
                 &channel_key,
@@ -601,6 +730,7 @@ fn startup_error(
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let (project_id, session_id) = channel_key(params)?;
+    crate::acp::channel::invalidate_channel_state(&project_id, &session_id);
     let message = read_string(params, "message").ok_or_else(|| {
         DomainStateError::bad_request("A startup error report needs a non-empty message.")
     })?;
@@ -659,6 +789,7 @@ fn startup_error(
 /// the queued message waits as "updating" instead of "couldn't start".
 fn agent_updating(params: &Map<String, Value>) -> Result<Value, DomainStateError> {
     let (project_id, session_id) = channel_key(params)?;
+    crate::acp::channel::invalidate_channel_state(&project_id, &session_id);
     let family = read_string(params, "family").unwrap_or_default();
     crate::acp::startup_error::clear_failed_start(&project_id, &session_id);
     if crate::acp::agent_updating::note(&project_id, &session_id, &family) {
@@ -683,6 +814,7 @@ fn options_changed(
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let (project_id, session_id) = channel_key(params)?;
+    crate::acp::channel::invalidate_channel_state(&project_id, &session_id);
     let family = read_string(params, "family")
         .or_else(|| {
             live(&project_id, &session_id)
@@ -701,7 +833,7 @@ fn options_changed(
 }
 
 /// `/api/agentChatChannel`: `poll`, `ack`, `close`, `trust`, `readGrants`, `startupError`,
-/// `agentUpdating`, `rateLimits` and `optionsChanged`.
+/// `agentUpdating`, `rateLimits`, `optionsChanged` and `outOfMemory`.
 pub(crate) async fn dispatch(
     state: &crate::server::AppState,
     params: &Map<String, Value>,
@@ -715,9 +847,28 @@ pub(crate) async fn dispatch(
         Some("startupError") => startup_error(state, params),
         Some("agentUpdating") => agent_updating(params),
         Some("optionsChanged") => options_changed(state, params),
+        // Linux ended the agent because memory ran out (acp/out_of_memory.rs).
+        Some("outOfMemory") => {
+            let (project_id, session_id) = channel_key(params)?;
+            crate::acp::channel::invalidate_channel_state(&project_id, &session_id);
+            let is = |name: &str| params.get(name).and_then(Value::as_bool) == Some(true);
+            crate::server::agent_ended_by_kernel(
+                state,
+                (project_id, session_id),
+                read_string(params, "family"),
+                is("wasWorking"),
+                is("startedAgain"),
+            );
+            Ok(json!({ "recorded": true }))
+        }
         Some("screenInput") => {
             let (project_id, session_id) = channel_key(params)?;
             crate::free_computers::note_native_tool(&project_id, &session_id, params);
+            Ok(json!({ "recorded": true }))
+        }
+        // A Native agent used OpenCode Browse (acp/screen_input.rs).
+        Some("ownBrowser") => {
+            crate::achievements::note(state, "look-no-hands");
             Ok(json!({ "recorded": true }))
         }
         Some("rateLimits") => {
@@ -730,12 +881,13 @@ pub(crate) async fn dispatch(
             ))
         }
         _ => Err(DomainStateError::bad_request(
-            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating, rateLimits, optionsChanged or screenInput.",
+            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating, rateLimits, optionsChanged, screenInput or ownBrowser.",
         )),
     }
 }
 
-/// What this session's coordinator handed it to read (coordinators/read_grants.rs), asked by its
+/// What this session's coordinator handed it to read (coordinators/read_grants.rs) plus this
+/// session's own saved connector-answers folder (connectors/agent/long_answer.rs), asked by its
 /// own Native host when the agent flags a read outside the project. The route lets a session ask
 /// only for itself, and a Native session only with its host's channel secret.
 fn read_grants(
@@ -749,7 +901,18 @@ fn read_grants(
             message: error.to_string(),
         })?;
     let grants = crate::coordinators::read_grants(&db, &project_id, &session_id);
-    Ok(json!({ "grants": crate::coordinators::grants_json(&grants) }))
+    let mut rows = crate::coordinators::grants_json(&grants);
+    if let Some(dir) =
+        crate::connectors::connector_answers_dir_if_present(&state.paths, &project_id, &session_id)
+    {
+        if let Some(list) = rows.as_array_mut() {
+            list.push(json!({
+                "path": dir.to_string_lossy(),
+                "folder": true,
+            }));
+        }
+    }
+    Ok(json!({ "grants": rows }))
 }
 
 /// Pi's `project_trust` check, asked by the extension before Pi draws its trust dialog: a folder
@@ -891,6 +1054,7 @@ mod tests {
                     channel_key: target.clone(),
                     reply,
                     picked: false,
+                    is_state_probe: false,
                 },
             );
             lock(&CHANNELS)

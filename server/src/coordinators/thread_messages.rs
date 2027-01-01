@@ -9,11 +9,13 @@ use super::records::{read_thread, ThreadRecord};
 use crate::domain::DomainStateError;
 
 /// The answer a thread gets when it tries to message or type into its own orchestrator.
-pub const THREAD_TO_ORCHESTRATOR_REFUSAL: &str = "You are a thread of this coordinator, so Ghostex did not send this. End your turn with your report; Ghostex forwards your final message to your coordinator as a thread report. For a short update right after a push, run `ghostex coordinator note \"<commit> <one line>\"`. If the task had several parts, finish them all before that report, or report after the first part and wait for the coordinator's answer. Questions for the coordinator also go in the final report.";
+pub const THREAD_TO_ORCHESTRATOR_REFUSAL: &str = "You are a thread of this coordinator, so Ghostex did not send this. To tell your coordinator something, run `ghostex coordinator tell question|stuck|start|waiting|done \"<one or two sentences>\"`, or `ghostex coordinator item done` when your work item is finished. End your turn with your report. For a short update right after a push, run `ghostex coordinator note \"<commit> <one line>\"`. If the task had several parts, finish them all before that report, or report after the first part and wait for the coordinator's answer.";
 
 /// CDXC:Coordinators 2026-10-24 DECISION:
 /// User, after a thread sent its orchestrator mid-turn messages ("From the Session links thread, UI patch ready …") that arrived as plain user bubbles with no sender and no handover markers: "this is bad how that session responded... we agreed on a format and he didn't follow it pls fix this in the root cause so it doesn't happen again for any user using agent messaging/orchestrator sessions". So an open thread can never message or type into its own orchestrator: Ghostex refuses and tells it to end its turn with its report.
-/// WHY: refused rather than delivered as a "progress" report, because reports come only from the supervisor when the thread stops (server/server/coordinator_runtime.rs): one report per turn, marked in the handover format, recorded on the thread (Threads panel, `orchestrator status`) and delivered when the orchestrator can take it. A mid-turn report would be a second channel the supervisor does not track, and the orchestrator would act on (commit, answer, interrupt) a turn that is still changing files. A thread the orchestrator marked done is not supervised, so its messages are not refused; they carry the sender block like any agent message.
+/// WHY: refused rather than delivered as a "progress" report, because reports come only from the supervisor when the thread stops (server/server/coordinator_runtime/): one report per turn, marked in the handover format, recorded on the thread (Threads panel, `orchestrator status`) and delivered when the orchestrator can take it. A mid-turn report would be a second channel the supervisor does not track, and the orchestrator would act on (commit, answer, interrupt) a turn that is still changing files. A thread the orchestrator marked done is not supervised, so its messages are not refused; they carry the sender block like any agent message.
+/// CDXC:Coordinators 2026-12-30 DECISION:
+/// The user picked that workers tell the coordinator themselves (worker_words.rs), so an open thread now has one way to write to it mid-turn: `ghostex coordinator tell`, a single message with a kind and the sender's name. A plain `agents send` or typing into it stays refused, for the reason above.
 /// SEE-ALSO: server/src/ghostex_cli/agents/outbound.rs (the CLI verbs that ask), server/src/coordinators/brief.rs `thread_brief` (the reporting rules), server/src/coordinators/playbook.md (one task per message).
 pub fn thread_to_orchestrator_refusal(
     sender_thread: Option<&ThreadRecord>,
@@ -29,7 +31,7 @@ pub fn thread_to_orchestrator_refusal(
 }
 
 /// `ghostex coordinator note`: a thread's one-line note to its coordinator
-/// (server/coordinator_runtime.rs, server/coordinator_remote_note.rs).
+/// (server/coordinator_runtime/, server/coordinator_remote_note.rs).
 pub const THREAD_NOTE_ENDPOINT: &str = "/api/sendCoordinatorThreadNote";
 
 /// `ghostex coordinator rename` and `rename-self` (rename.rs).

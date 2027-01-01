@@ -166,12 +166,16 @@ pub(super) fn location_options(rows: &[ProviderRow], saved: &str) -> Vec<(String
             continue;
         };
         let label = match (row.kind, row.ready) {
-            (ProviderKind::Local, _) => format!("Docker on {computer}"),
-            (ProviderKind::RemoteDocker, _) => format!("{} (your server)", row.label),
+            (ProviderKind::Local, _) => {
+                ghostex_i18n::tr_args("Docker on {computer}", &[("computer", &computer)])
+            }
+            (ProviderKind::RemoteDocker, _) => {
+                ghostex_i18n::tr_args("{computer} (your server)", &[("computer", &row.label)])
+            }
             _ => row.label.clone(),
         };
         let label = if row.ready == Some(false) {
-            format!("{label} (not set up)")
+            ghostex_i18n::tr_args("{label} (not set up)", &[("label", &label)])
         } else {
             label
         };
@@ -180,7 +184,7 @@ pub(super) fn location_options(rows: &[ProviderRow], saved: &str) -> Vec<(String
     if !options.iter().any(|(_, value)| value == saved) {
         let label = saved
             .strip_prefix("agentbox:docker:")
-            .map(|alias| format!("{alias} (your server)"))
+            .map(|alias| ghostex_i18n::tr_args("{computer} (your server)", &[("computer", &alias)]))
             .unwrap_or_else(|| saved.to_string());
         options.push((label, saved.to_string()));
     }
@@ -192,8 +196,9 @@ pub(super) struct StatusSummary {
     pub(super) supported: bool,
     pub(super) installed: Option<bool>,
     pub(super) version: Option<String>,
+    /// Why Ghostex can't make boxes with the version that is installed.
+    pub(super) too_old: Option<String>,
     pub(super) docker_ready: Option<bool>,
-    pub(super) portless_installed: Option<bool>,
     pub(super) claude_signed_in: Option<bool>,
     pub(super) codex_signed_in: Option<bool>,
     /// The status's own `error` (agentbox doctor failed while agentbox is installed).
@@ -203,11 +208,12 @@ pub(super) struct StatusSummary {
 pub(super) fn status_summary(status: Option<&Value>) -> StatusSummary {
     let Some(status) = status else {
         return StatusSummary {
-            supported: true,
+            // gxserver refuses only on Windows (agentbox/status.rs).
+            supported: !cfg!(windows),
             installed: None,
             version: None,
+            too_old: None,
             docker_ready: None,
-            portless_installed: None,
             claude_signed_in: None,
             codex_signed_in: None,
             error: None,
@@ -218,8 +224,8 @@ pub(super) fn status_summary(status: Option<&Value>) -> StatusSummary {
         supported: flag(status, "supported") != Some(false),
         installed: flag(status, "installed"),
         version: text(status, "version"),
+        too_old: text(status, "tooOld"),
         docker_ready: flag(status, "dockerReady"),
-        portless_installed: flag(status, "portlessInstalled"),
         claude_signed_in: flag(sign_ins, "claude"),
         codex_signed_in: flag(sign_ins, "codex"),
         error: text(status, "error"),
@@ -277,7 +283,7 @@ pub(super) fn provider_label(provider: &str) -> String {
         return label.to_string();
     }
     match provider {
-        "remote-docker" => "Your server".to_string(),
+        "remote-docker" => ghostex_i18n::tr("Your server").to_string(),
         other => other
             .strip_prefix("docker:")
             .map(str::to_string)

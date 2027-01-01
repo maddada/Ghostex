@@ -1,18 +1,21 @@
 //! A queued message's popup: the to-do panel's floating window (dock_ask_modal.rs), opened by a
 //! click on the message's row in the queue above the chat box (queue.rs), showing the whole
-//! message and its pictures as the chat box's own tiles. The decision is on
-//! `ghostex_gx_chat_core::composer::queue::queue_row_pictures`.
+//! message and its pictures as the chat box's own tiles, or the suggestions of an entry of them, and
+//! the row's own buttons in the foot.
+//! The decision is on `ghostex_gx_chat_core::composer::queue::queue_row_pictures`.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::dock_ask_modal::{PANEL_PAD_X, TEXT_LEAD};
+use super::floating_card::{
+    CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CardFrame, CardHeights,
+};
+use super::tone_card::ToneButton;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px, svg,
 };
 use serde_json::Value;
-use std::cell::Cell;
-use std::rc::Rc;
 
 /// The panel's key for a queued message (`board.dock_modal`), ahead of its prompt id.
 pub(super) const QUEUED_PANEL_PREFIX: &str = "queued:";
@@ -21,6 +24,92 @@ pub(super) const QUEUED_PANEL_PREFIX: &str = "queued:";
 const TILE_PX: f32 = 48.0;
 
 impl NativeChatView {
+    /// What an entry of queued suggestions holds (gx-chat-core `extras::suggestion_queue`), each
+    /// with its way back into the Inbox while the entry waits.
+    fn queued_suggestions(
+        &self,
+        suggestions: &[Value],
+        going: bool,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const ICON: f32 = 14.0;
+        let s = p.scale;
+        // Its button is a line's height or taller, and the first line stands beside its middle.
+        let line_room = super::work_cards::dock_trail_button().max(PROSE_LINE_HEIGHT);
+        let mut list = div()
+            .id("queued-suggestions")
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.0 * s));
+        for suggestion in suggestions {
+            let title = text(suggestion, "title");
+            let mut line = div()
+                .id(gpui::SharedString::from(format!(
+                    "queued-suggestion:{}",
+                    text(suggestion, "id")
+                )))
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_start()
+                .gap(px(8.0 * s))
+                .py(px(2.0 * s))
+                .child(
+                    div()
+                        .h(px(line_room * s))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .child(
+                            svg()
+                                .path(super::inbox_statuses::suggestion_icon(suggestion))
+                                .size(px(ICON * s))
+                                .text_color(p.card_muted),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .py(px((line_room - PROSE_LINE_HEIGHT) / 2.0 * s))
+                        .text_color(p.prose)
+                        .child(title.clone())
+                        // The user's words that go with it.
+                        .when_some(
+                            Some(text(suggestion, "comment")).filter(|words| !words.is_empty()),
+                            |line, words| {
+                                line.child(div().text_color(p.card_muted).child(format!(
+                                    "Your comment: {}",
+                                    crate::app::screenshot_mode::masked_string(words)
+                                )))
+                            },
+                        ),
+                );
+            if !going {
+                let command = suggestion["takeBack"]["command"].clone();
+                let label = ghostex_i18n::tr_sent(&text(&suggestion["takeBack"], "label"));
+                line = line.child(
+                    self.row_icon_button(
+                        format!("queued-suggestion-back:{}", text(suggestion, "id")),
+                        "titlebar/arrow-back-up.svg",
+                        &label,
+                        &title,
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.invoke(command.clone(), cx);
+                    })),
+                );
+            }
+            list = list.child(line);
+        }
+        list.into_any_element()
+    }
+
     /// The queued row `prompt_id` as the queue has it now, or `None` once it went out or was
     /// deleted.
     pub(super) fn queued_prompt_row(&self, prompt_id: &str) -> Option<Value> {
@@ -36,13 +125,63 @@ impl NativeChatView {
         self.open_dock_ask_modal_cx(&format!("{QUEUED_PANEL_PREFIX}{prompt_id}"), cx);
     }
 
+    /// The popup's foot: Delete (Take back for a suggestion) at its left, away from the rest, and
+    /// what else the row can do at its right, Send now last. All but Pause and Retry close it.
+    ///
+    /// CDXC:SessionChat 2027-01-01 DECISION:
+    /// User, of this popup, which had no buttons: "put buttons bottom right here like we do for
+    /// other cards so i can action on a queued message easier please".
+    fn queued_prompt_foot(
+        &self,
+        row: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> (Vec<AnyElement>, Vec<AnyElement>) {
+        let (mut lead, mut buttons) = (Vec::new(), Vec::new());
+        let takes_back = !text(row, "removeLabel").is_empty();
+        for action in self.queue_row_actions(row) {
+            let removes = action.name == "canRemove";
+            let kind = if removes && !takes_back {
+                ToneButton::Danger
+            } else {
+                ToneButton::Secondary
+            };
+            let command = action.command;
+            let button = self
+                .dock_tone_button(
+                    gpui::SharedString::from(format!("queued-prompt-{}", action.name)),
+                    &action.label,
+                    Some(action.icon),
+                    kind,
+                    None,
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.invoke(command.clone(), cx);
+                }))
+                .into_any_element();
+            let button = match action.name {
+                "pause" | "canRetry" => button,
+                _ => self.closes_panel(button, cx),
+            };
+            if removes {
+                lead.push(button);
+            } else {
+                buttons.push(button);
+            }
+        }
+        (lead, buttons)
+    }
+
     /// The popup's content: the to-do panel's band, the title, then the whole message and its
     /// pictures, scrolling when the panel is shorter than them. `None` closes it.
     pub(super) fn queued_prompt_panel(
         &mut self,
         prompt_id: &str,
         p: &ChatAppearance,
-        measured: Rc<Cell<(f32, f32, f32)>>,
+        measured: CardHeights,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let Some(row) = self.queued_prompt_row(prompt_id) else {
@@ -76,38 +215,28 @@ impl NativeChatView {
         } else {
             text(&row, "waitLabel")
         };
-        let band = self.panel_band(status, None, p, cx);
+        let band = self.panel_band(
+            Some(Self::panel_mark("titlebar/clock.svg", p.muted, "", p)),
+            status,
+            None,
+            p,
+            cx,
+        );
 
-        let title_line = PROSE_LINE_HEIGHT + 3.0;
         let head = div()
             .flex()
             .flex_shrink_0()
-            .items_start()
-            .gap(px(10.0 * s))
-            .px(px(PANEL_PAD_X * s))
+            .px(px(CARD_PAD_X * s))
             .pb(px(10.0 * s))
-            .child(
-                div()
-                    .h(px(title_line * s))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(
-                        svg()
-                            .path("titlebar/clock.svg")
-                            .size(px(14.0 * s))
-                            .text_color(p.muted),
-                    ),
-            )
             .child(
                 div()
                     .id("queued-prompt-title")
                     .role(gpui::Role::Heading)
                     .flex_1()
                     .min_w_0()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_size(px((PROSE_SIZE + 2.0) * s))
-                    .line_height(px(title_line * s))
+                    .font_weight(CARD_TITLE_WEIGHT)
+                    .text_size(px(CARD_TITLE_SIZE * s))
+                    .line_height(px(CARD_TITLE_LINE * s))
                     .text_color(p.strengthened(p.prose))
                     .child(title.clone()),
             );
@@ -120,6 +249,16 @@ impl NativeChatView {
             .gap(px(10.0 * s))
             .text_size(px(PROSE_SIZE * s))
             .line_height(px(PROSE_LINE_HEIGHT * s));
+        let suggestions = row["suggestions"].as_array();
+        if let Some(suggestions) = suggestions.filter(|list| !list.is_empty()) {
+            // The foot's Take back is a single suggestion's own.
+            let in_foot = suggestions.len() == 1
+                && (self.queue_row_actions(&row).iter()).any(|action| action.name == "canRemove");
+            let going = row["busy"] == true || in_foot;
+            column = column.child(self.queued_suggestions(suggestions, going, p, cx));
+        }
+        // A suggestion has words here only when the user edited its message.
+        let suggested = suggestions.is_some_and(|list| !list.is_empty());
         if !marked.is_empty() {
             // In the panel's quieter colour, as its plain words were.
             let mut toned = p.clone();
@@ -132,7 +271,7 @@ impl NativeChatView {
                 &toned,
                 cx,
             ));
-        } else if !words.trim().is_empty() {
+        } else if !suggested && !words.trim().is_empty() {
             column = column.child(self.ask_markdown(
                 &format!("queued-prompt:{prompt_id}"),
                 &words,
@@ -168,63 +307,13 @@ impl NativeChatView {
             column = column.child(tiles);
         }
 
-        let measure = |part: usize, measured: Rc<Cell<(f32, f32, f32)>>| {
-            gpui::canvas(
-                move |bounds, _, _| {
-                    let mut now = measured.get();
-                    let height = f32::from(bounds.size.height);
-                    if part == 0 {
-                        now.0 = height;
-                    } else {
-                        now.1 = height;
-                    }
-                    measured.set(now);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0()
-        };
-        // No foot: the row's own buttons edit, send and delete it.
-        measured.set((measured.get().0, measured.get().1, 0.0));
+        let (lead, buttons) = self.queued_prompt_foot(&row, p, cx);
         Some(
-            div()
-                .id("queued-prompt-content")
-                .relative()
-                .size_full()
-                .flex()
-                .flex_col()
-                .min_h_0()
-                .text_color(p.primary)
-                .role(gpui::Role::Dialog)
-                .aria_label(title)
-                .child(
-                    div()
-                        .relative()
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .child(band)
-                        .child(head)
-                        .child(measure(0, measured.clone())),
-                )
-                .child(
-                    div()
-                        .id("queued-prompt-text")
-                        .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu))
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .relative()
-                                .pl(px((PANEL_PAD_X + TEXT_LEAD) * s))
-                                .pr(px(PANEL_PAD_X * s))
-                                .pb(px(18.0 * s))
-                                .child(column)
-                                .child(measure(1, measured)),
-                        ),
-                )
+            CardFrame::new("queued-prompt-content", title, band, head)
+                .body(column)
+                .on_text_menu(cx.listener(Self::panel_text_menu))
+                .foot(lead, buttons, true)
+                .draw(Some(measured), p)
                 .into_any_element(),
         )
     }

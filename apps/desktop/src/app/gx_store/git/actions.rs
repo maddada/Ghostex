@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::calls;
 use super::hud::GitReadOptions;
 use super::prompt_agent::{HudAgent, PromptAgentLaunch};
+use super::review::CommitRun;
 use super::scope::{GitScope, ScopeMiss};
 use super::toasts::{ToastOptions, new_toast_id};
 use crate::GhostexGpuiApp;
@@ -37,7 +38,7 @@ pub(crate) enum GitActionTarget {
 }
 
 /// The pull request agent workflow's inputs.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct PullRequestWorkflow {
     pub(crate) agent_id: Option<String>,
     pub(crate) file_paths: Option<Vec<String>>,
@@ -46,6 +47,8 @@ pub(crate) struct PullRequestWorkflow {
     pub(crate) message: String,
     /// On the default branch: move the work onto a new branch first.
     pub(crate) create_branch: bool,
+    /// The commit bar's Commit this starts.
+    pub(crate) run: Option<CommitRun>,
 }
 
 impl GhostexGpuiApp {
@@ -126,7 +129,7 @@ impl GhostexGpuiApp {
             }
             Some("exportSessionTranscript") => {
                 if let Some(session_id) = text("sessionId") {
-                    self.git_export_session_transcript(&session_id, None, cx);
+                    self.git_export_session_transcript(&session_id, cx);
                 }
                 true
             }
@@ -184,7 +187,7 @@ impl GhostexGpuiApp {
             }
         };
         if !scope.is_remote() && !self.git_scope_is_active(&scope) {
-            self.git_focus_project(&scope.key, cx);
+            self.git_go_to_project(&scope.key, cx);
         }
         if let Some(GitActionStep::PromptWorkflow { title, prompt }) =
             plan_git_action_before_read(action)
@@ -212,6 +215,17 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// The project an action is about comes into view, where the user is: in Flow its strip, which
+    /// leaves the project Classic was on alone.
+    pub(crate) fn git_go_to_project(&mut self, project: &ProjectKey, cx: &mut gpui::Context<Self>) {
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            self.islands_focus_project(project, cx);
+            return;
+        }
+        self.git_focus_project(project, cx);
     }
 
     /// `focusProjectId`: the store's focus moves to the project and, on this computer, the Agents
@@ -270,7 +284,7 @@ impl GhostexGpuiApp {
                     GitMutation::Push => json!({ "projectId": scope.project_id(), "push": true }),
                     GitMutation::Sync => json!({ "projectId": scope.project_id(), "sync": true }),
                 };
-                self.git_run_mutation(&scope, started, finished, params, cx)
+                self.git_run_mutation(&scope, started, finished, params, None, cx)
                     .detach();
             }
         }
@@ -297,6 +311,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.gx_store.git.counters.workflows += 1;
+        let asked = self.gx_store_asked_from();
         let read = match known {
             Some(state) => gpui::Task::ready(state),
             None => self.git_refresh_state(
@@ -355,6 +370,7 @@ impl GhostexGpuiApp {
                         title: Some(agent_workflow_title(title)),
                         ..PromptAgentLaunch::default()
                     },
+                    asked,
                     cx,
                 ))
             });
@@ -436,10 +452,14 @@ impl GhostexGpuiApp {
                 title: Some(agent_workflow_title(terms.commit_push_short_label)),
                 ..PromptAgentLaunch::default()
             },
+            self.gx_store_asked_from(),
             cx,
         );
         cx.spawn(async move |this, cx| {
             let result = started.await;
+            if let Some(run) = workflow.run {
+                run.end(result.is_ok());
+            }
             let _ = this.update(cx, |this, cx| {
                 let (level, title, description) = match (result.is_ok(), remote) {
                     (true, false) => (GitToastLevel::Success, terms.workflow_started_title, None),
@@ -467,16 +487,18 @@ impl GhostexGpuiApp {
     }
 
     /// `runGitMutation` / `runRemoteGitMutation`: one gxserver ship workflow inside the started and
-    /// finished toasts. The task answers the workflow's result on success.
+    /// finished toasts. `shown_toast_id` is the started toast when the press already showed it. The
+    /// task answers the workflow's result on success.
     pub(crate) fn git_run_mutation(
         &mut self,
         scope: &GitScope,
         started: &'static str,
         finished: &'static str,
         params: Value,
+        shown_toast_id: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<Option<Value>> {
-        let toast_id = new_toast_id("git");
+        let toast_id = shown_toast_id.unwrap_or_else(|| new_toast_id("git"));
         self.git_toast(
             GitToastLevel::Info,
             started,
@@ -498,7 +520,7 @@ impl GhostexGpuiApp {
                     if scope.is_remote() {
                         return None;
                     }
-                    this.git_refresh_diff_stats(None, &scope.key, cx);
+                    this.git_refresh_diff_stats(None, &scope.key, false, cx);
                     match &result {
                         Ok(_) => Some(this.git_refresh_state(
                             scope.clone(),

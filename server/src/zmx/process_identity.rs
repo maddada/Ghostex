@@ -120,7 +120,8 @@ pub(crate) fn parse_process_rows(ps_output: &str) -> Vec<ProcessRow> {
     rows
 }
 
-/// PID of the daemon that owns `session_name`, read from the process table.
+/// PID of this gxserver's daemon that owns `session_name`, read from the process table. A process of
+/// the same name that is another gxserver's is passed over (process_owner.rs).
 ///
 /// CDXC:ZmxWireGeneration 2026-08-23: `zmx run <name> -d` keeps its argv across
 /// daemonization, so the owning process identifies itself without answering any
@@ -131,7 +132,10 @@ pub(crate) fn parse_process_rows(ps_output: &str) -> Vec<ProcessRow> {
 pub(crate) fn find_zmx_daemon_process_id(ps_output: &str, session_name: &str) -> Option<i64> {
     zmx_daemon_processes(ps_output)
         .into_iter()
-        .find_map(|(pid, name)| (name == session_name).then_some(pid))
+        .find_map(|(pid, name)| {
+            (name == session_name && !super::process_owner::belongs_to_another_server(pid))
+                .then_some(pid)
+        })
 }
 
 /// Every `zmx run <name>` daemon in the process table as (pid, session name), whichever zmx binary started it.
@@ -778,19 +782,14 @@ pub(crate) fn read_omp_terminal_session_identity_from_agent_dir(
 }
 
 fn omp_agent_directory(home_dir: &Path) -> PathBuf {
-    if let Some(agent_dir) = std::env::var("PI_CODING_AGENT_DIR")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+    if let Some(agent_dir) =
+        ghostex_paths::env_dir_for_home_expanding_tilde_or_relative(home_dir, "PI_CODING_AGENT_DIR")
     {
-        return expand_home_path(&agent_dir, home_dir);
+        return agent_dir;
     }
-    let config_dir = std::env::var("PI_CONFIG_DIR")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .map(|value| expand_home_path(&value, home_dir))
-        .unwrap_or_else(|| home_dir.join(".omp"));
+    let config_dir =
+        ghostex_paths::env_dir_for_home_expanding_tilde_or_relative(home_dir, "PI_CONFIG_DIR")
+            .unwrap_or_else(|| home_dir.join(".omp"));
     config_dir.join("agent")
 }
 

@@ -3,7 +3,10 @@
 use gpui::Window;
 
 use crate::app::context_menu::GpuiContextMenu;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::cef;
+use crate::prelude::*;
 
 /// The shared context menu holding the rows CEF offered for a right-click on a page
 /// (`cef/shell/browser_handlers.rs`, CDXC:ContextMenus 2026-11-16); a picked row runs its command
@@ -42,7 +45,7 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let position = point(origin.x + px(menu.x), origin.y + px(menu.y));
+        let position = origin + menu.place();
         browser_page_gpui_context_menu(menu).show_for_app(cx.entity(), position, window, cx);
     }
 }

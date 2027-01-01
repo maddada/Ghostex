@@ -18,6 +18,9 @@ pub(super) const EVERY_PAGE: StartGuard = StartGuard("windowless-web-views-start
 /// Of the runs that showed a page in Ghostex Flow, whatever the setting says.
 const FLOW_PAGES: StartGuard = StartGuard("flow-pages-starts.json");
 
+/// Of the runs that showed Gx Air.
+const GX_AIR: StartGuard = StartGuard("gx-air-starts.json");
+
 pub(super) struct StartGuard(&'static str);
 
 impl StartGuard {
@@ -80,6 +83,7 @@ fn unfinished_starts(path: &Path) -> u32 {
 pub(crate) fn note_finished_start() {
     EVERY_PAGE.finish();
     FLOW_PAGES.finish();
+    GX_AIR.finish();
 }
 
 /// Whether the last starts that showed a page in Ghostex Flow did not finish, for the whole run:
@@ -93,4 +97,16 @@ pub(crate) fn flow_pages_gave_up() -> bool {
 pub(crate) fn note_flow_page() {
     static BEGUN: OnceLock<()> = OnceLock::new();
     BEGUN.get_or_init(|| FLOW_PAGES.begin());
+}
+
+/// Whether the last starts that showed Gx Air did not finish: the window opens in Gx Max.
+pub(crate) fn gx_air_gave_up() -> bool {
+    static GAVE_UP: OnceLock<bool> = OnceLock::new();
+    *GAVE_UP.get_or_init(|| GX_AIR.gave_up())
+}
+
+/// A window shows Gx Air.
+pub(crate) fn note_gx_air() {
+    static BEGUN: OnceLock<()> = OnceLock::new();
+    BEGUN.get_or_init(|| GX_AIR.begin());
 }

@@ -2,7 +2,7 @@
 //! home.rs), as a coordinator titled "Chief of Staff".
 //!
 //! CDXC:Chief 2026-11-08 DECISION:
-//! User: "one per computer" (Q1741); "ask which agent on first open" (Q1740); "one ongoing chat, plus New Chat that keeps its memory" (Q1742); right-click Change Agent. New Chat and Change Agent start a new session and move the coordinator's goal, instructions, memory, threads and board items to it, then point the record at it, so the head role moves with it (head.rs) and nothing it was following is lost.
+//! User: "one per computer" (Q1741); "ask which agent on first open" (Q1740); "one ongoing chat, plus New Chat that keeps its memory" (Q1742); right-click Change Agent. New Chat starts a new session and moves the coordinator's goal, instructions, memory, threads and board items to it, then points the record at it, so the head role moves with it (head.rs) and nothing it was following is lost. Change Agent did the same until 2026-12-24; it now keeps the chat (CDXC:SessionChat 2026-12-24 in joined_chat/role.rs), and starts a new one only for an agent with no chat view.
 //! CDXC:Chief 2026-11-08 DECISION:
 //! User (Q1910, "both"): New Chat asks first, with a Don't ask again box (the clients), and earlier Chief chats stay under the row, folded like a project's sessions, one click away and resumable. So the old session is put to sleep instead of closed, kept in the record's `earlier` list (presented as `chiefEarlier`), and retitled with the day it started when it still has Chief's own title. Supersedes closing the old session, which left it only in Previous Sessions. Chief's sessions are created in the home project (Q1914, home.rs) instead of the Ghostex config folder's.
 //! SEE-ALSO: server/src/feedback/agent.rs (the same server-side create), server/src/server/route_http/sessions.rs (`/api/createAgentSession`, whose coordinator steps this repeats).
@@ -82,6 +82,60 @@ pub(super) fn session_open(repository: &DomainRepository<'_>, record: &ChiefReco
         .is_some_and(|session| crate::presentation::session_attributes::is_active(&session))
 }
 
+/// Ghostex AI's current chat; `None` before its first open and once that chat is closed.
+pub(crate) fn open_record(state: &AppState, db: &Connection) -> Option<ChiefRecord> {
+    let repository = DomainRepository::new(db, &state.metadata.server_id);
+    super::record::read_record(db).filter(|record| session_open(&repository, record))
+}
+
+/// Ghostex AI's open chat, for Change Agent to `agent_id`.
+pub(super) struct OpenChat {
+    pub record: ChiefRecord,
+    /// The new agent's messages can show in it.
+    pub shows: bool,
+    pub family: String,
+    /// What the agent starts on when none is named; `None` for one that had this chat before,
+    /// which keeps its own.
+    pub model: Option<super::model::ChiefModel>,
+}
+
+/// `None` without an open chat.
+pub(super) fn open_chat_for_agent(
+    state: &AppState,
+    agent_id: &str,
+) -> Result<Option<OpenChat>, DomainStateError> {
+    let db = database(state)?;
+    let repository = DomainRepository::new(&db, &state.metadata.server_id);
+    let Some(record) = read_record(&db).filter(|record| session_open(&repository, record)) else {
+        return Ok(None);
+    };
+    let family = chief_agent_rows(&repository.list_projects()?)
+        .iter()
+        .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id))
+        .and_then(coordinator_launcher_family)
+        .map(str::to_string);
+    // An agent Ghostex AI can't run on is refused by the change itself.
+    let family = family.unwrap_or_default();
+    let had_it = repository
+        .get_session(&record.project_id, &record.session_id)?
+        .and_then(|session| crate::joined_chat::record::JoinedChat::of_session(&session))
+        .is_some_and(|joined| joined.part(agent_id).is_some());
+    Ok(Some(OpenChat {
+        shows: family.is_empty()
+            || crate::agents::chat_supported_base_agent_id(Some(&family)).is_some(),
+        model: (!had_it && !family.is_empty())
+            .then(|| {
+                super::model::for_new_chat(
+                    crate::agent_model_pins::default_key(agent_id, &family),
+                    record.model.as_ref(),
+                )
+            })
+            .flatten(),
+        family,
+        record,
+    }))
+}
+
 /// The first open: the record when Chief already has a live session, otherwise a new session on
 /// `agent_id` (the user's pick). `None` agent with no session asks the client to pick one.
 pub(super) fn open_chief(
@@ -110,12 +164,19 @@ pub(super) fn open_chief(
         });
     };
     let agent_id = agent_id.as_str();
-    // A Chief whose session was removed keeps its earlier chats.
+    // A Chief whose session was closed or removed keeps its earlier chats, and a closed one joins them.
     let old = read_record(&db);
     let hand_pick = old.as_ref().and_then(|record| record.model.clone());
     let earlier = old
         .as_ref()
-        .map(|record| live_earlier(&repository, record.earlier.clone()))
+        .map(|record| {
+            let closed = EarlierChat {
+                project_id: record.project_id.clone(),
+                session_id: record.session_id.clone(),
+            };
+            let chats = std::iter::once(closed).chain(record.earlier.clone());
+            kept_earlier(&repository, chats.collect())
+        })
         .unwrap_or_default();
     let closed = old.as_ref().map(ChiefRecord::key);
     let record = create_chief_session(
@@ -215,18 +276,16 @@ fn replace_pinned(
         .to_string();
     if expected.is_some_and(|key| key != &old.key()) {
         return Err(DomainStateError::bad_request(
-            "The pinned Chief changed. Refresh before handing off.",
+            "The pinned Ghostex AI chat changed. Refresh before handing off.",
         ));
     }
     let old_alive = session_open(&repository, &old);
-    let mut earlier = Vec::new();
-    if old_alive {
-        earlier.push(EarlierChat {
-            project_id: old.project_id.clone(),
-            session_id: old.session_id.clone(),
-        });
-    }
-    earlier.extend(live_earlier(&repository, old.earlier.clone()));
+    let mut earlier = vec![EarlierChat {
+        project_id: old.project_id.clone(),
+        session_id: old.session_id.clone(),
+    }];
+    earlier.extend(old.earlier.clone());
+    let earlier = kept_earlier(&repository, earlier);
     let hand_pick = if picked.model.is_none() && picked.effort.is_none() {
         old.model.clone()
     } else {
@@ -234,7 +293,8 @@ fn replace_pinned(
         let family = rows
             .iter()
             .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
-            .and_then(coordinator_launcher_family);
+            .and_then(coordinator_launcher_family)
+            .map(|family| crate::agent_model_pins::default_key(&agent_id, family));
         let kept = family.and_then(|family| super::model::for_new_chat(family, old.model.as_ref()));
         let model = picked
             .model
@@ -303,44 +363,77 @@ fn put_earlier_chat_to_sleep(state: &AppState, old: &ChiefRecord) {
     );
 }
 
-/// The earlier chats that still exist (the user may have closed or removed some).
-fn live_earlier(repository: &DomainRepository<'_>, chats: Vec<EarlierChat>) -> Vec<EarlierChat> {
-    chats
+/// How many past chats the record keeps, the newest first.
+const EARLIER_KEPT: usize = 200;
+
+/// The earlier chats that still exist, closed ones too (the user may have deleted some).
+fn kept_earlier(repository: &DomainRepository<'_>, chats: Vec<EarlierChat>) -> Vec<EarlierChat> {
+    let mut chats: Vec<EarlierChat> = chats
         .into_iter()
         .filter(|chat| {
             repository
                 .get_session(&chat.project_id, &chat.session_id)
                 .ok()
                 .flatten()
-                .is_some_and(|session| crate::presentation::session_attributes::is_active(&session))
+                .is_some()
         })
-        .collect()
+        .collect();
+    chats.truncate(EARLIER_KEPT);
+    chats
 }
 
-/// Ghostex AI's earlier chats that are still open, newest first: `projectId`, `sessionId`, `title`
-/// and `lastActiveAt`. Closed ones are in the home's History (Previous Sessions).
+/// Ghostex AI's past chats, newest first: `projectId`, `sessionId`, `title`, `lastActiveAt`, and
+/// `closed` on one that has to be restored to open it.
 ///
-/// CDXC:Chief 2026-11-22 WHY: New Chat keeps the old chat asleep as an earlier chat (the 2026-11-08
-/// decision above: "earlier Chief chats stay under the row ... one click away"), and gxserver marked
-/// them `chiefEarlier`, but no client ever listed them, so they sat among Main Hub's other sleeping
-/// sessions where the user could not find them. The row's Earlier Chats reads this list.
-pub(super) fn earlier_chats(repository: &DomainRepository<'_>, db: &Connection) -> Vec<Value> {
+/// CDXC:Chief 2026-12-28 DECISION:
+/// User (Q3465): "in history we show all past ones from all sessinos". Earlier Chats lists every past Ghostex AI chat of every connected computer, the closed ones too; it used to list only those still open (asleep). A chat closed before this was dropped from the record, so the home project's chats still named after Ghostex AI are read as well.
+/// SEE-ALSO: apps/desktop/src/app/native_sidebar/chief.rs `chief_earlier_menu_items`, apps/mobile/app/src/contract/chief.ts `earlierChiefRows`.
+pub(super) fn past_chats(repository: &DomainRepository<'_>, db: &Connection) -> Vec<Value> {
     let Some(record) = read_record(db) else {
         return Vec::new();
     };
-    let mut chats: Vec<Value> = live_earlier(repository, record.earlier)
+    let current = session_open(repository, &record).then(|| record.key());
+    let mut seen = std::collections::HashSet::new();
+    let recorded = std::iter::once(record.key())
+        .chain(
+            record
+                .earlier
+                .iter()
+                .map(|chat| (chat.project_id.clone(), chat.session_id.clone())),
+        )
+        .filter_map(|key| repository.get_session(&key.0, &key.1).ok().flatten());
+    let named = repository
+        .list_sessions(Some(&record.project_id))
+        .unwrap_or_default()
         .into_iter()
-        .filter_map(|chat| {
-            let session = repository
-                .get_session(&chat.project_id, &chat.session_id)
-                .ok()
-                .flatten()?;
+        .filter(|session| {
+            session
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| {
+                    was_ghostex_ai(db, &(record.project_id.clone(), id.to_string()), session)
+                })
+        });
+    let mut chats: Vec<Value> = recorded
+        .chain(named)
+        .filter_map(|session| {
             let text = |key: &str| session.get(key).and_then(Value::as_str).map(str::to_string);
+            let key = (text("projectId")?, text("sessionId")?);
+            if Some(&key) == current.as_ref() || !seen.insert(key.clone()) {
+                return None;
+            }
+            let title = text("title").unwrap_or_else(|| super::CHIEF_TITLE.to_string());
+            // One closed while it was the current chat was never renamed after its day.
+            let title = match text("createdAt") {
+                Some(at) if title == super::CHIEF_TITLE => dated_title(&title, &at),
+                _ => title,
+            };
             Some(json!({
-                "projectId": chat.project_id,
-                "sessionId": chat.session_id,
-                "title": text("title").unwrap_or_else(|| super::CHIEF_TITLE.to_string()),
+                "projectId": key.0,
+                "sessionId": key.1,
+                "title": title,
                 "lastActiveAt": text("lastActiveAt").or_else(|| text("createdAt")),
+                "closed": !crate::presentation::session_attributes::is_active(&session),
             }))
         })
         .collect();
@@ -350,15 +443,134 @@ pub(super) fn earlier_chats(repository: &DomainRepository<'_>, db: &Connection) 
             .unwrap_or_default()
             .cmp(a["lastActiveAt"].as_str().unwrap_or_default())
     });
+    chats.truncate(EARLIER_KEPT);
     chats
 }
 
-/// What a chat called `title` is called once a new one took its place: "Ghostex AI · 8 Nov, 13:30",
+/// "8 Nov, 1:30 PM" or "8 Nov, 13:30", the day [`dated_title`] writes, whichever way Settings wrote
+/// times when it did.
+pub(super) fn is_started_day(started: &str) -> bool {
+    let Some((day, time)) = started.split_once(", ") else {
+        return false;
+    };
+    let Some((date, month)) = day.split_once(' ') else {
+        return false;
+    };
+    ghostex_i18n::clock::parse(time).is_some()
+        && date
+            .parse::<u32>()
+            .is_ok_and(|date| (1..=31).contains(&date))
+        && [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ]
+        .contains(&month)
+}
+
+/// Whether a chat of Ghostex AI's home project that its record doesn't name was one of its chats:
+/// still called what Ghostex called it, and neither a coordinator nor a GBot's chat.
+fn was_ghostex_ai(db: &Connection, key: &SessionKey, session: &Value) -> bool {
+    session
+        .get("title")
+        .and_then(Value::as_str)
+        .is_some_and(is_ghostex_ai_title)
+        && !crate::agents::is_gbot_chat(session.get("runtimeSettings").and_then(Value::as_object))
+        && matches!(read_coordinator(db, &key.0, &key.1), Ok(None))
+}
+
+/// Whether `title` is one Ghostex gave a Ghostex AI chat: its name, or that name and its day
+/// ([`dated_title`]).
+fn is_ghostex_ai_title(title: &str) -> bool {
+    std::iter::once(&super::CHIEF_TITLE)
+        .chain(super::OLD_CHIEF_TITLES.iter())
+        .any(|name| {
+            title.strip_prefix(name).is_some_and(|rest| {
+                rest.is_empty() || rest.strip_prefix(" \u{b7} ").is_some_and(is_started_day)
+            })
+        })
+}
+
+/// Whether `key` is one of the chats [`past_chats`] lists, or the current one: in the record, or a
+/// chat of its home project still named after Ghostex AI (one closed before the record kept those).
+pub(crate) fn is_ghostex_ai_chat(db: &Connection, key: &SessionKey) -> bool {
+    read_record(db).is_some_and(|record| belongs_to(db, &record, key))
+}
+
+fn belongs_to(db: &Connection, record: &ChiefRecord, key: &SessionKey) -> bool {
+    record.owns(key)
+        || (record.project_id == key.0
+            && db
+                .query_row(
+                    "SELECT title, runtimeSettingsJson FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+                    rusqlite::params![key.0, key.1],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .is_ok_and(|(title, runtime)| {
+                    let runtime: Value = runtime
+                        .and_then(|text| serde_json::from_str(&text).ok())
+                        .unwrap_or_default();
+                    was_ghostex_ai(db, key, &json!({ "title": title, "runtimeSettings": runtime }))
+                }))
+}
+
+/// Whether `key` is the chat Ghostex AI's record names, open or closed.
+///
+/// CDXC:Chief 2026-12-29 WHY: Its goal, memory, threads and `role:chief` belong to Ghostex AI, not to that chat, and the
+/// next open moves them from the recorded chat (`open_chief`). A restore that took them along left them with an earlier
+/// chat, whose threads nobody answers, and the next Ghostex AI started with nothing. The restored chat can't become the
+/// current one instead: only a chat gxserver made for it may hold the head role (head.rs).
+pub(crate) fn is_recorded_chat(db: &Connection, key: &SessionKey) -> bool {
+    read_record(db).is_some_and(|record| record.key() == *key)
+}
+
+/// A closed Ghostex AI chat came back as a new session (previous_session_restore.rs), which takes
+/// its place among the earlier chats; it never becomes the current one.
+pub(crate) fn carry_restored_chat(
+    db: &Connection,
+    old: &SessionKey,
+    new: &SessionKey,
+) -> Result<(), DomainStateError> {
+    let sql = |error: rusqlite::Error| DomainStateError::corrupt_state(error.to_string());
+    // Read and written in one go: a New Chat in between would be overwritten.
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql)?;
+    let Some(mut record) = read_record(&tx).filter(|record| belongs_to(&tx, record, old)) else {
+        return Ok(());
+    };
+    let restored = EarlierChat {
+        project_id: new.0.clone(),
+        session_id: new.1.clone(),
+    };
+    let place = record
+        .earlier
+        .iter_mut()
+        .find(|chat| chat.project_id == old.0 && chat.session_id == old.1);
+    match place {
+        Some(place) => *place = restored,
+        None => record.earlier.insert(0, restored),
+    }
+    super::record::store_record(&tx, &record)?;
+    tx.commit().map_err(sql)
+}
+
+/// The title a closed Ghostex AI chat comes back with when it was closed as the current one, still
+/// called "Ghostex AI" like the row: the one it has under Earlier Chats. `None` for any other chat.
+pub(crate) fn restored_chat_title(
+    db: &Connection,
+    old: &SessionKey,
+    title: &str,
+    created_at: &str,
+) -> Option<String> {
+    let is_plain = title == super::CHIEF_TITLE || super::OLD_CHIEF_TITLES.contains(&title);
+    (is_plain && is_ghostex_ai_chat(db, old)).then(|| dated_title(super::CHIEF_TITLE, created_at))
+}
+
+/// What a chat called `title` is called once a new one took its place: "Ghostex AI · 8 Nov, 1:30 PM",
 /// after the moment it started. Flow's chats are renamed the same way (flow_agent/chat.rs).
 pub(crate) fn dated_title(title: &str, created_at: &str) -> String {
     match chrono::DateTime::parse_from_rfc3339(created_at) {
         Ok(at) => {
-            let started = at.with_timezone(&chrono::Local).format("%-d %b, %H:%M");
+            let started =
+                crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%-d %b, {time}");
             format!("{title} \u{b7} {started}")
         }
         Err(_) => title.to_string(),
@@ -367,7 +579,7 @@ pub(crate) fn dated_title(title: &str, created_at: &str) -> String {
 
 /// Retires an earlier Chief chat: unpins it (if it had `isPinned` written while it was Chief) so
 /// it moves out of Pinned into Chats unless the user pins it themselves later, and renames a chat
-/// still titled "Ghostex AI" after the day it started ("Ghostex AI · 8 Nov, 13:30"). A
+/// still titled "Ghostex AI" after the day it started ("Ghostex AI · 8 Nov, 1:30 PM"). A
 /// title the user gave it stays.
 fn retire_earlier(
     state: &AppState,
@@ -450,15 +662,17 @@ fn create_chief_session(
             state.metadata.server_id.as_str(),
         );
     }
-    let model = family.and_then(|family| super::model::for_new_chat(family, hand_pick.as_ref()));
+    let model_key = family.map(|family| crate::agent_model_pins::default_key(agent_id, family));
+    let model = model_key.and_then(|key| super::model::for_new_chat(key, hand_pick.as_ref()));
     // The coordinator's automatic catalog pick would count as an explicit model, bypassing
     // the Terminal-based OpenCode launch default. Keep a model the person picked for Chief.
-    let opencode_default =
-        if family == Some("opencode") && !model.as_ref().is_some_and(|model| model.by_hand) {
-            crate::session_chat_opencode::terminal_launch_default(&read_agent_settings(db)?)
-        } else {
-            None
-        };
+    let opencode_default = if family == Some("opencode")
+        && !model.as_ref().is_some_and(|model| model.by_hand)
+    {
+        crate::session_chat_opencode::terminal_launch_default(agent_id, &read_agent_settings(db)?)
+    } else {
+        None
+    };
     let mut params = coordinator_create_params(CoordinatorLaunch {
         agent_rows: &agent_rows,
         project_id: &project_id,
@@ -481,7 +695,7 @@ fn create_chief_session(
     params.insert("surface".into(), json!("workspace"));
     params.insert("requireLaunchCommand".into(), json!(true));
     // CDXC:GBots 2026-11-09 DECISION: Codex's sandbox below Full blocks `ghostex` from reaching
-    // gxserver (server/src/gbots/session.rs `default_approval`), so Chief of Staff on Codex starts
+    // gxserver (server/src/gbots/session.rs `unattended_approval`), so Chief of Staff on Codex starts
     // at Full. At the home folder that becomes "never ask" inside the `ghostex-home` profile, which
     // still denies the secret folders (server/src/agents/home_secret_folders.rs).
     let codex = family == Some("codex");
@@ -498,11 +712,13 @@ fn create_chief_session(
     // Publish the pinned record and role only with a successful work transfer.
     let sql = |e: rusqlite::Error| DomainStateError::corrupt_state(e.to_string());
     let _threads_guard = previous.map(|_| crate::coordinators::CoordinatorThreadsWriteGuard::new());
+    let _remote_threads_guard =
+        previous.map(|_| crate::coordinators::RemoteThreadsWriteGuard::new());
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(sql)?;
     if read_record(db).map(|r| r.key()).as_ref() != previous {
         return Err(DomainStateError::bad_request(
-            "The pinned Chief changed. Refresh and retry.",
+            "The pinned Ghostex AI chat changed. Refresh and retry.",
         ));
     }
     if let Some(old) = previous.filter(|_| verified) {
@@ -513,7 +729,7 @@ fn create_chief_session(
              rusqlite::params![old.0,old.1,chrono::Utc::now().timestamp_millis()-86400000],|r|r.get(0)).map_err(sql)?;
         if pending {
             return Err(DomainStateError::bad_request(
-                "Settle queued, delayed and unconfirmed sends in the pinned Chief chat first.",
+                "Settle queued, delayed and unconfirmed sends in the pinned Ghostex AI chat first.",
             ));
         }
     }
@@ -530,7 +746,7 @@ fn create_chief_session(
         // What this chat starts on; with none to pick, an earlier hand pick stays remembered.
         model: opencode_default
             .map(|pin| super::model::ChiefModel {
-                family: "opencode".to_string(),
+                family: model_key.unwrap_or("opencode").to_string(),
                 model: pin.model,
                 effort: pin.effort,
                 by_hand: false,
@@ -539,7 +755,13 @@ fn create_chief_session(
             .or(hand_pick),
     };
     if let Some(old) = previous {
-        move_coordinator(db, old, &record.key())?;
+        move_coordinator(db, old, &record.key()).map_err(|error| {
+            eprintln!("Could not move Ghostex AI to its new chat: {}", error.message);
+            DomainStateError {
+                code: error.code,
+                message: "Couldn't move Ghostex AI to a new chat, so it stays in the old one. Try again, or restart Ghostex if it keeps happening.".to_string(),
+            }
+        })?;
         if verified {
             if crate::session_chat_send::merge_held_for_handoff(
                 db,
@@ -550,7 +772,7 @@ fn create_chief_session(
             .is_none()
             {
                 return Err(DomainStateError::bad_request(
-                    "Settle the held Chief messages first.",
+                    "Settle the held Ghostex AI messages first.",
                 ));
             }
             crate::coordinators::transfer_coordinator_digests(db, old, &record.key(), false);
@@ -566,6 +788,7 @@ fn create_chief_session(
     super::record::store_record(db, &record)?;
     super::record::commit_pin(tx, &state.paths, record.key())?;
     drop(_threads_guard);
+    drop(_remote_threads_guard);
     crate::session_chat_opencode::queue_start_model(db, &project, &session);
     if let Some(family) = crate::agents::session_agent_family_id(&project, &session) {
         // The record is written: a failed skill install or queue is the role's problem to report,
@@ -630,9 +853,10 @@ pub(crate) fn start_provider(
     started
 }
 
-/// Moves a coordinator's goal, instructions, memory, threads (here and on other computers) and
-/// board items, and the record of the guide it last read, from session `old` to session `new`,
-/// and drops the old coordinator row. All of it is one transaction: a coordinator reading its
+/// Moves a coordinator's goal, instructions, memory, standing rules, threads (here and on other
+/// computers), the sessions it leads, its work items with their notes and archive, and the record
+/// of the guide it last read, from session `old` to session `new`, and drops the old coordinator
+/// row. All of it is one transaction: a coordinator reading its
 /// guide meanwhile never sees the old row gone with its guide records not yet moved (it would
 /// drop them as a removed coordinator's), and a failure moves nothing.
 pub(super) fn move_coordinator(
@@ -647,6 +871,8 @@ pub(super) fn move_coordinator(
     let own_transaction = db.is_autocommit();
     let _threads_guard =
         own_transaction.then(crate::coordinators::CoordinatorThreadsWriteGuard::new);
+    let _remote_threads_guard =
+        own_transaction.then(crate::coordinators::RemoteThreadsWriteGuard::new);
     let transaction = if own_transaction {
         Some(
             rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
@@ -666,6 +892,7 @@ pub(super) fn move_coordinator(
         "coordinator_remote_threads",
         "coordinator_board_items",
         "coordinator_work_items",
+        "coordinator_work_archive",
         "coordinator_coming_pages",
         "coordinator_user_requests",
     ] {
@@ -678,6 +905,12 @@ pub(super) fn move_coordinator(
         )
         .map_err(sql)?;
     }
+    db.execute(
+        "UPDATE lead_links SET leadProjectId = ?1, leadSessionId = ?2, updatedAt = ?5 \
+         WHERE leadProjectId = ?3 AND leadSessionId = ?4",
+        rusqlite::params![new.0, new.1, old.0, old.1, now_iso()],
+    )
+    .map_err(sql)?;
     // The timer and composer must remain in the same chat.
     db.execute(
         "UPDATE agent_reminders SET projectId = ?1, sessionId = ?2, updatedAt = ?5 \
@@ -691,10 +924,15 @@ pub(super) fn move_coordinator(
     )
     .map_err(sql)?;
     crate::coordinators::carry_guide_records(db, old, new)?;
+    crate::coordinators::carry_item_outcomes(db, old, new)?;
+    crate::coordinators::carry_standing_rules(db, old, new)?;
     if let Some(tx) = transaction {
         tx.commit().map_err(sql)?;
     }
+    drop(_threads_guard);
+    drop(_remote_threads_guard);
     crate::coordinators::note_work_items_written();
+    crate::coordinators::note_remote_threads_written();
     Ok(())
 }
 
@@ -828,5 +1066,38 @@ mod tests {
         assert_eq!(old_record.expect("old row kept").goal, "The goal");
         let new_record = read_coordinator(&db, &new.0, &new.1).expect("read new");
         assert_eq!(new_record.expect("new row").goal, "");
+    }
+
+    #[test]
+    fn move_coordinator_invalidates_cached_remote_threads() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let db_path = temp.path().join("state.db");
+        let mut db = Connection::open(&db_path).expect("open db");
+        crate::storage::run_gxserver_migrations(&mut db).expect("migrations");
+        let old = ("P1".to_string(), "OLD".to_string());
+        let new = ("P1".to_string(), "NEW".to_string());
+        insert_coordinator(&db, &old.0, &old.1, "Chief", "").expect("old");
+        let remote_key = ("S4k".to_string(), "P7".to_string(), "R1".to_string());
+        crate::coordinators::link_remote_thread(&db, &remote_key, &old, "Task", "Task")
+            .expect("link");
+
+        // Warm the file-backed cache under `old`.
+        let before = crate::coordinators::cached_remote_threads_presentation_by_coordinator(&db);
+        assert!(before.contains_key(&old));
+
+        move_coordinator(&db, &old, &new).expect("move");
+        let after = crate::coordinators::cached_remote_threads_presentation_by_coordinator(&db);
+        assert!(!after.contains_key(&old));
+        assert!(after.contains_key(&new));
+    }
+
+    #[test]
+    fn no_chat_shows_the_first_request() {
+        use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+        for family in ["claude", "codex"] {
+            let first =
+                crate::coordinators::orchestrator_first_message(family, CHIEF_FIRST_REQUEST);
+            shows(&first, "");
+        }
     }
 }

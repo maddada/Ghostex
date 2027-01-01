@@ -59,9 +59,14 @@ pub struct AgentAccount {
     /// The user turned the account off in Settings > Accounts: it stays saved but no menu offers
     /// it (gxserver's `CDXC:AgentProviders 2026-10-14` on `SavedAccount::user_disabled`).
     pub user_disabled: bool,
+    /// gxserver would refuse to move the asking chat here, because one of the two accounts keeps
+    /// its chats apart (`switchRefusal`, server/src/accounts/apart.rs).
+    pub refuses_chat: bool,
     pub status: Option<String>,
     pub usage: Vec<AccountUsageWindow>,
     pub reset_credits: Option<ResetCredits>,
+    /// Every reset it has is for a model that still has room (gx-protocol `limit_resets.rs`).
+    pub idle_resets: bool,
 }
 
 /// `AgentAccountsState.session`, the fields the menus read.
@@ -72,6 +77,8 @@ pub struct AccountSession {
     /// The session runs on its own login, so its flyout offers no account (gxserver's
     /// `CDXC:AgentProviders 2026-10-09` in server/src/accounts/launch.rs).
     pub uses_own_login: bool,
+    /// The session's bound saved account was removed from Ghostex (`accountRemoved`).
+    pub account_removed: bool,
 }
 
 /// `AgentAccountsState`, the part the account menus read.
@@ -117,6 +124,7 @@ impl AccountsState {
                 provider: optional_text(session.get("provider")).ok_or_else(invalid)?,
                 account_id: optional_text(session.get("accountId")).ok_or_else(invalid)?,
                 uses_own_login: truthy(session.get("usesOwnLogin")),
+                account_removed: truthy(session.get("accountRemoved")),
             }),
             Some(_) => return Err(invalid()),
         };
@@ -155,6 +163,9 @@ impl AccountsState {
             );
             if session.uses_own_login {
                 entry.insert("usesOwnLogin".to_string(), Value::Bool(true));
+            }
+            if session.account_removed {
+                entry.insert("accountRemoved".to_string(), Value::Bool(true));
             }
             object.insert("session".to_string(), Value::Object(entry));
         }
@@ -239,9 +250,13 @@ fn account(value: &Value) -> Option<AgentAccount> {
         email: optional_text(object.get("email"))?,
         registered: truthy(object.get("registered")),
         user_disabled: truthy(object.get("userDisabled")),
+        refuses_chat: truthy(object.get("switchRefusal")),
         status: optional_text(object.get("status"))?,
         usage,
         reset_credits,
+        // `idleResets`: this reader's own answer sent on (`account_json`), without the details.
+        idle_resets: ghostex_gx_protocol::limit_resets::only_idle_resets(value)
+            || truthy(object.get("idleResets")),
     })
 }
 
@@ -274,6 +289,9 @@ fn account_json(account: &AgentAccount) -> Value {
     object.insert("registered".to_string(), Value::Bool(account.registered));
     if account.user_disabled {
         object.insert("userDisabled".to_string(), Value::Bool(true));
+    }
+    if account.refuses_chat {
+        object.insert("switchRefusal".to_string(), Value::Bool(true));
     }
     put_text(&mut object, "status", &account.status);
     object.insert(
@@ -316,6 +334,9 @@ fn account_json(account: &AgentAccount) -> Value {
             object.insert("resetCredits".to_string(), Value::String(text.clone()));
         }
         None => {}
+    }
+    if account.idle_resets {
+        object.insert("idleResets".to_string(), Value::Bool(true));
     }
     Value::Object(object)
 }

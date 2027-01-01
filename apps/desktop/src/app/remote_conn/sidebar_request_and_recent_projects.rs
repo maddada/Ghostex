@@ -1,10 +1,20 @@
 use gpui::ClipboardItem;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::sidebar::native_action_exec::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
 
 impl GhostexGpuiApp {
+    /// The way to a computer. For a saved one that is its own connection only, so terminals,
+    /// Actions, files, approvals, updates and settings never start over a link that can't carry them.
     pub(crate) fn gpui_remote_gxserver_request_target(
         &self,
         remote_machine_id: &str,
@@ -14,6 +24,19 @@ impl GhostexGpuiApp {
             .map(GpuiRemoteGxserverConnection::request_target)
             // A Cloud Box's hidden machine (gx_store/cloud_boxes.rs).
             .or_else(|| crate::app::gx_store::cloud_box_request_target(remote_machine_id))
+            .or_else(|| {
+                crate::app::gx_store::linked::link_only(remote_machine_id)?;
+                crate::app::gx_store::linked::target(remote_machine_id)
+            })
+    }
+
+    /// [`Self::gpui_remote_gxserver_request_target`] for a chat, which also goes over a saved
+    /// computer's link while its own connection is down (gx_store/linked.rs).
+    pub(crate) fn gpui_remote_gxserver_chat_target(
+        &self,
+        remote_machine_id: &str,
+    ) -> Option<GpuiRemoteGxserverRequestTarget> {
+        self.gpui_remote_gxserver_request_target(remote_machine_id)
             .or_else(|| crate::app::gx_store::linked::target(remote_machine_id))
     }
 
@@ -90,7 +113,7 @@ impl GhostexGpuiApp {
                 }
                 Ok(GpuiSidebarNativeProjectPathActionResult::Opened) => {}
                 Err(message) => {
-                    this.dispatch_gpui_app_modal_toast("warning", failure_title, &message, cx)
+                    this.dispatch_gpui_sidebar_toast("warning", failure_title, &message, cx)
                 }
             });
         })
@@ -158,7 +181,7 @@ impl GhostexGpuiApp {
                     }
                     return;
                 }
-                this.dispatch_gpui_app_modal_toast(
+                this.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Recent Projects unavailable",
                     "Try again in a moment.",

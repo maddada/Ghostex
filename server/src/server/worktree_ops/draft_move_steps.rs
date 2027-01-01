@@ -250,7 +250,8 @@ pub(crate) fn fail(project_id: &str, session_id: &str, message: &str) {
 
 /*
 CDXC:Worktrees 2026-12-03 DECISION:
-User (Q5904, "One line stays"): once setup works, one line stays at the top of the new chat,
+User (Q5904, "One line stays"): once setup works, one line stays in the new chat (under
+the first message since 2026-12-26, Q3001),
 "Worktree ready from main in 27 s", as a record of how long setup took, and clicking it shows the
 steps again. The finished move writes this record into the new session's
 `runtimeSettings.worktreeSetup`, which `/api/sessionForkBranches` hands the chat with its

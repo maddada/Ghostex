@@ -3,7 +3,10 @@ use std::{
     time::Duration,
 };
 
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::tool_permissions::*;
 
 pub(crate) fn gpui_cua_driver_executable_path() -> Option<PathBuf> {
     if let Some(path) = gpui_which_command("cua-driver") {

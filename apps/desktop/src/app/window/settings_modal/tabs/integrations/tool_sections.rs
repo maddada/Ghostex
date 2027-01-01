@@ -1,7 +1,7 @@
 //! The computer and browser tools, one section each: Fast Computer Use and SpaceO on
 //! Settings > Computer Use, the embedded browser on Settings > Browser Use (CDXC:Settings
 //! 2026-12-09 at `SettingsTabId::RAIL_ORDER`). A section holds the tool's install rows, then its
-//! skills, then its macOS permissions.
+//! skills. What macOS has to allow for them is one line under both (mac_permissions_line.rs).
 //!
 //! CDXC:Settings 2026-10-31 DECISION:
 //! User: "can we please have everything related to computer use/spaceo/browser use and their skills in 1 place together under integrations. right now the skill is not next to the install for cua and stuff pls fix". Each tool's skill row sits right after its install rows instead of in the Agent skills list, which keeps the other skills and the Refresh and Uninstall all buttons. Supersedes the "Desktop control" section of the 2026-09-09 decision on `skills_section`.
@@ -67,7 +67,6 @@ impl IntegrationsTab {
         status: Option<&Value>,
         checking: bool,
         show_skills: bool,
-        show_permissions: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows = Vec::new();
@@ -81,19 +80,11 @@ impl IntegrationsTab {
                 cx,
             ));
         }
-        if show_permissions {
-            rows.extend(self.permission_rows(
-                p,
-                status,
-                permissions::PermissionTool::CuaDriver,
-                cx,
-            ));
-        }
         settings_section(p, COMPUTER_BROWSER_USE_TITLE, None, None, rows)
             .map(IntoElement::into_any_element)
     }
 
-    /// A Mac that can't run SpaceO has no install or permission rows here, and keeps the skill's
+    /// A Mac that can't run SpaceO has no install rows here, and keeps the skill's
     /// row with its Needs SpaceO note, as it had in the Agent skills list.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn hidden_screen_section(
@@ -103,7 +94,6 @@ impl IntegrationsTab {
         checking: bool,
         show_spaceo: bool,
         show_skills: bool,
-        show_permissions: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows = Vec::new();
@@ -112,9 +102,6 @@ impl IntegrationsTab {
         }
         if show_skills {
             rows.extend(self.tool_skill_rows(p, SkillHome::HiddenScreen, status, checking, cx));
-        }
-        if show_permissions {
-            rows.extend(self.permission_rows(p, status, permissions::PermissionTool::Spaceo, cx));
         }
         settings_section(p, HIDDEN_SCREEN_TITLE, None, None, rows)
             .map(IntoElement::into_any_element)
@@ -196,11 +183,7 @@ mod tests {
     /// Search still reaches every moved row through the catalog row that gates it.
     #[test]
     fn search_finds_every_moved_row() {
-        let cases: &[(&str, &str)] = &[
-            ("Fast Computer", "cuaDriver"),
-            ("cua-driver", "cuaDriver"),
-            ("Fast Computer Use Permissions", "cuaPermissions"),
-        ];
+        let cases: &[(&str, &str)] = &[("Fast Computer", "cuaDriver"), ("cua-driver", "cuaDriver")];
         for (query, key) in cases {
             let search = extra_tab_search(query, "computerUse", false, &[]);
             assert!(
@@ -222,7 +205,7 @@ mod tests {
         if cfg!(target_os = "macos") {
             for (query, key) in [
                 ("SpaceO", "spaceo"),
-                ("SpaceO Permissions", "spaceoPermissions"),
+                ("macOS permissions", "computerUsePermissions"),
             ] {
                 let search = extra_tab_search(query, "computerUse", false, &[]);
                 assert!(

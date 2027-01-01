@@ -29,7 +29,7 @@
 //! `coordinatorThreadsPatch: true` gets `coordinatorThreadsPatch` instead: the changed values only,
 //! by path, against the list this socket last carried for that chat, named by its `revision`. The
 //! chat core rebuilds the whole list (packages/gx-chat-core/src/session/thread_patch.rs) and
-//! subscribes again when a patch does not fit. Clients that do not ask (11.2.1 phones, the desktop)
+//! subscribes again when a patch does not fit. Clients that do not ask (e.g. 11.2.1 phones)
 //! get the whole list as before.
 
 use std::collections::HashMap;
@@ -44,14 +44,17 @@ use crate::events::EventPayload;
 /// The side fields a state frame may leave out when unchanged: each is read with `if let Some` in
 /// `gx-chat-core`'s state frame apply (checked against 11.2.1's core too).
 /// `sessionWork` (an ordinary session's own work items) came after 11.2.1: an older core ignores
-/// it, and every core that reads it reads a missing one as unchanged.
-const OMITTABLE_FIELDS: [&str; 6] = [
+/// it, and every core that reads it reads a missing one as unchanged. The same goes for `needsYou`,
+/// which holds up to a day of read cards, and `inboxDeliveries`, which came with this field.
+const OMITTABLE_FIELDS: [&str; 8] = [
     "coordinatorThreads",
     "resourceIndex",
     "draft",
     "queue",
     "agentMessageDeliveries",
     "sessionWork",
+    "needsYou",
+    "inboxDeliveries",
 ];
 
 /// What one socket last sent of each omittable field, per chat.
@@ -126,7 +129,7 @@ fn diff(old: &Value, new: &Value, path: &mut Vec<Value>, ops: &mut Vec<Value>) {
 pub(crate) struct ChatFrameShare {
     chat: (String, String),
     full: bool,
-    digests: [Option<u64>; 6],
+    digests: [Option<u64>; OMITTABLE_FIELDS.len()],
     trimmed: Mutex<Vec<(u8, EventPayload)>>,
 }
 

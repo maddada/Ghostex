@@ -60,6 +60,19 @@ impl ModalFit {
         }
     }
 
+    /// [`Self::fixed`] for a page of more than a header and one block: with only those gaps counted
+    /// it would start to scroll too late, its last block already on the buttons.
+    pub(crate) fn fixed_any_blocks() -> Self {
+        Self {
+            any_blocks: true,
+            ..Self::fixed()
+        }
+    }
+
+    pub(crate) fn is_fixed(&self) -> bool {
+        self.fixed
+    }
+
     /// Whether the content no longer fits and scrolls as a whole.
     pub(crate) fn scrolls(&self) -> bool {
         self.scrolls.get()
@@ -69,6 +82,12 @@ impl ModalFit {
     /// whose fields come and go (a row that only one mode shows).
     pub(crate) fn refit(&self) {
         self.requested.set(None);
+    }
+
+    /// [`Self::refit`] for a paint listener, which can't borrow the dialog.
+    pub(crate) fn refitter(&self) -> impl Fn() + 'static {
+        let requested = self.requested.clone();
+        move || requested.set(None)
     }
 
     /// A prepaint listener for the column that holds the header and body.
@@ -95,15 +114,7 @@ impl ModalFit {
             };
             let mut needed = (content + extra_height + more_gaps).round();
             let current = f32::from(window.viewport_size().height).round();
-            // gpui can resize a window but not move it, and the resize keeps the top edge, so the
-            // tallest a fitted window may grow is the room below its top.
-            let limit = window.display(cx).and_then(|display| {
-                let visible = display.visible_bounds();
-                let visible_bottom = f32::from(visible.origin.y + visible.size.height);
-                let top = f32::from(window.bounds().origin.y);
-                let limit = (visible_bottom - top - MODAL_SCROLL_FIT_SCREEN_MARGIN).round();
-                (limit > 0.0).then_some(limit)
-            });
+            let limit = modal_height_limit(window, cx);
             let room = if fixed {
                 current
             } else {
@@ -140,6 +151,16 @@ impl ModalFit {
             });
         }
     }
+}
+
+/// gpui can resize a window but not move it, and the resize keeps the top edge, so the tallest a
+/// fitted window may grow is the room below its top.
+pub(crate) fn modal_height_limit(window: &Window, cx: &App) -> Option<f32> {
+    let visible = window.display(cx)?.visible_bounds();
+    let visible_bottom = f32::from(visible.origin.y + visible.size.height);
+    let top = f32::from(window.bounds().origin.y);
+    let limit = (visible_bottom - top - MODAL_SCROLL_FIT_SCREEN_MARGIN).round();
+    (limit > 0.0).then_some(limit)
 }
 
 /// The header and body column of [`modal_shell`] and [`modal_shell_inset`]. While the content
@@ -268,6 +289,12 @@ pub(crate) fn large_panel_modal_size(width: f32, height: f32) -> (f32, f32) {
 pub(crate) fn settings_dialog_modal_size(width: f32, height: f32) -> (f32, f32) {
     let (width, height) = large_panel_modal_size(width, height);
     ((width * 1.2).round(), (height * 1.2).round())
+}
+
+/// What [`settings_dialog_modal_size`] makes 900 x 640, the window of Gx Air's simple settings.
+pub(crate) fn simple_settings_base_size() -> (f32, f32) {
+    let (width, height) = settings_dialog_modal_size(1000.0, 1000.0);
+    (900.0 * 1000.0 / width, 640.0 * 1000.0 / height)
 }
 
 /// The window fit for a modal whose body scrolls (Remote Setup): the window is
@@ -432,23 +459,14 @@ pub(crate) fn modal_corner_close_button<V: 'static>(
     on_press: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
-    // CDXC:Theming 2026-11-20: under glass the X is the dialog's theme colour lifted
-    // (`lifted_menu_fill`, nearly opaque since half of it sits outside the card), not a dark disc
-    // of the theme chrome. Glass off, unchanged.
-    let (rest, hover) = if p.glass {
-        let lifted = p.lifted_menu_fill();
-        (
-            lifted,
-            css_mix(p.foreground, super::scale::UI_HOVER_WASH_ALPHA, lifted),
-        )
+    let rest = modal_corner_close_fill(p);
+    let hover = if p.glass {
+        css_mix(p.foreground, super::scale::UI_HOVER_WASH_ALPHA, rest)
     } else {
-        (
-            css_mix(p.foreground, 0.08, p.solid_surface),
-            css_mix(
-                p.foreground,
-                0.08 + super::scale::UI_HOVER_WASH_ALPHA,
-                p.solid_surface,
-            ),
+        css_mix(
+            p.foreground,
+            0.08 + super::scale::UI_HOVER_WASH_ALPHA,
+            p.solid_surface,
         )
     };
     let close = div()
@@ -468,6 +486,17 @@ pub(crate) fn modal_corner_close_button<V: 'static>(
     match reveal {
         ModalCornerCloseReveal::Shown => close.hover(move |style| style.bg(hsla(hover))),
         ModalCornerCloseReveal::Hidden => close.opacity(0.0),
+    }
+}
+
+/// The corner X's fill at rest.
+///
+/// CDXC:Theming 2026-11-20: under glass the X is the dialog's theme colour lifted (`lifted_menu_fill`, nearly opaque since half of it sits outside the card), not a dark disc of the theme chrome. Glass off, unchanged.
+pub(crate) fn modal_corner_close_fill(p: &ModalPalette) -> gpui::Rgba {
+    if p.glass {
+        p.lifted_menu_fill()
+    } else {
+        css_mix(p.foreground, 0.08, p.solid_surface)
     }
 }
 
@@ -491,7 +520,7 @@ pub(crate) struct ModalCornerCloseFade {
     /// The opacity the current fade started from.
     from: f32,
     /// When the current fade started; `None` when it was set at once.
-    since: Option<std::time::Instant>,
+    since: Option<web_time::Instant>,
 }
 
 impl ModalCornerCloseFade {
@@ -499,13 +528,13 @@ impl ModalCornerCloseFade {
         if shown == self.shown {
             return;
         }
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         self.from = self.opacity_at(now);
         self.shown = shown;
         self.since = (!reduce_motion).then_some(now);
     }
 
-    fn progress(&self, now: std::time::Instant) -> Option<f32> {
+    fn progress(&self, now: web_time::Instant) -> Option<f32> {
         let since = self.since?;
         let duration = if self.shown {
             MODAL_CORNER_CLOSE_FADE_IN
@@ -516,7 +545,7 @@ impl ModalCornerCloseFade {
         (t < 1.0).then_some(t)
     }
 
-    fn opacity_at(&self, now: std::time::Instant) -> f32 {
+    fn opacity_at(&self, now: web_time::Instant) -> f32 {
         let target = if self.shown { 1.0 } else { 0.0 };
         let Some(t) = self.progress(now) else {
             return target;
@@ -531,7 +560,7 @@ impl ModalCornerCloseFade {
 
     /// The X's opacity for this frame, asking for the next one while it fades.
     pub(crate) fn opacity(&self, window: &mut Window) -> f32 {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         if self.progress(now).is_some() {
             window.request_animation_frame();
         }

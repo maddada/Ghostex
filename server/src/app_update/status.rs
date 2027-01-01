@@ -17,9 +17,25 @@ pub(super) enum AppAnswer {
     Refused(String),
 }
 
+#[crate::one_copy]
 pub(super) async fn ask_app(state: &AppState, op: &str) -> AppAnswer {
     let mut payload = Map::new();
     payload.insert("op".to_string(), json!(op));
+    ask_app_payload(state, op, payload).await
+}
+
+/// Asks the app to install the update; `auto` tells a newer app to hold right before restarting so
+/// gxserver can re-check that nobody came back during the download. Older apps ignore `auto`.
+pub(super) async fn ask_app_install(state: &AppState, auto: bool) -> AppAnswer {
+    let mut payload = Map::new();
+    payload.insert("op".to_string(), json!("install"));
+    if auto {
+        payload.insert("auto".to_string(), json!(true));
+    }
+    ask_app_payload(state, "install", payload).await
+}
+
+async fn ask_app_payload(state: &AppState, op: &str, payload: Map<String, Value>) -> AppAnswer {
     let timeout = if op == "status" {
         STATUS_TIMEOUT_MS
     } else {
@@ -91,6 +107,9 @@ fn settle_failed_install(state: &AppState, record: &mut AppUpdateRecord, message
         finished_at: now_iso(),
         message: Some(message),
     });
+    if let Some(result) = &record.last_result {
+        super::record::note_in_bell(result);
+    }
     write_record(&state.paths, record);
 }
 
@@ -197,6 +216,7 @@ pub(super) fn compose_status(state: &AppState, answer: &AppAnswer) -> Value {
         "linuxUpdate": linux_update,
         "phase": phase,
         "updateAvailable": available_version.is_some(),
+        "updateEndsSessions": super::ends_sessions::sessions_app_update_ends(state),
         "availableVersion": available_version,
         "progress": report.get("progress").and_then(Value::as_f64),
         "message": message,

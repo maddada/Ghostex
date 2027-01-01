@@ -13,7 +13,7 @@ pub struct Row {
     /// A chat that is in none of the user's lanes.
     pub ungrouped: bool,
     /// A lane of another Space than the picked one, or one the user hid. The strip leaves it out
-    /// unless it is in view.
+    /// unless it is in view or the user came from it.
     pub away: bool,
     pub name: String,
     pub contents: Vec<ContentId>,
@@ -80,8 +80,8 @@ fn together<'a>(
 impl Scene {
     /// Puts everything open where `rows` has it, and the lanes in their order, without the ones that
     /// are away. What no row has stays where it is. The view goes along with what has the focus,
-    /// or with `stays` it doesn't, unless that was all there was in its lane (`move_to` does the
-    /// same). Returns whether anything changed.
+    /// or with `stays`, when the user took something away by hand, it doesn't, and a lane that gave
+    /// away all it had stays too. Returns whether anything changed.
     pub fn follow_lanes(&mut self, rows: &[Row], stays: bool) -> bool {
         let before = self.ids();
         let in_view = self.lanes.current().is_some();
@@ -96,15 +96,28 @@ impl Scene {
         false
     }
 
+    /// The view went from this lane to one of another workspace, and has to find the way back.
+    pub fn keep_way_back(&mut self, lane: LaneId) {
+        self.lanes.walk_from(lane);
+    }
+
+    /// A Space was picked, and the strip stays where it is.
+    pub fn end_walk(&mut self) {
+        self.lanes.end_walk();
+    }
+
     /// The same when another Space was picked: the strip goes to `to`, or to nothing when the lane
     /// in view is not one of its own.
     pub fn show_space(&mut self, rows: &[Row], to: Option<LaneId>) {
         self.drag_cancel();
+        self.resize_drop();
         self.finish_swipe();
         self.put_in_rows(rows, false);
+        self.lanes.end_walk();
         let current = self.lanes.current().map(|l| l.id);
         let to = to.filter(|id| self.lanes.index(*id).is_some());
-        let to = to.or(current.filter(|id| !self.lanes.away.contains(id)));
+        let own = |id: &LaneId| !self.lanes.away.contains(id) && !self.lanes.elsewhere.contains(id);
+        let to = to.or(current.filter(own));
         let at = to.and_then(|id| self.lanes.index(id));
         self.lanes.go(at.unwrap_or(0));
         self.lanes.part(to);
@@ -137,6 +150,7 @@ impl Scene {
 
     /// Brings lanes of other Spaces back into the strip.
     pub(crate) fn recall(&mut self, which: impl Fn(&Lane) -> bool) {
+        self.resize_drop();
         let before = self.lanes.at();
         if self.lanes.recall(which) {
             self.stay(before);
@@ -153,16 +167,35 @@ impl Scene {
 
     fn put_in_rows(&mut self, rows: &[Row], stays: bool) -> bool {
         let before = self.lanes.at();
+        let in_view = self.lanes.current().map(|lane| lane.id);
         if self.lanes.recall(|_| true) {
             self.stay(before);
         }
-        self.lanes.away = rows.iter().filter(|r| r.away).map(|r| r.lane).collect();
+        let listed: HashSet<LaneId> = rows.iter().map(|r| r.lane).collect();
+        // Of a workspace the window doesn't show, the strip keeps what it had of it while it did,
+        // and the one that was in view, whose Space may not have been the picked one.
+        self.lanes.away.retain(|lane| !listed.contains(lane));
+        let elsewhere = self.ids().into_iter().filter(|id| !listed.contains(id));
+        self.lanes.elsewhere = elsewhere.collect();
+        if !self.lanes.walked_here() {
+            self.lanes.end_walk();
+        }
+        if let Some(in_view) = in_view.filter(|lane| !listed.contains(lane)) {
+            self.keep_way_back(in_view);
+        }
+        let away = rows.iter().filter(|r| r.away).map(|r| r.lane);
+        self.lanes.away.extend(away);
+        // The app doesn't list it now, as before a computer it is on is there.
+        let unlisted = |l: &&Lane| l.is_empty() && !listed.contains(&l.id);
+        let unlisted = self.lanes.list().iter().filter(unlisted).map(|l| l.id);
+        self.lanes.away.extend(unlisted.collect::<Vec<_>>());
         let order: Vec<LaneId> = rows.iter().map(|row| row.lane).collect();
         if self.follows(rows, &order) {
-            self.lanes.arrange(order);
+            self.lanes.arrange(&order);
             return false;
         }
         self.drag_cancel();
+        self.resize_drop();
         self.finish_swipe();
         let focused = self.lanes.current().and_then(|l| l.focused());
         let focused = focused.map(|t| t.content().id);
@@ -170,13 +203,28 @@ impl Scene {
             .iter()
             .flat_map(|row| row.contents.iter().map(move |content| (*content, row)))
             .collect();
-        for lane in self.ids() {
+        let gives = |lane: &LaneId| stays && listed.contains(lane);
+        for lane in self.ids().into_iter().filter(|lane| !gives(lane)) {
             self.rename_whole(lane, &homes);
         }
         let in_view = self.lanes.current().map(|l| l.id);
+        // All of them first, so each knows its place beside the others that go.
+        let away = |lane: &Lane| {
+            let lane_id = lane.id;
+            let ids = lane.contents().map(|c| c.id).collect::<Vec<_>>();
+            let goes = |id: &ContentId| homes.get(id).is_some_and(|row| row.lane != lane_id);
+            ids.into_iter().filter(goes).collect::<Vec<_>>()
+        };
+        let away = self.lanes.list().iter().flat_map(away).collect::<Vec<_>>();
+        self.note_left(&away);
         for lane in self.ids() {
             for (piece, row) in self.strays(lane, &homes) {
                 self.send(lane, piece, row);
+            }
+        }
+        for lane in self.ids().into_iter().filter(gives) {
+            if let Some(lane) = self.lanes.get_mut(lane) {
+                lane.keep_if_empty();
             }
         }
         for row in rows {
@@ -203,6 +251,7 @@ impl Scene {
         let mut named = rows
             .iter()
             .filter_map(|row| Some((row, self.lanes.get(row.lane)?)));
+        let order = self.lanes.whole_order(order);
         let place = |l: &Lane| order.iter().position(|id| *id == l.id);
         let places: Vec<_> = self.lanes.list().iter().filter_map(place).collect();
         rows.iter()
@@ -268,8 +317,8 @@ impl Scene {
         out
     }
 
-    /// Takes a piece out of `from` and puts it at the end of its own lane. The columns it leaves
-    /// stay, empty, until `tidy`.
+    /// Takes a piece out of `from` and puts it where it stood in its own lane before, or at the end.
+    /// The columns it leaves stay, empty, until `tidy`.
     fn send(&mut self, from: LaneId, piece: Piece, row: &Row) {
         let Some(lane) = self.lanes.get(from) else {
             return;
@@ -315,11 +364,21 @@ impl Scene {
         if self.lanes.get(row.lane).is_none() {
             self.add_lane(row.empty());
         }
+        let starts: Vec<_> = tiles.iter().map(|(seen, t)| (*seen, t.id)).collect();
+        let tiles = tiles.into_iter().map(|(_, t)| t).collect::<Vec<_>>();
+        if let Some(back) = self.put_where_it_was(&tiles, row.lane) {
+            for (island, from) in back {
+                let seen = starts.iter().find(|(_, id)| *id == from);
+                if let Some(seen) = seen.and_then(|(seen, _)| *seen) {
+                    self.relayout(true);
+                    self.grow_from(island, row.lane, seen);
+                }
+            }
+            return;
+        }
         let Some(lane) = self.lanes.get_mut(row.lane) else {
             return;
         };
-        let starts: Vec<_> = tiles.iter().map(|(seen, t)| (*seen, t.id)).collect();
-        let tiles = tiles.into_iter().map(|(_, t)| t).collect::<Vec<_>>();
         let content = tiles.first().map(|tile| tile.content().id);
         let at = content.and_then(|id| row.place_along(id, lane));
         let at = at.unwrap_or(lane.columns.len());
@@ -361,7 +420,7 @@ impl Scene {
     /// Puts the lanes in the app's order, which can name lanes that have nothing open yet.
     pub fn arrange(&mut self, order: &[LaneId]) {
         let before = self.lanes.at();
-        self.lanes.arrange(order.to_vec());
+        self.lanes.arrange(order);
         self.stay(before);
     }
 

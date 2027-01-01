@@ -6,7 +6,7 @@
 //! notification in the bell; one that moves again loses the dot.
 //!
 //! SEE-ALSO: server/src/coordinators/stall.rs (the watch and the CDXC:Coordinators decision),
-//! server/src/server/coordinator_runtime.rs (threads).
+//! server/src/server/coordinator_runtime/ (threads).
 
 use super::*;
 
@@ -163,6 +163,11 @@ pub(crate) fn publish_stuck_changes(
     }
     for (project_id, session_id) in &changes.cleared {
         crate::autopilot::clear_left_for_user(project_id, session_id);
+        crate::notification_feed::stuck_worker_moves(
+            state,
+            db,
+            &(String::new(), project_id.clone(), session_id.clone()),
+        );
     }
     for (project_id, session_id) in &changes.became_stuck {
         let healing = owner != QuietOwner::Heal
@@ -223,6 +228,9 @@ fn announce_stuck(
     project_id: &str,
     session_id: &str,
 ) {
+    if crate::autopilot::is_supervisor_project_id(project_id) {
+        return;
+    }
     let body = match owner {
         // A thread is stuck either working without output or idle although its background job
         // waits (coordinators/idle_wait.rs); either way its nudge came first.

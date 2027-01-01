@@ -7,8 +7,10 @@
 //! User, 2026-11-08: "this pin is fugly please fix. we should use the other look for the pin we have in the app already (filled / unfilled)". Every pin in the app is now the one Tabler pin pair: Pin shows the outline (`pin-outline`) and Unpin the filled pin (`pin-filled`), in this menu, its hover button and the bulk menus. This supersedes the 2026-09-19 upright pushpin and crossed-out pushpin. Every sidebar menu label is Title Case ("Close Inactive",
 //! "Pin Selected"), except disabled status sentences.
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
 use ghostex_gx_protocol::snooze::{SnoozeFor, CUSTOM_LABEL, SNOOZE_CHOICES};
 
+use crate::keys::SessionKey;
 use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::tags::{enabled_visible_tag_sections, tag_presentation, TagCatalog};
 use crate::sidebar_view::view::SessionRow;
@@ -20,6 +22,7 @@ use super::group::MenuGroup;
 use super::hover::{hover_strip, HoverAction, HoverStrip};
 use super::item::MenuItem;
 use super::layout::{self, SessionMenuSpot};
+use super::project_picker::{project_picker_rows, PickedProject};
 use super::text::transcript_agent;
 
 /// The icons of the Snooze submenu's lengths (gx-protocol `SNOOZE_CHOICES`, in its order) and of
@@ -61,10 +64,16 @@ pub struct SessionMenuInput<'a> {
     pub below: &'a [&'a SessionRow],
     /// An orchestrator row with at least one thread its Sleep Inactive Threads would sleep.
     pub has_inactive_threads: bool,
+    /// Another computer is on the list, so a coordinator has somewhere to move to.
+    pub has_other_computers: bool,
+    /// The row's computer keeps several Grok Build accounts ([`super::MenuHost::grok_accounts`]).
+    pub grok_accounts: bool,
     pub now_ms: u64,
     /// Where Move to Group can send the row. `None` for the per-publish build, which never offers
     /// it, and for a row outside a project and its user-made groups.
     pub group_moves: Option<&'a SessionGroupMoves>,
+    /// Whether the row offers Delete, and what it asks (delete_chat.rs). Only read for a whole menu.
+    pub delete: Option<super::delete_chat::DeleteOffer>,
 }
 
 /// The groups a session row can move between: its project's user-made groups and the project's
@@ -73,9 +82,19 @@ pub struct SessionMenuInput<'a> {
 pub struct SessionGroupMoves {
     pub project_list_id: String,
     pub groups: Vec<SessionGroupTarget>,
-    /// For a chat in No project: the projects Move to project can take it to (the chat's own
-    /// computer's projects, without Ghostex's), as `(project id, name)`. Empty for every other row.
-    pub projects: Vec<(String, String)>,
+    /// The projects Move to project can take it to (the chat's own computer's projects, without
+    /// Ghostex's). Empty for a row that can't go.
+    pub projects: Vec<SessionProjectTarget>,
+    /// It is in No project now, so Move to Project is how it gets a project.
+    pub from_no_project: bool,
+}
+
+/// A project the chat can go to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionProjectTarget {
+    pub project_id: String,
+    pub name: String,
+    pub path: String,
 }
 
 /// One of the project's user-made groups.
@@ -124,7 +143,7 @@ impl ActionRows {
 /// made pane switching slow enough to notice (the TypeScript measured 30 to 40 ms per publish over
 /// two hundred rows). A row publishes this one item; the host answers `sessionMenu` with the full
 /// menu for the one row the user opened.
-fn lazy_menu(session_id: &str, action: Option<HoverAction>) -> Vec<MenuItem> {
+pub(super) fn lazy_menu(session_id: &str, action: Option<HoverAction>) -> Vec<MenuItem> {
     let owner = format!("session:{session_id}");
     vec![MenuItem {
         label: Some("Loading…".to_string()),
@@ -287,6 +306,9 @@ fn action_rows(
     // shelves; a row still on one (sent by an older gxserver) keeps its way back (Unpin, Unpark,
     // Unsnooze). CDXC:Coordinators 2026-11-25 in server/src/coordinators/thread_shelves.rs.
     let thread = row.stays_under_coordinator();
+    // Ghostex AI is always its one row, first in the list (sidebar_view/chief.rs), so nothing here
+    // unpins it or puts it on a shelf.
+    let shelves = !row.is_chief;
     let rows = ActionRows {
         close: Some(layout_row(
             "close",
@@ -305,18 +327,21 @@ fn action_rows(
                 MenuCommand::command(message::set_session_sleeping(id, !sleeping)),
             )
         }),
-        pin: (caps.can_pin_session && (!thread || row.is_pinned)).then(|| {
+        pin: (shelves && caps.can_pin_session && (!thread || row.is_pinned)).then(|| {
             layout_row(
                 "pin",
                 row.is_pinned,
                 MenuCommand::command(message::set_session_pinned(id, !row.is_pinned)),
             )
         }),
-        park: (!caps.is_browser_session && settings.enable_session_parking && (!thread || parked))
+        park: (shelves
+            && !caps.is_browser_session
+            && settings.enable_session_parking
+            && (!thread || parked))
             .then_some(park),
         tag: (caps.can_tag_session && !tags.is_empty())
             .then(|| layout_submenu("tagAs", tags.clone())),
-        snooze: (!caps.is_browser_session && (!thread || snoozed)).then(|| {
+        snooze: (shelves && !caps.is_browser_session && (!thread || snoozed)).then(|| {
             if snoozed {
                 layout_row(
                     "snooze",
@@ -512,39 +537,45 @@ fn set_session_tag_value(message: &serde_json::Value) -> Option<Option<String>> 
     )
 }
 
-/// Move to project, on a chat in No project: a page of the chat's own computer's projects.
+/// Move to Project, on a chat: a page of the chat's own computer's projects. `place` is where in the
+/// menu it stands (layout.rs `spot_rows`), which depends on where the chat is.
 ///
-/// CDXC:Projects 2026-11-27 DECISION:
-/// User (Q5262 B, Q5284 A): a chat in No project moves to an existing project from its menu, at
-/// once with no confirm. gxserver's `/api/moveSessionToProject` (server/src/no_project/move_chat.rs)
+/// CDXC:Projects 2026-12-25 DECISION:
+/// User (Q2817 "Make it harder to do by accident", Q2824): every move to another project asks once
+/// and offers Undo after it, also out of No project. Supersedes "at once with no confirm" (2026-11-27,
+/// Q5262 B, Q5284 A). Since 2026-12-24 every chat has the row, because dropping one on another project
+/// no longer moves it there (sidebar_drag/session_place.rs). gxserver's `/api/moveSessionToProject` (server/src/no_project/move_chat.rs)
 /// resumes a Claude or Codex chat in the project's folder and starts any other agent there from a
 /// handover of the chat; the desktop then opens the moved chat (native_sidebar/move_to_project.rs).
 /// Terminals are not offered: a shell has no conversation to carry.
 fn move_to_project_item(
+    place: &str,
     id: &str,
     row: &SessionRow,
     moves: Option<&SessionGroupMoves>,
     stale: bool,
 ) -> Option<MenuItem> {
     let moves = moves.filter(|moves| !stale && !moves.projects.is_empty())?;
+    if moves.from_no_project != (place == "moveToProject") {
+        return None;
+    }
     // Rows draw agents and terminals alike as "terminal" (rows.rs `session_kind`); a chat is the
     // one with an agent.
     let is_chat = row.is_native_chat || row.agent_icon.is_some();
     if !is_chat {
         return None;
     }
-    let children = moves
-        .projects
-        .iter()
-        .map(|(project_id, name)| {
-            MenuItem::row(
-                name,
-                "folder",
-                MenuCommand::command(message::move_session_to_project(id, project_id)),
-            )
+    let projects = (moves.projects.iter())
+        .map(|project| PickedProject {
+            name: &project.name,
+            path: &project.path,
+            command: MenuCommand::command(message::move_session_to_project(
+                id,
+                &project.project_id,
+            )),
         })
         .collect();
-    Some(layout_submenu("moveToProject", children).with_page())
+    Some(layout_submenu(place, project_picker_rows(projects)).with_page())
 }
 
 /// Move to New Group, or the Move to Group page once the project has a group to move to or
@@ -610,13 +641,17 @@ fn move_to_group_item(
     Some(MenuItem::submenu("Move to Group", "layout-sidebar-right-expand", children).with_page())
 }
 
-/// A coordinator's rows (Make main coordinator and the Coordinator submenu), a lead link's Unlink
-/// and a lead's Stop leading: the menu's `coordinator` place. A thread's Mark Thread Done or Reopen
+/// A coordinator's Coordinator submenu, or a lead link's Unlink: the menu's `coordinator` place. A thread's Mark Thread Done or Reopen
 /// Thread is `thread_rows`.
 ///
 /// CDXC:Coordinators 2026-10-13 DECISION:
 /// User: "Mark done / Reopen on threads, Goal & instructions and Memory editing on coordinators on both the phone and the desktop" (2026-10-01), ported onto the Orchestrator menus ("port all of it, rebased onto main"). Goal & Instructions and Memory open editors that save through gxserver; Mark Thread Done does what `ghostex orchestrator resolve` does (marks the thread done and closes its session) and is disabled while the thread works or waits on an answer, which resolve refuses; Reopen Thread shows instead on a done thread still in the list. A machine that is not connected gets none of them. The phone's menus fill the same places (layout.rs).
-fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -> Vec<MenuItem> {
+fn coordinator_rows(
+    row: &SessionRow,
+    stale: bool,
+    has_inactive_threads: bool,
+    has_other_computers: bool,
+) -> Vec<MenuItem> {
     let id = row.sidebar_session_id.as_str();
     let mut rows = Vec::new();
     if row.is_draft {
@@ -638,25 +673,17 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
         return rows;
     }
     if row.is_coordinator {
-        // CDXC:Coordinators 2026-11-10 SEE-ALSO: the user's decision in
-        // server/src/coordinators/main_coordinator.rs ("i should be able to give it to another
-        // coordinator on that machine by right clicking on it"). Hidden on the main one and on Chief
-        // of Staff, which never carries the label (gxserver refuses a GBot's chat too); the phone's long-press menu
-        // (use-sessions-screen-menus.tsx) offers the same.
-        if !row.is_main_coordinator && !row.is_chief {
-            rows.push(MenuItem::row(
-                "Make Main Coordinator",
-                "coordinator-crown-points",
-                MenuCommand::coordinator_session(id, "makeMain"),
-            ));
-        }
         // CDXC:Coordinators 2026-11-16 DECISION:
         // User (Android screenshot of the long-press menu of a coordinator): "the context menu for
         // coordinator is too long. Also view playbook didn't have icon. Pls put all these under 1
-        // menu", then confirmed the desktop gets the same. Goal & Instructions, Memory, View
-        // Playbook, Playbook Overrides and Sleep Inactive Threads are one "Coordinator" submenu
-        // (the coordinator's crown icon) where the loose rows were; Make Main Coordinator stays a
-        // row of its own above it. View Playbook's icon (`book`) is drawn on the phone too.
+        // menu", then confirmed the desktop gets the same. Every coordinator row is in one
+        // "Coordinator" submenu (the coordinator's crown icon) where the loose rows were. View
+        // Playbook's icon (`book`) is drawn on the phone too.
+        //
+        // CDXC:Coordinators 2026-12-27 DECISION:
+        // User: "please move "make main coordinator" to under coordinator sub menu in context menu
+        // of sidebar", and "also for chat box menu". It was a row of its own above the submenu. The
+        // chat box ⋯ draws these same rows (native_chat/actions.rs); the phone's menus list the same.
         let mut children = vec![
             MenuItem::row(
                 "Goal & Instructions…",
@@ -678,13 +705,36 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
                 MenuCommand::coordinator_session(id, "viewPlaybook"),
             ),
             // CDXC:Coordinators 2026-11-07: the user's playbook overrides (for every coordinator on
-            // this one's computer) open from here too; see server/src/coordinators/playbook.rs.
+            // this one's computer) open from here too; see server/src/coordinators/playbook/.
             MenuItem::row(
                 "Playbook Overrides…",
                 "pencil",
                 MenuCommand::coordinator_session(id, "playbookOverrides"),
             ),
         ];
+        // CDXC:Coordinators 2026-12-29 DECISION:
+        // User: "should be just Move Coordinator... then u pick how to move it in the modal (to new
+        // pc or where to move it to, i think we just need move to another pc that's it)". One row,
+        // the computer is picked in its window (window/move_coordinator_modal.rs). Not on Chief of
+        // Staff, which each computer has its own of, nor while no other computer is on the list.
+        if has_other_computers && !row.is_chief {
+            children.push(MenuItem::row(
+                "Move Coordinator…",
+                "arrow-right",
+                MenuCommand::coordinator_session(id, "moveCoordinator"),
+            ));
+        }
+        // CDXC:Coordinators 2026-11-10 SEE-ALSO: the user's decision in
+        // server/src/coordinators/main_coordinator.rs ("i should be able to give it to another
+        // coordinator on that machine by right clicking on it"). Hidden on the main one and on Chief
+        // of Staff, which never carries the label (gxserver refuses a GBot's chat too).
+        if !row.is_main_coordinator && !row.is_chief {
+            children.push(MenuItem::row(
+                "Make Main Coordinator",
+                COORDINATOR_ICON,
+                MenuCommand::coordinator_session(id, "makeMain"),
+            ));
+        }
         // CDXC:Coordinators 2026-10-13 SEE-ALSO: the user's decision on `coordinator_thread_keys` in sidebar_actions/bulk.rs ("right click on orchestrator and sleep", "Should just be sleep inactive not park"). Disabled, like the project menu's Sleep Inactive, when no thread can be slept.
         children.push(
             MenuItem::row(
@@ -695,26 +745,29 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
             .with_disabled(!has_inactive_threads),
         );
         rows.push(layout_submenu("coordinator", children));
+    } else if row.is_subworker {
+        // CDXC:SubworkerSessions 2026-12-24: a subworker the user wants to keep becomes an ordinary
+        // session, which nothing closes; gxserver's lead unlink takes it out. One on another
+        // computer is linked there, out of this row's reach.
+        if !row.is_borrowed_thread() {
+            rows.push(MenuItem::row(
+                "Keep as a Normal Session",
+                "unlink",
+                MenuCommand::coordinator_session(id, "unlinkLead"),
+            ));
+        }
     } else if row.lead_linked {
         // CDXC:LeadLinks 2026-11-20 SEE-ALSO: server/src/agents/lead_links/mod.rs (the user: "Unlink
         // is fine to add but I don't want linking sessions to be a context menu item at all"). A
         // linked session is an ordinary session: Unlink only, never Mark Thread Done.
+        //
+        // CDXC:LeadLinks 2026-12-27 DECISION: User, of the lead's "Stop Leading 2 Sessions" row: "i
+        // don't like it.. i think no need for this action please remove it from ui we can just tell
+        // agent to do it if needed". No menu offers it; `ghostex lead stop` does it.
         rows.push(MenuItem::row(
             "Unlink from Lead",
             "unlink",
             MenuCommand::coordinator_session(id, "unlinkLead"),
-        ));
-    }
-    if row.is_lead && !row.is_coordinator && row.lead_link_count > 0 {
-        let count = row.lead_link_count;
-        rows.push(MenuItem::row(
-            &if count == 1 {
-                "Stop Leading 1 Session".to_string()
-            } else {
-                format!("Stop Leading {count} Sessions")
-            },
-            "unlink",
-            MenuCommand::coordinator_session(id, "stopLeading"),
         ));
     }
     rows
@@ -722,7 +775,7 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
 
 /// A thread's Mark Thread Done, or Reopen Thread once it is done.
 fn thread_rows(row: &SessionRow, stale: bool) -> Vec<MenuItem> {
-    if stale || row.is_draft || row.is_coordinator || row.lead_linked {
+    if stale || row.is_draft || row.is_coordinator || row.lead_linked || row.is_subworker {
         return Vec::new();
     }
     if row.coordinator_parent.is_none() {
@@ -744,6 +797,28 @@ fn thread_rows(row: &SessionRow, stale: bool) -> Vec<MenuItem> {
         )
         .with_disabled(matches!(state, Some("working" | "waiting")))]
     }
+}
+
+/// Whether a worker goes along when its coordinator moves to another computer with its workers. Only
+/// for one on its coordinator's computer: any other stays where it is.
+fn stay_here_rows(row: &SessionRow, stale: bool) -> Vec<MenuItem> {
+    let its_thread = !row.is_draft && !row.is_coordinator && !row.lead_linked && !row.is_subworker;
+    let machine = SessionKey::parse_sidebar_session_id(&row.sidebar_session_id)
+        .map(|session| session.machine);
+    let beside_it = row
+        .coordinator_parent
+        .as_ref()
+        .is_some_and(|parent| Some(&parent.machine) == machine.as_ref());
+    if stale || !its_thread || !beside_it || row.thread_state.as_deref() == Some("done") {
+        return Vec::new();
+    }
+    let id = row.sidebar_session_id.as_str();
+    let (stays, action) = match row.stays_on_this_computer {
+        true => (true, "movesAlong"),
+        false => (false, "staysHere"),
+    };
+    let command = MenuCommand::coordinator_session(id, action);
+    vec![layout_row("stayHere", stays, command)]
 }
 
 /// A row named and drawn as the one session menu names it (layout.rs); `alt` takes the reverse a
@@ -894,13 +969,14 @@ fn postpone_rows(
     vec![layout_submenu("postponeBy", children)]
 }
 
-/// Switch Account, for a Claude or Codex session (or a cloud one before it starts on claude.ai).
+/// Switch Account, for a Claude, Codex or (with several accounts) Grok Build session (or a cloud one before it starts on claude.ai).
 fn switch_account_rows(
     id: &str,
     row: &SessionRow,
     group: &MenuGroup<'_>,
     caps: &SessionCapabilities,
     in_box: bool,
+    grok_accounts: bool,
 ) -> Vec<MenuItem> {
     let account_provider = transcript_agent(
         row.menu_facts.agent_name.as_deref(),
@@ -913,7 +989,9 @@ fn switch_account_rows(
     });
     if caps.is_browser_session
         || group.is_stale
-        || !((!in_box && matches!(account_provider, Some("claude") | Some("codex")))
+        || !((!in_box
+            && (matches!(account_provider, Some("claude") | Some("codex"))
+                || (grok_accounts && account_provider == Some("grok"))))
             || cloud_account_open)
     {
         return Vec::new();
@@ -944,6 +1022,8 @@ fn make_coordinator_rows(
         && !in_box
         && !row.is_draft
         && !row.is_coordinator
+        // No session list shows a side chat, so its crown and its threads would be nowhere to see.
+        && !row.menu_facts.is_side_chat
         && row.coordinator_parent.is_none()
         && row
             .agent_icon
@@ -975,6 +1055,7 @@ fn below_rows(id_rows: &[&SessionRow], which: &str) -> Vec<MenuItem> {
                     && !row.has_background_work
                     && !row.has_question()
                     && !row.awaiting_approval
+                    && !row.wait_snoozed
             })
             .map(|row| row.sidebar_session_id.clone())
             .collect();
@@ -1086,7 +1167,8 @@ impl Places<'_, '_> {
                     && !group.is_stale
                     && !row.is_draft
                     && row.activity != "working"
-                    && row.activity != "attention" =>
+                    && row.activity != "attention"
+                    && !row.finished_turn_held =>
             {
                 vec![layout_row(
                     "markUnread",
@@ -1099,8 +1181,14 @@ impl Places<'_, '_> {
             "box" => box_rows(id, row, group),
             "cleanUpWorktree" | "keepWorktree" => worktree_cleanup_rows(id, row, place),
             "claudeAi" => claude_cloud_rows(id, row, group),
-            "coordinator" => coordinator_rows(row, group.is_stale, input.has_inactive_threads),
+            "coordinator" => coordinator_rows(
+                row,
+                group.is_stale,
+                input.has_inactive_threads,
+                input.has_other_computers,
+            ),
             "markThreadDone" => thread_rows(row, group.is_stale),
+            "stayHere" if input.has_other_computers => stay_here_rows(row, group.is_stale),
             "copy" => vec![super::copy::copy_submenu(id, row, group)],
             "tagAs" if !input.settings.session_tags_enabled => favorite_rows(id, row, *caps),
             "tagAs" => self.action(HoverAction::Tag),
@@ -1110,24 +1198,14 @@ impl Places<'_, '_> {
                 false,
                 MenuCommand::command(message::fork_session(id)),
             )],
-            "bringBackToParent"
-                if row.forked_from_session_id.is_some()
-                    && !row.is_draft
-                    && !in_box
-                    && !group.is_stale =>
-            {
-                vec![layout_row(
-                    "bringBackToParent",
-                    false,
-                    MenuCommand::command(message::bring_back_fork(id)),
-                )]
-            }
             "fullReload" if caps.can_full_reload_session => vec![layout_row(
                 "fullReload",
                 false,
                 MenuCommand::command(message::full_reload_session(id)),
             )],
-            "switchAccount" => switch_account_rows(id, row, group, caps, in_box),
+            "switchAccount" => {
+                switch_account_rows(id, row, group, caps, in_box, input.grok_accounts)
+            }
             "delayedSend" if caps.can_delayed_send && input.settings.delayed_send_enabled => {
                 vec![layout_row(
                     "delayedSend",
@@ -1154,11 +1232,31 @@ impl Places<'_, '_> {
                     .into_iter()
                     .collect()
             }
+            // Only while the row itself shows none: with a badge or a line, hovering the row opens
+            // the same list.
+            "links"
+                if input.settings.session_links_off
+                    && row
+                        .links
+                        .as_ref()
+                        .is_some_and(|links| !links.items.is_empty()) =>
+            {
+                vec![layout_row(
+                    "links",
+                    false,
+                    MenuCommand::host(serde_json::json!({
+                        "type": "showSessionLinks",
+                        "sessionId": id,
+                    })),
+                )]
+            }
             "makeCoordinator" => make_coordinator_rows(id, row, group, caps, in_box),
             "postponeBy" => postpone_rows(id, row, caps, input.settings.delayed_send_enabled),
-            "moveToProject" => move_to_project_item(id, row, input.group_moves, group.is_stale)
-                .into_iter()
-                .collect(),
+            "moveToProject" | "moveToOtherProject" => {
+                move_to_project_item(place, id, row, input.group_moves, group.is_stale)
+                    .into_iter()
+                    .collect()
+            }
             "moveToGroup" if group.can_create_session_group => move_to_group_item(
                 id,
                 input.group_moves,
@@ -1171,6 +1269,18 @@ impl Places<'_, '_> {
             "close" if !self.in_strip(HoverAction::Close) => {
                 self.rows.close.clone().into_iter().collect()
             }
+            "delete" => input
+                .delete
+                .map(|offer| MenuItem {
+                    confirm_label: offer.question,
+                    ..layout_row(
+                        "delete",
+                        false,
+                        MenuCommand::command(message::delete_session(id)),
+                    )
+                })
+                .into_iter()
+                .collect(),
             // Popout is the desktop's own tile (gx_store/sidebar_menus.rs), Branches lives in the
             // chat's core, and the chat box's and the phone's own rows are theirs to fill.
             _ => Vec::new(),

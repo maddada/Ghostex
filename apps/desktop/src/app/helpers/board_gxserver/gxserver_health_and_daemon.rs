@@ -10,8 +10,28 @@ use std::{
     time::Duration,
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use crate::app::helpers::board_gxserver::gxserver_exit::*;
+#[cfg(not(target_os = "windows"))]
+use crate::app::helpers::board_gxserver::gxserver_start_failure::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::board_gxserver::launchd_job::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+#[cfg(any(target_os = "windows", test))]
+use crate::app::helpers::project::open_target_scan::*;
+use crate::app::helpers::remote::editor_daemon::*;
+use crate::app::helpers::telemetry::*;
+use crate::prelude::*;
+use crate::shared_settings;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::terminal_environment;
+#[cfg(target_os = "windows")]
+use crate::windows_terminal_backend;
 
 /// A refused gxserver call: the sentence to show, and gxserver's error code when it sent one
 /// (`accountUnavailable`, `notFound`, …), so a caller can tell a refusal that waiting cannot fix
@@ -1280,8 +1300,7 @@ fn gpui_spawn_local_gxserver_daemon_for_platform(binary: &Path) -> Result<Vec<St
 /// SEE-ALSO: `spawn_server` in server/src/platform/process.rs, gxserver's own relaunch, must use the same flags.
 #[cfg(target_os = "windows")]
 fn gpui_spawn_local_gxserver_daemon_for_platform(binary: &Path) -> Result<Vec<String>, String> {
-    use crate::app::helpers::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
-    use std::os::windows::process::CommandExt;
+    use ghostex_paths::lasting_program::{LastingProgram, Stream};
 
     let launch_log = gpui_prepare_gxserver_launch_log()?;
     let log_offset = std::fs::metadata(&launch_log).map_or(0, |metadata| metadata.len());
@@ -1296,14 +1315,16 @@ fn gpui_spawn_local_gxserver_daemon_for_platform(binary: &Path) -> Result<Vec<St
     let mut command = std::process::Command::new(binary);
     terminal_environment::apply_color_capable_process_command(&mut command);
     terminal_environment::remove_session_identity_from_process_command(&mut command);
-    let child = command
-        .arg("--foreground")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::from(stdout))
-        .stderr(std::process::Stdio::from(stderr))
-        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|_| "gxserver failed to launch.".to_string())?;
+    command.arg("--foreground");
+    // Nothing else the app has open goes along (packages/paths/src/lasting_program.rs).
+    let child = LastingProgram {
+        stdin: Stream::Nowhere,
+        stdout: Stream::File(stdout),
+        stderr: Stream::File(stderr),
+        own_ctrl_c_group: true,
+    }
+    .spawn(&mut command)
+    .map_err(|_| "gxserver failed to launch.".to_string())?;
     gpui_watch_gxserver_exit(child, launch_log, log_offset);
     Ok(vec![
         "launcher: detached process start accepted".to_string(),

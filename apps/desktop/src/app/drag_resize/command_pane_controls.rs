@@ -41,6 +41,9 @@ impl GhostexGpuiApp {
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.gx_air_keeps_out(cx) {
+            return;
+        }
         /*
         Open Commands Panel and F12 expand a hidden pane, focus a visible pane
         that is not already active, and minimize when the command pane already
@@ -318,8 +321,8 @@ impl GhostexGpuiApp {
 
         let content_width = command_pane_workspace_width(
             window,
-            self.sidebar_width,
-            self.sidebar_layout_collapsed(),
+            self.sidebar_extent_at_rest(),
+            self.sidebar_rail_width(),
         );
         self.command_pane.resize_drag = Some(CommandPaneResizeDragState {
             side: GpuiCommandPaneSide::Right,
@@ -367,8 +370,8 @@ impl GhostexGpuiApp {
                     event.position.x.as_f32(),
                     command_pane_workspace_width(
                         window,
-                        self.sidebar_width,
-                        self.sidebar_layout_collapsed(),
+                        self.sidebar_extent_at_rest(),
+                        self.sidebar_rail_width(),
                     ),
                 );
                 if (next_ratio - self.command_pane.width_ratio).abs() >= 0.001 {

@@ -329,7 +329,7 @@ pub(crate) fn hosted_modal_select_menu_rows<V: 'static>(
             .rounded(px(UI_RADIUS_PANEL))
             .border_1()
             .border_color(hsla(p.menu_border))
-            .bg(hsla(p.surface))
+            .bg(hsla(p.lifted_menu_fill()))
             .font_family(MODAL_UI_FONT)
             .children(rows)
             .into_any_element()
@@ -522,6 +522,8 @@ pub(crate) fn modal_select_filter_matches(query: &str, text: &str) -> bool {
 /// `<SelectItem disabled>` placeholder a React list renders while it is empty.
 pub(crate) struct ModalSearchableSelectRow {
     pub(crate) label: String,
+    /// Muted text at the row's end: what tells two projects of one name apart.
+    pub(crate) note: Option<String>,
     pub(crate) disabled: bool,
 }
 
@@ -683,6 +685,17 @@ pub(crate) fn modal_searchable_select_menu<V: 'static>(
             .child(div().flex_1().min_w_0().overflow_hidden().child(
                 crate::app::screenshot_mode::masked_string(row.label.clone()),
             ))
+            .children(row.note.clone().map(|note| {
+                div()
+                    .flex_shrink_0()
+                    .max_w(gpui::relative(0.6))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(12.0))
+                    .text_color(hsla(p.muted))
+                    .child(crate::app::screenshot_mode::masked_string(note))
+            }))
     });
     // CDXC:Theming 2026-11-20: under glass the popup is the dialog's theme colour lifted
     // (`lifted_menu_fill`), never the near-black theme chrome; the filter composites over it.
@@ -782,6 +795,7 @@ pub(crate) fn modal_searchable_select_menu<V: 'static>(
             .p(px(4.0))
             .max_h(px(288.0))
             .overflow_y_scroll()
+            .track_scroll(&select.scroll)
             .children(list_rows),
     );
     Some(

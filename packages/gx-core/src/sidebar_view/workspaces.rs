@@ -247,9 +247,12 @@ pub fn window_workspace<'a>(
     }
     let state = store.machine(machine)?.side_state().workspaces.as_ref()?;
     let workspace_id = state.resolve(inputs.host.window_workspace_id.as_deref());
-    // Another workspace's Spaces join the row only while the row is drawn: with Spaces off nothing
+    // Another workspace's Spaces join the row only while Spaces are on: with them off nothing
     // changes (the switch in Settings > Workspaces is off by default too).
-    let joined = if super::machine_spaces::spaces_enabled_on(store, inputs, machine) {
+    //
+    // CDXC:Workspaces 2026-12-24 WHY:
+    // This asks the setting, not `spaces_enabled_on`: a list built with `spaces_lifted` draws every group the window has, and a joined Space's projects are the window's. Without them Flow's lanes, the Unified list, the counts and opening a chat lost every project of a Space shown from another workspace, which Classic's own list has.
+    let joined = if inputs.settings.sidebar_spaces_enabled {
         state.joined_workspace_ids(workspace_id)
     } else {
         Vec::new()

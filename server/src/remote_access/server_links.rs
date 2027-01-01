@@ -70,7 +70,7 @@ const CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
 /// Asks `/api/serverLink` takes a minute, from everyone together (a linked server asks about once a
 /// minute; this is its own bucket, so asks never use up the pairing attempts).
 const ASKS_PER_MINUTE: usize = 600;
-/// What one linked computer may ask a minute (it asks about once a minute).
+/// What one linked computer may ask a minute (it asks about twice a minute).
 const ASKS_PER_KEY_PER_MINUTE: usize = 20;
 
 /// What a refusal says to the asking server. `notPaired` ends its link (only from inside the
@@ -228,18 +228,27 @@ fn note_links(file: &LinksFile) {
 }
 
 /// The links this computer keeps. A missing file reads as none; an unreadable one reads as none
-/// too, and is kept as it is (`update` won't write over it).
+/// too, and is kept as it is (`update` won't write over it). Whatever ends a link because it is
+/// not in the file must use [`read_checked`] instead.
 pub fn read(paths: &GxserverPaths) -> LinksFile {
     let _guard = file_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let file = read_unlocked(paths).unwrap_or_default();
-    note_links(&file);
-    file
+    match read_unlocked(paths) {
+        Ok(file) => {
+            note_links(&file);
+            file
+        }
+        // Links may be in there: the dialer keeps looking until the file can be read again.
+        Err(_) => {
+            HAS_LINKS.store(true, std::sync::atomic::Ordering::SeqCst);
+            LinksFile::default()
+        }
+    }
 }
 
-/// Diagnostics must distinguish an unreadable file from an empty inventory,
-/// without updating the dialer's links hint.
+/// Like [`read`], but an unreadable file is an error, not "no links" (diagnostics, the dialer's
+/// sweep and the answer to an ask need the difference). Leaves the dialer's links hint alone.
 pub(crate) fn read_checked(paths: &GxserverPaths) -> Result<LinksFile, String> {
     let _guard = file_lock().lock().unwrap_or_else(|e| e.into_inner());
     read_unlocked(paths)
@@ -315,15 +324,29 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) {
 /// Whether a server link names `server_id` here, either way: then only this computer's own
 /// clients (never an agent's session token) may mint, register or drop a grant for it through
 /// the connected-computer routes (Fable 5.2's review: an agent could otherwise take that
-/// computer's grant slot, rotate it or lift its deny).
+/// computer's grant slot, rotate it or lift its deny). While the links can't be read, any may be.
 pub fn is_linked_server_id(paths: &GxserverPaths, server_id: &str) -> bool {
-    let file = read(paths);
-    file.pin_for_server(server_id).is_some() || file.outgoing_for_server(server_id).is_some()
+    read_checked(paths).map_or(true, |file| {
+        file.pin_for_server(server_id).is_some() || file.outgoing_for_server(server_id).is_some()
+    })
 }
 
 /// Whether Agent access for `server_id` is turned off here (kept on disk).
-pub fn access_off(paths: &GxserverPaths, server_id: &str) -> bool {
-    read(paths).access_off.contains(server_id)
+///
+/// CDXC:ServerLinks 2026-12-24 WHY:
+/// `Err` while the file can't be read. A failed read used to answer "not off", so a computer whose Agent access the user had turned off got a grant if it asked at that moment. The user asked that a file that can't be read never counts as on: nothing is granted or registered then, what was already granted runs on until it lapses (three minutes), and the ask is repeated within seconds.
+pub fn access_off(paths: &GxserverPaths, server_id: &str) -> Result<bool, String> {
+    read_checked(paths).map(|file| file.access_off.contains(server_id))
+}
+
+/// The answer to an ask that came while the links couldn't be read. "internal" ends nothing: the
+/// other computer, on any release, asks again.
+fn unreadable_refusal() -> Refusal {
+    refusal(
+        500,
+        "internal",
+        "This computer couldn't read its server links just now. It is asked again soon.",
+    )
 }
 
 /// The two computers a server link's pairing names, for the words a refusal says.
@@ -409,7 +432,7 @@ pub fn note_link_back_ended(paths: &GxserverPaths, device_public_key: &str, end:
 /// A server link approved by `here`'s terminal although `here` has an owner who could approve it.
 pub fn terminal_approval_refusal(here: &str) -> String {
     format!(
-        "It was approved in {here}'s terminal, not in Ghostex or on a phone that owns {here}, so the computers were not linked. Run ghostex computers add again and approve it in Ghostex on a computer that owns {here}, or on your phone under Settings › {here} › Approvals."
+        "It was approved in {here}'s terminal, not in Ghostex or on a phone that owns {here}, so the computers were not linked. Run ghostex computers add again and approve it in Ghostex on a computer that owns {here}, or on your phone under Settings › This phone › Devices › {here} › Approvals."
     )
 }
 
@@ -490,18 +513,19 @@ fn live_device_ids(db: &Connection) -> Option<BTreeSet<String>> {
 }
 
 /// The paired-device row this computer pinned for `device_public_key` (a server link's own row,
-/// never another pairing of the same computer, review of #674 finding 1), with its pin.
+/// never another pairing of the same computer, review of #674 finding 1), with its pin. `Err`
+/// when the links couldn't be read.
 pub fn pinned_row_for_key(
     paths: &GxserverPaths,
     device_public_key: &str,
-) -> Option<(String, DoorPin)> {
+) -> Result<Option<(String, DoorPin)>, String> {
     if device_public_key.is_empty() {
-        return None;
+        return Ok(None);
     }
-    read(paths)
+    Ok(read_checked(paths)?
         .door
         .into_iter()
-        .find(|(_, pin)| pin.device_public_key == device_public_key)
+        .find(|(_, pin)| pin.device_public_key == device_public_key))
 }
 
 /// The paired rows that are server links' own rows.
@@ -786,7 +810,12 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
     };
     // The row this computer pinned for that key, never another pairing of the same computer
     // (review of #674, finding 1).
-    let pinned = pinned_row_for_key(context.paths, &ask.device_key);
+    /*
+    CDXC:ServerLinks 2026-12-24 WHY:
+    `NOT_PAIRED` makes the asking computer delete its link, its key and its paired row for good, so it is only said when the file was read and has no such pin. One failed read of server-links.json (out of file descriptors, locked by another program on Windows) used to read as "no links" and ended links that were fine. "internal" ends nothing: the other computer, on any release, asks again later.
+    */
+    let pinned =
+        pinned_row_for_key(context.paths, &ask.device_key).map_err(|_| unreadable_refusal())?;
     let device = match &pinned {
         Some((device_id, _)) => RemotePairingRepository::new(context.db)
             .find_device(device_id)
@@ -852,17 +881,20 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
         *seen = ask.timestamp_ms;
     }
     // A linked computer has no app to run `paired-device-seen`; its verified ask (a grant renews
-    // every minute) is what shows its row as connected in Settings › Devices (GitHub #1477).
+    // every half minute) is what shows its row as connected in Settings › Devices (GitHub #1477).
     if let Err(error) = RemotePairingRepository::new(context.db).touch_device_seen(&device.id) {
         eprintln!(
             "[gxserver] server link: couldn't note {} as seen ({error:#})",
             device.name
         );
     }
+    if ask.op != "unlink" {
+        super::server_link_dialer::heard_from(&pin.server_id, ask.op == "grant" && ask.rotate);
+    }
     let this = crate::connected_computers::this_computer_name();
     match ask.op.as_str() {
         "grant" => {
-            if access_off(context.paths, &pin.server_id) {
+            if access_off(context.paths, &pin.server_id).map_err(|_| unreadable_refusal())? {
                 return Ok(
                     json!({ "agentAccess": false, "serverId": context.own_server_id, "name": this }),
                 );

@@ -173,7 +173,7 @@ pub(crate) fn build_zmx_shell_provider_command(input: ZmxShellProviderCommandInp
         input.gxserver_auth_token_file,
         input.gxserver_base_url,
         input.gxserver_protocol_version,
-        super::scripts::session_token_environment(input.session_token.as_deref()),
+        super::scripts::session_token_environment(input.session_token_file.as_deref()),
     )
 }
 
@@ -235,17 +235,17 @@ fn start(
     let editor = format!("\"{}\" prompt-editor", cli.to_string_lossy());
     // The profile runs after ConPTY applies launch.cwd and may change location.
     // Restore the selected project before any agent command can run.
-    let has_acp_secret = environment.contains_key(crate::acp::channel::ACP_CHANNEL_SECRET_ENV);
+    let has_acp_secret = environment.contains_key(crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV);
     let clear_acp_secret = if has_acp_secret {
         format!(
             "; Remove-Item -LiteralPath 'Env:{}' -ErrorAction SilentlyContinue",
-            crate::acp::channel::ACP_CHANNEL_SECRET_ENV
+            crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV
         )
     } else {
         String::new()
     };
     let startup = format!(
-        "Set-Location -LiteralPath {} -ErrorAction Stop; {}{}$env:GHOSTEX_PROMPT_EDITOR_MACHINE_VISUAL=$env:VISUAL; $env:GHOSTEX_PROMPT_EDITOR_MACHINE_EDITOR=$env:EDITOR; $env:VISUAL={}; $env:EDITOR=$env:VISUAL; $env:GHOSTEX_PROMPT_EDITING_ENABLED='1'; {}{}",
+        "Set-Location -LiteralPath {} -ErrorAction Stop; {READABLE_TYPED_TEXT}{}{}$env:GHOSTEX_PROMPT_EDITOR_MACHINE_VISUAL=$env:VISUAL; $env:GHOSTEX_PROMPT_EDITOR_MACHINE_EDITOR=$env:EDITOR; $env:VISUAL={}; $env:EDITOR=$env:VISUAL; $env:GHOSTEX_PROMPT_EDITING_ENABLED='1'; {}{}",
         quote(cwd),
         portable_cli_first_on_path(&cli),
         super::codex_wrapper::wmx_codex_wrapper_path_command(),
@@ -261,6 +261,15 @@ fn start(
         STANDARD.encode(serde_json::to_vec(&launch).expect("serialize native session launch"));
     invocation(program, vec!["start-encoded".into(), encoded], environment)
 }
+
+/// CDXC:Terminal 2026-12-25 WHY:
+/// PowerShell's line editor draws ordinary words, numbers, types and members in white by default (`ESC[37m`, `ESC[97m`), so on a light theme everything typed after the command name was invisible. Those defaults become the terminal's own text colour (`ESC[39m`), which reads on every theme; a colour the user's profile chose stays, and so does a PSReadLine too old to have these options.
+const READABLE_TYPED_TEXT: &str = "if (Get-Module PSReadLine) { & { try { \
+    $escape = [string][char]27; $options = Get-PSReadLineOption; $colors = @{}; \
+    foreach ($name in 'ContinuationPrompt', 'Default', 'Member', 'Number', 'Type') { \
+    $property = if ($name -eq 'Default') { 'DefaultTokenColor' } else { $name + 'Color' }; \
+    if ($options.$property -in ($escape + '[37m'), ($escape + '[97m')) { $colors[$name] = $escape + '[39m' } }; \
+    if ($colors.Count) { Set-PSReadLineOption -Colors $colors -ErrorAction Stop } } catch { } } }; ";
 
 /// CDXC:PlatformSupport 2026-10-17 WHY:
 /// A portable copy does not install the public `ghostex` wrappers, which belong to an installed Ghostex (ghostex_paths::portable), so `ghostex` typed in its sessions, by the user or an agent, would reach the installed app's gxserver. Its sessions put this gxserver's own CLI folder first on PATH, after the profile has run. An installed Ghostex's sessions keep the PATH their profile gives them.

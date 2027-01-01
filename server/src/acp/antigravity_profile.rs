@@ -6,7 +6,7 @@
 //! User, on the agent GUI comparison page (W1264, item 7): "Run Native agy in its own private profile: strip inherited Google keys (GEMINI_API_KEY, GOOGLE_APPLICATION_CREDENTIALS), one sign-in per profile, link in only skills and AGENTS.md (this also stops user-level custom agents, the 4x billing)". On the mockup page (Q5525 option A, Q5535): a switch in Settings > Agents > Antigravity with the profile's account under it, "OFF until turned on"; off, Native Antigravity runs exactly as before. The profile's own Google sign-in is this later decision; the Q188 one in accounts/usage_only/antigravity.rs ("No side-by-side sign-ins") is about the Settings > Accounts entry, which stays the user's own agy.
 //!
 //! CDXC:AgentProviders 2026-11-29 WHY:
-//! What agy 1.5.20 takes (`agy acp --help`, and a run of the real agy with no login in a scratch home): `--gemini-dir <absolute folder>` puts everything agy keeps and loads for a user there (`config/`: custom agents, plugins, hooks, MCP servers, rules, skills; `AGENTS.md`; `antigravity-cli/`: settings, conversations, step logs) and leaves the user's `~/.gemini` untouched. A relative folder also lands under the home folder, but agy's launcher then logs "must be an absolute path … falling back to default", so it is passed absolute. `--cli_dir_name` and `--app-data-dir` only rename folders inside it and are not passed. The interactive `agy` has no `--gemini-dir`, so Terminal view cannot open a conversation that lives in the profile (host.rs refuses the switch).
+//! What agy 1.5.20 takes (`agy acp --help`, and a run of the real agy with no login in a scratch home): `--gemini-dir <absolute folder>` puts everything agy keeps and loads for a user there (`config/`: custom agents, plugins, hooks, MCP servers, rules, skills; `AGENTS.md`; `antigravity-cli/`: settings, conversations, step logs) and leaves the user's `~/.gemini` untouched. A relative folder also lands under the home folder, but agy's launcher then logs "must be an absolute path … falling back to default", so it is passed absolute. `--cli_dir_name` and `--app-data-dir` only rename folders inside it and are not passed. The interactive `agy` has no `--gemini-dir`, so Terminal view cannot open a conversation that lives in the profile (host/ refuses the switch).
 //! The sign-in is not under that folder: agy finds its Google account through `<config folder>/antigravity/credential-user-scope` and the system keyring (accounts/usage_only/antigravity.rs `copy_saved_scope`), and its config folder is `$XDG_CONFIG_HOME` on Linux (the real agy's log: "Using file-based secret storage at <XDG_CONFIG_HOME>/antigravity/plugin-secrets.json"). So the profile's agy gets a config folder of its own, `~/.gemini-profiles/ghostex-config` (this was meant to give it a sign-in of its own; it does not, see the 2026-11-30 notes below). Commands the agent runs inherit that variable, so the user's other config folders (`gh`, `git` and the rest) are linked in beside agy's; one a command makes there for the first time stays in the profile. HOME stays the user's: a home of Ghostex's own (what the hidden usage read uses) would also hide `~/.gitconfig`, the toolchains and every other login.
 //! Linux only: macOS takes its config folder from the home folder, not `XDG_CONFIG_HOME`, and nothing here was tried on Windows.
 //!
@@ -18,7 +18,7 @@
 //!
 //! CDXC:AgentProviders 2026-11-30 WHY:
 //! One real run of agy 1.5.20 on a computer with a keyring (the run the user allowed, Q249): agy keeps its Google sign-in in a single keyring entry (`service: gemini`, `username: antigravity`), not one per Google account and not per config folder, so every agy on the computer that reaches the keyring is signed in as the same account. A profile with a fresh config folder read as signed in within seconds, and agy wrote `antigravity/credential-user-scope` there itself. Deleting that file (`sign_out`) does not sign the profile out, and signing it in with another account would replace the one entry, the user's own agy's too. So the profile has its own `.gemini` folder and environment, not its own sign-in.
-//! SEE-ALSO: server/src/acp/host.rs (`run` starts agy with it), server/src/session_chat_antigravity_mirror.rs (`antigravity_app_data_dir_for`: readers follow a conversation to the folder it lives in), server/src/agent_sign_in.rs (`antigravity-profile`: its sign-in state, sign-in and sign-out), packages/settings-catalog/src/pages/agents.rs (`antigravityPrivateProfile`).
+//! SEE-ALSO: server/src/acp/host/entry.rs (`run` starts agy with it), server/src/session_chat_antigravity_mirror.rs (`antigravity_app_data_dir_for`: readers follow a conversation to the folder it lives in), server/src/agent_sign_in.rs (`antigravity-profile`: its sign-in state, sign-in and sign-out), packages/settings-catalog/src/pages/agents.rs (`antigravityPrivateProfile`).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -27,11 +27,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::Value;
 
 use crate::session_chat_antigravity_mirror::is_safe_antigravity_session_id;
-
-/// The setting that turns the profile on for Native Antigravity chats started from then on.
-pub(crate) const SETTING: &str = "antigravityPrivateProfile";
-/// The id the profile's sign-in goes by in `/api/agentSignIn` (agent_sign_in.rs).
-pub(crate) const SIGN_IN_AGENT: &str = "antigravity-profile";
 
 /// The folder both of the profile's folders sit in, under the home folder.
 const ROOT: &str = ".gemini-profiles";
@@ -44,9 +39,6 @@ const CONFIG: &str = "ghostex-config";
 const APP_DATA: &str = "antigravity-cli";
 /// agy's own folder inside a config folder: its account scope and file-kept secrets.
 const AGY_CONFIG: &str = "antigravity";
-/// The file in that folder that says which Google account's keyring entries are this agy's
-/// (accounts/usage_only/antigravity.rs `copy_saved_scope`). Without it agy knows no account.
-const SCOPE_FILE: &str = "credential-user-scope";
 
 /// What the user's `~/.gemini` gives the profile, as links: their own instructions and skills.
 /// Custom agents, plugins, hooks, MCP servers, rules and settings are not linked.
@@ -124,30 +116,18 @@ pub(crate) fn serves_conversation(home: &Path, conversation_id: &str) -> bool {
             && !real_holds_conversation(home, conversation_id))
 }
 
-/// Whether the setting is on, on a computer that can run the profile, while Settings offers it
-/// (off while hidden: settings-catalog availability.rs `NOT_OFFERED`).
-pub(crate) fn turned_on() -> bool {
-    supported_here()
-        && ghostex_settings_catalog::availability::offered(SETTING)
-        && crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None))
-            .as_ref()
-            .and_then(|settings| settings.get(SETTING))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-}
-
-/// Whether a Native Antigravity chat starts its agy in the profile. A conversation is resumed (or
-/// forked) where it lives, whatever the setting says now: agy finds it nowhere else. A new one
-/// follows the setting.
+/// Whether a Native Antigravity chat starts its agy in the profile: only when it resumes (or forks)
+/// a conversation that lives there, since agy finds it nowhere else.
+///
+/// CDXC:AgentProviders 2026-12-24 DECISION:
+/// User (Q2547 "remove"): "ok so let's remove it for now. then later we'll revisit this if we notice issues with it. keep an md file somewhere about this decision and what we had etc so we bring it back in the future easily if needed". So the setting, its Settings rows and its own sign-in are gone and no new chat starts here; this file keeps only what chats already in the profile need. Supersedes the switch of 2026-11-29 and its hiding on 2026-12-01. How to bring it back: ai/antigravity-private-profile.md.
 pub(crate) fn used_for(home: &Path, resume_id: Option<&str>) -> bool {
     if !supported_here() {
         return false;
     }
-    match resume_id.map(str::trim).filter(|id| !id.is_empty()) {
-        Some(id) if holds_conversation(home, id) => true,
-        Some(id) if real_holds_conversation(home, id) => false,
-        _ => turned_on(),
-    }
+    resume_id
+        .map(str::trim)
+        .is_some_and(|id| !id.is_empty() && holds_conversation(home, id))
 }
 
 /// Called once by the Native host that starts its agy in the profile.
@@ -220,12 +200,6 @@ pub(crate) fn keyring_problem() -> Option<&'static str> {
     {
         Some(NO_KEYRING)
     }
-}
-
-/// Whether the profile's agy has ever been given a config folder (a sign-in or a chat made it).
-/// Until then the profile has no account, and nothing needs to run to know that.
-pub(crate) fn has_config_folder(home: &Path) -> bool {
-    std::fs::symlink_metadata(config_home(home).join(AGY_CONFIG)).is_ok_and(|meta| meta.is_dir())
 }
 
 /// What `agy acp` prints when it does not know `--gemini-dir` (an agy older than the profile
@@ -355,10 +329,7 @@ fn link_in(target: &Path, link: &Path) -> std::io::Result<()> {
 /// The user's own config folder: `$XDG_CONFIG_HOME` when it is absolute, else `~/.config`.
 #[cfg(unix)]
 fn user_config_dir(home: &Path) -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(|| home.join(".config"))
+    ghostex_paths::xdg_dir_for_home(home, "XDG_CONFIG_HOME", ".config")
 }
 
 /// Links every entry of the user's config folder into the profile's, except agy's own (the
@@ -458,36 +429,5 @@ pub(crate) fn prepare(home: &Path) -> std::io::Result<()> {
             not_a_link(&entry.path())?;
         }
         Ok(())
-    }
-}
-
-/// CDXC:Security 2026-11-30 WHY:
-/// Deletes the profile's account scope file, which agy keeps in the profile's config folder. On a real agy this does not sign the profile out (the 2026-11-30 note on the module: the sign-in is one keyring entry for the whole computer, and agy writes the file again); it is what the row's Sign out does without touching the user's own agy. agy's own sign-out is never used for this (the first build ran it over ACP): it deletes the keyring entry of that Google account, which the user's own agy shares when both are signed in with the same account, so Sign out on the profile's row would have signed Antigravity out everywhere on this computer (the security review of PR #888). Nothing outside the profile is touched and no agy is started. The keyring entry stays: it is the account's, not the profile's. A chat already running keeps its sign-in until it restarts.
-pub(crate) fn sign_out(home: &Path) -> Result<(), String> {
-    if !supported_here() {
-        return Err("Antigravity's private profile works only on Linux.".to_string());
-    }
-    let agy_config = config_home(home).join(AGY_CONFIG);
-    // Never through a link: the file deleted is the profile's own.
-    for dir in [home.join(ROOT), config_home(home), agy_config.clone()] {
-        match std::fs::symlink_metadata(&dir) {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(_) => {
-                return Err(format!(
-                    "Antigravity's private profile can't be signed out: {} is not a folder of its own.",
-                    dir.display()
-                ));
-            }
-            // No folder yet: the profile was never signed in.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    match std::fs::remove_file(agy_config.join(SCOPE_FILE)) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!(
-            "Ghostex couldn't sign the private profile out: {error}"
-        )),
     }
 }

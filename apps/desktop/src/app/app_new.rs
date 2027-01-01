@@ -26,13 +26,16 @@ use crate::*;
 impl GhostexGpuiApp {
     /// The app for one workspace window: a window reopened from its saved slot, the first of which
     /// runs the app-wide work, or a New Window on a fresh slot, which starts on the project it was
-    /// opened from with no tabs open (app/workspace_windows/).
+    /// opened from with no tabs open (app/workspace_windows/). `side_panel`: it holds one project's
+    /// side panel (app/side_panel_window/), which is never Flow.
     pub(crate) fn new_workspace_window(
         window: &mut Window,
         start: &crate::app::workspace_windows::WorkspaceWindowStart,
+        side_panel: bool,
         cx: &mut App,
     ) -> Result<Entity<Self>> {
         use crate::app::workspace_windows::{WorkspaceWindowStart, workspace_window_state_path};
+        crate::app::os_integration::app_update_remote_control::note_app_started();
         let lead = start.lead();
         let workspace_window_slot = start.slot();
         let system_color_scheme_is_light = refresh_gpui_system_appearance(cx);
@@ -92,7 +95,12 @@ impl GhostexGpuiApp {
         };
         let sidebar_visibility_memory =
             GpuiSidebarVisibilityMemory::from_shared_settings(&shared_settings_snapshot);
-        let islands = crate::app::islands::Islands::restored(shell_layout_state.islands.as_ref());
+        let gx_air = crate::app::gx_air::GxAir::restored(&mut shell_layout_state);
+        let islands = crate::app::islands::Islands::restored(
+            shell_layout_state.islands.as_ref(),
+            !side_panel
+                && ghostex_settings_catalog::flow::opens_windows(shared_settings_snapshot.object()),
+        );
         let restored_panes = shell_layout_state
             .view_pane_layouts
             .get(islands.view_pane_layout_kind(shell_layout_state.active_mode));
@@ -141,7 +149,10 @@ impl GhostexGpuiApp {
         let pending_command_gxserver_cleanup =
             shell_layout_state.pending_command_gxserver_cleanup.clone();
         let browser_url = shell_layout_state.browser_tabs.active_address_value();
-        let pending_project_view_restore = shell_layout_state.unsettled_project_view_restore();
+        // Gx Air opens no view of Gx Max's (app/gx_air/).
+        let pending_project_view_restore = shell_layout_state
+            .unsettled_project_view_restore()
+            .filter(|_| !gx_air.on());
         let project_editor_auto_sleep_policy = ProjectEditorAutoSleepPolicySnapshot::read_current();
         let gpui_reduce_motion_enabled = gpui_macos_reduce_motion_enabled();
         // GPUI's own flag is what `cx.reduce_motion()` answers (the panel slides, the composer), and
@@ -178,6 +189,7 @@ impl GhostexGpuiApp {
                 browser_url,
                 active_mode: shell_layout_state.active_mode,
                 shell_focus: shell_layout_state.shell_focus,
+                shell_focus_since: std::time::Instant::now(),
                 previous_non_command_focus: shell_layout_state.previous_non_command_focus,
                 first_responder_target: FirstResponderTarget::None,
                 first_responder_transition_suppressed_by_programmatic_focus: false,
@@ -201,6 +213,7 @@ impl GhostexGpuiApp {
                 command_pane_project_id: shell_layout_state.command_pane_project_id,
                 parked_command_panes_by_project: shell_layout_state.parked_command_panes_by_project,
                 command_pane_project_epoch: 0,
+                chat_commands: Vec::new(),
                 main_window_handle,
                 lead_window_term: Self::initial_lead_window_term(lead),
                 workspace_window_slot,
@@ -213,12 +226,14 @@ impl GhostexGpuiApp {
                 browser_tabs: shell_layout_state.browser_tabs,
                 browser_tabs_project_id: shell_layout_state.browser_tabs_project_id,
                 browser_tab_opener: None,
+                browser_closed_tabs: Default::default(),
                 parked_browser_tabs_by_project: shell_layout_state.parked_browser_tabs_by_project,
                 parked_browser_runtimes_by_project: HashMap::new(),
                 pending_parked_browser_opens: HashMap::new(),
                 browser_agent_pages: HashMap::new(),
                 browser_tab_lends: Vec::new(),
                 waiting_parked_browser_pages: HashSet::new(),
+                cpu_frame_tabs: Default::default(),
                 background_page_frame: None,
                 browser_tabs_project_epoch: 0,
                 browser_tabs_runtime_key: 0,
@@ -232,6 +247,8 @@ impl GhostexGpuiApp {
                 titlebar_notification_bell_bounds: Rc::new(std::cell::Cell::new(None)),
                 titlebar_git_menu_state: None,
                 titlebar_actions_snapshot: Vec::new(),
+                titlebar_actions_project: None,
+                titlebar_actions_seen: HashMap::new(),
                 titlebar_actions_refresh_in_flight: false,
                 project_views: crate::app::project_views::ProjectViews::default(),
                 parked_project_workarea_surfaces: Vec::new(),
@@ -241,6 +258,7 @@ impl GhostexGpuiApp {
                 extension_projects: HashMap::new(),
                 extension_session_details: HashMap::new(),
                 extensions_refresh_in_flight: false,
+                extensions_refresh_again: false,
                 extensions_refreshed_at: None,
                 titlebar_accounts: Vec::new(),
                 titlebar_limits_order: None,
@@ -248,6 +266,8 @@ impl GhostexGpuiApp {
                 titlebar_accounts_revision: 0,
                 updater_started: false,
                 update_checking: false,
+                downgrade: Default::default(),
+                whats_new_picture: None,
                 update_available: false,
                 update_downloading: false,
                 update_download_progress: None,
@@ -273,12 +293,14 @@ impl GhostexGpuiApp {
                 sidebar_command_run_feedback_states: HashMap::new(),
                 keep_awake_runtime: None,
                 keep_awake_runtime_generation: 0,
-                keep_awake_auto_start_suppressed: false,
+                // A test copy can't hold it (gpui_spawn_keep_awake_caffeinate), so it doesn't try by itself.
+                keep_awake_auto_start_suppressed: ghostex_owner_keys::opted_in_to_file_store(),
                 keep_awake_power_ticker_active: false,
                 keep_awake_previous_working_session_count: 0,
                 keep_awake_working_session_grace_until: None,
                 remote_machine_connect_states: HashMap::new(),
                 remote_machine_status_messages: HashMap::new(),
+                remote_update_questions: Default::default(),
                 remote_gxserver_connections: HashMap::new(),
                 remote_browser: Default::default(),
                 remote_gxserver_connect_generations: HashMap::new(),
@@ -297,15 +319,23 @@ impl GhostexGpuiApp {
                 view_panel_maximized: shell_layout_state.view_panel_maximized,
                 view_panel_picker_open: shell_layout_state.view_panel_picker_open,
                 claude_takeover: shell_layout_state.claude_takeover,
+                gx_air,
                 islands,
                 agents_hub_takeover: None,
                 usage_takeover: None,
                 inbox_takeover: None,
-                inbox_tour: None,
                 storage_takeover: None,
-                media_gen_takeover: None,
-                sidebar_rail: Default::default(),
-                view_picker_scroll: ScrollHandle::new(),
+                library_takeover: None,
+                achievements_takeover: None,
+                live_pages_takeover: None,
+                #[cfg(not(ghostex_web))]
+                pending_open_reading_restore: None,
+                #[cfg(not(ghostex_web))]
+                pending_inbox_run_ui_restore: None,
+                sidebar_rail: crate::app::sidebar_rail::SidebarRailState::restored(
+                    shell_layout_state.sidebar_rail_pinned_open,
+                ),
+                view_picker_cards: Default::default(),
                 view_strip_drop_index: None,
                 browser_page_row_drop_index: None,
                 view_strip_layout: shell_layout_state.view_strip_layout,
@@ -342,6 +372,7 @@ impl GhostexGpuiApp {
                     .local_workspace_session_mappings,
                 local_workspace_attach_pending: HashSet::new(),
                 local_workspace_attach_chat_previewed: HashSet::new(),
+                terminals_not_attached: HashMap::new(),
                 local_workspace_attach_refused: HashMap::new(),
                 agents_chat_mode_sessions: shell_layout_state.agents_chat_mode_sessions,
                 agents_chat_notice_admitted_sessions: HashSet::new(),
@@ -382,19 +413,20 @@ impl GhostexGpuiApp {
                 session_chat_composer_ready_sessions: HashSet::new(),
                 session_chat_composer_empty_reports: HashMap::new(),
                 pending_session_chat_composer_insert: HashMap::new(),
+                session_chat_openings: HashMap::new(),
                 pending_session_chat_typed_keys: HashMap::new(),
-                storybook_annotation_bridge: None,
+                storybook_annotation_bridges: Vec::new(),
                 pending_session_terminal_composer_insert: HashMap::new(),
                 pending_session_chat_draft_handoffs: HashSet::new(),
                 session_chat_draft_capture_in_flight: HashSet::new(),
                 pending_session_chat_received_drafts: HashMap::new(),
-                pending_session_chat_image_saves: HashMap::new(),
                 local_workspace_lifecycle_requests: HashMap::new(),
                 next_local_workspace_lifecycle_request_id: 1,
                 sidebar_command_pane_sessions_snapshot: String::new(),
                 sidebar_agents_delayed_sends_snapshot: String::new(),
                 sidebar_primary_agent_launcher_id:
                     crate::app::gx_store::read_primary_agent_launcher_id(),
+                hex_setup: Default::default(),
                 native_app_modal: None,
                 settings_window: None,
                 hidden_visual_pages: Vec::new(),
@@ -423,6 +455,7 @@ impl GhostexGpuiApp {
                 command_close_after_done_generation: 0,
                 command_close_after_done_countdown_ticker_active: false,
                 gxserver_agent_settings_reconciliation_in_flight: false,
+                gxserver_unsent_level_retrying: false,
                 workspace_drop_feedback: None,
                 command_drop_feedback: None,
                 workspace_tab_drag_active: false,
@@ -450,6 +483,7 @@ impl GhostexGpuiApp {
                 pending_keyboard_handoff: None,
                 keyboard_handoff_requested_at: None,
                 pending_keyboard_handoff_returns_from_modal: false,
+                pending_keyboard_handoff_over_dialog: false,
                 composited_terminal_keyboard_owner: None,
                 agents_terminal_startup_body_slot_geometries: HashMap::new(),
                 agents_terminal_runtime_sessions: AgentsTerminalRuntimeSessionRegistry::new(),
@@ -465,6 +499,7 @@ impl GhostexGpuiApp {
                 workspace_tab_scroll_handles: HashMap::new(),
                 browser_tab_scroll_handles: HashMap::new(),
                 view_tab_scroll_handle: ScrollHandle::new(),
+                tab_strips: Default::default(),
                 code_window_tab_scroll_handle: ScrollHandle::new(),
                 browser_page_tab_scroll_handle: ScrollHandle::new(),
                 browser_page_tab_revealed: None,
@@ -494,9 +529,11 @@ impl GhostexGpuiApp {
                 gpui_reduce_motion_enabled,
                 command_pane_side,
                 sidebar_width,
+                sidebar_chosen_width: sidebar_width,
                 sidebar_collapsed: restored_sidebar_collapsed,
                 sidebar_hidden_for_narrow_window: false,
                 main_window_fullscreen: false,
+                window_lights_away: false,
                 sidebar_drag: None,
                 sidebar_divider_hovering: false,
                 sidebar_divider_hover_visible: false,
@@ -515,15 +552,16 @@ impl GhostexGpuiApp {
                 main_window_bounds,
                 main_window_display_id,
                 app_toast_view: None,
-                row_toast_view: None,
-                app_toast_rows: HashMap::new(),
-                hovered_app_toast_id: None,
+                sidebar_toast_view: None,
+                sidebar_toast_ids: HashSet::new(),
+                app_toast_times: Default::default(),
                 app_toasts: Vec::new(),
                 app_toast_epoch: 0,
                 app_toast_id_counter: 0,
                 app_notices: Default::default(),
                 security_upgrade_notice_checked: false,
                 easy_connect_helper_notice: Default::default(),
+                main_card: Default::default(),
                 security_notice_code_shown: false,
                 security_notice_computer_pairing: Vec::new(),
                 agents_terminal_runtime_osc_states: HashMap::new(),
@@ -560,6 +598,12 @@ impl GhostexGpuiApp {
                 context_menu: None,
                 titlebar_popup_window: None,
                 titlebar_popup_in_window: None,
+                outside_ask: None,
+                outside_asks: 0,
+                outside_looks: Vec::new(),
+                link_outside_ask: None,
+                browser_outside_buttons: Rc::default(),
+                notifications_dropdown_fitted: None,
                 resources_popup_machine_id: None,
                 titlebar_update_button_bounds: Rc::new(std::cell::Cell::new(None)),
                 pending_titlebar_popup_open: None,
@@ -569,15 +613,19 @@ impl GhostexGpuiApp {
                 agent_hook_status_request_in_flight: false,
                 agent_hook_status_request_queued: None,
                 native_sidebar: Default::default(),
+                swipe_keys: Default::default(),
                 native_docs: Default::default(),
                 canvas: Default::default(),
                 native_kanban: Default::default(),
+                row_open: None,
+                row_wait: None,
                 session_popups: Default::default(),
                 side_panel_windows: crate::app::side_panel_window::SidePanelWindows::load(),
                 side_panel_instance: None,
                 native_beads: None,
                 floating_reveal: Default::default(),
                 ghostex_capture: Default::default(),
+                hey_ghostex: Default::default(),
                 panel_motion: Default::default(),
                 gx_store: Default::default(),
                 quick_access: Default::default(),
@@ -650,6 +698,7 @@ impl GhostexGpuiApp {
             );
             if lead {
                 this.initialize_ghostex_capture(cx);
+                this.initialize_hey_ghostex(cx);
             }
             let startup_activity_changed = this.restore_gpui_command_startup_activity_intents(
                 command_startup_activity_restore_intents,
@@ -688,6 +737,7 @@ impl GhostexGpuiApp {
             this.refresh_extensions_in_background(cx);
             this.start_titlebar_account_polling(cx);
             this.start_computer_load_polling(cx);
+            this.start_mac_permissions_watch(lead, cx);
             // Actions still on their way to gxserver, and their sidebar rows (app/pending_actions.rs).
             crate::app::pending_actions::attach(cx.weak_entity(), cx);
             this.refresh_gpui_command_close_after_done_timers(cx);
@@ -695,10 +745,9 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
-                #[cfg(all(
-                    target_os = "macos",
-                    any(debug_assertions, feature = "freeze-detector")
-                ))]
+                #[cfg(not(ghostex_web))]
+                this.start_reopen_open_reading(cx);
+                #[cfg(all(unix, any(debug_assertions, feature = "freeze-detector")))]
                 crate::app::islands::control::listen(window, cx);
             }
         });

@@ -9,4 +9,4 @@
 mod modal_messages_and_toasts;
 mod modal_window;
 mod session_modals;
-mod settings_save;
+pub(in crate::app) mod settings_save;

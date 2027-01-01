@@ -1,105 +1,120 @@
 use crate::rows::{row, section, Page, Section};
 
-/// Settings > Media Gen: configure image, image-edit, and video generation providers (OpenRouter,
-/// Google AI Studio, fal.ai, Antigravity worker, Codex worker), main and secondary fallback
-/// models, spending guardrails, and the main computer that stores your keys and gallery.
+/// Settings > Media Gen: what pictures, videos and sounds cost, which model makes them, the plans and the
+/// paid services behind them, and where it all is kept.
 pub(crate) fn page() -> Page {
     Page {
         id: "mediaGen",
         title: "Media Gen",
-        sections: vec![main_computer(), providers(), defaults(), spending()],
+        sections: vec![cost(), models(), plans(), keys(), kept()],
     }
 }
 
-fn main_computer() -> Section {
+fn cost() -> Section {
     section(
-        "mediaGenMainComputer",
-        "Main computer",
-        vec![row(
-            "mediaGenMainComputer",
-            "Main computer for Media Gen",
-            "One computer holds your Media Gen API keys, default models, spending ledger, and gallery. Other computers forward generations there so you only set up once and see all outputs in one gallery.",
-        )],
-    )
-}
-
-fn providers() -> Section {
-    section(
-        "mediaGenProviders",
-        "Providers & API keys",
+        "mediaGenSpending",
+        "What it costs",
         vec![
             row(
-                "mediaGenOpenrouterKey",
-                "OpenRouter API key",
-                "Paid per-use key for 50+ image models and async video models (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image). Supports 1Password op:// references.",
+                "mediaGenDailyCap",
+                "Today",
+                "What your agents may spend on pictures, videos and sounds in a day, $5 at first. At the limit they ask you before each paid one, until midnight. What your plans make doesn't count.",
             ),
             row(
-                "mediaGenGeminiKey",
-                "Google AI Studio API key",
-                "Nano Banana 3 images/edits and Veo 3.1 video. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits claimable in AI Studio. Supports 1Password op:// references.",
-            ),
-            row(
-                "mediaGenFalKey",
-                "fal.ai API key",
-                "Paid per-use key for fast FLUX images, FLUX Kontext edits, and Kling / Wan / Veo 3 video. Supports 1Password op:// references.",
-            ),
-            row(
-                "mediaGenAntigravityWorker",
-                "Antigravity worker (agy)",
-                "Uses the official agy CLI with built-in Nano Banana image generation. Included in your Antigravity plan ($0 direct API spend).",
-            ),
-            row(
-                "mediaGenCodexWorker",
-                "Codex worker (codex)",
-                "Uses the official codex CLI with built-in GPT Image generation. Included in your ChatGPT / Codex plan ($0 direct API spend).",
+                "mediaGenConfirmAbove",
+                "Ask me before a picture, video or sound costs more than",
+                "Your agents ask you in the chat before they make one that costs more than this, $0.25 at first.",
             ),
         ],
     )
 }
 
-fn defaults() -> Section {
+fn models() -> Section {
     section(
         "mediaGenDefaults",
-        "Default models (Main & Secondary)",
+        "Which model makes it",
         vec![
             row(
                 "mediaGenImageModels",
-                "Image generation",
-                "Main model and optional secondary fallback if the main model fails. Unset defaults prompt you in chat and save your pick.",
+                "Pictures",
+                "The model that comes first, and the one that steps in if it fails. A paid one that steps in is held to your limits, and you see what it cost.",
             ),
             row(
                 "mediaGenEditModels",
-                "Image editing",
-                "Main model and optional secondary fallback for editing an existing image.",
+                "Edits",
+                "The model that changes a picture you have, and the one that steps in if it fails.",
             ),
             row(
                 "mediaGenVideoModels",
-                "Video generation",
-                "Main and secondary video models, or ask with OpenRouter / fal.ai / Google AI Studio options and prices every time.",
+                "Videos",
+                "The model that makes videos, or Ask me each time: you pick one in the chat, with the price of each.",
+            ),
+            row(
+                "mediaGenAudioModels",
+                "Sounds",
+                "The model that makes voices, sound effects and music, and the one that steps in if it fails. When neither can make what you ask for, you pick another one that time.",
             ),
         ],
     )
 }
 
-fn spending() -> Section {
+fn plans() -> Section {
     section(
-        "mediaGenSpending",
-        "Spending guardrails & gallery",
+        "mediaGenPlans",
+        "In your plans",
         vec![
             row(
-                "mediaGenConfirmAbove",
-                "Confirm paid calls above ($)",
-                "Show a confirmation card in chat before running a paid generation estimated above this amount (default $0.25). Plan-included workers never trip this limit.",
+                "mediaGenAntigravityWorker",
+                "Antigravity",
+                "Makes pictures and edits with your Antigravity plan. Costs nothing extra, but counts toward the plan's own limits.",
             ),
             row(
-                "mediaGenDailyCap",
-                "Daily spending cap ($)",
-                "Maximum daily paid Media Gen spend before asking for explicit approval (default $5.00).",
+                "mediaGenCodexWorker",
+                "Codex",
+                "Makes pictures, edits and sounds with your ChatGPT plan. Costs nothing extra, but counts toward the plan's own limits.",
+            ),
+        ],
+    )
+}
+
+fn keys() -> Section {
+    section(
+        "mediaGenProviders",
+        "Pay per picture, video or sound",
+        vec![
+            row(
+                "mediaGenOpenrouterKey",
+                "OpenRouter",
+                "One key for more than 50 models that make pictures, edits, videos and sounds, ElevenLabs too. Paste a key, or the 1Password address (op://) it is read from.",
+            ),
+            row(
+                "mediaGenFalKey",
+                "fal.ai",
+                "Quick FLUX pictures, edits, videos from Kling, Wan and Veo, and ElevenLabs voices, sound effects and music. Paste a key, or the 1Password address (op://) it is read from.",
+            ),
+            row(
+                "mediaGenGeminiKey",
+                "Google AI Studio",
+                "Nano Banana pictures and edits, Veo videos, Gemini voices and Lyria music. Google AI Pro and Ultra include some credit each month. Paste a key, or the 1Password address (op://) it is read from.",
+            ),
+        ],
+    )
+}
+
+fn kept() -> Section {
+    section(
+        "mediaGenMainComputer",
+        "Where everything is kept",
+        vec![
+            row(
+                "mediaGenMainComputer",
+                "Computer",
+                "One computer keeps your keys, models, limits and pictures. Your other computers use them from there, so you set it up once.",
             ),
             row(
                 "mediaGenOutputDir",
-                "Gallery save folder",
-                "Where the main computer stores generated images and videos.",
+                "Folder",
+                "The folder on that computer for new pictures, videos and sounds.",
             ),
         ],
     )

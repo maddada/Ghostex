@@ -3,6 +3,8 @@
 //! Ported from the TypeScript sidebar page (frozen in the deleted
 //! `tooling/gx-core/sidebar-page-frozen/navigation.ts`; see git history).
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
+
 use crate::app_lifecycle::APP_LIFECYCLE_ACTIONS;
 use crate::sidebar_actions::{
     GROUP_SESSIONS_BY_TAGS_ACTION, GROUP_WORKING_SESSIONS_ACTION,
@@ -12,6 +14,7 @@ use crate::sidebar_actions::{
     SESSION_ORDER_ALPHABETICAL_ACTION, SESSION_ORDER_CREATED_ACTION, SESSION_ORDER_RECENT_ACTION,
     SWITCH_SIDEBAR_VIEW_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
 };
+use crate::sidebar_rail::GBOTS_PLACE_LABEL;
 use crate::sidebar_view::tags::{
     normalize_tag_list_items, tag_list_item_filter, tag_list_item_label, tag_presentation,
     TagCatalog, TagListItemKind,
@@ -24,6 +27,8 @@ use super::item::MenuItem;
 
 /// The Unified sidebar's Collapse All row, which folds its project groups.
 pub const UNIFIED_TOGGLE_GROUPS_ACTION: &str = "toggleUnifiedGroups";
+/// The Project sidebar's Collapse All and Expand Previous.
+pub const TOGGLE_PROJECTS_ACTION: &str = "toggleProjects";
 
 /// CDXC:Sidebar 2026-11-21 DECISION: User: "icon for collapse all needs to change please, arrows need to be flipped, expand all can keep this icon … then the icon needs to be different than expand all". Collapse All shows the inward arrows on the same diagonal; Expand All and Expand Previous keep the outward ones, and the host's Expand All swap changes the icon with the label.
 pub const COLLAPSE_ALL_ICON: &str = "arrows-diagonal-minimize-2";
@@ -37,20 +42,35 @@ pub const SHOW_ONLY_TAGGED_LABEL: &str = "Show only tagged";
 /// The menu's Commands row, which opens Quick Access on its Commands tab; the host adds the
 /// hotkey's current binding as the row's hint.
 pub const COMMANDS_ACTION: &str = "commands";
+/// New Space, while there is none: the desktop makes it in the sidebar's own place
+/// (apps/desktop/src/app/native_sidebar/space_start/).
+pub const NEW_SPACE_ACTION: &str = "newSpace";
 /// Opens the Import Chats window (CDXC:ChatImport).
 pub const IMPORT_CHATS_ACTION: &str = "importChats";
 
-/// The menu's Add Project row, which the host leaves out while the top row shows its Add project
-/// button.
+/// The menu's Add Project row, always its first.
 pub const ADD_PROJECT_ACTION: &str = "addProject";
+
+/// Opens Settings > Updates, from the Updates menu.
+pub const UPDATE_SETTINGS_ACTION: &str = "updateSettings";
+/// Opens "Say hello to Ghostex Flow" from Classic (`checkOutFlow`).
+pub const CHECK_OUT_FLOW_ACTION: &str = "checkOutFlow";
+/// What leads from Classic to Flow is called everywhere: the sidebar's row, this menu, the search.
+pub const CHECK_OUT_FLOW_LABEL: &str = "Check out Flow mode";
 
 /// The menu's Coordinator row, which opens a new draft with Coordinator mode enabled.
 pub const NEW_COORDINATOR_ACTION: &str = "newCoordinator";
+/// "AI Adds a Project": Add Project, open on Ask an agent.
+pub const ASK_FOR_PROJECT_ACTION: &str = "askForProject";
 
 /// The message a row for one of the app's panels posts: `{ type, panel }`, `panel` being one of
 /// the `MENU_PANEL_*` ids. Only a host that says it has those panels gets the rows
 /// (`MenuHost::menu_panels`).
 pub const MENU_PANEL_MESSAGE_TYPE: &str = "openSidebarMenuPanel";
+/// Switches this window between Gx Max and Gx Air (`{ type, on }`).
+pub const GX_AIR_MESSAGE_TYPE: &str = "switchGxAir";
+/// Folds every group of Gx Air's sidebar, or opens them again (`{ type }`).
+pub const GX_AIR_FOLD_MESSAGE_TYPE: &str = "foldGxAirGroups";
 pub const MENU_PANEL_HELP: &str = "help";
 pub const MENU_PANEL_RESOURCES: &str = "resources";
 pub const MENU_PANEL_DEV_SERVERS: &str = "devServers";
@@ -89,6 +109,9 @@ pub struct MoreMenuInput<'a> {
     pub drawn_project_group_ids: &'a [String],
     /// The list draws a Cloud Box session, so the Cloud Box filter is offered.
     pub cloud_box_rows: bool,
+    /// The list holds Ghostex Flow's lanes: they have one view, no computer's tab and no empty
+    /// projects, and the host adds what folds them.
+    pub lanes: bool,
 }
 
 /// `createNativeNavigation(...).moreMenu`.
@@ -99,7 +122,8 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         MenuItem::row(label, icon, MenuCommand::sidebar_action(action))
     };
 
-    let unified = input.settings.unified_sidebar;
+    let lanes = input.lanes;
+    let unified = input.settings.unified_sidebar && !lanes;
     let mut sort: Vec<MenuItem> = Vec::new();
     /*
     CDXC:Sidebar 2026-10-31 DECISION:
@@ -109,17 +133,19 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     CDXC:Sidebar 2026-10-31 DECISION:
     User: "let's please add an item under sort and filter to switch between unified and project views". The row opens the page in both views and says where it goes, writing `sidebarView`, the setting Settings > Sidebar picks. The whole sidebar changes under it, so unlike the page's other rows it closes the menu.
     */
-    sort.push(intent(
-        if unified {
-            "Switch to Project View"
-        } else {
-            "Switch to Unified View"
-        },
-        "switch-horizontal",
-        SWITCH_SIDEBAR_VIEW_ACTION,
-    ));
-    sort.push(MenuItem::separator());
-    if is_local || unified {
+    if !lanes {
+        sort.push(intent(
+            if unified {
+                "Switch to Project View"
+            } else {
+                "Switch to Unified View"
+            },
+            "switch-horizontal",
+            SWITCH_SIDEBAR_VIEW_ACTION,
+        ));
+        sort.push(MenuItem::separator());
+    }
+    if is_local || unified || lanes {
         sort.push(intent("Show Hidden", "eye", "showHidden").with_checked(ui.show_hidden));
     }
     // CDXC:Sidebar 2026-12-13 DECISION: Show the current orders in Sort & Filter and
@@ -182,14 +208,16 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             )
             .with_checked(input.settings.group_working_sessions),
         );
-        sort.push(
-            intent(
-                "Hide empty projects",
-                "folder",
-                HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION,
-            )
-            .with_checked(input.settings.hide_projects_without_sessions),
-        );
+        if !lanes {
+            sort.push(
+                intent(
+                    "Hide empty projects",
+                    "folder",
+                    HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION,
+                )
+                .with_checked(input.settings.hide_projects_without_sessions),
+            );
+        }
         // The Project sidebar's Session order, ticked choices like the Unified one above
         // (CDXC:Sidebar 2026-12-05 in sidebar_view/ordering.rs). Manual, the default since
         // 2026-12-22 (sidebar_view/inputs.rs), comes first.
@@ -243,7 +271,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             .selected_tag_filters
             .iter()
             .any(|tag| tag == crate::cloud_boxes::CLOUD_BOX_FILTER);
-        if is_local && (input.cloud_box_rows || cloud_ticked) {
+        if (is_local || lanes) && (input.cloud_box_rows || cloud_ticked) {
             sort.push(
                 MenuItem::row(
                     "Cloud Box Sessions",
@@ -327,7 +355,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     }
     /*
     CDXC:Sidebar 2026-11-11 DECISION:
-    User (main menu page, Q2500 B, Q2501 C, Q2502 and its notes): the sidebar's menu and the three dots above the chat are one menu, "the shortest: three doors at the end". Sort & Filter and Collapse All come first; then Agents Hub, All Automations, Connect a Device and Keep Awake; then three submenus: Tools (Search by Prompt, Import Sessions, and the Extensions, Dev servers and Resources panels the three dots held), Help (Ask Ghostex, Join Discord, Send Bug / Feedback; Tips & Tricks left it on 2026-11-11, see below) and Ghostex (New Window, Check for Updates, Restart and the two Quits, where the host is the desktop app); and last, alone in its own group, Settings ("also let's move settings to a new item by itself bottom of menu"). Sessions leaves (the Search button beside the menu opens the same window), Import Sessions stays, and Add Project is the first row only while the top row is too narrow for its button, which the host decides when the menu opens. Customize has no row: Settings and the Extensions panel's "Browse extensions…" open the same page. The Ghostex row wears the app's mark in one colour ("the ghostex icon but as svg", the phone's status bar shape).
+    User (main menu page, Q2500 B, Q2501 C, Q2502 and its notes): the sidebar's menu and the three dots above the chat are one menu, "the shortest: three doors at the end". Sort & Filter comes first, under Add Project (the first row since 2026-12-30: CDXC:Sidebar 2026-12-30 DECISION in apps/desktop/src/app/native_sidebar/fold_all.rs), and Collapse All, a button of the sidebar's top row since that day, follows it only while the top row is too narrow for that button, which the host decides when the menu opens; then Agents Hub, All Automations, Connect a Device and Keep Awake; then three submenus: Tools (Search by Prompt, Import Sessions, and the Extensions, Dev servers and Resources panels the three dots held), Help (Ask Ghostex, Join Discord, Send Bug / Feedback; Tips & Tricks left it on 2026-11-11, see below) and Ghostex (New Window, Check for Updates, Restart and the two Quits, where the host is the desktop app; Check for Updates left it for the Updates submenu on 2026-12-30); and last, alone in its own group, Settings ("also let's move settings to a new item by itself bottom of menu"). Sessions leaves (the Search button beside the menu opens the same window), Import Sessions stays. Customize has no row: Settings and the Extensions panel's "Browse extensions…" open the same page. The Ghostex row wears the app's mark in one colour ("the ghostex icon but as svg", the phone's status bar shape).
     This supersedes the 2026-09-21 rule that the menu has no Settings entry (the gear left the sidebar's bottom the same day: CDXC:Sidebar 2026-11-11 DECISION in apps/desktop/src/app/native_sidebar/usage.rs), the 2026-09-30 rule that the app rows end the menu flat below Join Discord (they are the Ghostex submenu; Windows and Linux, which have no menu bar, find them there), and the 2026-10-16 rule that Send Bug / Feedback is the top-level row under Join Discord (both are in Help, in that order). About and the Hide rows stay in the macOS menu bar only.
     CDXC:Onboarding 2026-11-11 DECISION: User (first-run page, step 19): "let's remove tips and tricks modal from the whole app, we should the help on new chats instead". Help keeps Ask Ghostex, Join Discord and Send Bug / Feedback; the tips are a card on new chats (packages/gx-chat-core/src/extras/new_chat_tips.rs).
     Tools, Help and Ghostex open beside the menu, to its right, as the page drew them (confirmed for Q2503), so an open submenu covers nothing; Keep Awake opens the same way, so every submenu of this menu behaves alike, and Sort & Filter stays a page inside the menu. Where the host has no room beside the menu on either side, the submenu opens under its row as the sidebar's other submenus do (apps/desktop/src/app/native_sidebar/menu_state.rs `SidebarMenuPlacement::Beside`).
@@ -346,7 +374,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                     .enumerate()
                     .map(|(index, item)| {
                         // The first row is the view switch, which closes the menu.
-                        let stays_open = index > 0 && item.command.is_some();
+                        let stays_open = (lanes || index > 0) && item.command.is_some();
                         MenuItem {
                             keep_open: stays_open,
                             ..item
@@ -358,7 +386,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         );
     }
     if unified {
-        // CDXC:Sidebar 2026-10-31 DECISION: User (issue #359): Collapse All mustn't act on a hidden list while Unified is on. It folds the project groups you can see, so it is only offered while Group by Project is on, and the flat list has nothing to fold. The host swaps the label for Expand All at the moment the menu opens, when every group is folded, because folding does not rebuild this menu.
+        // CDXC:Sidebar 2026-10-31 DECISION: User (issue #359): Collapse All mustn't act on a hidden list while Unified is on. It folds the project groups you can see, so it is only offered while Group by Project is on, and the flat list has nothing to fold. The host says Expand All instead when every group is folded, because folding does not rebuild this menu (native_sidebar/fold_all.rs, whose button in the top row goes by this row).
         // While Group sessions by tags is on, the project headings sit inside the status groups and
         // neither of them folds (unified_sidebar/status_groups.rs), so there is nothing to collapse.
         if input.settings.unified_group_by_project && !input.settings.group_sessions_by_tags {
@@ -368,63 +396,63 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 UNIFIED_TOGGLE_GROUPS_ACTION,
             ));
         }
-    } else if !input.drawn_project_group_ids.is_empty() {
+    } else if !lanes && !input.drawn_project_group_ids.is_empty() {
         let any_expanded = input
             .drawn_project_group_ids
             .iter()
             .any(|group_id| !ui.collapse.collapsed_groups.contains(group_id));
-        let (label, icon) = if any_expanded {
-            ("Collapse All", COLLAPSE_ALL_ICON)
-        } else {
-            ("Expand Previous", EXPAND_ALL_ICON)
-        };
-        more.push(intent(label, icon, "toggleProjects"));
+        let (label, icon) = crate::fold_all::fold_all_look(any_expanded);
+        more.push(intent(label, icon, TOGGLE_PROJECTS_ACTION));
     }
-    if !is_local {
+    if input.host.new_space_offered && is_local {
+        more.push(intent("New Space", "stack", NEW_SPACE_ACTION));
+    }
+    if !is_local && !lanes {
         more.push(intent("Edit Machine", "pencil", "editMachine"));
     }
     if !more.is_empty() {
         more.push(MenuItem::separator());
     }
-    // Coordinator, Browser and Terminal moved here (and to the project header menu) when the New
-    // Thread picker was removed.
     // CDXC:Sidebar 2026-11-27 DECISION:
     // User: "Add a "New" label above these so it's clear what they do". A "New" heading, in the
-    // menu's own heading style, sits over Terminal,
-    // Coordinator and Browser.
-    more.push(MenuItem::heading("New"));
-    more.push(
-        MenuItem::row(
-            "Terminal",
-            "terminal-2",
-            MenuCommand::command(message::create_session()),
-        )
-        .with_hotkey("createSession"),
-    );
-    more.push(intent(
-        "Coordinator",
-        "coordinator-crown",
-        NEW_COORDINATOR_ACTION,
-    ));
-    if !input.settings.browser_view_tab_hidden {
-        more.push(
-            MenuItem::row(
-                "Browser",
-                "world",
-                MenuCommand::command(message::open_browser_chat()),
-            )
-            .with_hotkey("openBrowserPane"),
-        );
+    // menu's own heading style, sits over what `new_session_menu` starts. Since 2026-12-25 these rows
+    // are here only while the New session button, which has them in its own menu, is turned off.
+    if !input.settings.show_new_session_button {
+        more.push(MenuItem::heading("New"));
+        more.extend(new_session_menu(input.settings));
+        more.push(MenuItem::separator());
     }
-    more.push(MenuItem::separator());
+    // CDXC:GxAir 2026-12-26 DECISION: User: "put switch to Gx Air in the hamburger menu in the
+    // sidebar pls". Only while the Gx Air beta is on in Settings > Extensions.
+    if input.host.gx_air_offered {
+        more.push(MenuItem::row(
+            "Switch to Bots mode",
+            "switch-horizontal",
+            MenuCommand::command(message::switch_gx_air(true)),
+        ));
+    }
+    // Only in Classic, and only while the row at the sidebar's bottom is hidden: the host takes it
+    // out until then (CDXC:Islands 2026-12-29 in native_sidebar/check_out_flow.rs).
+    if input.host.flow_offered && !lanes {
+        more.push(intent(
+            CHECK_OUT_FLOW_LABEL,
+            "islands",
+            CHECK_OUT_FLOW_ACTION,
+        ));
+    }
     // CDXC:Sidebar 2026-11-11 DECISION: User (sidebar bottom page, Q2530 A and Q2531): the row of buttons under the usage meters goes away, and Commands, its lightning button, becomes a row of this menu, above Agents Hub, with its hotkey as the hint. Settings, the gear of that row, is already this menu's last row.
     more.push(intent("Commands", "bolt", COMMANDS_ACTION));
     more.push(intent("Agents Hub", "users-group", "agentsHub"));
-    more.push(MenuItem::row(
-        "All Automations",
-        "clock",
-        MenuCommand::command(message::open_automations_page()),
-    ));
+    if crate::sidebar_rail::rail_item_ready("allAutomations") {
+        more.push(MenuItem::row(
+            "All Automations",
+            "clock",
+            MenuCommand::command(message::open_automations_page()),
+        ));
+    }
+    if input.settings.gbots_enabled {
+        more.push(gbots_row(GBOTS_PLACE_LABEL, "ghost", "all"));
+    }
     // CDXC:RemotePairing 2026-11-14 DECISION: User, on the Easy Connect page (Q4 "Two items"):
     // separate Connect a Phone and Connect a Computer, here and on Settings > Devices. Connect a
     // Computer opens the Connect a computer window. Supersedes the 2026-11-11 single "Connect a
@@ -436,11 +464,12 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         "connectComputer",
     ));
     // CDXC:ChatImport 2026-12-03 DECISION: User (import page Q6000 A): Import Chats... sits right
-    // below Connect a Computer with a New tag, grouping the rows that bring things into Ghostex, and
+    // below Connect a Computer, grouping the rows that bring things into Ghostex, and
     // the old Tools > Import Sessions row leaves Tools so there is one place only.
+    // User, 2026-12-27, of its New tag: "remove new from this".
     // It reads this computer's folders, so only the desktop app offers it (not a page in a browser).
     if input.host.app_lifecycle {
-        more.push(intent("Import Chats...", "download", IMPORT_CHATS_ACTION).with_tag("New"));
+        more.push(intent("Import Chats...", "download", IMPORT_CHATS_ACTION));
     }
     if input.host.keep_awake_supported && !input.settings.hide_keep_awake_titlebar_control {
         let active = input.host.keep_awake_minutes;
@@ -475,18 +504,8 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     }
     more.push(MenuItem::separator());
 
-    let panel = |label: &str, icon: &str, panel: &str| {
-        MenuItem::row(
-            label,
-            icon,
-            MenuCommand::command(message::open_menu_panel(panel)),
-        )
-    };
-    // CDXC:Sidebar 2026-11-12 DECISION: User: Ask Ghostex AI, Join Discord and Send Bug / Feedback leave the Help submenu and sit in the main menu itself, directly below Keep Awake, with a line above and below the three. Help held nothing else, so it is gone; this supersedes the three-submenu shape (Tools, Help, Ghostex) of the 2026-11-11 DECISION above and its Help rows.
+    // CDXC:Sidebar 2026-11-12 DECISION: User: Ask Ghostex AI, Join Discord and Send Bug / Feedback leave the Help submenu and sit in the main menu itself, directly below Keep Awake, with a line above and below the three. Help held nothing else, so it is gone; this supersedes the three-submenu shape (Tools, Help, Ghostex) of the 2026-11-11 DECISION above and its Help rows. Ask Ghostex AI has no row here since 2026-12-27 (`more_menu_row_rail_key` below).
     // The separator after Keep Awake (or after Connect a Device while Keep Awake is off) is the line above; the one below follows the three.
-    if input.host.menu_panels {
-        more.push(panel("Ask Ghostex AI", "help-circle", MENU_PANEL_HELP));
-    }
     more.push(MenuItem::row(
         "Join Discord",
         "users-group",
@@ -503,9 +522,11 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     // The Tools submenu (Extensions, Dev servers, Resources) left for the rail's ⋯ menu on
     // 2026-12-19 (CDXC:Sidebar on `sidebar_rail::RAIL_MENU_GROUPS`).
     if input.host.app_lifecycle {
+        // Updates and Ghostex: CDXC:Updates 2026-12-30 DECISION on `APP_LIFECYCLE_ACTIONS`.
+        let mut updates = Vec::new();
         let mut app = Vec::new();
         for action in APP_LIFECYCLE_ACTIONS {
-            // A line sets Restart and the two Quits apart from New Window and Check for Updates.
+            // A line sets Restart and the two Quits apart from New Window and How Ghostex Works.
             if action.id == "restart" {
                 app.push(MenuItem::separator());
             }
@@ -514,8 +535,12 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 action.icon,
                 MenuCommand::command(message::app_lifecycle(action.id)),
             );
+            if action.in_updates_menu() {
+                updates.push(row);
+                continue;
+            }
             // CDXC:ContextMenus 2026-12-06 DECISION:
-            // User (Q615): Restart and the two Quits ask "Are you sure?" in their own row before they run, the same confirm-in-place as the other menu rows (crate::confirm_in_place); they acted at once before. New Window and Check for Updates still run on the first press.
+            // User (Q615): Restart and the two Quits ask "Are you sure?" in their own row before they run, the same confirm-in-place as the other menu rows (crate::confirm_in_place); they acted at once before. The other rows still run on the first press.
             app.push(
                 if matches!(action.id, "restart" | "quit" | "quitWithBackgroundServices") {
                     row.with_confirm()
@@ -524,6 +549,13 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 },
             );
         }
+        updates.push(MenuItem::separator());
+        updates.push(intent(
+            "Update Settings",
+            "settings",
+            UPDATE_SETTINGS_ACTION,
+        ));
+        more.push(MenuItem::submenu("Updates", "refresh", updates).with_beside());
         more.push(MenuItem::submenu("Ghostex", "ghostex", app).with_beside());
     }
     more.push(MenuItem::separator());
@@ -531,11 +563,56 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     more
 }
 
+/// The menu of the arrow beside New session: everything else the sidebar starts.
+///
+/// CDXC:Sidebar 2026-12-26 DECISION:
+/// User, of the New session button: it should "have a dropdown next to it" with a row for getting a project by chatting. They picked "Everything you can start" for the rest (Terminal, Coordinator and Browser moved here from New in the ☰ menu) and asked to "put agent adds a project under a separator line as the last optino in this menu", then renamed that row: "AI Adds a Project" not "Agent Adds a Project".
+pub fn new_session_menu(settings: &SidebarSettings) -> Vec<MenuItem> {
+    let intent = |label: &str, icon: &str, action: &str| {
+        MenuItem::row(label, icon, MenuCommand::sidebar_action(action))
+    };
+    let mut rows = vec![
+        MenuItem::row(
+            "Terminal",
+            "terminal-2",
+            MenuCommand::command(message::create_session()),
+        )
+        .with_hotkey("createSession"),
+        intent("Coordinator", COORDINATOR_ICON, NEW_COORDINATOR_ACTION),
+    ];
+    if settings.gbots_enabled {
+        rows.push(gbots_row("New GBot…", "ghost", "newGbot"));
+    }
+    if !settings.browser_view_tab_hidden {
+        rows.push(
+            MenuItem::row(
+                "Browser",
+                "world",
+                MenuCommand::command(message::open_browser_chat()),
+            )
+            .with_hotkey("openBrowserPane"),
+        );
+    }
+    rows.push(MenuItem::separator());
+    rows.push(intent(
+        "AI Adds a Project",
+        "folder-plus",
+        ASK_FOR_PROJECT_ACTION,
+    ));
+    rows
+}
+
+/// A row for one of the desktop's GBots commands (native_sidebar/gbots_rows.rs).
+fn gbots_row(label: &str, icon: &str, op: &str) -> MenuItem {
+    let command = MenuCommand::host(serde_json::json!({ "type": "gbots", "op": op }));
+    MenuItem::row(label, icon, command)
+}
+
 /// The rail item (`sidebar_rail::RAIL_ITEMS` key) that opens what this More menu row opens, as the row's JSON (`menu_to_json`) has it; `None` for a row the rail can't reach.
 ///
 /// CDXC:Sidebar 2026-11-27 DECISION:
-/// User: "also i see a lot of duplicates between the dropdown in the sidebar and the rail pls remove from the sidebar menu". While the rail is on, the host leaves out every ☰ row the rail reaches, pinned or under its ⋯ (whatever the user pinned): Commands, Agents Hub, All Automations, Ask Ghostex AI and Tools > Search by Prompt. Settings stays (the user kept it), as do the New rows, Sort & Filter, Collapse All, Connect a Phone and Connect a Computer (not rail items), Keep Awake, Join Discord, Send Bug / Feedback and the Ghostex submenu (Tools moved to the rail's ⋯ on 2026-12-19).
-/// The menu's Ask Ghostex AI row opened the sample-question popup that starts a Ghostex Help chat, and the rail's opens Ask Ghostex AI's chat: one name, one purpose, so it counts as a duplicate (Ask Ghostex Help in Commands, and its `openGhostexHelp` hotkey, still open the popup).
+/// User: "also i see a lot of duplicates between the dropdown in the sidebar and the rail pls remove from the sidebar menu". While the rail is on, the host leaves out every ☰ row the rail reaches, pinned or under its ⋯ (whatever the user pinned): Commands, Agents Hub, All Automations and Tools > Search by Prompt. Settings stays (the user kept it), as do the New rows, Sort & Filter, Collapse All, Connect a Phone and Connect a Computer (not rail items), Keep Awake, Join Discord, Send Bug / Feedback and the Ghostex submenu (Tools moved to the rail's ⋯ on 2026-12-19).
+/// The menu has no Ask Ghostex AI row either: it opened the sample-question popup under the name of the sidebar's own Ghostex AI row, which always shows (that row left the rail on 2026-12-27; Ask Ghostex Help in Commands, and its `openGhostexHelp` hotkey, still open the popup).
 /// SEE-ALSO: apps/desktop/src/app/native_sidebar/menus.rs `native_sidebar_more_menu_now` (where the rows leave), apps/desktop/src/app/sidebar_rail/host.rs `sidebar_rail_item_state` (whether the rail offers the item).
 pub fn more_menu_row_rail_key(row: &serde_json::Value) -> Option<&'static str> {
     let command = &row["command"];
@@ -549,7 +626,6 @@ pub fn more_menu_row_rail_key(row: &serde_json::Value) -> Option<&'static str> {
     let message = &command["message"];
     match message["type"].as_str()? {
         "openAutomationsPage" => Some("allAutomations"),
-        MENU_PANEL_MESSAGE_TYPE if message["panel"] == MENU_PANEL_HELP => Some("mainHub"),
         _ => None,
     }
 }
@@ -571,6 +647,7 @@ mod tests {
             host,
             drawn_project_group_ids: &drawn,
             cloud_box_rows: false,
+            lanes: false,
         });
         let top = more.iter().filter_map(|item| item.label.clone()).collect();
         let sort = more
@@ -619,6 +696,19 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_offers_a_space_only_while_there_is_none() {
+        let settings = SidebarSettings::default();
+        let (without, _) = page(&settings, &MenuHost::default());
+        assert!(!without.iter().any(|label| label == "New Space"));
+        let host = MenuHost {
+            new_space_offered: true,
+            ..MenuHost::default()
+        };
+        let (with, _) = page(&settings, &host);
+        assert!(with.iter().any(|label| label == "New Space"));
+    }
+
+    #[test]
     fn the_unified_page_only_offers_what_changes_its_list() {
         let settings = SidebarSettings {
             unified_sidebar: true,
@@ -661,6 +751,7 @@ mod tests {
             host: &MenuHost::default(),
             drawn_project_group_ids: &[],
             cloud_box_rows: false,
+            lanes: false,
         });
         let rows = more
             .iter()

@@ -5,9 +5,12 @@
 // Cluster: menu-bar, status item and command-palette activations
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::status_indicator_fields::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::support_logs;
 impl GhostexGpuiApp {
     pub(crate) fn set_gpui_reduce_motion_enabled(
         &mut self,
@@ -184,6 +187,28 @@ impl GhostexGpuiApp {
             &session,
             crate::app::gx_store::RowFocusOptions {
                 preferred_interface: Some(GpuiPreferredAgentInterface::Terminal),
+                ..Default::default()
+            },
+            cx,
+        )
+    }
+
+    /// The same in Chat for one opened to be read: a sleeping one stays asleep.
+    pub(crate) fn focus_session_to_read(
+        &mut self,
+        session_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(session) = crate::app::gx_store::palette_session_focus_id(session_id.trim())
+            .and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id)
+        else {
+            return false;
+        };
+        self.gx_store_show_session_on_its_machine(
+            &session,
+            crate::app::gx_store::RowFocusOptions {
+                preferred_interface: Some(GpuiPreferredAgentInterface::Chat),
+                to_read: true,
                 ..Default::default()
             },
             cx,

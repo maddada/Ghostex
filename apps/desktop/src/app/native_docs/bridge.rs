@@ -1,8 +1,11 @@
 //! The Docs file requests (`list`, `read`, `save`, `rename`, ...), shared by the native Docs view
 //! and the Docs page it replaces. Both send the same JSON the page always posted.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::manage_docs::tree_entries::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::source_code_server::*;
 
 impl GhostexGpuiApp {
     /// Runs one Docs file request on the background executor against the current project (local,
@@ -20,7 +23,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
         done: impl FnOnce(&mut Self, serde_json::Value, &mut gpui::Context<Self>) + 'static,
     ) {
-        let snapshot = self.latest_sidebar_project_snapshot.clone();
+        let snapshot = self.view_project_snapshot().cloned();
         let additional_docs_folders_text =
             gpui_manage_additional_docs_folders_text(&self.sidebar_runtime_settings_snapshot);
         let global_docs_directory_text =

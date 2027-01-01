@@ -2,13 +2,14 @@
 //! lists them when the row is short of room.
 //!
 //! CDXC:RemoteMachines 2026-11-11 DECISION:
-//! User: "I told u to make the machines show as icons next to the spaces but i still dont see that??". The computers and the Spaces share one row: the computers first, as icon tiles without words (this computer's monitor, a remote computer's Windows, Apple or Ubuntu mark where the app knows its system, else the cloud), then a hairline, then the Spaces sharing the rest. The picked computer is filled like a picked Space; each tile's tooltip names it and its state ("Windows · connected"), its right-click menu is the one the tab had, and a remote computer's status dot sits in its tile's top-right corner (since 2026-11-21, status.rs `tile_status_dot`). With only this computer there are no computer tiles. When the row cannot hold every computer and every Space at their narrowest, the computers fold into one button showing the picked computer, which lists them all (each row keeps its menu); after that the Spaces fold into their More tile as before. This supersedes the joined Local | Windows control of the same day and the machine tabs before it.
+//! User: "I told u to make the machines show as icons next to the spaces but i still dont see that??". The computers and the Spaces share one row: the computers first, as icon tiles without words (this computer's monitor, a remote computer's Windows, Apple or Ubuntu mark where the app knows its system, else the cloud), then a hairline, then the Spaces sharing the rest. The picked computer looks like a picked Space (a line under it since 2026-12-28, space_tabs.rs); each tile's tooltip names it and its state ("Windows · connected"), its right-click menu is the one the tab had, and a remote computer's status dot sits in its tile's top-right corner (since 2026-11-21, status.rs `tile_status_dot`). With only this computer there are no computer tiles. When the row cannot hold every computer and every Space at their narrowest, the computers fold into one button showing the picked computer, which lists them all (each row keeps its menu); after that the Spaces fold into their More tile as before. This supersedes the joined Local | Windows control of the same day and the machine tabs before it.
 //! SEE-ALSO: native_sidebar/selectors.rs (the row and its room), remote_conn/app_update.rs (`remote_machine_systems`), unified/header.rs (`unified_filter_row_menu`, which opens a listed computer's menu).
 
 use super::{
     appearance::SidebarAppearance,
     model::{NativeSidebarMachine, NativeSidebarSnapshot},
 };
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use crate::{GhostexGpuiApp, app::helpers::*};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -77,19 +78,19 @@ impl GhostexGpuiApp {
         &self,
         machine: &NativeSidebarMachine,
         systems: &HashMap<String, &'static str>,
-    ) -> &'static str {
-        if let Some(asset) = self.sidebar_machine_icon_asset(&machine.id) {
-            return asset;
+    ) -> ComputerGlyph {
+        if let Some(icon) = self.sidebar_machine_icon_asset(&machine.id) {
+            return icon;
         }
         if machine.id == ghostex_gx_core::LOCAL_MACHINE_ID {
-            return "titlebar/device-desktop.svg";
+            return ComputerGlyph::PLAIN;
         }
-        match systems.get(&machine.id).copied() {
-            Some("windows") => "titlebar/brand-windows.svg",
-            Some("macos") => "titlebar/brand-apple.svg",
-            Some("linux") => "titlebar/brand-linux.svg",
-            _ => "titlebar/cloud.svg",
-        }
+        ComputerGlyph::bare(match systems.get(&machine.id).copied() {
+            Some("windows") => "titlebar/computers/brand-windows.svg",
+            Some("macos") => "titlebar/computers/brand-apple.svg",
+            Some("linux") => "titlebar/computers/brand-linux.svg",
+            _ => "titlebar/computers/cloud.svg",
+        })
     }
 
     /// The icon a computer shows: a spinner while a remote one connects, else its mark.
@@ -107,43 +108,38 @@ impl GhostexGpuiApp {
         let busy = ghostex_gx_core::machine_state_is_busy(&machine.state);
         let local = machine.id == ghostex_gx_core::LOCAL_MACHINE_ID;
         let failed = !local && ghostex_gx_core::machine_state_is_failure(&machine.state);
-        let icon = gpui::svg()
-            .path(if busy && !local {
-                "titlebar/loader2.svg"
-            } else {
-                self.native_machine_asset(machine, systems)
-            })
-            .size(px(size))
-            .flex_shrink_0()
-            .text_color(if failed {
-                rgb(0xff9494).into()
-            } else {
-                appearance.chrome_icon
-            });
-        if local {
-            // The computer you're on has its dot; its tile only shows beside another computer's
-            // (computer_mark.rs `with_here_dot`).
-            super::computer_mark::with_here_dot(
-                icon,
-                size,
-                appearance.scale,
-                crate::app::gx_chat::session_directory::mark_this_computer(),
-                appearance.muted,
-            )
-        } else if busy {
-            icon.with_throttled_animation(
-                format!("native-machine-busy-{}", machine.id),
-                std::time::Duration::from_millis(900),
-                |icon, progress| {
-                    icon.with_transformation(gpui::Transformation::rotate(gpui::percentage(
-                        progress,
-                    )))
-                },
-            )
-            .into_any_element()
+        let color = if failed {
+            rgb(0xff9494).into()
         } else {
-            icon.into_any_element()
+            appearance.chrome_icon
+        };
+        if busy && !local {
+            return gpui::svg()
+                .path("titlebar/loader2.svg")
+                .size(px(size))
+                .flex_shrink_0()
+                .text_color(color)
+                .with_throttled_animation(
+                    format!("native-machine-busy-{}", machine.id),
+                    std::time::Duration::from_millis(900),
+                    |icon, progress| {
+                        icon.with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                            progress,
+                        )))
+                    },
+                )
+                .into_any_element();
         }
+        // The computer you're on has its dot; its tile only shows beside another computer's
+        // (computer_mark.rs `with_here_dot`).
+        super::computer_mark::computer_icon(
+            self.native_machine_asset(machine, systems),
+            size,
+            appearance.scale,
+            color,
+            local && crate::app::gx_chat::session_directory::mark_this_computer(),
+            appearance.muted,
+        )
     }
 
     /// What a computer's tooltip says: its name and state, its error, a waiting Ghostex update.
@@ -191,7 +187,6 @@ impl GhostexGpuiApp {
             && machine.state != ghostex_gx_core::MACHINE_STATE_CONNECTED
             && !ghostex_gx_core::machine_state_is_busy(&machine.state);
         let dot_group = format!("native-machine-dots-{id}");
-        let (selected_background, _) = super::selectors::space_tile_selected_colors(appearance);
         let tooltip = self.native_machine_tooltip(machine);
         let tooltip_span = self.native_sidebar_tooltip_span(scale);
         // An update waiting there: the tab's arrow, small on the tile's top-right corner, or its
@@ -227,7 +222,7 @@ impl GhostexGpuiApp {
             .aria_label(tooltip.clone())
             .aria_selected(selected)
             .relative()
-            .h(px(MACHINE_ICON_SIZE * scale))
+            .h(px(super::space_tabs::TAB_HEIGHT * scale))
             .w(px(MACHINE_ICON_SIZE * scale))
             // Beside the Spaces it may narrow to `SHARED_ROW_TILE_MIN` before anything folds.
             .flex_shrink(1.0)
@@ -235,35 +230,50 @@ impl GhostexGpuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
-            .when(selected, |tile| {
-                tile.bg(selected_background)
-                    .when(appearance.light && !appearance.glass, |tile| {
-                        tile.shadow_sm()
-                    })
-            })
-            .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
-            .child(self.native_machine_icon(machine, systems, appearance, 15.0 * scale))
-            /*
-            CDXC:Sidebar 2026-09-25 DECISION:
-            User: stop showing the status on the machine we're on and show it on the other machines as dots, not numbers, exactly like the Spaces. The picked computer's sessions are already listed below.
-            Since 2026-11-21 one 4pt dot in the tile's top-right corner (status.rs `tile_status_dot`).
-            */
-            .children(super::status::tile_status_dot(
-                tile_counts,
+            .child(super::space_tabs::tab_fill(
+                dot_group.clone(),
+                super::usage::usage_card_fills(appearance.light).hover,
+                false,
                 scale,
-                super::status::DotBackdrop::new(appearance, None, dot_group.clone()),
             ))
-            .children(update.map(|glyph| {
-                div()
-                    .absolute()
-                    .when(has_status, |arrow| arrow.left(px(2.0 * scale)))
-                    .when(!has_status, |arrow| arrow.right(px(2.0 * scale)))
-                    .top(px(2.0 * scale))
-                    .child(glyph)
-            }))
+            .when(selected, |tile| {
+                tile.child(super::space_tabs::chosen_line(
+                    super::space_tabs::plain_line_ink(),
+                    scale,
+                ))
+            })
+            .child(
+                super::space_tabs::tab_face(
+                    div()
+                        .when(!selected, |icon| icon.opacity(super::space_tabs::QUIET_TAB))
+                        .child(self.native_machine_icon(
+                            machine,
+                            systems,
+                            appearance,
+                            15.0 * scale,
+                        )),
+                    scale,
+                )
+                /*
+                CDXC:Sidebar 2026-09-25 DECISION:
+                User: stop showing the status on the machine we're on and show it on the other machines as dots, not numbers, exactly like the Spaces. The picked computer's sessions are already listed below.
+                Since 2026-11-21 one 4pt dot in the tile's top-right corner (status.rs `tile_status_dot`).
+                */
+                .children(super::status::tile_status_dot(
+                    tile_counts,
+                    scale,
+                    super::status::DotBackdrop::new(appearance, None, dot_group.clone()),
+                ))
+                .children(update.map(|glyph| {
+                    div()
+                        .absolute()
+                        .when(has_status, |arrow| arrow.left(px(2.0 * scale)))
+                        .when(!has_status, |arrow| arrow.right(px(2.0 * scale)))
+                        .top(px(2.0 * scale))
+                        .child(glyph)
+                })),
+            )
             .when(
                 self.native_sidebar.pointer_inside
                     && self.native_sidebar.menu.is_none()
@@ -293,7 +303,7 @@ impl GhostexGpuiApp {
                         Self::show_native_sidebar_menu_hung(
                             items,
                             card_owner.get(),
-                            None,
+                            card_owner.get(),
                             Some((
                                 format!("machine-card:{id}"),
                                 super::menus::press_position(event),
@@ -376,11 +386,13 @@ impl GhostexGpuiApp {
             .iter()
             .map(|machine| {
                 let local = machine.id == ghostex_gx_core::LOCAL_MACHINE_ID;
+                let icon = self.native_machine_asset(machine, systems);
                 let mut item = json!({
                     "label": machine.label,
                     "detail": machine_state_words(machine),
                     // Its mark, as the name a menu row takes (`titlebar/<name>.svg`).
-                    "icon": self.native_machine_asset(machine, systems).trim_start_matches("titlebar/").trim_end_matches(".svg"),
+                    "icon": icon.asset.trim_start_matches("titlebar/").trim_end_matches(".svg"),
+                    "iconLetters": icon.letters,
                     // The name and the state on two lines with room (menu_state.rs `item_height`).
                     "twoLineRow": true,
                     "checked": machine.id == snapshot.selected_machine_id,
@@ -409,21 +421,30 @@ impl GhostexGpuiApp {
             .role(gpui::Role::Button)
             .aria_label(tooltip.clone())
             .relative()
-            .size(px(MACHINE_ICON_SIZE * scale))
+            .w(px(MACHINE_ICON_SIZE * scale))
+            .h(px(super::space_tabs::TAB_HEIGHT * scale))
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
-            .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
-            .child(self.native_machine_icon(picked, systems, appearance, 15.0 * scale))
-            .children(super::status::tile_status_dot(
-                tile_counts,
+            .child(super::space_tabs::tab_fill(
+                dot_group,
+                super::usage::usage_card_fills(appearance.light).hover,
+                false,
                 scale,
-                super::status::DotBackdrop::new(appearance, None, dot_group.to_string()),
             ))
+            .child(
+                super::space_tabs::tab_face(
+                    self.native_machine_icon(picked, systems, appearance, 15.0 * scale),
+                    scale,
+                )
+                .children(super::status::tile_status_dot(
+                    tile_counts,
+                    scale,
+                    super::status::DotBackdrop::new(appearance, None, dot_group.to_string()),
+                )),
+            )
             .when(
                 self.native_sidebar.pointer_inside
                     && self.native_sidebar.menu.is_none()
@@ -449,7 +470,7 @@ impl GhostexGpuiApp {
                 Self::show_native_sidebar_menu_hung(
                     &items,
                     menu_owner.get(),
-                    None,
+                    menu_owner.get(),
                     Some(("computers".to_owned(), super::menus::press_position(event))),
                     event.position(),
                     scale,
@@ -535,7 +556,7 @@ impl GhostexGpuiApp {
     /// menu), while its card draws Open screen as its own main row.
     fn native_machine_menu_items(&self, machine_id: &str, screen: bool) -> Vec<serde_json::Value> {
         #[cfg(not(ghostex_web))]
-        if crate::app::gx_store::linked::server(machine_id).is_some() {
+        if crate::app::gx_store::linked::link_only(machine_id).is_some() {
             return vec![
                 json!({"label":"Manage Devices","icon":"settings","command":{"type":"machineAction","action":"configure","machineId":machine_id}}),
             ];

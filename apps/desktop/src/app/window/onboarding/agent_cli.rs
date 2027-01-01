@@ -296,8 +296,8 @@ impl CliRows {
     }
 
     /// A row waits for its next read (a running install).
-    pub(crate) fn any_polling(&self) -> bool {
-        self.rows.values().any(|row| row.poll_at.is_some())
+    pub(crate) fn next_poll(&self) -> Option<Instant> {
+        self.rows.values().filter_map(|row| row.poll_at).min()
     }
 }
 

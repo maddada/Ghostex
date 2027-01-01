@@ -180,6 +180,17 @@ pub fn append_authorized_key(
     Ok(())
 }
 
+/// Whether adding a key here shows a Windows administrator prompt.
+pub(crate) fn keys_need_a_prompt() -> Result<bool> {
+    #[cfg(windows)]
+    return Ok(matches!(
+        super::windows_authorized_keys::keys_file_for_this_account()?,
+        super::windows_authorized_keys::KeysFile::Elevated(_)
+    ));
+    #[cfg(not(windows))]
+    Ok(false)
+}
+
 /// Deletes exactly the line(s) carrying `ghostex-paired:<deviceId>` as a
 /// whitespace-separated field. Returns whether any line was removed. On
 /// Windows a key that is not in the profile's file is looked for in the file

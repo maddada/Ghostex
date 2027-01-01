@@ -3,7 +3,15 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_docks::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 pub(crate) fn workspace_tab_insertion_index(
     bounds: Bounds<Pixels>,

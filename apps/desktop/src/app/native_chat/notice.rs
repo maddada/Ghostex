@@ -9,6 +9,23 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use serde_json::{Value, json};
 
+/// A card's words in the reader's language, and how to draw them: the chat core's own spans
+/// (`display`) are for the words as they were sent.
+fn sent_words<'a>(
+    notice: &'a serde_json::Value,
+    key: &str,
+    display: &str,
+) -> (String, &'a serde_json::Value) {
+    let sent = text(notice, key);
+    let words = ghostex_i18n::tr_sent(&sent);
+    let display = if words == sent {
+        &notice[display]
+    } else {
+        &serde_json::Value::Null
+    };
+    (words, display)
+}
+
 impl NativeChatView {
     /// CDXC:SessionChat 2026-10-11 DECISION: User picked the proposed notices design: a notice is a tone card (tone_card.rs) washed in the tone the chat core gives it, with its actions in the footer (the account switch first and filled, Terminal view beside it, Dismiss quiet at the right end); this supersedes the 2026-09-16 rule that notices are the shared status card. The `/resume` picker, pass-through and side-question cards keep their own shells. User (2026-09-16): no "Selected in terminal" badge on any picker row, in any state.
     pub(crate) fn render_notice(
@@ -211,12 +228,12 @@ impl NativeChatView {
             ));
         }
         if !collapsed && !panel && !approval && notice["detail"].is_string() {
-            let detail_text = text(notice, "detail");
+            let (detail_text, detail_display) = sent_words(notice, "detail", "detailDisplay");
             body.push(
                 div()
                     .line_height(px(19.6 * p.scale))
                     .child(super::approval_text::render_inline(
-                        &notice["detailDisplay"],
+                        detail_display,
                         &detail_text,
                         p,
                     ))
@@ -330,6 +347,7 @@ impl NativeChatView {
             }
             let more_key = format!("{key}:more");
             let more_open = self.expanded.contains(&more_key);
+            let number_hidden = !self.number_keys_answer(window, cx);
             for (choice, shortcut) in shown.iter().copied().zip(shortcuts.clone()) {
                 if numbered {
                     if choice["folded"] == true && !more_open {
@@ -341,6 +359,7 @@ impl NativeChatView {
                         shortcut,
                         held,
                         rate_limit,
+                        number_hidden,
                         Some(json!({"type":"answer","answer":choice["answer"]})),
                         None,
                         p,
@@ -350,7 +369,7 @@ impl NativeChatView {
                 }
                 // CDXC:SessionChat 2026-09-26 DECISION:
                 // User: a notice card's choice must never wrap onto 2 lines; truncate it with "..." and show the whole label on hover.
-                // SEE-ALSO: apps/mobile/app/src/chat/native/cards/NoticeCard.tsx, where pressing and holding the choice stands in for hover.
+                // SEE-ALSO: apps/mobile/app/src/chat/native/cards/NoticeCard.tsx, where a choice wraps instead: the user's pick for the phone of 2026-12-27.
                 let row = self.choice_row(
                     format!("notice-choice:{}", choice["index"]),
                     text(choice, if collapsed { "collapsedLabel" } else { "label" }),
@@ -379,6 +398,7 @@ impl NativeChatView {
                     None,
                     false,
                     rate_limit,
+                    number_hidden,
                     None,
                     Some(Box::new(move |this: &mut Self, cx: &mut Context<Self>| {
                         this.expanded.insert(toggle_key.clone());
@@ -625,14 +645,8 @@ impl NativeChatView {
                             p,
                         )
                         .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                            // On a Native chat `terminalView` is the chat's own Switch to
-                            // Terminal-based, which stays in the chat; this button asks for the
-                            // terminal itself (CDXC:SessionChat 2026-11-25 in
-                            // session_chat/drafts_and_attachments.rs).
-                            if this.snapshot["nonCliMode"] == true {
-                                this.invoke(json!({"type": "switchToTerminal"}), cx);
-                                return;
-                            }
+                            // Only a Terminal-based chat's card has this button (gx-chat-core
+                            // extras/native_switch.rs `strip_switch_to_terminal`).
                             this.perform_composer_action(
                                 "terminalView",
                                 event.position(),
@@ -740,13 +754,19 @@ impl NativeChatView {
                         && self.config.machine_id != ghostex_gx_core::LOCAL_MACHINE_ID)
                         .then(|| text(action, "accountId"))
                         .filter(|account| !account.is_empty());
+                    let action_label = text(action, "label");
+                    let action_label = if action["id"] == "useOwnLogin" {
+                        ghostex_i18n::tr(&action_label)
+                    } else {
+                        action_label.as_str()
+                    };
                     actions.push(
                         self.tone_button(
                             gpui::SharedString::from(format!(
                                 "notice-action:{}",
                                 text(action, "id")
                             )),
-                            &text(action, "label"),
+                            action_label,
                             None,
                             kind,
                             None,
@@ -756,7 +776,7 @@ impl NativeChatView {
                         .when(!held, |button| {
                             button.on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(account) = remote_sign_in.as_deref() {
-                                    this.open_accounts_settings(Some(account), cx);
+                                    this.open_accounts_settings(Some(account), true, cx);
                                     return;
                                 }
                                 if starts_sign_in {
@@ -768,6 +788,9 @@ impl NativeChatView {
                         .into_any_element(),
                     );
                 }
+            }
+            if !collapsed && notice["otherAgents"].is_object() {
+                actions.push(self.notice_other_agents(&notice["otherAgents"], held, p, cx));
             }
             if notice_offers_dismiss(notice, &snapshot) {
                 footer_end.push(
@@ -839,7 +862,7 @@ impl NativeChatView {
         let title_display = if approval {
             Some(&notice["approval"]["titleDisplay"])
         } else if panel_title.is_none() {
-            Some(&notice["titleDisplay"])
+            Some(sent_words(notice, "title", "titleDisplay").1)
         } else {
             None
         };
@@ -850,7 +873,7 @@ impl NativeChatView {
                 title: if approval {
                     text(&notice["approval"], "title")
                 } else {
-                    panel_title.unwrap_or_else(|| text(notice, "title"))
+                    panel_title.unwrap_or_else(|| sent_words(notice, "title", "titleDisplay").0)
                 },
                 detail: text(&notice["approval"], "source"),
                 trailing,
@@ -884,6 +907,7 @@ impl NativeChatView {
                 shut: collapsed,
             }),
             press,
+            None,
             p,
         ))
     }
@@ -946,6 +970,53 @@ impl NativeChatView {
                         window,
                         cx,
                     );
+                }),
+            )
+        })
+        .into_any_element()
+    }
+
+    /// Use another agent on the card of an agent that did not start (`otherAgents`, gx-chat-core
+    /// questions/other_agent.rs): the menu of the agents this chat can go on with.
+    fn notice_other_agents(
+        &self,
+        other: &Value,
+        held: bool,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let rows: Vec<Value> = other["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| {
+                let mut row = json!({
+                    "label": text(item, "label"),
+                    "command": item["command"].clone(),
+                });
+                if let Some(icon) = item["icon"].as_str().filter(|icon| !icon.is_empty()) {
+                    row["icon"] = json!(icon);
+                }
+                row
+            })
+            .collect();
+        self.tone_button(
+            NOTICE_OTHER_AGENTS_TRIGGER,
+            ghostex_i18n::tr(&text(other, "label")),
+            None,
+            ToneButton::Secondary,
+            None,
+            held,
+            p,
+        )
+        .when(!held, |button| {
+            button.on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if this.chat_menu_toggled_shut(NOTICE_OTHER_AGENTS_TRIGGER, cx) {
+                        return;
+                    }
+                    this.show_chat_menu_at(rows.clone(), event.position(), 240.0, window, cx);
                 }),
             )
         })
@@ -1072,6 +1143,8 @@ fn notice_offers_dismiss(notice: &Value, snapshot: &Value) -> bool {
         || snapshot["noticeError"].is_string()
         || unacknowledged_pool_wait
 }
+
+const NOTICE_OTHER_AGENTS_TRIGGER: &str = "notice-other-agents";
 
 /// The widest the account cards' dropdown grows, so a long "Continue with ..." row stays whole.
 const NOTICE_ACTION_MENU_WIDTH: f32 = 420.0;

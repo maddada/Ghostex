@@ -85,24 +85,35 @@ impl Kind {
 /// What Autopilot remembers about one session.
 #[derive(Default)]
 struct Pilot {
+    /// The alert about the step whose card it holds for the user.
+    alert: autopilot::held::Alert,
     gate: SessionChatTranscriptGate,
     idle_path: coordinators::ThreadTranscriptPath,
     /// Every action taken, for the hourly caps.
     acted: Vec<(Kind, i64)>,
     /// The idle stretch (its last turn's end) already carried on.
     carried_on: Option<i64>,
-    /// When Autopilot last told it to carry on, for the check-up.
+    /// When a "carry on" last reached it, for the check-up.
     carried_on_at: Option<i64>,
+    /// When a "carry on" last failed to reach it, and whether an open card refused it: that stretch
+    /// isn't tried again, so the check-up takes over.
+    carry_on_failed: Option<(i64, bool)>,
+    /// When the background job it waits on was last seen running, in this idle stretch or before.
+    job_ran_at: Option<i64>,
     /// The quiet stretch acted on, what was done and when.
     quiet: Option<(i64, Kind, i64)>,
     /// The quiet stretch already left for the user.
     quiet_parked: Option<i64>,
+    /// When it was left, for the check-up.
+    quiet_parked_at: Option<i64>,
     /// The self-heal give-up already acted on.
     gave_up_seen: Option<i64>,
     /// When the session was last seen at a usage limit Autopilot could not switch away from.
     limit_parked: bool,
     /// Caps already logged, so a capped session is parked once.
     capped: Option<Kind>,
+    /// When a cap last held an action back, for the check-up.
+    capped_at: Option<i64>,
     /// An action is running for this session.
     busy: bool,
     /// It waits on a background job and is carried on once its idle round is over: no automatic
@@ -249,6 +260,8 @@ enum Act {
         message: String,
         note: String,
         did: Option<String>,
+        /// The step, when it waits in the user's Inbox from now on.
+        held: Option<super::autopilot_answers::HeldStep>,
     },
     /// Leave its prompt for the user with a note.
     Leave {
@@ -313,6 +326,7 @@ fn now_ms() -> i64 {
 pub(crate) fn start_autopilot_runtime(state: Arc<AppState>) {
     let _ = autopilot::read_config(&state.paths);
     super::autopilot_judge::restore_title_at_start(&state);
+    super::autopilot_judge::quiet_own_chat_at_start(&state);
     let memory = Arc::new(Mutex::new(Memory::default()));
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
@@ -472,7 +486,17 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         plan.project = text_field(project, "name");
         if let Some(kind) = plan_kind(&plan.act) {
             if pilot.count(kind, now) >= kind.cap() {
-                if pilot.capped == Some(kind) {
+                let again = pilot.capped == Some(kind);
+                let last_done = pilot
+                    .acted
+                    .iter()
+                    .filter(|(done, _)| *done == kind)
+                    .map(|(_, at)| *at)
+                    .max();
+                if !again || pilot.capped_at < last_done {
+                    pilot.capped_at = Some(now);
+                }
+                if again {
                     continue;
                 }
                 pilot.capped = Some(kind);
@@ -565,6 +589,8 @@ fn checkup(
     now_iso: &str,
 ) {
     let history = super::autopilot_checkup::recent_history(state, now);
+    let waiting = super::autopilot_judge::waiting_sessions();
+    let handed = super::autopilot_judge::handed_sessions(now);
     for session in sessions {
         let key = (
             text_field(session, "projectId"),
@@ -577,21 +603,31 @@ fn checkup(
             continue;
         };
         if pilot.busy
+            || waiting.contains(&key)
             || pilot.count(Kind::Checkup, now) >= Kind::Checkup.cap()
             || crate::accounts::reset_used::waits_at_usage_limit(state, session)
         {
             continue;
         }
+        let mut seen = history.get(&key).copied().unwrap_or_default();
+        // A wake that ended without a decision on it was a look too.
+        seen.judged_at = seen.judged_at.max(handed.get(&key).copied());
+        let capped = pilot
+            .capped
+            .zip(pilot.capped_at)
+            .map(|(kind, at)| (kind.words(), at, pilot.count(kind, now) >= kind.cap()));
         let found = super::autopilot_checkup::look(
             super::autopilot_checkup::Look {
                 session,
                 gate: &mut pilot.gate,
                 idle_path: &mut pilot.idle_path,
-                parked_quiet: pilot.quiet_parked.is_some(),
-                capped: pilot.capped.map(Kind::words),
+                parked_at: pilot.quiet_parked_at,
+                capped,
                 carried_on_at: pilot.carried_on_at,
+                carry_on_failed: pilot.carry_on_failed,
+                job_ran_at: pilot.job_ran_at,
             },
-            history.get(&key).copied().unwrap_or_default(),
+            seen,
             period_ms,
             now,
             now_iso,
@@ -599,6 +635,15 @@ fn checkup(
         let Some((why, detail)) = found else {
             continue;
         };
+        // Finished work and a question handed over that still waits need no second look.
+        let waiting = crate::session_needs_you::open_tags(session);
+        if work_is_closed(state, &key)
+            || autopilot::asked_about(&state.paths, &key.0, &key.1)
+                .iter()
+                .any(|asked| waiting.contains(&asked.tag))
+        {
+            continue;
+        }
         pilot.acted.push((Kind::Checkup, now));
         super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
             title: text_field(session, "title"),
@@ -701,6 +746,7 @@ const STALE_DID: &str = "Skipped: the card was already answered, closed or repla
 fn card_gone(error: &str) -> bool {
     let text = error_text(error);
     text == crate::session_chat_send::prompt_changed().message
+        || ghostex_gx_protocol::over_approval::is_over(&text)
         || [
             "changed before your answer",
             "changed before the answer could be sent",
@@ -826,6 +872,9 @@ fn decide(
             PromptAct::Hold { after_ms } => Some(Line::AnswersAt(now + after_ms)),
             PromptAct::Answer { .. } | PromptAct::Decline { .. } => Some(Line::Looking),
             PromptAct::Leave { note } => Some(Line::WontRun(card::wont_run_reason(note))),
+            PromptAct::HoldStep { after_ms, note, .. } => {
+                Some(Line::Held(card::wont_run_reason(note), now + after_ms))
+            }
             PromptAct::Judge { .. } | PromptAct::Check { .. } => Some(Line::Supervisor),
         };
         if let (Some(line), Some(fingerprint)) = (line, fingerprint.as_deref()) {
@@ -835,8 +884,24 @@ fn decide(
             crate::server::republish_session_chat(state, &key.0, &key.1);
             crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
         }
+        let alert = match (&prompt.act, fingerprint.as_deref()) {
+            (PromptAct::HoldStep { step, .. }, Some(card)) => Some((card, step)),
+            _ => None,
+        };
+        // Its own agent sends it again: the card is the one line about it from now on.
+        if let Some((card, step)) = alert.filter(|(card, _)| !pilot.alert.is_about(card)) {
+            autopilot::held::asked_again(state, key, step);
+            pilot.alert.ended(state);
+            pilot.alert.card_waits(state, key, card, step);
+        } else if alert.is_none() && !matches!(prompt.act, PromptAct::Decline { .. }) {
+            pilot.alert.ended(state);
+        }
         let why = pilot.prompts.why.take().unwrap_or_default();
         let act = match prompt.act {
+            PromptAct::HoldStep { after_ms, .. } => {
+                requeue_after(key.clone(), after_ms + 1_000);
+                return None;
+            }
             PromptAct::Wait => return None,
             PromptAct::Hold { after_ms } => {
                 requeue_after(key.clone(), after_ms + 1_000);
@@ -848,11 +913,13 @@ fn decide(
                 message,
                 note,
                 did,
+                held,
             } => Act::Decline {
                 params,
                 message,
                 note,
                 did,
+                held,
             },
             PromptAct::Leave { note } => Act::Leave { note },
             PromptAct::Forms {
@@ -876,6 +943,7 @@ fn decide(
         return decided;
     }
     // Nothing waits on the user: no line to show.
+    pilot.alert.ended(state);
     if crate::autopilot::card::seen(&key.0, &key.1, None) {
         crate::server::republish_session_chat(state, &key.0, &key.1);
         crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
@@ -889,7 +957,7 @@ fn decide(
         pilot.gave_up_seen = Some(gave_up_at);
         return plan(
             "ended",
-            "Its terminal ended and Ghostex's restarts didn't keep it running.".to_string(),
+            "Its agent stopped and Ghostex's restarts didn't keep it running.".to_string(),
             Act::Reload,
         );
     }
@@ -980,6 +1048,7 @@ fn decide(
                 }),
                 _ => {
                     pilot.quiet_parked = Some(since);
+                    pilot.quiet_parked_at = Some(now);
                     plan(
                         "frozen",
                         format!(
@@ -1064,10 +1133,33 @@ fn decide(
     if !running && reason != IdleWaitReason::TurnCutOff {
         return None;
     }
+    // CDXC:Autopilot 2026-12-29 WHY:
+    // A running job must leave this idle stretch open. It used to be marked as carried on although nothing was sent, so the check-up woke the supervisor for a session that waited as it should (92 of 94 such wakes on one computer had no message behind them), and the reminder never came when the job later died.
+    if reason == IdleWaitReason::JobRunning {
+        pilot.job_ran_at = Some(now);
+        return None;
+    }
+    // Its agent takes a finished job's result by itself: the waits below count from the job's end.
+    let waits_since = ended_at.max(pilot.job_ran_at.unwrap_or(ended_at));
+    if matches!(reason, IdleWaitReason::Queued(_))
+        && now - waits_since < coordinators::test_scaled(SETTLE_MS)
+    {
+        pilot.recheck = true;
+        return None;
+    }
+    let about_a_job = matches!(
+        reason,
+        IdleWaitReason::SaidWaiting | IdleWaitReason::Queued(_)
+    );
+    if (reason == IdleWaitReason::SaidWaiting && answered_job_reminder(&tail.messages))
+        || (about_a_job && work_is_closed(state, key))
+    {
+        return None;
+    }
     // "I wait on a background job" with no running job in sight: the job may be one Ghostex can't
     // see (started detached), so it gets the coordinator's idle round before it counts as done.
     // Queued results prove it ended and go at once.
-    if reason == IdleWaitReason::SaidWaiting && now - ended_at < coordinators::idle_round_ms() {
+    if reason == IdleWaitReason::SaidWaiting && now - waits_since < coordinators::idle_round_ms() {
         pilot.nudge_due = true;
         return None;
     }
@@ -1087,7 +1179,6 @@ fn decide(
         }
     }
     pilot.carried_on = Some(ended_at);
-    pilot.carried_on_at = Some(now);
     let (rule, saw, text) = match reason {
         IdleWaitReason::Queued(count) => (
             "parked-job-finished",
@@ -1097,7 +1188,7 @@ fn decide(
         IdleWaitReason::SaidWaiting => (
             "parked-job-finished",
             "It stopped saying it waits on a background job that is no longer running.".to_string(),
-            "Ghostex: [Autopilot] your background job looks finished: read its result and carry on with your task.",
+            JOB_REMINDER,
         ),
         IdleWaitReason::SaidCarryingOn => (
             "stopped-mid-task",
@@ -1119,6 +1210,38 @@ fn decide(
             interrupt: false,
         },
     )
+}
+
+/// What Autopilot tells a session that says it waits on a background job which no longer runs.
+const JOB_REMINDER: &str = "Ghostex: [Autopilot] your background job looks finished: read its result and carry on with your task.";
+
+/// The newest turn is the answer to `JOB_REMINDER`, given in words alone: the session looked at
+/// its jobs and had nothing to do.
+///
+/// CDXC:Autopilot 2026-12-24 DECISION:
+/// User (Q2658), asked whether Autopilot may stay quiet while a job still runs, once the chat said its job finished, and once the chat's work is closed: "fix this please from the root cause" (G6w60 got the reminder three times for jobs that had ended long before, on a thread whose work item was closed; each answer was a new turn end, so the once-per-turn-end rule never held). An answer that ran something and still waits is reminded again after its round, so a job that is really stuck is still noticed.
+fn answered_job_reminder(messages: &[crate::session_chat::SessionChatMessage]) -> bool {
+    use crate::session_chat::{SessionChatBlock, SessionChatRole};
+    for message in messages.iter().rev().filter(|message| !message.queued) {
+        for block in message.blocks.iter().rev() {
+            match block {
+                SessionChatBlock::ToolCall { .. } | SessionChatBlock::ToolResult { .. } => {
+                    return false
+                }
+                SessionChatBlock::Text { text } if message.role == SessionChatRole::User => {
+                    return text.contains(JOB_REMINDER)
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// A coordinator's thread with no work left.
+fn work_is_closed(state: &AppState, key: &SessionKey) -> bool {
+    open_gxserver_database(&state.paths)
+        .is_ok_and(|db| coordinators::thread_work_is_closed(&db, &key.0, &key.1))
 }
 
 /// Runs one plan, logs it, and frees the session for the next look.
@@ -1212,14 +1335,16 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             })
             .await;
             // What no rule could move gets a look from the supervisor: it may know what to tell it.
-            super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
-                key: key.clone(),
-                title: plan.title.clone(),
-                project: plan.project.clone(),
-                why: "Ghostex's rules couldn't keep it moving and left it for the user."
-                    .to_string(),
-                detail: format!("What Ghostex saw: {}", plan.saw),
-            });
+            if !work_is_closed(&state, &key) {
+                super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
+                    key: key.clone(),
+                    title: plan.title.clone(),
+                    project: plan.project.clone(),
+                    why: "Ghostex's rules couldn't keep it moving and left it for the user."
+                        .to_string(),
+                    detail: format!("What Ghostex saw: {}", plan.saw),
+                });
+            }
             finish(&memory, &key, None, now, |_| {});
             return;
         }
@@ -1232,15 +1357,32 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             message,
             note,
             did,
+            held,
         } => {
-            let declined = match answer(&state, &key, params).await {
-                Ok(()) => send_after_prompt_closes(&state, &key, message).await,
+            let mut params = params.clone();
+            // Its call or its tool tells the agent who held it (connectors/agent/cards.rs, acp/driver_claude/run.rs).
+            if held.is_some() {
+                params["declinedBy"] = json!("autopilot");
+            }
+            let declined = match answer(&state, &key, &params).await {
+                Ok(()) => {
+                    if let Some(held) = held {
+                        keep_held_step(&state, &memory, &plan, held, note).await;
+                    }
+                    send_after_prompt_closes(&state, &key, message).await
+                }
                 Err(error) => Err(error),
             };
             match declined {
                 Ok(()) => {
                     match did {
                         Some(did) => log(&state, &plan, did, Outcome::Done),
+                        None if held.is_some() => log(
+                            &state,
+                            &plan,
+                            &format!("Held it and told the agent to carry on without it. It waits in your Inbox. Left for you: {note}"),
+                            Outcome::Parked,
+                        ),
                         None => log(
                             &state,
                             &plan,
@@ -1380,11 +1522,22 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             }
         }
     };
+    let carries_on = matches!(
+        plan.act,
+        Act::Send {
+            interrupt: false,
+            ..
+        }
+    );
     match result {
         Ok(did) => {
             log(&state, &plan, &did, Outcome::Done);
             let quiet = plan.quiet_since;
             finish(&memory, &key, kind, now, |pilot| {
+                if carries_on {
+                    pilot.carried_on_at = Some(now);
+                    pilot.carry_on_failed = None;
+                }
                 if let (Some(since), Some(kind @ (Kind::Interrupt | Kind::Reload))) = (quiet, kind)
                 {
                     pilot.quiet = Some((since, kind, now));
@@ -1415,6 +1568,9 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             // next step is judged by whether the agent wrote anything.
             let quiet = plan.quiet_since;
             finish(&memory, &key, kind, now, |pilot| {
+                if carries_on {
+                    pilot.carry_on_failed = Some((now, waiting));
+                }
                 if let (Some(since), Some(kind @ (Kind::Interrupt | Kind::Reload))) = (quiet, kind)
                 {
                     pilot.quiet = Some((since, kind, now));
@@ -1453,6 +1609,10 @@ pub(super) async fn answer_with_picks(
             .and_then(|session| crate::agents::session_chat_prompt_setting(&session))
             .and_then(|stored| {
                 crate::session_chat_interactive::parse_stored_session_chat_prompt(&stored)
+            })
+            .filter(|prompt| {
+                !crate::model_switch_question::is_model_switch_question(prompt)
+                    && !crate::media::is_media_card(prompt)
             })
     };
     if let Some(crate::session_chat_interactive::SessionChatInteractivePrompt::Question {
@@ -1511,6 +1671,7 @@ pub(super) async fn answer_with_picks(
 }
 
 /// Answers the session's prompt through the chat's own answer path.
+#[crate::one_copy]
 pub(super) async fn answer(
     state: &AppState,
     key: &SessionKey,
@@ -1536,6 +1697,11 @@ pub(super) async fn answer(
         Err(error_text(&String::from_utf8_lossy(&bytes)))
     };
     if result.is_ok() {
+        if let Some(answered) = params.as_object() {
+            crate::session_chat_send::over_approvals::note_autopilot_answered(
+                &key.0, &key.1, answered,
+            );
+        }
         let mut details = serde_json::Map::new();
         details.insert("projectId".to_string(), json!(key.0));
         details.insert("sessionId".to_string(), json!(key.1));
@@ -1564,6 +1730,26 @@ pub(super) async fn answer(
         );
     }
     result
+}
+
+/// The agent goes on without a step Autopilot held: the step waits in the user's Inbox.
+async fn keep_held_step(
+    state: &Arc<AppState>,
+    memory: &Mutex<Memory>,
+    plan: &Plan,
+    held: &super::autopilot_answers::HeldStep,
+    note: &str,
+) {
+    let alerted = memory.lock().ok().is_some_and(|mut memory| {
+        let pilot = memory.pilots.get_mut(&plan.key);
+        pilot.is_some_and(|pilot| std::mem::take(&mut pilot.alert).went_on())
+    });
+    let (state, key, title) = (state.clone(), plan.key.clone(), plan.title.clone());
+    let (step, waited, note) = (held.step.clone(), held.waited, note.to_string());
+    let _ = tokio::task::spawn_blocking(move || {
+        autopilot::held::keep(&state, &key, &title, &step, &note, waited, alerted);
+    })
+    .await;
 }
 
 fn finish(
@@ -1642,6 +1828,7 @@ pub(super) async fn send_text(
 
 /// The send `ghostex agents send` makes (typed now, taken by a busy agent at its next input
 /// boundary, a sleeping one woken for it); `interrupt` stops the running turn first.
+#[crate::one_copy]
 async fn send(
     state: &AppState,
     key: &SessionKey,
@@ -1802,12 +1989,30 @@ mod nudge_due_tests {
     use super::*;
     use crate::server::tests::helpers::test_app_state;
 
+    /// The list of chats Autopilot is about to carry on belongs to the process, and each look
+    /// replaces it, so the tests that look take turns. Hold the guard for the whole test.
+    async fn list_turn() -> tokio::sync::MutexGuard<'static, ()> {
+        static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        TURN.lock().await
+    }
+
     /// A running Terminal-based Claude chat whose last turn ended `minutes` ago with `words`.
     fn idle_chat(state: &AppState, folder: &std::path::Path, words: &str, minutes: i64) -> Value {
+        idle_chat_after(state, folder, "Build it", words, minutes)
+    }
+
+    /// [`idle_chat`] whose last turn answered `prompt`.
+    fn idle_chat_after(
+        state: &AppState,
+        folder: &std::path::Path,
+        prompt: &str,
+        words: &str,
+        minutes: i64,
+    ) -> Value {
         let ended = coordinators::iso_from_ms(now_ms() - minutes * 60_000).expect("time");
-        let transcript = folder.join(format!("{minutes}-{}.jsonl", words.len()));
+        let transcript = folder.join(format!("{minutes}-{}-{}.jsonl", prompt.len(), words.len()));
         let lines = [
-            json!({ "type": "user", "uuid": "u1", "timestamp": ended, "message": { "role": "user", "content": "Build it" } }),
+            json!({ "type": "user", "uuid": "u1", "timestamp": ended, "message": { "role": "user", "content": prompt } }),
             json!({ "type": "assistant", "uuid": "a1", "parentUuid": "u1", "timestamp": ended, "message": { "id": "m1", "role": "assistant", "stop_reason": "end_turn", "content": [{ "type": "text", "text": words }] } }),
         ];
         std::fs::write(&transcript, format!("{}\n{}\n", lines[0], lines[1])).expect("transcript");
@@ -1875,6 +2080,7 @@ mod nudge_due_tests {
 
     #[tokio::test]
     async fn a_chat_waiting_on_a_background_job_is_not_slept_before_autopilot_carries_it_on() {
+        let _turn = list_turn().await;
         const WAITS: &str = "The build is still running in the background.";
         let temp = tempfile::tempdir().expect("temp dir");
         let state = test_app_state(crate::paths::get_gxserver_paths(Some(
@@ -1911,9 +2117,53 @@ mod nudge_due_tests {
         let due = idle_chat(&state, temp.path(), WAITS, 11);
         assert!(look(&state, &due).0);
         assert!(!is_due(&due));
+        // It answered the reminder in words alone: not reminded again.
+        let answered = idle_chat_after(&state, temp.path(), JOB_REMINDER, WAITS, 11);
+        assert!(!look(&state, &answered).0);
         // A chat that waits for nothing sleeps as before.
         let finished = idle_chat(&state, temp.path(), "The build passed.", 6);
         assert!(!look(&state, &finished).0);
         assert!(!is_due(&finished));
+    }
+
+    #[tokio::test]
+    async fn a_thread_whose_work_is_closed_is_not_reminded_of_a_job() {
+        let _turn = list_turn().await;
+        const WAITS: &str = "The build is still running in the background.";
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state = test_app_state(crate::paths::get_gxserver_paths(Some(
+            temp.path().to_path_buf(),
+        )));
+        let coordinator = idle_chat(&state, temp.path(), "Ready.", 60);
+        let thread = idle_chat(&state, temp.path(), WAITS, 11);
+        let db = open_gxserver_database(&state.paths).expect("db");
+        let id = |session: &Value, key: &str| text_field(session, key);
+        coordinators::insert_coordinator(
+            &db,
+            &id(&coordinator, "projectId"),
+            &id(&coordinator, "sessionId"),
+            "",
+            "",
+        )
+        .expect("coordinator");
+        coordinators::link_thread(
+            &db,
+            &id(&thread, "projectId"),
+            &id(&thread, "sessionId"),
+            &id(&coordinator, "projectId"),
+            &id(&coordinator, "sessionId"),
+            "Build it",
+        )
+        .expect("thread");
+        // A thread with work left is reminded.
+        assert!(look(&state, &thread).0);
+        coordinators::set_thread_resolved(
+            &db,
+            &id(&thread, "projectId"),
+            &id(&thread, "sessionId"),
+            true,
+        )
+        .expect("resolve");
+        assert!(!look(&state, &thread).0);
     }
 }

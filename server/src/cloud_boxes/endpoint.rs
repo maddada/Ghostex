@@ -16,14 +16,17 @@ use serde_json::{Map, Value};
 use super::params::{blocking, to_value, typed};
 use super::{
     agent_logins, connect, create, events, kit, lifecycle, project, providers, reconcile, registry,
-    secret_files, snapshots, spend,
+    runs, secret_files, snapshots, spend,
 };
 use crate::domain::DomainStateError;
 use crate::server::AppState;
 
+/// `starter`: who starts the box a `create` or `resume` is about.
+#[crate::one_copy]
 pub(crate) async fn dispatch(
     state: Arc<AppState>,
     params: &Map<String, Value>,
+    starter: runs::Starter,
 ) -> Result<Value, DomainStateError> {
     let action = params
         .get("action")
@@ -63,6 +66,8 @@ pub(crate) async fn dispatch(
             let request: ProviderParams = typed(params)?;
             let task_state = state.clone();
             let rows = blocking(move || -> Result<_, DomainStateError> {
+                runs::drop_provider(&task_state.paths, &request.provider)
+                    .map_err(DomainStateError::bad_request)?;
                 connect::disconnect(&task_state, &request.provider)?;
                 Ok(providers::provider_rows(&task_state))
             })
@@ -76,6 +81,7 @@ pub(crate) async fn dispatch(
                 None => vec![
                     CloudProviderId::Instabox,
                     CloudProviderId::Boat,
+                    CloudProviderId::Agent37,
                     CloudProviderId::Local,
                 ],
             };
@@ -83,7 +89,15 @@ pub(crate) async fn dispatch(
                 .iter()
                 .flat_map(ghostex_gx_cloud::prices::sizes)
                 .collect();
-            to_value(&SizesResult { sizes })
+            let prices = providers
+                .iter()
+                .filter_map(ghostex_gx_cloud::prices::price_list)
+                .collect();
+            to_value(&SizesResult {
+                sizes,
+                prices,
+                about: ghostex_gx_cloud::services::all(),
+            })
         }
         CloudBoxesAction::List => {
             let request: ListParams = typed(params)?;
@@ -124,12 +138,12 @@ pub(crate) async fn dispatch(
         }
         CloudBoxesAction::Create => {
             let request: CreateParams = typed(params)?;
-            to_value(&create::create(state, request).await?)
+            to_value(&create::create(state, request, starter).await?)
         }
         CloudBoxesAction::Resume => {
             let request: BoxParams = typed(params)?;
             to_value(&BoxResult {
-                cloud_box: create::resume(state, request.box_id).await?,
+                cloud_box: create::resume(state, request.box_id, starter).await?,
             })
         }
         CloudBoxesAction::Stop => {
@@ -209,6 +223,10 @@ pub(crate) async fn dispatch(
             .await?;
             to_value(&spend)
         }
+        CloudBoxesAction::Costs => {
+            let task_state = state.clone();
+            blocking(move || super::costs::read(&task_state)).await
+        }
         CloudBoxesAction::ProjectSettings => {
             let request: ProjectSettingsParams = typed(params)?;
             let home_project = project::read_home_project(&state, &request.project_id)?;
@@ -271,6 +289,15 @@ pub(crate) async fn dispatch(
             let kit = blocking(move || kit::kit(&task_state)).await??;
             to_value(&kit)
         }
+        CloudBoxesAction::RunStart
+        | CloudBoxesAction::RunRead
+        | CloudBoxesAction::RunStop
+        | CloudBoxesAction::Runs
+        | CloudBoxesAction::RunDrop
+        | CloudBoxesAction::RunLimit
+        | CloudBoxesAction::RunGuide
+        | CloudBoxesAction::RunProject
+        | CloudBoxesAction::RunPurpose => runs::dispatch(state, action, params).await,
         CloudBoxesAction::Other(other) => Err(DomainStateError::bad_request(format!(
             "\"{other}\" is not a Cloud Boxes action."
         ))),

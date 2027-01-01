@@ -20,17 +20,12 @@ use crate::domain::{DomainRepository, DomainStateError};
 pub const COPY_COORDINATOR_SETTINGS_ENDPOINT: &str = "/api/copyCoordinatorSettings";
 
 /// The Playbook switches that copy, with their row titles.
-pub const PLAYBOOK_KEYS: [(&str, &str); 4] = [
-    ("coordinatorUseV2", "Use Coordinator v2"),
+pub const PLAYBOOK_KEYS: [(&str, &str); 2] = [
     (
         "coordinatorContinueWorkersAfterRestart",
         "Continue worker threads after Ghostex closes",
     ),
-    ("coordinatorBoardView", "Coordinator board opens as"),
-    (
-        "chatQuietViewCoordinators",
-        "Coordinators open in Quiet View",
-    ),
+    ("closeFinishedWorkers", "Close finished workers"),
 ];
 
 /// What this computer had before the last copy, for Undo.
@@ -75,7 +70,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 /// "Opus 5.5 · High", else the agent's name.
-fn pick_label(pick: &Value) -> String {
+pub(super) fn pick_label(pick: &Value) -> String {
     let model = text(pick, "modelLabel");
     let effort = text(pick, "effortLabel");
     let agent = short_name(text(pick, "agentLabel"));
@@ -86,19 +81,30 @@ fn pick_label(pick: &Value) -> String {
     }
 }
 
+/// The models a setup names for a kind of work, in order.
+fn models_of(setup: &Value, key: &str) -> Vec<Value> {
+    std::iter::once(&setup["work"][key])
+        .chain(setup["then"][key].as_array().into_iter().flatten())
+        .filter(|pick| !text(pick, "agent").is_empty())
+        .cloned()
+        .collect()
+}
+
+/// "Claude Opus 5.5 · High, then Codex GPT 6.2 Sol · High".
+fn models_label(picks: &[Value]) -> String {
+    picks
+        .iter()
+        .map(pick_label)
+        .collect::<Vec<_>>()
+        .join(", then ")
+}
+
 fn low_label(choice: &str) -> &'static str {
     match choice {
         "switch" => "Switch agent",
         "stay" => "Wait for reset",
         _ => "Ask me",
     }
-}
-
-fn cap_label(cap: &Value) -> String {
-    cap.as_f64().map_or_else(
-        || "No cap".to_string(),
-        |cap| format!("{}% of weekly", cap.round()),
-    )
 }
 
 /// What this computer has that copies.
@@ -108,14 +114,8 @@ fn source(
     settings: Option<&Value>,
 ) -> Result<Value, DomainStateError> {
     let agents = agents_here(repository)?;
-    let (setup, stored) = shared_setup_as_saved(db, &agents)?;
-    let mut setup = setup.to_json();
-    setup["weeklyCap"] = stored
-        .as_ref()
-        .and_then(|stored| stored.get("weeklyCap"))
-        .filter(|cap| cap.is_number())
-        .cloned()
-        .unwrap_or(Value::Null);
+    let (setup, _) = shared_setup_as_saved(db, &agents)?;
+    let setup = setup.to_json();
     let playbook: Map<String, Value> = PLAYBOOK_KEYS
         .iter()
         .map(|(key, _)| (key.to_string(), setting(settings, key)))
@@ -146,7 +146,7 @@ fn plan(
         ));
     }
     let agents = agents_here(repository)?;
-    let (setup, stored) = shared_setup_as_saved(db, &agents)?;
+    let (setup, _) = shared_setup_as_saved(db, &agents)?;
     let here = setup.to_json();
     let mut plan = Plan {
         changes: Vec::new(),
@@ -163,19 +163,26 @@ fn plan(
         ("hard", "focused", "Hard, focused work"),
         ("simple", "simple", "Simple work"),
     ] {
-        let wanted = &source["setup"]["work"][key];
-        let current = &here["work"][key];
-        let same = ["agent", "model", "effort"]
-            .iter()
-            .all(|field| text(wanted, field) == text(current, field));
-        if same || text(wanted, "agent").is_empty() {
+        let wanted = models_of(&source["setup"], key);
+        let current = models_of(&here, key);
+        let ids = |picks: &[Value]| -> Vec<[String; 3]> {
+            picks
+                .iter()
+                .map(|pick| ["agent", "model", "effort"].map(|field| text(pick, field).to_string()))
+                .collect()
+        };
+        if ids(&wanted) == ids(&current) || wanted.is_empty() {
             continue;
         }
-        if find_agent(&agents, text(wanted, "agent")).is_none() {
+        let missing: Vec<&Value> = wanted
+            .iter()
+            .filter(|pick| find_agent(&agents, text(pick, "agent")).is_none())
+            .collect();
+        if let Some(missing) = missing.first() {
             plan.left.push(format!(
                 "{title}: {} isn't installed here, so it stays {}.",
-                short_name(text(wanted, "agentLabel")),
-                pick_label(current)
+                short_name(text(missing, "agentLabel")),
+                models_label(&current)
             ));
             continue;
         }
@@ -183,17 +190,37 @@ fn plan(
             &mut plan,
             "Thread models",
             title,
-            pick_label(current),
-            pick_label(wanted),
+            models_label(&current),
+            models_label(&wanted),
         );
-        let mut work = json!({ "kind": kind, "agent": text(wanted, "agent") });
-        if !text(wanted, "model").is_empty() {
-            work["model"] = json!(text(wanted, "model"));
+        // What isn't named keeps the usual one, so an empty model or effort is left out.
+        let list: Vec<Value> = wanted
+            .iter()
+            .map(|pick| {
+                ["agent", "model", "effort"]
+                    .into_iter()
+                    .filter(|field| !text(pick, field).is_empty())
+                    .map(|field| (field.to_string(), json!(text(pick, field))))
+                    .collect::<Map<_, _>>()
+                    .into()
+            })
+            .collect();
+        plan.setup_changes
+            .push(json!({ "work": { "kind": kind, "list": list } }));
+    }
+    // A computer from before several models answers none.
+    if let Some(wanted) = source["setup"]["carryOn"].as_bool() {
+        let current = here["carryOn"].as_bool().unwrap_or(true);
+        if wanted != current {
+            change(
+                &mut plan,
+                "When usage runs low",
+                "Go on with the next model",
+                shown(&json!(current)),
+                shown(&json!(wanted)),
+            );
+            plan.setup_changes.push(json!({ "carryOn": wanted }));
         }
-        if !text(wanted, "effort").is_empty() {
-            work["effort"] = json!(text(wanted, "effort"));
-        }
-        plan.setup_changes.push(json!({ "work": work }));
     }
     let wanted_low = text(&source["setup"]["lowUsage"], "choice");
     let current_low = text(&here["lowUsage"], "choice");
@@ -230,23 +257,6 @@ fn plan(
                 short_name(label)
             ));
         }
-    }
-    let wanted_cap = source["setup"]["weeklyCap"].clone();
-    let current_cap = stored
-        .as_ref()
-        .and_then(|stored| stored.get("weeklyCap"))
-        .filter(|cap| cap.is_number())
-        .cloned()
-        .unwrap_or(Value::Null);
-    if (wanted_cap.is_null() || wanted_cap.is_number()) && wanted_cap != current_cap {
-        change(
-            &mut plan,
-            "When usage runs low",
-            "Keep every account under",
-            cap_label(&current_cap),
-            cap_label(&wanted_cap),
-        );
-        plan.setup_changes.push(json!({ "weeklyCap": wanted_cap }));
     }
     for (key, title) in PLAYBOOK_KEYS {
         let Some(wanted) = source["settings"].get(key) else {

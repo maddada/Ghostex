@@ -174,6 +174,12 @@ impl GhostexGpuiApp {
                     Some(hud) => {
                         this.gx_store.hud.sources.sidebar_hud = Some(hud);
                         this.gx_store_hud_sources_changed(cx);
+                        // Settings > Agents also lists the agents the HUD leaves out: the ones that
+                        // are off, and the user's own that no new chat offers.
+                        this.dispatch_open_gpui_app_modal_message(
+                            json!({ "type": "agentRosterChanged" }),
+                            cx,
+                        );
                     }
                 }
                 if this.gx_store.hud.local_read.finish() {
@@ -214,7 +220,8 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         // A machine with no tunnel has nobody to ask, as the runtime's request would have failed.
-        let Some(target) = self.gpui_remote_gxserver_request_target(machine_id) else {
+        // Its agents are what a new chat there starts from, so a link's answer counts too.
+        let Some(target) = self.gpui_remote_gxserver_chat_target(machine_id) else {
             return;
         };
         if !self

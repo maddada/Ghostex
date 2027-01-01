@@ -12,8 +12,30 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::board_gxserver::git_actions_and_project_paths::*;
+use crate::app::helpers::board_gxserver::keep_alive::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::browser::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::app::helpers::os_cli::spawn_reaped::*;
+use crate::app::helpers::project::editor_launch::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::tunnel_liveness::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+#[cfg(windows)]
+use crate::app::helpers::remote::windows_client::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::json_helpers::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 pub(crate) fn gpui_remote_gxserver_post_typed_operation(
     target: &GpuiRemoteGxserverRequestTarget,
@@ -67,6 +89,12 @@ pub(crate) fn gpui_remote_gxserver_post_typed_operation(
         });
         return Ok((403, body.to_string()));
     }
+    let transport = crate::app::owner_security::Transport::Remote(target.clone());
+    if let Some(refused) =
+        crate::app::owner_security::page_click_needs_owner(&transport, path, params)
+    {
+        return Ok(refused);
+    }
     // A remote gxserver still starting is waited out like the local one (typed_operations.rs), and
     // a read whose answer the link cut off is asked again on a fresh connection.
     let mut answer = gpui_remote_post_riding_out_cuts(target, path, params, timeout);
@@ -84,7 +112,6 @@ pub(crate) fn gpui_remote_gxserver_post_typed_operation(
     // The app's own sensitive click on that computer: the system prompt now, then the same call
     // with its approval (CDXC:Security 2026-11-08 in app/owner_security/mod.rs).
     if let Ok((status, body)) = &answer {
-        let transport = crate::app::owner_security::Transport::Remote(target.clone());
         if let Some(params) = crate::app::owner_security::approve_own_call(
             &transport, *status, body,
         )
@@ -944,6 +971,7 @@ pub(crate) fn gpui_open_remote_path_in_vscode_remote_ssh_with_command(
     #[cfg(not(windows))]
     {
         let mut command = std::process::Command::new("/usr/bin/env");
+        crate::restore_wayland_display_for_process_command(&mut command);
         command
             .arg(editor_command)
             .arg("--reuse-window")
@@ -982,6 +1010,7 @@ pub(crate) fn gpui_open_remote_path_in_zed_remote_ssh(
             return Err("Configured editor is not available for GPUI remote IDE open.".to_string());
         }
         let mut command = std::process::Command::new("/usr/bin/env");
+        crate::restore_wayland_display_for_process_command(&mut command);
         command
             .arg(target.command)
             .arg(remote_uri)

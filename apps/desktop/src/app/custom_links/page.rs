@@ -23,11 +23,29 @@ use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use serde_json::json;
 
 use super::store::*;
+use crate::app::actions::*;
 use crate::app::claude_web::WebPlace;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::browser_favicon_cache::*;
+use crate::app::helpers::copy_picture::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::browser_profiles::*;
+use crate::app::model::browser_tabs::device_view::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_toolbar_and_media::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::open_outside::{Closed, Leaving};
+use crate::cef;
+use crate::prelude::*;
 
 /// The pane id the Browser toolbar is drawn for on the link page: no Browser pane has it, and the
 /// toolbar's buttons, popups and actions that read a pane hand this one to the link page
@@ -85,8 +103,7 @@ pub(crate) fn custom_link_web_view() -> GpuiCustomView {
 
 impl GhostexGpuiApp {
     pub(crate) fn custom_link_surface(&self) -> Option<Entity<CefSurface>> {
-        self.project_workarea_runtime_cef_surfaces
-            .get(&slot())
+        self.web_place_page(WebPlace::Link)
             .map(|entry| entry.surface.clone())
     }
 
@@ -108,7 +125,9 @@ impl GhostexGpuiApp {
 
     /// Closes the page of a removed link.
     pub(crate) fn forget_custom_link_page(&mut self, cx: &mut gpui::Context<Self>) {
-        self.remove_project_workarea_runtime_cef_surface(slot(), cx);
+        self.in_web_place(WebPlace::Link, cx, |this, cx| {
+            this.remove_project_workarea_runtime_cef_surface(slot(), cx);
+        });
         self.parked_project_workarea_surfaces
             .retain(|parked| parked.slot_key != slot());
         with_page(|page| *page = PageState::default());
@@ -369,13 +388,7 @@ impl GhostexGpuiApp {
                     })
                 });
                 if !injected {
-                    window.push_notification(
-                        gpui_component::notification::Notification::warning(format!(
-                            "{} feedback is not ready on this page.",
-                            BROWSER_FEEDBACK_TOOL_AGENTATION_LABEL
-                        )),
-                        cx,
-                    );
+                    self.say_nothing_to_annotate(cx);
                 }
             }
             BrowserToolbarAction::ProfileMenu => {
@@ -384,7 +397,7 @@ impl GhostexGpuiApp {
                 }
             }
             BrowserToolbarAction::ResetMediaPermissions | BrowserToolbarAction::LendToAgent => {}
-            BrowserToolbarAction::OpenExternally => self.open_custom_link_page_externally(),
+            BrowserToolbarAction::OpenExternally => self.open_custom_link_page_externally(cx),
         }
         cx.notify();
     }
@@ -443,7 +456,9 @@ impl GhostexGpuiApp {
         }
         set_custom_link_page_profile(profile);
         let (address, ..) = self.custom_link_toolbar_page();
-        self.remove_project_workarea_runtime_cef_surface(slot(), cx);
+        self.in_web_place(WebPlace::Link, cx, |this, cx| {
+            this.remove_project_workarea_runtime_cef_surface(slot(), cx);
+        });
         self.parked_project_workarea_surfaces
             .retain(|parked| parked.slot_key != slot());
         with_page(|page| page.address = address);
@@ -492,12 +507,26 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The toolbar's Open Externally on the link page.
-    pub(crate) fn open_custom_link_page_externally(&mut self) {
+    /// The toolbar's Open Externally on the link page, which then closes here
+    /// (CDXC:Browser 2026-12-27 DECISION in app/open_outside.rs).
+    pub(crate) fn open_custom_link_page_externally(&mut self, cx: &mut gpui::Context<Self>) {
         let (address, ..) = self.custom_link_toolbar_page();
-        if !address.is_empty() {
-            let _ = gpui_open_external_http_url(&address);
+        if address.is_empty() {
+            return;
         }
+        let page = self.custom_link_surface();
+        let opened = address.clone();
+        self.open_outside(
+            Leaving::web(address, page.as_ref(), move |this, _, cx| {
+                if this.web_place_open(WebPlace::Link)
+                    && this.custom_link_toolbar_page().0 == opened
+                {
+                    this.close_web_place(WebPlace::Link, cx);
+                }
+                Closed::Done
+            }),
+            cx,
+        );
     }
 
     /// The address field: the page's icon (or the lock or globe), then the address, as the
@@ -620,7 +649,7 @@ impl GhostexGpuiApp {
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.turn_claude_off(cx);
+                    this.close_web_place(WebPlace::Link, cx);
                 }),
             )
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, |window, cx| {

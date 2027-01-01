@@ -15,17 +15,27 @@ use super::{persist::PersistedSessionToken, Principal, SessionRole};
 pub const SESSION_TOKEN_PREFIX: &str = "gxs_";
 /// Prefix of the desktop app's in-memory owner session.
 pub const OWNER_TOKEN_PREFIX: &str = "gxo_";
-/// The environment variable a session's processes read their own token from. The `ghostex` CLI
-/// prefers it over the token file.
-pub const SESSION_TOKEN_ENV: &str = "GHOSTEX_SESSION_TOKEN";
+pub use ghostex_agent_tools::session_token::{
+    FILE_ENV as SESSION_TOKEN_FILE_ENV, IN_FILE as SESSION_TOKEN_IN_FILE,
+    VALUE_ENV as SESSION_TOKEN_ENV,
+};
+
+/// One session's token.
+#[derive(Clone)]
+pub struct SessionToken {
+    pub token: String,
+    /// The file its processes read it from (`session_token_files.rs`), once it has one.
+    pub(super) file: Option<String>,
+    /// `PersistedSessionToken::channel_secret_from_token`.
+    pub(crate) channel_secret_from_token: bool,
+}
 
 #[derive(Default)]
 struct Tokens {
     /// SHA-256 of every live token → who it stands for (lookups never compare raw tokens).
     by_hash: HashMap<String, Principal>,
-    /// `<project id>:<session id>` → its token, so a session started again (or attached through a script that
-    /// may start it) gets the same token its running processes already hold.
-    session_token: HashMap<String, String>,
+    /// `<project id>:<session id>` → the token its running processes hold.
+    session_token: HashMap<String, SessionToken>,
     /// Owner session hashes, oldest first, with their device.
     owner_sessions: Vec<(String, String)>,
     /// Door sessions (review M2 in security/policy.rs): hash, device, lapses at (ms). Never in
@@ -37,8 +47,8 @@ struct Tokens {
 pub const OWNER_SESSIONS_PER_DEVICE: usize = 4;
 
 /*
-CDXC:Security 2026-11-08 WHY:
-A session's token must be issued again unchanged: zmx daemons outlive gxserver restarts and attach scripts start a session only if it is missing, so minting a new token each time would revoke the one the running agent holds. The session's token is therefore kept (in memory and in the 0600 `auth/security.json`) until the session ends. That file is as readable to a same-user program as the token file was, the documented limit of #495; what a session token adds over the token file is the session's identity and its revocation, not secrecy from other programs of the user.
+CDXC:Security 2026-12-26 WHY (replaces 2026-11-08, which kept one token until the session ended):
+A session gets a new token, and its earlier one ends, only when its terminal is really started again: inside the per-session start gate, after nothing of it was found running (zmx/launch.rs `run_zmx_start_command`). A start that finds it running, or can't tell, issues the same token again, because zmx daemons outlive gxserver restarts and the running agent holds that token. The token is therefore kept in memory and in the 0600 `auth/security.json`. Since 2026-12-29 a session reads it from a file of its own whose path stays the same (session_token_files.rs), so what outlived the restart finds the present one there; a script of a session an older gxserver started, which holds the token itself, finds it in `security.json` (ghostex_cli/rpc.rs `present_session_token`). That file is as readable to a same-user program as the token file was, the documented limit of #495; what a session token adds over the token file is the session's identity and its revocation, not secrecy from other programs of the user.
 */
 #[derive(Clone, Default)]
 pub struct SessionTokens {
@@ -61,20 +71,61 @@ impl SessionTokens {
         };
         let key = session_key(project_id, session_id);
         let mut tokens = self.write();
-        if let Some(token) = tokens.session_token.get(&key).cloned() {
-            tokens.by_hash.insert(hash_token(&token), principal);
-            return (token, false);
+        if let Some(held) = tokens.session_token.get(&key).cloned() {
+            tokens.by_hash.insert(hash_token(&held.token), principal);
+            return (held.token, false);
         }
         let token = mint(SESSION_TOKEN_PREFIX);
         tokens.by_hash.insert(hash_token(&token), principal);
-        tokens.session_token.insert(key, token.clone());
+        tokens.session_token.insert(
+            key,
+            SessionToken {
+                token: token.clone(),
+                file: None,
+                channel_secret_from_token: true,
+            },
+        );
         (token, true)
     }
 
     /// A new token for the session, revoking its earlier one.
     pub fn mint_session(&self, project_id: &str, session_id: &str, role: SessionRole) -> String {
-        self.revoke_session(project_id, session_id);
-        self.issue_session(project_id, session_id, role).0
+        let token = mint(SESSION_TOKEN_PREFIX);
+        let held = SessionToken {
+            token: token.clone(),
+            file: self
+                .held(project_id, session_id)
+                .and_then(|earlier| earlier.file),
+            channel_secret_from_token: true,
+        };
+        self.replace_session(project_id, session_id, role, held);
+        token
+    }
+
+    /// Makes `held` the session's only token; it may be the one the session has already.
+    pub(super) fn replace_session(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        role: SessionRole,
+        held: SessionToken,
+    ) {
+        let hash = hash_token(&held.token);
+        let mut tokens = self.write();
+        let earlier = tokens
+            .session_token
+            .insert(session_key(project_id, session_id), held);
+        if let Some(earlier) = earlier {
+            tokens.by_hash.remove(&hash_token(&earlier.token));
+        }
+        tokens.by_hash.insert(
+            hash,
+            Principal::Session {
+                project_id: project_id.to_string(),
+                session_id: session_id.to_string(),
+                role: role.stored(),
+            },
+        );
     }
 
     /// An owner session for the desktop app on `device_id`, after it proved the owner key.
@@ -216,7 +267,9 @@ impl SessionTokens {
     }
 
     pub fn resolve(&self, token: &str) -> Option<Principal> {
-        if !token.starts_with(SESSION_TOKEN_PREFIX) && !token.starts_with(OWNER_TOKEN_PREFIX) {
+        if !ghostex_agent_tools::session_token::is_token(token)
+            && !token.starts_with(OWNER_TOKEN_PREFIX)
+        {
             return None;
         }
         self.inner
@@ -235,14 +288,14 @@ impl SessionTokens {
 
     /// Whether `token` is a live session's own token (`gxs_`).
     pub fn is_session_token(&self, token: &str) -> bool {
-        token.starts_with(SESSION_TOKEN_PREFIX)
+        ghostex_agent_tools::session_token::is_token(token)
             && matches!(self.resolve(token), Some(Principal::Session { .. }))
     }
 
     /// Revokes the session's token; returns the principal it removed.
     pub fn revoke_session(&self, project_id: &str, session_id: &str) -> Vec<Principal> {
         let mut tokens = self.write();
-        let Some(token) = tokens
+        let Some(held) = tokens
             .session_token
             .remove(&session_key(project_id, session_id))
         else {
@@ -250,7 +303,7 @@ impl SessionTokens {
         };
         tokens
             .by_hash
-            .remove(&hash_token(&token))
+            .remove(&hash_token(&held.token))
             .into_iter()
             .collect()
     }
@@ -280,19 +333,23 @@ impl SessionTokens {
         let mut saved: Vec<_> = tokens
             .session_token
             .iter()
-            .filter_map(|(_, token)| match tokens.by_hash.get(&hash_token(token)) {
-                Some(Principal::Session {
-                    project_id,
-                    session_id,
-                    role,
-                }) => Some(PersistedSessionToken {
-                    token: token.clone(),
-                    project_id: project_id.clone(),
-                    session_id: session_id.clone(),
-                    role: *role,
-                }),
-                _ => None,
-            })
+            .filter_map(
+                |(_, held)| match tokens.by_hash.get(&hash_token(&held.token)) {
+                    Some(Principal::Session {
+                        project_id,
+                        session_id,
+                        role,
+                    }) => Some(PersistedSessionToken {
+                        token: held.token.clone(),
+                        project_id: project_id.clone(),
+                        session_id: session_id.clone(),
+                        role: *role,
+                        file: held.file.clone(),
+                        channel_secret_from_token: held.channel_secret_from_token,
+                    }),
+                    _ => None,
+                },
+            )
             .collect();
         saved.sort_by(|a, b| a.session_id.cmp(&b.session_id));
         saved
@@ -302,7 +359,7 @@ impl SessionTokens {
     pub fn restore(&self, saved: Vec<PersistedSessionToken>) {
         let mut tokens = self.write();
         for entry in saved {
-            if !entry.token.starts_with(SESSION_TOKEN_PREFIX) {
+            if !ghostex_agent_tools::session_token::is_token(&entry.token) {
                 continue;
             }
             tokens.by_hash.insert(
@@ -315,19 +372,38 @@ impl SessionTokens {
             );
             tokens.session_token.insert(
                 session_key(&entry.project_id, &entry.session_id),
-                entry.token,
+                SessionToken {
+                    token: entry.token,
+                    file: entry.file,
+                    channel_secret_from_token: entry.channel_secret_from_token,
+                },
             );
         }
     }
 
     /// The token session `session_id` holds now, if it holds one.
-    pub fn token_of(&self, project_id: &str, session_id: &str) -> Option<String> {
+    pub fn held(&self, project_id: &str, session_id: &str) -> Option<SessionToken> {
         self.inner
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .session_token
             .get(&session_key(project_id, session_id))
             .cloned()
+    }
+
+    /// The file session `session_id` reads its token from, named with `name` when it has none yet;
+    /// `None` when the session holds no token.
+    pub(super) fn file_or(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        name: impl FnOnce() -> String,
+    ) -> Option<String> {
+        let mut tokens = self.write();
+        let held = tokens
+            .session_token
+            .get_mut(&session_key(project_id, session_id))?;
+        Some(held.file.get_or_insert_with(name).clone())
     }
 
     /// The `(project id, session id)` of every session that holds a token.

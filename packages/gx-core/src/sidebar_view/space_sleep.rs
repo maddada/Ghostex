@@ -16,13 +16,14 @@
 use std::collections::BTreeSet;
 
 use crate::core::Core;
-use crate::keys::ProjectKey;
+use crate::keys::{ProjectKey, SessionKey};
 
+use super::home_space::HOME_SPACE_ID;
 use super::inputs::SidebarInputs;
 use super::machine_spaces::section_spaces_enabled;
 use super::model::SidebarViewModel;
 use super::reveal::{machine_key, unfiltered};
-use super::spaces::{selection_shows_project, SpaceSelection, SpacesState, OTHER_SPACE_ID};
+use super::spaces::{selection_shows_project, SpaceSelection, OTHER_SPACE_ID};
 
 /// What one of the Space menu's three sleeps acts on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -105,9 +106,24 @@ fn row_is_inactive(row: &super::view::SessionRow) -> bool {
     row.lifecycle_state == "running"
         && row.activity != "working"
         && row.activity != "attention"
+        && !row.finished_turn_held
         && !row.has_question()
         && !row.awaiting_approval
+        && !row.wait_snoozed
         && !row.has_background_work
+}
+
+/// `sidebar_actions::has_busy_threads` of the session a drawn row shows.
+fn has_busy_threads(core: &Core, sidebar_session_id: &str) -> bool {
+    let Some(key) = SessionKey::parse_sidebar_session_id(sidebar_session_id) else {
+        return false;
+    };
+    let Some(loaded) = core.presentation().loaded_live(&key.machine) else {
+        return false;
+    };
+    let mut rows = loaded.server_sessions();
+    rows.find(|row| row.project_id == key.project_id && row.session_id == key.session_id)
+        .is_some_and(|row| crate::sidebar_actions::has_busy_threads(core, &key.machine, row))
 }
 
 /// The plans for `space_id` on the selected machine, or `None` when Spaces are off, the machine
@@ -123,16 +139,11 @@ pub fn plan_space_sleep(
         return None;
     }
     let machine = machine_key(&inputs.ui.selected_machine_id);
-    let spaces = SpacesState::from_wire(
-        &super::workspaces::window_spaces(core.presentation(), inputs, &machine)?.into_owned(),
-    );
-    // The one list files every machine's projects by every machine's Spaces (`merged.rs`).
-    let spaces = match inputs.host.merge_machines && machine.is_local() {
-        true => super::merged::union_spaces_of(core.presentation(), inputs, spaces),
-        false => spaces,
-    };
+    let spaces = super::home_space::row_spaces(core.presentation(), inputs, &machine)?;
     let selection = if space_id == OTHER_SPACE_ID {
         SpaceSelection::Other
+    } else if space_id == HOME_SPACE_ID {
+        SpaceSelection::Home
     } else if spaces.spaces.contains_key(space_id) {
         SpaceSelection::Space(space_id.to_string())
     } else {
@@ -148,13 +159,7 @@ pub fn plan_space_sleep(
         .iter()
         .map(|group| {
             let project = group.space_project.as_ref();
-            selection_shows_project(
-                &selection,
-                &spaces,
-                project.map(|project| project.project_id.as_str()),
-                project.and_then(|project| project.collection_id.as_deref()),
-                project.and_then(|project| project.parent_project_id.as_deref()),
-            )
+            selection_shows_project(&selection, &spaces, project)
         })
         .collect();
 
@@ -176,7 +181,10 @@ pub fn plan_space_sleep(
             if in_space.insert(row.sidebar_session_id.as_str()) {
                 plans.space.session_ids.push(row.sidebar_session_id.clone());
             }
-            if row_is_inactive(row) && inactive_seen.insert(row.sidebar_session_id.as_str()) {
+            if row_is_inactive(row)
+                && !has_busy_threads(core, &row.sidebar_session_id)
+                && inactive_seen.insert(row.sidebar_session_id.as_str())
+            {
                 plans
                     .inactive
                     .session_ids

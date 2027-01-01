@@ -1,5 +1,6 @@
 //! What the Unified sidebar draws, as the store installs it.
 
+use crate::app::native_sidebar::project_tile::ProjectMark;
 use std::sync::Arc;
 
 use ghostex_gx_core::SessionRow;
@@ -18,8 +19,8 @@ pub(crate) struct UnifiedCard {
     /// reuses.
     pub(crate) session: Arc<NativeSidebarSession>,
     pub(crate) row: Arc<SessionRow>,
-    /// The repository's icon, from whichever machine's project has one.
-    pub(crate) repo_icon: Option<Arc<gpui::Image>>,
+    /// The repository's icon (gx-core unified_sidebar/repo_icon.rs picks whose).
+    pub(crate) repo_icon: Option<ProjectMark>,
     pub(crate) repo_label: String,
     /// gx-core `RepoIdentity::key`: the group a pinned card is dragged within.
     pub(crate) repo_key: String,
@@ -71,6 +72,12 @@ pub(crate) struct UnifiedGroupView {
     /// Its own Working, Snoozed and Parked; an empty shelf is left out.
     pub(crate) shelves: Vec<UnifiedShelfView>,
     pub(crate) count: usize,
+    /// The user swiped to it in Ghostex Flow, which brings no cards into the list.
+    pub(crate) swiped_to: bool,
+    /// It is only its folded header, listed while they are there.
+    pub(crate) passing: bool,
+    /// Its icon, which its first card has otherwise.
+    pub(crate) icon: Option<ProjectMark>,
     /// The computers that have the project, as `(name, machine id)`, for the header's tooltip
     /// (groups.rs): only when it is on more than one, or only on another one.
     pub(crate) machines: Vec<(String, String)>,
@@ -130,7 +137,7 @@ pub(crate) struct UnifiedSidebarSnapshot {
     /// Some machine has a project, so an empty list is not the first run.
     pub(crate) has_projects: bool,
     /// The icons of the picked repositories that have one, for their chips.
-    pub(crate) repo_icons: std::collections::HashMap<String, Arc<gpui::Image>>,
+    pub(crate) repo_icons: std::collections::HashMap<String, ProjectMark>,
     /// The project whose Project sidebar menu each repository's row opens: its main checkout, on
     /// this computer when it has one, as a sidebar group id.
     pub(crate) repo_menu_groups: std::collections::HashMap<String, String>,

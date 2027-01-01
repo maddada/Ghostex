@@ -4,7 +4,7 @@ Ghostex includes the third-party software below. Each part keeps its own licence
 
 ## Ghostty
 
-The terminal engine (on macOS through GhosttyKit) and its zsh shell integration, vendored in `.dependencies/ghostty/` from <https://github.com/ghostty-org/ghostty> at the commit in `.dependencies/ghostty-patches/UPSTREAM`, MIT:
+The terminal engine and its zsh shell integration, vendored in `.dependencies/ghostty/` from <https://github.com/ghostty-org/ghostty> at the commit in `.dependencies/ghostty-patches/UPSTREAM`, MIT:
 
 ```
 MIT License
@@ -146,6 +146,54 @@ The computer icons for Manjaro, EndeavourOS, CachyOS, Linux Mint, Pop!_OS, openS
 
 The NixOS logo is the NixOS project's, from <https://brand.nixos.org/logos/nixos-logomark-black-flat-minimal.svg>, licensed CC BY 4.0 (<https://creativecommons.org/licenses/by/4.0/>); it was made monochrome and scaled.
 
+## Agent logos
+
+The logos of the coding agents (`packages/core-ui/assets/*.svg`, drawn by the desktop app, the web app and the phone). They show which agent a chat runs. Most are their makers' trademarks: those come with brand rules, not with an open-source licence, and Ghostex is not made or endorsed by these companies. Looked up on 1 January 2027; the comparison with each source and the makers' terms in their own words are in the phone app's repository, `third-party/agent-logos/`. A new logo gets a line here.
+
+- `amp-cli.svg` (Amp): Amp's press kit, <https://ampcode.com/press-kit>.
+- `antigravity-cli.svg` (Google Antigravity): Google's Antigravity mark, <https://antigravity.google/>, in one colour.
+- `claude.svg` (Claude): Bootstrap Icons 1.13.2 (MIT, Copyright (c) 2019-2024 The Bootstrap Authors), <https://github.com/twbs/icons/tree/v1.13.2>; Anthropic's trademark.
+- `codex.svg` (Codex): the OpenAI Blossom from gilbarbara/logos at 875d71c (CC0 1.0), <https://github.com/gilbarbara/logos>; OpenAI's trademark.
+- `command-code.svg` (Command Code): the "command" icon of Feather 4.29.2 (MIT, Copyright (c) 2013-2023 Cole Bemis), <https://github.com/feathericons/feather/tree/v4.29.2>.
+- `copilot.svg` (GitHub Copilot): the svgl collection at 69f2cee (MIT, Copyright (c) 2022 Pablo Hdez), <https://github.com/pheralb/svgl>; GitHub's trademark.
+- `cursor-cli.svg` (Cursor): Cursor's brand assets, <https://cursor.com/brand>.
+- `dsh.svg` (DeepSeek): DeepSeek's whale, <https://www.deepseek.com/>; the exact file was not found.
+- `empryo.svg` (Empryo): Empryo's website, <https://empryo.com/>.
+- `factory-droid.svg` (Factory Droid): Factory's website icon, <https://factory.ai/favicon.svg>.
+- `freebuff.svg` (Freebuff): Freebuff's mark, <https://freebuff.com/>, with square corners; the exact file was not found.
+- `fx.svg` (fx): fx's website, <https://fx.sh/>.
+- `grok-build.svg` (Grok): Grok's website icon, <https://grok.com/images/favicon.svg>.
+- `mastra.svg` (Mastra): Mastra's website icon, <https://mastra.ai/favicon/new-brand/icon.svg>.
+- `neon.svg` (Neon): Neon's brand page, <https://neon.com/brand>.
+- `opencode.svg` (OpenCode): OpenCode's brand page, <https://opencode.ai/brand>, in blue.
+- `pi.svg` (Pi): Pi's website, <https://pi.dev/logo.svg>, in one colour.
+- `acp.svg` and `claude-cloud.svg`: Tabler Icons 3.52.0 (MIT, Copyright (c) 2020-2026 Paweł Kuna), <https://github.com/tabler/tabler-icons>.
+- `muse.svg` (Muse Code): Lobe Icons 1.107.0 (MIT, Copyright (c) 2023 LobeHub), <https://github.com/lobehub/lobe-icons>.
+
+Origin not found, so no licence is known for these drawings. Most are not the maker's own logo: `browser.svg`, `codebuddy.svg`, `devin.svg`, `gemini.svg`, `hermes-agent.svg`, `kimi.svg`, `kiro.svg`, `omp.svg`, `openclaude.svg`, `qoder.svg`, `rovo-dev.svg`, `zcode.svg`.
+
+The MIT licence of the collections named above, each with its own copyright line:
+
+```
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## JetBrains Mono
 
 The JetBrains Mono Regular 2.304 font the browser build bundles (`apps/gpui-web/fonts/JetBrainsMono-Regular.ttf`), and the 13 character bitmaps the desktop app draws theme artwork with in the ASCII style (`ASCII_GLYPHS` in `apps/desktop/src/app/helpers/window_art.rs`, rendered from that font and scaled down), and the digits of JetBrains Mono Bold (as patched by Nerd Fonts) the tray icon draws its badge with (`apps/tray-helper/assets/JetBrainsMonoNerdFont-Bold-Digits.ttf`, a subset holding only 0 to 9). <https://github.com/JetBrains/JetBrainsMono>, SIL Open Font License 1.1:
@@ -284,13 +332,37 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Hex (its Linux install script and its icon)
+
+Ghostex sets up Hex, the dictation app, by downloading the maker's own release when you press Install. Two pieces of Hex are included here: its Linux install script (`server/src/managed_tools/hex_setup/install-linux.sh`) and its app icon (`apps/desktop/assets/modals/hex-setup/hex.webp`), from <https://github.com/anomalyco/hex> 3.9.1, MIT:
+
+```
+MIT License
+
+Copyright (c) 2026 Christopher Langton
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## voxl, x264, Opus and libyuv (the remote screen helper only)
 
-`ghostex-screen` (apps/screen-helper), the separate program that streams a computer's screen for Remote screen, is built on voxl and links x264, so it is under the GPL. It is started by gxserver as its own process and is not part of gxserver or the app, which stay under the MIT licence. Release packages link the libraries below into it. It ships in:
-
-- macOS: GhostexScreen.app, inside the gxserver package (Contents/Resources/Web/gxserver), with its licence files in GhostexScreen.app/Contents/Resources.
-- Linux: gxserver/bin in the app's folder, with its licence files beside it.
-- Windows: resources/native in the app's folder, with its licence files beside it.
+`ghostex-screen` (apps/screen-helper), the separate program that streams a computer's screen for Remote screen, is built on voxl and links x264, so it is under the GPL. It is started by gxserver as its own process and is not part of gxserver or the app, which stay under the MIT licence. The copies Ghostex publishes link the libraries below into it. It is not in the app's packages: Ghostex downloads it, with its licence files, the first time a computer shares its screen, as the `screen-helper` component of <https://github.com/maddada/ghostex-components/releases>. On macOS it is GhostexScreen.app, with the licence files in its Contents/Resources; on Linux and Windows they sit beside the program. (Packages through 14.3.0 carried it beside gxserver.)
 
 The licence files are LICENSE.ghostex-screen (the GPL, versions 2 and 3, and where to get the source), SOURCES.ghostex-screen (the exact versions in that copy and links to their source), LICENSE.voxl, LICENSE.opus and, on Windows, LICENSE.libyuv.
 
@@ -300,9 +372,28 @@ The licence files are LICENSE.ghostex-screen (the GPL, versions 2 and 3, and whe
 - Opus, <https://opus-codec.org>, BSD-3-Clause, Copyright (c) the Xiph.Org Foundation and the Opus contributors. It comes from the same places as x264. The Linux app also contains it (the copy in the opusic-sys crate), to play the sound of the computer it views; LICENSE.opus covers both.
 - libyuv, <https://chromium.googlesource.com/libyuv/libyuv>, BSD-3-Clause, Copyright 2011 The LibYuv Project Authors. Windows only, from vcpkg.
 
+## mermaid-rs-renderer, RaTeX and the KaTeX fonts (diagrams and maths)
+
+The library that draws Mermaid diagrams and maths formulas is not in the app's packages: Ghostex downloads it the first time it shows one, as the `diagrams-maths` component of <https://github.com/maddada/ghostex-components/releases>. Its licence texts are in the component's NOTICE.md (tooling/diagrams-maths/NOTICE.md).
+
+- mermaid-rs-renderer, <https://github.com/1jehuang/mermaid-rs-renderer>, MIT.
+- RaTeX, <https://github.com/erweixin/RaTeX>, MIT.
+- The KaTeX fonts, <https://github.com/KaTeX/katex-fonts>, SIL Open Font License 1.1.
+
+## libvpx and Opus (the Mac's video converter only)
+
+`ghostex-video-convert` (packages/video-convert) makes the videos of a page playable on a Mac without ffmpeg. It is not in the app's packages: Ghostex downloads it the first time a video needs it, as the `video-converter` component of <https://github.com/maddada/ghostex-components/releases>. Its licence texts are in the component's NOTICE.md (packages/video-convert/NOTICE.md).
+
+- libvpx, <https://chromium.googlesource.com/webm/libvpx>, BSD-3-Clause, Copyright (c) 2010 The WebM Project authors.
+- Opus, <https://opus-codec.org>, BSD-3-Clause, Copyright (c) the Xiph.Org Foundation and the Opus contributors.
+
+## Chromium Embedded Framework (the built-in browser)
+
+The browser component Ghostex downloads is the Chromium Embedded Framework, <https://github.com/chromiumembedded/cef>, BSD-3-Clause, with Chromium, <https://www.chromium.org>, BSD-3-Clause and the licences listed at `chrome://credits`. The exact version and the archives it is packed from are in `apps/desktop/cef-distribution.json`. The build is made by <https://github.com/anomalyco/cef-builds> from the unchanged sources of that version, with the H.264 and AAC decoders of Chromium's FFmpeg turned on. FFmpeg, <https://ffmpeg.org>, is under the LGPL, version 2.1 or later; its source is the `third_party/ffmpeg` of that Chromium version, and the build settings are the `.args.gn` files beside the archives.
+
 ## Ghostex terminal palettes
 
-The Ghostex terminal palettes (Settings > Themes > Terminal colours), from the theme projects below. The files, their sources and how the adapted ones were written are listed in `.dependencies/theme-presets/README.md`.
+The Ghostex terminal palettes (Settings > Terminal > Power User Flags), from the theme projects below. The files, their sources and how the adapted ones were written are listed in `.dependencies/theme-presets/README.md`.
 
 ### Catppuccin (Mocha, Macchiato, Frappé, Latte)
 

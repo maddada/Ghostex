@@ -58,6 +58,51 @@ fn page_id_param(body: &Value) -> Result<String, DomainStateError> {
         .ok_or_else(|| DomainStateError::bad_request("This call requires pageId."))
 }
 
+/// The chat that sent a page: the worker a coordinator's chat got it from (`fromThread`), with what
+/// opens its chat, else the chat that published it. `None` when that chat is gone from this computer;
+/// one on another computer goes by the name it had when it sent the page.
+fn page_sender(state: &AppState, record: &Value, project: &str, session: &str) -> Option<Value> {
+    let said = |session: &Value| {
+        (
+            crate::coordinators::session_title_of(session),
+            text(session, "agentId").to_string(),
+        )
+    };
+    let from = &record["fromThread"];
+    let (from_project, from_session) = (text(from, "projectId"), text(from, "sessionId"));
+    if from_project.is_empty() || from_session.is_empty() {
+        let (title, agent) = said(&crate::switch_requests::lookup_session(
+            state, project, session,
+        )?);
+        return Some(json!({ "title": title, "agent": agent }));
+    }
+    let server = text(from, "globalRef")
+        .split(':')
+        .next()
+        .unwrap_or_default();
+    let elsewhere = !server.is_empty() && server != state.metadata.server_id.as_str();
+    let (title, agent) = if elsewhere {
+        (text(from, "title").to_string(), String::new())
+    } else {
+        said(&crate::switch_requests::lookup_session(
+            state,
+            from_project,
+            from_session,
+        )?)
+    };
+    Some(json!({
+        "title": title,
+        "agent": agent,
+        "serverId": if elsewhere { server } else { "" },
+        "projectId": from_project,
+        "sessionId": from_session,
+    }))
+}
+
+fn text<'a>(value: &'a Value, name: &str) -> &'a str {
+    value[name].as_str().unwrap_or_default()
+}
+
 /// `/api/readVisualPageSource` `{pageId}`: `{pageId, refreshable, changed, questionsLeft}`.
 /// `refreshable` says the page knows its file and the file is there; `changed` that the file
 /// changed since the page was published or last refreshed; `questionsLeft` that a question on it
@@ -71,7 +116,8 @@ fn page_id_param(body: &Value) -> Result<String, DomainStateError> {
 /// `createdAtMs` when it was published, in milliseconds since the epoch, null when its record has no
 /// time (added 2026-11-25 for the page window's ⋯ menu). With `"questions": true` in the request it
 /// also answers `questions`, the page's questions as the chat's answers receipt shows them
-/// (`page_questions_json`; added 2026-12-21, so an older gxserver leaves it out).
+/// (`page_questions_json`; added 2026-12-21, so an older gxserver leaves it out), and with
+/// `"numbers": true` `numbers`, what each section number on the page stands for (added 2026-12-26).
 pub(crate) fn handle_read_http(
     state: &AppState,
     endpoint_path: String,
@@ -148,19 +194,35 @@ pub(crate) fn handle_read_http(
             answered,
         )
     });
+    // Who sent the page, for the page window's menu (added 2026-12-28).
+    let sender = project_id
+        .as_deref()
+        .zip(session_id.as_deref())
+        .and_then(|(project, session)| page_sender(state, record.as_deref()?, project, session));
     let mut answer = json!({
         "pageId": id,
+        "exists": record.is_some(),
+        "retired": record.as_deref().and_then(|record| record.get("retiredAt")).is_some(),
         "refreshable": source.is_some(),
         "changed": changed,
         "questionsLeft": questions_left,
         // Answered anywhere: a hidden page's pill goes (desktop `note_answered`, the
         // phone's hiddenPages.ts).
         "answered": answered,
+        // `sent` or `takenBack`, for Take back answer and Put answer back in the page's menu
+        // (added 2026-12-26; an older gxserver leaves it out).
+        "answerState": record.as_deref().and_then(|record| {
+            super::take_back::answer_state(
+                record,
+                questions.as_ref().is_some_and(|questions| !questions.is_empty()),
+            )
+        }),
         "questionsAnswered": counts.map(|(answered, _)| answered),
         "questionsTotal": counts.map(|(_, total)| total),
         "questionsSent": record.as_deref().filter(|_| !answered).map_or(0, super::cards::sent_count),
         "projectId": project_id,
         "sessionId": session_id,
+        "sender": sender,
         "starred": starred,
         "createdAtMs": created_at_ms,
         "seenOnly": seen_only,
@@ -170,11 +232,35 @@ pub(crate) fn handle_read_http(
         "withdrawUndoUntilMs": action_info.as_ref().and_then(|info| info.withdraw_undo_until_ms),
         "updating": action_info.as_ref().and_then(|info| info.updating.as_ref()),
         "target": action_info.as_ref().and_then(|info| info.target.as_ref()).map(|t| t.to_json()),
+        // A change request that never reached the agent, for the app's box to bring back.
+        "changeUnsent": record.as_deref().and_then(super::change_send::unsent_words),
+        // The chat a change request goes to, for the app's own "Ask for changes" box
+        // (apps/desktop/src/app/page_change_box.rs). Only this signed-in call says it: the page's
+        // own `target` has no ids (added 2026-12-24; an older gxserver leaves it out).
+        "changeTarget": action_info
+            .as_ref()
+            .and_then(|info| info.target.as_ref())
+            .filter(|target| target.can_ask_for_changes)
+            .map(|target| json!({
+                "serverId": target.server_id,
+                "projectId": target.project_id,
+                "sessionId": target.session_id,
+                "sameComputer": target.server_id == state.metadata.server_id.as_str(),
+            })),
     });
     let wants_questions = read_domain_rpc_params(body)
         .ok()
         .and_then(|params| params.get("questions").and_then(Value::as_bool))
         == Some(true);
+    let wants_numbers = read_domain_rpc_params(body)
+        .ok()
+        .and_then(|params| params.get("numbers").and_then(Value::as_bool))
+        == Some(true);
+    if wants_numbers {
+        answer["numbers"] = super::store::read_page(&state.paths.root_dir, &id)
+            .map(|html| section_numbers_json(&String::from_utf8_lossy(&html)))
+            .unwrap_or(Value::Null);
+    }
     if wants_questions {
         answer["questions"] = page_questions_json(questions.as_deref().map(Vec::as_slice));
     }
@@ -214,6 +300,20 @@ fn page_questions_json(questions: Option<&[super::questions::PageQuestion]>) -> 
             })
             .collect(),
     )
+}
+
+/// A page's numbered headings in reading order (section_numbers.rs).
+pub(super) fn section_numbers_json(html: &str) -> Value {
+    super::section_numbers(html)
+        .into_iter()
+        .map(|number| {
+            json!({
+                "number": number.number,
+                "title": number.title,
+                "line": number.line(),
+            })
+        })
+        .collect()
 }
 
 /// `/api/refreshVisualPage` `{pageId}`: prepares the page's file again and serves it at the same
@@ -259,12 +359,22 @@ pub(crate) fn handle_refresh_http(
             fs::read_to_string(source)
                 .map_err(|error| format!("Could not read {}: {error}", source.display()))
         })
-        .and_then(|html| prepare_page(&html, source.parent().unwrap_or(Path::new("/"))));
+        .and_then(|html| match super::doubled_page_refusal(&html) {
+            Some(refusal) => Err(refusal),
+            None => prepare_page(&html, source.parent().unwrap_or(Path::new("/"))),
+        });
     let prepared = match prepared {
         Ok(prepared) => prepared,
         Err(message) => return refused(endpoint_path, request_id, "badRequest", &message),
     };
-    match replace_page_html(state_dir, &id, &prepared.html, modified) {
+    let html = super::question_numbers::numbered(
+        state,
+        record.get("sessionRef").and_then(Value::as_str),
+        &id,
+        &super::one_question::as_kept(&record, prepared.html),
+        source,
+    );
+    match replace_page_html(state_dir, &id, &html, modified) {
         Ok(()) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
@@ -296,4 +406,25 @@ fn refused(
             message: message.to_string(),
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::store::{note_retired, read_record_shared, write_page};
+    use serde_json::Value;
+
+    #[test]
+    fn record_exists_and_retired_flags_match_page_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = "0123456789abcdef0123456789abcdef";
+        assert!(read_record_shared(dir.path(), missing).is_none());
+
+        let id = write_page(dir.path(), "Open page", "<p>hello</p>", None, None).unwrap();
+        let open = read_record_shared(dir.path(), &id).unwrap();
+        assert!(open.get("retiredAt").is_none());
+
+        note_retired(dir.path(), &id);
+        let retired = read_record_shared(dir.path(), &id).unwrap();
+        assert!(retired.get("retiredAt").and_then(Value::as_str).is_some());
+    }
 }

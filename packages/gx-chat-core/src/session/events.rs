@@ -11,16 +11,17 @@ use crate::session::apply::{
     apply_selected_options,
 };
 use crate::session::constants::{
-    INITIAL_LIMIT, INITIAL_STALL_THRESHOLD_MS, MAX_AUTOMATIC_RECONNECTS, MAX_LIMIT,
-    STALL_CHECK_INTERVAL_MS, STALL_THRESHOLD_MS, TIMER_READ_DEADLINE, TIMER_RESYNC_FOLLOW_UP,
-    TIMER_RESYNC_RETRY, TIMER_SEED_RETRY, TIMER_STALL, TIMER_TERMINAL_TOOL_HOLD,
+    initial_stall_threshold_ms, INITIAL_LIMIT, MAX_LIMIT, STALL_CHECK_INTERVAL_MS,
+    STALL_THRESHOLD_MS, TIMER_READ_DEADLINE, TIMER_RESYNC_FOLLOW_UP, TIMER_RESYNC_RETRY,
+    TIMER_SEED_RETRY, TIMER_STALL, TIMER_TERMINAL_TOOL_HOLD,
 };
 use crate::session::fold::{fold_state, FoldedSnapshot, StateCarrier};
 use crate::session::frame_publish::{side_state_moves, FrameIdentity};
 use crate::session::pagination::{page_has_more, PageBoundary};
 use crate::session::reads::{
-    arm_read_deadline, expire_overdue_reads, fail_read, inside_seed_window, issue_read, parse_read,
-    request_resync, schedule_resync_follow_up, schedule_seed_retry, take_read,
+    arm_read_deadline, asking, expire_overdue_reads, fail_read, inside_seed_window, issue_read,
+    open_reads, parse_read, request_resync, schedule_resync_follow_up, schedule_seed_retry,
+    take_read,
 };
 use crate::session::stream::{
     accept_authoritative_frame, accept_sequenced_frame, snapshot_is_stale, Verdict,
@@ -73,12 +74,7 @@ fn kept_sends_changed(state: &ChatState) -> bool {
     if state.pending.sends.is_empty() {
         return !state.messages.persisted_send_ids.is_empty();
     }
-    let mut kept = state
-        .pending
-        .sends
-        .iter()
-        .filter(|send| crate::session::persistence::keeps(send))
-        .map(|send| &send.id);
+    let mut kept = crate::session::persistence::sends_to_keep(state).map(|send| &send.id);
     let mut written = state.messages.persisted_send_ids.iter();
     loop {
         match (kept.next(), written.next()) {
@@ -187,6 +183,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(in_chat) = settings.inbox_reply_in_chat {
                 state.core.inbox_reply_in_chat = in_chat;
             }
+            if let Some(in_chat) = settings.answer_tap_in_chat {
+                state.core.answer_tap_in_chat = in_chat;
+            }
             if let Some(session_only) = settings.model_picks_session_only {
                 state.core.model_picks_session_only = session_only;
             }
@@ -201,11 +200,14 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(enabled) = settings.tool_cards {
                 crate::transcript::tool_card::set_enabled(&mut state.transcript_view, enabled);
             }
-            if let Some(detailed) = settings.detailed_default {
-                state.transcript_view.detailed_default = detailed;
+            if let Some(level) = crate::transcript::view_level::default_from(settings) {
+                state.transcript_view.default_level = level;
             }
             if let Some(look) = &settings.chat_look {
                 crate::transcript::chat_look::apply_from_host(&mut state.transcript_view, look);
+            }
+            if let Some(draws) = settings.draws_bubbles {
+                state.transcript_view.draws_bubbles = draws;
             }
             if let Some(quiet) = settings.quiet_view {
                 crate::transcript::quiet_view::apply_from_host(state, quiet);
@@ -344,6 +346,7 @@ pub fn boot_read(
     // where the two settings FIRST arrive, before any push. Without it the core masked no account
     // text until a `chatSettings` broker message came, which on a real session never does.
     if let Ok(settings) = serde_json::from_value::<ChatSettings>(read.chat_settings.clone()) {
+        let default_level = crate::transcript::view_level::default_from(&settings);
         state.core.hide_account_emails = settings.hide_account_emails;
         state.core.title = settings.title;
         if let Some(screenshot_mode) = settings.screenshot_mode {
@@ -373,6 +376,9 @@ pub fn boot_read(
         if let Some(in_chat) = settings.inbox_reply_in_chat {
             state.core.inbox_reply_in_chat = in_chat;
         }
+        if let Some(in_chat) = settings.answer_tap_in_chat {
+            state.core.answer_tap_in_chat = in_chat;
+        }
         if let Some(session_only) = settings.model_picks_session_only {
             state.core.model_picks_session_only = session_only;
         }
@@ -387,11 +393,14 @@ pub fn boot_read(
         if let Some(enabled) = settings.tool_cards {
             crate::transcript::tool_card::set_enabled(&mut state.transcript_view, enabled);
         }
-        if let Some(detailed) = settings.detailed_default {
-            state.transcript_view.detailed_default = detailed;
+        if let Some(level) = default_level {
+            state.transcript_view.default_level = level;
         }
         if let Some(look) = &settings.chat_look {
             crate::transcript::chat_look::apply_from_host(&mut state.transcript_view, look);
+        }
+        if let Some(draws) = settings.draws_bubbles {
+            state.transcript_view.draws_bubbles = draws;
         }
         if let Some(quiet) = settings.quiet_view {
             crate::transcript::quiet_view::apply_from_host(state, quiet);
@@ -518,7 +527,19 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
             rebuilt = whole;
             &rebuilt
         }
-        crate::session::thread_patch::Resolved::Lost => return resubscribe(state, context),
+        crate::session::thread_patch::Resolved::Lost => {
+            if state.session.coordinator_threads_resync_in_flight {
+                return Vec::new();
+            }
+            // Re-subscribe on the socket (`Effect::Reconnect` -> fresh `subscribeSessionChat`
+            // without `resume`) so gxserver sends an authoritative snapshot with the full
+            // `coordinatorThreads` list and resets its per-socket patch base. Guard against
+            // queued in-flight patched frames triggering a reconnect/resubscribe storm.
+            state.session.coordinator_threads_resync_in_flight = true;
+            let mut effects = vec![Effect::Reconnect];
+            effects.extend(resubscribe(state, context));
+            return effects;
+        }
     };
     // CDXC:SessionChat 2026-09-22 WHY:
     // An authoritative frame behind the one already accepted, on the same daemon generation, is a
@@ -598,6 +619,7 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
                     state.session.session_agent_id.clone(),
                     state.session.available_agents.clone(),
                     state.session.switchable_agents.clone(),
+                    state.session.chat_agents.clone(),
                 );
                 apply_draft_agent_carriage(state, &own);
                 moved |= carries_new_agents(&own)
@@ -606,6 +628,7 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
                             state.session.session_agent_id.clone(),
                             state.session.available_agents.clone(),
                             state.session.switchable_agents.clone(),
+                            state.session.chat_agents.clone(),
                         );
             }
             apply_authoritative(state, &own, true, true, context);
@@ -812,7 +835,10 @@ fn rpc_settled(
                 return Vec::new();
             }
             match request.kind {
-                ReadKind::Seed if request.light => light_seed_settled(state, &read, context),
+                ReadKind::Seed if request.light => {
+                    let took_ms = context.now_ms - request.started_at_ms;
+                    light_seed_settled(state, &read, took_ms, context)
+                }
                 ReadKind::Seed => seed_read_settled(state, &read, context),
                 ReadKind::Resync => resync_read_settled(state, &read, context),
                 ReadKind::Page => page_read_settled(state, &read, &request, context),
@@ -838,6 +864,16 @@ fn rpc_settled(
             effects
         }
     }
+}
+
+/// Puts the one read of a chat with no window on its state (`crate::headless`): the seed read of a
+/// chat that is asked for nothing else.
+pub(crate) fn read_once(
+    state: &mut ChatState,
+    read: &ghostex_gx_protocol::ReadSessionChatResult,
+    context: &ChatContext,
+) {
+    seed_read_settled(state, read, context);
 }
 
 /// The seed read's answer. The seed transcript is outranked by the first snapshot or replacement
@@ -894,6 +930,7 @@ fn seed_read_settled(
 fn light_seed_settled(
     state: &mut ChatState,
     read: &ghostex_gx_protocol::ReadSessionChatResult,
+    took_ms: f64,
     context: &ChatContext,
 ) -> Vec<Effect> {
     if state.messages.position.frame_arrived
@@ -907,9 +944,24 @@ fn light_seed_settled(
     }
     // A saved copy at the very place Ghostex reports is the chat as it is now, even when no
     // snapshot follows (a resumed subscription that was already current sends none).
-    if state.messages.position.epoch == Some(read.epoch) && state.messages.position.seq == read.seq
+    // Epoch 0 is no place: gxserver answers it for every chat that nothing follows.
+    if read.epoch != 0
+        && state.messages.position.epoch == Some(read.epoch)
+        && state.messages.position.seq == read.seq
     {
         crate::extras::saved_copy::confirmed(state);
+    }
+    // Only brings the full seed forward: once its timer fired, it is on its way already.
+    let fallback = crate::session::constants::TIMER_LIGHT_SEED_FALLBACK;
+    if read.epoch == 0
+        && !state.messages.position.frame_arrived
+        && state.core.timers.is_armed(fallback)
+    {
+        let grace_ms = (took_ms * 2.0).clamp(
+            crate::session::constants::LIGHT_SEED_UNFOLLOWED_GRACE_MS as f64,
+            crate::session::constants::LIGHT_SEED_GRACE_MS as f64,
+        );
+        state.core.timers.arm(fallback, context.now_ms, grace_ms);
     }
     let before = FrameIdentity::capture(state);
     let moved = carries_new_agents(read);
@@ -971,10 +1023,18 @@ fn apply_read_result(
     let before = FrameIdentity::capture(state);
     let moved = side_state_moves(state, read.lifecycle.as_ref(), true, &read.state)
         || carries_new_agents(read);
+    // The chat's gxserver can have gone back to an older version since the last read.
+    state.core.answer_tap_supported = read.answer_tap_in_chat.is_some();
     apply_draft_agent_carriage(state, read);
     let folded = fold_state(state.messages.snapshot.as_ref(), StateCarrier::Read(read));
     apply_authoritative(state, read, true, true, context);
     state.messages.snapshot = Some(folded);
+    // CDXC:SessionChat 2026-12-29 WHY: only frames bumped this, so a chat that loaded by its read
+    // alone (a sleeping one: nothing follows it, so no snapshot comes) never got a saved copy and
+    // opened empty the next time its computer was slow. An answer without rows keeps the copy.
+    if !read.messages.is_empty() {
+        state.messages.authoritative_revision += 1;
+    }
     if moved || before != FrameIdentity::capture(state) {
         state.core.request_render();
     }
@@ -984,11 +1044,11 @@ fn apply_read_result(
 /// freshly parsed array.
 fn carries_new_agents(read: &ghostex_gx_protocol::ReadSessionChatResult) -> bool {
     read.available_agents.is_some()
-        || read
-            .switchable_agents
-            .as_ref()
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|rows| !rows.is_empty())
+        || [&read.switchable_agents, &read.chat_agents]
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_array)
+            .any(|rows| !rows.is_empty())
 }
 
 /// The resync read's answer.
@@ -1121,7 +1181,8 @@ fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     if state.core.timer_fired(TIMER_READ_DEADLINE) {
         effects.extend(expire_overdue_reads(state, context));
     }
-    if state.core.timer_fired(TIMER_SEED_RETRY) {
+    // A read that is still open brings the rows, or arms the next try itself when it fails.
+    if state.core.timer_fired(TIMER_SEED_RETRY) && !asking(state) {
         // Once a frame has landed the transcript is on screen, and the seed is asked again only
         // for the agent (`reads::fail_read`): one row is enough.
         effects.push(if state.messages.position.frame_arrived {
@@ -1131,12 +1192,22 @@ fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         });
     }
     // A light seed's fallback has nothing to bring once a frame has landed.
-    if state
-        .core
-        .timer_fired(crate::session::constants::TIMER_LIGHT_SEED_FALLBACK)
-        && !state.messages.position.frame_arrived
-    {
-        effects.push(issue_read(state, context, ReadKind::Seed, None));
+    let fallback = crate::session::constants::TIMER_LIGHT_SEED_FALLBACK;
+    if state.core.timer_fired(fallback) && !state.messages.position.frame_arrived {
+        if !asking(state) {
+            // After a light seed that failed, the retry it armed is the one that asks.
+            if !state.core.timers.is_armed(TIMER_SEED_RETRY) {
+                effects.push(issue_read(state, context, ReadKind::Seed, None));
+            }
+        } else if open_reads(state).any(|read| read.light) {
+            // Not even the one row was answered yet: a second read only adds to what keeps that
+            // computer busy.
+            state.core.timers.arm(
+                fallback,
+                context.now_ms,
+                crate::session::constants::LIGHT_SEED_GRACE_MS as f64,
+            );
+        }
     }
     if state.core.timer_fired(TIMER_RESYNC_RETRY) {
         effects.extend(request_resync(state, context));
@@ -1167,17 +1238,17 @@ fn stall_watchdog(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     // than firing again immediately.
     // A service that is not answering at all is already being read on its retry ladder, and the
     // socket reconnects on its own ladder: a recycle then only puts a second read in flight and
-    // spends one of the two recycles the stream may need once the service is back. A read still
+    // makes the next one, which the stream may need once the service is back, wait longer. A read still
     // on its way fills the view when it lands; over a slow link (GitHub #361) a recycle and a
     // second read only add load to the link it is waiting on.
     if !state.messages.position.frame_arrived
         && state.messages.unreachable_since_ms.is_none()
-        && state.messages.reads.is_empty()
+        && open_reads(state).next().is_none()
         && loading_hold(state)
-        && state.messages.auto_reconnects < MAX_AUTOMATIC_RECONNECTS
-        && now - state.messages.last_frame_at_ms > INITIAL_STALL_THRESHOLD_MS
+        && now - state.messages.last_frame_at_ms
+            > initial_stall_threshold_ms(state.messages.auto_reconnects)
     {
-        state.messages.auto_reconnects += 1;
+        state.messages.auto_reconnects = state.messages.auto_reconnects.saturating_add(1);
         let mut effects = vec![Effect::Reconnect];
         effects.extend(resubscribe(state, context));
         return effects;
@@ -1188,6 +1259,11 @@ fn stall_watchdog(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     if now - state.messages.last_frame_at_ms <= STALL_THRESHOLD_MS
         || now - state.messages.last_watchdog_resync_at_ms <= STALL_THRESHOLD_MS
     {
+        return Vec::new();
+    }
+    // A computer that does not answer is asked by the read that is still open, or on the retry's
+    // own pauses, which grow past this one.
+    if asking(state) || state.core.timers.is_armed(TIMER_RESYNC_RETRY) {
         return Vec::new();
     }
     // Stamped before the call: a read that succeeds but answers with the same stale tail leaves
@@ -1246,6 +1322,7 @@ mod restart_switch_tests {
         light_seed_settled(
             &mut state,
             &read_with(settled.clone()),
+            0.0,
             &ChatContext::default(),
         );
         assert_eq!(state.session.claude_chrome, settled);
@@ -1269,6 +1346,7 @@ mod restart_switch_tests {
                 offered: true,
                 ..Default::default()
             }),
+            0.0,
             &ChatContext::default(),
         );
         assert_eq!(state.session.claude_chrome, live);

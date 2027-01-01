@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::paths::GxserverPaths;
 
+use super::super::agent::{asks_on_its_own, AppRef, ToolFacts};
 use super::super::composio::http::clip;
 use super::connections::{self, Connection};
 use super::signin::{self, RpcFailure};
@@ -22,7 +23,6 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long a failed `tools/list` waits before a read tries again on its own.
 const LIST_RETRY_AFTER: Duration = Duration::from_secs(60);
-const OUTPUT_LIMIT: usize = 30_000;
 const SEARCH_LIMIT: usize = 20;
 
 /// Lists connection `id`'s tools again (every page).
@@ -257,6 +257,37 @@ pub(crate) struct PlannedCall {
     pub(crate) connection: Connection,
     pub(crate) tool: String,
     pub(crate) read_only: bool,
+    /// It deletes, shares, sends, posts or costs money (agent/whole_app.rs).
+    asks_on_its_own: bool,
+}
+
+/// A connection as the workspace's rules name it.
+fn app_ref(connection: &Connection) -> AppRef {
+    AppRef {
+        key: format!("mcp:{}", connection.id),
+        name: connection.display_name(),
+        prefix: format!("mcp:{}.", connection.id),
+    }
+}
+
+/// The workspace's connections, for its rules in Settings.
+pub(crate) fn apps(paths: &GxserverPaths, workspace: &str) -> Vec<AppRef> {
+    connections::list(paths, workspace)
+        .iter()
+        .map(app_ref)
+        .collect()
+}
+
+impl PlannedCall {
+    /// What the workspace's rules need to know of the tool.
+    pub(crate) fn facts(&self) -> ToolFacts {
+        let app = app_ref(&self.connection);
+        ToolFacts {
+            key: format!("{}{}", app.prefix, self.tool),
+            read_only: self.read_only,
+            app: (!self.asks_on_its_own).then_some(app),
+        }
+    }
 }
 
 /// Finds the connection and tool a call names.
@@ -295,6 +326,15 @@ pub(crate) fn plan_call(
         })?;
     Ok(PlannedCall {
         read_only: read_only(tool),
+        asks_on_its_own: asks_on_its_own(
+            tool_name,
+            tool.get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            tool.pointer("/annotations/destructiveHint")
+                .and_then(Value::as_bool)
+                == Some(true),
+        ),
         tool: tool_name.to_string(),
         connection,
     })
@@ -329,7 +369,23 @@ fn result_text(result: &Value) -> (String, bool) {
         text
     };
     let is_error = result.get("isError").and_then(Value::as_bool) == Some(true);
-    (clip(&text, OUTPUT_LIMIT), is_error)
+    (text, is_error)
+}
+
+/// Why a call has no answer.
+pub(crate) struct CallFailure {
+    pub(crate) text: String,
+    /// It surely never went out. Any other failure may have come after the tool ran.
+    pub(crate) did_not_run: bool,
+}
+
+impl From<RpcFailure> for CallFailure {
+    fn from(failure: RpcFailure) -> Self {
+        Self {
+            text: failure.message().to_string(),
+            did_not_run: matches!(failure, RpcFailure::NotRun(_)),
+        }
+    }
 }
 
 /// Runs a planned call (5 minute limit). Retried once only when the request never reached the
@@ -339,7 +395,7 @@ pub(crate) fn call(
     workspace: &str,
     planned: &PlannedCall,
     arguments: &Value,
-) -> Result<(String, bool), String> {
+) -> Result<(String, bool), CallFailure> {
     let id = &planned.connection.id;
     let run = || {
         signin::rpc(
@@ -354,7 +410,31 @@ pub(crate) fn call(
     };
     match run() {
         Ok(answer) => Ok(answer),
-        Err(RpcFailure::Unreached(_)) => run().map_err(|failure| failure.message().to_string()),
-        Err(failure) => Err(failure.message().to_string()),
+        Err(RpcFailure::Unreached(_)) => run().map_err(CallFailure::from),
+        Err(failure) => Err(failure.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The agent repeats a call it is told did not run, and a write would then happen twice.
+    #[test]
+    fn only_a_call_that_never_went_out_is_said_not_to_have_run() {
+        let failure = |failure: RpcFailure| {
+            let failure = CallFailure::from(failure);
+            (failure.text, failure.did_not_run)
+        };
+        let text = "Shop's connection broke.".to_string();
+        assert_eq!(
+            failure(RpcFailure::NotRun(text.clone())),
+            (text.clone(), true)
+        );
+        assert_eq!(
+            failure(RpcFailure::Failed(text.clone())),
+            (text.clone(), false)
+        );
+        assert_eq!(failure(RpcFailure::Unreached(text.clone())), (text, false));
     }
 }

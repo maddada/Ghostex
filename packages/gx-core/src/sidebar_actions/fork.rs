@@ -7,7 +7,8 @@
 //! does not exist. The pane move is `postLocalWorkspaceTerminalFocus` with the source row as its
 //! placement target, and it runs only after `/api/forkSession` has returned a fork WITH a session
 //! id. There is no window in which a pane has moved and the call then fails, so there is nothing
-//! to reverse and no optimistic row to take back.
+//! to reverse. The copy's row does show before the answer, marked as being made (`row_work.rs`),
+//! and a failure takes it away again.
 //!
 //! One thing DOES happen before the call and is not reversed: the source session's project and
 //! group become active. That is kept rather than fixed. It is not a pane and not a row, it is
@@ -184,22 +185,15 @@ pub fn apply_fork_answer(
     request: &ForkRequest,
     result: Result<&Value, &str>,
 ) -> Vec<ForkFollowUp> {
-    let forked = result.ok().and_then(|value| {
-        let session_id = value.pointer("/fork/session/sessionId")?.as_str()?;
-        // `normalizeNonEmptyString`: a blank id is no id.
-        (!session_id.trim().is_empty()).then(|| session_id.to_string())
-    });
-    let Some(session_id) = forked else {
+    let forked = result
+        .ok()
+        .and_then(|value| forked_session(&request.session, value));
+    let Some(session) = forked else {
         return vec![ForkFollowUp::Toast {
             level: ToastLevel::Error,
             title: "Copy not made".to_string(),
             has_description: true,
         }];
-    };
-    let session = SessionKey {
-        machine: request.session.machine.clone(),
-        project_id: request.session.project_id.clone(),
-        session_id,
     };
     let mut follow_ups = Vec::new();
     // `moveGpuiWorkspaceSessionToSubgroup(..., sourceSubgroup.groupId)` then
@@ -226,6 +220,16 @@ pub fn apply_fork_answer(
         placement_target: request.session.clone(),
     });
     follow_ups
+}
+
+/// The session `/api/forkSession` made of `source`, on the same computer and in the same project.
+pub fn forked_session(source: &SessionKey, answer: &Value) -> Option<SessionKey> {
+    let session_id = answer.pointer("/fork/session/sessionId")?.as_str()?;
+    // `normalizeNonEmptyString`: a blank id is no id.
+    (!session_id.trim().is_empty()).then(|| SessionKey {
+        session_id: session_id.to_string(),
+        ..source.clone()
+    })
 }
 
 /// Whether this payload is one this file answers.

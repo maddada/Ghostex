@@ -231,8 +231,14 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
         if state.lock().unwrap_or_else(|p| p.into_inner()).child_exited {
             println!("\r\n[Native] Agent process exited.");
+            crate::acp::out_of_memory::ending(&mut proc.child).report(
+                endpoint.as_ref(),
+                spec.family,
+                crate::acp::out_of_memory::Next::WaitsForMessage,
+            );
             break;
         }
+        crate::acp::out_of_memory::look();
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));
             continue;
@@ -556,14 +562,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     let target_launch = GrokLaunchMode::from_approval_level(level, read_only);
                     if target_launch != spawned_mode {
                         if is_working {
-                            ep.ack(
-                                id,
-                                false,
-                                Value::Null,
-                                Some(
-                                    "Wait for the current turn to finish before changing Grok's permission mode.",
-                                ),
-                            );
+                            ep.ack(id, false, Value::Null, Some(crate::acp::GROK_WAIT_FOR_TURN));
                             continue;
                         }
                         if let Err(err) = recycle_grok_subprocess(&mut proc, target_launch, false) {

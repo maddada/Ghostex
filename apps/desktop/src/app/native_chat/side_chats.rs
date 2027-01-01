@@ -97,7 +97,7 @@ impl NativeChatView {
             .id("chat-side-chats-rows")
             .flex()
             .flex_col()
-            .flex_shrink_0()
+            .min_h_0()
             .gap(px(ROW_GAP * s))
             .max_h(px(LIST_MAX * s))
             .overflow_y_scroll();

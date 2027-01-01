@@ -67,7 +67,8 @@ pub(crate) struct HotkeyDef {
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) default_key: String,
-    pub(crate) default_key_label: String,
+    /// The default in words on this computer, for the search.
+    pub(crate) default_key_words: String,
     pub(crate) windows_linux_default_key: Option<String>,
 }
 
@@ -137,7 +138,7 @@ pub(crate) fn parse_options(value: Option<&Value>) -> Vec<SettingOption> {
         .unwrap_or_default()
 }
 
-fn section_def(section: &catalog::Section) -> SearchSectionDef {
+pub(crate) fn section_def(section: &catalog::Section) -> SearchSectionDef {
     SearchSectionDef {
         id: section.id.to_string(),
         title: section.title.to_string(),
@@ -220,7 +221,7 @@ impl SettingsCatalog {
                     title: definition.title.to_string(),
                     description: definition.description.to_string(),
                     default_key: definition.default_key.to_string(),
-                    default_key_label: definition.default_key_label(platform),
+                    default_key_words: definition.default_key_words(platform),
                     windows_linux_default_key: definition
                         .windows_linux_default_key
                         .filter(|key| !key.is_empty())

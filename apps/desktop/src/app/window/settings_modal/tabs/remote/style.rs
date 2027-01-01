@@ -4,11 +4,11 @@
 //! small switch, compact buttons and inputs).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    icon, settings_icon, settings_switch, tooltip_text, wrapped_tooltip_text,
+    Off, RowSpec, editor_row, icon, locked_cover, settings_icon, settings_section, settings_switch,
+    skeleton, tooltip_text, unseen, waiting_bar, waiting_name, wrapped_tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::RemoteTab;
-use super::model::BadgeTone;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, ClickEvent, Context, Div, ElementId, Entity,
@@ -22,9 +22,9 @@ use std::time::Duration;
 
 pub(super) const ICON_ALERT: &str = "modals/settings/alert-triangle.svg";
 pub(super) const ICON_ARROWS_MAXIMIZE: &str = "modals/settings/arrows-maximize.svg";
-pub(super) const ICON_BRAND_APPLE: &str = "modals/settings/brand-apple.svg";
-pub(super) const ICON_BRAND_UBUNTU: &str = "modals/settings/brand-ubuntu.svg";
-pub(super) const ICON_BRAND_WINDOWS: &str = "modals/settings/brand-windows.svg";
+pub(super) const ICON_BRAND_APPLE: &str = "titlebar/computers/brand-apple.svg";
+pub(super) const ICON_BRAND_UBUNTU: &str = "titlebar/computers/brand-ubuntu.svg";
+pub(super) const ICON_BRAND_WINDOWS: &str = "titlebar/computers/brand-windows.svg";
 pub(super) const ICON_CHECK: &str = "modals/settings/check.svg";
 pub(super) const ICON_CIRCLE_CHECK_FILLED: &str = "modals/settings/circle-check-filled.svg";
 pub(super) const ICON_COPY: &str = "modals/settings/copy.svg";
@@ -36,9 +36,6 @@ pub(super) const ICON_LOADER: &str = "modals/settings/loader-2.svg";
 pub(super) const ICON_POWER: &str = "modals/settings/power.svg";
 pub(super) const ICON_QRCODE: &str = "modals/settings/qrcode.svg";
 pub(super) const ICON_REFRESH: &str = "modals/settings/refresh.svg";
-pub(super) const ICON_ADJUSTMENTS: &str = "modals/settings/adjustments-horizontal.svg";
-pub(super) const ICON_TAILSCALE: &str = "modals/settings/tailscale.svg";
-pub(super) const ICON_SHIELD: &str = "modals/settings/shield.svg";
 
 /// The `--app-*` tokens of the Remote rules, resolved for the Settings palette.
 #[derive(Clone, Copy)]
@@ -109,59 +106,6 @@ impl RemoteTokens {
     pub(super) fn edge(&self, weight: f32) -> Rgba {
         css_fade(self.border, weight)
     }
-
-    pub(super) fn tone(&self, tone: BadgeTone) -> Rgba {
-        match tone {
-            BadgeTone::Active => self.success,
-            BadgeTone::Failed => self.failed,
-            BadgeTone::NeedsSetup => self.warn,
-            _ => self.muted,
-        }
-    }
-}
-
-/// `.settings-remote-status-badge` / `.settings-remote-tag`: 22px tall, 8px sides, 11px text.
-pub(super) fn badge(
-    t: &RemoteTokens,
-    label: impl Into<SharedString>,
-    tone: BadgeTone,
-    tag: bool,
-) -> AnyElement {
-    let (background, border, color) = if tag {
-        (
-            css_fade(t.primary, 0.16),
-            css_fade(t.primary, 0.30),
-            t.primary,
-        )
-    } else {
-        (t.card(0.58), t.edge(0.76), t.tone(tone))
-    };
-    div()
-        .flex_shrink_0()
-        .h(px(22.0))
-        .px(px(8.0))
-        .flex()
-        .items_center()
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(border))
-        .bg(hsla(background))
-        .text_size(px(11.0))
-        .line_height(px(11.0))
-        .text_color(hsla(color))
-        .whitespace_nowrap()
-        .child(label.into())
-        .into_any_element()
-}
-
-/// `.settings-remote-section-label`: the uppercase 13px muted heading.
-pub(super) fn section_label(t: &RemoteTokens, label: &str) -> AnyElement {
-    div()
-        .text_size(px(13.0))
-        .line_height(px(18.57))
-        .text_color(hsla(t.muted))
-        .child(label.to_uppercase())
-        .into_any_element()
 }
 
 /// `text` as Broadcast mode lets the screen show it: the Devices page's rows carry hosts, users,
@@ -186,7 +130,9 @@ pub(super) fn detail(t: &RemoteTokens, text: impl Into<SharedString>, wrap: bool
         .when(!wrap, |this| {
             this.overflow_hidden().whitespace_nowrap().text_ellipsis()
         })
-        .child(on_screen(text))
+        .child(on_screen(crate::app::window::native_modal_kit::tr_text(
+            text,
+        )))
 }
 
 /// `animate-spin` / `.settings-remote-spinner` on the Tabler loader.
@@ -405,13 +351,16 @@ pub(super) fn compact_button<V: 'static>(
     height: f32,
     text_size: f32,
     color: Option<Rgba>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let off = disabled.into();
+    let disabled = off.dimmed();
     let id: SharedString = id.into();
     let label: SharedString = label.into();
+    let label: SharedString = ghostex_i18n::tr(&label).to_owned().into();
     let fills = look_colors(p, look);
     let text = color.unwrap_or_else(|| look_text(p, look));
     let side = if height <= 24.0 { 10.0 } else { 12.0 };
@@ -444,7 +393,7 @@ pub(super) fn compact_button<V: 'static>(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_press(cx, on_click)
+                .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .children(leading)
         .child(label)
@@ -460,11 +409,12 @@ pub(super) fn remote_input(
     side: f32,
     width: Option<f32>,
     monospace: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     window: &Window,
     cx: &gpui::App,
 ) -> AnyElement {
     use gpui::Focusable as _;
+    let off = disabled.into();
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     div()
         .when_some(width, |this, width| this.w(px(width)).flex_shrink_0())
@@ -479,7 +429,7 @@ pub(super) fn remote_input(
         .border_1()
         .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
         .bg(hsla(p.input_background()))
-        .when(disabled, |this| this.opacity(0.5))
+        .when(off.dimmed(), |this| this.opacity(0.5))
         .when(monospace, |this| this.font_family(MODAL_MONO_FONT))
         .child(
             div().flex_1().min_w_0().child(
@@ -488,7 +438,8 @@ pub(super) fn remote_input(
                     .appearance(false)
                     .bordered(false)
                     .focus_bordered(false)
-                    .disabled(disabled)
+                    .disabled(off.dimmed())
+                    .readonly(off.waits())
                     .w_full()
                     .px(px(0.0))
                     .py(px(0.0))
@@ -496,26 +447,7 @@ pub(super) fn remote_input(
                     .text_color(hsla(p.foreground)),
             ),
         )
-        .into_any_element()
-}
-
-/// `.settings-remote-path-icon`: the 28px tile in front of a path card's title.
-pub(super) fn path_icon(t: &RemoteTokens, path: &'static str, accent: bool) -> AnyElement {
-    div()
-        .flex_shrink_0()
-        .size(px(28.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(t.edge(0.76)))
-        .bg(hsla(t.card(0.58)))
-        .child(settings_icon(
-            path,
-            16.0,
-            if accent { t.primary } else { t.muted },
-        ))
+        .when(off.waits(), |this| this.relative().child(locked_cover()))
         .into_any_element()
 }
 
@@ -560,41 +492,31 @@ pub(super) fn chevron(open: bool, size: f32, color: Rgba) -> AnyElement {
     .into_any_element()
 }
 
-/// How a run of copy is emphasised (`<strong>`, `<em>`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Emph {
-    Plain,
-    /// `<strong>`: the foreground colour (Settings draws its medium weight in the regular face).
-    Strong,
-    Em,
-}
-
-/// A paragraph of runs that wraps as one text (`<span>` copy with `<strong>` and `<em>` inside).
-pub(super) fn rich_text(strong_color: Rgba, parts: &[(&str, Emph)]) -> gpui::StyledText {
+/// A translated sentence that wraps as one text, with the words for its `{places}` in italics: the
+/// names of what to press, in the app's language.
+pub(super) fn rich_text(sentence: &str, places: &[(&str, &str)]) -> gpui::StyledText {
     let mut text = String::new();
     let mut highlights = Vec::new();
-    for (part, emph) in parts {
+    let mut rest = sentence;
+    while let Some((before, name, after)) = rest.split_once('{').and_then(|(before, after)| {
+        let (name, after) = after.split_once('}')?;
+        Some((before, name, after))
+    }) {
+        text.push_str(before);
         let start = text.len();
-        text.push_str(part);
-        let range = start..text.len();
-        match emph {
-            Emph::Plain => {}
-            Emph::Strong => highlights.push((
-                range,
-                gpui::HighlightStyle {
-                    color: Some(hsla(strong_color)),
-                    ..Default::default()
-                },
-            )),
-            Emph::Em => highlights.push((
-                range,
-                gpui::HighlightStyle {
-                    font_style: Some(gpui::FontStyle::Italic),
-                    ..Default::default()
-                },
-            )),
+        if let Some((_, words)) = places.iter().find(|(place, _)| *place == name) {
+            text.push_str(ghostex_i18n::tr(words));
         }
+        highlights.push((
+            start..text.len(),
+            gpui::HighlightStyle {
+                font_style: Some(gpui::FontStyle::Italic),
+                ..Default::default()
+            },
+        ));
+        rest = after;
     }
+    text.push_str(rest);
     gpui::StyledText::new(text).with_highlights(highlights)
 }
 
@@ -677,7 +599,7 @@ pub(super) fn dialog_label(
                 .text_size(px(14.0))
                 .line_height(px(19.25))
                 .text_color(hsla(t.muted))
-                .child(label),
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
         )
         .children(info.map(|text| info_hint(t, format!("remote-dialog-info-{label}"), group, text)))
         .into_any_element()
@@ -692,7 +614,7 @@ pub(super) fn dialog_switch_row(
     label: &'static str,
     info: &'static str,
     value: bool,
-    toggle: impl Fn(&mut RemoteTab) + 'static,
+    toggle: impl Fn(&mut RemoteTab, &mut Context<RemoteTab>) + 'static,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let p = t.p.nested_dialog();
@@ -708,7 +630,7 @@ pub(super) fn dialog_switch_row(
             false,
             RowToggle {
                 press: bind_press(cx, move |tab, _window, cx| {
-                    toggle(tab);
+                    toggle(tab, cx);
                     cx.notify();
                 }),
                 switch: Some(RowSwitchA11y {
@@ -772,85 +694,114 @@ pub(super) fn dialog_overlay<V: 'static>(
     .into_any_element()
 }
 
-/// How much of the ink a section's header band takes, and the tint of the rows under it.
-const SECTION_HEADER_BAND_ALPHA: f32 = 0.07;
-const SECTION_BODY_TINT_ALPHA: f32 = 0.022;
-
-/// The header of one of the page's sections (This computer, Tailscale, Remote screen, Advanced):
-/// its icon, its title and one line under it.
+/// One group of a Devices page, the shared Settings section: a plain heading over one raised card,
+/// a setting per row, its explanation behind the info icon.
 ///
-/// CDXC:Settings 2026-12-17 DECISION: the user, of Remote screen: "Please fix the gap on the left side
-/// of the options under remote screen, also please remove the collapsibility of the top bar of this
-/// feature in settings", then picked the same for the page's other sections. Their rows always show,
-/// flush with the header. Supersedes the 2026-11-10 fold and inset; its other half stays (user:
-/// "please make it clear which of these is a header and which are settings under that header"): the
-/// title is semibold on its own quiet band of the ink, the rows sit on a fainter tint.
-pub(super) fn section_header(
+/// CDXC:Settings 2026-12-27 DECISION: User, of Settings > Devices > Remote screen: "pls make this look nicer like rest of settings". Every Devices page is built from the shared sections and rows (fields/row.rs), as the rest of Settings is. Supersedes the 2026-12-17 look these pages had of their own: a table with a header band per section, the explanation under every title, and cards inside that. Its other half stays: a section's rows always show, nothing folds.
+pub(super) fn devices_section(
     t: &RemoteTokens,
-    title: SharedString,
-    line: String,
-    leading: Option<AnyElement>,
+    title: impl Into<SharedString>,
+    description: Option<SharedString>,
+    actions: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+) -> Option<AnyElement> {
+    settings_section(&t.p, title, description, actions, rows).map(IntoElement::into_any_element)
+}
+
+/// A row that is no saved setting: its title with `help` behind the info icon, and what it shows
+/// or does on the right.
+pub(super) fn info_row(
+    t: &RemoteTokens,
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    help: impl Into<SharedString>,
+    value: AnyElement,
 ) -> AnyElement {
-    h_flex()
-        .w_full()
+    editor_row(&t.p, id, RowSpec::new(title).description(help), value)
+}
+
+/// The muted words at a row's right end.
+pub(super) fn value_text(t: &RemoteTokens, text: impl Into<SharedString>) -> gpui::Div {
+    let text: SharedString = text.into();
+    div()
         .min_w_0()
-        .min_h(px(52.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .gap(px(12.0))
-        .items_center()
-        .bg(hsla(Rgba {
-            a: SECTION_HEADER_BAND_ALPHA,
-            ..t.foreground
-        }))
-        .children(leading)
+        .text_size(px(13.0))
+        .line_height(px(18.57))
+        .text_color(hsla(t.muted))
+        .child(on_screen(ghostex_i18n::tr(&text).to_string()))
+}
+
+/// A row's button, at the size every Settings row has. `busy` puts a spinner in it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn row_button<V: 'static>(
+    t: &RemoteTokens,
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    busy: bool,
+    disabled: impl Into<Off>,
+    reason: Option<SharedString>,
+    on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let id: SharedString = id.into();
+    let leading = busy.then(|| {
+        spinner(
+            SharedString::from(format!("{id}-spinner")),
+            14.0,
+            t.muted,
+            800,
+        )
+    });
+    compact_button(
+        &t.p,
+        id,
+        label,
+        leading,
+        Look::Filled,
+        32.0,
+        14.0,
+        None,
+        disabled.into().or(busy),
+        reason,
+        on_click,
+        cx,
+    )
+}
+
+/// An [`editor_row`] with a line under its name, all of it still to come: as high as `row`, the real
+/// one with its likely content.
+pub(super) fn two_lines_coming(t: &RemoteTokens, row: AnyElement) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .child(unseen(row))
         .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(3.0))
+            h_flex()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_between()
+                .gap(px(24.0))
+                .px(px(20.0))
                 .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(hsla(t.foreground))
-                        .child(title),
+                    v_flex()
+                        .min_w_0()
+                        .gap(px(4.0))
+                        .child(waiting_name(&t.p, 0, 18.9))
+                        .child(waiting_bar(&t.p, 260.0, 16.0)),
                 )
-                .child(detail(t, line, false)),
+                .child(skeleton(&t.p, div().w(px(68.0)).h(px(28.0))).flex_shrink_0()),
         )
         .into_any_element()
 }
 
-/// A section: its header ([`section_header`]) and its rows under hairlines.
-pub(super) fn section_group(
-    t: &RemoteTokens,
-    header: AnyElement,
-    body: Vec<AnyElement>,
-) -> AnyElement {
-    let divider = t.edge(0.70);
-    let body = v_flex()
+/// Something in a section's card that is no row (a notice, a form), with the rows' side space.
+pub(super) fn inset(content: impl IntoElement) -> AnyElement {
+    div()
         .w_full()
         .min_w_0()
-        .border_t_1()
-        .border_color(hsla(divider))
-        .bg(hsla(Rgba {
-            a: SECTION_BODY_TINT_ALPHA,
-            ..t.foreground
-        }))
-        .children(body.into_iter().enumerate().map(|(index, row)| {
-            div()
-                .w_full()
-                .min_w_0()
-                .when(index > 0, |this| {
-                    this.border_t_1().border_color(hsla(divider))
-                })
-                .child(row)
-        }));
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .child(header)
-        .child(body)
+        .px(px(20.0))
+        .pb(px(14.0))
+        .child(content)
         .into_any_element()
 }

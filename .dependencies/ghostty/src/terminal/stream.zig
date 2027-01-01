@@ -91,6 +91,7 @@ pub const Action = union(Key) {
     save_cursor,
     restore_cursor,
     modify_key_format: ansi.ModifyKeyFormat,
+    modify_key_query,
     mouse_shift_capture: bool,
     protected_mode_off,
     protected_mode_iso,
@@ -203,6 +204,7 @@ pub const Action = union(Key) {
             "save_cursor",
             "restore_cursor",
             "modify_key_format",
+            "modify_key_query",
             "mouse_shift_capture",
             "protected_mode_off",
             "protected_mode_iso",
@@ -400,10 +402,20 @@ pub const Action = union(Key) {
     pub const DeviceStatus = struct {
         request: device_status.Request,
 
-        pub const C = u16;
+        /// The id that a DECCKSR (memory_checksum) request asks to have
+        /// echoed in its reply. Zero for every other request.
+        id: u16 = 0,
+
+        pub const C = extern struct {
+            request: u16,
+            id: u16,
+        };
 
         pub fn cval(self: DeviceStatus) DeviceStatus.C {
-            return @bitCast(self.request);
+            return .{
+                .request = @bitCast(self.request),
+                .id = self.id,
+            };
         }
     };
 
@@ -1229,29 +1241,32 @@ pub fn Stream(comptime H: type) type {
             const p = &self.parser;
             assert(p.state == .csi_param);
 
-            // Accumulate parser state in locals for the hot loop.
-            var acc = p.param_acc;
+            // Accumulate parser state in locals for the hot loop. We
+            // use a wider accumulator so we can clamp once per digit
+            // while preserving the parser's saturating u16 behavior.
+            var acc: u32 = p.param_acc;
             var acc_idx = p.param_acc_idx;
             var idx = p.params_idx;
 
             var offset: usize = 0;
             while (offset < input.len) {
                 const c = input[offset];
-                switch (c) {
-                    // A parameter digit.
-                    '0'...'9' => {
-                        if (idx < Parser.MAX_PARAMS) {
-                            acc *|= 10;
-                            acc +|= c - '0';
-                            acc_idx |= 1;
-                        }
-                        offset += 1;
-                    },
 
+                // A parameter digit. Sequences with too many
+                // parameters are dropped at dispatch.
+                const digit = c -% '0';
+                if (digit < 10) {
+                    acc = @min(acc * 10 + digit, std.math.maxInt(u16));
+                    acc_idx |= 1;
+                    offset += 1;
+                    continue;
+                }
+
+                switch (c) {
                     // A parameter separator.
                     ':', ';' => {
                         if (idx < Parser.MAX_PARAMS) {
-                            p.params[idx] = acc;
+                            p.params[idx] = @intCast(acc);
                             if (c == ':') p.params_sep.set(idx);
                             idx += 1;
                             acc = 0;
@@ -1262,7 +1277,7 @@ pub fn Stream(comptime H: type) type {
 
                     // A final byte: dispatch the CSI.
                     0x40...0x7E => {
-                        p.param_acc = acc;
+                        p.param_acc = @intCast(acc);
                         p.param_acc_idx = acc_idx;
                         p.params_idx = idx;
                         self.csiDispatchFinal(c);
@@ -1275,7 +1290,7 @@ pub fn Stream(comptime H: type) type {
                 }
             }
 
-            p.param_acc = acc;
+            p.param_acc = @intCast(acc);
             p.param_acc_idx = acc_idx;
             p.params_idx = idx;
             return offset;
@@ -2359,6 +2374,24 @@ pub fn Stream(comptime H: type) type {
                                 self.handler.vt(.modify_key_format, format);
                             },
 
+                            // XTQMODKEYS: query key modifier options. We only
+                            // support modifyOtherKeys (resource 4); `vim --clean`
+                            // sends `CSI ? 4 m`. Reply is `CSI > 4 ; Pv m`.
+                            '?' => switch (input.params.len) {
+                                1 => switch (input.params[0]) {
+                                    4 => self.handler.vt(.modify_key_query, {}),
+                                    else => logUnsupportedOnce(
+                                        "unsupported XTQMODKEYS resource: {f}",
+                                        .{input},
+                                        @intCast(input.params[0]),
+                                    ),
+                                },
+                                else => log.warn(
+                                    "invalid XTQMODKEYS: {f}",
+                                    .{input},
+                                ),
+                            },
+
                             else => logUnsupportedOnce(
                                 "unknown CSI m with intermediate: {}",
                                 .{input.intermediates[0]},
@@ -2366,16 +2399,10 @@ pub fn Stream(comptime H: type) type {
                             ),
                         },
 
-                        else => {
-                            // Nothing, but I wanted a place to put this comment:
-                            // there are others forms of CSI m that have intermediates.
-                            // `vim --clean` uses `CSI ? 4 m` and I don't know what
-                            // that means.
-                            log.warn(
-                                "ignoring unimplemented CSI m with intermediates: {s}",
-                                .{input.intermediates},
-                            );
-                        },
+                        else => log.warn(
+                            "ignoring unimplemented CSI m with intermediates: {s}",
+                            .{input.intermediates},
+                        ),
                     }
                 },
 
@@ -2385,7 +2412,7 @@ pub fn Stream(comptime H: type) type {
                     if (input.intermediates.len == 0 or
                         input.intermediates[0] == '?')
                     {
-                        if (input.params.len != 1) {
+                        if (input.params.len == 0 or input.params.len > 2) {
                             log.warn("invalid device status report command: {f}", .{input});
                             return;
                         }
@@ -2404,7 +2431,16 @@ pub fn Stream(comptime H: type) type {
                             return;
                         };
 
-                        self.handler.vt(.device_status, .{ .request = req });
+                        // Only DECCKSR takes a second parameter.
+                        if (input.params.len == 2 and req != .memory_checksum) {
+                            log.warn("invalid device status report command: {f}", .{input});
+                            return;
+                        }
+
+                        self.handler.vt(.device_status, .{
+                            .request = req,
+                            .id = if (input.params.len == 2) input.params[1] else 0,
+                        });
                         return;
                     }
 
@@ -4038,6 +4074,40 @@ test "stream: cursor right (CUF)" {
     try testing.expectEqual(@as(u16, 0), s.handler.amount);
 }
 
+test "stream: XTQMODKEYS query modifyOtherKeys (CSI ? 4 m)" {
+    const H = struct {
+        queries: u32 = 0,
+
+        pub fn vt(
+            self: *@This(),
+            comptime action: Action.Tag,
+            value: Action.Value(action),
+        ) void {
+            _ = value;
+            switch (action) {
+                .modify_key_query => self.queries += 1,
+                else => {},
+            }
+        }
+    };
+
+    var s: Stream(H) = .init(.{ .handler = .{} });
+
+    // Resource 4 (modifyOtherKeys) is the only one we answer.
+    s.nextSlice("\x1B[?4m");
+    try testing.expectEqual(@as(u32, 1), s.handler.queries);
+
+    // Other resources are ignored (no reply).
+    s.nextSlice("\x1B[?0m");
+    s.nextSlice("\x1B[?1m");
+    s.nextSlice("\x1B[?2m");
+    try testing.expectEqual(@as(u32, 1), s.handler.queries);
+
+    // Multiple params is invalid and ignored.
+    s.nextSlice("\x1B[?4;2m");
+    try testing.expectEqual(@as(u32, 1), s.handler.queries);
+}
+
 test "stream: dec set mode (SM) and reset mode (RM)" {
     const H = struct {
         mode: modes.Mode = @as(modes.Mode, @fromBackingInt(1)),
@@ -4123,6 +4193,46 @@ test "stream: DECSTR dispatch" {
         var s: Stream(H) = .init(.{ .handler = .{} });
         s.nextSlice(case.input);
         try testing.expectEqual(case.calls, s.handler.calls);
+    }
+}
+
+test "stream: device status dispatch" {
+    const H = struct {
+        calls: usize = 0,
+        value: ?Action.DeviceStatus = null,
+
+        pub fn vt(self: *@This(), comptime action: Action.Tag, value: Action.Value(action)) void {
+            switch (action) {
+                .device_status => {
+                    self.calls += 1;
+                    self.value = value;
+                },
+                else => {},
+            }
+        }
+    };
+
+    const cases = [_]struct {
+        input: []const u8,
+        value: ?Action.DeviceStatus = null,
+    }{
+        .{ .input = "\x1b[5n", .value = .{ .request = .operating_status } },
+        .{ .input = "\x1b[?26n", .value = .{ .request = .keyboard_status } },
+        .{ .input = "\x1b[?63;123n", .value = .{ .request = .memory_checksum, .id = 123 } },
+        .{ .input = "\x1b[?63n", .value = .{ .request = .memory_checksum } },
+        // Only DECCKSR takes an id.
+        .{ .input = "\x1b[?26;1n" },
+        .{ .input = "\x1b[?63;1;2n" },
+        .{ .input = "\x1b[n" },
+        // Unknown requests are ignored.
+        .{ .input = "\x1b[?64n" },
+    };
+
+    for (cases) |case| {
+        var s: Stream(H) = .init(.{ .handler = .{} });
+        s.nextSlice(case.input);
+        try testing.expectEqual(@intFromBool(case.value != null), s.handler.calls);
+        try testing.expectEqual(case.value, s.handler.value);
     }
 }
 

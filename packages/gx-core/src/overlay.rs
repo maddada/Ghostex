@@ -4,9 +4,13 @@
 //! never written into the server rows and never renumber the revision: inventing `revision + 1`
 //! for a local edit made the next real delta look stale and dropped it.
 
+use crate::row_work::RowWork;
 use std::collections::{BTreeMap, BTreeSet};
 
-use ghostex_gx_protocol::{LifecycleState, PresentationSession, SessionActivity, SessionKind};
+use ghostex_gx_protocol::{
+    LifecycleState, PresentationProject, PresentationSession, SessionActivity, SessionKind,
+    SidebarProjectCollectionsState, SidebarSpacesState,
+};
 use serde::{Deserialize, Serialize};
 
 /// How long a renamed session shows its new name before the daemon has to have published it.
@@ -31,6 +35,11 @@ pub struct SessionPatch {
     /// and what a presentation row then models as an ABSENT field. Collapsing the two made a
     /// clear look like a no-op.
     pub session_tag: Option<Option<String>>,
+    /// Until when the session is snoozed, three states as the tag has: `Some(None)` wakes it.
+    pub snoozed_until: Option<Option<String>>,
+    /// The place a drop gave the row (`sidebarOrder`). Several rows dropped at once are one call
+    /// each, so without it a list read between two of them would put the later ones back.
+    pub sidebar_order: Option<i64>,
     /// The name the user just gave the session, shown until the daemon publishes it (a gxserver
     /// that shows a pending rename does so within one round trip) or the patch expires.
     pub title: Option<String>,
@@ -57,6 +66,8 @@ impl SessionPatch {
             is_parked: None,
             is_favorite: None,
             session_tag: None,
+            snoozed_until: None,
+            sidebar_order: None,
             title: None,
             expires_at_ms,
         }
@@ -113,6 +124,52 @@ impl SessionPatch {
         self
     }
 
+    pub fn with_snoozed_until(mut self, snoozed_until: Option<String>) -> Self {
+        self.snoozed_until = Some(snoozed_until);
+        self
+    }
+
+    pub fn with_sidebar_order(mut self, sidebar_order: i64) -> Self {
+        self.sidebar_order = Some(sidebar_order);
+        self
+    }
+
+    /// This patch on top of `earlier`, whose own answer is still on its way: a chat pinned and then
+    /// parked right after shows both. The title and the activity are left out, because they end
+    /// sooner than this patch does.
+    pub(crate) fn over(mut self, earlier: &SessionPatch) -> Self {
+        self.lifecycle_state = self
+            .lifecycle_state
+            .or_else(|| earlier.lifecycle_state.clone());
+        self.is_pinned = self.is_pinned.or(earlier.is_pinned);
+        self.is_parked = self.is_parked.or(earlier.is_parked);
+        self.is_favorite = self.is_favorite.or(earlier.is_favorite);
+        self.session_tag = self.session_tag.or_else(|| earlier.session_tag.clone());
+        self.snoozed_until = self.snoozed_until.or_else(|| earlier.snoozed_until.clone());
+        self.sidebar_order = self.sidebar_order.or(earlier.sidebar_order);
+        self
+    }
+
+    /// What is left of this patch once the request that showed `refused` failed. A value the user
+    /// changed again since stays.
+    pub(crate) fn without(mut self, refused: &SessionPatch) -> Self {
+        fn take<T: PartialEq>(shown: &mut Option<T>, refused: &Option<T>) {
+            if refused.is_some() && shown == refused {
+                *shown = None;
+            }
+        }
+        take(&mut self.lifecycle_state, &refused.lifecycle_state);
+        take(&mut self.activity, &refused.activity);
+        take(&mut self.is_pinned, &refused.is_pinned);
+        take(&mut self.is_parked, &refused.is_parked);
+        take(&mut self.is_favorite, &refused.is_favorite);
+        take(&mut self.session_tag, &refused.session_tag);
+        take(&mut self.snoozed_until, &refused.snoozed_until);
+        take(&mut self.sidebar_order, &refused.sidebar_order);
+        take(&mut self.title, &refused.title);
+        self
+    }
+
     pub fn is_empty(&self) -> bool {
         self.lifecycle_state.is_none()
             && self.activity.is_none()
@@ -120,6 +177,8 @@ impl SessionPatch {
             && self.is_parked.is_none()
             && self.is_favorite.is_none()
             && self.session_tag.is_none()
+            && self.snoozed_until.is_none()
+            && self.sidebar_order.is_none()
             && self.title.is_none()
     }
 
@@ -148,6 +207,12 @@ impl SessionPatch {
         }
         if let Some(session_tag) = &self.session_tag {
             session.session_tag = session_tag.clone();
+        }
+        if let Some(snoozed_until) = &self.snoozed_until {
+            session.snoozed_until = snoozed_until.clone();
+        }
+        if let Some(sidebar_order) = self.sidebar_order {
+            session.sidebar_order = Some(sidebar_order as f64);
         }
         if let Some(title) = &self.title {
             session.title = title.clone();
@@ -186,7 +251,13 @@ pub(crate) struct StoredPatch {
     base_is_parked: bool,
     base_is_favorite: bool,
     base_session_tag: Option<String>,
+    base_snoozed_until: Option<String>,
+    base_sidebar_order: Option<i64>,
     base_title: String,
+}
+
+fn sidebar_order_of(session: &PresentationSession) -> Option<i64> {
+    session.sidebar_order.map(|order| order as i64)
 }
 
 fn attention_event_id(session: &PresentationSession) -> Option<&str> {
@@ -207,6 +278,8 @@ impl StoredPatch {
             base_is_parked: server.is_parked,
             base_is_favorite: server.is_favorite,
             base_session_tag: server.session_tag.clone(),
+            base_snoozed_until: server.snoozed_until.clone(),
+            base_sidebar_order: sidebar_order_of(server),
             base_title: server.title.clone(),
         }
     }
@@ -261,6 +334,21 @@ impl StoredPatch {
                 }
                 pending = true;
             }
+        }
+        if let Some(snoozed_until) = &self.patch.snoozed_until {
+            if *snoozed_until != server.snoozed_until {
+                if server.snoozed_until != self.base_snoozed_until {
+                    return PatchVerdict::ServerMovedOn;
+                }
+                pending = true;
+            }
+        }
+        let sidebar_order = sidebar_order_of(server);
+        if self.patch.sidebar_order.is_some() && self.patch.sidebar_order != sidebar_order {
+            if sidebar_order != self.base_sidebar_order {
+                return PatchVerdict::ServerMovedOn;
+            }
+            pending = true;
         }
         if let Some(title) = &self.patch.title {
             if *title != server.title {
@@ -358,6 +446,16 @@ pub struct PendingSession {
     pub expires_at_ms: u64,
 }
 
+/// The `expires_at_ms` of a pending row that stands until it is removed: one that could not be
+/// started, and says so.
+pub const PENDING_SESSION_KEPT: u64 = u64::MAX;
+
+impl PendingSession {
+    pub(crate) fn is_kept(&self) -> bool {
+        self.expires_at_ms == PENDING_SESSION_KEPT
+    }
+}
+
 fn format_utc_iso_ms(ms: u64) -> String {
     let total_secs = ms / 1000;
     let millis = ms % 1000;
@@ -445,12 +543,94 @@ pub(crate) struct Overlays {
     pub(crate) hidden_sessions: ProjectSessionMap<()>,
     /// Projects removed locally (close to recent) before the daemon's removal arrives.
     pub(crate) hidden_projects: BTreeSet<String>,
+    /// Names the user just gave projects, until their computer publishes them.
+    pub(crate) project_renames: BTreeMap<String, ProjectRename>,
+    /// The project groups and the Spaces the user just changed on another computer.
+    pub(crate) project_collections: Option<DocumentEdit<SidebarProjectCollectionsState>>,
+    pub(crate) spaces: Option<DocumentEdit<SidebarSpacesState>>,
     pub(crate) session_patches: ProjectSessionMap<StoredPatch>,
+    /// What is being done to a session, said on its row.
+    pub(crate) row_work: ProjectSessionMap<RowWork>,
     /// Sessions created locally before the daemon's response and delta arrive.
     pub(crate) pending_sessions: ProjectSessionMap<PendingSession>,
 }
 
+/// A whole document as the user just changed it, until the computer it belongs to publishes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DocumentEdit<T> {
+    shown: T,
+    /// What that computer published last.
+    published: Option<T>,
+    /// Earlier changes that may still be published before `shown`.
+    earlier: Vec<T>,
+}
+
+impl<T: Clone + PartialEq> DocumentEdit<T> {
+    /// `document` is shown from now on, over what `held` is now.
+    pub(crate) fn show(edit: &mut Option<Self>, held: &mut Option<T>, document: T) {
+        let before = held.replace(document.clone());
+        *edit = Some(match edit.take() {
+            Some(mut edit) => {
+                edit.earlier
+                    .push(std::mem::replace(&mut edit.shown, document));
+                edit
+            }
+            None => Self {
+                shown: document,
+                published: before,
+                earlier: Vec::new(),
+            },
+        });
+    }
+
+    /// `document` failed, or had its time to be published: what the computer says counts again,
+    /// unless the user has changed it once more since.
+    pub(crate) fn end(edit: &mut Option<Self>, held: &mut Option<T>, document: &T) {
+        if let Some(ended) = edit.take_if(|edit| edit.shown == *document) {
+            *held = ended.published;
+        }
+    }
+
+    /// What to show now that the computer published `document`. One it had before the change is on
+    /// its way out; any other is the change itself or something newer, and ends it.
+    pub(crate) fn arriving(edit: &mut Option<Self>, document: T) -> T {
+        match edit {
+            Some(known)
+                if known.published.as_ref() == Some(&document)
+                    || known.earlier.contains(&document) =>
+            {
+                known.published = Some(document);
+                known.shown.clone()
+            }
+            _ => {
+                *edit = None;
+                document
+            }
+        }
+    }
+}
+
+/// A project's new name, and the one its computer still sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProjectRename {
+    pub(crate) title: String,
+    pub(crate) base_title: String,
+}
+
 impl Overlays {
+    /// Puts a name on its way onto the row a computer just sent. A row that already says it, or says
+    /// something newer than the rename, ends it.
+    pub(crate) fn rename_arriving_project(&mut self, project: &mut PresentationProject) {
+        let Some(rename) = self.project_renames.get(&project.project_id) else {
+            return;
+        };
+        if project.title == rename.base_title {
+            project.title = rename.title.clone();
+        } else {
+            self.project_renames.remove(&project.project_id);
+        }
+    }
+
     pub(crate) fn is_session_hidden(&self, project_id: &str, session_id: &str) -> bool {
         self.hidden_projects.contains(project_id)
             || self.hidden_sessions.contains(project_id, session_id)
@@ -458,8 +638,10 @@ impl Overlays {
 
     pub(crate) fn clear_project(&mut self, project_id: &str) {
         self.hidden_projects.remove(project_id);
+        self.project_renames.remove(project_id);
         self.hidden_sessions.remove_project(project_id);
         self.session_patches.remove_project(project_id);
+        self.row_work.remove_project(project_id);
         self.pending_sessions.remove_project(project_id);
     }
 }

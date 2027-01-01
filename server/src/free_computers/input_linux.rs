@@ -194,15 +194,20 @@ fn find_source() -> Source {
     if is_wsl() {
         return Source::Unknown;
     }
+    let wayland_session = has_non_empty_env("WAYLAND_DISPLAY")
+        || std::env::var("XDG_SESSION_TYPE").ok().as_deref() == Some("wayland")
+        || graphical_session_kind() == Some(SessionKind::Wayland);
     if let Some(connection) = compositor() {
         if let Some(seat) = watch_compositor(connection) {
             return Source::Compositor(seat);
         }
-        return zbus::blocking::connection::Builder::session()
-            .and_then(|builder| builder.method_timeout(BUS_TIMEOUT).build())
-            .ok()
-            .filter(|bus| mutter_idle_ms(bus).is_some())
-            .map_or(Source::Unknown, Source::Mutter);
+        return connect_mutter().map_or(Source::Unknown, Source::Mutter);
+    }
+    // Under Wayland, XWayland's XScreenSaver sees only X11 windows and would falsely report
+    // "away" while the user works in native Wayland apps; try Mutter, else report Unknown
+    // ("notSure") so agents and auto-updates do not interrupt the user.
+    if wayland_session {
+        return connect_mutter().map_or(Source::Unknown, Source::Mutter);
     }
     if std::env::var_os("DISPLAY").is_some() {
         if let Ok((connection, screen)) = x11rb::connect(None) {
@@ -219,11 +224,26 @@ fn find_source() -> Source {
     Source::Ssh
 }
 
+fn connect_mutter() -> Option<zbus::blocking::Connection> {
+    zbus::blocking::connection::Builder::session()
+        .and_then(|builder| builder.method_timeout(BUS_TIMEOUT).build())
+        .ok()
+        .filter(|bus| mutter_idle_ms(bus).is_some())
+}
+
+fn has_non_empty_env(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
 /// The desktop's compositor: the one named in gxserver's environment, else (gxserver started by
-/// systemd or over SSH) the first socket in the user's runtime folder.
+/// systemd, over SSH, or kept alive across a compositor restart) the first live socket in the
+/// user's runtime folder.
 fn compositor() -> Option<Connection> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        return Connection::connect_to_env().ok();
+    if let Some(connection) = has_non_empty_env("WAYLAND_DISPLAY")
+        .then(|| Connection::connect_to_env().ok())
+        .flatten()
+    {
+        return Some(connection);
     }
     if !graphical_session() {
         return None;
@@ -246,18 +266,41 @@ fn compositor() -> Option<Connection> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SessionKind {
+    Wayland,
+    X11,
+}
+
 /// Whether logind has a desktop session of this user, from the state files `loginctl` reads.
 fn graphical_session() -> bool {
+    graphical_session_kind().is_some()
+}
+
+fn graphical_session_kind() -> Option<SessionKind> {
     let uid = format!("UID={}", unsafe { libc::getuid() });
-    std::fs::read_dir("/run/systemd/sessions")
+    let mut found_x11 = false;
+    for text in std::fs::read_dir("/run/systemd/sessions")
         .into_iter()
         .flatten()
         .flatten()
+        // systemd 255 keeps `<id>.ref` named pipes alongside session files; reading one blocks
+        // until that login session ends.
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
-        .any(|text| {
-            let has = |line: &str| text.lines().any(|l| l == line);
-            has(&uid) && has("CLASS=user") && (has("TYPE=wayland") || has("TYPE=x11"))
-        })
+    {
+        let has = |line: &str| text.lines().any(|l| l == line);
+        if !(has(&uid) && has("CLASS=user")) {
+            continue;
+        }
+        if has("TYPE=wayland") {
+            return Some(SessionKind::Wayland);
+        }
+        if has("TYPE=x11") {
+            found_x11 = true;
+        }
+    }
+    found_x11.then_some(SessionKind::X11)
 }
 
 fn mutter_idle_ms(bus: &zbus::blocking::Connection) -> Option<u64> {
@@ -450,8 +493,78 @@ fn sound() -> Sound {
         playing: !running("sinks").is_empty(),
         microphone: running("sources")
             .iter()
-            .any(|line| !line.contains(".monitor")),
+            .any(|line| !line.contains(".monitor"))
+            && !ghostex_listens(),
     }
+}
+
+/// Whether Ghostex is the only program with a microphone open, and plays nothing: Hey Ghostex
+/// waiting for its name (see `only_ghostex_listens` in input_macos.rs).
+fn ghostex_listens() -> bool {
+    let list = |kind: &str| -> Option<Vec<serde_json::Value>> {
+        let output = std::process::Command::new("pactl")
+            .args(["--format=json", "list", kind])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        serde_json::from_slice(&output.stdout).ok()
+    };
+    let (Some(sources), Some(clients), Some(listening), Some(playing)) = (
+        list("sources"),
+        list("clients"),
+        list("source-outputs"),
+        list("sink-inputs"),
+    ) else {
+        return false;
+    };
+    only_ghostex(&sources, &clients, &listening, &playing, |pid| {
+        std::fs::read_link(format!("/proc/{pid}/exe"))
+            .is_ok_and(|path| super::presence::is_ghostex_program(&path.to_string_lossy()))
+    })
+}
+
+fn only_ghostex(
+    sources: &[serde_json::Value],
+    clients: &[serde_json::Value],
+    listening: &[serde_json::Value],
+    playing: &[serde_json::Value],
+    is_ghostex: impl Fn(&str) -> bool,
+) -> bool {
+    let monitor = |stream: &serde_json::Value| {
+        sources.iter().any(|source| {
+            source["index"] == stream["source"]
+                && source["name"]
+                    .as_str()
+                    .is_some_and(|name| name.ends_with(".monitor"))
+        })
+    };
+    // Whether an open stream is Ghostex's. A stream without a client is the sound server's own,
+    // such as a filter in between. An ALSA program's process is only told by its client.
+    let program = |stream: &serde_json::Value| {
+        let client = stream["client"]
+            .as_str()
+            .filter(|_| stream["corked"] != true)?;
+        let client = clients.iter().find(|known| {
+            known["index"]
+                .as_u64()
+                .map(|index| index.to_string())
+                .as_deref()
+                == Some(client)
+        });
+        let pid = ["application.process.id", "pipewire.sec.pid"]
+            .into_iter()
+            .find_map(|key| client?["properties"][key].as_str());
+        Some(pid.is_some_and(&is_ghostex))
+    };
+    let mut listeners = listening
+        .iter()
+        .filter(|stream| !monitor(stream))
+        .filter_map(program)
+        .peekable();
+    listeners.peek().is_some()
+        && listeners.all(|ghostex| ghostex)
+        && !playing.iter().filter_map(program).any(|ghostex| ghostex)
 }
 
 /// Whether Hyprland's active window is full screen (not merely maximised).
@@ -490,17 +603,14 @@ fn hyprland_fullscreen() -> bool {
 /// The last time someone typed in a terminal opened over SSH: the terminal's access time, which
 /// is what `w` shows as idle.
 fn last_ssh_input() -> Option<i64> {
-    std::fs::read_dir("/proc")
-        .ok()?
-        .flatten()
+    let snapshot = crate::proc_snapshot_linux::snapshot_cached()?;
+    snapshot
+        .entries()
+        .values()
+        .filter(|entry| entry.stat.name.starts_with("sshd"))
         .filter_map(|entry| {
-            let pid = entry.file_name();
-            pid.to_str()?
-                .bytes()
-                .all(|b| b.is_ascii_digit())
-                .then_some(())?;
             // `sshd: user@pts/3`, or `sshd-session: user@pts/3`.
-            let title = std::fs::read(entry.path().join("cmdline")).ok()?;
+            let title = snapshot.cmdline_bytes(entry.pid)?;
             let title = String::from_utf8_lossy(&title);
             let title = title.strip_prefix("sshd")?;
             let terminal = title.split_once("@pts/")?.1;

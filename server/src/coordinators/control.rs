@@ -32,6 +32,18 @@ pub(crate) struct Rule {
     pub model: String,
     pub effort: String,
     pub computer: String,
+    /// The models to go on with once the ones before have no room, in order. Saved beside
+    /// `config`, never in it (`write_config`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub then: Vec<RuleModel>,
+}
+/// One more model of a case.
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub(crate) struct RuleModel {
+    pub agent: String,
+    pub model: String,
+    pub effort: String,
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -50,13 +62,17 @@ pub(crate) struct Config {
     pub reminders: Option<bool>,
     pub reply_length_check: Option<bool>,
     pub block_subagents: Option<bool>,
-    /// Experimental: start a fresh backend conversation with a compact handover packet when this
-    /// Coordinator v2 hits its compaction threshold (Q1117, defaults off).
-    /// Stored in the sibling outer metadata key `freshChatRollover` (never inside `row["config"]`
-    /// on disk) so older `gxserver` builds with `deny_unknown_fields` on `Config` keep parsing
-    /// saved coordinator controls cleanly on downgrade.
+    /// Its workers may use Claude cloud subworkers without being told each time. Saved beside
+    /// `config`, never in it (`write_config`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fresh_chat_rollover: Option<bool>,
+    pub cloud_subworkers: Option<bool>,
+    /// Ghostex's own one-line updates in the coordinator's chat (step_lines.rs). Saved beside
+    /// `config`, never in it (`write_config`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_lines: Option<bool>,
+    /// Fresh-chat rollover, removed on 2026-12-24 (rollover.rs): read so an app that still sends it is not refused (`deny_unknown_fields`), never kept or used.
+    #[serde(rename = "freshChatRollover", skip_serializing)]
+    _fresh_chat_rollover: serde::de::IgnoredAny,
 }
 impl Config {
     pub(super) fn customize(&self, c: &mut ResolvedCustomization) {
@@ -91,12 +107,12 @@ impl Config {
             c.reply_length_check = v;
             c.has_explicit_reply_length = true
         }
+        if let Some(v) = self.cloud_subworkers {
+            c.cloud_subworkers = v
+        }
         if let Some(v) = self.block_subagents {
             c.block_subagents = v;
             c.has_explicit_block_subagents = true
-        }
-        if let Some(v) = self.fresh_chat_rollover {
-            c.fresh_chat_rollover = v;
         }
     }
     fn validate(&self) -> Result<()> {
@@ -131,6 +147,17 @@ impl Config {
             {
                 return Err(bad("Choose a valid agent, model, effort and computer."));
             }
+            if r.then.len() >= super::setup_lineup::MODELS_MAX
+                || (r.agent.is_empty() && !r.then.is_empty())
+                || r.then.iter().any(|m| {
+                    m.agent.is_empty()
+                        || [&m.model, &m.agent, &m.effort]
+                            .iter()
+                            .any(|s| s.len() > 512 || s.chars().any(char::is_control))
+                })
+            {
+                return Err(bad("Choose up to six valid models for a case."));
+            }
         }
         if self.sections.values().any(|s| s.trim().is_empty())
             || json!(self).to_string().len() > 100_000
@@ -154,18 +181,68 @@ pub(crate) struct Draft {
     /// which case stored rules remain untouched (W218 review M2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standing_rules: Option<Vec<super::standing_rules::StandingRule>>,
+    /// Project-level shared memory notes (`PM1`, `PM2`, ...) inherited by every coordinator in
+    /// the project (MEM-1). `None` when omitted by an older client, leaving shared memory intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_memory: Option<Vec<String>>,
+    /// Project-level shared Standing Rules (`PSR1`, `PSR2`, ...) inherited by every coordinator
+    /// in the project (MEM-1). `None` when omitted by an older client, leaving shared rules intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_standing_rules: Option<Vec<super::standing_rules::StandingRule>>,
 }
 impl Draft {
-    fn parse(v: &Value) -> Result<Self> {
+    /// `now` is what is saved: a list that is longer than allowed already may stay as long.
+    fn parse(v: &Value, now: &Self) -> Result<Self> {
         let mut d: Self = serde_json::from_value(v.clone())
             .map_err(|e| bad(format!("Invalid control panel edit: {e}")))?;
         d.config.validate()?;
+        // Left out, not null: a profile never holds them, and an older app doesn't know them.
+        if v["config"].get("stepLines").is_none() {
+            d.config.step_lines = now.config.step_lines;
+        }
+        if v["config"].get("cloudSubworkers").is_none() {
+            d.config.cloud_subworkers = now.config.cloud_subworkers;
+        }
+        let config = &mut d.config;
+        let sent = v["config"]["rules"].as_array().into_iter().flatten();
+        for (rule, sent) in config
+            .rules
+            .iter_mut()
+            .zip(sent)
+            .chain([(&mut config.fallback, &v["config"]["fallback"])])
+        {
+            let kept = now.config.rules.iter().chain([&now.config.fallback]);
+            if sent.get("then").is_none() {
+                rule.then = kept
+                    .filter(|kept| case_name(kept) == case_name(rule) && kept.agent == rule.agent)
+                    .find_map(|kept| Some(kept.then.clone()).filter(|then| !then.is_empty()))
+                    .unwrap_or_default();
+            }
+        }
         if let Some(rules) = d.standing_rules.take() {
-            d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules)?);
+            let now = now.standing_rules.as_ref().map_or(0, Vec::len);
+            d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules, now)?);
+        }
+        if let Some(rules) = d.shared_standing_rules.take() {
+            d.shared_standing_rules =
+                Some(super::standing_rules::validate_standing_rules(&rules, 0)?);
+        }
+        if let Some(shared) = &d.shared_memory {
+            if shared.len() > super::project_shared::PROJECT_SHARED_MEMORY_MAX_NOTES
+                || shared.iter().any(|m| {
+                    m.trim().is_empty() || m.chars().count() > COORDINATOR_MEMORY_NOTE_MAX_CHARS
+                })
+            {
+                return Err(bad(format!(
+                    "Shared project memory holds at most {} notes, each 1–{} characters.",
+                    super::project_shared::PROJECT_SHARED_MEMORY_MAX_NOTES,
+                    COORDINATOR_MEMORY_NOTE_MAX_CHARS
+                )));
+            }
         }
         if d.goal.chars().count() > COORDINATOR_GOAL_MAX_CHARS
             || d.instructions.chars().count() > COORDINATOR_INSTRUCTIONS_MAX_CHARS
-            || d.memory.len() > COORDINATOR_MEMORY_MAX_NOTES
+            || d.memory.len() > COORDINATOR_MEMORY_MAX_NOTES.max(now.memory.len())
             || d.memory.iter().any(|m| {
                 m.trim().is_empty() || m.chars().count() > COORDINATOR_MEMORY_NOTE_MAX_CHARS
             })
@@ -176,15 +253,82 @@ impl Draft {
         Ok(d)
     }
 }
+/// Puts coordinator `k`'s own controls over the customization of its project.
+pub fn apply_controls(
+    db: &Connection,
+    k: &SessionKey,
+    custom: &mut ResolvedCustomization,
+) -> Result<()> {
+    config(db, k)?.customize(custom);
+    Ok(())
+}
 pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
     let row = read_metadata(db, &storage(k))?;
-    let mut cfg: Config =
+    let mut config: Config =
         serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
             .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))?;
-    if cfg.fresh_chat_rollover.is_none() {
-        cfg.fresh_chat_rollover = row.get("freshChatRollover").and_then(Value::as_bool);
+    config.cloud_subworkers = row["cloudSubworkers"].as_bool();
+    config.step_lines = row["stepLines"].as_bool().or(config.step_lines);
+    for rule in config.rules.iter_mut().chain([&mut config.fallback]) {
+        if let Some(then) = row[CASE_MODELS].get(case_name(rule)) {
+            rule.then = serde_json::from_value(then.clone()).unwrap_or_default();
+        }
     }
-    Ok(cfg)
+    Ok(config)
+}
+
+/// Where a saved panel keeps the further models of its cases, by the case's own words.
+const CASE_MODELS: &str = "caseModels";
+
+/// What a case's further models are saved under; everything else has no words.
+fn case_name(rule: &Rule) -> String {
+    rule.when.trim().to_lowercase()
+}
+
+/// The models of the case `case` (its number, or `default`) of `k`'s panel, and its words.
+pub(crate) fn case_models(
+    db: &Connection,
+    k: &SessionKey,
+    case: &str,
+) -> Result<(String, Vec<RuleModel>)> {
+    let config = config(db, k)?;
+    let rule = matching_case(&config, case)?;
+    let first = RuleModel {
+        agent: rule.agent.clone(),
+        model: rule.model.clone(),
+        effort: rule.effort.clone(),
+    };
+    let models = std::iter::once(first)
+        .filter(|first| !first.agent.is_empty())
+        .chain(rule.then.iter().cloned())
+        .collect();
+    Ok((rule.when.clone(), models))
+}
+
+/// Gives the case with the words `when` (none for everything else) `models`, in order.
+pub(crate) fn set_case_models(
+    db: &Connection,
+    k: &SessionKey,
+    when: &str,
+    models: &[RuleModel],
+) -> Result<()> {
+    let mut draft = read(db, k)?;
+    let name = when.trim().to_lowercase();
+    let config = &mut draft.config;
+    let rule = if name.is_empty() {
+        &mut config.fallback
+    } else {
+        config
+            .rules
+            .iter_mut()
+            .find(|rule| case_name(rule) == name)
+            .ok_or_else(|| bad("That case is no longer in the Control panel."))?
+    };
+    let first = models.first().cloned().unwrap_or_default();
+    (rule.agent, rule.model, rule.effort) = (first.agent, first.model, first.effort);
+    rule.then = models.iter().skip(1).cloned().collect();
+    draft.config.validate()?;
+    write_config(db, k, &draft.config, &draft.first_request)
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     if k.1.is_empty() {
@@ -199,10 +343,17 @@ fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
         memory: c.memory.into_iter().map(|n| n.text).collect(),
         first_request: row["firstRequest"].as_str().unwrap_or_default().into(),
         standing_rules: Some(super::standing_rules::read_standing_rules(db, k)),
+        shared_memory: Some(
+            super::project_shared::read_shared_memory(db, &k.0)
+                .into_iter()
+                .map(|n| n.text)
+                .collect(),
+        ),
+        shared_standing_rules: Some(super::project_shared::read_shared_standing_rules(db, &k.0)),
     })
 }
 pub(crate) fn validate_create(v: &Value) -> Result<Draft> {
-    Draft::parse(v)
+    Draft::parse(v, &Draft::default())
 }
 pub(super) fn save(db: &Connection, k: &SessionKey, d: &Draft) -> Result<()> {
     let _ = save_with_stale_tags(db, k, d, false)?;
@@ -213,18 +364,43 @@ fn save_with_stale_tags(
     k: &SessionKey,
     d: &Draft,
     from_proposal: bool,
-) -> Result<Vec<String>> {
+) -> Result<Vec<(String, String)>> {
     let mut c = read_coordinator(db, &k.0, &k.1)?.ok_or_else(|| bad("Coordinator not found."))?;
     let update = json!({"goal":d.goal,"instructions":d.instructions,"memory":d.memory});
-    super::endpoint::apply_update(&mut c, update.as_object().unwrap())?;
+    super::endpoint::apply_update(db, &mut c, update.as_object().unwrap())?;
     write_coordinator(db, &c)?;
-    let stale_tags = if let Some(rules) = &d.standing_rules {
-        super::standing_rules::save_owner_standing_rules(db, k, rules.clone(), from_proposal)?.1
+    let mut stale_tags: Vec<(String, String)> = if let Some(rules) = &d.standing_rules {
+        super::standing_rules::save_owner_standing_rules(db, k, rules.clone(), from_proposal)?
+            .1
+            .into_iter()
+            .map(|tag| (tag, String::new()))
+            .collect()
     } else {
         Vec::new()
     };
+    if let Some(shared_notes) = &d.shared_memory {
+        super::project_shared::save_owner_shared_memory(db, &k.0, shared_notes)?;
+    }
+    if let Some(shared_rules) = &d.shared_standing_rules {
+        let (_, shared_stale) = super::project_shared::save_owner_shared_standing_rules(
+            db,
+            &k.0,
+            shared_rules.clone(),
+            from_proposal,
+        )?;
+        stale_tags.extend(shared_stale);
+    }
     write_config(db, k, &d.config, &d.first_request)?;
     Ok(stale_tags)
+}
+
+fn stale_confirm_tags_json(stale_tags: Vec<(String, String)>) -> Value {
+    Value::Array(
+        stale_tags
+            .into_iter()
+            .map(|(tag, session_id)| json!({ "tag": tag, "sessionId": session_id }))
+            .collect(),
+    )
 }
 fn write_config(
     db: &Connection,
@@ -232,24 +408,115 @@ fn write_config(
     config: &Config,
     first_request: &str,
 ) -> Result<()> {
-    let mut stored_config = config.clone();
-    let fresh_chat_rollover = stored_config.fresh_chat_rollover.take();
     let mut payload = json!({
-        "config": stored_config,
+        "config": without_newer_fields(config),
         "firstRequest": first_request,
         "nonce": uuid::Uuid::new_v4().to_string(),
     });
-    if let Some(enabled) = fresh_chat_rollover {
-        payload["freshChatRollover"] = json!(enabled);
+    if let Some(on) = config.cloud_subworkers {
+        payload["cloudSubworkers"] = json!(on);
+    }
+    if let Some(on) = config.step_lines {
+        payload["stepLines"] = json!(on);
+    }
+    let lists: Map<String, Value> = config
+        .rules
+        .iter()
+        .chain([&config.fallback])
+        .filter(|rule| !rule.then.is_empty())
+        .map(|rule| (case_name(rule), json!(rule.then)))
+        .collect();
+    if !lists.is_empty() {
+        payload[CASE_MODELS] = Value::Object(lists);
     }
     write_metadata(db, &storage(k), &payload)
 }
-pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
-    let row = read_metadata(db, &storage(from))?;
-    if row.get("config").is_some() && read_metadata(db, &storage(to))?.get("config").is_none() {
-        write_metadata(db, &storage(to), &row)?;
-        direct::carry(db, from, to)?;
+
+/// `config` as a Ghostex from before 15.1 can read it: `deny_unknown_fields` there refuses all of
+/// a `config` that holds one field it doesn't know, and with it the coordinator's panel and status.
+fn without_newer_fields(config: &Config) -> Config {
+    let mut config = Config {
+        cloud_subworkers: None,
+        step_lines: None,
+        ..config.clone()
+    };
+    for rule in config.rules.iter_mut().chain([&mut config.fallback]) {
+        rule.then.clear();
     }
+    config
+}
+pub(super) fn has_custom_config(db: &Connection, k: &SessionKey) -> bool {
+    read_metadata(db, &storage(k))
+        .ok()
+        .is_some_and(|row| row.get("config").is_some())
+}
+
+/// Computes a content fingerprint of `from`'s Control panel config and direct change history
+/// without mutating `to`, returning `None` when `from` has no custom Control panel state.
+pub(super) fn handoff_fingerprint(db: &Connection, from: &SessionKey) -> Result<Option<String>> {
+    let row = read_metadata(db, &storage(from))?;
+    let changes_raw = read_metadata(db, &format!("{}/changes", storage(from)))?;
+    let has_config = row.get("config").is_some();
+    let has_changes = changes_raw
+        .get("changes")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    if !has_config && !has_changes {
+        return Ok(None);
+    }
+    Ok(Some(super::handoff::handoff_item_fingerprint(&[
+        "control",
+        &row.to_string(),
+        &changes_raw.to_string(),
+    ])))
+}
+
+/// Copies a coordinator's Control panel settings and direct change history onto a handoff
+/// successor while keeping `from` intact until commit so cancel/resume remain lossless.
+/// Returns `(had_config, content_fingerprint)`.
+pub(super) fn copy_for_handoff(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    dry_run: bool,
+) -> Result<(bool, String)> {
+    let row = read_metadata(db, &storage(from))?;
+    let changes_raw = read_metadata(db, &format!("{}/changes", storage(from)))?;
+    let has_config = row.get("config").is_some();
+    let has_changes = changes_raw
+        .get("changes")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    if !has_config && !has_changes {
+        return Ok((false, String::new()));
+    }
+    let fp = super::handoff::handoff_item_fingerprint(&[
+        "control",
+        &row.to_string(),
+        &changes_raw.to_string(),
+    ]);
+    if !dry_run && from != to {
+        if has_config {
+            write_metadata(db, &storage(to), &row)?;
+        }
+        direct::copy_for_handoff(db, from, to)?;
+    }
+    Ok((true, fp))
+}
+
+pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+    if from == to {
+        return Ok(());
+    }
+    let row = read_metadata(db, &storage(from))?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage(to)])
+        .map_err(sql_error)?;
+    if row.get("config").is_some() {
+        write_metadata(db, &storage(to), &row)?;
+    }
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage(from)])
+        .map_err(sql_error)?;
+    direct::carry(db, from, to)?;
     Ok(())
 }
 /// The computers a case may name. One the user set to Never is not `available`; `never` says that
@@ -288,7 +555,7 @@ fn computers(
     Ok(json!({"host":local,"main":main,"rows":rows}))
 }
 /// A case's or `--computer`'s "any free computer".
-pub(crate) const AUTO_COMPUTER: &str = "auto";
+pub const AUTO_COMPUTER: &str = "auto";
 fn text<'a>(v: &'a Map<String, Value>, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("").trim()
 }
@@ -310,21 +577,6 @@ pub(crate) fn checks(
     checks
 }
 
-/// Whether experimental Fresh-Chat Rollover is enabled for this coordinator (per-coordinator
-/// control panel toggle overrides the project/global setting; defaults to `false`, Q1117).
-pub(crate) fn fresh_chat_rollover_enabled(
-    paths: &crate::paths::GxserverPaths,
-    db: &Connection,
-    repo: &DomainRepository<'_>,
-    k: &SessionKey,
-) -> bool {
-    if let Ok(c) = config(db, k) {
-        if let Some(v) = c.fresh_chat_rollover {
-            return v;
-        }
-    }
-    super::customize::resolve_customization(db, repo, paths, Some(&k.0)).fresh_chat_rollover
-}
 pub(crate) fn handle(
     state: &AppState,
     db: &Connection,
@@ -339,7 +591,14 @@ pub(crate) fn handle(
     );
     let op = text(params, "op");
     let agent = caller == Some((k.0.as_str(), k.1.as_str())) && !k.1.is_empty();
+    // CDXC:Coordinators 2026-12-27 WK-5: sibling sessions/coordinators in the same project may
+    // inspect another coordinator's Control panel read-only (`show`, `read`, `ruleList`,
+    // `changes`) without being able to mutate or propose edits on it.
+    let same_project_reader = caller.is_some_and(|(proj, _)| proj == k.0.as_str())
+        && !k.1.is_empty()
+        && matches!(op, "show" | "read" | "ruleList" | "changes");
     if !own
+        && !same_project_reader
         && !(agent
             && matches!(
                 op,
@@ -356,17 +615,25 @@ pub(crate) fn handle(
             ))
     {
         if matches!(op, "set" | "undo") {
-            return Err(bad("Not changed. A coordinator can only change its own Control panel. The user can change any of them, in that coordinator's Control panel or from their own terminal."));
+            return Err(Error {
+                code: "forbidden",
+                message: "Not changed. A coordinator can only change its own Control panel. The user can change any of them, in that coordinator's Control panel or from their own terminal.".to_string(),
+            });
         }
-        return Err(bad(
-            "Only the user can apply changes. A coordinator can propose edits to its own panel.",
-        ));
+        return Err(Error {
+            code: "forbidden",
+            message:
+                "Only the user can apply changes. A coordinator can propose edits to its own panel."
+                    .to_string(),
+        });
     }
     // An open panel asks this every few seconds, so it skips the computers and models below.
     if op == "stamp" {
         let row = read_metadata(db, &storage(&k))?;
         let pending = read_metadata(db, &format!("{}/pending", storage(&k)))?;
-        return Ok(json!({"stamp": direct::stamp(&read(db, &k)?, &row, &pending, db, &k)?}));
+        let defaults = super::playbook::panel_defaults(db, repo, &state.paths, &k)?;
+        let stamp = direct::stamp(&read(db, &k)?, &row, &pending, &defaults, db, &k)?;
+        return Ok(json!({ "stamp": stamp }));
     }
     let agents = super::settings::agents_here(repo)?;
     let (setup, stored) = super::settings::shared_setup_as_saved(db, &agents)?;
@@ -455,9 +722,12 @@ pub(crate) fn handle(
                 let applied = apply(db, &k, &current.config, &defaults, params, own)?;
                 if applied.changed {
                     write_config(db, &k, &applied.config, &current.first_request)?;
+                    if op == "set" && !own {
+                        crate::agent_controls::note_panel_switch(state, db, &k, &applied.answer);
+                    }
                 }
                 let mut answer = applied.answer.clone();
-                match direct::settle_pending(&pending, &current, &applied, &defaults, &rev) {
+                match direct::settle_pending(&pending, &current, &applied, &rev) {
                     direct::Pending::Clear => {
                         write_metadata(db, &pending_key, &json!({}))?;
                         answer["clearedProposal"] = json!(true);
@@ -472,44 +742,94 @@ pub(crate) fn handle(
                 return Ok(answer);
             }
             "ruleList" => {
+                let shared_rules = super::project_shared::read_shared_standing_rules(db, &k.0);
+                let shared_rev = super::project_shared::shared_rules_revision_of(&shared_rules);
                 return Ok(json!({
                     "rules": super::standing_rules::read_standing_rules(db, &k),
+                    "sharedRules": shared_rules,
+                    "sharedRulesRevision": shared_rev,
                     "hardGuards": super::standing_rules::STANDING_RULE_HARD_GUARDS,
                 }));
             }
             "ruleAdd" if !k.1.is_empty() => {
                 let when = super::standing_rules::RuleTrigger::parse(text(params, "when"))?;
                 let rule_text = text(params, "text");
-                let (rule, needs_confirm) =
-                    super::standing_rules::add_standing_rule(db, &k, when, rule_text, own)?;
+                let is_shared = params.get("shared").and_then(Value::as_bool) == Some(true);
+                let (rule, needs_confirm) = if is_shared {
+                    super::project_shared::add_shared_standing_rule(db, &k.0, when, rule_text, own)?
+                } else {
+                    super::standing_rules::add_standing_rule(db, &k, when, rule_text, own)?
+                };
                 return Ok(json!({
                     "rule": rule,
+                    "shared": is_shared,
                     "needsConfirm": needs_confirm,
                     "active": !needs_confirm,
                 }));
             }
             "ruleRemove" if !k.1.is_empty() => {
                 let selector = text(params, "id");
-                let removed = super::standing_rules::remove_standing_rule(db, &k, selector, own)?;
+                let is_shared = params.get("shared").and_then(Value::as_bool) == Some(true)
+                    || selector.to_ascii_uppercase().starts_with("PSR");
+                let removed = if is_shared {
+                    super::project_shared::remove_shared_standing_rule(db, &k.0, selector, own)?
+                } else {
+                    super::standing_rules::remove_standing_rule(db, &k, selector, own)?
+                };
                 return Ok(json!({
                     "removed": removed,
+                    "shared": is_shared,
                 }));
             }
             "ruleSave" if own && !k.1.is_empty() => {
+                let is_shared = params.get("shared").and_then(Value::as_bool) == Some(true);
                 let raw = params
                     .get("rules")
                     .ok_or_else(|| bad("Missing rules list."))?;
-                let parsed = super::standing_rules::parse_standing_rules_value(raw)?;
+                let own_rules = current.standing_rules.as_ref().filter(|_| !is_shared);
+                let parsed = super::standing_rules::parse_standing_rules_value(
+                    raw,
+                    own_rules.map_or(0, Vec::len),
+                )?;
+                if is_shared {
+                    let expected_rev = params
+                        .get("expectedRevision")
+                        .or_else(|| params.get("sharedStandingRulesRevision"))
+                        .and_then(Value::as_str);
+                    let (saved, stale_tags, next_rev) =
+                        super::project_shared::save_owner_shared_standing_rules_checked(
+                            db,
+                            &k.0,
+                            parsed,
+                            false,
+                            expected_rev,
+                        )?;
+                    return Ok(json!({
+                        "rules": saved,
+                        "shared": true,
+                        "sharedRulesRevision": next_rev,
+                        "saved": true,
+                        "_staleConfirmTags": stale_confirm_tags_json(stale_tags),
+                    }));
+                }
                 let (saved, stale_tags) =
                     super::standing_rules::save_owner_standing_rules(db, &k, parsed, false)?;
+                let stale_pairs: Vec<(String, String)> = stale_tags
+                    .into_iter()
+                    .map(|tag| (tag, String::new()))
+                    .collect();
                 return Ok(json!({
                     "rules": saved,
+                    "shared": false,
                     "saved": true,
-                    "_staleConfirmTags": stale_tags,
+                    "_staleConfirmTags": stale_confirm_tags_json(stale_pairs),
                 }));
             }
             "preview" if own => {
-                let d = Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?;
+                let d = Draft::parse(
+                    params.get("draft").ok_or_else(|| bad("Missing draft."))?,
+                    &current,
+                )?;
                 let mut custom =
                     super::customize::resolve_customization(db, repo, &state.paths, Some(&k.0));
                 d.config.customize(&mut custom);
@@ -524,6 +844,8 @@ pub(crate) fn handle(
                         worker_rules: &custom.worker_rules,
                         work_items: custom.work_items,
                         inbox_and_pages: custom.inbox_and_pages,
+                        owns_ticket: k.1.is_empty() || super::v2_rollout::is_coordinator_v2(db, &k),
+                        tells: k.1.is_empty() || super::v2_rollout::is_coordinator_v2(db, &k),
                     },
                     "[Task]",
                 );
@@ -532,7 +854,10 @@ pub(crate) fn handle(
                 );
             }
             "validate" if own => {
-                let d = Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?;
+                let d = Draft::parse(
+                    params.get("draft").ok_or_else(|| bad("Missing draft."))?,
+                    &current,
+                )?;
                 return Ok(json!({"draft":d}));
             }
             "saveProfile" if own => {
@@ -540,13 +865,13 @@ pub(crate) fn handle(
                 if name.is_empty() || name.chars().count() > 80 || profiles.get(name).is_some() {
                     return Err(bad("Choose an unused profile name."));
                 }
-                let mut c =
-                    Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?.config;
+                let mut c = Draft::parse(
+                    params.get("draft").ok_or_else(|| bad("Missing draft."))?,
+                    &current,
+                )?
+                .config;
                 c.profile = name.into();
-                // Keep shared profiles go-back safe: experimental per-coordinator toggles stay on
-                // the coordinator rather than inside saved profile blobs.
-                c.fresh_chat_rollover = None;
-                profiles[name] = json!(c);
+                profiles[name] = json!(without_newer_fields(&c));
                 write_metadata(db, PROFILES, &profiles)?;
                 return Ok(json!({"profiles":profiles}));
             }
@@ -560,9 +885,9 @@ pub(crate) fn handle(
                         .and_then(Value::as_object)
                         .ok_or_else(|| bad("Supply a JSON object of changed fields."))?;
                     for (key, v) in patch {
-                        if key == "standingRules" {
+                        if key == "standingRules" || key == "sharedStandingRules" {
                             return Err(bad(
-                                "Use `ghostex coordinator rule add` to propose a standing rule so the user gets a 1-click confirmation card.",
+                                "Use `ghostex coordinator rule add [--shared]` to propose a standing rule so the user gets a 1-click confirmation card.",
                             ));
                         }
                         if key == "config" {
@@ -584,7 +909,7 @@ pub(crate) fn handle(
                 } else {
                     return Err(bad("Review required."));
                 }
-                let mut next = Draft::parse(&value)?;
+                let mut next = Draft::parse(&value, &current)?;
                 if next.first_request != current.first_request {
                     return Err(bad("The opening message has already been sent."));
                 }
@@ -594,6 +919,11 @@ pub(crate) fn handle(
                     }
                     if let Some(rules) = next.standing_rules.as_mut() {
                         super::standing_rules::sanitize_agent_proposed_rules(db, &k, rules);
+                    }
+                    if let Some(rules) = next.shared_standing_rules.as_mut() {
+                        super::project_shared::sanitize_agent_proposed_shared_rules(
+                            db, &k.0, rules,
+                        );
                     }
                     let id = uuid::Uuid::new_v4().to_string();
                     write_metadata(
@@ -615,7 +945,18 @@ pub(crate) fn handle(
                 let stale_tags = save_with_stale_tags(db, &k, &next, !proposal_id.is_empty())?;
                 direct::note_user_save(db, &k, &current.config, &next.config, &defaults)?;
                 write_metadata(db, &pending_key, &json!({}))?;
-                return Ok(json!({"saved": true, "_staleConfirmTags": stale_tags}));
+                let saved_row = read_metadata(db, &storage(&k))?;
+                let saved_draft = read(db, &k)?;
+                let next_rev = revision(&saved_draft, &saved_row);
+                let next_stamp =
+                    direct::stamp(&saved_draft, &saved_row, &json!({}), &defaults, db, &k)?;
+                return Ok(json!({
+                    "saved": true,
+                    "_staleConfirmTags": stale_confirm_tags_json(stale_tags),
+                    "draft": saved_draft,
+                    "revision": next_rev,
+                    "stamp": next_stamp,
+                }));
             }
             "dismiss" if own && !k.1.is_empty() => {
                 check()?;
@@ -623,7 +964,8 @@ pub(crate) fn handle(
                     return Err(bad("Reload the latest proposal."));
                 }
                 write_metadata(db, &pending_key, &json!({}))?;
-                return Ok(json!({"dismissed":true}));
+                let next_stamp = direct::stamp(&current, &row, &json!({}), &defaults, db, &k)?;
+                return Ok(json!({"dismissed": true, "stamp": next_stamp}));
             }
             _ => return Err(bad("Unknown or unavailable control panel action.")),
         }
@@ -639,7 +981,7 @@ pub(crate) fn handle(
             "changes": direct::changes_view(db, &k, &current.config)?,
         });
         if !k.1.is_empty() {
-            response["stamp"] = json!(direct::stamp(&current, &row, &pending, db, &k)?);
+            response["stamp"] = json!(direct::stamp(&current, &row, &pending, &defaults, db, &k)?);
         }
         if own {
             response["profiles"] = profiles;
@@ -648,7 +990,9 @@ pub(crate) fn handle(
         Ok(response)
     };
     // Before the read, so the revision it returns already counts the new card's tag.
-    if matches!(op, "read" | "show" | "ruleList") {
+    // Skip for read-only sibling coordinator inspections so a sibling read never mutates the
+    // target coordinator's board or rule store (WK-5).
+    if !same_project_reader && matches!(op, "read" | "show" | "ruleList") {
         post_missing_confirm_cards(state, db, repo, &k);
     }
     let mut answer = if matches!(
@@ -662,13 +1006,24 @@ pub(crate) fn handle(
     // Post-transaction Inbox/chat 1-click confirmation card management (`smart-confirm`, W181).
     if op == "ruleAdd" && answer["needsConfirm"] == true {
         let rule_id = text_of(&answer["rule"]["id"]);
-        match post_confirm_card(state, db, repo, &k, &rule_id) {
-            Ok(tag) => {
+        let is_shared = answer["shared"] == true;
+        match post_confirm_card(state, db, repo, &k, &rule_id, is_shared) {
+            Ok((tag, confirm_session_id, already_existed)) => {
                 answer["confirmTag"] = json!(tag);
                 answer["rule"]["confirmTag"] = json!(tag);
-                answer["message"] = json!(
+                if is_shared {
+                    let sid = if confirm_session_id.is_empty() {
+                        k.1.as_str()
+                    } else {
+                        confirm_session_id.as_str()
+                    };
+                    answer["rule"]["confirmSessionId"] = json!(sid);
+                }
+                answer["message"] = json!(if already_existed {
+                    "Confirmation card is already open in chat and Inbox. Rule activates once the user clicks Confirm rule."
+                } else {
                     "Confirmation card posted in chat and Inbox. Rule activates once the user clicks Confirm rule."
-                );
+                });
             }
             Err(error) => {
                 answer["confirmError"] = json!(error.message);
@@ -682,18 +1037,38 @@ pub(crate) fn handle(
             .as_str()
             .filter(|s| !s.is_empty())
         {
-            let _ = crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, &k.1, tag);
+            let target_sid = if answer["shared"] == true {
+                answer["removed"]["confirmSessionId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(k.1.as_str())
+            } else {
+                k.1.as_str()
+            };
+            let _ =
+                crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, target_sid, tag);
         }
     } else if let Some(obj) = answer.as_object_mut() {
         if let Some(stale) = obj.remove("_staleConfirmTags") {
-            for tag in stale
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                let _ =
-                    crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, &k.1, tag);
+            for entry in stale.as_array().into_iter().flatten() {
+                if let Some(tag) = entry.as_str().filter(|s| !s.is_empty()) {
+                    let _ = crate::session_needs_you::drop_ghostex_item(
+                        state, db, repo, &k.0, &k.1, tag,
+                    );
+                } else if let Some(tag) = entry
+                    .get("tag")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    let target_sid = entry
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(k.1.as_str());
+                    let _ = crate::session_needs_you::drop_ghostex_item(
+                        state, db, repo, &k.0, target_sid, tag,
+                    );
+                }
             }
         }
     }
@@ -704,25 +1079,31 @@ fn text_of(value: &Value) -> String {
 }
 
 /// Posts the "Save standing rule?" card of a pending rule and records its tag on the rule, or
-/// returns the tag of the card it already has.
+/// returns `(tag, confirm_session_id, already_existed)` of the card it already has.
 fn post_confirm_card(
     state: &AppState,
     db: &Connection,
     repo: &DomainRepository<'_>,
     k: &SessionKey,
     rule_id: &str,
-) -> Result<String> {
+    shared: bool,
+) -> Result<(String, String, bool)> {
     // Two requests at once must not post two cards for one rule.
     static POSTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _posting = POSTING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let rule = super::standing_rules::read_standing_rules(db, k)
+    let rules = if shared {
+        super::project_shared::read_shared_standing_rules(db, &k.0)
+    } else {
+        super::standing_rules::read_standing_rules(db, k)
+    };
+    let rule = rules
         .into_iter()
         .find(|rule| !rule.confirmed && rule.id == rule_id)
         .ok_or_else(|| bad("This standing rule no longer waits for confirmation."))?;
     if !rule.confirm_tag.is_empty() {
-        return Ok(rule.confirm_tag);
+        return Ok((rule.confirm_tag, rule.confirm_session_id, true));
     }
     let tag = crate::session_needs_you::add_ghostex_question_item(
         state,
@@ -731,12 +1112,17 @@ fn post_confirm_card(
         &k.0,
         &k.1,
         "Save standing rule?",
-        &super::standing_rules::confirm_card_detail(&rule),
+        &super::standing_rules::confirm_card_detail_for(&rule, shared),
         &["Confirm rule", "Reject"],
         "Confirm rule",
     )?;
-    super::standing_rules::attach_confirm_tag(db, k, rule_id, &tag);
-    Ok(tag)
+    if shared {
+        super::project_shared::attach_shared_confirm_tag(db, &k.0, &k.1, rule_id, &tag);
+        Ok((tag, k.1.clone(), false))
+    } else {
+        super::standing_rules::attach_confirm_tag(db, k, rule_id, &tag);
+        Ok((tag, String::new(), false))
+    }
 }
 
 /// Posts the card of every pending rule that has none: one refused by 13.7.0 and older (#1884),
@@ -749,7 +1135,14 @@ fn post_missing_confirm_cards(
 ) {
     for rule in super::standing_rules::read_standing_rules(db, k) {
         if !rule.confirmed && rule.confirm_tag.is_empty() {
-            let _ = post_confirm_card(state, db, repo, k, &rule.id);
+            let _ = post_confirm_card(state, db, repo, k, &rule.id, false);
+        }
+    }
+    if !k.0.is_empty() && !k.1.is_empty() {
+        for rule in super::project_shared::read_shared_standing_rules(db, &k.0) {
+            if !rule.confirmed && rule.confirm_tag.is_empty() {
+                let _ = post_confirm_card(state, db, repo, k, &rule.id, true);
+            }
         }
     }
 }
@@ -760,20 +1153,43 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
     if (!inherited || !text(p, "revision").is_empty()) && text(p, "revision") != rev {
         return Err(bad("Read ghostex coordinator panel show before starting work. Pass its --revision and --rule <number|default>."));
     }
-    let rule = if case == "default" || inherited {
-        &c.fallback
-    } else {
-        case.parse::<usize>()
-            .ok()
-            .and_then(|n| n.checked_sub(1))
-            .and_then(|i| c.rules.get(i))
-            .ok_or_else(|| bad("Choose the first matching case by number or --rule default."))?
-    };
+    let rule = matching_case(c, case)?;
     let model = if rule.agent.is_empty() {
         &c.fallback
     } else {
         rule
     };
+    // Any free computer: the CLI picks one from the readings and asks again with its id.
+    let Some(target) = picked_computer(c, rule, machines, p)? else {
+        return Ok(
+            json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"then":model.then,"computer":{"id":AUTO_COMPUTER,"name":"Any free computer"},"local":false,"auto":true}),
+        );
+    };
+    Ok(
+        json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"then":model.then,"computer":target,"local":target["id"]==machines["host"]}),
+    )
+}
+
+/// The case `--rule` names: its number, or `default` (also what no case at all means).
+fn matching_case<'a>(c: &'a Config, case: &str) -> Result<&'a Rule> {
+    if case == "default" || c.rules.is_empty() && case.is_empty() {
+        return Ok(&c.fallback);
+    }
+    case.parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| c.rules.get(i))
+        .ok_or_else(|| bad("Choose the first matching case by number or --rule default."))
+}
+
+/// The row of `machines` a thread starts on: `--computer`'s, else the case's; `None` for any free
+/// computer.
+fn picked_computer<'a>(
+    c: &Config,
+    rule: &Rule,
+    machines: &'a Value,
+    p: &Map<String, Value>,
+) -> Result<Option<&'a Value>> {
     let computer = if !text(p, "computer").is_empty() {
         text(p, "computer")
     } else if rule.computer.is_empty() {
@@ -781,11 +1197,8 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
     } else {
         &rule.computer
     };
-    // Any free computer: the CLI picks one from the readings and asks again with its id.
     if computer == AUTO_COMPUTER {
-        return Ok(
-            json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":{"id":AUTO_COMPUTER,"name":"Any free computer"},"local":false,"auto":true}),
-        );
+        return Ok(None);
     }
     let id = match computer {
         "" | "default" => machines["host"].as_str(),
@@ -831,7 +1244,100 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
             target["name"]
         )));
     }
-    Ok(
-        json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":target,"local":target["id"]==machines["host"]}),
-    )
+    Ok(Some(target))
+}
+
+/// The computer a `start-thread` with this `--rule` and `--computer` (`params`' `rule` and
+/// `computer`) starts its thread on, as `{ id, name }` and whether it is this one. `None` for any
+/// free computer. What a permission card's Always allow is tied to (ghostex_tools/scope.rs).
+pub(crate) fn start_thread_computer(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    k: &SessionKey,
+    params: &Map<String, Value>,
+) -> Result<Option<(Value, bool)>> {
+    let db = repo.connection();
+    let agents = super::settings::agents_here(repo)?;
+    let (setup, _) = super::settings::shared_setup_as_saved(db, &agents)?;
+    let machines = computers(state, &setup.rules)?;
+    let config = config(db, k)?;
+    let rule = matching_case(&config, text(params, "rule"))?;
+    let target = picked_computer(&config, rule, &machines, params)?;
+    Ok(target.map(|target| (target.clone(), target["id"] == machines["host"])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fields of `Config` in 15.0.2, which refuses any other.
+    const KNOWN_IN_15_0: [&str; 14] = [
+        "profile",
+        "rules",
+        "fallback",
+        "mode",
+        "sections",
+        "extraRules",
+        "customPrompt",
+        "workerRules",
+        "workItems",
+        "inboxAndPages",
+        "autoHeal",
+        "reminders",
+        "replyLengthCheck",
+        "blockSubagents",
+    ];
+
+    #[test]
+    fn a_saved_panel_can_be_read_by_an_older_ghostex() {
+        let mut db = Connection::open_in_memory().expect("a database");
+        crate::storage::run_gxserver_migrations(&mut db).expect("its tables");
+        let k: SessionKey = ("P1".into(), "G1".into());
+        for choice in [Some(false), Some(true), None] {
+            let config = Config {
+                reminders: Some(false),
+                step_lines: choice,
+                cloud_subworkers: choice,
+                rules: vec![Rule {
+                    when: "Design".into(),
+                    agent: "claude".into(),
+                    then: vec![RuleModel {
+                        agent: "codex".into(),
+                        ..RuleModel::default()
+                    }],
+                    ..Rule::default()
+                }],
+                ..Config::default()
+            };
+            write_config(&db, &k, &config, "").expect("saved");
+            let row = read_metadata(&db, &storage(&k)).expect("the row");
+            for key in row["config"].as_object().expect("a config").keys() {
+                assert!(KNOWN_IN_15_0.contains(&key.as_str()), "15.0 refuses {key}");
+            }
+            let case = row["config"]["rules"][0].as_object().expect("a case");
+            assert!(!case.contains_key("then"), "15.0 refuses it");
+            let read = super::config(&db, &k).expect("read back");
+            assert_eq!((read.step_lines, read.reminders), (choice, Some(false)));
+            assert_eq!(read.cloud_subworkers, choice);
+            assert_eq!(read.rules[0].then[0].agent, "codex");
+        }
+    }
+
+    #[test]
+    fn a_profile_leaves_the_updates_as_they_are() {
+        let now = Draft {
+            config: Config {
+                step_lines: Some(false),
+                ..Config::default()
+            },
+            ..Draft::default()
+        };
+        let mut draft = json!(now);
+        let after = |draft: &Value| Draft::parse(draft, &now).expect("read").config.step_lines;
+        assert_eq!(after(&draft), Some(false));
+        draft["config"] = json!(without_newer_fields(&now.config));
+        assert_eq!(after(&draft), Some(false), "a profile does not hold it");
+        draft["config"]["stepLines"] = Value::Null;
+        assert_eq!(after(&draft), None, "back to the default");
+    }
 }

@@ -27,6 +27,8 @@ pub enum Outcome {
     Failed,
     /// It left the session for the user, with a note.
     Parked,
+    /// The supervisor looked at the session and it needs nothing, from it or the user.
+    Fine,
     /// It held everything while this computer was offline, or carried on once it was back (a
     /// line about the computer, not a session: CDXC:OfflineHold in network_status).
     Waited,
@@ -68,6 +70,12 @@ fn at_ms(entry: &LogEntry) -> i64 {
     chrono::DateTime::parse_from_rfc3339(&entry.at)
         .map(|at| at.timestamp_millis())
         .unwrap_or_default()
+}
+
+/// Whether Autopilot is on, was turned on before, or did anything here.
+pub(crate) fn used_before(paths: &GxserverPaths) -> bool {
+    let config = super::read_config(paths);
+    config.enabled || config.enabled_at.is_some() || paths.app_state_dir.join(LOG_FILE).is_file()
 }
 
 /// Adds a line, and trims lines older than 30 days once the file grows.

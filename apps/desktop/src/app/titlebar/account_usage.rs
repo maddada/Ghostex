@@ -1,6 +1,19 @@
 use super::account_readings::{borrows_readings, meter_reading, readable};
 use super::account_tile::{TileFill, TileNumber, TileWord, reset_worth_showing, tile_fill};
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::titlebar_panels::*;
+#[cfg(target_os = "windows")]
+use crate::cef;
+use crate::prelude::*;
+use crate::shared_settings;
 use gpui::FontWeight;
 use gpui::InteractiveElement as _;
 use gpui::IntoElement as _;
@@ -110,7 +123,7 @@ fn needs_sign_in(account: &Value) -> bool {
     if account["connectionStopped"] == true || account["hub"] == true {
         return false;
     }
-    if usage_only_provider(text(account, "provider")) {
+    if shows_only_usage(account) {
         // `unavailable` is only a failed read there (server/src/accounts/usage_only/mod.rs).
         return text(account, "status") == "loginRequired";
     }
@@ -287,7 +300,10 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
         }
         // Reconnect notices belong to the shown login, even when the reading changes.
         let machine = text(source, "titlebarMachine");
-        if !matches!(machine, "" | "local") {
+        // An account on a one-year token shows what another computer or a chat here read.
+        if let Some(computer) = source["usageFrom"]["computer"].as_str() {
+            account["readingFrom"] = json!(computer);
+        } else if !matches!(machine, "" | "local") {
             account["readingFrom"] = json!(machine_label(machine));
         }
         account["readingKey"] = source["titlebarKey"].clone();
@@ -394,7 +410,13 @@ pub(crate) fn account_logo_svg(codex: bool) -> &'static str {
     }
 }
 
-/// The Cursor, Antigravity, Copilot and Grok Build accounts only show usage
+/// Whether the account only shows usage. A Grok Build one runs chats once a computer has several.
+fn shows_only_usage(account: &Value) -> bool {
+    let provider = text(account, "provider");
+    usage_only_provider(provider) && (provider != "grok" || account["usageOnly"] == true)
+}
+
+/// The Cursor, Antigravity, Copilot and Grok Build accounts, whose tile lists each window
 /// (server/src/accounts/usage_only/).
 fn usage_only_provider(provider: &str) -> bool {
     matches!(provider, "cursor" | "antigravity" | "copilot" | "grok")
@@ -548,22 +570,28 @@ fn tile_numbers(account: &Value) -> Vec<TileNumber> {
         // CDXC:AgentProviders 2026-11-07 DECISION:
         // User, with a screenshot of the sidebar's usage meters (Claude and Codex stacked "74%" over "0%", Gemini packed as "0/0%"): "pls make the gemini one 2 lines like the others". A usage-only provider draws one stacked "N%" line per window, in the order gxserver lists them (Gemini's 5h then 7d); Cursor's and Copilot's single Mo window stays one line. The tile has no tooltip (2026-09-21), so the window labels stay in the usage popup.
         // CDXC:AgentProviders 2026-11-08 DECISION:
-        // Gemini also listed Antigravity's Claude/GPT group as model-scoped 5h and 7d windows; since 2026-11-29 the Antigravity entry lists them, read from what agy hands its status line (server/src/accounts/usage_only/antigravity.rs). The tile keeps one line per main window, and each line shows the most used window of that length across every group, so the limit agy hits first is the one on the tile; the settings pane and the chat's accounts panel list each group.
-        return windows
-            .iter()
-            .filter(|w| w["model"].is_null())
-            .filter_map(|main| {
-                let seconds = main["limitWindowSeconds"].as_i64();
-                windows
-                    .iter()
-                    .filter(|w| {
-                        std::ptr::eq(*w, main)
-                            || (seconds.is_some() && w["limitWindowSeconds"].as_i64() == seconds)
-                    })
-                    .filter_map(|w| w["usedPercent"].as_f64())
-                    .reduce(f64::max)
-                    .map(TileNumber::new)
-            })
+        // CDXC:AgentProviders 2026-12-31 DECISION:
+        // User (W1692, supersedes the 2026-11-08 rule that put the most used window of each length across every group on the tile): "I thought i didn't have any usage for antigravity but i actually had usage there (opus and sonnet)". One group's full limit hid the other's room. When the entry also lists model-scoped windows (Antigravity's Claude/GPT group, read from agy in server/src/accounts/usage_only/antigravity.rs), the tile shows two lines like Claude's and Codex's: the most used Gemini window on top, the most used Claude/GPT window below, so a used-up Gemini over a Claude/GPT with room reads at a glance. Without model windows each main window keeps its own line (2026-11-07). The usage popup still lists every window with its label and reset time.
+        let (main, scoped): (Vec<&Value>, Vec<&Value>) =
+            windows.iter().partition(|w| w["model"].is_null());
+        let numbers = |group: &[&Value]| -> Vec<f64> {
+            group
+                .iter()
+                .filter_map(|w| w["usedPercent"].as_f64())
+                .collect()
+        };
+        if scoped.is_empty() {
+            return numbers(&main).into_iter().map(TileNumber::new).collect();
+        }
+        let most_used = |group: &[&Value]| {
+            numbers(group)
+                .into_iter()
+                .reduce(f64::max)
+                .map(TileNumber::new)
+        };
+        return [most_used(&main), most_used(&scoped)]
+            .into_iter()
+            .flatten()
             .collect();
     }
     if text(account, "provider") == "codex" {
@@ -591,7 +619,7 @@ fn tile_numbers(account: &Value) -> Vec<TileNumber> {
     }
 }
 
-/// One account's meter: the provider's logo, the account's letters beside it and its two headline
+/// One account's meter: the provider's logo with the account's letters on it and its two headline
 /// numbers on the right, without any of the chrome its host puts around it.
 pub(crate) struct GpuiAccountUsageMeter {
     pub(crate) id: ExtensionId,
@@ -611,8 +639,11 @@ pub(crate) struct GpuiAccountUsageMeter {
 pub(crate) const ACCOUNT_USAGE_BADGE_TEXT_SIZE: f32 =
     crate::app::window::native_modal_kit::UI_TEXT_MARK;
 
-/// A meter's logo, and the space between it, the letters and what is on the right.
-pub(crate) const ACCOUNT_USAGE_LOGO_SIZE: f32 = 11.0;
+/// A meter's logo under the account's letters, the logo of an account without any (centred in the
+/// same box, so the tiles line up), and the space between the box and what is on the right.
+pub(crate) const ACCOUNT_USAGE_LOGO_SIZE: f32 =
+    crate::app::window::native_modal_kit::LETTERED_MARK_SIZE;
+const ACCOUNT_USAGE_PLAIN_LOGO_SIZE: f32 = 14.0;
 pub(crate) const ACCOUNT_USAGE_GAP: f32 = 2.7;
 
 /// The chrome the hosting surface wants around a meter. The meter renderer takes this
@@ -1059,6 +1090,12 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether there is an account whose usage the sidebar shows. Screenshot mode hides the tiles
+    /// and changes nothing here.
+    pub(crate) fn has_account_usage(&self) -> bool {
+        !self.titlebar_accounts.is_empty()
+    }
+
     /// Every account the user asked to see, in the order gxserver publishes them, once each; none
     /// in screenshot mode, which hides the account tiles (CDXC:ScreenshotMode 2026-12-16 in
     /// app/screenshot_mode.rs).
@@ -1085,9 +1122,8 @@ impl GhostexGpuiApp {
                 let reading = meter_reading(account, &copies);
                 let mut tooltip = computers_tooltip(&label, &copies, reading);
                 let now = now_ms() as i64;
-                let outdated = provider == "claude"
-                    && (reading["usageStale"] == true
-                        || super::account_readings::overdue(reading, now));
+                let outdated = reading["usageStale"] == true
+                    || (provider == "claude" && super::account_readings::overdue(reading, now));
                 let fill = tile_fill(
                     signed_out_everywhere(&copies),
                     tile_numbers(reading),
@@ -1113,8 +1149,7 @@ impl GhostexGpuiApp {
                     }
                     _ => {}
                 }
-                // Only banked resets count, independent of usage and refresh times.
-                let has_reset = reset_worth_showing(account, &fill, now);
+                let has_reset = reset_worth_showing(account, reading, &fill, now);
                 if has_reset {
                     explain("A limit reset is saved. Click to use it.".into());
                 }
@@ -1151,8 +1186,8 @@ impl GhostexGpuiApp {
     /// CDXC:AgentProviders 2026-09-20 DECISION:
     /// User: the account usage meters live at the bottom of the sidebar, not in the titlebar; this supersedes the 2026-09-13 rule that placed them before the extension buttons in the titlebar strip.
     /// A meter still opens its account's usage popup.
-    /// CDXC:AgentProviders 2026-12-23 DECISION:
-    /// User (Q2389 A, "Same tiles, tidied"; the marks made the tiles "look very busy"): the logo is small and in its full colour, the account's letters sit beside it instead of on top of it, and the numbers line up on the tile's right edge, so an account without numbers lines up too. Letters and numbers share the chat indicator's monospace font; Claude keeps its label color, Codex uses #7db8fb. Labels accept up to two letters or digits; - hides the label and an empty setting uses the slot number. Supersedes the 2026-09-09 rule that centred the letters over a 19.2px logo at 30%.
+    /// CDXC:AgentProviders 2026-12-24 DECISION:
+    /// User: "we moved the number/letters outside of the icon and it's not nice. same in the bottom of sidebar". The account's letters are centred on a 19.2px logo faded to 30%, and the numbers line up on the tile's right edge (Q2389 A), so an account without numbers lines up too. Letters and numbers share the chat indicator's monospace font; Claude keeps its label color, Codex uses #7db8fb. Labels accept up to two letters or digits; - hides the label and an empty setting uses the slot number. Supersedes the small logo with the letters beside it of 2026-12-23.
     /// SEE-ALSO: apps/desktop/src/app/native_chat/option_pills.rs, settings_modal/tabs/accounts/widgets.rs `account_mark`, the phone's src/chat/native/composer/OptionPills.tsx.
     /// The host owns the geometry so the meter has one implementation wherever it is drawn.
     pub(crate) fn render_account_usage_meter(
@@ -1205,41 +1240,53 @@ impl GhostexGpuiApp {
         let open_background = host.open_background;
         let route = host.route;
 
-        let logo = div()
-            .relative()
-            .flex_shrink_0()
-            .size(px(ACCOUNT_USAGE_LOGO_SIZE * scale))
-            .child(img(icon_image).size(px(ACCOUNT_USAGE_LOGO_SIZE * scale)))
-            .when(meter.has_reset, |logo| {
-                logo.child(
-                    div()
-                        .absolute()
-                        .left(px(-4.0 * scale))
-                        .bottom(px(-4.5 * scale))
-                        .rounded_full()
-                        .bg(ring)
-                        .group_hover(card_group.clone(), move |badge| badge.bg(hover_ring))
-                        .child(
-                            svg()
-                                .path("titlebar/rotate-clockwise.svg")
-                                .size(px(9.5 * scale))
-                                .text_color(badge_color),
-                        ),
-                )
-            });
+        let logo = match indicator {
+            Some(letters) => crate::app::window::native_modal_kit::lettered_mark(
+                img(icon_image).size(px(ACCOUNT_USAGE_LOGO_SIZE * scale)),
+                letters,
+                indicator_color.into(),
+                ACCOUNT_INDICATOR_FONT_FAMILY,
+                scale,
+            ),
+            None => div()
+                .relative()
+                .flex_shrink_0()
+                .size(px(ACCOUNT_USAGE_LOGO_SIZE * scale))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(icon_image).size(px(ACCOUNT_USAGE_PLAIN_LOGO_SIZE * scale))),
+        }
+        .when(meter.has_reset, |logo| {
+            // Far enough into the corner that its disc clears the second letter.
+            logo.child(
+                div()
+                    .absolute()
+                    .right(px(-5.0 * scale))
+                    .bottom(px(-3.4 * scale))
+                    .rounded_full()
+                    .bg(ring)
+                    .group_hover(card_group.clone(), move |badge| badge.bg(hover_ring))
+                    .child(
+                        svg()
+                            .path("titlebar/rotate-clockwise.svg")
+                            .size(px(9.5 * scale))
+                            .text_color(badge_color),
+                    ),
+            )
+        });
         let text_size = px(ACCOUNT_USAGE_BADGE_TEXT_SIZE * scale);
         let fill = match &meter.fill {
             TileFill::Numbers { lines, faded } => v_flex()
                 .items_end()
                 .line_height(text_size)
                 .when(*faded, |this| this.opacity(0.45))
-                .children(lines.iter().take(2).map(|line| {
-                    div()
-                        .when(line.full, |this| {
-                            this.text_color(chrome_color(0xf5817a, 0xb42318))
-                        })
-                        .child(line.text.clone())
-                }))
+                .children(
+                    lines
+                        .iter()
+                        .take(2)
+                        .map(|line| div().child(line.text.clone())),
+                )
                 .into_any_element(),
             TileFill::Loading => v_flex()
                 .items_end()
@@ -1274,16 +1321,9 @@ impl GhostexGpuiApp {
                         None,
                     )
                     .width;
-                let letters = meter
-                    .indicator
-                    .as_ref()
-                    .map_or(0.0, |letters| letters.chars().count() as f32 * 0.65);
                 let room = host.cell_width
                     - 2.0 * host.padding_x
-                    - (ACCOUNT_USAGE_LOGO_SIZE
-                        + 2.0 * ACCOUNT_USAGE_GAP
-                        + letters * ACCOUNT_USAGE_BADGE_TEXT_SIZE)
-                        * scale;
+                    - (ACCOUNT_USAGE_LOGO_SIZE + ACCOUNT_USAGE_GAP) * scale;
                 if f32::from(width) <= room {
                     div()
                         .whitespace_nowrap()
@@ -1417,12 +1457,6 @@ impl GhostexGpuiApp {
                 }
             })
             .child(logo)
-            .children(indicator.map(|letters| {
-                div()
-                    .flex_shrink_0()
-                    .text_color(indicator_color)
-                    .child(letters)
-            }))
             .child(div().ml_auto().flex_shrink_0().child(fill))
             .into_any_element()
     }
@@ -1539,6 +1573,37 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// W1692: a used-up Gemini must not hide the Claude/GPT room left on the same Antigravity tile.
+    #[test]
+    fn an_antigravity_tile_shows_gemini_over_claude() {
+        let both = with(
+            account("local", "antigravity", "antigravity", "A"),
+            "usage",
+            json!([
+                {"id": "fiveHour", "usedPercent": 40, "limitWindowSeconds": 18000},
+                {"id": "sevenDay", "usedPercent": 100, "limitWindowSeconds": 604800},
+                {"id": "3p-5h", "model": "Claude/GPT", "usedPercent": 12, "limitWindowSeconds": 18000},
+                {"id": "3p-weekly", "model": "Claude/GPT", "usedPercent": 30, "limitWindowSeconds": 604800},
+            ]),
+        );
+        assert_eq!(
+            tile_numbers(&both),
+            [TileNumber::new(100.0), TileNumber::new(30.0)]
+        );
+        let gemini_only = with(
+            account("local", "antigravity", "antigravity", "A"),
+            "usage",
+            json!([
+                {"id": "fiveHour", "usedPercent": 40, "limitWindowSeconds": 18000},
+                {"id": "sevenDay", "usedPercent": 100, "limitWindowSeconds": 604800},
+            ]),
+        );
+        assert_eq!(
+            tile_numbers(&gemini_only),
+            [TileNumber::new(40.0), TileNumber::new(100.0)]
+        );
     }
 
     /// The user's sidebar on 2026-10-30: MS and ST are signed in here and on the Windows machine.

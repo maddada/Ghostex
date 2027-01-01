@@ -1,15 +1,28 @@
 use super::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, point,
-    px, rgb,
+    AnyElement, Context, Div, FontFeatures, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, div, point, px, rgb,
 };
 use gpui_component::h_flex;
+use std::sync::Arc;
 
-/// One segment of [`modal_segmented_control`]: an optional 16px leading icon and the label.
+/// Digits that all take the same width, so a number can change without moving what is beside it.
+pub(crate) fn digits_of_one_width() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+}
+
+/// A count of a tab that comes later, in the room of two digits: blank until it is known.
+pub(crate) fn late_count(count: Option<usize>) -> String {
+    let count = count.map(|count| count.to_string()).unwrap_or_default();
+    format!("{count:\u{2007}<2}")
+}
+
+/// One segment of [`modal_segmented_control`]: an optional 16px leading icon (a computer's carries
+/// its letters) and the label.
 pub(crate) struct ModalSegmentedItem {
-    pub(crate) icon: Option<&'static str>,
+    pub(crate) icon: Option<ComputerGlyph>,
     pub(crate) label: &'static str,
 }
 
@@ -39,6 +52,8 @@ pub(crate) fn modal_segmented_control<V: 'static>(
 ///
 /// CDXC:AppModal 2026-11-09 DECISION:
 /// User, of the Relay picker's "Public relays only" segment: "no side padding, text touches the pill's edges". A segment was `min-width: 0`, so a label wider than its equal share overflowed the segment and the raised highlight; the segment now never narrows below its label plus its padding (equal widths still, whenever every label fits its share).
+///
+/// CDXC:AppModal 2026-12-30 WHY: the Beads header's Tree | Board had 1px less room than its labels need, so the wrap that keeps a long row of choices reachable in a very small window stacked the two (user: "this looks broken in beads please fix"). Two plain choices always stay side by side; a row that may wrap has an (i) or three or more choices. Give the control's box a `min_w`, not a `w`, so it grows with longer (translated) labels.
 pub(crate) fn modal_segmented_control_with_extras<V: 'static>(
     p: &ModalPalette,
     id: &'static str,
@@ -48,6 +63,7 @@ pub(crate) fn modal_segmented_control_with_extras<V: 'static>(
     on_select: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + Clone + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let may_wrap = items.len() > 2 || extras.iter().any(Option::is_some);
     let mut extras = extras.into_iter();
     let RaisedRailColors {
         track,
@@ -69,7 +85,9 @@ pub(crate) fn modal_segmented_control_with_extras<V: 'static>(
             .aria_toggled(a11y_toggled(pressed))
             .flex_1()
             .flex_basis(px(0.0))
-            .h_full()
+            // A segment with an (i) keeps room for its name and goes to a second line without it.
+            .when(extra.is_some(), |this| this.min_w(px(170.0)))
+            .h(px(MODAL_CONTROL_HEIGHT - 8.0))
             .items_center()
             .justify_center()
             .gap(px(6.0))
@@ -105,7 +123,7 @@ pub(crate) fn modal_segmented_control_with_extras<V: 'static>(
                 on_select(this, index, window, cx);
             })
             .children(item.icon.map(|icon| {
-                modal_icon(icon, 16.0, if pressed { active_text } else { text }).flex_shrink_0()
+                icon.element(16.0, 1.0, hsla(if pressed { active_text } else { text }))
             }))
             .child(ghostex_i18n::tr(item.label))
             .children(extra)
@@ -113,7 +131,8 @@ pub(crate) fn modal_segmented_control_with_extras<V: 'static>(
     h_flex()
         .id(id)
         .w_full()
-        .h(px(MODAL_CONTROL_HEIGHT))
+        .min_h(px(MODAL_CONTROL_HEIGHT))
+        .when(may_wrap, |this| this.flex_wrap())
         .items_stretch()
         .gap(px(3.0))
         .p(px(3.0))
@@ -381,11 +400,14 @@ pub(crate) fn modal_bordered_segmented_control<V: 'static>(
                     .rounded_full()
                     .bg(hsla(dot))
             }))
-            .children(
-                item.trailing
-                    .clone()
-                    .map(|note| div().flex_shrink_0().text_color(hsla(trailing)).child(note)),
-            )
+            .children(item.trailing.clone().map(|note| {
+                // Digits of one width: a count that changes, or comes later, moves no segment.
+                div()
+                    .flex_shrink_0()
+                    .font_features(digits_of_one_width())
+                    .text_color(hsla(trailing))
+                    .child(note)
+            }))
     });
     h_flex()
         .id(id)

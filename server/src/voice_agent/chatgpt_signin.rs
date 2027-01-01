@@ -53,10 +53,10 @@ pub(super) fn read_token(paths: &GxserverPaths) -> Result<String, String> {
         return Err(crate::agent_data_access::SIGN_INS_NOT_ALLOWED.into());
     }
     let auth = read_auth(paths).ok_or_else(|| {
-        "Codex isn't signed in with ChatGPT on this computer. Sign in to Codex, or paste an OpenAI API key in Settings > Voice Agent (Settings > Voice on the phone).".to_string()
+        "Codex isn't signed in with ChatGPT on this computer. Sign in to Codex, or paste an OpenAI API key in Settings > Voice Agent.".to_string()
     })?;
     let token = access_token(&auth).ok_or_else(|| {
-        "Codex is signed in with an API key, not ChatGPT. Paste an OpenAI API key in Settings > Voice Agent (Settings > Voice on the phone) instead.".to_string()
+        "Codex is signed in with an API key, not ChatGPT. Paste an OpenAI API key in Settings > Voice Agent instead.".to_string()
     })?;
     if expires_at(token).is_some_and(|exp| exp <= chrono::Utc::now().timestamp() + 60) {
         return Err(EXPIRED.to_string());

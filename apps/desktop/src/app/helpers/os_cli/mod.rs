@@ -23,6 +23,7 @@ pub(crate) mod macos_os_integration;
 pub(crate) mod main_menus;
 pub(crate) mod native_event_queue;
 pub(crate) mod notifications;
+pub(crate) mod open_confirmed;
 pub(crate) mod open_target;
 pub(crate) mod process_and_constants;
 pub(crate) mod setup_failure;

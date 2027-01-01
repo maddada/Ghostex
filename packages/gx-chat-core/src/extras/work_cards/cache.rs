@@ -127,7 +127,7 @@ fn dock_is_hidden(
     hidden_keys: Option<&std::collections::BTreeSet<String>>,
 ) -> bool {
     hidden_keys.is_some_and(|keys| rows.iter().all(|row| keys.contains(text(row, "key"))))
-        && !rows.iter().any(|row| text(row, "kind") == "approval")
+        && !rows.iter().any(super::dock::stops_agent)
 }
 
 /// The keys of the rows currently in the dock (`HideWorkDock`), without rebuilding markdown,
@@ -138,6 +138,10 @@ pub fn dock_row_keys(
 ) -> std::collections::BTreeSet<String> {
     let now_ms = context.now_millis();
     let mut keys = std::collections::BTreeSet::new();
+    let secrets = crate::extras::secret_requests::dock_rows(state);
+    keys.extend(secrets.iter().map(|(_, row)| text(row, "key").to_string()));
+    let asks = crate::extras::owner_asks::dock_rows(state);
+    keys.extend(asks.iter().map(|(_, row)| text(row, "key").to_string()));
     for row in crate::extras::dock_approvals::rows(state) {
         let key = text(&row, "key");
         if !key.is_empty() {
@@ -192,65 +196,51 @@ pub fn dock_row_keys(
             keys.insert(key);
         }
     }
-    if let Some(items) =
-        crate::extras::work_source::work_of(state).and_then(|work| work["items"].as_array())
-    {
-        for item in items {
-            if text(item, "status") == "dropped" {
+    let items: Vec<&Value> = crate::extras::work_source::work_of(state)
+        .and_then(|work| work["items"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|item| text(item, "status") != "dropped")
+        .collect();
+    keys.extend(thread_waits(state, &items).iter().map(ThreadWait::key));
+    for item in items {
+        let reference = text(item, "ref");
+        for ask in item["asks"].as_array().into_iter().flatten() {
+            if ask["open"] != true {
                 continue;
             }
-            let reference = text(item, "ref");
-            for ask in item["asks"].as_array().into_iter().flatten() {
-                if ask["open"] != true {
-                    continue;
-                }
-                if !open_question_page_ids.is_empty()
-                    && ask_references_any_page(ask, &open_question_page_ids)
-                {
-                    continue;
-                }
-                let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
-                if state
-                    .extras
-                    .panels
-                    .board_answer_for(&key, text(ask, "askedAt"))
-                    .is_some()
-                    || snoozed(ask, &key, state, now_ms)
-                {
-                    continue;
-                }
+            if !open_question_page_ids.is_empty()
+                && ask_references_any_page(ask, &open_question_page_ids)
+            {
+                continue;
+            }
+            let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
+            if state
+                .extras
+                .panels
+                .board_answer_for(&key, text(ask, "askedAt"))
+                .is_some()
+                || snoozed(ask, &key, state, now_ms)
+            {
+                continue;
+            }
+            keys.insert(key);
+        }
+        if let Some(key) = done_answer_key(item) {
+            if !item_covered_by_open_live_page(state, item)
+                && state.extras.panels.board_answer_for(&key, "").is_none()
+            {
                 keys.insert(key);
             }
-            if let Some(key) = done_answer_key(item) {
-                if !item_covered_by_open_live_page(state, item)
-                    && state.extras.panels.board_answer_for(&key, "").is_none()
-                {
-                    keys.insert(key);
-                }
-            }
-            if text(item, "status") == "needs" {
-                if let Some(thread) = waiting_user_thread(item) {
-                    let key = if text(item, "kind") == "thread" {
-                        text(item, "key").to_string()
-                    } else {
-                        format!(
-                            "work-thread-wait:{reference}:{}:{}",
-                            text(thread, "projectId"),
-                            text(thread, "sessionId")
-                        )
-                    };
-                    keys.insert(key);
-                }
-            }
-            if text(item, "status") == "blocked"
-                && !item["asks"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|ask| ask["open"] == true && ask["holds"] == true)
-            {
-                keys.insert(format!("work-dock:{reference}:blocked"));
-            }
+        }
+        if text(item, "status") == "blocked"
+            && !item["asks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|ask| ask["open"] == true && ask["holds"] == true)
+        {
+            keys.insert(format!("work-dock:{reference}:blocked"));
         }
     }
     keys
@@ -265,16 +255,25 @@ pub struct DockInputs {
     threads: u64,
     held_threads: Option<crate::document::SharedValue>,
     own_work: crate::state::Stamped<Option<Value>>,
+    /// Which questions the chat box answers now (`questions::box_answers::mark_rows`).
+    in_box: crate::state::Stamped<crate::questions::box_answers::InBox>,
     needs_you: Option<Value>,
     askers: crate::state::Stamped<Vec<crate::transcript::open_questions::Asker>>,
     questions: crate::questions::forms::QuestionsInputs,
     pending_approval: Option<crate::questions::pending_approval::PendingApproval>,
     prompt_key: Option<String>,
+    /// The approval's reason line and button as drawn (`questions::approval_why`), and the card
+    /// whose notice is open, which may be a worker's.
+    approval_why: Option<Value>,
+    stop_asking_open: Option<crate::questions::approval_why::StopNotice>,
     notice_error: Option<String>,
     settled_approval: Option<Value>,
     terminal_notice: Option<Value>,
     prompt: Option<Value>,
     secret_requests: Option<Value>,
+    snoozed_waits: Option<Value>,
+    owner_asks: Option<Value>,
+    owner_asks_answering: std::collections::BTreeSet<String>,
     agent: Option<String>,
     autopilot: Option<Value>,
     relayed_approvals: crate::extras::relayed_approvals::RelayedApprovalsState,
@@ -300,6 +299,7 @@ pub struct DockInputs {
     board_answers: BTreeMap<String, String>,
     board_answer_versions: BTreeMap<String, String>,
     status_note_reopening: std::collections::BTreeSet<String>,
+    chosen_ratings: BTreeMap<String, crate::extras::suggestion_rating::ChosenRating>,
     work_snoozed: BTreeMap<String, crate::state::WorkSnoozeEntry>,
     page_question_counts: BTreeMap<String, (u64, u64, u64)>,
     answered_page_ids: std::collections::BTreeSet<String>,
@@ -313,12 +313,19 @@ pub struct DockInputs {
         std::collections::BTreeSet<String>,
     ),
     inbox_statuses_all: bool,
+    inbox_review: super::inbox_review::ReviewState,
     inbox_statuses_section_all: std::collections::BTreeMap<String, bool>,
     being_built_reading: Option<String>,
     being_built_dropped: std::collections::BTreeSet<String>,
     being_built_restarted: std::collections::BTreeSet<String>,
+    inbox_search: bool,
     inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     last_mark_all_read: Option<crate::state::MarkAllReadUndo>,
+    taken_back_notice: Option<crate::state::TakenBackNotice>,
+    starred_page_ids: Vec<String>,
+    starring: BTreeMap<String, (bool, u64)>,
+    inbox_dismiss_all: Option<crate::extras::inbox_dismiss_all::DismissAll>,
+    inbox_snooze_all: Option<crate::extras::inbox_snooze_all::SnoozeAll>,
     /// Pure UI fold/hide toggles: when ONLY these changed, the kept dock is patched in place.
     work_dock_hidden: Option<std::collections::BTreeSet<String>>,
     inbox_pings_folded: bool,
@@ -340,16 +347,22 @@ impl DockInputs {
             threads: state.session.coordinator_threads.stamp(),
             held_threads: (*state.session.coordinator_threads).clone(),
             own_work: state.session.session_work.clone(),
+            in_box: state.composer.in_box.clone(),
             needs_you: state.session.needs_you.clone(),
             askers: state.transcript_view.askers.clone(),
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
             pending_approval: state.questions.pending_approval.clone(),
             prompt_key: state.questions.prompt_key.clone(),
+            approval_why: crate::questions::approval_why::project(state),
+            stop_asking_open: state.questions.stop_asking_open.clone(),
             notice_error: state.questions.notice_error.clone(),
             settled_approval: state.questions.settled_approval.clone(),
             terminal_notice: state.session.terminal_notice.clone(),
             prompt: state.session.prompt.clone(),
             secret_requests: state.session.secret_requests.clone(),
+            snoozed_waits: state.session.snoozed_waits.clone(),
+            owner_asks: state.session.owner_asks.clone(),
+            owner_asks_answering: state.extras.panels.owner_asks_answering.clone(),
             agent: state.session.agent.clone(),
             autopilot: state.session.autopilot.clone(),
             relayed_approvals: state.extras.relayed_approvals.clone(),
@@ -373,6 +386,7 @@ impl DockInputs {
             board_answers: p.board_answers.clone(),
             board_answer_versions: p.board_answer_versions.clone(),
             status_note_reopening: p.status_note_reopening.clone(),
+            chosen_ratings: p.chosen_ratings.clone(),
             work_snoozed: p.work_snoozed.clone(),
             page_question_counts: p.page_question_counts.clone(),
             answered_page_ids: p.answered_page_ids.clone(),
@@ -383,12 +397,19 @@ impl DockInputs {
             command_runs: p.command_runs.clone(),
             inbox_pings_read: (p.inbox_pings.read.clone(), p.inbox_pings.unread.clone()),
             inbox_statuses_all: p.inbox_statuses.all,
+            inbox_review: p.inbox_review.clone(),
             inbox_statuses_section_all: p.inbox_statuses.all_map(),
             being_built_reading: p.being_built.reading.clone(),
             being_built_dropped: p.being_built.dropped.clone(),
             being_built_restarted: p.being_built.restarted.clone(),
+            inbox_search: p.inbox_search,
             inbox_catch_up: p.inbox_catch_up.clone(),
             last_mark_all_read: p.last_mark_all_read.clone(),
+            taken_back_notice: p.taken_back_notice.clone(),
+            starred_page_ids: state.session.starred_page_ids.clone(),
+            starring: state.questions.later.starring.clone(),
+            inbox_dismiss_all: p.inbox_dismiss_all.clone(),
+            inbox_snooze_all: p.inbox_snooze_all.clone(),
             work_dock_hidden: p.work_dock_hidden.clone(),
             inbox_pings_folded: p.inbox_pings.folded,
             inbox_statuses_folded: p.inbox_statuses.folded,
@@ -402,16 +423,22 @@ impl DockInputs {
             threads,
             held_threads,
             own_work,
+            in_box,
             needs_you,
             askers,
             questions,
             pending_approval,
             prompt_key,
+            approval_why,
+            stop_asking_open,
             notice_error,
             settled_approval,
             terminal_notice,
             prompt,
             secret_requests,
+            snoozed_waits,
+            owner_asks,
+            owner_asks_answering,
             agent,
             autopilot,
             relayed_approvals,
@@ -435,6 +462,7 @@ impl DockInputs {
             board_answers,
             board_answer_versions,
             status_note_reopening,
+            chosen_ratings,
             work_snoozed,
             page_question_counts,
             answered_page_ids,
@@ -445,12 +473,19 @@ impl DockInputs {
             command_runs,
             inbox_pings_read,
             inbox_statuses_all,
+            inbox_review,
             inbox_statuses_section_all,
             being_built_reading,
             being_built_dropped,
             being_built_restarted,
+            inbox_search,
             inbox_catch_up,
             last_mark_all_read,
+            taken_back_notice,
+            starred_page_ids,
+            starring,
+            inbox_dismiss_all,
+            inbox_snooze_all,
             work_dock_hidden,
             inbox_pings_folded,
             inbox_statuses_folded,
@@ -463,16 +498,22 @@ impl DockInputs {
             && *utc_offset_minutes == context.utc_offset_minutes
             && *clock_format == context.clock_format
             && own_work.same_as(&state.session.session_work)
+            && in_box.same_as(&state.composer.in_box)
             && *needs_you == state.session.needs_you
             && askers.same_as(&state.transcript_view.askers)
             && questions.matches(&state.questions)
             && *pending_approval == state.questions.pending_approval
             && *prompt_key == state.questions.prompt_key
+            && *stop_asking_open == state.questions.stop_asking_open
+            && *approval_why == crate::questions::approval_why::project(state)
             && *notice_error == state.questions.notice_error
             && *settled_approval == state.questions.settled_approval
             && *terminal_notice == state.session.terminal_notice
             && *prompt == state.session.prompt
             && *secret_requests == state.session.secret_requests
+            && *snoozed_waits == state.session.snoozed_waits
+            && *owner_asks == state.session.owner_asks
+            && *owner_asks_answering == state.extras.panels.owner_asks_answering
             && *agent == state.session.agent
             && *autopilot == state.session.autopilot
             && *relayed_approvals == state.extras.relayed_approvals
@@ -508,6 +549,7 @@ impl DockInputs {
         if *board_answers != p.board_answers
             || *board_answer_versions != p.board_answer_versions
             || *status_note_reopening != p.status_note_reopening
+            || *chosen_ratings != p.chosen_ratings
             || *work_snoozed != p.work_snoozed
             || *page_question_counts != p.page_question_counts
             || *answered_page_ids != p.answered_page_ids
@@ -517,12 +559,19 @@ impl DockInputs {
             || inbox_pings_read.0 != p.inbox_pings.read
             || inbox_pings_read.1 != p.inbox_pings.unread
             || *inbox_statuses_all != p.inbox_statuses.all
+            || *inbox_review != p.inbox_review
             || *inbox_statuses_section_all != p.inbox_statuses.all_map()
             || *being_built_reading != p.being_built.reading
             || *being_built_dropped != p.being_built.dropped
             || *being_built_restarted != p.being_built.restarted
+            || *inbox_search != p.inbox_search
             || *inbox_catch_up != p.inbox_catch_up
             || *last_mark_all_read != p.last_mark_all_read
+            || *taken_back_notice != p.taken_back_notice
+            || *starred_page_ids != state.session.starred_page_ids
+            || *starring != state.questions.later.starring
+            || *inbox_dismiss_all != p.inbox_dismiss_all
+            || *inbox_snooze_all != p.inbox_snooze_all
             || *retired_page_ids != state.session.retired_page_ids
             || *pending_page_withdrawals != p.pending_page_withdrawals
             || *pending_page_updates != p.pending_page_updates
@@ -548,7 +597,7 @@ impl DockInputs {
     }
 }
 
-/// Kept dock: its inputs, the clock it was built at, the moment any age/countdown/midnight on it
+/// Kept dock: its inputs, the clock it was built at, the moment any age/countdown on it
 /// moves, and the shared JSON value.
 pub type KeptDock = (DockInputs, i64, Option<i64>, crate::document::SharedValue);
 
@@ -566,6 +615,13 @@ fn dock_changes_at(
         .last_mark_all_read
         .as_ref()
         .is_some_and(|undo| undo.expires_at_ms > now_ms)
+        || (state.extras.panels.taken_back_notice.as_ref())
+            .is_some_and(|notice| notice.until_ms > now_ms)
+        || state.extras.panels.inbox_dismiss_all.is_some()
+        || !state.extras.panels.inbox_catch_up.held.is_empty()
+        || !state.extras.panels.inbox_catch_up.pages.is_empty()
+        || (state.extras.panels.inbox_snooze_all.as_ref())
+            .is_some_and(|press| press.expires_at_ms > now_ms)
         || !state.questions.later.removing.is_empty()
         || !state.questions.later.opening.is_empty()
         || state
@@ -590,20 +646,11 @@ fn dock_changes_at(
     if let Some(at) = reset_countdown_changes_at(state, now_ms) {
         note(at);
     }
-    // Next local midnight (for `inbox_statuses::sent_label`: Today -> Yesterday -> Weekday -> Date).
-    if dock["statuses"].is_object() {
-        let offset_ms = i64::from(context.utc_offset_minutes) * 60_000;
-        let local_ms = now_ms + offset_ms;
-        let next_local_day = (local_ms.div_euclid(DAY_MS) + 1) * DAY_MS;
-        note(next_local_day - offset_ms);
-        // Finished notes can be the only ticking rows. They come from needsYou.statuses,
-        // outside the asks and pages checked below.
-        for row in dock["statuses"]["rows"].as_array().into_iter().flatten() {
-            if row["section"] == "finished" {
-                if let Some(at) = row["at"].as_i64() {
-                    note(next_age(at));
-                }
-            }
+    // Finished notes can be the only ticking rows. They come from needsYou.statuses,
+    // outside the asks and pages checked below.
+    for row in dock["statuses"]["rows"].as_array().into_iter().flatten() {
+        if let Some(at) = row["at"].as_i64() {
+            note(next_age(at));
         }
     }
     // Every `at` in `work` items, asks, `needs_you`, `askers`, `recent`, `beingBuilt`, `statuses`.
@@ -611,12 +658,10 @@ fn dock_changes_at(
         for item in items {
             if let Some(at) = at_ms(text(item, "at")) {
                 note(next_age(at));
-                note(at + DAY_MS + 1);
             }
             for ask in item["asks"].as_array().into_iter().flatten() {
                 if let Some(at) = at_ms(text(ask, "askedAt")) {
                     note(next_age(at));
-                    note(at + DAY_MS + 1);
                 }
                 if let Some(at) = at_ms(text(ask, "settledAt")) {
                     note(next_age(at));
@@ -641,7 +686,6 @@ fn dock_changes_at(
         for item in items {
             if let Some(at) = at_ms(text(item, "askedAt")) {
                 note(next_age(at));
-                note(at + DAY_MS + 1);
             }
             if let Some(at) = at_ms(text(item, "settledAt")) {
                 note(next_age(at));
@@ -652,7 +696,6 @@ fn dock_changes_at(
     for asker in state.transcript_view.askers.iter() {
         if let Some(at) = asker.outside_answered_at.or(asker.at) {
             note(next_age(at));
-            note(at + DAY_MS + 1);
             note(at + super::recent_answers::RECENT_KEPT_MS + 1);
         }
     }
@@ -723,7 +766,7 @@ fn patch_dock_toggles(dock: &Value, state: &ChatState) -> Value {
     next
 }
 
-/// [`dock_with`], reused while its inputs hold and no age/countdown/midnight on it moved.
+/// [`dock_with`], reused while its inputs hold and no age/countdown on it moved.
 pub fn dock_kept(
     state: &ChatState,
     context: &ChatContext,

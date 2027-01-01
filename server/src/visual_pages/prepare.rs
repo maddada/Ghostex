@@ -9,7 +9,7 @@ use super::{
     store::{clip_chars, VISUAL_PAGE_MAX_BYTES, VISUAL_PAGE_TITLE_MAX_CHARS},
 };
 
-const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
+pub(super) const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// A local path longer than this is not a path a page would carry.
 const IMAGE_PATH_MAX_BYTES: usize = 4096;
 /// Attributes a browser loads an image from, whatever the file is called.
@@ -36,10 +36,10 @@ const RAW_TEXT_ELEMENTS: &[&str] = &[
 /// A published page runs its own scripts, and gxserver's default CORS list accepts the `null` origin a sandboxed page sends (`DEFAULT_CORS_ALLOWED_ORIGINS` in config.rs), so without this policy a page could read gxserver's unauthenticated answers on http://127.0.0.1. Every image, font and media source is limited to https: and inline data, and fetches to https: plus the page's own server (`'self'`) so `ghostex.submit` can post its answers. serve.rs sends the policy again as a response header with `'self'` narrowed to the page's own routes, and writes that same policy into this tag of the page it serves (`served_policy`: WebKit matches `'self'` against the sandboxed page's opaque origin, so it names no address there); the browser enforces both, so a page that buries or reorders this tag is still held to the header, which names no other gxserver route (neither narrows `https:` or where a redirect leads). This replaces the 2026-10-06 policy that allowed fetches to https: only.
 pub(crate) const PAGE_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; connect-src https: 'self'; media-src data: blob: https:; frame-src 'none'; form-action 'none'; base-uri 'none'";
 
-pub(crate) struct PreparedPage {
-    pub(crate) html: String,
+pub struct PreparedPage {
+    pub html: String,
     /// The page's own `<title>` text, when it has one.
-    pub(crate) title: Option<String>,
+    pub title: Option<String>,
     /// What the video step did (videos/embed.rs), for `ghostex show` to tell the agent.
     pub(crate) media: super::videos::MediaReport,
 }
@@ -49,27 +49,67 @@ pub(crate) struct PreparedPage {
 /// starts with the charset and viewport (when the page has none), the content policy and the
 /// Ghostex theme.
 /// `base_dir` is the HTML file's own folder, which relative image paths resolve against.
-pub(crate) fn prepare_page(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
+pub fn prepare_page(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
     prepare_document(source, base_dir, true)
 }
 
-pub(crate) fn prepare_app(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
+/// Readies a page gxserver wrote itself. Unlike [`prepare_page`] it looks for no files in it: the
+/// words are somebody's, and a path among them, even a picture's, is only a path.
+pub(crate) fn prepare_written_page(source: &str) -> Result<String, String> {
+    let numbered = super::section_numbers::number_sections(source, None);
+    let html = inject_head(&numbered, &scan_document(source));
+    if html.len() > VISUAL_PAGE_MAX_BYTES {
+        return Err(page_too_large(html.len()));
+    }
+    Ok(html)
+}
+
+/// The picture at `path`, which may be relative to `base_dir`, as the `src` of an `<img>` on such
+/// a page, `None` when it is none.
+pub(crate) fn picture_source(path: &str, base_dir: &Path) -> Option<String> {
+    let path = base_dir.join(path);
+    let (mime, bytes) = load_image(path.to_str()?, &KeptOut::for_page_in(base_dir)).ok()?;
+    Some(format!(
+        "data:{mime};base64,{}",
+        BASE64_STANDARD.encode(bytes)
+    ))
+}
+
+pub fn prepare_app(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
     prepare_document(source, base_dir, false)
 }
 
 fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<PreparedPage, String> {
+    // A page made of parts is drawn first (parts/page.rs); what follows treats it like any other.
+    let made = if live {
+        super::parts::page::take_in(source, base_dir)?
+    } else {
+        None
+    };
+    let source = made.as_deref().unwrap_or(source);
     let scan = scan_document(source);
     // Rows' Markdown first, so the images it names are embedded with the rest.
     let rows = super::pick_markdown::render_pick_markdown(source);
-    let with_images = inline_local_images(&rows, base_dir)?;
+    let numbered = if live {
+        super::section_numbers::number_sections(&rows, None)
+    } else {
+        rows.into_owned()
+    };
+    let with_images = inline_local_images(&numbered, base_dir)?;
     // What `inject_head` adds, so the videos are fitted to the finished page's limit.
     let head_room = current_block().len() + 256;
+    let named = if live {
+        super::saves::with_media_names(&with_images)
+    } else {
+        with_images
+    };
     let (with_media, media) = super::videos::embed_media(
-        &with_images,
+        &named,
         base_dir,
         VISUAL_PAGE_MAX_BYTES.saturating_sub(head_room),
         live,
     )?;
+    let with_media = super::parts::page::settle(with_media);
     let html = inject_head(&with_media, &scan);
     if html.len() > VISUAL_PAGE_MAX_BYTES {
         return Err(page_too_large(html.len()));
@@ -83,7 +123,7 @@ fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<Prepare
 
 /// CDXC:SessionChat 2026-10-14 WHY:
 /// The one size limit is the finished page's (images inlined, theme added), checked here and by gxserver's publish route. The CLI's old 512 KiB cap on the source file refused a page that already carried its screenshots as data: URIs while the same screenshots by path passed up to 8 MiB (issue #223), so a page is measured the same whichever form its images arrive in.
-pub(crate) fn page_too_large(bytes: usize) -> String {
+pub fn page_too_large(bytes: usize) -> String {
     format!(
         "The page with its images is {:.2} MiB; the limit is 8 MiB. Use smaller or fewer images.",
         bytes as f64 / (1024.0 * 1024.0)
@@ -398,7 +438,11 @@ fn push_page_reference(
 ) {
     let raw = &html[span.clone()];
     let written = raw.trim();
-    if written.is_empty() || written.len() > IMAGE_PATH_MAX_BYTES {
+    // A picture already kept beside the page (parts/media.rs) has its address here, not a path.
+    if written.is_empty()
+        || written.len() > IMAGE_PATH_MAX_BYTES
+        || super::videos::inside::is_film_address(written)
+    {
         return;
     }
     let start = span.start + (raw.len() - raw.trim_start().len());
@@ -535,7 +579,10 @@ fn css_urls(html: &str, span: Range<usize>) -> Vec<Range<usize>> {
     urls
 }
 
-fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>), String> {
+pub(super) fn load_image(
+    path: &str,
+    kept_out: &KeptOut,
+) -> Result<(&'static str, Vec<u8>), String> {
     let metadata = fs::metadata(path).map_err(|_| "not found")?;
     if !metadata.is_file() {
         return Err("not a file".to_string());
@@ -553,7 +600,7 @@ fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>),
 }
 
 /// The image type the bytes themselves declare; the file name is never trusted.
-fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG") {
         return Some("image/png");
     }
@@ -946,7 +993,7 @@ fn clean_title(raw: &str) -> Option<String> {
     (!collapsed.is_empty()).then(|| clip_chars(&collapsed, VISUAL_PAGE_TITLE_MAX_CHARS))
 }
 
-fn decode_entities(text: &str) -> String {
+pub(super) fn decode_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(ampersand) = rest.find('&') {

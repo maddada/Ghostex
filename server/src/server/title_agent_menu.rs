@@ -5,7 +5,7 @@
 //! - `op: "menu"`: `agent`, `model`, `effort`, the view the client keeps (`tab`, `query`,
 //!   `legacyOpen`) and its starred models (`favorites`); answers `{ menu, custom, off, auto }`.
 //! - `op: "pick"`: the same, plus one of `key` (a row of the open tab, with `effort` when the
-//!   keyboard or the Reasoning list moved one), `trait: { id, value }` (Reasoning or Context
+//!   keyboard or the slider moved one), `trait: { id, value }` (Reasoning or Context
 //!   Window), `custom: true` (the Custom command row), `off: true` (the Off row) or `auto: true`
 //!   (Automatic); answers `{ pick, menu, custom, off, auto, label }`.
 //! - `op: "label"`: `agent`, `model`, `effort`; answers how the pick reads on the row's button,
@@ -28,6 +28,7 @@ use ghostex_gx_chat_core::menus::picker::model_picker::{
 use ghostex_gx_chat_core::menus::picker::standalone::{
     standalone_model_menu, standalone_pick_row, standalone_pick_trait, StandalonePick,
 };
+use ghostex_gx_core::background_model::heavy_pick_warning;
 use serde_json::{json, Map, Value};
 
 use super::autopilot_supervisor_menu::{catalog, favorites, model_pick_label, view};
@@ -35,9 +36,8 @@ use super::title_generation::{
     background_job_enabled, clear_background_model_last_error, is_title_generation_agent,
     read_background_model_activity, resolve_background_model_for_state,
     title_generation_shell_command, BACKGROUND_MODEL_AUTO, BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY,
-    BACKGROUND_MODEL_COMMIT_MESSAGES_KEY, BACKGROUND_MODEL_FLOW_LANES_KEY,
-    BACKGROUND_MODEL_GBOT_MEMORY_KEY, BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY, QUICK_TASKS_OFF,
-    QUICK_TASKS_OFF_MESSAGE,
+    BACKGROUND_MODEL_COMMIT_MESSAGES_KEY, BACKGROUND_MODEL_GBOT_MEMORY_KEY,
+    BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY, QUICK_TASKS_OFF, QUICK_TASKS_OFF_MESSAGE,
 };
 use super::*;
 
@@ -204,8 +204,8 @@ fn label_for(state: &AppState, agent: &str, pick: Option<&StandalonePick>) -> Va
     let mut label = match pick {
         Some(pick) => {
             let mut label = model_pick_label(pick);
-            if let (Some(warning), Some(object)) = (heavy_pick_warning(pick), label.as_object_mut())
-            {
+            let warning = heavy_pick_warning(&pick.model, &pick.effort);
+            if let (Some(warning), Some(object)) = (warning, label.as_object_mut()) {
                 object.insert("warning".to_string(), json!(warning));
             }
             label
@@ -224,29 +224,6 @@ fn label_for(state: &AppState, agent: &str, pick: Option<&StandalonePick>) -> Va
         );
     }
     label
-}
-
-/// Model names that mark a big, slow or costly model (a flagship), matched as whole words of the
-/// model's id or label.
-const HEAVY_MODEL_WORDS: [&str; 6] = ["opus", "fable", "pro", "ultra", "sol", "astra"];
-/// Efforts too high for a background job.
-const HEAVY_EFFORTS: [&str; 4] = ["high", "xhigh", "max", "ultra"];
-
-/// The hint under the row when the pick is a big model or a high effort.
-///
-/// CDXC:SessionTitles 2026-12-09 DECISION:
-/// User (Q974, "Warn when a heavy model or high effort is picked"): the Background model row says so when its pick is a flagship model or a high effort, since Catch me up can read about 10,000 tokens a click and GBot reflection runs in the background. The rule lives here so every client shows the same hint; the word list needs a look when a new model family ships.
-pub(crate) fn heavy_pick_warning(pick: &StandalonePick) -> Option<&'static str> {
-    let words = |text: &str| {
-        text.to_ascii_lowercase()
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| HEAVY_MODEL_WORDS.contains(&word))
-    };
-    let heavy_model = words(&pick.model);
-    let heavy_effort = HEAVY_EFFORTS.contains(&pick.effort.to_ascii_lowercase().as_str());
-    (heavy_model || heavy_effort).then_some(
-        "Big models and high effort make background jobs slower and costlier: Catch Me Up reads up to ~10,000 tokens a click and GBot memory runs automatically. A small model at low effort is enough.",
-    )
 }
 
 fn status_payload(state: &AppState) -> Value {
@@ -294,7 +271,6 @@ fn status_payload(state: &AppState) -> Value {
             "nameBoardItems": background_job_enabled(&settings, BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY),
             "gbotMemory": background_job_enabled(&settings, BACKGROUND_MODEL_GBOT_MEMORY_KEY),
             "commitMessages": background_job_enabled(&settings, BACKGROUND_MODEL_COMMIT_MESSAGES_KEY),
-            "flowLanes": background_job_enabled(&settings, BACKGROUND_MODEL_FLOW_LANES_KEY),
         },
     })
 }
@@ -409,7 +385,12 @@ async fn run_test_background_model(
         let _ = pipe.write_all(prompt.as_bytes()).await;
         drop(pipe);
     }
-    let output = match tokio::time::timeout(TEST_MODEL_TIMEOUT, process.wait_with_output()).await {
+    let output = match tokio::time::timeout(
+        TEST_MODEL_TIMEOUT,
+        crate::platform::child_output::wait_with_output(process),
+    )
+    .await
+    {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
             return Ok(json!({
@@ -623,53 +604,5 @@ pub(crate) async fn handle_title_agent_menu_http(
             StatusCode::BAD_REQUEST,
             rpc_error(error.code, error.message, Some(request_id)),
         ),
-    }
-}
-
-#[cfg(test)]
-mod heavy_pick_tests {
-    use super::heavy_pick_warning;
-    use ghostex_gx_chat_core::menus::picker::standalone::StandalonePick;
-
-    fn pick(agent: &str, model: &str, effort: &str) -> StandalonePick {
-        StandalonePick {
-            agent: agent.to_string(),
-            model: model.to_string(),
-            effort: effort.to_string(),
-        }
-    }
-
-    #[test]
-    fn small_models_at_low_effort_get_no_warning() {
-        for (agent, model, effort) in [
-            ("claude", "haiku", "low"),
-            ("claude", "sonnet", "medium"),
-            ("codex", "gpt-6-luna", "low"),
-            ("grok", "grok-4.5", "low"),
-            ("pi", "", "low"),
-            ("cursor", "cursor-grok-4.5-low", ""),
-        ] {
-            assert!(
-                heavy_pick_warning(&pick(agent, model, effort)).is_none(),
-                "{model}"
-            );
-        }
-    }
-
-    #[test]
-    fn flagship_models_or_high_effort_warn() {
-        for (agent, model, effort) in [
-            ("claude", "opus[1m]", "low"),
-            ("claude", "claude-fable-5-2", ""),
-            ("codex", "gpt-6.2-sol", "low"),
-            ("cursor", "gemini-3.1-pro", ""),
-            ("claude", "haiku", "high"),
-            ("codex", "gpt-6-luna", "xhigh"),
-        ] {
-            assert!(
-                heavy_pick_warning(&pick(agent, model, effort)).is_some(),
-                "{model} {effort}"
-            );
-        }
     }
 }

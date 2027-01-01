@@ -9,9 +9,28 @@ use std::path::PathBuf;
 use anyhow::Result;
 use gpui::ClipboardItem;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::windows::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_clipboard::*;
+use crate::app::model::terminal_session_state::*;
+use crate::shared_settings;
+use crate::terminal_gpui_engine;
+
+/// How long a terminal attached for words it could not take yet stays attached out of sight.
+const KEPT_FOR_NEXT_PRESS: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = ghostex_gpui, no_json)]
@@ -391,21 +410,29 @@ impl GhostexGpuiApp {
                 self.open_docs_file_in_code_view(path, cx)
             }
             ManageFilesBridgeSideEffect::AddToSessionContext(prompt) => {
+                use crate::app::docs_annotation_feedback::{NO_CHAT_IN_FRONT, TERMINAL_NOT_READY};
+                let none = match self.islands_on() {
+                    true => NO_CHAT_IN_FRONT,
+                    false => "No active agent session is available.",
+                };
                 let session_id = self
                     .manage_session_context_target_session_id()
-                    .ok_or_else(|| "No active agent session is available.".to_string())?;
+                    .ok_or_else(|| none.to_string())?;
                 if self
                     .insert_manage_file_context_into_agents_session(session_id, &prompt, true, cx)
                 {
                     Ok(())
                 } else {
-                    Err("No active agent session is available.".to_string())
+                    Err(TERMINAL_NOT_READY.to_string())
                 }
             }
         }
     }
 
     pub(crate) fn manage_session_context_target_session_id(&self) -> Option<TerminalSessionId> {
+        if self.islands_on() {
+            return self.islands_chat_in_front();
+        }
         let mut candidates = Vec::new();
         if let Some(session_id) = self.focused_agents_or_companion_shell_session_id() {
             candidates.push(session_id);
@@ -448,6 +475,10 @@ impl GhostexGpuiApp {
         reveal: bool,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.is_island_shell_session(shell_session_id) {
+            return !prompt.is_empty()
+                && self.add_words_to_island(shell_session_id, prompt, reveal, cx);
+        }
         if prompt.is_empty()
             || !self
                 .agents_workspace
@@ -479,25 +510,46 @@ impl GhostexGpuiApp {
                 true
             }
             SessionContextDestination::Terminal => {
-                self.ensure_agents_gpui_engine_terminal_view(shell_session_id, cx);
                 let Some(view) = self
                     .agents_gpui_engine_terminals
                     .get(&shell_session_id)
                     .map(|record| record.view.clone())
                 else {
+                    // Attached again, but its agent has not drawn yet.
+                    self.ensure_agents_gpui_engine_terminal_view(shell_session_id, cx);
+                    self.keep_attached_for_next_press(shell_session_id, cx);
                     return false;
                 };
-                view.update(cx, |view, cx| view.paste_text(prompt, cx));
                 cx.notify();
-                true
+                view.update(cx, |view, cx| view.paste_as_a_whole(prompt, cx))
             }
         }
+    }
+
+    /// CDXC:Docs 2026-12-25 WHY:
+    /// The user is told to try again in a moment. A terminal behind a view that fills the window is out of sight, so it would be let go again right away, and every later press would find nothing attached.
+    fn keep_attached_for_next_press(
+        &mut self,
+        session_id: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let record = self.agents_gpui_engine_terminals.get(&session_id);
+        let Some(lease) = record.map(|record| record.pin_viewer()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(KEPT_FOR_NEXT_PRESS).await;
+            drop(lease);
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// Inserts a stashed prompt back into the mapped Agents input surface for a
     /// combined presentation session id ("P…:G…"). Chat sessions receive the
     /// prompt through their bounded composer callback; terminal sessions use
-    /// their native paste semantics so multiline prompts do not submit.
+    /// their native paste semantics so multiline prompts do not submit. False when nothing took it,
+    /// also while a terminal attached only just now would submit each line; the caller copies it then.
     pub(crate) fn insert_stashed_prompt_into_agents_session(
         &mut self,
         combined_session_id: &str,
@@ -507,6 +559,21 @@ impl GhostexGpuiApp {
     ) -> bool {
         if content.is_empty() {
             return false;
+        }
+        // In Ghostex Flow the chat or terminal is in its strip, whatever tab Classic has of it.
+        let session = ghostex_gx_core::SessionKey::parse_sidebar_session_id(combined_session_id);
+        if let Some(island) = session.and_then(|session| self.island_shell_session(&session)) {
+            if self.island_chat_view_for_shell_session(island).is_some() {
+                return match preserve_existing {
+                    true => self.append_recovered_prompt_into_session_chat(island, content, cx),
+                    false => self.insert_prompt_into_session_chat(island, content, cx),
+                };
+            }
+            let Some(terminal) = self.agents_terminal_record(island) else {
+                return false;
+            };
+            let view = terminal.view.clone();
+            return view.update(cx, |view, cx| view.paste_as_a_whole(content, cx));
         }
         let Some(shell_session_id) =
             self.local_workspace_session_mappings
@@ -547,9 +614,8 @@ impl GhostexGpuiApp {
             .get(&shell_session_id)
             .map(|record| record.view.clone())
         {
-            view.update(cx, |view, cx| view.paste_text(content, cx));
             cx.notify();
-            return true;
+            return view.update(cx, |view, cx| view.paste_as_a_whole(content, cx));
         }
         false
     }

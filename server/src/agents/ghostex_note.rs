@@ -27,7 +27,7 @@ pub const GHOSTEX_NOTE: &str = "You are running inside Ghostex. Ghostex can show
 /// user can do blocks their work, matching "always, in this kind of case, put a needs you work
 /// item for me so I can do it". One short paragraph in the note every session's prompt carries,
 /// and the same in `ghostex agent-guide`; it is not behind a setting.
-pub const NEEDS_YOU_NOTE: &str = "Never ask the user to run or paste a Ghostex command you can run yourself (setup, sign-in, connect, `ghostex settings open`): run it yourself and ask only for the step that needs their hands (Touch ID or fingerprint, approving a prompt, signing in in the browser, scanning a QR, a check by eye); never approve permission, Keychain, pairing or sign-in prompts or type passwords/2FA. When a step can only be done by the user, add it with `ghostex needs-you add \"<what to do>\" [--command \"…\"]` and also list it under Needs you in your reply. When the user must decide, pass each choice as `--answer \"<label>\"` and the one you recommend as `--recommended \"<label>\"`, so they get buttons (keep labels short; `--answer-detail \"<label>=<short description>\"` explains one behind an \"i\" on its button); never type the choices into --detail (``` blocks there are only for text the user pastes or posts somewhere else). Their answer arrives as \"Q<n>: Done\" (or the answer they picked). If you see it done yourself, run `ghostex needs-you done Q<n>`.";
+pub const NEEDS_YOU_NOTE: &str = "Never ask the user to run or paste a Ghostex command you can run yourself (setup, sign-in, connect, `ghostex settings open`): run it yourself and ask only for the step that needs their hands (Touch ID or fingerprint, approving a prompt, signing in in the browser, scanning a QR, a check by eye); never approve permission, Keychain, pairing or sign-in prompts or type passwords/2FA. When a step can only be done by the user, add it with `ghostex needs-you add \"<what to do>\" [--command \"…\"]` and also list it under Needs you in your reply. When the user must decide, pass each choice as `--answer \"<label>\"` and the one you recommend as `--recommended \"<label>\"`, so they get buttons (keep labels short; `--answer-detail \"<label>=<short description>\"` explains one behind an \"i\" on its button); never type the choices into --detail (``` blocks there are only for text the user pastes or posts somewhere else). They read the card without this chat: start the title with its subject and ask one plain question that stands alone, don't repeat it in --detail, and leave out ticket numbers and words only you know. Their answer arrives as \"Q<n>: Done\" (or the answer they picked). If you see it done yourself, run `ghostex needs-you done Q<n>`.";
 
 /// Where an ordinary session's reports go: the chat, unless the user asks for a page.
 ///
@@ -44,7 +44,7 @@ pub const CHAT_REPORTS_NOTE: &str = "Answer in this chat, reports and findings i
 /// (coordinators/playbook.md, playbook_v1.md "When a report arrives"). A page that asks nothing
 /// waits under Statuses until read (CDXC:Coordinators 2026-12-06 in
 /// packages/gx-chat-core/src/extras/inbox_statuses.rs).
-pub const COORDINATOR_REPORTS_NOTE: &str = "Put a long report (results, findings, research, test outcomes, a comparison) in a Live page published with `ghostex show` (`ghostex agent-guide` says how), never in your reply: the user does not read long messages, and a page that asks nothing waits under Statuses in their Inbox until they read it (give it a question when something is theirs to decide, and it waits among their asks). Prefer WebM (VP9, Opus sound) for Live pages. Use a separate video file or a direct HTTPS link. A short status without pictures needs no page: send it with `ghostex needs-you status \"<outcome>\" --detail \"<markdown>\"`, which waits under Statuses like a to-do with a Seen button. Your reply just says it is there.";
+pub const COORDINATOR_REPORTS_NOTE: &str = "Put a long report (results, findings, research, test outcomes, a comparison) in a Live page published with `ghostex show` (`ghostex agent-guide` says how), never in your reply: the user does not read long messages, and a page that asks nothing waits under Review in their Inbox until they approve it (give it a question when something is theirs to decide, such as \"Merge it?\" with the choice \"Merge it\", and it waits among their asks, marked Merge?). Prefer WebM (VP9, Opus sound) for Live pages. Use a separate video file or a direct HTTPS link. A short status without pictures needs no page: send it with `ghostex needs-you status \"<outcome>\" --detail \"<markdown>\"`, which waits under Finished like a to-do with a Seen button (add `--review \"<what to check>\"` when they should look at something). Your reply just says it is there.";
 
 /// Where a coordinator's thread reports: its brief (coordinators/brief.rs `thread_brief`) says.
 /// Only a thread whose agent takes the note from its SessionStart hook reads this (activity.rs);
@@ -94,7 +94,13 @@ pub const PRIVATE_LINK_NOTE: &str = "A lock link to secret-requests is a private
 ///
 /// CDXC:AgentGuide 2026-11-29 DECISION:
 /// Coordinator follow-up to a background command that stayed listed for hours after it ended (a Grok Bot app relaunch): "lasting processes (dev servers, watchers, app relaunches, anything meant to keep running after the turn) go in a Quick terminal with `ghostex terminal -- <cmd>` so the user can see and stop them; short commands stay in the agent's own background tool". One line in the note every session's prompt carries.
-pub const LASTING_PROCESSES_NOTE: &str = "Start anything meant to keep running after your turn (a dev server, a watcher, an app you relaunch) in a Quick terminal with `ghostex terminal --title <name> -- <command>`, so the user can see and stop it; keep short commands in your own background tool.";
+///
+/// CDXC:AgentGuide 2026-12-30 DECISION:
+/// User (Q3675): only agents on Skip permissions may start a command in a terminal; for the others "they can run in background like they do now but pls we need to adjust instructions so tehyre right". So this line goes only to a chat that may ([`super::own_terminal`]), and [`BACKGROUND_PROCESSES_NOTE`] to the rest. A running chat keeps the note it started with, so this one also says what to do when its level was lowered since.
+pub const LASTING_PROCESSES_NOTE: &str = "Start anything meant to keep running after your turn (a dev server, a watcher, an app you relaunch) in a Quick terminal with `ghostex terminal --title <name> -- <command>`, so the user can see and stop it; keep short commands in your own background tool. If Ghostex refuses the terminal, use your own background tool for it too.";
+
+/// [`LASTING_PROCESSES_NOTE`] for a chat that may not start a command in a terminal.
+pub const BACKGROUND_PROCESSES_NOTE: &str = "Start anything meant to keep running after your turn (a dev server, a watcher, an app you relaunch) with your own background tool, and tell the user in your reply that it keeps running. Don't try a Ghostex terminal for it: in this chat Ghostex refuses a terminal that starts with a command.";
 
 /// The paragraph after the Secrets one that has agents link what they mention and keep the images
 /// they show in Ghostex's image folder, named by its real path.
@@ -103,7 +109,7 @@ pub const LASTING_PROCESSES_NOTE: &str = "Start anything meant to keep running a
 /// User (Q4347, Q4348 "launch note"): these two rules move out of the user's own global instructions into the note every session gets, so every agent in Ghostex follows them. Ghostex writes the image folder's real path (`<data dir>/i`, which follows `GHOSTEX_HOME` and `XDG_DATA_HOME`), the folder storage_cleanup/images.rs keeps for 60 days.
 fn links_note(images_dir: &Path) -> String {
     format!(
-        "In your replies, link what you made or mention so the user can click it: a file by its absolute path ([label](</abs/path>)), a PR, issue, commit or run as a Markdown link with the full URL, never a bare #123, short SHA or plain path. Before you show an image you made, copy it to {}/ with a descriptive name and link that copy, never one in /tmp or a cache.",
+        "In your replies, link what you made or mention so the user can click it: a file by its absolute path ([label](</abs/path>)), a PR, issue, commit or run as a Markdown link with the full URL, never a bare #123, short SHA or plain path. Before you show an image you made, copy it to {}/ with a descriptive name and link that copy, never one in /tmp or a cache. Ghostex keeps a copy of finished files you link (reports, tables, pictures, films) in the user's Agents folder, so leave them where they are.",
         images_dir.display()
     )
 }
@@ -113,7 +119,7 @@ pub(crate) const PREVIEW_BROWSER_SETTING_KEY: &str = "agentPreviewBrowser";
 
 /// Where the user wants agents to open a page they built (`agentPreviewBrowser`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PreviewBrowser {
+pub enum PreviewBrowser {
     Ask,
     Ghostex,
     System,
@@ -150,8 +156,17 @@ pub(crate) fn ghostex_note_enabled(paths: &GxserverPaths) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether "Check delete commands with the supervisor" is on, read fresh like
+/// [`ghostex_note_enabled`]: a terminal's command never passes that check, so no chat gets one.
+fn delete_check_on(paths: &GxserverPaths) -> bool {
+    crate::shared_settings_file::read_shared_settings(paths)
+        .as_ref()
+        .and_then(Value::as_object)
+        .is_some_and(ghostex_settings_catalog::permission_level::delete_check_on)
+}
+
 /// The user's Agents open pages in choice, read fresh like [`ghostex_note_enabled`].
-pub(crate) fn agent_preview_browser(paths: &GxserverPaths) -> PreviewBrowser {
+pub fn agent_preview_browser(paths: &GxserverPaths) -> PreviewBrowser {
     if cfg!(test) {
         return PreviewBrowser::Ask;
     }
@@ -170,14 +185,20 @@ pub(crate) fn ghostex_note_text(
     browser: PreviewBrowser,
     images_dir: &Path,
     role: NoteRole,
+    own_terminals: bool,
 ) -> String {
+    let lasting = if own_terminals {
+        LASTING_PROCESSES_NOTE
+    } else {
+        BACKGROUND_PROCESSES_NOTE
+    };
     let links = links_note(images_dir);
     let reports = role.reports_note();
     match browser.note_sentence() {
         Some(sentence) => {
-            format!("{GHOSTEX_NOTE} {sentence}\n\n{NEEDS_YOU_NOTE} {reports}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}")
+            format!("{GHOSTEX_NOTE} {sentence}\n\n{NEEDS_YOU_NOTE} {reports}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{lasting}\n\n{links}")
         }
-        None => format!("{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE} {reports}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}"),
+        None => format!("{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE} {reports}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{lasting}\n\n{links}"),
     }
 }
 
@@ -200,20 +221,26 @@ pub(crate) fn launch_note_text(
 /// installed extension that may add one (extensions/agent_notes.rs) and, while Grok Bot is
 /// connected, by the line that tells agents about `ghostex grokbot notify` (grokbot/mod.rs),
 /// which coordinators get too.
-pub(crate) fn current_launch_note_text(paths: &GxserverPaths, role: NoteRole) -> Option<String> {
-    current_launch_note_text_for_workspace(paths, role, None)
+pub(crate) fn current_launch_note_text(
+    paths: &GxserverPaths,
+    role: NoteRole,
+    skips_permissions: bool,
+) -> Option<String> {
+    current_launch_note_text_for_workspace(paths, role, skips_permissions, None)
 }
 
 /// [`current_launch_note_text`] with optional per-workspace instructions appended.
 pub(crate) fn current_launch_note_text_for_workspace(
     paths: &GxserverPaths,
     role: NoteRole,
+    skips_permissions: bool,
     workspace_instructions: Option<&str>,
 ) -> Option<String> {
     note_text_with_workspace(
         paths,
         super::marked_handovers_enabled(paths),
         role,
+        skips_permissions,
         workspace_instructions,
     )
 }
@@ -227,17 +254,20 @@ pub(crate) fn note_text_with(
     paths: &GxserverPaths,
     marked_handovers: bool,
     role: NoteRole,
+    skips_permissions: bool,
 ) -> Option<String> {
-    note_text_with_workspace(paths, marked_handovers, role, None)
+    note_text_with_workspace(paths, marked_handovers, role, skips_permissions, None)
 }
 
 /// [`note_text_with`] with optional per-workspace instructions appended at the end so every
 /// session in that workspace (launch-flag agents and SessionStart-hook agents alike) receives them
-/// even when Ghostex note and Marked handovers are off.
+/// even when Ghostex note and Marked handovers are off. `skips_permissions`: the session runs on
+/// Skip permissions (own_terminal.rs), which decides how it is told to run a dev server.
 pub(crate) fn note_text_with_workspace(
     paths: &GxserverPaths,
     marked_handovers: bool,
     role: NoteRole,
+    skips_permissions: bool,
     workspace_instructions: Option<&str>,
 ) -> Option<String> {
     let note = ghostex_note_enabled(paths).then(|| {
@@ -245,6 +275,7 @@ pub(crate) fn note_text_with_workspace(
             agent_preview_browser(paths),
             &paths.app_data_dir.join("i"),
             role,
+            skips_permissions && !delete_check_on(paths),
         )
     });
     let text = launch_note_text(note.as_deref(), marked_handovers);
@@ -286,7 +317,7 @@ mod tests {
 
     #[test]
     fn note_and_marked_handovers_join_into_one_text() {
-        let note = ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES), NoteRole::Chat);
+        let note = ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES), NoteRole::Chat, true);
         assert_eq!(launch_note_text(None, false), None);
         assert_eq!(
             launch_note_text(Some(&note), false).as_deref(),
@@ -309,7 +340,7 @@ mod tests {
             PreviewBrowser::Ask
         );
         assert_eq!(
-            ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES), NoteRole::Chat),
+            ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES), NoteRole::Chat, true),
             format!(
                 "{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE} {CHAT_REPORTS_NOTE}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{}",
                 links_note(Path::new(IMAGES))
@@ -318,13 +349,15 @@ mod tests {
         assert!(ghostex_note_text(
             PreviewBrowser::from_setting(Some("internal-browser")),
             Path::new(IMAGES),
-            NoteRole::Chat
+            NoteRole::Chat,
+            true
         )
         .contains("opened in the Ghostex browser.\n\n"));
         assert!(ghostex_note_text(
             PreviewBrowser::from_setting(Some("system-default-browser")),
             Path::new(IMAGES),
-            NoteRole::Chat
+            NoteRole::Chat,
+            true
         )
         .contains("opened in their default browser.\n\n"));
     }

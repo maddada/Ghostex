@@ -3,7 +3,8 @@
 //! CDXC:Notifications 2026-11-11 DECISION: User, on the Lock Screen banner that said "Not current": "yes sure
 //! do it now". While the phone is locked only a push to the activity keeps it current, so gxserver builds the
 //! banner's content itself (`content.rs`) and sends it through the relay that holds Apple's key:
-//! - an update when what the banner shows changed, at most one per token every `min_interval` (the newest
+//! - an update when something in the content that every phone reads changed (`content::shape_of`; the newer
+//!   fields wait for it), at most one per token every `min_interval` (the newest
 //!   content wins; nothing goes out when it did not change), plus a keep-alive every `keep_alive` while an
 //!   agent works or waits, so the stale date (`stale_after`) moves on and a computer that went to sleep leaves
 //!   the banner saying when it last heard instead of "working" for hours;
@@ -428,16 +429,84 @@ fn registered_phones(shared: &Shared) -> Option<Vec<LiveActivityPhone>> {
     )
 }
 
-/// This computer's rows as the phone's session list would hold them now, and its launchers.
-fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>), String> {
+/// The rows of this computer's coordinators with what their boards add, by session id (`Source::board_rows`).
+type BoardRows = HashMap<String, Value>;
+
+/// This computer's rows as the phone's session list would hold them now, without what a coordinator's board adds, its
+/// launchers and its board rows, and whether Broadcast mode is on, in which case its private values are registered for
+/// the mask. The mode is read after the sessions, so that switching it on while they are read still masks their names,
+/// and once for all phones: switched on after that, for example while the push to one phone is on its way, it leaves the
+/// names in the pushes still to come in this pass unmasked.
+fn read_rows(
+    shared: &Shared,
+    now: i64,
+) -> Result<(Vec<Value>, Vec<Value>, BoardRows, bool), String> {
     let db = open_gxserver_database(&shared.paths).map_err(|error| error.to_string())?;
     let repository = DomainRepository::new(&db, shared.server_id.as_str());
     let sessions = repository
         .list_sessions_excluding_stopped(None)
         .map_err(|error| error.message)?;
-    repository
+    let (rows, launchers) = repository
         .with_project_metadata(|projects| rows_of(projects, &sessions, now))
-        .map_err(|error| error.message)
+        .map_err(|error| error.message)?;
+    let board_rows = board_rows_of(&db, &repository, &sessions, &rows);
+    let broadcast_mode = crate::session_chat_notice::screenshot_mode_on_at(&shared.paths);
+    if broadcast_mode {
+        crate::tray::register_known_values(&shared.paths, &db);
+    }
+    Ok((rows, launchers, board_rows, broadcast_mode))
+}
+
+/// The `rows` of coordinators with what their boards add to them, as the phone's session list has it.
+fn board_rows_of(
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    sessions: &[Value],
+    rows: &[Value],
+) -> BoardRows {
+    let key_of = |value: &Value| {
+        let text = |key: &str| value[key].as_str().unwrap_or_default().to_string();
+        (text("projectId"), text("sessionId"))
+    };
+    let coordinators: HashSet<_> = crate::coordinators::list_coordinators(db)
+        .unwrap_or_default()
+        .iter()
+        .map(|record| record.key())
+        .collect();
+    let stored: HashMap<_, &Value> = sessions
+        .iter()
+        .map(|session| (key_of(session), session))
+        .collect();
+    let mut board_rows = BoardRows::new();
+    for row in rows {
+        let key = key_of(row);
+        if !coordinators.contains(&key) {
+            continue;
+        }
+        let Some(session) = stored.get(&key).copied() else {
+            continue;
+        };
+        let mut projected = json!({
+            "projectId": row["projectId"],
+            "sessionId": row["sessionId"],
+            "lifecycleState": crate::presentation::effective_lifecycle_state(session),
+            "pendingQuestionCount": row["pendingQuestionCount"],
+            "attention": row["attention"],
+        });
+        crate::coordinators::insert_coordinator_session_projection(
+            &mut projected,
+            db,
+            repository,
+            session,
+        );
+        // Only what it says of the coordinator itself: its link to another coordinator stays out, as in the rows.
+        let mut board_row = row.clone();
+        for field in ["pendingQuestionCount", "attention"] {
+            board_row[field] = projected[field].take();
+        }
+        board_rows.insert(key.1, board_row);
+    }
+    board_rows
 }
 
 /// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone
@@ -482,6 +551,14 @@ fn rows_only_of_with_local_lookups(
                 || project.get("visibility").and_then(Value::as_str) == Some("hidden")
                 || project.get("systemKind").and_then(Value::as_str) == Some("remoteAttachCarrier")
             {
+                return None;
+            }
+            // Neither the tray, the menu bar nor a phone's Live Activity lists a muted project.
+            let muted = match allow_local_lookups {
+                true => crate::inbox_list::is_muted(project),
+                false => project["muted"] == true,
+            };
+            if muted {
                 return None;
             }
             let presentation = crate::presentation::project_presentation_session_with_local_lookups(
@@ -530,6 +607,9 @@ struct RemoteRead {
     server_id: String,
     name: String,
     started_at: i64,
+    /// Recovery epoch captured before the remote RPC (or this attempt's last HTTP reply epoch)
+    /// so external recovery while this failed read was in flight remains visible to the next pass.
+    failure_epoch: u64,
     result: Option<(Vec<Value>, Vec<Value>)>,
 }
 
@@ -540,6 +620,10 @@ struct Remotes {
     in_flight: HashSet<String>,
     /// When to try again a computer that never answered yet.
     retry_at: HashMap<String, i64>,
+    /// Consecutive failed reads per connected computer, for exponential offline backoff.
+    failure_streak: HashMap<String, u32>,
+    /// Last seen reachability recovery epoch per computer so instant reconnect resets backoff.
+    recovery_epoch: HashMap<String, u64>,
 }
 
 /// A connected computer's last good read.
@@ -559,6 +643,7 @@ fn peer_rpc(
     computer: &crate::connected_computers::ConnectedComputer,
     path: &str,
     params: Value,
+    attempt_epoch: &mut u64,
 ) -> Option<Value> {
     // Only a listener of this account gets the token (as coordinator_remote_runtime.rs and relay.rs).
     ghostex_paths::loopback_owner::check_url(&computer.base_url).ok()?;
@@ -566,7 +651,7 @@ fn peer_rpc(
         "params": params,
         "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
     });
-    let response = crate::http_agent::answering_agent()
+    let response = match crate::http_agent::answering_agent()
         .post(format!("{}{path}", computer.base_url))
         .header("authorization", format!("Bearer {}", computer.token()))
         .header("content-type", "application/json")
@@ -578,7 +663,25 @@ fn peer_rpc(
         .timeout_global(Some(REMOTE_READ_TIMEOUT))
         .build()
         .send(body.to_string())
-        .ok()?;
+    {
+        Ok(response) => {
+            *attempt_epoch = crate::connected_computers::reachability::record_success(
+                &computer.server_id,
+                crate::connected_computers::reachability::Route::Direct,
+            );
+            response
+        }
+        Err(error) => {
+            if crate::http_agent::never_connected(&error) {
+                crate::connected_computers::reachability::record_transport_failure(
+                    &computer.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                    *attempt_epoch,
+                );
+            }
+            return None;
+        }
+    };
     if !response.status().is_success() {
         return None;
     }
@@ -586,24 +689,36 @@ fn peer_rpc(
     envelope.get("result").cloned()
 }
 
-/// A connected computer's rows, read now; None when it does not answer.
+/// A connected computer's rows, read now; None when it does not answer. Returns the rows alongside
+/// the failure epoch to record if the read failed.
 fn read_remote(
     computer: &crate::connected_computers::ConnectedComputer,
     now: i64,
-) -> Option<(Vec<Value>, Vec<Value>)> {
-    let projects = peer_rpc(computer, "/api/listProjects", json!({}))?
-        .get("projects")?
-        .as_array()?
-        .clone();
-    let sessions = peer_rpc(
+    started_epoch: u64,
+) -> (Option<(Vec<Value>, Vec<Value>)>, u64) {
+    let mut attempt_epoch = started_epoch;
+    let Some(projects) = peer_rpc(
+        computer,
+        "/api/listProjects",
+        json!({ "mutes": true }),
+        &mut attempt_epoch,
+    )
+    .and_then(crate::inbox_list::take_marked_projects) else {
+        return (None, attempt_epoch);
+    };
+    let Some(sessions) = peer_rpc(
         computer,
         "/api/listSessions",
         json!({ "includeStopped": false, "slim": true }),
-    )?
-    .get("sessions")?
-    .as_array()?
-    .clone();
-    Some(rows_of_remote(&projects, &sessions, now))
+        &mut attempt_epoch,
+    )
+    .and_then(|value| value.get("sessions")?.as_array().cloned()) else {
+        return (None, attempt_epoch);
+    };
+    (
+        Some(rows_of_remote(&projects, &sessions, now)),
+        attempt_epoch,
+    )
 }
 
 /// CDXC:Notifications 2026-11-11 DECISION: User, on which computer's banner wins while the phone is locked:
@@ -624,6 +739,13 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
         remotes.in_flight.remove(&read.server_id);
         match read.result {
             Some((rows, launchers)) => {
+                let epoch = crate::connected_computers::reachability::route_recovery_epoch(
+                    &read.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                );
+                remotes.failure_streak.remove(&read.server_id);
+                remotes.retry_at.remove(&read.server_id);
+                remotes.recovery_epoch.insert(read.server_id.clone(), epoch);
                 remotes.lists.insert(
                     read.server_id,
                     RemoteList {
@@ -637,8 +759,25 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
                 );
             }
             None => {
-                let next = now + shared.timings.remote_poll_ms;
+                let streak = remotes
+                    .failure_streak
+                    .entry(read.server_id.clone())
+                    .or_insert(0);
+                *streak = streak.saturating_add(1);
+                let base = shared.timings.remote_poll_ms.max(1);
+                let cap = 120_000_i64.max(base);
+                let factor = 1_i64 << (*streak - 1).min(4);
+                let local_backoff_ms = base.saturating_mul(factor).min(cap);
+                let cooldown_ms = crate::connected_computers::reachability::cooldown_remaining(
+                    &read.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                )
+                .map_or(0, |d| d.as_millis() as i64);
+                let next = now + local_backoff_ms.max(cooldown_ms);
                 remotes.retry_at.insert(read.server_id.clone(), next);
+                remotes
+                    .recovery_epoch
+                    .insert(read.server_id.clone(), read.failure_epoch);
                 if let Some(list) = remotes.lists.get_mut(&read.server_id) {
                     list.next_read = next;
                     if !list.unanswered {
@@ -674,18 +813,55 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
             .iter()
             .any(|computer| &computer.server_id == server_id)
     });
+    remotes.failure_streak.retain(|server_id, _| {
+        connected
+            .iter()
+            .any(|computer| &computer.server_id == server_id)
+    });
+    remotes.recovery_epoch.retain(|server_id, _| {
+        connected
+            .iter()
+            .any(|computer| &computer.server_id == server_id)
+    });
     let mut next: Option<i64> = None;
     for computer in connected {
         if remotes.in_flight.contains(&computer.server_id) {
             // Its read wakes the worker when it finishes.
             continue;
         }
+        let current_epoch = crate::connected_computers::reachability::route_recovery_epoch(
+            &computer.server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
+        if remotes
+            .recovery_epoch
+            .get(&computer.server_id)
+            .is_some_and(|seen| *seen != current_epoch)
+        {
+            let had_streak = remotes.failure_streak.remove(&computer.server_id).is_some();
+            let had_retry = remotes.retry_at.remove(&computer.server_id).is_some();
+            let had_failure = had_streak || had_retry;
+            if let Some(list) = remotes.lists.get_mut(&computer.server_id) {
+                if had_failure || list.unanswered {
+                    list.next_read = 0;
+                }
+            }
+            remotes
+                .recovery_epoch
+                .insert(computer.server_id.clone(), current_epoch);
+        }
+        let cooldown_due = crate::connected_computers::reachability::cooldown_remaining(
+            &computer.server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        )
+        .map_or(0, |remaining| now + remaining.as_millis() as i64);
         let due = remotes
             .lists
             .get(&computer.server_id)
             .map(|list| list.next_read)
             .or_else(|| remotes.retry_at.get(&computer.server_id).copied())
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(cooldown_due);
         if now < due {
             next = Some(next.map_or(due, |current: i64| current.min(due)));
             continue;
@@ -693,11 +869,12 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
         // A computer that is slow or asleep never holds up this computer's updates: each read runs on its own
         // thread and wakes the worker when it is done.
         remotes.in_flight.insert(computer.server_id.clone());
+        let started_epoch = current_epoch;
         let reader = shared.clone();
         let spawned = std::thread::Builder::new()
             .name("gxserver-live-activity-read".into())
             .spawn(move || {
-                let result = read_remote(&computer, now);
+                let (result, failure_epoch) = read_remote(&computer, now, started_epoch);
                 reader
                     .remote_reads
                     .lock()
@@ -706,6 +883,7 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
                         server_id: computer.server_id.clone(),
                         name: computer.name.clone(),
                         started_at: now,
+                        failure_epoch,
                         result,
                     });
                 let mut queue = reader.lock();
@@ -732,10 +910,12 @@ fn pass(
         memory.clear();
         remotes.lists.clear();
         remotes.retry_at.clear();
+        remotes.failure_streak.clear();
+        remotes.recovery_epoch.clear();
         return None;
     }
     let now = shared.clock.now_ms();
-    let (rows, launchers) = match read_rows(shared, now) {
+    let (rows, launchers, board_rows, broadcast_mode) = match read_rows(shared, now) {
         Ok(read) => read,
         Err(error) => {
             shared.log(
@@ -748,10 +928,12 @@ fn pass(
     };
     let remote_due = refresh_remotes(shared, remotes, now);
     let this_name = crate::connected_computers::this_computer_name();
+    let no_board_rows = BoardRows::new();
     let mut sources = vec![Source {
         server_id: &shared.server_id,
         computer: &this_name,
         rows: &rows,
+        board_rows: &board_rows,
         launchers: &launchers,
         read_at: now,
     }];
@@ -763,6 +945,7 @@ fn pass(
             server_id,
             computer: &list.name,
             rows: &list.rows,
+            board_rows: &no_board_rows,
             launchers: &list.launchers,
             read_at: list.read_at,
         });
@@ -772,7 +955,7 @@ fn pass(
     let mut due = |at: i64| next_due = Some(next_due.map_or(at, |current: i64| current.min(at)));
     for phone in phones {
         let state = states.entry(phone.machine_id.clone()).or_default();
-        if let Some(at) = phone_pass(shared, &phone, state, &candidates, now) {
+        if let Some(at) = phone_pass(shared, &phone, state, &candidates, broadcast_mode, now) {
             due(at);
         }
     }
@@ -794,6 +977,7 @@ fn phone_pass(
     phone: &LiveActivityPhone,
     state: &mut PhoneState,
     candidates: &Candidates,
+    broadcast_mode: bool,
     now: i64,
 ) -> Option<i64> {
     let timings = shared.timings;
@@ -803,14 +987,23 @@ fn phone_pass(
         .any(|stint| !state.known_stints.contains(stint));
     state.known_stints = candidates.working_stints.clone();
     let target = |server_id: &str| phone.machine_id_for(server_id, &shared.server_id);
-    let content = render(
-        candidates,
-        &target,
-        phone.session_names,
-        phone.hide_project_names,
-        now,
-    );
-    let shape = shape_of(&content);
+    let content_with = |broadcast_mode: bool| {
+        render(
+            candidates,
+            &target,
+            phone.session_names,
+            phone.hide_project_names,
+            broadcast_mode,
+            now,
+        )
+    };
+    let content = content_with(broadcast_mode);
+    // CDXC:ScreenshotMode 2026-12-23 WHY: Compared is the content as it would be without Broadcast mode. Compared masked, switching the mode would send every phone an urgent push of its own; the banner follows with the next one.
+    let shape = if broadcast_mode {
+        shape_of(&content_with(false))
+    } else {
+        shape_of(&content)
+    };
     let active = candidates.active();
 
     let Some(token) = phone.activity_token.as_deref() else {
@@ -914,7 +1107,7 @@ fn phone_pass(
     }
     let stale = active.then_some(now + timings.stale_after_ms);
     let mut body = request(token, phone, "update", now, Some(&content), stale);
-    // A keep-alive (nothing the banner shows changed) goes at Apple's low priority, which iOS does not count
+    // A keep-alive (nothing that every phone reads changed) goes at Apple's low priority, which iOS does not count
     // against the activity's update budget; a change goes at once (priority 10, the relay's default).
     if !changed {
         body["priority"] = json!(5);

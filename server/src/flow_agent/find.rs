@@ -8,10 +8,9 @@ use serde_json::{json, Value};
 use crate::domain::DomainStateError;
 use crate::server::AppState;
 
-use super::file::open;
 use super::lists::read_lanes;
 use super::model::{ask, room, ALL_LANES_CHARS};
-use super::organizer::blocking;
+use super::store::{blocking, open};
 
 /// `within` keeps it to these lanes, the ones of the Space the lane is made in.
 pub(super) async fn find(
@@ -23,7 +22,7 @@ pub(super) async fn find(
         let db = open(state)?;
         let lanes = read_lanes(state, &db)?;
         let chars = room(state, ALL_LANES_CHARS).map_err(DomainStateError::bad_request)?;
-        Ok(FlowFindAsk::new(&lanes.list, within.as_ref(), &name, chars))
+        Ok(FlowFindAsk::new(&lanes, within.as_ref(), &name, chars))
     })
     .await?;
     let finds: Vec<FlowFind> = match question {

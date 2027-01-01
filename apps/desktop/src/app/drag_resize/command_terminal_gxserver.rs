@@ -7,9 +7,20 @@ use anyhow::Result;
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::command_terminal_sessions::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_terminal_attach::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::launch_payload::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::shared_settings;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
     pub(crate) fn prepare_hidden_command_pane_open_height_from_shared_settings(
@@ -76,12 +87,12 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if !self.command_pane.has_session(slot_id.session_id) {
-            gpui_close_command_terminal_gxserver_session(&plan.key);
+            self.close_command_gxserver_session_in_background(plan.key, cx);
             return false;
         }
         let Some(group_id) = command_pane_group_for_session(&self.command_pane, slot_id.session_id)
         else {
-            gpui_close_command_terminal_gxserver_session(&plan.key);
+            self.close_command_gxserver_session_in_background(plan.key, cx);
             return false;
         };
         let current_slot_id = CommandTerminalBodyMountSlotId {
@@ -96,7 +107,7 @@ impl GhostexGpuiApp {
             wait_after_command: false,
         };
         if payload.validate_launch_strings().is_err() {
-            gpui_close_command_terminal_gxserver_session(&plan.key);
+            self.close_command_gxserver_session_in_background(plan.key, cx);
             self.close_command_terminal_after_gxserver_attach_failure(
                 current_slot_id,
                 "Ghostex couldn't open the command terminal.",
@@ -297,6 +308,9 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// Closes a command terminal's session without holding the window: closing asks gxserver up to
+    /// twice, and when it was asked from the main thread a busy or restarting server froze the app
+    /// for as long as 40 seconds.
     pub(crate) fn close_command_gxserver_session_in_background(
         &mut self,
         key: GpuiLocalWorkspaceSessionKey,
@@ -637,17 +651,24 @@ impl GhostexGpuiApp {
         let command_pane_project_epoch = self.command_pane_project_epoch;
         // CDXC:CommandPane 2026-09-13 WHY:
         // Restart closes the old Action asynchronously. Exclude pending cleanup identities before yielding, or recovery can reattach the daemon that the close worker is about to kill.
-        let closing_sessions = self.pending_command_gxserver_cleanup.clone();
+        // A session of another tab is not free either: an Action whose tab runs something else gets
+        // this new tab, and its command would go to the old one's program after all.
+        let mut taken_sessions = self.pending_command_gxserver_cleanup.clone();
+        taken_sessions.extend(
+            self.command_pane
+                .flat_tab_ids()
+                .into_iter()
+                .filter(|(_, session_id)| *session_id != slot_id.session_id)
+                .filter_map(|(_, session_id)| {
+                    self.command_gxserver_session_key_for_command_tab(session_id)
+                }),
+        );
         let live_snapshot = self.gx_store_local_snapshot_value();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let result = background
                 .spawn(async move {
-                    gpui_prepare_command_terminal_attach_plan(
-                        input,
-                        closing_sessions,
-                        live_snapshot,
-                    )
+                    gpui_prepare_command_terminal_attach_plan(input, taken_sessions, live_snapshot)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -658,7 +679,7 @@ impl GhostexGpuiApp {
                     // parked before the key existed), so close it instead of
                     // leaking it; do not touch the live pane.
                     if let Ok(plan) = result {
-                        gpui_close_command_terminal_gxserver_session(&plan.key);
+                        this.close_command_gxserver_session_in_background(plan.key, cx);
                     }
                     return;
                 }

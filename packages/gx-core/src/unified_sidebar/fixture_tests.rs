@@ -154,13 +154,16 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
                     nesting: Default::default(),
                     machine_fold: None,
                     thread_of: None,
+                    crew_working: false,
                 })
                 .collect(),
             remote_machine: None,
             is_stale: false,
             machine_names: Vec::new(),
             action_target: None,
-            folded_worktrees: Vec::new(),
+            folded_worktrees: Arc::default(),
+            lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,
@@ -168,8 +171,12 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             project_id: project_id.to_string(),
             parent_project_id: project["parentProjectId"].as_str().map(str::to_string),
             collection_id: project["collectionId"].as_str().map(str::to_string),
+            at_home: false,
+            moved_to: None,
         }),
         holds_active_session_group: false,
+        only_coordinator: None,
+        nothing_to_unfold: false,
     }
 }
 
@@ -298,6 +305,7 @@ fn borrow_remote_threads(
             nesting: Default::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         });
     }
 }
@@ -391,6 +399,8 @@ fn expected_of(case: &Value) -> Value {
         unfolded: strings(&case["folds"]["unfolded"]).into_iter().collect(),
         older_shown: strings(&case["folds"]["olderShown"]).into_iter().collect(),
         reveal: case["folds"]["reveal"].as_str().map(str::to_string),
+        opened_last: Default::default(),
+        worker_order: Default::default(),
     };
     let view = build_unified_sidebar_folded(&inputs, settings, &filter, None, &folds, now);
     let mut crews = BTreeMap::new();
@@ -745,7 +755,7 @@ fn cases() -> Vec<Value> {
         scale("a search and a filter pick narrow together", json!({
             "filter": {"query": "fix", "repos": ["github.com/o/acme"], "machines": ["studio"]},
         })),
-        scale("machine chips start on the last used machine, and New session aims at the filtered repository", json!({
+        scale("machine chips start on the last used machine, and New session stays in the open project, not the filtered repository", json!({
             "filter": {"repos": ["github.com/o/acme"]},
             "lastMachines": {"github.com/o/acme": "studio", "github.com/o/zebra": "gone"},
             "activeProjectId": "zeb",

@@ -1,11 +1,17 @@
 {
+  "workspaces": [
+    { "id": "personal", "name": "Personal", "kind": "personal" },
+    { "id": "ws-work", "name": "Work", "kind": "work" }
+  ],
   "accounts": [
     {
       "id": "claude-1",
+      "workspaceIds": ["ws-work"],
+      "keepApart": false,
       "provider": "claude",
       "selector": "1",
       "name": "Work",
-      "email": "mohamad.work@example.com",
+      "email": "sam.work@example.com",
       "color": "neutral",
       "eligible": true,
       "registered": true,
@@ -121,7 +127,7 @@
       "provider": "claude",
       "selector": "5",
       "name": "Old trial",
-      "email": "xyzt71@gmail.com",
+      "email": "old@example.com",
       "color": "neutral",
       "eligible": true,
       "registered": true,

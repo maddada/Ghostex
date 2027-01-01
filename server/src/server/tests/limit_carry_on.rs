@@ -198,6 +198,10 @@ impl Chat {
 /// A stand-in for the agent's Native host. It never runs an agent and never reaches a network.
 pub(super) struct Host {
     pub(super) taken: Arc<Mutex<Vec<String>>>,
+    /// The approval it waits on, as the real host reports it.
+    pub(super) asks: Arc<Mutex<Value>>,
+    /// What it says the agent does right now, such as a compaction.
+    pub(super) activity: Arc<Mutex<Value>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -205,19 +209,38 @@ impl Host {
     /// `pause` makes it stop listening for that long after its first answer about its state, the
     /// way a host that is busy starting its agent does.
     pub(super) fn open(chat: &Chat, pause: Option<Duration>) -> Self {
+        Self::open_as(chat, pause, false)
+    }
+
+    /// One whose agent is in the middle of a turn and takes messages into it, as Claude Code's and
+    /// Codex's do.
+    pub(super) fn open_mid_turn(chat: &Chat) -> Self {
+        Self::open_as(chat, None, true)
+    }
+
+    fn open_as(chat: &Chat, pause: Option<Duration>, mid_turn: bool) -> Self {
         let taken = Arc::new(Mutex::new(Vec::new()));
+        let asks = Arc::new(Mutex::new(Value::Null));
+        let activity = Arc::new(Mutex::new(Value::Null));
+        let does = activity.clone();
         let (state, log, agent) = (chat.state.clone(), taken.clone(), chat.agent);
+        let waits_on = asks.clone();
         let reference = json!(format!(
             "{}:{}:{}",
             state.metadata.server_id, chat.project, chat.session
         ));
         let mut pause = pause;
+        let capabilities = if mid_turn {
+            json!(["state", "send", "mid_turn_send"])
+        } else {
+            json!(["state", "send"])
+        };
         let task = tokio::spawn(async move {
             loop {
                 let poll = json!({
                     "action": "poll", "sessionRef": reference, "agent": format!("acp:{agent}"),
                     "pid": 1, "instance": "i1", "version": 1,
-                    "capabilities": ["state", "send"], "holdMs": 500,
+                    "capabilities": capabilities, "holdMs": 500,
                 });
                 let answer = crate::pi_chat_channel::dispatch(&state, poll.as_object().unwrap())
                     .await
@@ -226,8 +249,10 @@ impl Host {
                 for command in answer["commands"].as_array().cloned().unwrap_or_default() {
                     let result = if command["kind"] == "state" {
                         asked = true;
-                        json!({ "family": agent, "working": false, "childExited": false,
-                            "nativeSessionId": "x" })
+                        json!({ "family": agent, "working": mid_turn, "childExited": false,
+                            "nativeSessionId": "x",
+                            "liveActivity": does.lock().unwrap().clone(),
+                            "pendingPermission": waits_on.lock().unwrap().clone() })
                     } else {
                         if command["kind"] == "send" {
                             let text = command["params"]["text"].as_str().unwrap_or_default();
@@ -247,11 +272,29 @@ impl Host {
                 }
             }
         });
-        Self { taken, task }
+        Self {
+            taken,
+            asks,
+            activity,
+            task,
+        }
     }
 
+    /// The messages the agent took, without the notes under them.
     pub(super) fn taken(&self) -> Vec<String> {
-        self.taken.lock().unwrap().clone()
+        self.taken
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|text| ghostex_gx_chat_core::session::appended_notes::without_added_notes(text))
+            .collect()
+    }
+
+    /// Whether every message it took is one no chat shows (`ghostex_mark.rs`).
+    fn took_only_hidden_ones(&self) -> bool {
+        self.taken.lock().unwrap().iter().all(|text| {
+            ghostex_gx_chat_core::transcript::internal_wake::shown_words(text).is_empty()
+        })
     }
 }
 
@@ -496,6 +539,7 @@ async fn a_silent_chat_gets_one_more_message_and_then_the_card() {
     chat.pass();
     chat.carried_on(2).await;
     assert_eq!(host.taken(), [".", "."]);
+    assert!(host.took_only_hidden_ones());
     assert!(chat.card().is_none() && !chat.blocked());
     chat.sent_ago(90);
     chat.pass();

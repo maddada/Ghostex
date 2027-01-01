@@ -60,6 +60,9 @@ mod attention;
 mod autopilot;
 mod burst;
 mod capture_targets;
+mod chat_follow;
+pub(crate) mod chat_move;
+pub(crate) mod chat_places;
 mod client_document;
 pub(crate) mod client_presence;
 mod client_storage_init;
@@ -68,8 +71,12 @@ mod collection_menu;
 mod computer_icons;
 #[cfg(all(target_os = "windows", not(ghostex_web)))]
 pub(crate) mod computer_input_report;
-mod computer_presence;
-mod coordinator_actions;
+pub(crate) mod computer_presence;
+pub(crate) mod coordinator_actions;
+mod coordinator_carry;
+mod coordinator_crew;
+pub(crate) mod coordinator_move;
+mod coordinator_move_finish;
 mod create;
 mod custom_tags_sync;
 mod default_agent;
@@ -80,12 +87,13 @@ mod diagnostics_project_docs;
 mod diagnostics_remote_last_seen;
 mod diagnostics_runtime_facts;
 mod draft_arrivals;
+mod draft_send_move;
+mod drag_rest;
 mod effects;
-pub(crate) mod flow_agent;
 mod flow_keys;
-mod flow_lanes;
+pub(crate) mod flow_lanes;
 mod flow_new_chats;
-mod flow_sidebar;
+mod flow_scope;
 mod flow_sign_ins;
 mod focus_perform;
 mod focus_publish;
@@ -94,16 +102,20 @@ mod host;
 mod hud;
 mod inbox;
 mod indicators;
+#[cfg(not(ghostex_web))]
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 mod layout_persist;
 pub(crate) mod linked;
+pub(crate) mod linked_drafts;
 mod live_snapshot;
 mod local_delayed_sends;
 mod local_focus;
 mod local_last_seen;
 pub(crate) mod machine_short_names;
 mod machine_switch;
+#[cfg(not(ghostex_web))]
+mod narrow_column;
 mod notifications;
 pub(crate) mod panel_refs;
 mod presentation_ready;
@@ -111,15 +123,19 @@ mod primary_launcher;
 mod project_activation;
 mod project_docs;
 mod project_folders;
+mod pump_yield;
 mod quick_access_data;
 mod quick_access_files;
+mod quick_access_search;
 mod records_storage;
 mod remote_clients;
+mod remote_last_contact;
 mod remote_last_seen;
 mod remote_last_seen_prune;
 mod remote_project_docs;
 mod remote_recent_projects;
 mod renderer_commands;
+mod row_work;
 mod rpc;
 mod rpc_types;
 mod runtime_facts;
@@ -137,6 +153,7 @@ mod sidebar_clock;
 mod sidebar_close_confirm;
 pub(crate) use sidebar_close_confirm::close_confirm_mode;
 mod manual_order_seed;
+mod mute;
 mod sidebar_close_project;
 mod sidebar_command_run;
 mod sidebar_drag;
@@ -171,12 +188,15 @@ mod sidebar_ui_storage;
 mod space_editor;
 mod space_hide;
 mod space_sleep;
+#[cfg(not(ghostex_web))]
+mod space_start;
 mod space_switch;
 pub(crate) mod terminal_lifecycle;
 pub(crate) mod unified_new_session;
 pub(crate) mod unified_sidebar;
 mod work_links;
 mod work_mode;
+mod worker_resort;
 mod workspace_groups;
 mod workspace_return;
 mod workspaces;
@@ -185,6 +205,8 @@ mod workspaces;
 /// their own. The chat host (`src/app/gx_chat/storage.rs`) writes its own catalog rows through the
 /// same connection pool rather than opening a second one: there is one client-storage database and
 /// one busy timeout, and a second pool would deadlock against this one.
+#[cfg(not(ghostex_web))]
+pub(crate) use create::Start;
 pub(crate) use records_storage::{
     RecordRead, RecordStore, RecordWrite, read_record_raw, remove_record, scan_record_raw,
     scan_record_raw_on, write_record,
@@ -200,19 +222,29 @@ pub(crate) use added_project::{NewProjectChoice, NewProjectStart, read_new_proje
 pub(crate) use agentbox::{
     AGENTBOX_STATUS_ON_OPEN, cached_agentbox_locations, invalidate_agentbox_status,
 };
-pub(crate) use attention::attention_sound;
+pub(crate) use attention::{AlertSoundKind, attention_sound_choice, play_alert_sound};
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
-pub(crate) use computer_icons::{COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts};
+use computer_icons::saved_machine_shown;
+pub(crate) use computer_icons::{
+    COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts, computer_picked_short_name,
+    saved_machine_of_server,
+};
+pub(crate) use create::AskedFrom;
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
-pub(crate) use inbox::InboxItemRef;
+pub(crate) use inbox::{
+    AS_WORDS, InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings,
+    can_sweep, done_words, inbox_answer_can_be_undone, inbox_chat_opened, merge_picks, offered,
+    queued_in, sweep_count, watch_inbox_page,
+};
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };
+pub(crate) use quick_access_search::{QUICK_ACCESS_SEARCH_TYPES, why_unanswered};
 pub(crate) use remote_clients::enabled_remote_machines;
-#[allow(unused_imports)] // the first callers arrive with the runtime port's family commits
+pub(crate) use remote_last_contact::remote_last_contact_ms;
 pub(crate) use remote_last_seen::remote_last_connected_ms;
 pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]
@@ -221,3 +253,17 @@ pub(crate) use session_deep_link::note_app_started_for_session_links;
 pub(crate) use space_switch::space_switch_restores;
 pub(crate) use workspace_groups::note_native_host_message_dropped;
 pub(crate) use workspace_return::WorkspacePlace;
+
+/// Drops large `Send + 'static` sidebar/store cache structures on a background thread so freeing
+/// hundreds of `CachedGroup` / `GroupCore` / `ProjectContextInput` trees never stalls the GPUI
+/// main thread under memory pressure.
+pub(in crate::app::gx_store) fn defer_background_drop<T: Send + 'static>(
+    value: T,
+    cx: &mut gpui::Context<crate::GhostexGpuiApp>,
+) {
+    cx.background_executor()
+        .spawn(async move {
+            drop(value);
+        })
+        .detach();
+}

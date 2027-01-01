@@ -200,6 +200,7 @@ impl StringOrElse for String {
     }
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_process_command(
     command: &ProcessCommand,
     context: &TypedOperationContext,
@@ -214,6 +215,7 @@ pub(crate) async fn run_process_command(
 
 /// [`run_process_command`] with its own time limit: the Beads view's reads and discovery give
 /// up long before the typed operations' two minutes, so a held Beads lock shows as busy.
+#[crate::one_copy]
 pub(crate) async fn run_process_command_with_timeout(
     command: &ProcessCommand,
     context: &TypedOperationContext,
@@ -240,7 +242,11 @@ pub(crate) async fn run_process_command_with_timeout(
         }
     }
 
-    let result = timeout(limit, child.wait_with_output()).await;
+    let result = timeout(
+        limit,
+        crate::platform::child_output::wait_with_output(child),
+    )
+    .await;
     let output = match result {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
@@ -272,19 +278,41 @@ pub(super) fn timed_out_output(timeout_ms: u64) -> CommandOutput {
     }
 }
 
+/// `git`, or the real git behind Git for Windows' launcher (`git_for_reads`).
+fn is_git(executable: &str) -> bool {
+    Path::new(executable)
+        .file_stem()
+        .is_some_and(|name| name.eq_ignore_ascii_case("git"))
+}
+
 /// The typed operation's command started with its environment, its output piped.
 pub(super) fn spawn_process_command(
     command: &ProcessCommand,
     context: &TypedOperationContext,
 ) -> Result<tokio::process::Child, TypedOperationError> {
+    let environment = typed_operation_environment(context.env_path.as_deref(), &command.env);
     let mut process = Command::new(&command.executable);
+    process.current_dir(&command.cwd);
+    if is_git(&command.executable) {
+        let path = environment
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+            .map(|(_, value)| std::ffi::OsStr::new(value));
+        let call = ghostex_paths::git_safety::git_call(
+            ghostex_paths::git_safety::AskedBy::User,
+            command.executable.as_ref(),
+            path,
+            Path::new(&command.cwd),
+            &command.args,
+        );
+        process.args(call.args).envs(environment).envs(call.env);
+    } else {
+        process
+            .args(&command.args)
+            .envs(environment)
+            .envs(ghostex_paths::git_safety::environment_for_git_users());
+    }
     process
-        .args(&command.args)
-        .current_dir(&command.cwd)
-        .envs(typed_operation_environment(
-            context.env_path.as_deref(),
-            &command.env,
-        ))
         .kill_on_drop(true)
         .stdin(if command.stdin.is_some() {
             std::process::Stdio::piped()

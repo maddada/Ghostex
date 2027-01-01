@@ -245,6 +245,10 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
     if lead.is_some() && (args.worktree || remote_server_id.is_some()) {
         payload[crate::agents::codex_lean::LEAD_WORKER_KEY] = json!(true);
     }
+    // An ordinary chat for the user, or a lead's linked session: never folded as a subworker.
+    if args.standalone || lead.is_some() {
+        payload[crate::agents::subworker_links::SUBWORKER_PARAM] = json!(false);
+    }
     let send_request_id = uuid::Uuid::new_v4().to_string();
     // A coordinator starting a session on another computer through `agents create --computer`
     // stamps the same thread markers as `coordinator start-thread --computer`, so that computer
@@ -257,6 +261,10 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
             .filter(|caller| text(caller, "coordinatorRole") == "coordinator")
         {
             let coordinator_ref = text(coordinator, "globalRef");
+            // See `starts_worker` in agents/worker_folders.rs.
+            if coordinator["isChief"] == true {
+                payload[crate::agents::subworker_links::SUBWORKER_PARAM] = json!(false);
+            }
             if !coordinator_ref.is_empty() {
                 payload[crate::agents::codex_lean::COORDINATOR_THREAD_KEY] = json!(true);
                 if let Some(runtime) = payload.as_object_mut().and_then(|object| {
@@ -578,15 +586,17 @@ fn agent_recipient(args: &Arguments) -> CliResult<(Value, crate::ghostex_cli::ar
 /// Account (server/src/accounts/cli.rs).
 pub(super) fn switch_account(args: &Arguments) -> CliResult<Value> {
     let (recipient, flags) = agent_recipient(args)?;
-    let result = call_gxserver_rpc(
-        "/api/agentAccounts",
-        &json!({
-            "operation": "switchSession",
-            "globalRef": recipient["globalRef"], "projectId": recipient["projectId"], "sessionId": recipient["sessionId"],
-            "account": args.account, "force": args.force, "userNamed": args.user_named,
-        }),
-        &flags,
-    )
+    let mut payload = json!({
+        "operation": "switchSession",
+        "globalRef": recipient["globalRef"], "projectId": recipient["projectId"], "sessionId": recipient["sessionId"],
+        "force": args.force, "userNamed": args.user_named,
+    });
+    if args.computer_login {
+        payload["useOwnLogin"] = json!(true);
+    } else {
+        payload["account"] = json!(args.account);
+    }
+    let result = call_gxserver_rpc("/api/agentAccounts", &payload, &flags)
     .map_err(|error| {
         let message = error.to_string();
         if message.contains("Stop the current turn") {

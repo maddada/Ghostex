@@ -12,8 +12,14 @@ use super::registry::{
     hand_over_app_keep_awake, note_workspace_window_closing, other_workspace_window_apps,
     several_workspace_windows_open,
 };
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::sidebar_hud::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_shell_state::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::shared_settings;
 
 /// The longest a closing window waits for its remote Action sessions to close on their machines.
 const REMOTE_ACTION_CLOSE_WAIT: Duration = Duration::from_secs(8);
@@ -45,11 +51,7 @@ impl GhostexGpuiApp {
             // Already closing: its remote Action sessions are still being closed.
             return false;
         }
-        let command_terminals = self.workspace_window_command_terminal_keys(window).len()
-            + self.workspace_window_remote_action_sessions(window).len();
-        let delayed_sends = self.agents_delayed_send_timers.len()
-            + self.agents_send_when_stopped_watchers.len()
-            + self.command_delayed_send_timers.len();
+        let (command_terminals, delayed_sends) = self.workspace_window_losses(window);
         if command_terminals == 0 && delayed_sends == 0 {
             self.prepare_workspace_window_close(window, cx);
             return true;
@@ -119,6 +121,22 @@ impl GhostexGpuiApp {
         false
     }
 
+    /// The Commands terminals and the Delayed Sends that end with this window while another stays.
+    fn workspace_window_losses(&self, window: &Window) -> (usize, usize) {
+        let command_terminals = self.workspace_window_command_terminal_keys(window).len()
+            + self.workspace_window_remote_action_sessions(window).len();
+        let delayed_sends = self.agents_delayed_send_timers.len()
+            + self.agents_send_when_stopped_watchers.len()
+            + self.command_delayed_send_timers.len();
+        (command_terminals, delayed_sends)
+    }
+
+    /// Whether closing this window asks its own question (`workspace_window_should_close`).
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) fn workspace_window_close_loses(&self, window: &Window) -> bool {
+        several_workspace_windows_open() && self.workspace_window_losses(window) != (0, 0)
+    }
+
     /// Closes the windows this one owns, closes its Commands shells, lets go of the app-wide work,
     /// its remote tunnels and its gxserver socket, and stops its terminal sync and its saves.
     fn prepare_workspace_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -134,6 +152,7 @@ impl GhostexGpuiApp {
         self.close_workspace_window_chat_and_docs_windows(cx);
         if self.is_lead_window() {
             self.release_ghostex_capture(cx);
+            self.release_hey_ghostex(cx);
             hand_over_app_keep_awake(self.keep_awake_runtime.take());
         }
         for handle in [
@@ -156,6 +175,7 @@ impl GhostexGpuiApp {
         close_windows_attached_to(handle, cx);
         self.stop_all_gpui_remote_gxserver_connections();
         self.source_code_server_runtime.stop();
+        self.stop_other_code_runtimes(cx);
         self.gx_store_disconnect_for_window_close();
     }
 

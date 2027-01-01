@@ -1,5 +1,5 @@
 //! Connecting a provider (Q998 "browser then key"): Instabox's loopback + PKCE sign-in that mints
-//! a scoped key, Boat's claim page with a 6-digit code, or a pasted key for either. Keys are sealed
+//! a scoped key, Boat's claim page with a 6-digit code, or a pasted key for any provider including Agent 37. Keys are sealed
 //! with the vault in `cloud_providers`; nothing here logs a key, a code or a token.
 
 use std::collections::HashMap;
@@ -81,7 +81,11 @@ pub(super) fn connected_row(
         label: provider.label().to_string(),
         id: provider.clone(),
         state: CloudProviderConnectionState::Connected,
-        connect_methods: vec![CloudConnectMethod::Browser, CloudConnectMethod::Key],
+        connect_methods: if *provider == CloudProviderId::Agent37 {
+            vec![CloudConnectMethod::Key]
+        } else {
+            vec![CloudConnectMethod::Browser, CloudConnectMethod::Key]
+        },
         available: true,
         unavailable_reason: None,
         account_label: account.account_label.clone(),
@@ -90,6 +94,7 @@ pub(super) fn connected_row(
         plan: account.plan.clone(),
         limits: account.limits.clone(),
         connected_at,
+        purpose: None,
         error: None,
         debug_only: false,
     }
@@ -109,6 +114,12 @@ pub(super) fn read_account(
             let limits = super::http::send(&boat::limits_request(key)).ok();
             boat::parse_account(&me, limits.as_ref()).map_err(|error| error.message)
         }
+        CloudProviderId::Agent37 => call(
+            ghostex_gx_cloud::agent37::list(key),
+            ghostex_gx_cloud::agent37::parse_list,
+        )
+        .map(|_| ProviderAccount::default())
+        .map_err(|e| e.message),
         other => Err(format!("{} has no key to check.", other.label())),
     }
 }
@@ -125,7 +136,9 @@ fn save_connected(
     if account.account_email.is_none() {
         account.account_email = email;
     }
-    let row = connected_row(provider, &account, Some(crate::domain::params::now_iso()));
+    let mut row = connected_row(provider, &account, Some(crate::domain::params::now_iso()));
+    // Signing in again or a new key doesn't change what it is for.
+    row.purpose = store::read_provider(&state.paths, provider)?.and_then(|had| had.row.purpose);
     store::save_provider(
         &state.paths,
         &StoredProvider {
@@ -172,6 +185,10 @@ pub(super) fn open_browser(url: &str) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
+        .map(|mut opener| {
+            // It ends within moments; nobody else would collect it.
+            std::thread::spawn(move || opener.wait());
+        })
         .is_ok()
 }
 
@@ -181,7 +198,10 @@ pub(super) async fn start(
     request: ConnectParams,
 ) -> Result<ConnectResult, DomainStateError> {
     let provider = request.provider.clone();
-    if !matches!(provider, CloudProviderId::Instabox | CloudProviderId::Boat) {
+    if !matches!(
+        provider,
+        CloudProviderId::Instabox | CloudProviderId::Boat | CloudProviderId::Agent37
+    ) {
         return Err(DomainStateError::bad_request(format!(
             "{} has nothing to connect.",
             provider.label()
@@ -193,7 +213,9 @@ pub(super) async fn start(
         .map(|key| key.trim().to_string())
         .filter(|key| !key.is_empty())
     {
-        let expected = if provider == CloudProviderId::Instabox {
+        let expected = if provider == CloudProviderId::Agent37 {
+            "sk_live_"
+        } else if provider == CloudProviderId::Instabox {
             "ibk_"
         } else {
             "boat_"
@@ -216,6 +238,9 @@ pub(super) async fn start(
     }
     let open = request.open_browser != Some(false);
     match provider {
+        CloudProviderId::Agent37 => Err(DomainStateError::bad_request(
+            "Paste your Agent 37 API key.".to_string(),
+        )),
         CloudProviderId::Instabox => start_instabox(state, open),
         _ => {
             let email = request

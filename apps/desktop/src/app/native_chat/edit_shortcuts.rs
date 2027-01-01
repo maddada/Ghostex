@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 
 thread_local! {
-    /// The terminal kill buffer Ctrl+U and Ctrl+K fill and Ctrl+Y pastes back.
+    /// The terminal kill buffer Ctrl+U and Ctrl+K (Ctrl+Shift+K on Windows and Linux) fill and
+    /// Ctrl+Y pastes back.
     static KILL_BUFFER: RefCell<String> = const { RefCell::new(String::new()) };
     /// Set while a background keystroke is being replayed into the focused composer.
     static REPLAYING: Cell<bool> = const { Cell::new(false) };
@@ -78,13 +79,35 @@ pub(super) enum ComposerLineCommand {
     CopyDown,
     Delete,
     ExpandSelection,
+    /// Tab while Tab indents (`tab_indents` in keyboard.rs): spaces at the caret, or the selected
+    /// lines or the caret's list item moved in as a whole.
+    Indent,
+    /// Shift+Tab: one indent off every selected line. No edit when none has one.
+    Outdent,
 }
 
-/// Option+Up/Down move the selected lines, Option+Shift+Up/Down copy them, Cmd+Shift+K deletes
-/// them and Cmd+L selects the line (Ctrl for Cmd on Windows and Linux).
+/// The terminal editing chords the composer answers itself, as the command
+/// `composer_terminal_edit` takes: Ctrl+U, Ctrl+Y and Ctrl+K, which is Ctrl+Shift+K on Windows and
+/// Linux because plain Ctrl+K opens the search there (CDXC:SessionChat 2026-12-25 DECISION on
+/// `terminal_shortcut` in packages/gx-chat-core/src/composer/keys.rs).
+pub(super) fn composer_terminal_chord(keystroke: &gpui::Keystroke) -> Option<&'static str> {
+    let modifiers = keystroke.modifiers;
+    if !modifiers.control || modifiers.alt || modifiers.platform {
+        return None;
+    }
+    match (keystroke.key.as_str(), modifiers.shift) {
+        ("u", false) => Some("killLineLeft"),
+        ("k", shift) if shift != super::keyboard::chat_mac_keys() => Some("killLineRight"),
+        ("y", false) => Some("yank"),
+        _ => None,
+    }
+}
+
+/// Option+Up/Down move the selected lines, Option+Shift+Up/Down copy them, Cmd+L selects the line
+/// (Ctrl+L on Windows and Linux) and on a Mac Cmd+Shift+K deletes them.
 ///
-/// CDXC:SessionChat 2026-09-24 DECISION:
-/// User: in the GPUI chat composer, Option+Up/Down move the current line and Option+Shift+Up/Down duplicate it, exactly as in VS Code, plus the other popular VS Code line hotkeys.
+/// CDXC:SessionChat 2026-12-25 DECISION:
+/// User: in the GPUI chat composer, Option+Up/Down move the current line and Option+Shift+Up/Down duplicate it, exactly as in VS Code, plus the other popular VS Code line hotkeys (2026-09-24). On Windows and Linux Delete Line gave up its Ctrl+Shift+K, which the user picked for deleting to the end of the line when Ctrl+K became the search; it has no key there.
 /// SEE-ALSO: the React composer's table is the key handler in `session-chat-lexical-input.tsx` and `moveComposerLines` / `COMPOSER_EDITOR_COMMANDS` in `session-chat-lexical/commands.ts`; `line_edit` mirrors those edits.
 pub(super) fn composer_line_command(keystroke: &gpui::Keystroke) -> Option<ComposerLineCommand> {
     let modifiers = keystroke.modifiers;
@@ -103,7 +126,9 @@ pub(super) fn composer_line_command(keystroke: &gpui::Keystroke) -> Option<Compo
         "l" if primary && !modifiers.alt && !modifiers.shift => {
             Some(ComposerLineCommand::ExpandSelection)
         }
-        "k" if primary && !modifiers.alt && modifiers.shift => Some(ComposerLineCommand::Delete),
+        "k" if primary && !modifiers.alt && modifiers.shift && super::keyboard::chat_mac_keys() => {
+            Some(ComposerLineCommand::Delete)
+        }
         _ => None,
     }
 }
@@ -134,6 +159,7 @@ fn line_edit(
     text: &str,
     selection: std::ops::Range<usize>,
     command: ComposerLineCommand,
+    one_indent: &str,
 ) -> Option<LineEdit> {
     let (sel_start, sel_end) = (selection.start, selection.end);
     let (start, end) = selected_lines(text, sel_start, sel_end);
@@ -192,6 +218,57 @@ fn line_edit(
                 select: start..next_end,
             })
         }
+        ComposerLineCommand::Indent
+            if selection.is_empty()
+                && !ghostex_gx_chat_core::composer::auto_list::caret_in_list_item(
+                    text, sel_start,
+                ) =>
+        {
+            Some(LineEdit {
+                replace: Some((sel_start..sel_start, one_indent.to_owned())),
+                select: shifted(one_indent.len() as isize),
+            })
+        }
+        ComposerLineCommand::Indent | ComposerLineCommand::Outdent => {
+            let mut changed = String::new();
+            let mut select = selection.clone();
+            let mut at = start;
+            for (index, line) in lines.split('\n').enumerate() {
+                if index > 0 {
+                    changed.push('\n');
+                }
+                // The selection's ends move with the text they stand in.
+                if command == ComposerLineCommand::Indent {
+                    if !line.is_empty() {
+                        changed.push_str(one_indent);
+                        for (end, was) in
+                            [(&mut select.start, sel_start), (&mut select.end, sel_end)]
+                        {
+                            if was >= at {
+                                *end += one_indent.len();
+                            }
+                        }
+                    }
+                    changed.push_str(line);
+                } else {
+                    let indent = if line.starts_with('\t') {
+                        1
+                    } else {
+                        line.len() - line.trim_start_matches(' ').len()
+                    };
+                    let removed = indent.min(one_indent.len());
+                    for (end, was) in [(&mut select.start, sel_start), (&mut select.end, sel_end)] {
+                        *end -= was.saturating_sub(at).min(removed);
+                    }
+                    changed.push_str(&line[removed..]);
+                }
+                at += line.len() + 1;
+            }
+            (changed != lines).then(|| LineEdit {
+                replace: Some((start..end, changed)),
+                select,
+            })
+        }
     }
 }
 
@@ -214,7 +291,7 @@ fn clipboard_range(
     let Some(LineEdit {
         replace: Some((removed, _)),
         ..
-    }) = line_edit(text, selection, ComposerLineCommand::Delete)
+    }) = line_edit(text, selection, ComposerLineCommand::Delete, "")
     else {
         return None;
     };
@@ -349,6 +426,7 @@ impl NativeChatView {
             .or_else(|| {
                 self.search_input
                     .iter()
+                    .chain(self.inbox_search_input())
                     .chain(self.files_links_input.iter())
                     .chain(self.boost_filter.iter())
                     .chain(self.sign_in_code.field.iter().map(|(_, input, _)| input))
@@ -369,9 +447,9 @@ impl NativeChatView {
         command: ComposerLineCommand,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(input) = self.input.clone() else {
-            return;
+            return false;
         };
         let (text, selection) = {
             let input = input.read(cx);
@@ -381,10 +459,10 @@ impl NativeChatView {
             || !text.is_char_boundary(selection.start)
             || !text.is_char_boundary(selection.end)
         {
-            return;
+            return false;
         }
-        let Some(edit) = line_edit(&text, selection, command) else {
-            return;
+        let Some(edit) = line_edit(&text, selection, command, super::keyboard::tab_indent()) else {
+            return false;
         };
         input.update(cx, |input, cx| {
             if let Some((range, insert)) = &edit.replace {
@@ -398,15 +476,15 @@ impl NativeChatView {
             }
             input.set_selected_range(edit.select, cx);
         });
+        true
     }
 
-    /// Ctrl+U, Ctrl+K and Ctrl+Y in the composer. Returns whether the draft changed.
+    /// The chords of `composer_terminal_chord` in the composer. Returns whether the draft changed.
     ///
     /// CDXC:SessionChat 2026-09-18 SEE-ALSO:
-    /// The chord table is `sessionChatTerminalShortcut`
-    /// (`packages/core-ui/chat/session-chat-edit-shortcuts.ts`), carrying the user's 2026-09-08
-    /// decision that these keys behave like the terminal on logical line boundaries; the kill buffer
-    /// is this renderer's own, the way React keeps one per composer.
+    /// `sessionChatTerminalShortcut` (`packages/core-ui/chat/session-chat-edit-shortcuts.ts`) is the
+    /// same chord table; the kill buffer is this renderer's own, the way React keeps one per
+    /// composer.
     pub(super) fn composer_terminal_edit(&mut self, command: &str, cx: &mut Context<Self>) -> bool {
         let Some(input) = self.input.clone() else {
             return false;
@@ -422,7 +500,7 @@ impl NativeChatView {
             "killLineRight" => {
                 let line_end = line_bounds(&self.draft, end).1;
                 if start == line_end && line_end < self.draft.len() {
-                    // Already at the end of the line: Ctrl+K joins the next one, as a terminal does.
+                    // Already at the end of the line: the key joins the next one, as a terminal does.
                     (start, line_end + 1)
                 } else {
                     (start, line_end)
@@ -462,7 +540,7 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if REPLAYING.with(Cell::get) {
+        if REPLAYING.with(Cell::get) || self.catch_up_keeps_keys(window, cx) {
             return false;
         }
         /*
@@ -555,12 +633,24 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if REPLAYING.with(Cell::get) || keystroke.key == "escape" {
+        if REPLAYING.with(Cell::get) {
+            return false;
+        }
+        if self.background_key_for_card(keystroke, window, cx) {
+            return true;
+        }
+        if keystroke.key == "escape" {
             return false;
         }
         let Some(secret) = self.open_secret_field() else {
             return false;
         };
+        if self.key_under_card(keystroke, window, cx) {
+            return true;
+        }
+        if self.secret_request_inputs.keyboard.under_card {
+            return false;
+        }
         let composer_focused = self
             .input
             .as_ref()
@@ -633,6 +723,7 @@ impl NativeChatView {
             .chain(self.form_inputs.values().map(|entry| &entry.input))
             .map(|input| input.focus_handle(cx))
             .chain(self.search_input.iter().map(|input| input.focus_handle(cx)))
+            .chain(self.inbox_search_input().map(|input| input.focus_handle(cx)))
             .chain(
                 self.files_links_input
                     .iter()
@@ -656,6 +747,8 @@ impl NativeChatView {
             )
             .any(|focus| focus.is_focused(window))
             || self.terminal_dialog_key_focus.is_focused(window)
+            // The "Ask for changes" box under Catch up's Live page (app/page_change_box.rs).
+            || self.board.catch_up_page.change_box.has_keyboard(window, cx)
     }
 }
 

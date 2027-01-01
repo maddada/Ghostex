@@ -25,16 +25,17 @@ pub fn dock(state: &ChatState, context: &ChatContext) -> Value {
 /// rows: "says 3 more needs me but they're all done not needs you wtf?". The line counts each kind
 /// among the hidden rows and never says "need you" of a row that does not (`needs` is false for
 /// finished work). The phone's copy is `dockMoreLabel` in WorkCards.tsx.
-pub fn dock_more_label(hidden_rows: &[Value]) -> String {
-    let needs = hidden_rows
-        .iter()
-        .filter(|row| row["needs"] == true)
-        .count();
-    let blocked = hidden_rows
-        .iter()
-        .filter(|row| row["needs"] != true && text(row, "kind") == "blocked")
-        .count();
-    let done = hidden_rows.len() - needs - blocked;
+pub fn dock_more_label<'a>(hidden_rows: impl IntoIterator<Item = &'a Value>) -> String {
+    let (mut needs, mut blocked, mut done) = (0, 0, 0);
+    for row in hidden_rows {
+        if row["needs"] == true {
+            needs += 1;
+        } else if text(row, "kind") == "blocked" {
+            blocked += 1;
+        } else {
+            done += 1;
+        }
+    }
     let mut parts: Vec<String> = Vec::new();
     if needs > 0 {
         parts.push(crate::extras::work_panel::asks_more_label(needs));
@@ -51,9 +52,6 @@ pub fn dock_more_label(hidden_rows: &[Value]) -> String {
 /// [`dock`], over turns the caller already read (`turns_for_work`).
 pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Value {
     let now_ms = context.now_millis();
-    // (sinks, at, row): a row that needs him is newest first, but one older than a day sinks below
-    // the newer ones, so long-lived tasks do not squat in the first rows (they stay reachable under
-    // the "N more" line and in the Work panel).
     let q_rows = question_rows(state, context, now_ms);
     // Q4683 A + CDXC:Coordinators 2026-12-15 DECISION (G6vgz.Q1609): collect tags of open
     // multi-question Live pages, and page ids of ALL open question Live pages (1+ questions,
@@ -81,14 +79,12 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             }
         }
     }
-    let mut needs: Vec<(bool, i64, Value)> = q_rows
-        .into_iter()
-        .map(|(at, row)| (now_ms - at > DAY_MS, at, row))
-        .collect();
+    let mut needs: Vec<(i64, Value)> = q_rows;
     // (when it comes back, row): the snoozed asks, to-dos, forms and pages, folded under the
     // dock's Snoozed row (`snoozed`).
     let mut snoozed_rows: Vec<(i64, Value)> = snoozed_question_rows(state, now_ms);
     let mut answered_rows: Vec<(i64, Value)> = Vec::new();
+    let kept_ms = crate::extras::inbox_search::kept_ms(state);
     // The session's to-dos (`ghostex needs-you add`), in any agent chat. A chat with no work items
     // has read no turns for its Show in chat, so it reads them here, only while a to-do exists.
     let own_turns;
@@ -107,24 +103,19 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             show_in_chat,
             reply_name,
         );
-        needs.extend(
-            live_todos
-                .into_iter()
-                .filter(|(_, row)| {
-                    open_question_page_ids.is_empty()
-                        || !text_references_any_page(
-                            &format!("{}\n{}", text(row, "title"), text(row, "body")),
-                            &open_question_page_ids,
-                        )
-                })
-                .map(|(at, row)| (now_ms - at > DAY_MS, at, row)),
-        );
+        needs.extend(live_todos.into_iter().filter(|(_, row)| {
+            open_question_page_ids.is_empty()
+                || !text_references_any_page(
+                    &format!("{}\n{}", text(row, "title"), text(row, "body")),
+                    &open_question_page_ids,
+                )
+        }));
         snoozed_rows.extend(snoozed_todos);
         answered_rows.extend(super::needs_you::answered_rows(
             state,
             todo_turns,
             now_ms,
-            super::recent_answers::RECENT_KEPT_MS,
+            kept_ms,
             show_in_chat,
         ));
     }
@@ -136,39 +127,23 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // Lines of work and threads on no item, as the Work panel lists them.
         .filter(|item| text(item, "status") != "dropped")
         .collect();
-    let mut later: Vec<(i64, Value)> = Vec::new();
+    // What is older than Recent's day is only for the open search (`inbox_search`).
+    let (mut answered_rows, mut older_rows) =
+        crate::extras::inbox_search::split_older(answered_rows, now_ms);
     for item in &items {
         for ask in item["asks"].as_array().into_iter().flatten() {
             if ask["open"] != true {
                 // Q4684 A: recently answered asks populate the "Handled" drawer.
                 if ask["withdrawn"] != true {
                     if let Some(at) = at_ms(text(ask, "settledAt")) {
-                        if now_ms - at <= super::recent_answers::RECENT_KEPT_MS {
-                            let key = format!(
-                                "answered:work-ask:{}:{}",
-                                text(item, "ref"),
-                                text(ask, "tag")
-                            );
-                            let outcome = super::recent_answers::outcome(text(ask, "answered"));
-                            let mut row = json!({
-                                "key": key,
-                                "kind": "answered",
-                                // An item ask is drawn as a question while it waits (`row_mark`).
-                                "askKind": "question",
-                                "title": text(ask, "text"),
-                                "titleRuns": crate::questions::form_links::word_runs(text(ask, "text")),
-                                "outcome": outcome,
-                                "age": crate::transcript::message_time::age_label(now_ms, at),
-                                "at": at,
-                                "body": crate::transcript::native_markdown::ask_markdown(text(ask, "detail")),
-                                "readOnly": super::recent_answers::read_only(
-                                    &super::recent_answers::labels_of(&ask["answers"]),
-                                    text(ask, "answered"),
-                                ),
-                                "tag": text(ask, "tag"),
-                            });
-                            row["showInChat"] = show_in_chat(turns, at, &key);
-                            answered_rows.push((at, row));
+                        if now_ms - at <= kept_ms {
+                            let mut row = answered_ask_row(item, ask, at, now_ms);
+                            row["showInChat"] = show_in_chat(turns, at, text(&row, "key"));
+                            if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
+                                older_rows.push((at, row));
+                            } else {
+                                answered_rows.push((at, row));
+                            }
                         }
                     }
                 }
@@ -267,6 +242,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 } else {
                     Value::Null
                 },
+                "runLabel": super::needs_you_command::run_label(text(ask, "command")),
                 "stopCommand": if can_run {
                     super::needs_you_command::stop_action(&key, text(item, "ref"), ask_tag)
                 } else {
@@ -276,7 +252,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 // The words sent from here as its Reply, which its Reply button shows until gxserver
                 // settles it (an answer picked from its buttons is marked on that button instead).
                 "replied": replied_words(ask, state.extras.panels.board_answer_for(&key, ask_version)),
-                "reply": { "item": text(item, "ref"), "key": key, "tag": ask_tag, "name": reply_name(text(ask, "text")) },
+                "reply": { "item": text(item, "ref"), "key": key, "tag": ask_tag, "name": reply_name(text(ask, "text")), "title": reply_title(text(ask, "text")) },
                 // Its question, by its words (`item_references.rs`); its item when it has no tag.
                 "mention": mention,
                 "reference": reference,
@@ -285,16 +261,30 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "snooze": card["snooze"],
                 "chips": card["chips"],
                 "needs": true,
+                // Its work stops until it is answered (`item ask --holds`): Urgent in the Inbox of
+                // every project (`inbox_catch_up/items.rs`).
+                "holds": ask["holds"] == true,
             });
+            super::connect_card::place(
+                state,
+                &super::connect_card::ConnectRow {
+                    key: &key,
+                    item: text(item, "ref"),
+                    ask: ask_tag,
+                    title: text(ask, "text"),
+                    detail: text(ask, "detail"),
+                    command: text(ask, "command"),
+                },
+                &mut row,
+            );
             row["showInChat"] = show_in_chat(&turns, asked_in, &key);
-            row["context"] = context_of(ask);
+            row["asker"] = ask["fromThread"].clone();
+            row["askedAt"] = json!(at);
             // If an ask (e.g. from an older server) links a Live page that is not already open in
             // Pings, expose the floating card's native "Open Live page" button in its footer
             // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
-            if let Some(url) = first_live_page_url(text(ask, "detail"))
-                .or_else(|| first_live_page_url(text(ask, "text")))
-            {
-                row["statusAction"] = super::inbox_statuses::status_action("Open Live page", &url);
+            if let Some((label, url)) = live_page_button(text(ask, "detail"), text(ask, "text")) {
+                row["statusAction"] = super::inbox_statuses::status_action(&label, &url);
             }
             // Only a reminder (re-filed by Ghostex, or back from a snooze): a clock (`reminder_of`).
             if reminder_of(ask, &key, state, now_ms) {
@@ -314,7 +304,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 snoozed_rows.push((back, row));
                 continue;
             }
-            needs.push((now_ms - at > DAY_MS, at, row));
+            needs.push((at, row));
         }
     }
     // Q4684 A: recently answered transcript forms, pages and one-click questions for the "Handled" drawer.
@@ -338,7 +328,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             asker.title.as_str()
         };
         let key = format!("answered:questions:{}", asker.id);
-        let show = if asker.message_id.is_empty() {
+        let show = if !asker.in_chat() {
             Value::Null
         } else {
             json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
@@ -376,7 +366,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         ));
     }
     // CDXC:Coordinators 2026-12-09 DECISION: User (Q1034 "Make Dismiss undoable"): a form or
-    // question page the reader dismissed waits in Recent like a Not needed to-do, with Mark as
+    // question page the reader dismissed waits in Recent like a dismissed to-do, with Mark as
     // unread (`markInboxUnread {pageId}`, questions/later.rs `mark_unread`), which brings it back
     // to the Inbox and tells the agent it is open again when it was already told of the Dismiss.
     let removed = crate::questions::later::removed_ids(state);
@@ -397,7 +387,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             crate::transcript::open_questions::AskerKind::Page
         );
         let key = format!("dismissed:questions:{}", asker.id);
-        let show = if asker.message_id.is_empty() {
+        let show = if !asker.in_chat() {
             Value::Null
         } else {
             json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
@@ -409,7 +399,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "kind": "answered",
                 "askKind": if page { "page" } else { "form" },
                 "title": if asker.title.is_empty() { "Questions" } else { asker.title.as_str() },
-                "outcome": "Dismissed",
+                // One gxserver moved here because its question is over says why.
+                "outcome": crate::questions::open_questions::over_because(state, &asker.id)
+                    .unwrap_or_else(|| "Discarded".to_string()),
                 "age": crate::transcript::message_time::age_label(now_ms, at),
                 "at": at,
                 "open": open_resource(state, asker),
@@ -440,72 +432,30 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             .filter_map(|event| at_ms(text(event, "at")))
             .max()
             .unwrap_or(at);
-        let escalated_tag = text(item, "escalatedAsk");
-        let detail_line = if !escalated_tag.is_empty() {
-            format!("Waiting on your pick on question {escalated_tag} for over 24 hours.")
-        } else {
-            card["line"].as_str().unwrap_or_default().to_string()
-        };
         let mut row = json!({
             "key": key,
             "kind": "item",
             "status": "needs",
             "title": card["title"],
             "age": card["age"],
-            "detail": [detail_line],
+            "detail": [card["line"].as_str().unwrap_or_default()],
             "buttons": [done_button(item, &key)],
             "busy": false,
-            "reply": { "item": text(item, "ref"), "key": key, "tag": "", "name": reply_name(text(item, "title")) },
+            "reply": { "item": text(item, "ref"), "key": key, "tag": "", "name": reply_name(text(item, "title")), "title": reply_title(text(item, "title")) },
             "mention": mention_of(item),
             "reference": mention_of(item),
             "chips": card["chips"],
             "needs": true,
         });
-        if !escalated_tag.is_empty() {
-            row["escalatedAsk"] = json!(escalated_tag);
-            row["preview"] = json!(format!(
-                "Waiting on your pick on question {escalated_tag} for over 24 hours."
-            ));
-        }
-        // gxserver's 24-hour escalation of a question wait only reminds of a question the user
-        // already has: a clock (`reminder_of`).
-        if item["reminder"] == true {
-            row["reminder"] = json!(true);
-        }
         row["showInChat"] = show_in_chat(&turns, changed_at, &key);
-        needs.push((now_ms - at > DAY_MS, at, row));
+        needs.push((at, row));
     }
-    // Every Needs you item or loose thread whose attached thread genuinely needs the user
-    // (permission approval, folder trust, sign-in, or exhausted account pool): derived from the
-    // thread's actual wait reason with a direct Open action, never item.now or Done (Q4477).
-    for item in &items {
-        if text(item, "status") != "needs" {
-            continue;
-        }
-        let Some(thread) = waiting_user_thread(item) else {
-            continue;
-        };
-        // A local worker's secret card is already forwarded straight above the chat box
-        // (extras/secret_requests.rs): skip adding a redundant "Open thread" row in the Inbox dock.
-        if text(thread, "waitKind") == "secret"
-            && text(thread, "serverId").is_empty()
-            && crate::extras::secret_requests::has_open_forwarded_from(
-                state,
-                text(thread, "projectId"),
-                text(thread, "sessionId"),
-            )
-        {
-            continue;
-        }
-        let at = at_ms(text(item, "at")).unwrap_or(now_ms);
-        let mut row = thread_wait_dock_row(item, thread, turns, now_ms);
-        // Its approval, when the thread's card can be answered from here: Catch up shows it inside
-        // (`inbox_catch_up/answers.rs`), and a snooze covers only this one (`row_snooze`).
-        row["card"] = json!(super::relayed_approvals::open_card_of(
-            state,
-            text(thread, "sessionId")
-        ));
-        needs.push((now_ms - at > DAY_MS, at, row));
+    // Every thread that genuinely needs the user (permission approval, folder trust, sign-in, a
+    // usage limit whose card asks what to do): derived from the thread's actual wait reason with a
+    // direct Open action, never item.now or Done (Q4477).
+    for wait in thread_waits(state, &items) {
+        let at = wait.asked_at(now_ms);
+        needs.push((at, thread_wait_dock_row(&wait, turns, now_ms)));
     }
     // Then every blocked line of work no holding ask already stands for (none from a server since
     // 2026-11-20, which derives Blocked only from a holding ask; an older server's stuck thread),
@@ -522,8 +472,43 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         {
             continue;
         }
-        let at = at_ms(text(item, "at")).unwrap_or(0);
-        later.push((at, work_row(item, &turns, now_ms, None)));
+        let at = at_ms(text(item, "at")).unwrap_or(now_ms);
+        needs.push((at, work_row(item, &turns, now_ms, None)));
+    }
+    // What was dismissed here waits in Recent with Mark as unread, as every dismissed ping does.
+    let dismissed_cards = super::relayed_approvals::relayed_cards(state)
+        .into_iter()
+        .filter(|card| text(card, "status") == "dismissed")
+        .map(|card| {
+            (
+                at_ms(text(&card, "dismissedAt")).unwrap_or(now_ms),
+                text(&card, "key").to_string(),
+                crate::extras::notice_rows::title_of(&card),
+                super::relayed_approvals::thread_of(&card),
+            )
+        })
+        .chain(
+            crate::extras::secret_requests::dismissed_rows(state, now_ms)
+                .into_iter()
+                .map(|(at, key, title)| (at, key, title, Value::Null)),
+        );
+    for (at, card_key, title, asker) in dismissed_cards {
+        let key = format!("dismissed:card:{card_key}");
+        let mut row = json!({
+            "key": key,
+            "kind": "answered",
+            // No green shield: that one says it was allowed.
+            "askKind": "",
+            "title": title,
+            "outcome": "Discarded",
+            "age": crate::transcript::message_time::age_label(now_ms, at),
+            "at": at,
+            "readOnly": super::recent_answers::read_only(&[], "", ""),
+            "markUnread": super::relayed_approvals::dismiss_command(&card_key, false),
+            "asker": asker,
+        });
+        row["showInChat"] = show_in_chat(turns, at, &key);
+        answered_rows.push((at, row));
     }
     // Recently settled relayed approvals keep shield-check / shield-x in the Recent drawer.
     for card in &super::relayed_approvals::relayed_cards(state) {
@@ -558,6 +543,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             .find(|line| !line.is_empty())
             .unwrap_or_default();
         let title = match (title.trim(), first_code) {
+            // The words its open row had.
+            _ if text(card, "kind") == "account" => crate::extras::notice_rows::title_of(card),
             ("", "") => "Approval".to_string(),
             ("", code) => code.to_string(),
             (title, "") => title.to_string(),
@@ -580,6 +567,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "asked": asked,
                 "command": code.trim(),
             },
+            "asker": super::relayed_approvals::thread_of(card),
+            "askedAt": at_ms(text(card, "askedAt")),
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
         answered_rows.push((at, row));
@@ -610,7 +599,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             continue;
         };
         let turn = turn_of(&turns, done_at);
-        if turn.is_none() || turn != newest_turn {
+        let newest = turn == newest_turn;
+        if turn.is_none() || (!newest && !state.extras.panels.inbox_search) {
             continue;
         }
         let key = format!(
@@ -618,34 +608,71 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             text(item, "ref"),
             turns[turn.unwrap_or(0)].id
         );
-        done_entries.push((done_at, work_row(item, &turns, now_ms, Some(key))));
+        let mut row = work_row(item, &turns, now_ms, Some(key));
+        row["item"] = item["ref"].clone();
+        row["at"] = json!(done_at);
+        row["asker"] = item["threads"][0].clone();
+        if newest {
+            done_entries.push((done_at, row));
+        } else {
+            older_rows.push((done_at, row));
+        }
     }
+    // What Dismiss all just took away, while it can be undone (`inbox_dismiss_all`).
+    needs.retain(|(at, row)| !crate::extras::inbox_dismiss_all::holds(state, row, *at));
     // Q4682 C: group duplicate rows sharing a Q-tag or pageId under one expandable row.
-    let needs = group_duplicate_rows(needs);
+    let needs = group_duplicate_rows(needs, now_ms);
     // The pages that ask nothing leave the asks for their own Statuses section, and an opened one
     // goes to Recent (`inbox_statuses`, which holds the user's decision).
     let (mut needs, statuses, opened_statuses) =
         super::inbox_statuses::split(state, context, needs);
     let read_statuses = super::inbox_statuses::read_rows(state, context, &opened_statuses);
+    let (opened_statuses, older_statuses) =
+        crate::extras::inbox_search::split_older(opened_statuses, now_ms);
+    older_rows.extend(older_statuses);
     answered_rows.extend(opened_statuses);
     answered_rows.extend(read_statuses);
-    needs.sort_by(|left, right| left.0.cmp(&right.0).then(right.1.cmp(&left.1)));
-    later.sort_by(|left, right| right.0.cmp(&left.0));
+    // CDXC:Inbox 2027-01-01 DECISION:
+    // User: "please lets order these by time its currently random!! newest should be first for
+    // pings blocked and for review and for finished in the inbox". Nothing sinks for its age and
+    // blocked work stands among the pings by its time. Only the notices still lead Pings, the
+    // newest of each kind first (CDXC:Inbox 2026-12-26 in `notice_rows`: "top of pings").
+    // Asked whether secret requests and approvals stay above newer pings, the user picked "Keep
+    // them on top" (Q4126, 2027-01-01).
+    // SEE-ALSO: `inbox_statuses::split` (Review and Finished), packages/gx-core/src/inbox_list.rs
+    // `ping_order` (the Inbox of every project).
+    needs.sort_by_key(|(at, row)| {
+        let notice = crate::extras::notice_rows::is_thread_card(row);
+        (!notice, std::cmp::Reverse(*at))
+    });
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
-    // The approval the agent waits on, and the one just answered, lead (`dock_approvals`).
-    let rows: Vec<Value> = crate::extras::dock_approvals::rows(state)
+    // What only the user may allow leads (`owner_asks::dock_rows`), then secret requests
+    // (`secret_requests::dock_rows`), then the approval the agent waits on and the one just
+    // answered (`dock_approvals`).
+    let rows: Vec<Value> = crate::extras::owner_asks::dock_rows(state)
         .into_iter()
-        .chain(needs.into_iter().map(|(_, at, row)| since(row, at, now_ms)))
-        .chain(later.into_iter().map(|(at, row)| since(row, at, now_ms)))
+        .chain(crate::extras::secret_requests::dock_rows(state))
+        .map(|(at, mut row)| {
+            row["age"] = json!(crate::transcript::message_time::age_label(now_ms, at));
+            since(row, at, now_ms)
+        })
+        .chain(crate::extras::dock_approvals::rows(state))
+        .chain(needs.into_iter().map(|(at, row)| since(row, at, now_ms)))
         .collect();
     // Rows with no Snooze of their own that Catch up put off (`row_snooze`).
     let mut rows = crate::extras::row_snooze::split(state, rows, &mut snoozed_rows, now_ms);
-    let statuses: Vec<Value> = crate::extras::row_snooze::split(
+    let mut statuses: Vec<Value> = crate::extras::row_snooze::split(
         state,
         statuses.into_iter().map(|(_, row)| row).collect(),
         &mut snoozed_rows,
         now_ms,
     );
+    for row in &mut statuses {
+        row["snooze"] = crate::extras::row_snooze::choices(row);
+        if row["suggestion"].is_object() {
+            row["suggestion"]["later"] = crate::extras::row_snooze::later(row);
+        }
+    }
     // Autopilot's line on the approval it is looking at (`autopilot_card::line`).
     if let Some(line) = crate::extras::autopilot_card::line(state, context) {
         for row in rows.iter_mut().filter(|row| row["kind"] == "approval") {
@@ -657,11 +684,32 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let unread = row["needs"] == true && row["opened"] != true && row["settled"] != true;
         row["unread"] = json!(unread);
     }
+    crate::extras::notice_rows::mark(state, &mut rows);
+    // What was answered, snoozed or dismissed and still waits behind its Undo is gone already, and
+    // every answer says which row it was given on (`inbox_undo`).
+    if context.undo_ms.is_some() {
+        use crate::extras::{inbox_catch_up as run, inbox_undo};
+        rows.retain(|row| !run::held::hides(state, text(row, "key")));
+        statuses.retain(|row| !run::held::hides(state, run::status_id(row)));
+        for row in &mut rows {
+            let key = text(row, "key").to_string();
+            inbox_undo::mark(row, &key);
+            let given = run::held::picks_given_back(state, &key);
+            if !given.is_empty() {
+                row["ticked"] = json!(given);
+            }
+        }
+        for row in &mut statuses {
+            let key = run::status_id(row).to_string();
+            inbox_undo::mark(row, &key);
+        }
+    }
+    crate::questions::box_answers::mark_rows(state, &mut rows);
     // Pings marked read keep their row and lose only their unread look (`inbox_pings`).
     super::inbox_pings::mark_read(state, &mut rows);
     // Soonest back first.
     snoozed_rows.sort_by_key(|(back, _)| *back);
-    let snoozed_rows: Vec<Value> = snoozed_rows.into_iter().map(|(_, row)| row).collect();
+    let mut snoozed_rows: Vec<Value> = snoozed_rows.into_iter().map(|(_, row)| row).collect();
     // User-withdrawn Live pages ("Withdraw page"): show in Recent as "Withdrawn · <title>" with
     // an inline Undo button during the 10-second Undo window.
     let mut withdrawn_recent_seen = std::collections::BTreeSet::new();
@@ -736,60 +784,120 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // Newest answered first, deduplicated: the last 24 hours (`recent_answers`).
     answered_rows.sort_by(|left, right| right.0.cmp(&left.0));
     let mut seen_answered = std::collections::BTreeSet::new();
+    // Past the most Recent holds, for the open search only.
+    let searching = state.extras.panels.inbox_search;
+    let answered_most = if searching {
+        usize::MAX
+    } else {
+        super::recent_answers::RECENT_MAX
+    };
     let answered_entries: Vec<(i64, Value)> = answered_rows
         .into_iter()
         .filter(|(_, row)| seen_answered.insert(text(row, "key").to_string()))
-        .take(super::recent_answers::RECENT_MAX)
+        .take(answered_most)
         .collect();
     // Combined Recent drawer: finished work items + recently handled asks/approvals/to-dos, newest first.
     let mut recent_entries: Vec<(i64, Value)> = done_entries
         .iter()
         .cloned()
-        .chain(answered_entries.iter().cloned())
+        .chain(answered_entries)
         .collect();
     recent_entries.sort_by(|left, right| right.0.cmp(&left.0));
-    let recent_rows: Vec<Value> =
+    if searching && recent_entries.len() > super::recent_answers::RECENT_MAX {
+        older_rows.extend(recent_entries.split_off(super::recent_answers::RECENT_MAX));
+    }
+    let mut recent_rows: Vec<Value> =
         super::recent_answers::trim(recent_entries.into_iter().map(|(_, row)| row).collect());
+    let starred = crate::questions::later::starred_page_ids(state);
+    crate::extras::recent_menu::add(state, &mut recent_rows);
+    let mut older_rows: Vec<Value> = older_rows.into_iter().map(|(_, row)| row).collect();
+    if !older_rows.is_empty() {
+        crate::extras::recent_menu::add(state, &mut older_rows);
+    }
+    for rows in [&mut rows, &mut statuses, &mut snoozed_rows] {
+        crate::extras::inbox_sender::add(state, rows);
+    }
+    // An ask with a choice that merges says so to every client (`row_asks`).
+    for row in &mut rows {
+        if crate::extras::row_asks::asks(row) == Some(crate::extras::row_asks::Asks::Merge) {
+            row["asksMerge"] = json!(true);
+        }
+    }
+    for rows in [
+        &mut rows,
+        &mut statuses,
+        &mut snoozed_rows,
+        &mut recent_rows,
+        &mut older_rows,
+    ] {
+        crate::extras::page_menu::mark(state, rows, &starred);
+        crate::extras::inbox_menu::add(rows);
+    }
+    // The Restore, or Take back answer, a Recent row shows under the pointer, `null` for what can't
+    // be open again.
+    for row in &mut recent_rows {
+        row["restore"] = json!(super::inbox_catch_up::reopens(row)
+            .or_else(|| crate::extras::page_menu::take_back_command(row)));
+    }
     let done_rows: Vec<Value> = done_entries.into_iter().map(|(_, row)| row).collect();
     // The last Clear Inbox or Withdraw page action while it can be undone: each renderer shows
-    // one small toast per `id` at the bottom of the window, for the time left, with Undo.
+    // one small toast per `id` at the bottom of the window, for the time left, with Undo. With
+    // `endsOnTime` it is too late after that, so the toast never waits for the pointer.
     let mark_all_toast = state
         .extras
         .panels
         .last_mark_all_read
         .as_ref()
         .filter(|undo| undo.expires_at_ms > now_ms);
-    let undo_toast = match (newest_withdraw_toast, mark_all_toast) {
-        (Some((tid, until_ms, page_id)), Some(mark_all)) if until_ms >= mark_all.expires_at_ms => {
-            json!({
-                "id": tid,
-                "label": "Page withdrawn",
-                "undoLabel": "Undo",
-                "remainingMs": until_ms - now_ms,
-                "command": { "type": "undoWithdrawPage", "id": page_id },
-            })
-        }
-        (Some((tid, until_ms, page_id)), None) => json!({
+    let withdrawn = newest_withdraw_toast.map(|(tid, until_ms, page_id)| {
+        json!({
             "id": tid,
             "label": "Page withdrawn",
             "undoLabel": "Undo",
             "remainingMs": until_ms - now_ms,
+            "endsOnTime": true,
             "command": { "type": "undoWithdrawPage", "id": page_id },
-        }),
-        (_, Some(undo)) => json!({
+        })
+    });
+    let marked = mark_all_toast.map(|undo| {
+        let detail = match undo.status_ids.as_slice() {
+            [one] => crate::extras::inbox_statuses::title_of(state, one),
+            _ => None,
+        };
+        json!({
             "id": undo.id,
             "label": undo.label,
+            "detail": detail.unwrap_or_default(),
             "undoLabel": "Undo",
             "remainingMs": undo.expires_at_ms - now_ms,
+            // An approval goes out then; what was only marked can still be marked back.
+            "endsOnTime": !undo.approval.is_empty(),
             "command": { "type": "undoMarkAllInboxRead", "id": undo.id },
-        }),
-        (None, None) => Value::Null,
-    };
+        })
+    });
+    // The newest press of them all: every press takes its number from the same counter.
+    let undo_toast = [
+        withdrawn,
+        marked,
+        crate::extras::inbox_dismiss_all::undo_toast(state, now_ms).map(|(_, toast)| toast),
+        crate::extras::inbox_snooze_all::undo_toast(state, now_ms).map(|(_, toast)| toast),
+        crate::extras::page_menu::undo_toast(state, now_ms).map(|(_, toast)| toast),
+        crate::extras::inbox_catch_up::held::undo_toast(state, now_ms),
+        crate::extras::inbox_catch_up::pages::undo_toast(state, now_ms),
+    ]
+    .into_iter()
+    .flatten()
+    .max_by_key(|toast| toast["id"].as_u64())
+    .unwrap_or(Value::Null);
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
-    // What Catch up goes through after the pings: everything under Finished, pages and to-do
-    // style statuses alike (`inbox_catch_up::caught_up_statuses`).
+    // The suggestions in the queue at the chat box, which Catch up can take back.
+    let queued = crate::extras::suggestion_queue::rows(state);
+    // What Catch up goes through after the pings: everything under Review, then Finished, pages and
+    // to-do style statuses alike (`inbox_catch_up::caught_up_statuses`).
     let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
+    let suggestion_asks = super::inbox_catch_up::suggestion_asks(&statuses);
+    let catch_up_rows = || [&rows[..], &suggestion_asks[..]].concat();
     if rows.is_empty()
         && statuses.is_empty()
         && recent_rows.is_empty()
@@ -798,6 +906,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         && being_built.is_null()
         // A Catch up run keeps the dock to show its end card (inbox_catch_up.rs).
         && !state.extras.panels.inbox_catch_up.open
+        && !state.extras.panels.inbox_search
     {
         return Value::Null;
     }
@@ -808,10 +917,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         .work_dock_hidden
         .as_ref()
         .is_some_and(|keys| rows.iter().all(|row| keys.contains(text(row, "key"))))
-        && !rows.iter().any(|row| text(row, "kind") == "approval");
+        && !rows.iter().any(stops_agent);
     // Clear Inbox, in the Inbox header's ⋯ menu: every row that asks nothing in the main list
     // (pages that only wait to be seen and plain to-dos with only Done)
-    // marked Seen and Not needed at once, with the same Undo toast. Rows with questions stay. The
+    // marked Seen and dismissed at once, with the same Undo toast. Rows with questions stay. The
     // Recent drawer clears itself (answered rows after `recent_answers::RECENT_KEPT_MS`, finished work after the
     // next turn) and has no archive of its own.
     //
@@ -830,23 +939,26 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             }
         } else if row["needsYou"] == true {
             let buttons = row["buttons"].as_array().map_or(&[][..], Vec::as_slice);
-            let only_done =
-                buttons.is_empty() || (buttons.len() == 1 && text(&buttons[0], "label") == "Done");
+            let only_done = (buttons.is_empty() && !asks_a_question(text(row, "title")))
+                || (buttons.len() == 1 && text(&buttons[0], "label") == "Done");
             let tag = text(row, "tag");
             if only_done && !tag.is_empty() {
                 clear_todo_tags.push(tag.to_string());
             }
         }
     }
-    // Clear Inbox clears the statuses too: the pages and the to-do style ones.
+    // Clear Inbox clears the statuses too: the pages and the to-do style ones, but nothing that is
+    // for review, which only its own button clears (CDXC:Coordinators 2026-12-24, inbox_review.rs).
     clear_page_ids.extend(
         statuses
             .iter()
+            .filter(|row| !super::inbox_review::is_review(row))
             .map(|row| text(row, "pageId").to_string())
             .filter(|id| !id.is_empty()),
     );
     let clear_status_ids: Vec<String> = statuses
         .iter()
+        .filter(|row| !super::inbox_review::is_review(row))
         .map(|row| text(row, "statusId").to_string())
         .filter(|id| !id.is_empty())
         .collect();
@@ -894,7 +1006,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // renderer from before it draws the rows with no header.
     let pings = super::inbox_pings::section(state, &rows);
     let ping_count = super::inbox_pings::unread_count(state, &rows);
-    json!({
+    let mut dock = json!({
         "rows": rows,
         "pings": pings,
         "blocked": {
@@ -918,9 +1030,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "statuses": super::inbox_statuses::section(state, &statuses),
         // The header's Catch up button, and the run while it is open (`inbox_catch_up`).
         "catchUpButton": super::inbox_catch_up::button(&rows, &catch_up_statuses),
-        "catchUp": super::inbox_catch_up::value(state, context, &rows, &catch_up_statuses),
+        // The same as two Catch ups, for a client that keeps what finished apart.
+        "catchUpParts": super::inbox_catch_up::parts(&rows, &catch_up_statuses, suggestion_asks.len()),
+        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses, &super::inbox_catch_up::Past { recent: &recent_rows, snoozed: &snoozed_rows, queued: &queued }),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
+        // How many are for review, which the bar says while the Inbox is closed (`inbox_review`).
+        "reviewBar": super::inbox_review::bar(&statuses),
         // The open Inbox's line where the pings were once nothing is left to answer or read
         // (`inbox_fold::caught_up`); `null` while something is. A renderer from before it draws
         // nothing for it.
@@ -935,10 +1051,26 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // Every renderer reads `recent` (the answered rows were its copy, read only when `recent`
         // was missing); left empty so a day of answers is not carried twice.
         "answered": [],
-    })
+    });
+    // What is older than Recent's day (`inbox_search`).
+    if searching {
+        dock["older"] = Value::Array(older_rows);
+    }
+    dock
 }
 
-/// The line under Mark everything as read: what it does to which rows, and that nothing is deleted.
+/// Whether an agent is stopped on this row, so the dock is never hidden over it.
+pub(super) fn stops_agent(row: &Value) -> bool {
+    matches!(
+        text(row, "kind"),
+        "approval" | "secret" | crate::extras::owner_asks::KIND
+    )
+}
+
+/// The line under Mark everything as read: what it does to which rows, and that questions stay.
+///
+/// CDXC:Inbox 2026-12-30 DECISION:
+/// User, of "Nothing is deleted: seen pages stay in Resources." underlined in this line: "please remove this text here".
 fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
@@ -950,7 +1082,7 @@ fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
     let parts: Vec<String> = [
         (pings > 0).then(|| format!("{} read", count(pings, "ping", "pings"))),
         (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses"))),
-        (todos > 0).then(|| format!("{} not needed", count(todos, "to-do", "to-dos"))),
+        (todos > 0).then(|| format!("{} discarded", count(todos, "to-do", "to-dos"))),
     ]
     .into_iter()
     .flatten()
@@ -961,12 +1093,7 @@ fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
         [first, second] => format!("Marks {first} and {second}."),
         [first, rest @ .., last] => format!("Marks {first}, {} and {last}.", rest.join(", ")),
     };
-    let kept = if pages > 0 {
-        " Questions stay. Nothing is deleted: seen pages stay in Resources."
-    } else {
-        " Questions stay. Nothing is deleted."
-    };
-    format!("{what}{kept}")
+    format!("{what} Questions stay.")
 }
 
 /// Whether `haystack` references any page id in `page_ids` (via `/visual/<id>` or `/p/<id>`).
@@ -982,7 +1109,7 @@ pub(super) fn text_references_any_page(
 
 /// Whether `ask` references any page id in `page_ids` (via `/visual/<id>` or `/p/<id>` in steps,
 /// detail or text).
-pub(super) fn ask_references_any_page(
+pub(in crate::extras) fn ask_references_any_page(
     ask: &Value,
     page_ids: &std::collections::BTreeSet<String>,
 ) -> bool {
@@ -1029,7 +1156,6 @@ fn row_dedupe_keys(row: &Value) -> Vec<String> {
         }
     };
     push_tag(text(row, "tag"));
-    push_tag(text(row, "escalatedAsk"));
     for tag in row["tags"]
         .as_array()
         .into_iter()
@@ -1104,7 +1230,7 @@ fn duplicate_source_label(row: &Value) -> String {
 }
 
 /// Q4682 C: groups duplicate rows sharing a Q-tag or pageId under one expandable row.
-fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)> {
+fn group_duplicate_rows(rows: Vec<(i64, Value)>, now_ms: i64) -> Vec<(i64, Value)> {
     let n = rows.len();
     if n <= 1 {
         return rows;
@@ -1118,7 +1244,7 @@ fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)
         i
     }
     let mut first_for_key: BTreeMap<String, usize> = BTreeMap::new();
-    for (idx, (_, _, row)) in rows.iter().enumerate() {
+    for (idx, (_, row)) in rows.iter().enumerate() {
         for dk in row_dedupe_keys(row) {
             if let Some(&other) = first_for_key.get(&dk) {
                 let ra = find(&mut parent, idx);
@@ -1136,7 +1262,7 @@ fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)
         let root = find(&mut parent, idx);
         groups.entry(root).or_default().push(idx);
     }
-    let mut slots: Vec<Option<(bool, i64, Value)>> = rows.into_iter().map(Some).collect();
+    let mut slots: Vec<Option<(i64, Value)>> = rows.into_iter().map(Some).collect();
     let mut out = Vec::with_capacity(groups.len());
     for (_, indices) in groups {
         if indices.len() == 1 {
@@ -1150,17 +1276,16 @@ fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)
             .iter()
             .max_by_key(|&&i| {
                 let entry = slots[i].as_ref().unwrap();
-                (row_richness(&entry.2), entry.1)
+                (row_richness(&entry.1), entry.0)
             })
             .unwrap();
-        let (mut sinks, mut newest_at, mut primary) = slots[best_idx].take().unwrap();
+        let (mut newest_at, mut primary) = slots[best_idx].take().unwrap();
         let mut duplicates = Vec::new();
         for i in indices {
             if i == best_idx {
                 continue;
             }
-            if let Some((other_sinks, other_at, mut secondary)) = slots[i].take() {
-                sinks = sinks && other_sinks;
+            if let Some((other_at, mut secondary)) = slots[i].take() {
                 newest_at = newest_at.max(other_at);
                 secondary["sourceLabel"] = json!(duplicate_source_label(&secondary));
                 duplicates.push(secondary);
@@ -1169,8 +1294,12 @@ fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)
         if !duplicates.is_empty() {
             primary["sourcesCount"] = json!(1 + duplicates.len());
             primary["duplicates"] = Value::Array(duplicates);
+            // The time it stands by, which is its newest copy's.
+            primary["age"] = json!(crate::transcript::message_time::age_label(
+                now_ms, newest_at
+            ));
         }
-        out.push((sinks, newest_at, primary));
+        out.push((newest_at, primary));
     }
     out
 }
@@ -1228,7 +1357,7 @@ pub fn panel_actions(state: &ChatState, context: &ChatContext, row: &Value) -> V
 }
 
 /// [`panel_actions`], over turns the caller already read: the Work panel asks this of every row
-/// it builds (`coordinator_board.rs`), and a walk of the chat per row was most of its cost.
+/// it builds (`coordinator_board/`), and a walk of the chat per row was most of its cost.
 pub fn panel_actions_with(
     state: &ChatState,
     context: &ChatContext,
@@ -1272,13 +1401,21 @@ pub fn panel_actions_with(
             .next_back()
             .unwrap_or(at);
         let show = show_in_chat(&turns, asked_in, &key);
+        let mut asked = json!({
+            "key": key,
+            "title": text(ask, "text"),
+            "asker": ask["fromThread"],
+            "askedAt": at,
+        });
+        crate::extras::inbox_sender::add(state, std::slice::from_mut(&mut asked));
         return json!({
-            "reply": { "item": reference, "key": key, "tag": tag, "name": reply_name(text(ask, "text")) },
+            "reply": { "item": reference, "key": key, "tag": tag, "name": reply_name(text(ask, "text")), "title": reply_title(text(ask, "text")) },
             "dismiss": card["cancel"],
             "markAnswered": card["markAnswered"],
             "snooze": card["snooze"],
-            // Jump to context on its Work panel card (`context_of`).
-            "context": context_of(ask),
+            // Who asked, which its Work panel card names.
+            "sender": asked["sender"],
+            "openThread": asked["openThread"],
             "showInChat": show,
         });
     }
@@ -1293,7 +1430,7 @@ pub fn panel_actions_with(
     // A Needs you item with no open question: Reply too, for anything besides its Done.
     if let Some(key) = done_answer_key(item) {
         return json!({
-            "reply": { "item": reference, "key": key, "tag": "", "name": reply_name(text(item, "title")) },
+            "reply": { "item": reference, "key": key, "tag": "", "name": reply_name(text(item, "title")), "title": reply_title(text(item, "title")) },
             "showInChat": show,
         });
     }
@@ -1331,4 +1468,40 @@ fn since(mut row: Value, at: i64, now_ms: i64) -> Value {
         row["since"] = json!(at);
     }
     row
+}
+
+/// A settled ask of a work item as a Recent row with its read-only view.
+pub(in crate::extras) fn answered_ask_row(
+    item: &Value,
+    ask: &Value,
+    at: i64,
+    now_ms: i64,
+) -> Value {
+    json!({
+        "key": format!("answered:work-ask:{}:{}", text(item, "ref"), text(ask, "tag")),
+        "kind": "answered",
+        // An item ask is drawn as a question while it waits (`row_mark`).
+        "askKind": "question",
+        "title": text(ask, "text"),
+        "titleRuns": crate::questions::form_links::word_runs(text(ask, "text")),
+        "outcome": super::recent_answers::outcome(text(ask, "answered")),
+        "age": crate::transcript::message_time::age_label(now_ms, at),
+        "at": at,
+        "body": crate::transcript::native_markdown::ask_markdown(text(ask, "detail")),
+        "readOnly": super::recent_answers::read_only(
+            &super::recent_answers::labels_of(&ask["answers"]),
+            text(ask, "answered"),
+            text(ask, "answerNote"),
+        ),
+        "tag": text(ask, "tag"),
+        "item": text(item, "ref"),
+        "asker": ask["fromThread"],
+        "askedAt": at_ms(text(ask, "askedAt")),
+        // What Change my answer offers; several ticked ones are answered in words.
+        "changes": if ask["multiple"] == true {
+            Vec::new()
+        } else {
+            super::recent_answers::labels_of(&ask["answers"])
+        },
+    })
 }

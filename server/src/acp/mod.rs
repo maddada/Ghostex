@@ -22,31 +22,37 @@ use crate::paths::GxserverPaths;
 use crate::session_chat_files::SESSION_CHAT_IMAGE_MAX_BYTES;
 
 pub(crate) mod acp_mirror;
+mod activity_report;
 pub(crate) mod agent_updating;
 pub(crate) mod antigravity_profile;
 pub(crate) mod antigravity_review;
+pub(crate) mod antigravity_rules;
 pub mod approval;
 pub(crate) mod approval_migration;
+pub(crate) mod card_check;
 pub(crate) mod channel;
 mod child_lifetime;
 pub(crate) mod claude_add_dirs;
 mod claude_ask_rules;
-pub(crate) mod claude_chrome;
+pub mod claude_chrome;
 pub(crate) mod claude_config_dir;
 mod claude_flagged;
 pub(crate) mod claude_in_place_compaction;
 pub(crate) mod claude_last_size;
 pub(crate) mod claude_prepared_compaction;
+pub(crate) mod claude_prepared_compaction_stream;
+pub(crate) mod claude_quick_compact_lease;
 mod claude_removal;
 pub mod claude_session_start_hook;
 mod cli_default;
+mod codex_share;
 pub(crate) mod command_check;
 pub(crate) mod cursor_history;
 pub(crate) mod custom_command;
 pub(crate) mod delete_check;
 mod driver_claude;
 mod driver_codex;
-mod driver_grok;
+pub(crate) mod driver_grok;
 pub(crate) mod driver_muse;
 pub(crate) mod driver_opencode;
 mod driver_pi;
@@ -57,11 +63,13 @@ pub mod host;
 pub(crate) mod host_lock;
 pub(crate) mod host_mode_switching;
 pub(crate) mod ignored_flags;
+pub(crate) mod leave_terminal;
 mod live_rate_limits;
-pub(crate) mod local_command;
-pub(crate) mod local_command_api;
+pub mod local_command;
+pub mod local_command_api;
 mod omp_elicitation;
 mod options_changed;
+mod out_of_memory;
 pub(crate) mod pending_switch;
 mod screen_input;
 pub(crate) mod spec;
@@ -71,6 +79,40 @@ pub(crate) mod spec;
 /// The card's own text for the user, and how Autopilot knows the card (`is_codex_network_ask`).
 pub(crate) const CODEX_NETWORK_ASK_REASON: &str =
     "Codex's network policy asks before this connection.";
+
+/// How the note of a request one of the user's own Claude rules asks for ends, which is how its
+/// card knows to offer their rules file (stop_asking/why.rs).
+pub(crate) const CLAUDE_OWN_RULE_NOTE_END: &str = " Skip permissions doesn't change that.";
+
+/// A host whose raise to Skip permissions can leave the other waiting requests alone (`keepWaiting`
+/// in "mode"). One from before that lets them all through.
+pub(crate) const KEEPS_WAITING: &str = "keep_waiting";
+/// A host whose chat is in Plan now, which a raise would end. Said anew with every poll.
+pub(crate) const IN_PLAN: &str = "in_plan";
+/// Grok's refusal of a new level in the middle of a reply.
+pub(crate) const GROK_WAIT_FOR_TURN: &str =
+    "Wait for the current turn to finish before changing Grok's permission mode.";
+
+/// `capabilities` as this poll sends them: with [`IN_PLAN`] while the agent's own mode is Plan.
+pub(crate) fn capabilities_now(
+    capabilities: &serde_json::Value,
+    native_mode: Option<&str>,
+) -> serde_json::Value {
+    let mut now = capabilities.clone();
+    if is_plan(native_mode) {
+        if let Some(list) = now.as_array_mut() {
+            list.push(IN_PLAN.into());
+        }
+    }
+    now
+}
+
+pub(crate) fn is_plan(native_mode: Option<&str>) -> bool {
+    native_mode.is_some_and(|mode| mode.trim().eq_ignore_ascii_case("plan"))
+}
+
+/// The reason on a card a Pi extension's own confirmation shows: it asks at every level.
+pub(crate) const PI_EXTENSION_ASK_REASON: &str = "A Pi extension asks this itself.";
 
 /// How the note starts on every Native Claude card for a removal that Claude's safety check, or
 /// Ghostex's own reading of the command, called dangerous (acp/claude_flagged.rs `note`). The
@@ -115,9 +157,24 @@ pub(crate) fn is_claude_flagged_removal(reason: Option<&str>) -> bool {
 /// Autopilot knows the card (`is_fx_held_back_ask`).
 pub(crate) const FX_HELD_BACK_ASK_REASON: &str = "fx's own check held this back in Auto.";
 
+/// True when an Antigravity card's reason is only agy's own warning about always allowing, with
+/// none of the notes Ghostex or agy's reviewer puts first when something other than the level asked.
+pub(crate) fn is_agent_warning_alone(reason: &str) -> bool {
+    let reason = reason.trim_start();
+    ![
+        antigravity_review::PERSON_ONLY_START,
+        approval::NO_ALLOW_ONCE_START,
+        "Full permissions didn't",
+        delete_check::DELETE_CHECK_NOTE,
+        FX_HELD_BACK_ASK_REASON,
+    ]
+    .iter()
+    .any(|start| reason.starts_with(start))
+}
+
 /// True for an approval card fx forwarded in Auto after its own check held it back.
 pub(crate) fn is_fx_held_back_ask(reason: Option<&str>) -> bool {
-    // fx's own words follow on the next line when it gives some (host.rs).
+    // fx's own words follow on the next line when it gives some (host/).
     reason.is_some_and(|reason| reason.trim_start().starts_with(FX_HELD_BACK_ASK_REASON))
 }
 
@@ -147,10 +204,22 @@ pub(crate) mod waiting_request;
 pub use approval::{AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY};
 pub(crate) use child_lifetime::ensure_dead_host_child_stopped;
 pub use child_lifetime::run_watcher_command;
+pub(crate) use codex_share::is_share_arguments;
+pub(crate) use codex_share::processes as shared_codex_processes;
+pub use codex_share::{run_share_command, SHARE_COMMAND};
 
 /// Settings key (comma-separated canonical agent families, e.g. `"claude,codex"`) recording
 /// per-agent dismissals of the chat strip's "Switch to Native" offer (`Q4770`).
 pub const NATIVE_SWITCH_OFFER_DISMISSED_KEY: &str = "nativeSwitchOfferDismissedAgents";
+
+/// Has a Native Codex host open its resumed conversation at once instead of at the first message.
+///
+/// CDXC:AgentProviders 2026-12-24 WHY:
+/// Since 2026-12-13 a resumed Codex host starts Codex only when something is asked of the conversation (`driver_codex/run.rs` `run`), so after an account switch there was no Codex whose login `restart_verification.rs` could check. It waited out its 30 seconds and every switch of a Native Codex chat ended in "The selected account did not start", which also turned the chat's automatic recovery off (four times on the user's computer, 20 and 21 December). The host an account switch starts opens the conversation right away; every other start still waits.
+pub(crate) const OPEN_NOW_FLAG: &str = "--open-now";
+
+/// Tells the host that it runs a GBot API chat, or a fork of one: held to the closed folders.
+pub(crate) const GBOT_API_CHAT_FLAG: &str = "--gbot-api-chat";
 
 /// Whether `command` invokes `ghostex acp-host` (or `gxserver acp-host`).
 pub(crate) fn is_acp_host_command(command: &str) -> bool {
@@ -317,11 +386,16 @@ pub fn supports_acp(agent_family: &str) -> bool {
 }
 
 /// Explicit per-agent Non-CLI session mode setting from `settings`, or `None` when not set there.
+/// Native for every agent that has it while agents in the terminal are hidden (CDXC:Experience
+/// 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs).
 pub fn agent_acp_setting(
     settings: &serde_json::Map<String, Value>,
     agent_family: &str,
 ) -> Option<bool> {
     let canonical = canonical_native_family(agent_family)?;
+    if !ghostex_settings_catalog::agents_in_terminal::shown(settings) {
+        return Some(true);
+    }
     if let Some(mode) = settings
         .get(SESSION_MODE_SETTING_KEY)
         .and_then(Value::as_object)

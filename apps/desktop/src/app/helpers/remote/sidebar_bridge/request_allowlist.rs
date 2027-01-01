@@ -1,5 +1,5 @@
-use super::*;
-use crate::*;
+use crate::app::helpers::remote::sidebar_bridge::project_and_git_payloads::*;
+use crate::app::model::json_helpers::*;
 
 pub(crate) fn gpui_remote_sidebar_request_path_allowed(path: &str) -> bool {
     matches!(
@@ -8,6 +8,8 @@ pub(crate) fn gpui_remote_sidebar_request_path_allowed(path: &str) -> bool {
             | "/api/createAgentSession"
             | "/api/promoteCoordinator"
             | "/api/moveDraftSession"
+            // Only the close of a replaced or untouched draft (request_params.rs shapes it).
+            | "/api/draftWorktree"
             | "/api/readAgentHookStatus"
             | "/api/installAgentHooks"
             | "/api/forkSession"
@@ -18,6 +20,7 @@ pub(crate) fn gpui_remote_sidebar_request_path_allowed(path: &str) -> bool {
             | "/api/sleepSession"
             | "/api/wakeSession"
             | "/api/killSession"
+            | "/api/closeSessions"
             /*
             CDXC:RemoteMachines 2026-08-18:
             Creating a remote agent session is a two-step daemon operation:

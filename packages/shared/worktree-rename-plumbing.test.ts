@@ -8,7 +8,7 @@ import { describe, expect, test } from 'vitest';
  * `apps/desktop/`, and there is no `apps/desktop/tsconfig.json` either. So
  * every edit to `apps/desktop/sidebar/gxserver-runtime.ts` (deleted 2026-09-25) compiled clean
  * no matter what it said, and `apps/desktop/src/main.rs` cannot be cargo-checked in a reasonable time
- * because its `build.rs` builds GhosttyKit via Zig plus CEF. Repo policy also
+ * because its `build.rs` builds libghostty-vt via Zig plus CEF. Repo policy also
  * forbids tests inside `apps/desktop/`.
  *
  * That leaves the rename feature's longest chain unverified by anything, and its
@@ -127,7 +127,7 @@ describe('gpui/src/main.rs rename bridge', () => {
   test('registers the renameWorktree app-modal kind', () => {
     expect(gpuiModalKindSource).toContain('"renameWorktree" => Some(Self::RenameWorktree)');
     expect(gpuiModalKindSource).toContain('Self::RenameWorktree => "renameWorktree"');
-    expect(gpuiModalKindSource).toContain('Self::RenameWorktree => "Ghostex Rename Worktree"');
+    expect(gpuiModalKindSource).toContain('Self::RenameWorktree => "Rename Worktree"');
   });
 });
 

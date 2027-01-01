@@ -9,8 +9,9 @@
 //!
 //! CDXC:Dictate 2026-11-16 DECISION: User, of a page's questions form: "also can we get mic to be able to dictate in these fields in the inline html also". Every note box, text answer and "Anything else?" box of a page shows a microphone that dictates into that box, as the in-chat form's boxes do (Reply got one in 11.8.0, #627): press to record, press again to transcribe, Escape cancels, and so does the page leaving the screen (the recording is kept, as the chat box keeps it). The words go in at the caret (over the selection) the box had when the recording started, while its text is unchanged, and at its end otherwise. No new speech engine: the page reaches the app's Dictate, so the engine picked in Settings > Dictation transcribes, and the microphone shows only where the app dictates (`DICTATION_ENABLED`). The floating page window, the Files view's page and the phone's page sheet (apps/mobile/app/src/chat/native/cards/pageDictation.ts) all do this. A page cannot prove a press was the reader's, so a start is taken only while that page is on screen in the app the reader is using (`PageShown`); what it records goes back only into that page.
 //! CDXC:Dictate 2026-11-16 SEE-ALSO: apps/desktop/src/app/native_chat/dictation.rs (the chat box's control and the switch), apps/desktop/src/app/voice_agent/dictation.rs (record first, transcribe second).
+use crate::app::element::cef_surface::*;
+use crate::app::pending_actions::PageSentFrom;
 use crate::app::voice_agent::{Dictate, DictateEvent, DictatePhase};
-use crate::*;
 use gpui::{App, AppContext as _, Entity, Subscription, Task};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -51,12 +52,19 @@ pub(crate) const PAGE_DICTATION_BRIDGE_SCRIPT: &str = PAGE_DICTATION_SCRIPT;
 
 impl PageDictation {
     /// Gives `surface`'s page the microphone (where enabled), video bridge, and Live page submit
-    /// handoff into `pending_actions`.
+    /// handoff into `pending_actions`. `change_sent` runs once the reader's request for a change is
+    /// on its way, for the Files view to close the page (CDXC:LivePages 2026-12-24 in
+    /// server/src/visual_pages/kit/setup.js), `show_again` shows the page after Undo on what it sent,
+    /// and `ask_changes` hears the page's messages about its
+    /// "Ask for changes" box (app/page_change_box.rs) while it is on screen.
     pub(crate) fn attach(
         surface: &Entity<CefSurface>,
         shown: PageShown,
         page_url: String,
         machine_id: Option<String>,
+        change_sent: Rc<dyn Fn(&mut App)>,
+        show_again: Rc<dyn Fn(&mut App)>,
+        ask_changes: Rc<dyn Fn(&Value, &mut App)>,
         cx: &mut App,
     ) -> Option<Self> {
         // The Files viewer shares its single queue with the same submit + video host as the popup.
@@ -78,6 +86,7 @@ impl PageDictation {
             _phase: None,
         });
         let handle_dictation = dictation.message_handler();
+        let on_screen = dictation.shown.clone();
         dictation._bridge = Some(cx.spawn(async move |cx| {
             while let Some(message) = bridge.next().await {
                 let Ok(message) = serde_json::from_str::<Value>(&message) else {
@@ -98,7 +107,20 @@ impl PageDictation {
                         }
                         return;
                     }
-                    if message["type"].as_str() == Some("submit") {
+                    if crate::app::page_change_box::is_change_box_message(&message) {
+                        let expected = crate::app::window::visual_page_modal::page_id(&page_url);
+                        if expected.is_some()
+                            && message["path"]
+                                .as_str()
+                                .and_then(crate::app::window::visual_page_modal::page_id)
+                                == expected
+                            && on_screen(cx)
+                        {
+                            ask_changes(&message, cx);
+                        }
+                        return;
+                    }
+                    if crate::app::pending_actions::is_page_hand_off(&message) {
                         if let Some(expected_id) =
                             crate::app::window::visual_page_modal::page_id(&page_url)
                         {
@@ -114,14 +136,19 @@ impl PageDictation {
                                     .filter(|title| !title.is_empty())
                                     .unwrap_or("Page")
                                     .to_string();
-                                crate::app::pending_actions::enqueue_live_page_submit(
+                                crate::app::pending_actions::enqueue_live_page_hand_off(
+                                    &message,
                                     &expected_id,
                                     &page_url,
                                     body,
                                     subject,
                                     machine_id.clone(),
+                                    PageSentFrom::Page(show_again.clone()),
                                     cx,
                                 );
+                                if message["type"] == "change" {
+                                    change_sent(cx);
+                                }
                             }
                         }
                         return;
@@ -175,6 +202,10 @@ impl PageDictation {
                     DictateEvent::Failure { title, message } => {
                         json!({ "error": title, "message": message })
                     }
+                    DictateEvent::MicrophoneNotAllowed => json!({
+                        "error": "Allow the microphone first",
+                        "message": "macOS blocks it. Allow it in Settings > System > Permissions.",
+                    }),
                 };
                 tell_page(&page, &detail, cx);
             }

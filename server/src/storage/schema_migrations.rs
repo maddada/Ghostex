@@ -1480,4 +1480,68 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0107_chat_compactions",
         sql: include_str!("migrations/0107_chat_compactions.sql"),
     },
+    Migration {
+        id: "0108_subworker_links",
+        sql: include_str!("migrations/0108_subworker_links.sql"),
+    },
+    Migration {
+        id: "0109_agent_changes",
+        sql: include_str!("migrations/0109_agent_changes.sql"),
+    },
+    Migration {
+        id: "0110_finished_workers",
+        sql: include_str!("migrations/0110_finished_workers.sql"),
+    },
+    Migration {
+        id: "0111_gbots_follow_level",
+        sql: include_str!("migrations/0111_gbots_follow_level.sql"),
+    },
+    Migration {
+        id: "0112_cloud_runs",
+        sql: include_str!("migrations/0112_cloud_runs.sql"),
+    },
+    Migration {
+        id: "0113_session_identity_index",
+        sql: include_str!("migrations/0113_session_identity_index.sql"),
+    },
+    Migration {
+        id: "0114_suggestion_lines",
+        sql: include_str!("migrations/0114_suggestion_lines.sql"),
+    },
+    Migration {
+        id: "0115_session_chat_queued_suggestions",
+        sql: include_str!("migrations/0115_session_chat_queued_suggestions.sql"),
+    },
+    Migration {
+        id: "0116_session_link_scans",
+        sql: include_str!("migrations/0116_session_link_scans.sql"),
+    },
+    Migration {
+        id: "0117_session_chat_model_selection_failing_since",
+        sql: include_str!("migrations/0117_session_chat_model_selection_failing_since.sql"),
+    },
+    Migration {
+        id: "0118_achievements",
+        sql: include_str!("migrations/0118_achievements.sql"),
+    },
+    Migration {
+        id: "0119_achievement_notices",
+        sql: include_str!("migrations/0119_achievement_notices.sql"),
+    },
+    Migration {
+        id: "0120_new_chat_openers",
+        sql: include_str!("migrations/0120_new_chat_openers.sql"),
+    },
+    Migration {
+        id: "0121_coordinator_moves",
+        sql: include_str!("migrations/0121_coordinator_moves.sql"),
+    },
+    Migration {
+        id: "0122_session_chat_queue_comes_back",
+        sql: include_str!("migrations/0122_session_chat_queue_comes_back.sql"),
+    },
+    Migration {
+        id: "0123_session_inbox_deliveries",
+        sql: include_str!("migrations/0123_session_inbox_deliveries.sql"),
+    },
 ];

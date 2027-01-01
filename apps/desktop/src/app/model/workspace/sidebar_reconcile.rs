@@ -1,5 +1,13 @@
-use super::*;
-use crate::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 impl WorkspaceModel {
     pub(crate) fn reconcile_with_sidebar_tab_sessions(

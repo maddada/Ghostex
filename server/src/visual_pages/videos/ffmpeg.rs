@@ -19,8 +19,8 @@ const KNOWN_LOCATIONS: &[&str] = &[
     "/run/current-system/sw/bin/ffmpeg",
 ];
 
-/// The longest one ffmpeg run may take before it is stopped.
-const RUN_LIMIT: Duration = Duration::from_secs(300);
+/// The longest one run of a converter may take before it is stopped.
+pub(super) const RUN_LIMIT: Duration = Duration::from_secs(300);
 /// The longest a probe or a frame grab of a web address may take.
 const NETWORK_LIMIT: Duration = Duration::from_secs(30);
 
@@ -83,8 +83,7 @@ pub(super) fn probe(ffmpeg: &Path, input: &str) -> Option<Probe> {
     network_options(&mut cmd, input);
     cmd.args(["-i", input]);
     // No output: ffmpeg prints what it found, then fails for want of an output file.
-    let (_, stderr) = run(cmd, limit)?;
-    parse_probe(&stderr)
+    parse_probe(&run(cmd, limit)?.stderr)
 }
 
 /// Reads `ffmpeg -i`'s description of a file: `Duration: 00:03:12.40`, and per stream
@@ -111,6 +110,7 @@ pub(super) fn parse_probe(text: &str) -> Option<Probe> {
                 continue;
             }
             probe.video_codec = Some(first_word(kind));
+            probe.full_range = kind.contains("(pc") || kind.contains(" yuvj");
             if let Some((width, height)) = kind.split([',', ' ']).find_map(parse_size) {
                 probe.width = width;
                 probe.height = height;
@@ -168,16 +168,21 @@ pub(super) fn convert(ffmpeg: &Path, input: &Path, output: &Path, target: Target
             "0",
             "-pix_fmt",
             "yuv420p",
+            "-color_range",
+            "tv",
         ]);
-        if let Some(height) = target.max_height {
-            cmd.args(["-vf", &format!("scale=-2:'min({height},ih)'")]);
-        }
+        // Always the normal colour range (convert.rs `breaks_mac_decoder`).
+        let scale = match target.max_height {
+            Some(height) => format!("scale=-2:'min({height},ih)':out_range=tv"),
+            None => "scale=out_range=tv".to_string(),
+        };
+        cmd.args(["-vf", &scale]);
     } else {
         cmd.arg("-vn");
     }
     cmd.args(["-c:a", "libopus", "-b:a", "96k", "-f", "webm"])
         .arg(output);
-    matches!(run(cmd, RUN_LIMIT), Some((true, _))) && output.is_file()
+    run(cmd, RUN_LIMIT).is_some_and(|ran| ran.done) && output.is_file()
 }
 
 /// One JPEG frame `at` seconds into `input` (a file or a web address), at most 960 pixels wide.
@@ -202,7 +207,7 @@ pub(super) fn thumbnail(ffmpeg: &Path, input: &str, at: f64, output: &Path) -> b
             "image2",
         ])
         .arg(output);
-    matches!(run(cmd, limit), Some((true, _))) && output.is_file()
+    run(cmd, limit).is_some_and(|ran| ran.done) && output.is_file()
 }
 
 fn is_web(input: &str) -> bool {
@@ -216,14 +221,22 @@ fn network_options(cmd: &mut Command, input: &str) {
     }
 }
 
-/// Runs `cmd` to its end or until `limit`, then stops it. Returns whether it succeeded and what it
-/// printed to stderr; `None` when it could not start.
-fn run(mut cmd: Command, limit: Duration) -> Option<(bool, String)> {
-    let stderr_file = tempfile::tempfile().ok()?;
+/// How a converter's run ended, and what it printed.
+pub(super) struct Ran {
+    pub(super) done: bool,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) stdout: String,
+    stderr: String,
+}
+
+/// Runs `cmd` to its end or until `limit`, then stops it. `None` when it could not start.
+pub(super) fn run(mut cmd: Command, limit: Duration) -> Option<Ran> {
+    let stdout = tempfile::tempfile().ok()?;
+    let stderr = tempfile::tempfile().ok()?;
     let mut child = cmd
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(stderr_file.try_clone().ok()?)
+        .stdout(stdout.try_clone().ok()?)
+        .stderr(stderr.try_clone().ok()?)
         .spawn()
         .ok()?;
     let started = Instant::now();
@@ -238,10 +251,61 @@ fn run(mut cmd: Command, limit: Duration) -> Option<(bool, String)> {
             }
         }
     };
-    let mut stderr = String::new();
-    let mut file = stderr_file;
+    Some(Ran {
+        done: status.is_some_and(|status| status.success()),
+        stdout: printed(stdout),
+        stderr: printed(stderr),
+    })
+}
+
+fn printed(mut file: std::fs::File) -> String {
     use std::io::{Read, Seek, SeekFrom};
+    let mut text = String::new();
     let _ = file.seek(SeekFrom::Start(0));
-    let _ = file.take(256 * 1024).read_to_string(&mut stderr);
-    Some((status.is_some_and(|status| status.success()), stderr))
+    let _ = file.take(256 * 1024).read_to_string(&mut text);
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FULL: &str = "  Duration: 00:00:09.73, start: 0.000000, bitrate: 708 kb/s\n  Stream #0:0: Video: vp9 (Profile 0), yuv420p(pc, bt470bg/unknown/unknown, progressive), 1304x804, SAR 1:1 DAR 326:201, 30 fps";
+
+    #[test]
+    fn a_full_range_vp9_recording_needs_a_copy_for_macs() {
+        assert!(parse_probe(FULL).unwrap().breaks_mac_decoder());
+        assert!(!parse_probe(&FULL.replace("(pc,", "(tv,"))
+            .unwrap()
+            .breaks_mac_decoder());
+        assert!(!parse_probe(&FULL.replace("vp9 (Profile 0)", "vp8"))
+            .unwrap()
+            .breaks_mac_decoder());
+    }
+
+    #[test]
+    fn a_conversion_always_writes_the_normal_range() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let (full, normal) = (dir.path().join("full.webm"), dir.path().join("normal"));
+        let made = command(ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=320x240:duration=0.5:rate=10")
+            .args(["-vf", "scale=out_range=pc", "-color_range", "pc"])
+            .args(["-pix_fmt", "yuv420p", "-c:v", "libvpx-vp9"])
+            .args(["-deadline", "realtime"])
+            .arg(&full)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let read = |path: &Path| probe(ffmpeg, &path.to_string_lossy()).unwrap();
+        assert!(read(&full).breaks_mac_decoder());
+        let target = Target {
+            video: true,
+            max_height: None,
+        };
+        assert!(convert(ffmpeg, &full, &normal, target));
+        assert!(!read(&normal).breaks_mac_decoder());
+        assert_eq!(read(&normal).video_codec.as_deref(), Some("vp9"));
+    }
 }

@@ -5,14 +5,27 @@ use std::path::Path;
 use gpui::ClipboardItem;
 use gpui::Window;
 
+use crate::GpuiRemoteProjectReference;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::manage_docs_chat_files::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::source_server::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::session_chat_context_menu::{
     GpuiResolvedSessionChatFile, GpuiSessionChatFileResolutionError, resolve_session_chat_file,
 };
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::toast::*;
+use crate::gpui_remote_link_is_loopback;
+use crate::prelude::*;
+use crate::shared_settings;
 
 use super::runnable_links::{gpui_path_is_launching_bundle, gpui_path_is_runnable_file};
 
@@ -32,9 +45,10 @@ impl GhostexGpuiApp {
     for the system default browser exactly like Shift+click already does.
 
     The transcript context menu is explicit: its embedded row bypasses that
-    ordinary-click preference, while its external row uses the OS browser.
-    Remote loopback links retain their machine through the embedded tunnel;
-    the OS browser cannot interpret that machine's localhost address.
+    ordinary-click preference, while its external row uses the OS browser
+    (CDXC:Browser 2026-12-28 DECISION in app/open_link_outside.rs: also for a
+    link of another computer). An ordinary click on a Slack link goes to the
+    Slack app first (app/slack_links.rs).
     */
     pub(crate) fn open_session_chat_link(
         &mut self,
@@ -45,24 +59,46 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if url.chars().count() > GPUI_SIDEBAR_OPEN_BROWSER_URL_MAX_CHARS {
-            return;
+        if !external && !force_embedded {
+            let chat = source_session_id
+                .and_then(|session_id| self.native_chat_view_for_shell_session(session_id));
+            if crate::app::slack_links::open_clicked(url, chat, cx) {
+                return;
+            }
         }
-        if let Some(session_id) = source_session_id
-            && self.try_open_remote_loopback_link(
-                url,
-                GpuiEngineTerminalEventTarget::Agents(session_id),
-                cx,
-            )
-        {
+        let remote_project = source_session_id.and_then(|session_id| {
+            self.remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(
+                session_id,
+            ))
+        });
+        self.open_web_link(url, remote_project, external, force_embedded, window, cx);
+    }
+
+    /// [`Self::open_session_chat_link`] for a link whose project is known: `remote_project` is the
+    /// one on another computer it was written in, `None` on this one.
+    pub(crate) fn open_web_link(
+        &mut self,
+        url: &str,
+        remote_project: Option<GpuiRemoteProjectReference>,
+        external: bool,
+        force_embedded: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if url.chars().count() > GPUI_SIDEBAR_OPEN_BROWSER_URL_MAX_CHARS {
             return;
         }
         let open_in_app =
             shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app();
         if external || (!force_embedded && !open_in_app) {
-            if let Some(url) = normalize_address(url) {
-                let _ = gpui_open_external_http_url(&url);
-            }
+            let machine_id = remote_project.map(|project| project.remote_machine_id);
+            self.open_link_outside(url, machine_id.as_deref(), cx);
+            return;
+        }
+        if let Some(remote_project) = remote_project
+            && gpui_remote_link_is_loopback(url)
+        {
+            self.open_remote_machine_loopback_link(url, remote_project, cx);
             return;
         }
         self.open_browser_url_from_renderer_command(
@@ -231,7 +267,7 @@ impl GhostexGpuiApp {
         // CDXC:SessionChat 2026-09-23 DECISION:
         // User: local folder links open in the system file explorer; remote folder links are browsed in this computer's Code view. This replaces the earlier explorer-only rule for remote folders. Since 2026-10-25 (runnable_links.rs) a folder macOS would launch, such as an app bundle, is shown in the file explorer instead of opened.
         if resolved.is_directory {
-            if gpui_path_is_launching_bundle(&resolved.file_path) {
+            if gpui_path_is_launching_bundle(&resolved.file_path) || self.gx_air_on() {
                 if let Err(message) = gpui_reveal_path_in_finder(&resolved.file_path) {
                     self.report_session_chat_file_open_failure(&message, cx);
                 }
@@ -274,6 +310,19 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.wants_strip_project() {
+            return self.in_project_of_strip(resolved.project_id.clone(), cx, |this, cx| {
+                this.open_resolved_project_file(
+                    resolved,
+                    line,
+                    column,
+                    requested_view,
+                    origin,
+                    window,
+                    cx,
+                );
+            });
+        }
         let file_path = resolved.file_path;
         let root = resolved.project_root;
         let session_project_id = Some(resolved.project_id);
@@ -290,6 +339,16 @@ impl GhostexGpuiApp {
                 shared_settings::SharedFileOpenTarget::Files
             }
             None => crate::app::native_docs::entry::local_file_open_target(&file_path),
+        };
+        // Gx Air has no Files or Code view, so a file opens in the app the computer has for it.
+        let target = match target {
+            shared_settings::SharedFileOpenTarget::Code
+            | shared_settings::SharedFileOpenTarget::Files
+                if self.gx_air_on() =>
+            {
+                shared_settings::SharedFileOpenTarget::SystemApp
+            }
+            target => target,
         };
         match &target {
             // HTML, SVG and PDF open in a browser by default (CDXC:SessionChat 2026-12-05 in
@@ -414,7 +473,8 @@ impl GhostexGpuiApp {
             };
             self.report_session_chat_file_opening("Files view", &file_path, cx);
             self.pending_docs_file_open = Some(relative_path);
-            self.native_docs.pending_origin = origin;
+            self.native_docs.pending_origin =
+                origin.and_then(|session| self.workspace_terminal_session_key(session));
             self.switch_workarea_from_hotkey(TitlebarMode::Manage, window, cx);
             self.mark_project_editor_mode_awake(TitlebarMode::Manage, cx);
             self.focus_project_editor_surface(TitlebarMode::Manage, window, cx);

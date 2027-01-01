@@ -2,8 +2,8 @@
 //! into still holds text they have not sent.
 //!
 //! CDXC:CefRuntime 2026-09-30 WHY:
-//! CEF's AudioHandler cannot answer "is this page playing": attaching one captures the page's
-//! audio streams instead of sending them to the speakers. The page is asked instead, over the
+//! CEF's AudioHandler cannot answer "is this page playing": it says when a page starts to be
+//! heard, never when that ends (shell/page_sound.rs), and an unsent text is not its business. The page is asked instead, over the
 //! DevTools protocol the appearance code already drives. Comparing form fields with their
 //! defaults does not work either, because React keeps an input's default in step with its value,
 //! so every page gets a listener that remembers the last field typed into, and the question asks
@@ -31,7 +31,28 @@ const PAGE_INPUT_TRACKER_SOURCE: &str = r#"(() => {
     const editable = field.isContentEditable
       || field.tagName === 'TEXTAREA'
       || (field.tagName === 'INPUT' && !skipped.has(String(field.type).toLowerCase()));
-    if (editable) window[key] = new WeakRef(field);
+    if (editable) {
+      window[key] = new WeakRef(field);
+      note(field);
+    }
+  }, true);
+  // Every field edited since the page loaded, for what closes the page
+  // (UNSENT_INPUT_QUESTION in app/open_outside.rs). A choice counts until its form is sent.
+  const edited = Symbol.for('ghostex.editedFields');
+  const isChoice = (field) => field.tagName === 'SELECT' || ['checkbox', 'radio', 'file'].includes(field.type);
+  function note(field) {
+    const fields = window[edited] || (window[edited] = []);
+    if (!fields.some((known) => known.deref() === field)) fields.push(new WeakRef(field));
+  }
+  addEventListener('change', (event) => {
+    const field = event.composedPath ? event.composedPath()[0] : event.target;
+    if (field instanceof Element && isChoice(field) && field.form) note(field);
+  }, true);
+  addEventListener('submit', (event) => {
+    window[edited] = (window[edited] || []).filter((known) => {
+      const field = known.deref();
+      return field && !(isChoice(field) && field.form === event.target);
+    });
   }, true);
 })();"#;
 
@@ -80,6 +101,8 @@ struct PageKeepAwakeProbe {
 }
 
 thread_local! {
+    /// Pages with a key typed into a field of a frame inside them since they loaded.
+    static TYPED_IN_FRAME: RefCell<std::collections::HashSet<c_int>> = RefCell::default();
     static PAGE_KEEP_AWAKE_PROBES: RefCell<HashMap<c_int, PageKeepAwakeProbe>> = RefCell::new(HashMap::new());
 }
 
@@ -149,13 +172,41 @@ pub(crate) fn install_page_input_tracker(browser: &cef::Browser) {
     );
 }
 
+/// A key on its way to `browser`. A frame of another site is out of reach for the page's own
+/// listener, so typing in one is remembered here.
+pub(crate) fn note_typed_in_frame(browser: &cef::Browser, event: &KeyEvent) {
+    let shortcut = cef::sys::cef_event_flags_t::EVENTFLAG_CONTROL_DOWN.0 as u32
+        | cef::sys::cef_event_flags_t::EVENTFLAG_COMMAND_DOWN.0 as u32;
+    // Space, digits, letters and signs; the keys below move about.
+    let types = event.windows_key_code == 0x20 || event.windows_key_code >= 0x30;
+    if event.focus_on_editable_field == 0 || !types || event.modifiers & shortcut != 0 {
+        return;
+    }
+    if browser
+        .focused_frame()
+        .is_some_and(|frame| frame.is_main() == 0)
+    {
+        TYPED_IN_FRAME.with(|typed| typed.borrow_mut().insert(browser.identifier()));
+    }
+}
+
+pub(crate) fn forget_typed_in_frame(browser_id: c_int) {
+    TYPED_IN_FRAME.with(|typed| typed.borrow_mut().remove(&browser_id));
+}
+
 pub(crate) fn forget_page_keep_awake_probe(browser_id: c_int) {
+    forget_typed_in_frame(browser_id);
     PAGE_KEEP_AWAKE_PROBES.with(|probes| {
         probes.borrow_mut().remove(&browser_id);
     });
 }
 
 impl CefBrowser {
+    /// Something was typed in a frame inside the page since it loaded.
+    pub fn typed_in_frame(&self) -> bool {
+        TYPED_IN_FRAME.with(|typed| typed.borrow().contains(&self.identifier()))
+    }
+
     /// The page's latest answer while it is fresh.
     pub fn page_keep_awake(&self) -> PageKeepAwake {
         let browser_id = self.identifier();
@@ -181,6 +232,24 @@ impl CefBrowser {
                 return PageKeepAwake::Release;
             }
             PageKeepAwake::Unknown
+        })
+    }
+
+    /// What the page itself said in the last `time`. Unlike `page_keep_awake`, a page that does not
+    /// answer is `None`: for a caller that would lose what the user typed there.
+    pub fn page_kept_awake_within(&self, time: Duration) -> Option<bool> {
+        PAGE_KEEP_AWAKE_PROBES.with(|probes| {
+            let (keep, at) = probes.borrow().get(&self.identifier())?.answer?;
+            (at.elapsed() < time).then_some(keep)
+        })
+    }
+
+    /// What the page itself said at or after `since`. Unlike `page_keep_awake`, never treats an
+    /// older answer from before `since` as fresh.
+    pub fn page_kept_awake_since(&self, since: Instant) -> Option<bool> {
+        PAGE_KEEP_AWAKE_PROBES.with(|probes| {
+            let (keep, at) = probes.borrow().get(&self.identifier())?.answer?;
+            (at >= since).then_some(keep)
         })
     }
 

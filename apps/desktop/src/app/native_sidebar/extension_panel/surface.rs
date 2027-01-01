@@ -230,7 +230,7 @@ impl GhostexGpuiApp {
                 };
                 div()
                     .pl(px(12.0 * appearance.scale))
-                    .mr(px(5.0 * appearance.scale))
+                    .mr(px(8.0 * appearance.scale))
                     .mb(px(10.0 * appearance.scale))
                     .child(self.render_native_extension_block(
                         &section.block,

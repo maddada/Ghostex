@@ -15,11 +15,12 @@ use super::super::super::store::store_gxserver_rpc;
 use super::ExtensionsTab;
 use super::data::{
     CatalogEntry, InstalledExtension, permission_description, permission_label, replace_installed,
+    websites_description,
 };
 use super::sections::error_banner;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    Window, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -36,6 +37,8 @@ pub(crate) struct FolderInstall {
     pub(crate) entry: CatalogEntry,
     /// The permissions the owner ticked; nothing is ticked at first.
     pub(crate) ticked: BTreeSet<String>,
+    /// The websites its page asks for are ticked; nothing is at first.
+    pub(crate) websites: bool,
     /// "Install its agent skill too" is ticked; nothing is at first.
     pub(crate) install_skill: bool,
     pub(crate) installing: bool,
@@ -46,13 +49,20 @@ pub(crate) struct FolderInstall {
 fn read_folder_manifest(folder: &Path) -> Result<Value, String> {
     let file = folder.join(MANIFEST_FILE);
     let text = std::fs::read_to_string(&file).map_err(|_| {
-        format!(
-            "{} has no {MANIFEST_FILE}, so it isn't a Ghostex extension.",
-            folder.display()
+        ghostex_i18n::tr_args(
+            "{folder} has no {file}, so it isn't a Ghostex extension.",
+            &[
+                ("folder", &folder.display().to_string()),
+                ("file", &MANIFEST_FILE),
+            ],
         )
     })?;
-    let manifest: Value = serde_json::from_str(&text)
-        .map_err(|error| format!("{MANIFEST_FILE} in that folder can't be read: {error}"))?;
+    let manifest: Value = serde_json::from_str(&text).map_err(|error| {
+        ghostex_i18n::tr_args(
+            "{file} in that folder can't be read: {error}",
+            &[("file", &MANIFEST_FILE), ("error", &error.to_string())],
+        )
+    })?;
     let named = |key: &str| {
         manifest
             .get(key)
@@ -60,8 +70,9 @@ fn read_folder_manifest(folder: &Path) -> Result<Value, String> {
             .is_some_and(|text| !text.trim().is_empty())
     };
     if !named("name") || !named("version") {
-        return Err(format!(
-            "{MANIFEST_FILE} in that folder has no name or version."
+        return Err(ghostex_i18n::tr_args(
+            "{file} in that folder has no name or version.",
+            &[("file", &MANIFEST_FILE)],
         ));
     }
     Ok(manifest)
@@ -129,6 +140,7 @@ impl ExtensionsTab {
             path,
             entry: CatalogEntry { raw: manifest },
             ticked: BTreeSet::new(),
+            websites: false,
             install_skill: false,
             installing: false,
             error: None,
@@ -161,6 +173,7 @@ impl ExtensionsTab {
             "approval": {
                 "version": entry.version(),
                 "permissions": install.ticked.iter().collect::<Vec<_>>(),
+                "allowedHosts": if install.websites { entry.allowed_hosts() } else { Vec::new() },
                 "backgroundProcess": entry.runs_background_process(),
                 "remoteUrl": entry.remote_url(),
                 "skill": install.install_skill && entry.skill_name().is_some(),
@@ -186,6 +199,7 @@ impl ExtensionsTab {
                                 .map(super::browser::skill_left_out_message);
                             replace_installed(&mut page.browser.installed, extension);
                             page.browser.folder_install = None;
+                            page.installed_changed(cx);
                         }
                         Ok(_) => {
                             if let Some(install) = page.browser.folder_install.as_mut() {
@@ -219,6 +233,7 @@ impl ExtensionsTab {
         let entry = install.entry.clone();
         let path = install.path.clone();
         let ticked = install.ticked.clone();
+        let websites_ticked = install.websites;
         let installing = install.installing;
         let error = install.error.clone();
         let m = p.modal;
@@ -287,7 +302,8 @@ impl ExtensionsTab {
             .into_any_element(),
         );
         let permissions = entry.permissions();
-        if permissions.is_empty() {
+        let websites = entry.allowed_hosts();
+        if permissions.is_empty() && websites.is_empty() {
             items.push(
                 div()
                     .text_size(px(13.0))
@@ -297,55 +313,33 @@ impl ExtensionsTab {
             );
         }
         for permission in permissions {
-            let checked = ticked.contains(&permission);
-            let label = v_flex()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(hsla(m.foreground))
-                        .child(permission_label(&permission)),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .line_height(px(20.0))
-                        .text_color(hsla(m.muted))
-                        .child(permission_description(&permission).to_string()),
-                )
-                .into_any_element();
             let key = permission.clone();
-            items.push(
-                div()
-                    .w_full()
-                    .p(px(12.0))
-                    .rounded(px(MODAL_RADIUS_SECTION))
-                    .border_1()
-                    .border_color(hsla(m.hairline))
-                    .bg(hsla(m.panel))
-                    .child(checkbox_control(
-                        p,
-                        gpui::SharedString::from(format!(
-                            "extension-folder-permission-{permission}"
-                        )),
-                        checked,
-                        Some(label),
-                        12.0,
-                        move |page: &mut Self, checked, _window, cx| {
-                            if let Some(install) = page.browser.folder_install.as_mut() {
-                                if checked {
-                                    install.ticked.insert(key.clone());
-                                } else {
-                                    install.ticked.remove(&key);
-                                }
-                                cx.notify();
-                            }
-                        },
-                        cx,
-                    ))
-                    .into_any_element(),
-            );
+            items.push(consent_tick(
+                p,
+                format!("extension-folder-permission-{permission}"),
+                permission_label(&permission),
+                permission_description(&permission).to_string(),
+                ticked.contains(&permission),
+                move |install, checked| {
+                    if checked {
+                        install.ticked.insert(key.clone());
+                    } else {
+                        install.ticked.remove(&key);
+                    }
+                },
+                cx,
+            ));
+        }
+        if !websites.is_empty() {
+            items.push(consent_tick(
+                p,
+                "extension-folder-websites".into(),
+                ghostex_i18n::tr("Connect to websites").to_string(),
+                websites_description(&websites),
+                websites_ticked,
+                |install, checked| install.websites = checked,
+                cx,
+            ));
         }
         if let Some(skill) = entry.skill_name() {
             let installed_already = self.browser.installed.iter().any(|extension| {
@@ -381,7 +375,10 @@ impl ExtensionsTab {
             items.push(notice(
                 super::super::super::fields::icon::ALERT_TRIANGLE,
                 "Loads a remote website".into(),
-                format!("It opens {url}, which sees whatever you type into it."),
+                ghostex_i18n::tr_args(
+                    "It opens {url}, which sees whatever you type into it.",
+                    &[("url", &url)],
+                ),
             ));
         }
         if let Some(error) = error {
@@ -416,6 +413,7 @@ impl ExtensionsTab {
             .occlude()
             .w(px(520.0))
             .max_w(window.viewport_size().width - px(32.0))
+            .max_h(window.viewport_size().height - px(32.0))
             .p(px(MODAL_WINDOW_PADDING))
             .gap(px(MODAL_SECTION_GAP))
             .font_family(MODAL_UI_FONT)
@@ -425,10 +423,10 @@ impl ExtensionsTab {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(modal_header(
                 &m,
-                format!("Install {title} from a folder?"),
+                ghostex_i18n::tr_args("Install {title} from a folder?", &[("title", &title)]),
                 Some("It isn't from the Ghostex store, so nobody has reviewed it. Tick only what you trust it with; it gets nothing you leave unticked."),
             ))
-            .child(v_flex().w_full().gap(px(8.0)).children(items))
+            .child(consent_list("extension-folder-consent-list", items))
             .child(modal_footer(vec![cancel, confirm]))
             .into_any_element();
         Some(super::super::super::fields::settings_dialog_overlay(
@@ -439,6 +437,71 @@ impl ExtensionsTab {
             cx,
         ))
     }
+}
+
+/// The rows of an install consent. They scroll while the title and the buttons stay in sight, so an
+/// extension that asks for a lot can still be installed in a small window.
+pub(super) fn consent_list(id: &'static str, rows: Vec<AnyElement>) -> AnyElement {
+    v_flex()
+        .id(id)
+        .w_full()
+        .min_h_0()
+        .overflow_y_scroll()
+        .gap(px(8.0))
+        .children(rows.into_iter().map(|row| div().flex_shrink_0().child(row)))
+        .into_any_element()
+}
+
+/// One thing the owner may tick for a folder's extension.
+fn consent_tick(
+    p: &SettingsPalette,
+    id: String,
+    title: String,
+    description: String,
+    checked: bool,
+    on_change: impl Fn(&mut FolderInstall, bool) + 'static,
+    cx: &mut Context<ExtensionsTab>,
+) -> AnyElement {
+    let m = p.modal;
+    let label = v_flex()
+        .min_w_0()
+        .child(
+            div()
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .text_color(hsla(m.foreground))
+                .child(crate::app::window::native_modal_kit::tr_text(title)),
+        )
+        .child(
+            div()
+                .text_size(px(13.0))
+                .line_height(px(20.0))
+                .text_color(hsla(m.muted))
+                .child(crate::app::window::native_modal_kit::tr_text(description)),
+        )
+        .into_any_element();
+    div()
+        .w_full()
+        .p(px(12.0))
+        .rounded(px(MODAL_RADIUS_SECTION))
+        .border_1()
+        .border_color(hsla(m.hairline))
+        .bg(hsla(m.panel))
+        .child(checkbox_control(
+            p,
+            gpui::SharedString::from(id),
+            checked,
+            Some(label),
+            12.0,
+            move |page: &mut ExtensionsTab, checked, _window, cx| {
+                if let Some(install) = page.browser.folder_install.as_mut() {
+                    on_change(install, checked);
+                    cx.notify();
+                }
+            },
+            cx,
+        ))
+        .into_any_element()
 }
 
 /// The install cards' question for an extension that ships an agent skill: a box to tick (off at
@@ -466,9 +529,7 @@ pub(super) fn skill_choice(
                 .text_size(px(13.0))
                 .line_height(px(20.0))
                 .text_color(hsla(m.muted))
-                .child(format!(
-                    "Adds the {skill} skill to your coding agents. Uninstalling the extension removes it."
-                )),
+                .child(ghostex_i18n::tr_args("Adds the {skill} skill to your coding agents. Uninstalling the extension removes it.", &[("skill", &skill)])),
         )
         .into_any_element();
     div()

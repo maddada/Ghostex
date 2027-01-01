@@ -82,6 +82,7 @@ fn secret_line_row(line: &SecretLine) -> Option<ChatRow> {
         message_number: None,
         message_ref: None,
         held_notes: None,
+        user_wrote: false,
         compaction: None,
     }))
 }

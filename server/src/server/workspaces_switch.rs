@@ -90,7 +90,7 @@ pub(crate) fn publish_presentation_snapshot(
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let _sequence = lock_presentation_event_sequence(state)?;
     let sessions = repository.list_presentation_sessions()?;
-    let snapshot = build_snapshot_locked(
+    let snapshot = build_snapshot(
         state,
         &db,
         &state.metadata.server_id,

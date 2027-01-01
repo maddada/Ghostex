@@ -19,7 +19,7 @@ use ureq::unversioned::transport::{
 use ureq::{Body, Error, Timeout};
 
 /// CDXC:Build 2026-10-26 WHY: gxserver moved from ureq 2 to ureq 3, whose defaults differ: ureq 3 sends requests to the proxy named in `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` (ureq 2 here never read them, and a proxy would swallow the loopback calls to gxserver, OpenCode and Executor), follows 10 redirects instead of 5, and has no connect timeout instead of 30 seconds. Every agent starts from this builder so those stay as they were; the one caller that wants the environment's proxy (agent_cli/latest.rs) sets it back.
-pub(crate) fn config() -> ConfigBuilder<AgentScope> {
+pub fn config() -> ConfigBuilder<AgentScope> {
     ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(5)
@@ -29,11 +29,11 @@ pub(crate) fn config() -> ConfigBuilder<AgentScope> {
 /// Connector that rejects TCP loopback self-connections (Linux simultaneous open, #1243) while
 /// delegating non-loopback, HTTPS, and proxied connections to `DefaultConnector`.
 #[derive(Debug, Default)]
-pub(crate) struct SafeLoopbackConnector {
+pub struct SafeLoopbackConnector {
     fallback: DefaultConnector,
 }
 
-pub(crate) fn connector() -> SafeLoopbackConnector {
+pub fn connector() -> SafeLoopbackConnector {
     SafeLoopbackConnector::default()
 }
 
@@ -43,45 +43,53 @@ pub(crate) fn build_agent(config: Config) -> ureq::Agent {
 
 /// The shared agent for one-off requests (what `ureq::get` and `ureq::post` were). An error
 /// status comes back as `Error::StatusCode`.
-pub(crate) fn agent() -> &'static ureq::Agent {
+pub fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| build_agent(config().build()))
 }
 
 /// The shared agent for callers that read an error answer's body or headers themselves: every
 /// status comes back as a response.
-pub(crate) fn answering_agent() -> &'static ureq::Agent {
+pub fn answering_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| build_agent(config().http_status_as_error(false).build()))
 }
 
 /// ureq 2's `into_json`: the whole body, with no size limit. ureq 3's `read_json` stops at 10 MB,
 /// which an OpenCode session or a release catalog can pass.
-pub(crate) fn read_json<T: DeserializeOwned>(response: Response<Body>) -> serde_json::Result<T> {
+pub fn read_json<T: DeserializeOwned>(response: Response<Body>) -> serde_json::Result<T> {
     serde_json::from_reader(response.into_body().into_reader())
 }
 
 /// A response header as text.
-pub(crate) fn header<'a>(response: &'a Response<Body>, name: &str) -> Option<&'a str> {
+pub fn header<'a>(response: &'a Response<Body>, name: &str) -> Option<&'a str> {
     response.headers().get(name)?.to_str().ok()
 }
 
 /// The request never reached the server: the name did not resolve, nothing accepted the
-/// connection, or the TLS handshake failed (ureq 2's `Dns`/`ConnectionFailed` kinds).
+/// connection, the proxy could not be reached, or the TLS handshake failed (ureq 2's
+/// `Dns`/`ConnectionFailed` kinds). Never returns `true` after TCP connected and request bytes
+/// may have been sent, so non-idempotent callers (`connected_computers/relay.rs`) can safely fall
+/// back when this is true.
 pub(crate) fn never_connected(error: &Error) -> bool {
     match error {
         Error::HostNotFound
         | Error::ConnectionFailed
+        | Error::ConnectProxyFailed(_)
         | Error::Tls(_)
         | Error::Rustls(_)
         | Error::Timeout(Timeout::Resolve | Timeout::Connect) => true,
-        Error::Io(io) => matches!(
-            io.kind(),
-            std::io::ErrorKind::ConnectionRefused
-                | std::io::ErrorKind::AddrNotAvailable
-                | std::io::ErrorKind::NetworkUnreachable
-                | std::io::ErrorKind::HostUnreachable
-        ),
+        Error::Io(io) => {
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::AddrNotAvailable
+                    | std::io::ErrorKind::NetworkUnreachable
+                    | std::io::ErrorKind::HostUnreachable
+            ) || io
+                .to_string()
+                .contains("failed to lookup address information")
+        }
         _ => false,
     }
 }
@@ -176,7 +184,7 @@ fn is_retryable_addr_error(error: &io::Error) -> bool {
     )
 }
 
-pub(crate) struct LoopbackTcpTransport {
+pub struct LoopbackTcpTransport {
     stream: Arc<TcpStream>,
     buffers: LazyBuffers,
     timeout_write: Option<Duration>,
@@ -306,5 +314,97 @@ impl Transport for LoopbackTcpTransport {
         );
         let _ = stream.set_nonblocking(false);
         open
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn never_connected_classifies_connect_vs_post_connect_errors() {
+        for error in [
+            Error::HostNotFound,
+            Error::ConnectionFailed,
+            Error::ConnectProxyFailed("proxy refused".to_string()),
+            Error::Timeout(Timeout::Resolve),
+            Error::Timeout(Timeout::Connect),
+            Error::Io(io::Error::from(io::ErrorKind::ConnectionRefused)),
+            Error::Io(io::Error::from(io::ErrorKind::NetworkUnreachable)),
+            Error::Io(io::Error::from(io::ErrorKind::HostUnreachable)),
+            Error::Io(io::Error::from(io::ErrorKind::AddrNotAvailable)),
+            Error::Io(io::Error::other(
+                "failed to lookup address information: Temporary failure in name resolution",
+            )),
+        ] {
+            assert!(never_connected(&error), "expected never_connected: {error}");
+        }
+
+        for error in [
+            Error::StatusCode(404),
+            Error::StatusCode(403),
+            Error::StatusCode(500),
+            Error::Timeout(Timeout::RecvResponse),
+            Error::Timeout(Timeout::RecvBody),
+            Error::Timeout(Timeout::Global),
+            Error::BodyStalled,
+            Error::Io(io::Error::from(io::ErrorKind::NetworkDown)),
+            Error::Io(io::Error::from(io::ErrorKind::UnexpectedEof)),
+            Error::Io(io::Error::from(io::ErrorKind::ConnectionReset)),
+            Error::Io(io::Error::from(io::ErrorKind::TimedOut)),
+        ] {
+            assert!(
+                !never_connected(&error),
+                "expected !never_connected: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn never_connected_against_local_listener() {
+        let closed = TcpListener::bind("127.0.0.1:0").expect("bind closed port probe");
+        let closed_port = closed.local_addr().expect("closed addr").port();
+        drop(closed);
+
+        let err = agent()
+            .get(&format!("http://127.0.0.1:{closed_port}/test"))
+            .call()
+            .expect_err("closed port must fail");
+        assert!(
+            never_connected(&err),
+            "refused port should be never_connected: {err}"
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
+        let port = listener.local_addr().expect("listener addr").port();
+        let handle = std::thread::spawn(move || {
+            for reply in [
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".as_slice(),
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".as_slice(),
+                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n".as_slice(),
+                b"".as_slice(),
+            ] {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0_u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    if !reply.is_empty() {
+                        let _ = stream.write_all(reply);
+                    }
+                }
+            }
+        });
+
+        for label in ["404", "403", "500", "fin-before"] {
+            let err = agent()
+                .get(&format!("http://127.0.0.1:{port}/{label}"))
+                .call()
+                .expect_err("expected error");
+            assert!(
+                !never_connected(&err),
+                "{label} must not be never_connected (post-connect safety): {err}"
+            );
+        }
+        let _ = handle.join();
     }
 }

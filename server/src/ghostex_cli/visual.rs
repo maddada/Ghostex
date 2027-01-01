@@ -1,10 +1,12 @@
 //! `ghostex visual`: draw a ```visual block to a PNG so an agent can look at it before replying
-//! (`check`), write a Live page from a short spec (`build`, visual_page_build.rs), write a page as
+//! (`check`), write a Live page from a short spec (`build`, visual_page_build.rs), list the
+//! ready-made parts of one (`parts`, visual_pages/parts/guide.rs), write a page as
 //! an exported page (`export`, visual_export.rs), and print the guide (`guide`, visual_guide.rs).
 //!
 //! CDXC:SessionChat 2026-10-06 SEE-ALSO:
 //! The block is laid out by packages/gx-visual, the same crate every chat client draws with (apps/desktop/src/app/native_chat/visual.rs, apps/mobile/app/src/chat/native/transcript/VisualBlock.tsx), so the check shows what the reader will see. server/src/ghostex_cli/visual_guide.md tells agents to run it.
 
+use super::visual_options::{parse_check, CheckOptions};
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
@@ -36,6 +38,11 @@ pub fn visual_command(args: &[String]) -> CliResult<()> {
         }
         "check" => check_command(rest),
         "build" => crate::ghostex_cli::visual_page_build::build_command(rest),
+        "parts" | "part" => {
+            let answer = crate::visual_pages::parts_guide(rest).map_err(CliError::Other)?;
+            println!("{answer}");
+            Ok(())
+        }
         "export" => crate::ghostex_cli::visual_export::export_command(rest),
         "install-skill" => skills::install_visuals_skill_command(rest),
         "guide" => crate::ghostex_cli::visual_guide::guide_command(rest),
@@ -45,109 +52,6 @@ pub fn visual_command(args: &[String]) -> CliResult<()> {
             usage::visuals_usage()
         ))),
     }
-}
-
-struct CheckOptions {
-    file: String,
-    /// `None` when `--width` was not given: a block is drawn at [`DEFAULT_WIDTH`], a page is
-    /// checked at a phone's width and a computer's.
-    width: Option<f32>,
-    /// `--text-scale P` (a percent): a page's text drawn larger, the way a phone's font size
-    /// setting does. Pages only.
-    text_scale: Option<f64>,
-    light: bool,
-    out: Option<PathBuf>,
-    approved_folder: Option<String>,
-    /// `--screens`: also check every named screen of the page's working example. Pages only.
-    screens: bool,
-}
-
-fn parse_check(args: &[String]) -> CliResult<Option<CheckOptions>> {
-    let mut file: Option<String> = None;
-    let mut width = None;
-    let mut text_scale = None;
-    let mut light = false;
-    let mut screens = false;
-    let mut out = None;
-    let mut approved_folder = None;
-    let mut index = 0;
-    while index < args.len() {
-        let arg = args[index].as_str();
-        let value = |index: usize| {
-            args.get(index + 1)
-                .cloned()
-                .ok_or_else(|| CliError::Other(format!("{arg} needs a value.")))
-        };
-        match arg {
-            "-h" | "--help" => return Ok(None),
-            "--light" => light = true,
-            "--screens" => screens = true,
-            "--dark" => light = false,
-            "--width" => {
-                let text = value(index)?;
-                width = text
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|width| width.is_finite() && *width > 0.0)
-                    .ok_or_else(|| {
-                        CliError::Other(format!("--width takes a number, not {text:?}."))
-                    })
-                    .map(Some)?;
-                index += 1;
-            }
-            "--text-scale" => {
-                let text = value(index)?;
-                text_scale = text
-                    .trim_end_matches('%')
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|percent| percent.is_finite() && (50.0..=300.0).contains(percent))
-                    .ok_or_else(|| {
-                        CliError::Other(format!(
-                            "--text-scale takes a percent from 50 to 300 (130 for large text), not {text:?}."
-                        ))
-                    })
-                    .map(|percent| Some(percent / 100.0))?;
-                index += 1;
-            }
-            // Appended by gxserver only for a folder-scoped approval. Older CLIs
-            // reject the unknown flag before writing anything.
-            "--new-png-in" => {
-                approved_folder = Some(value(index)?);
-                index += 1;
-            }
-            "--out" => {
-                out = Some(PathBuf::from(value(index)?));
-                index += 1;
-            }
-            flag if flag.starts_with("--") => {
-                return Err(CliError::Other(format!("Unknown option {flag}.")));
-            }
-            path => {
-                if file.replace(path.to_string()).is_some() {
-                    return Err(CliError::Other(
-                        "visual check takes one file (or - for stdin).".to_string(),
-                    ));
-                }
-            }
-        }
-        index += 1;
-    }
-    let file = file.ok_or_else(|| {
-        CliError::Other(
-            "visual check needs the block's JSON or a page: ghostex visual check <file.json|-|page.html> [--width N] [--text-scale P] [--light] [--out file.png]"
-                .to_string(),
-        )
-    })?;
-    Ok(Some(CheckOptions {
-        file,
-        width,
-        text_scale,
-        light,
-        out,
-        approved_folder,
-        screens,
-    }))
 }
 
 /// The block's text, and whether it came fenced as ```questions.
@@ -375,7 +279,7 @@ fn report_question_form(
 /// compaction). Says nothing outside an agent session or when gxserver cannot be asked.
 ///
 /// CDXC:SessionChat 2026-11-12 WHY:
-/// Issue #579: a coordinator reused tags it had already asked and the user had answered, `visual check` passed, and the reused questions drew as answered, so neither side knew the work had stopped. The chat now treats a reused tag as a new question (gx-chat-core's `asks_alike`), and the check names the reuse and the next free tag (server/src/session_chat_open_questions.rs `read_question_tags`).
+/// Issue #579: a coordinator reused tags it had already asked and the user had answered, `visual check` passed, and the reused questions drew as answered, so neither side knew the work had stopped. The chat now treats a reused tag as a new question (gx-chat-core's `asks_alike`), and the check names the reuse and the next free tag (server/src/session_chat_open_questions/asked_tags.rs `read_question_tags`).
 ///
 /// CDXC:Coordinators 2026-11-25 WHY:
 /// A form or page tag that a work item's own ask (or a Needs you to-do) already holds is an error,
@@ -451,9 +355,13 @@ fn check_command(args: &[String]) -> CliResult<()> {
         println!("{}", usage::visuals_usage());
         return Ok(());
     };
-    if visual_page_check::is_page_file(&options.file) {
+    // The list of a page made of parts is checked as the page it becomes.
+    let built = super::visual_page_build::page_of_parts(&options.file)?;
+    let built = built.map(|path| path.to_string_lossy().into_owned());
+    let file = built.as_ref().unwrap_or(&options.file);
+    if visual_page_check::is_page_file(file) {
         return visual_page_check::check_page_command(
-            &options.file,
+            file,
             options.width.map(|width| width.round().max(1.0) as u32),
             options.text_scale,
             options.light,
@@ -508,16 +416,4 @@ fn check_command(args: &[String]) -> CliResult<()> {
         out.display()
     );
     Ok(())
-}
-
-#[cfg(unix)]
-/// Require one unambiguous output, parsed just as it will be for execution.
-pub(crate) fn check_output(args: &[String]) -> Option<usize> {
-    let options = parse_check(args).ok()??;
-    let mut indices = args.iter().enumerate().filter(|(_, arg)| *arg == "--out");
-    let index = indices.next()?.0 + 1;
-    (indices.next().is_none()
-        && options.approved_folder.is_none()
-        && options.out?.to_str()? == args.get(index)?)
-    .then_some(index)
 }

@@ -9,6 +9,7 @@ mod import;
 mod item;
 mod item_page;
 mod playbook;
+mod progress_page;
 mod read_grants;
 mod request_rows;
 mod setup;
@@ -20,6 +21,7 @@ mod upgrade;
 mod usage_room;
 mod work_pick;
 
+pub(crate) use command::target_coordinator;
 pub(super) use command::{
     asking_conversation, create_coordinator_from, run, target_coordinator as target_session,
 };

@@ -1,6 +1,6 @@
 //! `SettingsSidebarNavigation`: the two-column Settings sidebar (CDXC:Settings 2026-12-02 and
-//! 2026-12-05 at `RailTier` in model.rs): a narrow icon rail on the left for the seven groups and
-//! the three pages that stand on it alone (Updates and Experience on top, About at the bottom),
+//! 2026-12-05 at `RailTier` in model.rs): a narrow icon rail on the left for the groups and
+//! the three pages that stand on it alone (Updates and General on top, About at the bottom),
 //! beside a sub-page list of the selected group's pages with full labels (none for a page that
 //! stands alone), plus expandable Hotkeys sections (titles
 //! navigate, only the chevrons expand: CDXC:Settings 2026-09-12 DECISION). The Installed fold is
@@ -9,7 +9,7 @@
 //! search.rs): advanced rows fold at the bottom of their page.
 use super::super::native_modal_kit::*;
 use super::catalog::{module, settings_catalog};
-use super::fields::settings_icon;
+use super::fields::{settings_icon, settings_text_width};
 use super::model::{RailTier, SettingsTabId};
 use super::palette::SettingsPalette;
 use super::search::{SectionSearch, should_show_section, title_matches};
@@ -19,15 +19,16 @@ use crate::fold_motion::{FoldMotion, fold_duration, render_fold};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 /// Keep the combined sidebar budget fixed so the content column and Extensions cards agree.
 pub(crate) const RAIL_WIDTH: f32 = 246.0;
-/// Leave 66 logical pixels for "Extensions" and "Experience" after borders and both insets.
+/// Leave 66 logical pixels for "Extensions" after borders and both insets.
 const ICON_RAIL_WIDTH: f32 = 76.0;
 /// Space before a standalone page, including its gap. Borrow from the gap so widening
 /// the icons leaves the page and search field in place even in a narrow window.
@@ -37,7 +38,11 @@ const DUAL_NAV_GAP: f32 = 6.0;
 /// The tighter panel and row insets preserve the page labels' text width.
 const SUB_RAIL_WIDTH: f32 = RAIL_WIDTH - ICON_RAIL_WIDTH - DUAL_NAV_GAP;
 
-/// A rail section (a Hotkeys section) with its third-level rows.
+/// The first category of Settings > Hotkeys (tabs/hotkeys/most_used.rs), in no catalog section.
+pub(crate) const MOST_USED_HOTKEYS: &str = "hotkeysMostUsed";
+pub(crate) const MOST_USED_HOTKEYS_TITLE: &str = "Most used";
+
+/// A rail section (a Hotkeys category) with its third-level rows.
 pub(crate) struct RailSection {
     pub(crate) id: String,
     pub(crate) title: String,
@@ -93,6 +98,20 @@ pub(crate) fn hotkey_section_searches(
                     "Next Session and Previous Session jump over sleeping sessions in the sidebar.",
                 ));
             }
+            if id == ghostex_settings_catalog::swipe_keys::SECTION_ID {
+                let group = ghostex_settings_catalog::swipe_keys::group(
+                    ghostex_settings_catalog::Platform::current(),
+                );
+                rows.extend(
+                    super::catalog::section_def(&group)
+                        .settings
+                        .into_iter()
+                        .filter(|row| hotkey_shown(&row.key)),
+                );
+                if rows.is_empty() {
+                    return None;
+                }
+            }
             let section_ids = section.get("ids")?.as_array()?;
             for hotkey_id in section_ids {
                 let hotkey_id = hotkey_id.as_str()?;
@@ -105,7 +124,7 @@ pub(crate) fn hotkey_section_searches(
                         title: definition.title.clone(),
                         subtitle: definition.description.clone(),
                         options: vec![super::catalog::SettingOption {
-                            label: definition.default_key.clone(),
+                            label: definition.default_key_words.clone(),
                             value: definition.default_key.clone(),
                         }],
                         keywords: ghostex_settings_catalog::search_keywords(&definition.id)
@@ -134,30 +153,41 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
     let active_tab = store.active_tab();
     let general = store.general_search();
     let hotkey_sections = store.cached_hotkey_searches();
-    let active_hotkey = store
-        .active_section(SettingsTabId::Hotkeys)
-        .unwrap_or_else(|| "general".to_string());
-    let visible_hotkey_sections: Vec<RailSection> = hotkey_sections
-        .iter()
-        .filter(|(_, _, result)| should_show_section(result, None))
-        .map(|(id, title, _)| RailSection {
-            id: id.clone(),
-            title: title.clone(),
-            active: active_tab == SettingsTabId::Hotkeys && active_hotkey == *id,
-            subsections: Vec::new(),
-        })
+    // A search shows its matches in every category, so there the one in view is marked.
+    let active_hotkey = if searching {
+        store.active_section(SettingsTabId::Hotkeys)
+    } else {
+        Some(store.hotkey_category().to_string())
+    };
+    let hotkey_row = |id: &str, title: &str| RailSection {
+        id: id.to_string(),
+        title: title.to_string(),
+        active: active_tab == SettingsTabId::Hotkeys && active_hotkey.as_deref() == Some(id),
+        subsections: Vec::new(),
+    };
+    let visible_hotkey_sections: Vec<RailSection> = (!searching)
+        .then(|| hotkey_row(MOST_USED_HOTKEYS, MOST_USED_HOTKEYS_TITLE))
+        .into_iter()
+        .chain(
+            hotkey_sections
+                .iter()
+                .filter(|(_, _, result)| should_show_section(result, None))
+                .map(|(id, title, _)| hotkey_row(id, title)),
+        )
         .collect();
     let has_matches = |tab: SettingsTabId, sections: &[RailSection]| -> bool {
         if !searching {
             return true;
         }
         match tab {
-            // The Interface pages: one catalog section each (CDXC:Settings 2026-11-18 in model.rs).
             SettingsTabId::Theme => general.subsection_visible("theming"),
-            SettingsTabId::TextFonts => general.subsection_visible("textFonts"),
-            SettingsTabId::SizeZoom => general.subsection_visible("sizeZoom"),
-            SettingsTabId::WindowLayout => general.subsection_visible("windowLayout"),
             SettingsTabId::Hotkeys => !sections.is_empty(),
+            tab if tab.is_devices_page() => super::tabs::remote::search_page_sections(store)
+                .is_none_or(|found| {
+                    found
+                        .iter()
+                        .any(|section| SettingsTabId::devices_page_of(section) == Some(tab))
+                }),
             other => match other.general_group() {
                 Some(group) => general.group_visible(group),
                 None => store.tab_search(other).has_matches(),
@@ -166,28 +196,10 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
     };
     SettingsTabId::RAIL_ORDER
         .into_iter()
-        // OS Integration, Connectors and Debugging keep their own gate under their built-in
-        // extension switch (CDXC:Extensions 2026-10-19 in official_extensions.rs).
-        //
-        // CDXC:Settings 2026-10-29 DECISION:
-        // User (Q745, "rows only"): "Never hide pages; only rows inside pages". Show Advanced never takes a page out of this rail, so Workspaces, Cloud Boxes, Open In, OS Integration and Debugging stay listed whether it is on or off; it only shows or hides rows inside pages. This supersedes the 2026-09-26 decision (Debugging) and Q36-Q38 of 2026-10-21 (the other four) that took those pages out of the rail while it was off.
-        .filter(|tab| {
-            store.built_in_extension_allows_page(*tab)
-                && match tab {
-                    SettingsTabId::OsIntegration => store.os_integration_visible(),
-                    SettingsTabId::Connectors => store.connectors_visible(),
-                    SettingsTabId::Collab => store.collab_installed(),
-                    // CDXC:Settings 2026-12-12 DECISION:
-                    // User (Q1459, after the Layout row went and every row left on Window & Layout was a Power User Flag): "just hide window & layouts when on chill/regular from the sidebar". An exception to the 2026-10-29 rule above: this page is listed only while it shows its Power User Flags (Experience on Advanced, or one of its flags changed from its default), or while a search finds Close buttons (CDXC:Settings 2026-12-22 in packages/settings-catalog/src/power_user_flags.rs).
-                    SettingsTabId::WindowLayout => store.window_layout_listed(),
-                    // Browser profiles are the built-in browser's (CDXC:CefRuntime 2026-12-08 in
-                    // tabs/general/web_runtime.rs).
-                    SettingsTabId::BrowserProfiles => {
-                        !super::tabs::general::web_runtime::built_in_browser_removed()
-                    }
-                    _ => true,
-                }
-        })
+        // Only the pages that matter now (CDXC:Settings 2026-12-27 DECISION in page_listing.rs).
+        // CDXC:Settings 2026-10-29 DECISION (Q745, "Never hide pages; only rows inside pages") was
+        // about Show Advanced: Power User Flags still never take a page out of this rail.
+        .filter(|tab| store.page_listed(*tab))
         .filter_map(|tab| {
             let sections = match tab {
                 SettingsTabId::Hotkeys => {
@@ -216,11 +228,20 @@ pub(crate) struct RailState {
     pub(crate) expanded_pages: HashMap<SettingsTabId, bool>,
     pub(crate) expanded_sections: HashMap<String, bool>,
     folds: RefCell<HashMap<String, FoldMotion>>,
+    /// The open group and the icon rail's height when the group was last brought into view.
+    shown_group: Cell<(Option<RailTier>, Pixels)>,
+    /// The window's height in the last frame.
+    window_height: Cell<Pixels>,
 }
 
 impl RailState {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether `tab`'s sections are listed under it. They are until its chevron folds them.
+    fn page_expanded(&self, tab: SettingsTabId) -> bool {
+        self.expanded_pages.get(&tab).copied().unwrap_or(true)
     }
 
     /// How open fold `key` is drawn this frame (0 to 1) and whether its content is drawn, for a
@@ -274,20 +295,10 @@ fn rail_fold(
     )
 }
 
-/// The selected group's heading at the top of the sub-page list (sentence case, matching
-/// CDXC:Settings 2026-11-08).
-pub(crate) fn rail_heading(p: &SettingsPalette, title: &'static str) -> AnyElement {
-    div()
-        .w_full()
-        .min_w_0()
-        .pl(px(SUB_RAIL_ROW_PADDING_X))
-        .pb(px(4.0))
-        .text_size(px(UI_TEXT_SMALL))
-        .line_height(px(16.0))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(hsla(p.muted))
-        .child(ghostex_i18n::tr(title))
-        .into_any_element()
+/// The fill of the open group on the icon rail and of the open page in the list beside it: three
+/// times the hover wash, the fill a dropdown's chosen row has, so it stands out on light and dark.
+fn rail_selected_fill(p: &SettingsPalette) -> gpui::Rgba {
+    p.foreground_alpha(0.12)
 }
 
 /// CDXC:Settings 2026-09-12 DECISION:
@@ -308,7 +319,6 @@ pub(crate) fn rail_page(
     expanded: bool,
     press: BoundPress,
 ) -> gpui::Div {
-    let accent = p.raised_hover;
     let wash = ui_hover_wash(p.foreground);
     let resting = p.foreground_alpha(0.82);
     let fill_when_active = active && !expanded;
@@ -317,13 +327,15 @@ pub(crate) fn rail_page(
         .min_w_0()
         .gap(px(2.0))
         .rounded(px(MODAL_RADIUS_CONTROL))
-        .when(fill_when_active, |this| this.bg(hsla(accent)))
+        .when(fill_when_active, |this| {
+            this.bg(hsla(rail_selected_fill(p)))
+        })
         // CDXC:DesignSystem 2026-12-08: page, section and subsection names all show the UI
         // scale's one hover wash; the picked page keeps its stronger fill.
         .when(!expanded && !fill_when_active, |this| {
             this.hover(move |this| this.bg(hsla(wash)))
         })
-        .child(
+        .child(rail_stop(
             h_flex()
                 .id(SharedString::from(format!("rail-page-{}", id)))
                 .role(gpui::Role::Button)
@@ -339,7 +351,7 @@ pub(crate) fn rail_page(
                 .items_center()
                 .rounded(px(6.0))
                 .cursor_pointer()
-                .text_size(px(13.0))
+                .text_size(px(page_name_size(ghostex_i18n::tr(title))))
                 .line_height(px(18.0))
                 .text_color(hsla(if active { p.foreground } else { resting }))
                 .when(active, |this| this.font_weight(FontWeight::MEDIUM))
@@ -353,8 +365,53 @@ pub(crate) fn rail_page(
                     div()
                         .min_w_0()
                         .whitespace_normal()
-                        .child(ghostex_i18n::tr(title).to_owned()),
+                        .child(page_name_lines(ghostex_i18n::tr(title))),
                 ),
+            p,
+        ))
+}
+
+/// The letters of a page's name in the list: a little smaller for a word that would break in two at
+/// the list's width (German "Benachrichtigungen").
+fn page_name_size(name: &str) -> f32 {
+    let long = |word: &str| word.chars().count() >= 18;
+    if name.split([' ', '-']).any(long) {
+        12.0
+    } else {
+        13.0
+    }
+}
+
+/// How many full-width letters fit on one line of the page list.
+const FULL_WIDTH_LETTERS: usize = 9;
+
+/// A page's name for the list. A long name in Japanese has no spaces and would break in the middle
+/// of a word (バックグラウンドモ|デル), so it breaks before its last word.
+fn page_name_lines(name: &str) -> String {
+    let letters: Vec<char> = name.chars().collect();
+    if letters.len() <= FULL_WIDTH_LETTERS || letters.iter().any(|letter| *letter < '\u{3040}') {
+        return name.to_owned();
+    }
+    let hiragana = |letter: char| ('\u{3040}'..='\u{309f}').contains(&letter);
+    let word_starts = |at: usize| {
+        (hiragana(letters[at - 1]) && !hiragana(letters[at]))
+            || ["モデル", "モード"]
+                .iter()
+                .any(|word| letters[at..].iter().copied().eq(word.chars()))
+    };
+    (letters.len() - FULL_WIDTH_LETTERS..=FULL_WIDTH_LETTERS.min(letters.len() - 1))
+        .rev()
+        .find(|at| word_starts(*at))
+        .map_or_else(
+            || name.to_owned(),
+            |at| {
+                let (first, last) = letters.split_at(at);
+                format!(
+                    "{}\n{}",
+                    first.iter().collect::<String>(),
+                    last.iter().collect::<String>()
+                )
+            },
         )
 }
 
@@ -363,22 +420,16 @@ fn render_page(
     shell: &GpuiSettingsModalWindow,
     p: &SettingsPalette,
     page: RailPage,
-    active_tab: SettingsTabId,
+    active: bool,
     cx: &mut Context<GpuiSettingsModalWindow>,
 ) -> AnyElement {
     let wash = ui_hover_wash(p.foreground);
     let dim = p.rail_dim();
     let tab = page.tab;
-    let expanded = shell
-        .rail
-        .expanded_pages
-        .get(&tab)
-        .copied()
-        .unwrap_or(false);
+    let expanded = shell.rail.page_expanded(tab);
     let has_sections = !page.sections.is_empty();
     let page_fold_key = format!("page:{}", tab.id());
     let (page_fraction, page_present) = shell.rail.fold(&page_fold_key, has_sections && expanded);
-    let active = active_tab == tab;
     let row = rail_page(
         p,
         tab.id(),
@@ -398,7 +449,10 @@ fn render_page(
                     tab.id()
                 )))
                 .role(gpui::Role::Button)
-                .aria_label(format!("{} sections", tab.title()))
+                .aria_label(ghostex_i18n::tr_args(
+                    "{title} sections",
+                    &[("title", &tab.title())],
+                ))
                 .aria_expanded(expanded)
                 .flex_shrink_0()
                 .size(px(32.0))
@@ -408,12 +462,7 @@ fn render_page(
                 .rounded(px(MODAL_RADIUS_CONTROL))
                 .cursor_pointer()
                 .on_press(cx, move |shell, _window, cx| {
-                    let open = !shell
-                        .rail
-                        .expanded_pages
-                        .get(&tab)
-                        .copied()
-                        .unwrap_or(false);
+                    let open = !shell.rail.page_expanded(tab);
                     let duration = rail_fold_duration(shell, cx);
                     shell
                         .rail
@@ -429,7 +478,7 @@ fn render_page(
     });
     let mut group = v_flex().w_full().min_w_0().child(row);
     if has_sections && page_present {
-        let mut list = v_flex().ml(px(8.0)).min_w_0().gap(px(2.0));
+        let mut list = v_flex().w_full().pl(px(8.0)).min_w_0().gap(px(2.0));
         for section in page.sections {
             let section_key = format!("{}:{}", tab.id(), section.id);
             let has_sub = !section.subsections.is_empty();
@@ -462,10 +511,17 @@ fn render_page(
                 .cursor_pointer()
                 .text_size(px(13.0))
                 .line_height(px(18.0))
-                .text_color(hsla(if section.active { p.foreground } else { dim }))
-                .when(section.active, |this| this.font_weight(FontWeight::MEDIUM))
+                .text_color(hsla(if section.active {
+                    p.foreground
+                } else {
+                    p.muted
+                }))
+                .when(section.active, |this| {
+                    this.font_weight(FontWeight::MEDIUM)
+                        .bg(hsla(rail_selected_fill(p)))
+                })
                 .when(!section.active, |this| {
-                    this.hover(move |this| this.text_color(hsla(p.muted)).bg(hsla(wash)))
+                    this.hover(move |this| this.text_color(hsla(p.foreground)).bg(hsla(wash)))
                 })
                 .on_press(cx, move |shell, window, cx| {
                     shell.select_section(tab, &section_id, window, cx);
@@ -474,7 +530,7 @@ fn render_page(
                     div()
                         .min_w_0()
                         .whitespace_normal()
-                        .child(tr_text(section.title.clone())),
+                        .child(page_name_lines(ghostex_i18n::tr(&section.title))),
                 );
             let key_for_toggle = section_key.clone();
             let section_row =
@@ -490,7 +546,10 @@ fn render_page(
                                     "rail-section-disclosure-{section_key}"
                                 )))
                                 .role(gpui::Role::Button)
-                                .aria_label(format!("{} subsections", section.title))
+                                .aria_label(ghostex_i18n::tr_args(
+                                    "{title} subsections",
+                                    &[("title", &section.title)],
+                                ))
                                 .aria_expanded(sub_expanded)
                                 .flex_shrink_0()
                                 .size(px(28.0))
@@ -589,8 +648,23 @@ fn render_page(
     group.into_any_element()
 }
 
+/// Makes a rail row or icon a Tab stop with the shared focus ring; Enter and Space press it.
+///
+/// CDXC:Settings 2026-12-24 WHY: Devices' tabs could be reached with Tab before they became rows here,
+/// and no row could. A mouse press leaves the focus where it was, as it did before.
+fn rail_stop(row: gpui::Stateful<gpui::Div>, p: &SettingsPalette) -> gpui::Stateful<gpui::Div> {
+    let ring = ui_focus_ring_inset(p.ring);
+    row.focusable()
+        .tab_stop(true)
+        .focus_visible(move |this| this.shadow(ring))
+        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+            window.prevent_default()
+        })
+}
+
 /// One button in the narrow left icon rail: neutral icon + short label for a `RailTier`, with
-/// `count` (the Updates count) muted in its top-right corner.
+/// `count` (the Updates count) muted in its top-right corner. `tight` draws it lower, for a window
+/// too short for the whole rail.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rail_group(
     p: &SettingsPalette,
@@ -600,61 +674,71 @@ pub(crate) fn rail_group(
     icon: &'static str,
     selected: bool,
     count: Option<u64>,
+    tight: bool,
     press: BoundPress,
 ) -> AnyElement {
-    let accent = p.raised_hover;
+    let wash = ui_hover_wash(p.foreground);
     let foreground = p.foreground;
     let icon_color = if selected {
         p.foreground
     } else {
         p.foreground_alpha(0.70)
     };
-    v_flex()
-        .id(SharedString::from(format!("rail-group-{}", id)))
-        .role(gpui::Role::Button)
-        .aria_label(title)
-        .aria_selected(selected)
-        .accessibility_id(format!("rail-group-{}", id))
-        .relative()
-        .w_full()
-        .flex_shrink_0()
-        .min_h(px(50.0))
-        .px(px(1.0))
-        .py(px(6.0))
-        .gap(px(4.0))
-        .items_center()
-        .justify_center()
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .cursor_pointer()
-        .text_color(hsla(icon_color))
-        .when(selected, |this| this.bg(hsla(accent)))
-        .hover(move |this| this.bg(hsla(accent)).text_color(hsla(foreground)))
-        .on_bound_press(press)
-        .child(settings_icon(icon, 17.0, icon_color).flex_shrink_0())
-        .child(
-            div()
-                .w_full()
-                .text_center()
-                .whitespace_normal()
-                .text_size(px(UI_TEXT_MIN))
-                .line_height(px(14.0))
-                .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
-                .child(ghostex_i18n::tr(short)),
-        )
-        // CDXC:Updates 2026-11-05 DECISION: User (Q1360): the Updates row shows how many updates count (the top bar's number), muted. Since Updates stands on the icon rail by itself (CDXC:Settings 2026-12-05 in model.rs) the number sits muted in its button's top-right corner.
-        .when_some(count, |this, count| {
-            this.child(
+    rail_stop(
+        v_flex()
+            .id(SharedString::from(format!("rail-group-{}", id)))
+            .role(gpui::Role::Button)
+            .aria_label(title)
+            .aria_selected(selected)
+            .accessibility_id(format!("rail-group-{}", id))
+            .relative()
+            .w_full()
+            .flex_shrink_0()
+            .min_h(px(if tight {
+                TIGHT_ICON_BUTTON
+            } else {
+                ICON_BUTTON
+            }))
+            .px(px(1.0))
+            .py(px(if tight { 3.0 } else { 6.0 }))
+            .gap(px(if tight { 2.0 } else { 4.0 }))
+            .items_center()
+            .justify_center()
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .cursor_pointer()
+            .text_color(hsla(icon_color))
+            .when(selected, |this| this.bg(hsla(rail_selected_fill(p))))
+            .when(!selected, |this| {
+                this.hover(move |this| this.bg(hsla(wash)).text_color(hsla(foreground)))
+            })
+            .on_bound_press(press)
+            .child(settings_icon(icon, 17.0, icon_color).flex_shrink_0())
+            .child(
                 div()
-                    .absolute()
-                    .top(px(3.0))
-                    .right(px(4.0))
-                    .text_size(px(UI_TEXT_COUNT))
-                    .line_height(px(12.0))
-                    .text_color(hsla(p.muted))
-                    .child(count.to_string()),
+                    .w_full()
+                    .text_center()
+                    .whitespace_normal()
+                    .text_size(px(UI_TEXT_MIN))
+                    .line_height(px(14.0))
+                    .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
+                    .child(ghostex_i18n::tr(short)),
             )
-        })
-        .into_any_element()
+            // CDXC:Updates 2026-11-05 DECISION: User (Q1360): the Updates row shows how many updates count (the top bar's number), muted. Since Updates stands on the icon rail by itself (CDXC:Settings 2026-12-05 in model.rs) the number sits muted in its button's top-right corner.
+            .when_some(count, |this, count| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top(px(3.0))
+                        .right(px(4.0))
+                        .text_size(px(UI_TEXT_COUNT))
+                        .line_height(px(12.0))
+                        .text_color(hsla(p.muted))
+                        .child(count.to_string()),
+                )
+            }),
+        p,
+    )
+    .into_any_element()
 }
 
 /// The two-column Settings sidebar: narrow icon rail (groups and lone pages) + the selected
@@ -664,6 +748,7 @@ pub(crate) fn render_rail(
     p: &SettingsPalette,
     pages: Vec<RailPage>,
     active_tab: SettingsTabId,
+    window: &gpui::Window,
     cx: &mut Context<GpuiSettingsModalWindow>,
 ) -> AnyElement {
     let mut grouped: Vec<(RailTier, Vec<RailPage>)> = RailTier::ALL
@@ -678,7 +763,7 @@ pub(crate) fn render_rail(
             bucket.push(page);
         }
     }
-    // Empty groups (hidden by search, Experience/Power User Flags or disabled extensions) hide
+    // Empty groups (hidden by search or disabled extensions) hide
     // their icon from the rail.
     grouped.retain(|(_, bucket)| !bucket.is_empty());
     let updates_count = shell
@@ -688,6 +773,11 @@ pub(crate) fn render_rail(
         .and_then(|payload| payload["count"].as_u64())
         .filter(|count| *count > 0);
 
+    // CDXC:Settings 2026-12-24 WHY: with Devices the rail's twelve buttons are taller than the
+    // smallest Settings window, which pushed About out of sight; there they sit closer together.
+    let tight = f32::from(window.viewport_size().height) < icon_rail_height(grouped.len());
+    // Devices' results from several of its pages belong to none of them.
+    let devices_results = shell.store.read(cx).devices_results();
     let active_tier = active_tab.tier();
     let selected_tier = if grouped.iter().any(|(tier, _)| *tier == active_tier) {
         Some(active_tier)
@@ -726,6 +816,7 @@ pub(crate) fn render_rail(
                 (*tier == RailTier::Updates)
                     .then_some(updates_count)
                     .flatten(),
+                tight,
                 bind_press(cx, move |shell, window, cx| {
                     if !active_in_bucket {
                         shell.select_page_from_group(target_tab, start_at_top, window, cx);
@@ -744,38 +835,99 @@ pub(crate) fn render_rail(
         icon_buttons.extend(bottom_buttons);
     }
 
+    // In a window too short for the whole rail, the open group is brought into view when another
+    // one opens (by a search or a link) and when the window's height changes: only the rail names
+    // it. GPUI scrolls by the height the rail had in the frame before, so a window that just
+    // opened or changed its height draws once more.
+    let height = window.viewport_size().height;
+    if shell.rail.window_height.replace(height) != height {
+        let shell = cx.entity();
+        cx.defer(move |cx| shell.update(cx, |_, cx| cx.notify()));
+    }
+    let shown = (selected_tier, shell.icon_rail_scroll.bounds().size.height);
+    if shown.1 > px(0.0)
+        && shell.rail.shown_group.replace(shown) != shown
+        && let Some(open) = selected_tier
+        && let Some(ix) = grouped.iter().position(|(tier, _)| *tier == open)
+    {
+        // The spacer over About is one of the rail's items.
+        let spacer = usize::from(open == RailTier::About);
+        shell.icon_rail_scroll.scroll_to_item(ix + spacer);
+    }
+
     // A page that stands on the rail alone has no page list beside it.
     let shows_sub_rail = selected_tier.is_some_and(|tier| tier.single_page().is_none());
     let mut sub_items: Vec<AnyElement> = Vec::new();
     if let Some(tier) = selected_tier.filter(|_| shows_sub_rail) {
-        sub_items.push(rail_heading(p, tier.title()));
         if let Some((_, bucket)) = grouped.into_iter().find(|(t, _)| *t == tier) {
             for page in bucket {
-                sub_items.push(render_page(shell, p, page, active_tab, cx));
+                let selected = page.tab == active_tab && !devices_results;
+                sub_items.push(render_page(shell, p, page, selected, cx));
             }
         }
     }
 
-    rail_columns(
+    rail_columns_with(
         p,
         icon_buttons,
         sub_items,
-        shows_sub_rail,
+        selected_tier
+            .filter(|_| shows_sub_rail)
+            .map(|tier| ghostex_i18n::tr(tier.title()).into()),
         &shell.icon_rail_scroll,
         &shell.rail_scroll,
+        icon_rail_extra(window),
     )
 }
 
+/// How much wider than [`ICON_RAIL_WIDTH`] the Settings icon rail is, for a word that is longer in
+/// the app's language ("Erweiterungen") and would break in two. The page list keeps its width,
+/// since its own long words need it, so the page column gives the room.
+pub(crate) fn icon_rail_extra(window: &gpui::Window) -> f32 {
+    let widest = RailTier::ALL
+        .into_iter()
+        .flat_map(|tier| ghostex_i18n::tr(tier.short_label()).split_whitespace())
+        .map(|word| settings_text_width(word, UI_TEXT_MIN, FontWeight::MEDIUM, window))
+        .fold(0.0, f32::max);
+    (widest + 1.0 + ICON_RAIL_AROUND_WORDS - ICON_RAIL_WIDTH).max(0.0)
+}
+
+/// The icon rail and the open group's page list; `list_name` is the group's name, `None` for a page
+/// that stands on the rail alone and has no list.
+///
+/// CDXC:Settings 2026-12-26 DECISION: User, of the group's name in small grey text above the page list ("Extensions" over a first page also called Extensions): "very ugly label here in settings fam". The list has no heading: its first page starts at the top with the panel's own inset, and the icon rail, whose buttons always show their words, says which group is open. The name is only read out by screen readers. The coordinator's Control panel and the Docs window, which use the same columns, follow. Supersedes the group heading of 2026-12-02 (at `RailTier` in model.rs).
 pub(crate) fn rail_columns(
     p: &SettingsPalette,
     icon_buttons: Vec<AnyElement>,
     sub_items: Vec<AnyElement>,
-    shows_sub_rail: bool,
+    list_name: Option<SharedString>,
     icon_scroll: &gpui::ScrollHandle,
     list_scroll: &gpui::ScrollHandle,
 ) -> AnyElement {
+    rail_columns_with(
+        p,
+        icon_buttons,
+        sub_items,
+        list_name,
+        icon_scroll,
+        list_scroll,
+        0.0,
+    )
+}
+
+/// [`rail_columns`] with the icon rail `icon_extra` wider.
+fn rail_columns_with(
+    p: &SettingsPalette,
+    icon_buttons: Vec<AnyElement>,
+    sub_items: Vec<AnyElement>,
+    list_name: Option<SharedString>,
+    icon_scroll: &gpui::ScrollHandle,
+    list_scroll: &gpui::ScrollHandle,
+    icon_extra: f32,
+) -> AnyElement {
+    let shows_sub_rail = list_name.is_some();
     let icon_rail = v_flex()
-        .w(px(ICON_RAIL_WIDTH))
+        .w(px(ICON_RAIL_WIDTH + icon_extra))
         .flex_shrink_0()
         .h_full()
         .mt(px(-1.0))
@@ -785,20 +937,16 @@ pub(crate) fn rail_columns(
         .bg(hsla(p.raised))
         .overflow_hidden()
         .child(
-            div()
+            // The buttons are its direct children, so `scroll_to_item` finds them.
+            v_flex()
                 .id("settings-icon-rail")
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(icon_scroll)
-                .child(
-                    v_flex()
-                        .w_full()
-                        .min_h_full()
-                        .px(px(ICON_RAIL_PADDING_X))
-                        .py(px(ICON_RAIL_PADDING_Y))
-                        .gap(px(4.0))
-                        .children(icon_buttons),
-                ),
+                .px(px(ICON_RAIL_PADDING_X))
+                .py(px(ICON_RAIL_PADDING_Y))
+                .gap(px(4.0))
+                .children(icon_buttons),
         );
 
     let sub_rail = v_flex()
@@ -820,6 +968,9 @@ pub(crate) fn rail_columns(
                 .child(
                     div()
                         .id("settings-rail-list")
+                        .when_some(list_name, |this, name| {
+                            this.role(gpui::Role::Group).aria_label(name)
+                        })
                         .size_full()
                         .overflow_y_scroll()
                         .track_scroll(list_scroll)
@@ -854,8 +1005,18 @@ pub(crate) fn rail_columns(
 const RAIL_PANEL_INSET: f32 = 3.0;
 const ICON_RAIL_PADDING_X: f32 = RAIL_PANEL_INSET;
 const ICON_RAIL_PADDING_Y: f32 = RAIL_PANEL_INSET;
+/// The icon rail's border and inset and a button's own padding, on both sides of its word.
+const ICON_RAIL_AROUND_WORDS: f32 = 2.0 * (1.0 + ICON_RAIL_PADDING_X + 1.0);
 const SUB_RAIL_PADDING_X: f32 = RAIL_PANEL_INSET;
 const SUB_RAIL_PADDING_Y: f32 = RAIL_PANEL_INSET;
+/// The icon rail's button height, and its height in a window too short for the whole rail.
+const ICON_BUTTON: f32 = 50.0;
+const TIGHT_ICON_BUTTON: f32 = 40.0;
+/// The window height that fits `buttons` icon-rail buttons: each with the gap under it, the spacer
+/// over About, the panel's insets and border, and the window's top band and bottom padding.
+fn icon_rail_height(buttons: usize) -> f32 {
+    buttons as f32 * (ICON_BUTTON + 4.0) + 4.0 + 2.0 * (ICON_RAIL_PADDING_Y + 1.0) + 36.0
+}
 /// Horizontal padding inside each sub-page row.
 const SUB_RAIL_ROW_PADDING_X: f32 = 5.0;
 
@@ -888,11 +1049,11 @@ pub(crate) fn render_no_matches(
         .text_size(px(14.0))
         .line_height(px(20.0))
         .text_color(hsla(p.muted))
-        .child(if others.is_empty() {
+        .child(ghostex_i18n::tr(if others.is_empty() {
             "No settings match your search."
         } else {
             "No settings on this page match your search."
-        })
+        }))
         .when(!others.is_empty(), |this| {
             this.child(
                 h_flex()
@@ -908,7 +1069,7 @@ pub(crate) fn render_no_matches(
                         h_flex()
                             .id(SharedString::from(format!("no-matches-{}", tab.id())))
                             .role(gpui::Role::Button)
-                            .aria_label(tab.title())
+                            .aria_label(tab.result_title())
                             .h(px(32.0))
                             .pl(px(10.0))
                             .pr(px(12.0))
@@ -924,9 +1085,35 @@ pub(crate) fn render_no_matches(
                             .active(move |this| this.bg(hsla(fills.pressed)))
                             .on_click(move |_: &ClickEvent, window, cx| on_select(tab, window, cx))
                             .child(settings_icon(tab.icon(), 16.0, p.foreground))
-                            .child(ghostex_i18n::tr(tab.title()))
+                            .child(tab.result_title())
                     })),
             )
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{page_name_lines, page_name_size};
+
+    #[test]
+    fn only_a_word_too_long_for_the_list_is_smaller() {
+        assert_eq!(page_name_size("Benachrichtigungen"), 12.0);
+        assert_eq!(page_name_size("Agent-Berechtigungen"), 13.0);
+        assert_eq!(page_name_size("Notifications"), 13.0);
+    }
+
+    #[test]
+    fn a_long_japanese_name_breaks_between_words() {
+        assert_eq!(
+            page_name_lines("ターミナルにフォーカス"),
+            "ターミナルに\nフォーカス"
+        );
+        assert_eq!(
+            page_name_lines("バックグラウンドモデル"),
+            "バックグラウンド\nモデル"
+        );
+        assert_eq!(page_name_lines("よく使う順"), "よく使う順");
+        assert_eq!(page_name_lines("Terminal focused"), "Terminal focused");
+    }
 }

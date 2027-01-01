@@ -69,7 +69,8 @@ impl ChildRecordTarget {
 /// shutdown, the macOS watcher, and the self-heal barrier can stop the child and its descendants
 /// without touching the host or zmx shell. On Linux, also sets `PR_SET_PDEATHSIG(SIGTERM)` so the
 /// kernel signals the child immediately if the host dies hard (call only on the thread that lives
-/// as long as the host, i.e. each driver's main loop).
+/// as long as the host, i.e. each driver's main loop), and puts the agent before the desktop in
+/// the order Linux ends programs in when memory is gone (memory_guard/kernel_order.rs).
 ///
 /// CDXC:AgentProviders 2026-11-25 WHY: The child gets a new session (`setsid()`), not only a new process group (`setpgid(0, 0)`, 12.0.0 to 12.1.1). A group of its own that still has the session's terminal is a background group there, so the first descendant that touches the terminal (a zsh script using `read -d` run as an MCP headers helper, a password prompt on `/dev/tty`) gets SIGTTOU or SIGTTIN and the kernel stops the whole group, the agent included: it never answers `initialize`, the host times out and self-heal restarts it in a loop. The child's stdin, stdout and stderr are pipes, so it needs no terminal; without one those opens fail instead of freezing it.
 pub(super) fn end_with_host(command: &mut Command) -> &mut Command {
@@ -78,7 +79,8 @@ pub(super) fn end_with_host(command: &mut Command) -> &mut Command {
         use std::os::unix::process::CommandExt;
         #[cfg(target_os = "linux")]
         let host_pid = std::process::id() as libc::pid_t;
-        // SAFETY: the closure only makes async-signal-safe syscalls (setsid, prctl, getppid, _exit).
+        // SAFETY: the closure only makes async-signal-safe syscalls (setsid, prctl, getppid, _exit,
+        // and open, read, lseek, write and close in `raise_this_process`).
         unsafe {
             command.pre_exec(move || {
                 // A freshly forked child is never a process-group leader, so `setsid` cannot fail
@@ -95,6 +97,7 @@ pub(super) fn end_with_host(command: &mut Command) -> &mut Command {
                     if libc::getppid() != host_pid {
                         libc::_exit(143);
                     }
+                    crate::memory_guard::raise_this_process();
                 }
                 Ok(())
             });
@@ -116,8 +119,26 @@ pub(super) struct ChildLifetime {
     watcher: Option<Child>,
     #[cfg(unix)]
     record: Option<ChildRecordGuard>,
+    #[cfg(unix)]
+    child_pid: u32,
     #[cfg(windows)]
     job: Option<std::os::windows::io::OwnedHandle>,
+}
+
+/// The agent child this host is running, 0 when it has none (`stop_attached_child`). A helper
+/// started beside it (background compaction) never takes its place.
+#[cfg(unix)]
+static ATTACHED_CHILD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Stops the agent child of a host that exits while the agent is still starting, with all it
+/// started: `PR_SET_PDEATHSIG` reaches only the child itself, so a start script's own programs
+/// would stay behind.
+#[cfg(unix)]
+pub(super) fn stop_attached_child() {
+    terminate_child_on_host_signal(
+        ATTACHED_CHILD.swap(0, std::sync::atomic::Ordering::AcqRel),
+        None,
+    );
 }
 
 impl ChildLifetime {
@@ -126,6 +147,12 @@ impl ChildLifetime {
         #[cfg(unix)]
         {
             let child_pid = child.id();
+            let _ = ATTACHED_CHILD.compare_exchange(
+                0,
+                child_pid,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            );
             let host_pid = std::process::id();
             let host_start = unix_impl::process_start_id(host_pid);
             let child_start = unix_impl::process_start_id(child_pid);
@@ -163,13 +190,14 @@ impl ChildLifetime {
                 #[cfg(target_os = "macos")]
                 watcher,
                 record,
+                child_pid,
             }
         }
         #[cfg(windows)]
         {
             let _ = target;
             Self {
-                job: windows_impl::attach_kill_on_close_job(child),
+                job: ghostex_agent_tools::windows_job::ends_with_this_process(child),
             }
         }
         #[cfg(all(not(unix), not(windows)))]
@@ -187,8 +215,16 @@ impl ChildLifetime {
             let _ = watcher.wait();
         }
         #[cfg(unix)]
-        if let Some(record) = self.record.take() {
-            record.remove();
+        {
+            let _ = ATTACHED_CHILD.compare_exchange(
+                self.child_pid,
+                0,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            );
+            if let Some(record) = self.record.take() {
+                record.remove();
+            }
         }
         #[cfg(windows)]
         {
@@ -964,48 +1000,5 @@ mod macos_watcher {
             terminate_now();
         }
         0
-    }
-}
-
-#[cfg(windows)]
-mod windows_impl {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::process::Child;
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
-
-    /// Put `child` into a per-child Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
-    /// When `acp-host` exits, crashes, or is terminated (or drops `ChildLifetime`), Windows closes
-    /// the uninherited handle and immediately terminates the agent child and all its descendants.
-    pub(super) fn attach_kill_on_close_job(child: &Child) -> Option<OwnedHandle> {
-        let raw_job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if raw_job.is_null() {
-            return None;
-        }
-        // SAFETY: `raw_job` is a newly created kernel handle owned exclusively by this process.
-        let job = unsafe { OwnedHandle::from_raw_handle(raw_job as _) };
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let limited = unsafe {
-            SetInformationJobObject(
-                job.as_raw_handle() as _,
-                JobObjectExtendedLimitInformation,
-                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            )
-        };
-        if limited == 0 {
-            return None;
-        }
-        let assigned = unsafe {
-            AssignProcessToJobObject(job.as_raw_handle() as _, child.as_raw_handle() as _)
-        };
-        if assigned == 0 {
-            return None;
-        }
-        Some(job)
     }
 }

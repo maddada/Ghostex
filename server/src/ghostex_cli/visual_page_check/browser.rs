@@ -2,7 +2,7 @@
 //! DevTools protocol, and always ended with the check.
 //!
 //! CDXC:AgentSandbox 2026-12-18 WHY:
-//! GitHub #1797: gxserver starts this browser outside any agent's sandbox, so nobody else may drive it. On macOS and Linux it takes its commands over a pipe only this process holds: the DevTools port it used before (`--remote-debugging-port`) answers any process on the computer, and a sandboxed agent that found it during a check could have had the browser read files for it. The pipe also ends the browser when this process dies, however it dies. Native Windows still uses the port, with the check running in the caller's own CLI (visual_page_check.rs `check_from_cli`), since that browser can do no more than its caller.
+//! GitHub #1797: gxserver starts this browser outside any agent's sandbox, so nobody else may drive it. On macOS and Linux it takes its commands over a pipe only this process holds: the DevTools port it used before (`--remote-debugging-port`) answers any process on the computer, and a sandboxed agent that found it during a check could have had the browser read files for it. The pipe also ends the browser when this process dies, however it dies. Native Windows still uses the port, with the check running in the caller's own CLI (visual_page_check/ `check_from_cli`), since that browser can do no more than its caller.
 
 use std::{
     path::Path,
@@ -43,6 +43,12 @@ impl Browser {
         gate: &Gate,
         deadline: Instant,
     ) -> CliResult<Browser> {
+        #[cfg(windows)]
+        super::scratch::settle_blank_password_test(profile).map_err(|error| {
+            CliError::Other(format!(
+                "Could not prepare the browser that checks the page: {error}"
+            ))
+        })?;
         let mut command = Command::new(chrome);
         command.args([
             "--headless=new",

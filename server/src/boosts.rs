@@ -1,5 +1,5 @@
 //! Boosts on gxserver: the prompts the user edited, the user's own Boosts, whether Boosts are on,
-//! the one-time callout, `/api/boosts`, and the block each Boost's prompt adds under a message on
+//! `/api/boosts`, and the block each Boost's prompt adds under a message on
 //! its way to the agent.
 //!
 //! Ghostex's Boosts (names, icons, the prompts Ghostex ships) are gx-chat-core's (`extras::boosts`),
@@ -29,14 +29,17 @@ use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 
 /// `/api/boosts`. Boost operations return the catalog: `{on, hintSeen, boosts: [{id, label,
-/// category, description, prompt, edited, default}], custom: [{id, label, icon, prompt}], icons}`.
+/// category, description, prompt, edited, default, hidden}], custom: [{id, label, icon, prompt}], icons}`.
 /// `op`: `list` (the default), `set` (`id`, `prompt`: a Boost's prompt, Ghostex's or the user's),
 /// `reset` (`id`), `hintSeen`, `setOn` (`on`), `addCustom` (`label`, `icon`, `prompt`; answers the
 /// new one's id as `added`), `updateCustom` (`id`, any of `label`, `icon`, `prompt`),
 /// `deleteCustom` (`id`) and `moveCustom` (`id`, `to`: its new index).
 /// `getTriageSources`, `setTriageSources` (`sources`), and `markTriageRead` (`source`,
 /// `timestamp` in Unix seconds) return `{sources, lastRead}` for the requested `workspace`.
-pub(crate) const BOOSTS_ENDPOINT: &str = "/api/boosts";
+///
+/// CDXC:Boosts 2026-12-25 WHY:
+/// The one-time Boosts hint was removed (the user's words are in gx-chat-core `extras/boosts.rs`), but an app or phone from before then still draws it unless the answer says it was seen, and still sends `hintSeen` when it is closed. So every answer says `hintSeen: true` and that `op` changes nothing. The value saved in boosts.json is not read, only written back as it was.
+pub const BOOSTS_ENDPOINT: &str = "/api/boosts";
 
 const LEGACY_TRIAGE: &str = "triage-messages";
 static SAVED_LOCK: Mutex<()> = Mutex::new(());
@@ -47,7 +50,8 @@ struct Saved {
     prompts: Map<String, Value>,
     custom: Vec<CustomBoost>,
     off: bool,
-    hint_seen: bool,
+    /// The removed hint's saved value, carried through writes untouched.
+    old_hint_seen: Option<Value>,
     triage_sources: Vec<String>,
     triage_last_read: BTreeMap<String, BTreeMap<String, u64>>,
     /// The number the next user's Boost's id ended with before ids were random; kept in the file
@@ -62,13 +66,37 @@ fn file(paths: &GxserverPaths) -> PathBuf {
     paths.app_state_dir.join("boosts.json")
 }
 
+/// The saved file's JSON: `Ok(None)` when it is missing or damaged, an error when the system
+/// refused the read.
+fn read_file(paths: &GxserverPaths) -> std::io::Result<Option<Value>> {
+    match std::fs::read(file(paths)) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok().filter(Value::is_object)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether the system lets the saved file be read (a missing one included).
+pub(crate) fn saved_file_readable(paths: &GxserverPaths) -> bool {
+    read_file(paths).is_ok()
+}
+
+/// The saved file is missing or damaged.
+pub(crate) fn saved_file_lost(paths: &GxserverPaths) -> bool {
+    matches!(read_file(paths), Ok(None))
+}
+
 fn read(paths: &GxserverPaths) -> Saved {
-    let Some(value) = std::fs::read_to_string(file(paths))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    else {
-        return Saved::default();
-    };
+    read_to_change(paths).unwrap_or_default()
+}
+
+/// What is saved, for a change that is written back: a refused read is an error, or the write
+/// would replace every Boost.
+fn read_to_change(paths: &GxserverPaths) -> std::io::Result<Saved> {
+    Ok(read_file(paths)?.map(saved_from).unwrap_or_default())
+}
+
+fn saved_from(value: Value) -> Saved {
     let custom: Vec<CustomBoost> = value
         .get("custom")
         .cloned()
@@ -86,7 +114,7 @@ fn read(paths: &GxserverPaths) -> Saved {
             .unwrap_or(custom.len() as u64 + 1),
         custom,
         off: value.get("on") == Some(&Value::Bool(false)),
-        hint_seen: value.get("hintSeen") == Some(&Value::Bool(true)),
+        old_hint_seen: value.get("hintSeen").cloned(),
         triage_sources: value
             .get("triageSources")
             .and_then(|sources| serde_json::from_value(sources.clone()).ok())
@@ -103,25 +131,28 @@ fn read(paths: &GxserverPaths) -> Saved {
 }
 
 fn write(paths: &GxserverPaths, saved: &Saved) -> std::io::Result<()> {
-    let text = serde_json::to_string_pretty(&json!({
+    let mut contents = json!({
         "prompts": saved.prompts,
         "custom": saved.custom,
         "on": !saved.off,
-        "hintSeen": saved.hint_seen,
         "next": saved.next,
         "triageSources": saved.triage_sources,
         "triageLastRead": saved.triage_last_read,
         "aliases": saved.aliases,
-    }))
-    .unwrap_or_default();
+    });
+    if let Some(seen) = &saved.old_hint_seen {
+        contents["hintSeen"] = seen.clone();
+    }
+    let text = serde_json::to_string_pretty(&contents).unwrap_or_default();
     let path = file(paths);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // Through a temporary file, so a crash never leaves half a file.
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, text)?;
-    std::fs::rename(&temporary, &path)
+    if path.exists() && read_file(paths)?.is_none() {
+        // What is left of a damaged file is kept beside the new one.
+        let _ = std::fs::copy(&path, path.with_extension("json.damaged"));
+    }
+    ghostex_paths::durable_file::write_durably(&path, text.as_bytes())
 }
 
 /// The edited prompt of Ghostex's `boost`, if the user edited it.
@@ -170,6 +201,153 @@ fn new_custom_id() -> String {
 fn numbered_custom_id(id: &str) -> bool {
     id.strip_prefix("custom-")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Exact sentence in the built-in `cloud-box` Boost prompt asking coordinators to remind the user
+/// to run them on an always-on computer (`packages/gx-chat-core/src/extras/boosts.rs`).
+const CLOUD_BOX_STAY_ON_SENTENCE: &str = " If you are a coordinator, remind me once in my Inbox to run you on a computer of my own that stays on.";
+
+/// Metadata key prefix recording that a coordinator has already received the cloud-box stay-on
+/// hint, so it is emitted at most once per coordinator (CDXC:Boosts 2026-12-27 SAF-5).
+const CLOUD_BOX_STAY_ON_NOTED_PREFIX: &str = "coordinatorCloudBoxStayOnNoted:";
+
+/// True when this computer is an always-on desktop/server rather than a battery-powered laptop
+/// (SAF-5). Cached once per process; returns `false` when uncertain so laptops keep the hint.
+pub(crate) fn host_is_always_on_desktop() -> bool {
+    static ALWAYS_ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ALWAYS_ON.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let kind = std::fs::read_to_string(path.join("type")).unwrap_or_default();
+                    if !kind.trim().eq_ignore_ascii_case("Battery") {
+                        continue;
+                    }
+                    // Ignore peripheral/HID batteries (wireless mice/keyboards set scope=Device).
+                    let scope = std::fs::read_to_string(path.join("scope")).unwrap_or_default();
+                    if scope.trim().eq_ignore_ascii_case("Device") {
+                        continue;
+                    }
+                    return false;
+                }
+                // Check DMI chassis type if readable so laptops with missing/unloaded battery
+                // drivers are not misclassified as desktops.
+                if let Ok(raw) = std::fs::read_to_string("/sys/class/dmi/id/chassis_type") {
+                    if let Ok(code) = raw.trim().parse::<u16>() {
+                        // SMBIOS portable/laptop/notebook/handheld/tablet/convertible codes.
+                        if matches!(code, 8 | 9 | 10 | 11 | 14 | 30 | 31 | 32) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+            false
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(output) = std::process::Command::new("pmset")
+                .args(["-g", "batt"])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+            else {
+                return false;
+            };
+            output.status.success()
+                && !String::from_utf8_lossy(&output.stdout).contains("InternalBattery")
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            false
+        }
+    })
+}
+
+/// Session-aware variant of [`expand_and_built_in`]: suppresses the `cloud-box` Boost's
+/// always-on-computer reminder only while constructing the `cloud-box` Boost prompt (never
+/// altering user-authored or quoted text), when this host is already an always-on desktop, when
+/// the target session is not a coordinator, or after the coordinator has already received it once
+/// (SAF-5).
+pub(crate) fn expand_and_built_in_for_session(
+    paths: &GxserverPaths,
+    db: Option<&rusqlite::Connection>,
+    session_key: Option<(&str, &str)>,
+    raw_text: &str,
+    expanded_text: &str,
+) -> (Vec<&'static str>, String) {
+    let raw_has = raw_text.contains("](boost:") && !raw_text.trim_start().starts_with(['/', '!']);
+    let expanded_has =
+        expanded_text.contains("](boost:") && !expanded_text.trim_start().starts_with(['/', '!']);
+    if !raw_has && !expanded_has {
+        return (Vec::new(), expanded_text.to_string());
+    }
+    let saved = read(paths);
+    let mut built_in = Vec::new();
+    if raw_has {
+        for (id, _) in core::boosts_in(raw_text) {
+            let Some(boost) = core::boost(&id) else {
+                continue;
+            };
+            if prompt_of(&saved, boost.id).is_some_and(|prompt| !prompt.trim().is_empty()) {
+                built_in.push(boost.id);
+            }
+        }
+    }
+    let keep_cloud_box_stay_on_hint = |prompt: &str| -> String {
+        if !prompt.contains(CLOUD_BOX_STAY_ON_SENTENCE) {
+            return prompt.to_string();
+        }
+        let keep_hint = if host_is_always_on_desktop() {
+            false
+        } else if let (Some(db), Some((project_id, session_id))) = (db, session_key) {
+            let is_coord = crate::coordinators::read_coordinator(db, project_id, session_id)
+                .ok()
+                .flatten()
+                .is_some();
+            if !is_coord {
+                false
+            } else {
+                let meta_key = format!("{CLOUD_BOX_STAY_ON_NOTED_PREFIX}{project_id}:{session_id}");
+                let already_noted = crate::coordinators::read_metadata(db, &meta_key)
+                    .ok()
+                    .is_some_and(|v| v.get("notedAt").and_then(Value::as_str).is_some());
+                if already_noted {
+                    false
+                } else {
+                    let _ = crate::coordinators::write_metadata(
+                        db,
+                        &meta_key,
+                        &json!({ "notedAt": crate::coordinators::now_iso() }),
+                    );
+                    true
+                }
+            }
+        } else {
+            true
+        };
+        if keep_hint {
+            prompt.to_string()
+        } else {
+            prompt.replace(CLOUD_BOX_STAY_ON_SENTENCE, "")
+        }
+    };
+    let with_prompts = if expanded_has {
+        core::with_boosts(expanded_text, |id| {
+            prompt_of(&saved, id).map(|prompt| {
+                if id == "cloud-box" {
+                    keep_cloud_box_stay_on_hint(&prompt)
+                } else {
+                    prompt
+                }
+            })
+        })
+    } else {
+        expanded_text.to_string()
+    };
+    (built_in, with_prompts)
 }
 
 /// Expands Boost prompts onto `expanded_text` (both Ghostex's built-in Boosts and the user's own)
@@ -260,8 +438,10 @@ pub(crate) fn mention_choices(paths: &GxserverPaths) -> Vec<Value> {
     if saved.off {
         return Vec::new();
     }
+    let boxes = crate::cloud_boxes::can_run(paths);
     BOOSTS
         .iter()
+        .filter(|boost| !hidden(boost, boxes))
         .map(|boost| {
             json!({
                 "label": boost.label,
@@ -281,10 +461,19 @@ pub(crate) fn mention_choices(paths: &GxserverPaths) -> Vec<Value> {
         .collect()
 }
 
-fn listing(saved: &Saved) -> Value {
+/// The Boosts that need a cloud box service (gx-chat-core's `boosts.rs`).
+const CLOUD_BOX_BOOSTS: [&str; 1] = ["cloud-box"];
+
+/// Whether a Boost can't do anything here now, so no menu shows it.
+fn hidden(boost: &Boost, boxes: bool) -> bool {
+    !boxes && CLOUD_BOX_BOOSTS.contains(&boost.id)
+}
+
+fn listing(paths: &GxserverPaths, saved: &Saved) -> Value {
+    let boxes = crate::cloud_boxes::can_run(paths);
     json!({
         "on": !saved.off,
-        "hintSeen": saved.hint_seen,
+        "hintSeen": true,
         "boosts": BOOSTS.iter().map(|boost| {
             let prompt = edited(saved, boost);
             json!({
@@ -296,6 +485,7 @@ fn listing(saved: &Saved) -> Value {
                 "prompt": prompt.as_deref().unwrap_or(boost.prompt),
                 "edited": prompt.is_some(),
                 "default": boost.prompt,
+                "hidden": hidden(boost, boxes),
             })
         }).collect::<Vec<_>>(),
         "custom": saved.custom,
@@ -387,10 +577,20 @@ pub(crate) fn handle(
         .unwrap_or(crate::workspaces::DEFAULT_WORKSPACE_ID);
     // Source updates can arrive from another chat while Settings is editing a prompt.
     let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let mut saved = read(paths);
+    let mut saved = read_to_change(paths).map_err(|error| {
+        let path = file(paths);
+        eprintln!("Could not read {}: {error}", path.display());
+        DomainStateError {
+            code: "internalError",
+            message: format!(
+                "Couldn't read your saved Boosts. Check that you can open {}, then try again.",
+                path.display()
+            ),
+        }
+    })?;
     let mut added = None;
     match op {
-        "list" => return Ok(listing(&saved)),
+        "list" => return Ok(listing(paths, &saved)),
         "getTriageSources" => return Ok(triage_state(&saved, workspace)),
         "setTriageSources" => {
             let sources = params
@@ -460,11 +660,9 @@ pub(crate) fn handle(
                 saved.prompts.remove(LEGACY_TRIAGE);
             }
         }
-        "hintSeen" => saved.hint_seen = true,
+        "hintSeen" => {}
         "setOn" => {
             saved.off = params.get("on") != Some(&Value::Bool(true));
-            // Turning Boosts off is a choice about them: the callout has nothing to point at.
-            saved.hint_seen = true;
         }
         "addCustom" => {
             let boost = CustomBoost {
@@ -514,7 +712,7 @@ pub(crate) fn handle(
     if matches!(op, "setTriageSources" | "markTriageRead") {
         return Ok(triage_state(&saved, workspace));
     }
-    let mut answer = listing(&saved);
+    let mut answer = listing(paths, &saved);
     if let Some(id) = added {
         answer["added"] = json!(id);
     }
@@ -536,6 +734,12 @@ pub(crate) const SYNC_PROMPT_PREFIX: &str = "boosts/prompt/";
 /// CDXC:Boosts 2026-12-12 WHY:
 /// Boosts were kept per computer, and a chat's `*` list reads the Boosts of the computer its agent runs on, so Boosts made on one computer were missing in every chat on another (user: "when i try to use these boosts that i made with * it doesn't work"). They follow the user through Settings Sync's Boosts switch. Ids were numbered per computer (`custom-4`), so two computers' Boosts would have shared keys and one replaced the other: new ids are random, and a numbered id is renamed once before its first sync ([`give_custom_ids_unique`]), the old id kept as an alias so a pill already in a draft still sends its prompt.
 /// SEE-ALSO: server/src/settings_sync/boosts_bridge.rs, packages/gx-core/src/settings_sync/mod.rs (the Boosts switch).
+/// Whether the user wrote a Boost of their own.
+pub(crate) fn has_own(paths: &GxserverPaths) -> bool {
+    let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    !read(paths).custom.is_empty()
+}
+
 pub(crate) fn synced_values(paths: &GxserverPaths) -> BTreeMap<String, Value> {
     let saved = {
         let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -568,7 +772,7 @@ pub(crate) fn synced_values(paths: &GxserverPaths) -> BTreeMap<String, Value> {
 /// [`synced_values`]).
 pub(crate) fn give_custom_ids_unique(paths: &GxserverPaths) -> std::io::Result<()> {
     let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let mut saved = read(paths);
+    let mut saved = read_to_change(paths)?;
     let mut changed = false;
     for index in 0..saved.custom.len() {
         if numbered_custom_id(&saved.custom[index].id) {
@@ -609,7 +813,7 @@ pub(crate) fn write_synced(
     wanted: &[(String, Option<Value>, String)],
 ) -> std::io::Result<()> {
     let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let mut saved = read(paths);
+    let mut saved = read_to_change(paths)?;
     let mut order: Option<Vec<String>> = None;
     for (key, value, _) in wanted {
         if key == SYNC_ORDER_KEY {

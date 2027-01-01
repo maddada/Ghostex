@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use ghostex_gx_chat_client::{ChatStreams, Endpoint};
@@ -167,6 +167,7 @@ pub(crate) struct ChatHostHandle {
     outputs: mpsc::Receiver<ChatHostOutput>,
     holds_unrecorded_send: Arc<AtomicBool>,
     oversized: Arc<AtomicBool>,
+    taken_sends: Arc<Mutex<Vec<String>>>,
 }
 
 impl ChatHostHandle {
@@ -175,13 +176,17 @@ impl ChatHostHandle {
         let identity = ChatIdentity::from_config(&config);
         let key = identity.retention_key();
         if let Some(config) = config.as_object_mut() {
-            config.insert("retainedKey".into(), Value::String(key.clone()));
+            config.insert(
+                "retainedKey".into(),
+                Value::String(identity.conversation_key()),
+            );
         }
         let id = NEXT_SINK.with(|next| next.replace(next.get() + 1));
         WAKES.with(|wakes| wakes.borrow_mut().insert(id, Box::new(wake)));
         let (outputs, receiver) = mpsc::channel();
         let holds_unrecorded_send = Arc::new(AtomicBool::new(false));
         let oversized = Arc::new(AtomicBool::new(false));
+        let taken_sends = Arc::new(Mutex::new(Vec::new()));
         submit(Some(HostCommand::Attach {
             endpoint: transport::config_endpoint(&config),
             identity,
@@ -192,8 +197,10 @@ impl ChatHostHandle {
                 last_revision: 0,
                 paused: false,
                 focused: false,
+                window_covered: false,
                 holds_unrecorded_send: holds_unrecorded_send.clone(),
                 oversized: oversized.clone(),
+                taken_sends: taken_sends.clone(),
             },
         }));
         submit(Some(HostCommand::Call {
@@ -208,6 +215,7 @@ impl ChatHostHandle {
             outputs: receiver,
             holds_unrecorded_send,
             oversized,
+            taken_sends,
         }
     }
 
@@ -219,6 +227,12 @@ impl ChatHostHandle {
     #[allow(dead_code)]
     pub(crate) fn is_oversized(&self) -> bool {
         self.oversized.load(Ordering::Acquire)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn has_taken_send(&self, id: &str) -> bool {
+        let taken = self.taken_sends.lock();
+        taken.is_ok_and(|taken| taken.iter().any(|known| known == id))
     }
 
     /// The chat's retention key, which names it as the chat on screen (`read_aloud.rs`).
@@ -242,6 +256,11 @@ impl ChatHostHandle {
             sink: self.id,
             paused,
         }));
+    }
+
+    /// The host shares the page's thread: nothing to wait for.
+    pub(crate) fn resume_within(&self, _most: Duration) {
+        self.set_paused(false);
     }
 
     pub(crate) fn set_focused(&self, focused: bool) {

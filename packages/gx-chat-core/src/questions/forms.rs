@@ -7,7 +7,7 @@
 //! replaces the pick while many of N toggles, and typing in the box under the choices without
 //! picking one sends `"Other"` with that text as its note (picking a choice plus typing sends the
 //! choice with the text as its note). A question left blank when the form is sent goes to the agent
-//! as `"skipped"`, and Skip all (`skip_all`) sends at once. The `<ghostex-page-answers>` message
+//! as `"skipped"`. The `<ghostex-page-answers>` message
 //! uses the normal chat send unless the Advanced setting asks to wait for the turn to end. The form
 //! reads Answered once the transcript carries the message.
 
@@ -76,7 +76,7 @@ fn received_answers_from<'a>(
 }
 
 /// Whether the session's resource index records the form answered, also when its answers are
-/// outside the loaded rows or wait in the queue (`questions/open_questions.rs`, `settled_by_index`).
+/// outside the loaded rows or wait in the queue (`questions/open_questions/waiting.rs`, `settled_by_index`).
 pub(crate) fn answered_by_index(state: &ChatState, id: &str) -> bool {
     state.session.resource_index.view().form_answered(id)
 }
@@ -273,7 +273,7 @@ pub fn pick(
     let Some(draft) = entry.drafts.get_mut(question) else {
         return Vec::new();
     };
-    // A pick takes back a Skip all that failed to send, and clears any legacy Other pick.
+    // A pick unskips a question an earlier version saved as skipped, and clears any legacy Other pick.
     draft.skipped = false;
     draft.other_picked = false;
     let index = choice as u32;
@@ -296,7 +296,9 @@ pub fn pick(
     state.core.request_publish();
     let mut effects = save(state, id);
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default. and in case this is enabled and here's only 1 question in the card then just seelcting sends in that case", "make it an advanced setting". With Send when you pick an answer on (`chatSendOnPick`), picking a choice sends the form at once, but only for a form of exactly one single-choice question: never two or more, a multi-select, or a text question. It goes through `send`, the form's one send path. The same rule sends an agent's async question card (`async_question_option_picked` in questions/actions.rs).
+    // With tapped answers going into the chat box, the card's button puts it there instead.
     if state.core.send_on_pick_enabled
+        && !crate::questions::box_answers::applies(state)
         && picked_choice
         && !asked.multiple
         && form(state, id).is_some_and(|form| form.questions.len() == 1)
@@ -312,7 +314,7 @@ pub fn write(state: &mut ChatState, id: &str, question: usize, text: &str) -> Ve
     if !open(state, id) {
         return Vec::new();
     }
-    // Typing an answer takes back a Skip all that failed to send.
+    // Typing an answer unskips a question an earlier version saved as skipped.
     let unskips = !text.trim().is_empty();
     let Some(entry) = state.questions.forms.get_mut(id) else {
         return Vec::new();
@@ -382,12 +384,6 @@ pub(crate) fn box_text<'a>(state: &'a ChatState, id: &str, slot: FormBox) -> Opt
         }
         FormBox::Notes => takes_notes(asked).then_some(entry.notes.as_str()),
     }
-}
-
-/// `formSkipAll {form}`: sends the form at once with every question as `"skipped"` and no notes,
-/// whatever the reader picked or typed in it (see `send_answers`).
-pub fn skip_all(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
-    send_answers(state, context, id, true)
 }
 
 /// `formNotes {form, text}`: the form's own notes box, under the last question.
@@ -462,52 +458,38 @@ pub fn answers(form: &QuestionForm, drafts: &[QuestionDraft], notes: &str) -> Va
 }
 
 /// `formSend {form}`: the answers go to the agent as a chat message.
-pub fn send(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
-    send_answers(state, context, id, false)
-}
-
-/// Sends the form: the reader's answers, or with `skip_everything` (Skip all) every question as
-/// `"skipped"` and no notes, never a pick.
 ///
 /// CDXC:SessionChat 2026-11-01 DECISION: User: "No we shouldn't send right away, we should just send normally, it'll send the message after tool call finishes". This supersedes the 2026-10-11 queue-until-idle rule; the Advanced toggle keeps it available.
-fn send_answers(
-    state: &mut ChatState,
-    context: &ChatContext,
-    id: &str,
-    skip_everything: bool,
-) -> Vec<Effect> {
+pub fn send(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
     if !open(state, id) {
         return Vec::new();
     }
-    let Some(form) = form(state, id).cloned() else {
+    let Some((form, answers)) = answers_to_send(state, id) else {
         return Vec::new();
     };
-    let (drafts, notes) = if skip_everything {
-        let skipped = QuestionDraft {
-            skipped: true,
-            ..QuestionDraft::default()
-        };
-        (vec![skipped; form.questions.len()], String::new())
-    } else {
-        state
-            .questions
-            .forms
-            .get(id)
-            .map(|entry| (entry.drafts.clone(), entry.notes.clone()))
-            .unwrap_or_default()
-    };
-    // A question left blank is sent as `"skipped"` (the SessionChat 2026-10-16 DECISION on `SKIPPED` in packages/gx-visual/src/questions.rs), so a form may be sent with any number of questions unanswered, none included (then it is Skip all).
-    let mut drafts = drafts;
+    dispatch_answers(state, context, &form, answers)
+}
+
+/// The form `id` with the answers its Send sends now.
+pub(crate) fn answers_to_send(state: &ChatState, id: &str) -> Option<(QuestionForm, Value)> {
+    let form = form(state, id).cloned()?;
+    let (mut drafts, notes) = state
+        .questions
+        .forms
+        .get(id)
+        .map(|entry| (entry.drafts.clone(), entry.notes.clone()))
+        .unwrap_or_default();
+    // A question left blank is sent as `"skipped"` (the SessionChat 2026-12-24 DECISION on `SKIPPED` in packages/gx-visual/src/questions.rs), so a form may be sent with any number of questions unanswered, all of them included.
     drafts.resize(form.questions.len(), QuestionDraft::default());
     for draft in drafts.iter_mut().filter(|draft| !draft_answered(draft)) {
         draft.skipped = true;
     }
     let answers = answers(&form, &drafts, &notes);
-    dispatch_answers(state, context, &form, answers)
+    Some((form, answers))
 }
 
 /// Sends `answers` for `form` as the agent's `<ghostex-page-answers>` message and records the send
-/// on the form's entry, whatever the form's state: `send_answers` checks the form is open first,
+/// on the form's entry, whatever the form's state: `send` checks the form is open first,
 /// and a one-click answer that changes a sent one sends again (`questions/inline_answers.rs`).
 pub(crate) fn dispatch_answers(
     state: &mut ChatState,
@@ -1110,6 +1092,27 @@ pub struct FormsInputs {
     collab_guest: Stamped<Option<Value>>,
     /// The tags work items ask, which cover a form (`extras::work_cards::card_tags`).
     card_tags: CardTags,
+    /// The questions the chat box answers (`questions/box_answers.rs`).
+    in_box: Stamped<crate::questions::box_answers::InBox>,
+    /// A card's answers go into the chat box instead of being sent.
+    to_chat_box: bool,
+    reader_rows: ReaderRows,
+}
+
+/// The first loaded row and the reader's newest one, by id: an answer sent as a pill marks its
+/// choice (`inline_answers::project_copies`), also when the question was answered before it.
+type ReaderRows = (Option<String>, Option<String>);
+
+fn reader_rows(state: &ChatState) -> (Option<&str>, Option<&str>) {
+    let rows = &state.messages.composed;
+    let newest = rows
+        .iter()
+        .rev()
+        .find(|row| row.role == ghostex_gx_protocol::ChatRole::User);
+    (
+        rows.first().map(|row| row.id.as_str()),
+        newest.map(|row| row.id.as_str()),
+    )
 }
 
 fn forms_digest_of(index: &crate::questions::resource_index::ResourceIndex) -> u128 {
@@ -1144,6 +1147,12 @@ impl FormsInputs {
             collab: state.session.collab.clone(),
             collab_guest: state.session.collab_guest.clone(),
             card_tags: CardTags::of(state),
+            in_box: state.composer.in_box.clone(),
+            to_chat_box: crate::questions::box_answers::applies(state),
+            reader_rows: {
+                let (first, newest) = reader_rows(state);
+                (first.map(str::to_string), newest.map(str::to_string))
+            },
         }
     }
 
@@ -1167,6 +1176,9 @@ impl FormsInputs {
             collab,
             collab_guest,
             card_tags,
+            in_box,
+            to_chat_box,
+            reader_rows: (first_row, newest_row),
         } = self;
         question_forms.same_as(&state.transcript_view.question_forms)
             && askers.same_as(&state.transcript_view.askers)
@@ -1188,6 +1200,9 @@ impl FormsInputs {
             && collab.same_as(&state.session.collab)
             && collab_guest.same_as(&state.session.collab_guest)
             && card_tags.matches(state)
+            && in_box.same_as(&state.composer.in_box)
+            && *to_chat_box == crate::questions::box_answers::applies(state)
+            && (first_row.as_deref(), newest_row.as_deref()) == reader_rows(state)
     }
 }
 
@@ -1216,6 +1231,7 @@ pub fn project(state: &ChatState) -> BTreeMap<String, Value> {
 fn project_each(state: &ChatState) -> BTreeMap<String, Value> {
     let card_tags = crate::extras::work_cards::card_tags(state);
     let later = crate::questions::open_questions::later_waiting(state);
+    let to_chat_box = crate::questions::box_answers::applies(state);
     let removed = crate::questions::later::removed_ids(state);
     let index = state.session.resource_index.view();
     let on_the_way = crate::questions::open_questions::answers_on_the_way(state);
@@ -1353,6 +1369,16 @@ fn project_each(state: &ChatState) -> BTreeMap<String, Value> {
                     "changing".to_string(),
                     json!(state.questions.inline_answers.changing.contains(&form.id)),
                 );
+                // Its answer waits in the chat box, not sent yet (`questions/box_answers.rs`): the
+                // words after its pill, `""` for a card.
+                let in_box = crate::questions::box_answers::waiting_in_box(state, form);
+                if let Some(words) = in_box {
+                    object.insert("inBox".to_string(), json!(words));
+                }
+                if to_chat_box && !form.inline {
+                    object.insert("toChatBox".to_string(), json!(true));
+                    object.insert("submit".to_string(), json!("Put in chat"));
+                }
                 object.insert("takesNotes".to_string(), json!(takes_notes));
                 object.insert("notes".to_string(), json!(notes));
                 // What a box's edits carry back (`questions/dictation.rs`): this core's name, and
@@ -1511,7 +1537,7 @@ mod canceled_tests {
         (state, id)
     }
 
-    /// A removed form reads `canceled`: it can be read but takes no pick, note, Skip all or Send.
+    /// A removed form reads `canceled`: it can be read but takes no pick, note or Send.
     #[test]
     fn a_canceled_form_is_read_only() {
         let (mut state, id) = state_with_form();
@@ -1528,7 +1554,6 @@ mod canceled_tests {
         let context = ChatContext::default();
         assert!(pick(&mut state, &context, &id, 0, 0).is_empty());
         assert!(send(&mut state, &context, &id).is_empty());
-        assert!(skip_all(&mut state, &context, &id).is_empty());
         assert!(state.questions.forms[&id].send.is_none());
         assert!(!state.questions.forms[&id].touched, "no pick landed");
     }

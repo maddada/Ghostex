@@ -12,6 +12,7 @@
 
 use serde_json::{json, Value};
 
+use crate::composer::delivery_words::MAYBE_NOT_RECEIVED;
 use crate::extras::agents::{agent_icon_id, default_agent_by_id};
 use crate::transcript::jsstr::js_trim;
 use crate::transcript::session_mentions::card_pill;
@@ -204,6 +205,34 @@ pub fn agent_cli_received_card(agent_id: &str, sender: &str) -> Value {
     crowned(card, false)
 }
 
+/// The parts of the "From <thread>" line over what a thread sent to the Inbox
+/// (`inbox_deliveries.rs`), which draws as the line over a message from it does. `gone`: the host's
+/// list no longer has the thread.
+pub(crate) fn sender_card(
+    title: &str,
+    session: Option<&crate::event::KnownSession>,
+    gone: bool,
+) -> Value {
+    let (agent_id, agent_name) = session.map_or(("", ""), |session| {
+        (session.agent_id.as_str(), session.agent_name.as_str())
+    });
+    let agent = agent_display_name(agent_id, agent_name);
+    let icon = agent_icon(agent_id, &agent);
+    let coordinator = session.is_some_and(|session| session.coordinator);
+    let target = session.map_or(Value::Null, |session| session_target(&session.global_ref));
+    let title = match js_trim(title) {
+        "" if agent.is_empty() => "another thread",
+        "" => &agent,
+        title => title,
+    };
+    json!({
+        "name": title,
+        "agentIcon": icon,
+        "coordinator": coordinator,
+        "pill": titled_pill("From", title, &icon, coordinator, &target, gone),
+    })
+}
+
 /// Writes `interAgentMessage.card` for a projected message from another agent. Run again whenever
 /// the transcript or the host's session list names the sender (`sent_message::resolve_recipients`).
 pub fn dress_received(message: &mut Value) {
@@ -225,7 +254,15 @@ pub fn dress_received(message: &mut Value) {
     };
     let delivery = &message["startupDelivery"];
     let failed = delivery.is_object() && delivery["state"] == "failed";
-    let status = if failed {
+    let unsure = text(delivery, "errorMessage") == MAYBE_NOT_RECEIVED;
+    let status = if failed && unsure {
+        status(
+            "Maybe not received",
+            "Maybe not received",
+            "waiting",
+            "clock",
+        )
+    } else if failed {
         status("Not sent", "Not sent", "failed", "alert")
     } else if delivery["state"] == crate::session::constants::DELIVERY_UNCONFIRMED {
         status("Not confirmed", "Not confirmed", "waiting", "clock")
@@ -756,6 +793,7 @@ mod pill_logo_tests {
 #[cfg(test)]
 mod wait_reason_tests {
     use super::dress_received;
+    use super::MAYBE_NOT_RECEIVED;
     use serde_json::json;
 
     #[test]
@@ -783,6 +821,13 @@ mod wait_reason_tests {
         let card = &unconfirmed["interAgentMessage"]["card"];
         assert_eq!(card["removePromptId"], json!("Q1"));
         assert_eq!(card["status"]["label"], json!("Not confirmed"));
+        let mut unsure = json!({
+            "interAgentMessage": {"agentId": "claude"},
+            "startupDelivery": {"promptId": "Q1", "state": "failed", "errorMessage": MAYBE_NOT_RECEIVED},
+        });
+        dress_received(&mut unsure);
+        let status = &unsure["interAgentMessage"]["card"]["status"];
+        assert_eq!(status["label"], json!("Maybe not received"));
         let mut failed = json!({
             "interAgentMessage": {"agentId": "claude"},
             "startupDelivery": {"promptId": "Q1", "state": "failed", "errorMessage": "No box.", "waitReason": reason},

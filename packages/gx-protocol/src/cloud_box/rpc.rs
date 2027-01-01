@@ -56,6 +56,9 @@ open_string_enum! {
         DeleteSnapshot => "deleteSnapshot",
         /// [`SpendParams`] → [`super::CloudSpend`].
         Spend => "spend",
+        /// → `{ boxes, others, todayUsd, weekUsd }`: what each box cost today and in the last seven
+        /// days, for `ghostex cloud spend` (server/src/cloud_boxes/costs.rs).
+        Costs => "costs",
         /// [`ProjectSettingsParams`] → [`ProjectSettingsResult`]. Reads, and with `settings` replaces,
         /// the project's Cloud Box settings.
         ProjectSettings => "projectSettings",
@@ -79,6 +82,26 @@ open_string_enum! {
         /// → [`super::CloudKit`]. What a paired phone keeps to start boxes with the computer off;
         /// refused with `cloudKitOff` while "Start boxes from your phone" is off.
         CloudKit => "cloudKit",
+        // `ghostex cloud run` (runs.rs): one command of the project on a box, the agent stays here.
+        /// [`super::CloudRunStartParams`] → `{ runId }`.
+        RunStart => "runStart",
+        /// [`super::CloudRunReadParams`] → the output since then and how the run is.
+        RunRead => "runRead",
+        /// [`super::RunParams`].
+        RunStop => "runStop",
+        /// [`super::CloudRunsParams`] → the boxes commands run on, the latest runs, today's cost.
+        Runs => "runs",
+        /// [`super::CloudRunsParams`]: deletes the worktree's boxes.
+        RunDrop => "runDrop",
+        /// [`super::CloudRunLimitParams`] → `{ limitUsd, keptUsd, todayUsd }`: today's
+        /// limit, the one for every day, and whether today's was raised above it.
+        RunLimit => "runLimit",
+        /// [`super::CloudRunFolderParams`] → `{ text }`.
+        RunGuide => "runGuide",
+        /// [`super::CloudRunProjectParams`] → `{ projects }`.
+        RunProject => "runProject",
+        /// [`super::CloudRunPurposeParams`] → `{ provider }`.
+        RunPurpose => "runPurpose",
     }
 }
 
@@ -182,6 +205,13 @@ pub struct SizesParams {
 #[serde(rename_all = "camelCase")]
 pub struct SizesResult {
     pub sizes: Vec<CloudBoxSize>,
+    /// Every size's price per service. Absent from a gxserver older than 2026-12-25.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prices: Vec<super::CloudPrices>,
+    /// What is special about each service, AgentBox included (`packages/gx-cloud` `services`).
+    /// Absent from a gxserver older than 2026-12-26.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub about: Vec<super::ServiceAbout>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

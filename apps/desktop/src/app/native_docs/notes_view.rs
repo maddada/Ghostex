@@ -92,8 +92,8 @@ impl GhostexGpuiApp {
         let origin = self
             .native_docs
             .active_document()
-            .and_then(|document| document.origin_session);
-        let target = self.docs_annotation_feedback_target_or_origin(origin);
+            .and_then(|document| document.origin_session.as_ref());
+        let target = self.docs_annotation_feedback_target_or_origin(origin, cx);
         let now = Instant::now();
         let status = self
             .native_docs
@@ -147,11 +147,7 @@ impl GhostexGpuiApp {
                 },
                 target.agent_label,
                 target.session_title,
-                if cfg!(target_os = "macos") {
-                    "⌘↩"
-                } else {
-                    "Ctrl+↩"
-                },
+                crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+enter"),
             )
             .into(),
             (_, None) => format!(
@@ -724,11 +720,7 @@ impl GhostexGpuiApp {
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let input = self.native_docs_composer_input(window, cx)?;
         let editing = self.native_docs.composer.as_ref()?.editing.is_some();
-        let chord = if cfg!(target_os = "macos") {
-            "⌘↩"
-        } else {
-            "Ctrl+↩"
-        };
+        let chord = crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+enter");
         let panel = div()
             .id("native-docs-composer")
             .relative()

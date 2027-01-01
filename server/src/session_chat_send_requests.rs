@@ -120,6 +120,18 @@ pub(crate) struct Attempt {
 }
 
 impl Attempt {
+    /// Records that it was sent, in the caller's own transaction: with the queue row it became, so
+    /// a restart between the two can't leave a sent message that reads as interrupted. `settle`
+    /// follows with the whole answer.
+    pub(crate) fn sent_with(
+        &self,
+        db: &Connection,
+        answer: &Value,
+    ) -> Result<(), DomainStateError> {
+        self.write(db, Some(answer)).map_err(sql_error)?;
+        Ok(())
+    }
+
     /// Records how the attempt ended.
     pub(crate) fn settle(self, outcome: Outcome) {
         let result = match &outcome {
@@ -128,26 +140,31 @@ impl Attempt {
             Outcome::Uncertain => return,
         };
         if let Ok(db) = open_gxserver_database(&self.paths) {
-            let _ = db.execute(
-                r#"
-                UPDATE session_chat_send_requests
-                SET state = ?4, response = ?5, updatedAtMs = ?6
-                WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3
-                "#,
-                params![
-                    self.key.project_id,
-                    self.key.session_id,
-                    self.key.send_request_id,
-                    if result.is_some() {
-                        STATE_SENT
-                    } else {
-                        STATE_REFUSED
-                    },
-                    result.map(Value::to_string),
-                    now_ms(),
-                ],
-            );
+            let _ = self.write(&db, result);
         }
+    }
+
+    /// `None` is a refusal.
+    fn write(&self, db: &Connection, result: Option<&Value>) -> rusqlite::Result<usize> {
+        db.execute(
+            r#"
+            UPDATE session_chat_send_requests
+            SET state = ?4, response = ?5, updatedAtMs = ?6
+            WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3
+            "#,
+            params![
+                self.key.project_id,
+                self.key.session_id,
+                self.key.send_request_id,
+                if result.is_some() {
+                    STATE_SENT
+                } else {
+                    STATE_REFUSED
+                },
+                result.map(Value::to_string),
+                now_ms(),
+            ],
+        )
     }
 }
 
@@ -294,6 +311,14 @@ fn reserve_attempt(
     })
 }
 
+/// Whether a send with this id is being typed right now, so nobody can say yet how it ends.
+pub(crate) fn in_flight(key: &SendRequestKey) -> bool {
+    in_flight_sends()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains_key(key)
+}
+
 /// Whether a send with this id already went out or is going out now: a caller retrying an
 /// interrupting send uses it to skip the interrupt the first attempt already made.
 pub(crate) fn was_attempted(paths: &GxserverPaths, key: &SendRequestKey) -> bool {
@@ -362,6 +387,33 @@ pub(crate) fn stored_send_result(
         .cloned()
 }
 
+/// What is on disk about an id: its answer, or `None` in it for an attempt that was cut off.
+/// Nothing for one that was refused or never came; an error when that can't be read.
+pub(crate) fn on_disk(
+    paths: &GxserverPaths,
+    key: &SendRequestKey,
+) -> Result<Option<Option<Value>>, DomainStateError> {
+    let db = open_gxserver_database(paths).map_err(internal_error)?;
+    let row: Option<(String, Option<String>)> = db
+        .query_row(
+            r#"
+            SELECT state, response FROM session_chat_send_requests
+            WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3
+            "#,
+            params![key.project_id, key.session_id, key.send_request_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(sql_error)?;
+    Ok(match row {
+        Some((state, response)) if state == STATE_SENT => Some(Some(
+            (response.and_then(|text| serde_json::from_str(&text).ok())).unwrap_or_default(),
+        )),
+        Some((state, _)) if state == STATE_SENDING => Some(None),
+        _ => None,
+    })
+}
+
 /// Settles an interrupted attempt the transcript proved arrived.
 pub(crate) fn mark_sent(paths: &GxserverPaths, key: &SendRequestKey, result: &Value) {
     if let Ok(db) = open_gxserver_database(paths) {
@@ -423,8 +475,20 @@ pub(crate) async fn interrupted_send_arrived(
     since_ms: i64,
     needles: &[String],
 ) -> bool {
+    interrupted_send_recorded(paths, server_id, key, since_ms, needles).await == Some(true)
+}
+
+/// As `interrupted_send_arrived`, with `None` where it cannot tell.
+#[crate::one_copy]
+pub(crate) async fn interrupted_send_recorded(
+    paths: &GxserverPaths,
+    server_id: &str,
+    key: &SendRequestKey,
+    since_ms: i64,
+    needles: &[String],
+) -> Option<bool> {
     if needles.is_empty() {
-        return false;
+        return None;
     }
     let paths = paths.clone();
     let server_id = server_id.to_string();
@@ -445,7 +509,6 @@ pub(crate) async fn interrupted_send_arrived(
     .await
     .ok()
     .flatten()
-        == Some(true)
 }
 
 /// CDXC:SessionChat 2026-10-05 WHY:
@@ -557,7 +620,7 @@ where
                         request_id,
                         DomainStateError {
                             code: SEND_OUTCOME_UNKNOWN,
-                            message: "gxserver restarted while this message was being sent, and the agent's chat does not show it yet. Read the chat; if it never arrived, send it again as a new message.".to_string(),
+                            message: "Ghostex restarted while this message was being sent. Check the chat, then send it again if it isn't there.".to_string(),
                         },
                     ),
                     &send_request_id,
@@ -589,6 +652,7 @@ pub(crate) fn read_send_request_id(
 
 /// Puts the id on the response (in `result` on success, beside `error` on a refusal) and
 /// returns how the attempt ended.
+#[crate::one_copy]
 async fn name_send_in_response(
     routed: RoutedResponse,
     send_request_id: &str,

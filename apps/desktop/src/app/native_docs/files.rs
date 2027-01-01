@@ -98,7 +98,53 @@ pub(crate) fn parent_path(path: &str) -> &str {
         .unwrap_or("")
 }
 
+/// The pictures among a folder's `entries`, in the tree's order.
+fn pictures_of<'a>(entries: impl Iterator<Item = &'a DocsEntry>) -> Vec<String> {
+    entries
+        .filter(|entry| {
+            entry.kind == DocsEntryKind::File
+                && super::state::DocsFileKind::for_path(&entry.path)
+                    == super::state::DocsFileKind::Image
+        })
+        .map(|entry| entry.path.clone())
+        .collect()
+}
+
 impl GhostexGpuiApp {
+    /// The pictures beside `path` as the tree lists them, itself included; `None` when its folder
+    /// was not listed yet.
+    pub(super) fn native_docs_pictures_beside(&self, path: &str) -> Option<Vec<String>> {
+        let entries = &self.native_docs.entries;
+        let folder = tree_parent(entries.iter().find(|entry| entry.path == path)?);
+        Some(pictures_of(
+            entries.iter().filter(|entry| tree_parent(entry) == folder),
+        ))
+    }
+
+    /// Lists the pictures of `path`'s folder without touching the tree.
+    pub(super) fn native_docs_list_pictures_beside(
+        &mut self,
+        path: &str,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, Vec<String>, &mut Context<Self>) + 'static,
+    ) {
+        let request = self.native_docs_request(
+            "list",
+            json!({ "path": parent_path(path), "directoryOnly": true }),
+        );
+        let generation = self.native_docs.generation;
+        self.run_docs_files_request(request.to_string(), cx, move |this, response, cx| {
+            if this.native_docs.generation != generation {
+                return;
+            }
+            let entries: Vec<DocsEntry> = response["entries"]
+                .as_array()
+                .map(|entries| entries.iter().filter_map(entry_from_json).collect())
+                .unwrap_or_default();
+            done(this, pictures_of(entries.iter()), cx);
+        });
+    }
+
     /// A request carrying the project identity the bridge checks.
     pub(crate) fn native_docs_request(&self, action: &str, fields: Value) -> Value {
         let mut request = json!({
@@ -202,12 +248,17 @@ impl GhostexGpuiApp {
 
     /// Whether `project_id`'s Docs state is kept while another project is on screen: Docs is the
     /// side panel view it was left on, awake (`GpuiProjectViewState::active_view_awake`), or, with
-    /// Keep views loaded on, one of its open views while Docs is awake.
+    /// Keep views loaded on, one of its open views while Docs is awake. Every project's is while
+    /// Flow has a Files pane.
     fn native_docs_parks_project(&self, project_id: &str) -> bool {
         let docs_awake = self
             .project_editor_shell
             .is_mode_awake(TitlebarMode::Manage);
         let keep_views_loaded = self.project_editor_auto_sleep_policy.keep_views_loaded;
+        // Flow's Files pane goes from project to project with the chat the user is in.
+        if self.islands_hold_view(TitlebarMode::Manage) {
+            return true;
+        }
         if self.agents_workspace_project_id.as_deref() == Some(project_id) {
             return docs_awake
                 && (self.active_mode == TitlebarMode::Manage

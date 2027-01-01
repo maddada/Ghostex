@@ -243,9 +243,6 @@ const Mouse = struct {
     /// The last x/y sent for mouse reports.
     event_point: ?terminal.point.Coordinate = null,
 
-    /// The last binding modifiers sent for mouse reports.
-    event_mods: ?input.Mods = null,
-
     /// The pressure stage for the mouse. This should always be none if
     /// the mouse is not pressed.
     pressure_stage: input.MousePressureStage = .none,
@@ -1496,25 +1493,6 @@ fn searchCallback(event: terminal.search.Thread.Event, ud: ?*anyopaque) void {
     };
 }
 
-/// Push a message to the surface/app mailbox from the search thread with a
-/// bounded wait.
-///
-/// Ghostex patch (2026-07-11): the app mailbox is drained only by the app
-/// thread, and Surface.deinit joins the search thread FIRST — before anything
-/// else — with no way to interrupt a condvar wait. A `.forever` push from the
-/// search thread therefore deadlocks the whole process whenever the app
-/// thread enters ghostty_surface_free while the app mailbox is full (same
-/// cycle as the fixed surfaceMessageWriter bug). Search counts/selection are
-/// re-derivable UI state; dropping them under a wedged app thread is safe.
-fn searchSurfaceMailboxPush(self: *Surface, msg: apprt.surface.Message) void {
-    if (self.surfaceMailbox().push(msg, .{ .ns = std.time.ns_per_s }) == 0) {
-        log.warn(
-            "surface mailbox full for over 1s; dropping search message to avoid deadlock",
-            .{},
-        );
-    }
-}
-
 fn searchCallback_(
     self: *Surface,
     event: terminal.search.Thread.Event,
@@ -1559,7 +1537,10 @@ fn searchCallback_(
                 );
 
                 // Send the selected index to the surface mailbox
-                self.searchSurfaceMailboxPush(.{ .search_selected = sel.idx });
+                _ = self.surfaceMailbox().push(
+                    .{ .search_selected = sel.idx },
+                    .forever,
+                );
             } else {
                 // Reset our selected match
                 _ = self.renderer_thread.mailbox.push(
@@ -1569,14 +1550,20 @@ fn searchCallback_(
                 );
 
                 // Reset the selected index
-                self.searchSurfaceMailboxPush(.{ .search_selected = null });
+                _ = self.surfaceMailbox().push(
+                    .{ .search_selected = null },
+                    .forever,
+                );
             }
 
             try self.renderer_thread.wakeup.notify();
         },
 
         .total_matches => |total| {
-            self.searchSurfaceMailboxPush(.{ .search_total = total });
+            _ = self.surfaceMailbox().push(
+                .{ .search_total = total },
+                .forever,
+            );
         },
 
         // When we quit, tell our renderer to reset any search state.
@@ -1597,8 +1584,14 @@ fn searchCallback_(
             try self.renderer_thread.wakeup.notify();
 
             // Reset search totals in the surface
-            self.searchSurfaceMailboxPush(.{ .search_total = null });
-            self.searchSurfaceMailboxPush(.{ .search_selected = null });
+            _ = self.surfaceMailbox().push(
+                .{ .search_total = null },
+                .forever,
+            );
+            _ = self.surfaceMailbox().push(
+                .{ .search_selected = null },
+                .forever,
+            );
         },
 
         // Unhandled, so far.
@@ -1615,9 +1608,11 @@ fn searchCallback_(
 /// The renderer state mutex MUST NOT be held.
 fn modsChanged(self: *Surface, mods: input.Mods) void {
     // The only place we keep track of mods currently is on the mouse.
-    if (!self.mouse.mods.equal(mods)) {
-        // The mouse mods only contain binding modifiers since we don't
-        // want caps/num lock or sided modifiers to affect the mouse.
+    // The mouse mods only contain binding modifiers since we don't
+    // want caps/num lock or sided modifiers to affect the mouse, so
+    // we compare binding mods too. Otherwise every key press with
+    // num lock on would look like a mods change.
+    if (!self.mouse.mods.equal(mods.binding())) {
         self.mouse.mods = mods.binding();
 
         // We also need to update the renderer so it knows if it should
@@ -1640,6 +1635,31 @@ fn modsChanged(self: *Surface, mods: input.Mods) void {
             log.warn("failed to notify renderer of mods change err={}", .{err});
         };
     }
+}
+
+/// Call this with the mods a mouse event carries. They only differ from
+/// ours if we missed the key event that changed them: a release can go to
+/// another app after a global hotkey takes focus, or be held back while an
+/// input method is composing. A mouse shape that a modifier key set would
+/// then be stale, so set it again from the mods.
+///
+/// The renderer state mutex MUST NOT be held.
+fn mouseModsChanged(self: *Surface, mods: input.Mods) !void {
+    if (self.mouse.mods.equal(mods.binding())) return;
+    self.modsChanged(mods);
+
+    if ((SurfaceMouse{
+        .physical_key = .unidentified,
+        .mouse_event = self.io.terminal.flags.mouse_event,
+        .mouse_shape = self.io.terminal.mouse_shape,
+        .mods = self.mouse.mods,
+        .over_link = self.mouse.over_link,
+        .hidden = self.mouse.hidden,
+    }).modsToMouseShape()) |shape| _ = try self.rt_app.performAction(
+        .{ .surface = self },
+        .mouse_shape,
+        shape,
+    );
 }
 
 /// Call this whenever the mouse moves or mods changed. The time
@@ -2479,6 +2499,17 @@ fn setSelection(self: *Surface, sel_: ?terminal.Selection) !void {
     }
 }
 
+/// Clear the selection and queue a render if there was one.
+///
+/// This must be called with the renderer mutex held.
+fn clearSelection(self: *Surface) !void {
+    if (self.io.terminal.screens.active.selection == null) return;
+    try self.setSelection(null);
+    self.queueRender() catch |err| {
+        log.warn("failed to queue render after clear selection err={}", .{err});
+    };
+}
+
 /// Set a selection and, per `copy_on_select`, copy it to the clipboard.
 /// For committing selection gestures (mouse release, select-all binding).
 ///
@@ -2864,8 +2895,9 @@ pub fn keyCallback(
     }
 
     // If our mouse modifiers change we may need to change our
-    // link highlight state.
-    if (!self.mouse.mods.equal(event.mods)) mouse_mods: {
+    // link highlight state. The mouse mods are binding mods only,
+    // see modsChanged.
+    if (!self.mouse.mods.equal(event.mods.binding())) mouse_mods: {
         // Update our modifiers, this will update mouse mods too
         self.modsChanged(event.mods);
 
@@ -2977,12 +3009,10 @@ pub fn keyCallback(
         if (self.config.selection_clear_on_typing or
             event.key == .escape)
         {
-            try self.setSelection(null);
+            try self.clearSelection();
         }
 
-        if (self.config.scroll_to_bottom.keystroke) self.io.terminal.scrollViewport(.bottom);
-
-        try self.queueRender();
+        if (self.config.scroll_to_bottom.keystroke) try self.scrollToBottom();
     }
 
     return .consumed;
@@ -3581,7 +3611,64 @@ const ScrollAmount = struct {
     pub fn magnitude(self: ScrollAmount) usize {
         return @abs(self.delta);
     }
+
+    /// Adds `offset` to `pending` and returns the whole cells to scroll,
+    /// rounded towards zero. The fraction of a cell left over stays in
+    /// `pending` for the next event.
+    fn accumulate(pending: *f64, offset: f64, cell_size: f64) ScrollAmount {
+        // The signs of the pending and offset should match so that we move
+        // further away from zero, but we don't assert this because in
+        // theory a user could scroll in the opposite direction and undo a
+        // pending scroll.
+        const total = pending.* + offset;
+        const cells = @trunc(total / cell_size);
+        pending.* = total - cells * cell_size;
+        return .{ .delta = @intFromFloat(cells) };
+    }
 };
+
+test "ScrollAmount.accumulate keeps the fraction of a cell left over" {
+    const testing = std.testing;
+    var pending: f64 = 0;
+
+    // Less than a cell scrolls nothing and is kept.
+    try testing.expectEqual(0, ScrollAmount.accumulate(&pending, 6, 10).delta);
+    try testing.expectApproxEqAbs(6, pending, 0.0001);
+
+    // Crossing a cell scrolls one and keeps what's past it.
+    try testing.expectEqual(1, ScrollAmount.accumulate(&pending, 6, 10).delta);
+    try testing.expectApproxEqAbs(2, pending, 0.0001);
+
+    // Several cells at once, rounded towards zero.
+    try testing.expectEqual(2, ScrollAmount.accumulate(&pending, 25, 10).delta);
+    try testing.expectApproxEqAbs(7, pending, 0.0001);
+}
+
+test "ScrollAmount.accumulate scrolls steadily in small steps" {
+    const testing = std.testing;
+
+    // 3.5 px steps on 10 px cells: 35 px in all is 3 cells, whatever the
+    // order the remainders fall in.
+    var pending: f64 = 0;
+    var total: isize = 0;
+    for (0..10) |_| total += ScrollAmount.accumulate(&pending, 3.5, 10).delta;
+    try testing.expectEqual(3, total);
+    try testing.expectApproxEqAbs(5, pending, 0.0001);
+
+    // And the same in the other direction.
+    pending = 0;
+    total = 0;
+    for (0..10) |_| total += ScrollAmount.accumulate(&pending, -3.5, 10).delta;
+    try testing.expectEqual(-3, total);
+    try testing.expectApproxEqAbs(-5, pending, 0.0001);
+}
+
+test "ScrollAmount.accumulate lets the opposite direction undo pending" {
+    const testing = std.testing;
+    var pending: f64 = 8;
+    try testing.expectEqual(0, ScrollAmount.accumulate(&pending, -5, 10).delta);
+    try testing.expectApproxEqAbs(3, pending, 0.0001);
+}
 
 /// Mouse scroll event. Negative is down, left. Positive is up, right.
 ///
@@ -3634,52 +3721,19 @@ pub fn scrollCallback(
             }
         };
 
-        // Add our previously saved pending amount to the offset to get the
-        // new offset value. The signs of the pending and yoff should match
-        // so that we move further away from zero, but we don't assert
-        // this because in theory a user could scroll in the opposite
-        // direction and undo a pending scroll.
-        const poff: f64 = self.mouse.pending_scroll_y + yoff_adjusted;
-
-        // If the new offset is less than a single unit of scroll, we save
-        // the new pending value and do not scroll yet.
-        if (@abs(poff) < cell_size) {
-            self.mouse.pending_scroll_y = poff;
-            break :y .{};
-        }
-
-        // We scroll by the number of rows in the offset and save the remainder
-        const amount = poff / cell_size;
-        assert(@abs(amount) >= 1);
-        self.mouse.pending_scroll_y = poff - (amount * cell_size);
-
-        // Round towards zero.
-        const delta: isize = @intFromFloat(@trunc(amount));
-        assert(@abs(delta) >= 1);
-
-        break :y .{ .delta = delta };
+        break :y .accumulate(&self.mouse.pending_scroll_y, yoff_adjusted, cell_size);
     };
 
-    // For detailed comments see the y calculation above.
+    // Non-precision horizontal scrolls are whole ticks, so only precision
+    // scrolls accumulate.
     const x: ScrollAmount = if (xoff == 0) .{} else x: {
         if (!scroll_mods.precision) {
             const x_delta_isize: isize = @intFromFloat(@round(xoff));
             break :x .{ .delta = x_delta_isize };
         }
 
-        const poff: f64 = self.mouse.pending_scroll_x + xoff;
         const cell_size: f64 = @floatFromInt(self.size.cell.width);
-        if (@abs(poff) < cell_size) {
-            self.mouse.pending_scroll_x = poff;
-            break :x .{};
-        }
-
-        const amount = poff / cell_size;
-        assert(@abs(amount) >= 1);
-        self.mouse.pending_scroll_x = poff - (amount * cell_size);
-        const delta: isize = @intFromFloat(@trunc(amount));
-        assert(@abs(delta) >= 1);
-        break :x .{ .delta = delta };
+        break :x .accumulate(&self.mouse.pending_scroll_x, xoff, cell_size);
     };
 
     // log.info("SCROLL: delta_y={} delta_x={}", .{ y.delta, x.delta });
@@ -3692,7 +3746,7 @@ pub fn scrollCallback(
         // The selection can occur if the user uses the shift mod key to
         // override mouse grabbing from the window.
         if (self.isMouseReporting()) {
-            try self.setSelection(null);
+            try self.clearSelection();
         }
 
         // If we're in alternate screen with alternate scroll enabled, then
@@ -3706,7 +3760,7 @@ pub fn scrollCallback(
             if (y.delta != 0) {
                 // When we send mouse events as cursor keys we always
                 // clear the selection.
-                try self.setSelection(null);
+                try self.clearSelection();
 
                 const seq = if (self.io.terminal.modes.get(.cursor_keys)) seq: {
                     // cursor key: application mode
@@ -3848,7 +3902,6 @@ fn mouseReport(
         // Keep track of our last reported viewport cell for event
         // deduplication.
         opts.last_cell = &self.mouse.event_point;
-        opts.last_mods = &self.mouse.event_mods;
 
         break :opts opts;
     };
@@ -3947,7 +4000,7 @@ pub fn mouseButtonCallback(
     if (self.mouse.hidden) self.showMouse();
 
     // Update our modifiers if they changed
-    self.modsChanged(mods);
+    try self.mouseModsChanged(mods);
 
     // This is set to true if the terminal is allowed to capture the shift
     // modifier. Note we can do this more efficiently probably with less
@@ -4074,7 +4127,7 @@ pub fn mouseButtonCallback(
             // In any other mouse button scenario without shift pressed we
             // clear the selection since the underlying application can handle
             // that in any way (i.e. "scrolling").
-            try self.setSelection(null);
+            try self.clearSelection();
 
             // We also set the left click count to 0 so that if mouse reporting
             // is disabled in the middle of press (before release) we don't
@@ -4729,7 +4782,7 @@ pub fn cursorPosCallback(
     if (self.mouse.hidden) self.showMouse();
 
     // Update our modifiers if they changed
-    if (mods) |v| self.modsChanged(v);
+    if (mods) |v| try self.mouseModsChanged(v);
 
     // The mouse position in the viewport
     const pos_vp = self.posToViewport(pos.x, pos.y);
@@ -4802,6 +4855,10 @@ pub fn cursorPosCallback(
         } else null;
 
         self.mouseReport(button, .motion, self.mouse.mods, pos);
+
+        // A link we were over may have lost its highlight above, and
+        // the report's write doesn't redraw.
+        if (over_link) try self.queueRender();
 
         // If we're doing mouse motion tracking, we do not support text
         // selection.
@@ -4908,6 +4965,7 @@ pub fn posToViewport(self: Surface, xpos: f64, ypos: f64) terminal.point.Coordin
 ///
 /// Precondition: the render_state mutex must be held.
 fn scrollToBottom(self: *Surface) !void {
+    if (self.io.terminal.screens.active.viewportIsBottom()) return;
     self.io.terminal.scrollViewport(.{ .bottom = {} });
     try self.queueRender();
 }
@@ -4952,10 +5010,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool 
     // from the surface.
     if (action.scoped(.app)) |app_action| {
         switch (app_action) {
-            .new_window => try self.app.newWindow(
-                self.rt_app,
-                .{ .parent = self },
-            ),
+            .new_window => try self.app.newWindow(self.rt_app, self),
 
             // Undo and redo both support both surface and app targeting.
             // If we are triggering on a surface then we perform the
@@ -5179,13 +5234,9 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool 
 
                 // Clear the selection if configured to do so.
                 if (self.config.selection_clear_on_copy) {
-                    if (self.setSelection(null)) {
-                        self.queueRender() catch |err| {
-                            log.warn("failed to queue render after clear selection err={}", .{err});
-                        };
-                    } else |err| {
+                    self.clearSelection() catch |err| {
                         log.warn("failed to clear selection after copy err={}", .{err});
-                    }
+                    };
                 }
 
                 return true;

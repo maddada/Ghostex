@@ -21,11 +21,13 @@ pub fn folder_display_name(path: &str) -> &str {
     trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed)
 }
 
-/// What a right-click on one folder row shows: `folder` is `None` for the main folder.
+/// What a right-click on one folder row shows: `folder` is `None` for the main folder. `computer`
+/// is the other computer the project is on.
 pub fn project_folder_menu(
     group_id: &str,
     project: &ProjectContextView,
     folder: Option<&str>,
+    computer: Option<&str>,
 ) -> Vec<MenuItem> {
     let command = MenuCommand::command;
     let Some(folder) = folder else {
@@ -35,10 +37,9 @@ pub fn project_folder_menu(
                 "folder-open",
                 command(message::open_project_in_finder(group_id)),
             ),
-            MenuItem::row(
-                "Copy Path",
-                "copy",
-                command(message::copy_text(&project.path)),
+            MenuItem::copy_path(
+                computer,
+                command(message::copy_path(&project.path, computer)),
             ),
         ];
     };
@@ -59,10 +60,9 @@ pub fn project_folder_menu(
             command(message::open_project_folder_path(group_id, folder)),
         ));
     }
-    rows.push(MenuItem::row(
-        "Copy Path",
-        "copy",
-        command(message::copy_text(folder)),
+    rows.push(MenuItem::copy_path(
+        computer,
+        command(message::copy_path(folder, computer)),
     ));
     rows.push(MenuItem::separator());
     rows.push(
@@ -82,11 +82,12 @@ pub(crate) fn folder_rows(
     group_id: &str,
     project: &ProjectContextView,
     is_remote: bool,
+    computer: Option<&str>,
 ) -> Vec<MenuItem> {
     let mut rows = vec![MenuItem::submenu(
         folder_display_name(&project.path),
         "star",
-        project_folder_menu(group_id, project, None),
+        project_folder_menu(group_id, project, None, computer),
     )
     .with_tag("main")];
     for extra in &project.extra_folders {
@@ -97,7 +98,7 @@ pub(crate) fn folder_rows(
         let row = MenuItem::submenu(
             folder_display_name(extra),
             "folder",
-            project_folder_menu(group_id, project, Some(extra)),
+            project_folder_menu(group_id, project, Some(extra), computer),
         );
         rows.push(if missing {
             row.with_tag("missing")

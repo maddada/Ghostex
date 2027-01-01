@@ -11,6 +11,7 @@
 //! `gxserver` reload survival inside `zmx`, and in-place Switch to Terminal
 //! (`opencode --session <id>`).
 
+mod accepted;
 mod approvals;
 mod commands;
 mod events;
@@ -197,7 +198,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "mode",
         "state",
         "switch_to_cli",
-        "rewind"
+        "rewind",
+        crate::acp::KEEPS_WAITING
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -222,7 +224,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             crash_restarts.push_back(now);
             println!("\r\n[OpenCode Native] Server exited unexpectedly; restarting...");
             let _ = std::io::stdout().flush();
+            let mut ending = crate::acp::out_of_memory::Ending::default();
             if let Some(mut old) = proc_opt.take() {
+                ending = crate::acp::out_of_memory::ending(&mut old.child);
                 stop_opencode_gracefully(&mut old.child, &mut old.lifetime, &child_pid);
             }
             thread::sleep(Duration::from_millis(500));
@@ -247,19 +251,33 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     println!("\r\n[OpenCode Native] Server restarted and session resumed.");
                     let _ = std::io::stdout().flush();
                     activity.sync();
+                    ending.report(
+                        endpoint.as_ref(),
+                        "opencode",
+                        crate::acp::out_of_memory::Next::StartedAgain,
+                    );
                     continue;
                 }
                 Err(err) => {
                     eprintln!("[OpenCode Native] Failed to restart server: {err}");
+                    ending.report(
+                        endpoint.as_ref(),
+                        "opencode",
+                        crate::acp::out_of_memory::Next::WaitsForMessage,
+                    );
                     break;
                 }
             }
         }
+        crate::acp::out_of_memory::look();
 
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));
             continue;
         };
+        let waits_for_record = proc_opt
+            .as_ref()
+            .is_some_and(|proc| accepted::settle(&proc.http, &state));
         let is_working_now = state.lock().unwrap_or_else(|p| p.into_inner()).working;
         let mut poll_params = json!({
             "action": "poll",
@@ -268,9 +286,12 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             "pid": std::process::id(),
             "instance": ep.instance,
             "version": 1,
-            "capabilities": capabilities,
+            "capabilities": crate::acp::capabilities_now(
+                &capabilities,
+                Some(&state.lock().unwrap_or_else(|p| p.into_inner()).current_agent),
+            ),
         });
-        if is_working_now {
+        if is_working_now || waits_for_record {
             poll_params["holdMs"] = json!(1500);
         }
         if let Some(secret) = ep.channel_secret.as_deref() {
@@ -302,7 +323,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     if Some(desired) != current {
                         if let Some(proc) = proc_opt.as_ref() {
                             if let Err(err) =
-                                apply_approval_level(&proc.http, &state, &activity, desired)
+                                apply_approval_level(&proc.http, &state, &activity, desired, true)
                             {
                                 eprintln!(
                                     "[OpenCode Native] Warning: could not sync approval level: {err}"

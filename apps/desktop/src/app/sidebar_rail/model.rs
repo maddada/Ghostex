@@ -83,14 +83,15 @@ pub(crate) fn sidebar_rail_pins() -> Vec<String> {
 pub(crate) fn rail_item_icon(key: &str) -> &'static str {
     match key {
         "search" => "titlebar/search.svg",
-        "mainHub" => crate::app::native_sidebar::chief_row_view::FLOWER_ICON,
         "agentsHub" => "titlebar/users-group.svg",
+        "classic" => "titlebar/app-window.svg",
+        "flow" => "titlebar/islands.svg",
+        "allPanes" => "titlebar/panes-overview.svg",
         "allAutomations" => "titlebar/clock.svg",
         "commands" => "titlebar/bolt.svg",
         "remote" => "titlebar/devices.svg",
         "remoteScreen" => "titlebar/device-desktop.svg",
         "hermes" | "hermesWeb" => "agent-icons/hermes-agent.svg",
-        "gbots" => "titlebar/ghost.svg",
         // Autopilot's mark everywhere else (Settings, the chat's pill).
         "autopilot" => "titlebar/plane.svg",
         "claude" => "agent-icons/claude.svg",
@@ -98,11 +99,15 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "codexWeb" => "agent-icons/codex.svg",
         "voiceCall" => "titlebar/headset.svg",
         "freefall" => "titlebar/parachute.svg",
+        "heyGhostex" => "titlebar/microphone.svg",
         "settings" => "titlebar/settings.svg",
         "theme" => "titlebar/palette.svg",
         "usage" => "titlebar/chart-line.svg",
         "storage" => "titlebar/database.svg",
         "mediaGen" => "titlebar/photo.svg",
+        "achievements" => "titlebar/trophy.svg",
+        "library" => "titlebar/folders.svg",
+        "livePages" => "titlebar/file-type-html.svg",
         "docs" => "titlebar/book.svg",
         _ => "titlebar/dots.svg",
     }
@@ -115,11 +120,10 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
 /// User: "let's please show hotkeys when hovering over the buttons in the rail on the left". A rail
 /// button's tooltip ends with the hotkey of the action its click runs, read from the current
 /// bindings (`titlebar_tooltip_label`), so a rebinding in Settings > Hotkeys shows there and an
-/// unbound one leaves the plain name. Search and Commands use the sidebar's Search and Commands
-/// hotkeys (gx_store/sidebar_list.rs); Toggle sidebar already had its own.
+/// unbound one leaves the plain name. Toggle sidebar already had its own.
 pub(crate) fn rail_item_hotkey(key: &str) -> Option<&'static str> {
     match key {
-        "search" => Some("openSessionSearchPalette"),
+        "search" => Some("openSearch"),
         "commands" => Some("openCommandPalette"),
         "settings" => Some("openSettings"),
         "voiceCall" => Some("toggleVoiceAgent"),
@@ -238,6 +242,10 @@ pub(super) struct RailEntry {
     pub(super) height: f32,
     pub(super) place: RailPlace,
     pub(super) separator: bool,
+    /// Classic or Flow, which a line sets apart from the icons under them.
+    pub(super) window_kind: bool,
+    /// All panes, which that line lets stand above them.
+    pub(super) all_panes: bool,
     /// Something it shows needs the user.
     pub(super) dot: bool,
 }
@@ -275,6 +283,8 @@ pub(crate) struct SidebarRailState {
     /// The icons tucked away behind the arrow, open or closed (fold.rs).
     pub(super) fold: super::fold::RailFold,
     items: RefCell<HashMap<String, RailBounds>>,
+    /// The buttons Tab reaches.
+    focus_handles: RefCell<HashMap<&'static str, gpui::FocusHandle>>,
     /// Which half of the rail has the pointer (`Some(true)`: the top), for the hidden sidebar's
     /// reveal (`sidebar_rail_reveal_hover` in host.rs). None off the rail.
     #[cfg(not(ghostex_web))]
@@ -282,6 +292,10 @@ pub(crate) struct SidebarRailState {
     /// Counts the pointer's moves between halves, so a dwell that ended elsewhere does nothing.
     #[cfg(not(ghostex_web))]
     pub(crate) reveal_generation: u64,
+    /// The sidebar was just closed from the rail, or the column pressed: nothing floats out until
+    /// the pointer has left.
+    #[cfg(not(ghostex_web))]
+    pub(crate) reveal_held: bool,
     /// The rail armed the reveal, so leaving it disarms what it armed.
     #[cfg(not(ghostex_web))]
     pub(crate) reveal_armed: bool,
@@ -290,10 +304,45 @@ pub(crate) struct SidebarRailState {
     pub(crate) tooltip: super::tooltip::RailTooltipState,
     /// Cached GPUI view hosting the rail column so chat frames replay it instead of rebuilding.
     pub(super) host: Option<gpui::Entity<super::render::SidebarRailHost>>,
+    /// Extensions turned on or off from ⋯ that gxserver has not answered for yet (off.rs).
+    #[cfg(not(ghostex_web))]
+    pub(super) extensions_switching: HashMap<String, bool>,
     pub(super) host_key: Cell<Option<super::render::SidebarRailKey>>,
 }
 
 impl SidebarRailState {
+    /// The rail of a window whose saved layout had its other icons pinned open, or not.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn restored(pinned_open: bool) -> Self {
+        Self {
+            fold: super::fold::RailFold::restored(pinned_open),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the icons behind the arrow are pinned open.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn pinned_open(&self) -> bool {
+        self.fold.pinned
+    }
+
+    pub(super) fn focus_handle(&self, key: &'static str, cx: &gpui::App) -> gpui::FocusHandle {
+        self.focus_handles
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// The rail button that has the keyboard.
+    pub(super) fn focused(&self, window: &gpui::Window) -> Option<gpui::FocusHandle> {
+        let handles = self.focus_handles.borrow();
+        handles
+            .values()
+            .find(|focus| focus.is_focused(window))
+            .cloned()
+    }
+
     /// Where item `key`'s button was last painted.
     pub(crate) fn item_bounds(&self, key: &str) -> RailBounds {
         self.items

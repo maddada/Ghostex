@@ -4,6 +4,8 @@
 //! deleted `tooling/gx-core/sidebar-page-frozen/project-actions.ts` and `agent-launcher.ts`; see
 //! git history).
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
+
 use crate::sidebar_accounts::AccountsState;
 use crate::sidebar_view::SidebarSettings;
 
@@ -123,12 +125,7 @@ pub fn project_header_actions(
         return vec![MenuItem::row(
             "New Chat",
             "message",
-            MenuCommand::project_action(
-                group_id,
-                "agent",
-                host.primary_agent_at(&group.agent_place)
-                    .map(|agent| agent.agent_id.as_str()),
-            ),
+            MenuCommand::agent_run_primary(group_id, &group.agent_place, host),
         )
         .with_hotkey("createAgentSession")
         .starting_session()];
@@ -144,15 +141,14 @@ pub fn project_header_actions(
     // Merged project header button: one split button with an outlined chat bubble icon.
     // Primary click starts a new chat draft in this project; the chevron opens the menu with
     // New chat, Terminal, Coordinator, Browser, Run in a Box, the configured agents, and Configure.
-    let primary = host.primary_agent_at(&group.agent_place);
     vec![
         MenuItem {
             label: Some("New chat".to_string()),
             icon: Some("message".to_string()),
-            command: Some(MenuCommand::project_action(
+            command: Some(MenuCommand::agent_run_primary(
                 group_id,
-                "agent",
-                primary.map(|agent| agent.agent_id.as_str()),
+                &group.agent_place,
+                host,
             )),
             split: Some(MenuSplit::Start),
             hotkey: Some("createAgentSession".to_string()),
@@ -370,7 +366,7 @@ pub fn agent_launcher_items_with_accounts(
         MenuItem::row(
             "New chat",
             "message",
-            MenuCommand::project_action(group_id, "agent", primary_id),
+            MenuCommand::agent_run_primary(group_id, place, host),
         )
         .with_hotkey("createAgentSession"),
         MenuItem::row(
@@ -454,7 +450,7 @@ fn new_coordinator_row(group_id: &str) -> MenuItem {
         info: Some(NEW_ORCHESTRATOR_BENEFITS.to_string()),
         ..MenuItem::row(
             "Coordinator",
-            "coordinator-crown",
+            COORDINATOR_ICON,
             MenuCommand::project_action(group_id, "coordinator", None),
         )
     }
@@ -471,11 +467,12 @@ pub const NEW_ORCHESTRATOR_BENEFITS: &str = "Recommended
 • It keeps improving as it saves memories about your project
 • Needs a very good model, e.g. Opus 5.6 at high or xhigh";
 
-/// `providerFor`: only Claude and Codex have an account switcher.
+/// `providerFor`: the agents with an account switcher.
 pub(crate) fn account_provider(agent_id: &str, icon: Option<&str>) -> Option<&'static str> {
     match icon.unwrap_or(agent_id) {
         "claude" => Some("claude"),
         "codex" => Some("codex"),
+        "grok" | "grok-build" => Some("grok"),
         _ => None,
     }
 }
@@ -505,6 +502,30 @@ mod tests {
             .into_iter()
             .filter_map(|item| item.label)
             .find(|label| label.starts_with("Create Linear") || label.starts_with("Create GitHub"))
+    }
+
+    #[test]
+    fn grok_build_offers_accounts_only_where_it_has_several() {
+        let agent = |id: &str, icon: &str, grok_accounts| crate::sidebar_menu::LauncherAgent {
+            agent_id: id.into(),
+            icon: Some(icon.into()),
+            grok_accounts,
+            ..Default::default()
+        };
+        assert_eq!(agent("grok", "grok-build", false).account_provider(), None);
+        assert_eq!(
+            agent("grok", "grok-build", true).account_provider(),
+            Some("grok")
+        );
+        assert_eq!(
+            agent("codex", "codex", false).account_provider(),
+            Some("codex")
+        );
+        let host = crate::sidebar_menu::MenuHost {
+            agents: vec![agent("grok", "grok-build", true)],
+            ..Default::default()
+        };
+        assert!(host.grok_accounts("project-1"));
     }
 
     #[test]

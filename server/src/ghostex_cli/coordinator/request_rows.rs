@@ -85,7 +85,11 @@ pub(super) fn clean_request(text: &str, pictures_folder: Option<&Path>) -> Clean
         rest = after;
     }
     words.push_str(rest);
-    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Every other link (a Live page, a thread, a file) reads as its label.
+    let words = ghostex_gx_chat_core::transcript::reference_words::reference_words(&words)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     CleanRequest { words, pictures }
 }
 
@@ -260,3 +264,18 @@ fn split_words(words: &str, max_chars: usize) -> (&str, &str) {
 pub(super) const REQUEST_ROWS_STYLE: &str = ".gx-item-asks ul.gx-ask-list{list-style:none;padding-left:0;margin:4px 0 8px}\n.gx-ask{display:flex;gap:12px;align-items:flex-start;margin:0 0 8px;min-width:0}\n.gx-ask-pics{display:flex;flex-wrap:wrap;gap:6px;flex:none;max-width:50%}\n.gx-ask-pic{display:block;width:64px;height:44px;object-fit:cover;border-radius:6px;border:1px solid var(--gx-line);box-sizing:border-box;cursor:zoom-in}\n.gx-ask-words{min-width:0;overflow-wrap:anywhere}\n.gx-ask-all{padding:0;border:0;background:none;color:var(--gx-muted);font:inherit;cursor:pointer;white-space:nowrap}\n.gx-ask-all:hover{color:var(--gx-fg)}\n.gx-ask-open{color:var(--gx-muted);white-space:nowrap}\n.gx-ask-view{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;background:color-mix(in srgb,var(--gx-bg) 92%,transparent);cursor:zoom-out}\n.gx-ask-view img{max-width:100%;max-height:100%;border-radius:8px;border:1px solid var(--gx-line)}\n";
 
 pub(super) const REQUEST_ROWS_SCRIPT: &str = "<script>\ndocument.addEventListener(\"click\",function(e){var t=e.target;if(!t||!t.closest)return;var all=t.closest(\".gx-ask-all\");if(all){var row=all.parentNode,cut=row.querySelector(\".gx-ask-cut\"),rest=row.querySelector(\".gx-ask-rest\");if(cut)cut.remove();if(rest)rest.hidden=false;all.remove();return;}\nif(!(t instanceof HTMLImageElement)||!t.classList.contains(\"gx-ask-pic\")||e.button!==0)return;\n/* The page window's and the phone's picture viewers take this click and cancel it; only a plain browser gets this small viewer. */\nsetTimeout(function(){if(e.defaultPrevented)return;var v=document.createElement(\"div\");v.className=\"gx-ask-view\";v.setAttribute(\"data-gx-no-viewer\",\"\");var i=document.createElement(\"img\");i.src=t.src;i.alt=t.alt;v.append(i);function close(){v.remove();document.removeEventListener(\"keydown\",key);}function key(k){if(k.key===\"Escape\")close();}v.addEventListener(\"click\",close);document.addEventListener(\"keydown\",key);document.body.append(v);},0);});\n</script>\n";
+
+#[cfg(test)]
+mod tests {
+    use super::clean_request;
+
+    #[test]
+    fn links_read_as_their_labels_and_pictures_leave_the_words() {
+        let words = |text: &str| clean_request(text, None).words;
+        assert_eq!(words("[Image #1](/gone/1.png) fix it"), "fix it");
+        assert_eq!(
+            words("like [Pricing](page:0123456789abcdef0123456789abcdef) in [Orders](S1u:P2alb:G6vgz), see [notes](</home/m/My notes.md>)"),
+            "like Pricing in Orders, see notes"
+        );
+    }
+}

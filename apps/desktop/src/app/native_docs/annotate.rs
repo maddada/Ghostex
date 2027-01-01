@@ -312,6 +312,7 @@ impl GhostexGpuiApp {
                 answer(json!({ "annotate": {
                     "on": on,
                     "theme": if light { "light" } else { "dark" },
+                    "bundle": crate::app::helpers::browser::ANNOTATE_AGENTATION_BUNDLE,
                     "settings": settings,
                     "notes": notes,
                     "hotkey": page_hotkey(),
@@ -482,12 +483,6 @@ impl GhostexGpuiApp {
             menu = menu
                 .menu("Open in Browser", menu_action("openInBrowser", json!(path)))
                 .submenu_menu("Open With", self.native_docs_open_with_menu(path));
-        }
-        if self.native_docs_can_download(path) {
-            menu = menu.menu(
-                self.native_docs_download_label(path),
-                super::actions::action(json!({ "type": "download", "path": path })),
-            );
         }
         let trigger = MORE_MENU_ANCHOR.with(|cell| cell.get());
         self.native_docs_show_menu(menu, trigger, true, window, cx);

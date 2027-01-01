@@ -4,6 +4,7 @@
 //! pick. The phone draws the same row in `apps/mobile/app/src/chat/native/RunLocationRow.tsx`.
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -14,9 +15,9 @@ use serde_json::json;
 /// The chip glyphs, the New Thread picker's.
 fn icon_path(icon: &str) -> &'static str {
     match icon {
-        "computer" => "titlebar/device-desktop.svg",
-        "server" => "titlebar/server.svg",
-        "cloud" => "titlebar/cloud.svg",
+        "computer" => "titlebar/computers/device-desktop.svg",
+        "server" => "titlebar/computers/server.svg",
+        "cloud" => "titlebar/computers/cloud.svg",
         _ => "titlebar/box.svg",
     }
 }
@@ -76,17 +77,19 @@ impl NativeChatView {
                     })
                     .when(busy && on, |chip| chip.opacity(0.6))
                     .child(
-                        svg()
-                            .path(match option["icon"].as_str().unwrap_or("box") {
-                                // The computer wears its own icon, the one its computer tab draws.
-                                "computer" => crate::app::gx_chat::session_directory::machine_icon(
-                                    &self.config.machine_id,
-                                ),
-                                icon => icon_path(icon),
-                            })
-                            .size(px(13.0 * s))
-                            .flex_shrink_0()
-                            .text_color(if on { p.primary } else { p.muted }),
+                        match option["icon"].as_str().unwrap_or("box") {
+                            // The computer wears its own icon, the one its computer tab draws.
+                            "computer" => crate::app::gx_chat::session_directory::machine_icon(
+                                &self.config.machine_id,
+                            ),
+                            icon => ComputerGlyph::bare(icon_path(icon)),
+                        }
+                        .element_in(
+                            13.0 * s,
+                            s,
+                            if on { p.primary } else { p.muted },
+                            super::fonts::CHAT_MONO,
+                        ),
                     )
                     .child(
                         div()

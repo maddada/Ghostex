@@ -84,15 +84,43 @@ pub(crate) fn sort_key(text: &str) -> Option<String> {
     ))
 }
 
-/// The label for a temporal string: the original text, shortened to `YYYY-MM-DD` when it
-/// carries a midnight time.
+/// The label for a temporal string: `YYYY-MM-DD` when it carries a midnight time, else its date and
+/// its time of day as Settings writes one (CDXC:TimeFormat 2026-12-31 in packages/i18n/src/clock.rs).
+/// One with fractions of a second stays as it is, so two close points keep different labels.
 pub(crate) fn label(text: &str) -> String {
     let trimmed = text.trim();
     match parse(trimmed) {
         Some(s) if s.parts == 4 && s.hour == 0 && s.minute == 0 && s.second == 0 => {
             format!("{:04}-{:02}-{:02}", s.year, s.month, s.day)
         }
+        Some(s) if s.parts == 4 && !trimmed.contains('.') => {
+            let zone = match trimmed.get(16..) {
+                Some(rest) if rest.starts_with(':') => rest.get(3..).unwrap_or_default(),
+                Some(rest) => rest,
+                None => "",
+            };
+            let zone = match zone.trim() {
+                "" => String::new(),
+                "Z" | "z" => " UTC".to_string(),
+                zone => format!(" {zone}"),
+            };
+            format!(
+                "{:04}-{:02}-{:02} {}{zone}",
+                s.year,
+                s.month,
+                s.day,
+                clock(s.hour, s.minute, s.second)
+            )
+        }
         _ => trimmed.to_string(),
+    }
+}
+
+fn clock(hour: u32, minute: u32, second: u32) -> String {
+    if second == 0 {
+        ghostex_i18n::clock::time(hour, minute)
+    } else {
+        ghostex_i18n::clock::time_with_seconds(hour, minute, second)
     }
 }
 
@@ -112,9 +140,8 @@ pub(crate) fn number_label(ms: f64) -> String {
         format!("{y:04}-{m:02}-{d:02}")
     } else {
         format!(
-            "{y:04}-{m:02}-{d:02} {:02}:{:02}",
-            secs / 3600,
-            (secs % 3600) / 60
+            "{y:04}-{m:02}-{d:02} {}",
+            clock((secs / 3600) as u32, (secs % 3600 / 60) as u32, 0)
         )
     }
 }

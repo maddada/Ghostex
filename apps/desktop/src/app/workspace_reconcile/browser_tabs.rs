@@ -12,6 +12,8 @@ use crate::app::consts::*;
 use crate::app::element::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::render::view_instance_tabs::ViewInstanceRow;
+use crate::app::render::view_tab_strip::VIEW_TAB_STRIP;
 use crate::app::view_strip_order::ViewStripEntry;
 use crate::app::window::*;
 use crate::app::workspace_browser::browser_sign_ins_label;
@@ -225,6 +227,7 @@ impl GhostexGpuiApp {
             // The page's menu never has the keyboard (CDXC:ContextMenus 2026-12-15 in
             // cef/shell/lifecycle.rs).
             cef::BrowserPageMetadataEvent::EscapePressed => {
+                self.close_outside_notice(cx);
                 if self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::ContextMenu) {
                     self.close_gpui_titlebar_popup(
                         Some(GpuiTitlebarPopupKind::ContextMenu),
@@ -281,12 +284,28 @@ impl GhostexGpuiApp {
                 can_go_back,
                 can_go_forward,
             } => {
+                let crashed = self.browser_tab_crash(tab_id).is_some();
                 if self.browser_tabs.record_page_loading_state_change(
                     tab_id,
                     is_loading,
                     can_go_back,
                     can_go_forward,
                 ) {
+                    if crashed {
+                        self.update_active_mode_cef_child_visibility(cx);
+                    }
+                    cx.notify();
+                }
+            }
+            cef::BrowserPageMetadataEvent::SoundChanged(sounding) => {
+                if self.browser_tabs.record_page_sound(tab_id, sounding) {
+                    cx.notify();
+                }
+            }
+            cef::BrowserPageMetadataEvent::Crashed { out_of_memory } => {
+                self.clear_browser_media_permission_prompts(tab_id);
+                if self.browser_tabs.record_page_crash(tab_id, out_of_memory) {
+                    self.update_active_mode_cef_child_visibility(cx);
                     cx.notify();
                 }
             }
@@ -553,6 +572,16 @@ impl GhostexGpuiApp {
         true
     }
 
+    /// Annotate has no page to work in (`inject_feedback_tool_script`).
+    pub(crate) fn say_nothing_to_annotate(&mut self, cx: &mut gpui::Context<Self>) {
+        self.dispatch_gpui_app_modal_toast(
+            "info",
+            ghostex_i18n::tr("Nothing to annotate"),
+            ghostex_i18n::tr("This page didn't load. Reload it, then try again."),
+            cx,
+        );
+    }
+
     pub(crate) fn run_browser_feedback_tool_from_toolbar(
         &mut self,
         pane_id: BrowserPaneId,
@@ -580,13 +609,7 @@ impl GhostexGpuiApp {
             surface.inject_feedback_tool_script(&script)
         });
         if !injected {
-            window.push_notification(
-                Notification::warning(format!(
-                    "{} feedback is not ready on this Browser page.",
-                    BROWSER_FEEDBACK_TOOL_AGENTATION_LABEL
-                )),
-                cx,
-            );
+            self.say_nothing_to_annotate(cx);
         }
         cx.notify();
     }
@@ -672,7 +695,7 @@ impl GhostexGpuiApp {
             menu = menu
                 .menu_with_icon(
                     browser_sign_ins_label(&mark),
-                    mark.asset,
+                    mark.icon.asset,
                     true,
                     Box::new(gpui::NoAction {}),
                 )
@@ -1058,6 +1081,11 @@ impl GhostexGpuiApp {
                 ViewStripEntry::View(_) | ViewStripEntry::SideChat(_) => None,
             })
             .collect::<Vec<_>>();
+        if let Some(tab) = self.browser_tabs.tab(tab_id) {
+            let project = self.browser_tabs_project_id.as_deref();
+            self.browser_closed_tabs
+                .remember(project, tab, &drawn_order);
+        }
         self.remove_browser_surface(tab_id, cx);
         self.forget_claude_cloud_tab(self.browser_tabs_project_id.as_deref(), tab_id);
         self.browser_find_states.remove(&tab_id);
@@ -1119,10 +1147,18 @@ impl GhostexGpuiApp {
             cx,
         );
         self.sync_active_browser_tab_to_surface(window, cx);
-        if let Some(source_pane_id) = source_pane_id {
-            self.scroll_browser_pane_active_tab(source_pane_id);
+        // After the mouse closed a tab the strip stays where it is, so the next close button is
+        // under the pointer (helpers/even_tabs.rs).
+        let strip = self.tab_strips.get(match self.browser_pages_in_view_row {
+            true => ViewInstanceRow::BrowserPages.element_id(),
+            false => VIEW_TAB_STRIP,
+        });
+        if strip.held_width().is_none() {
+            if let Some(source_pane_id) = source_pane_id {
+                self.scroll_browser_pane_active_tab(source_pane_id);
+            }
+            self.scroll_focused_browser_pane_active_tab();
         }
-        self.scroll_focused_browser_pane_active_tab();
         true
     }
 

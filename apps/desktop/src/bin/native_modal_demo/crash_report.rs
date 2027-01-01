@@ -67,6 +67,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         palette: demo.palette,
         summary,
         report_for_note,
+        test_copy: demo.state == "test-copy",
     };
     let host: CrashReportModalHost = Rc::new(|command, cx: &mut App| {
         eprintln!("{command:?}");

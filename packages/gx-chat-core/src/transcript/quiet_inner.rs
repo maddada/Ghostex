@@ -27,7 +27,7 @@ pub(super) fn fill_stretch(
     let mut last: Option<(String, Vec<QuietLoad>)> = None;
     let end = line.end.min(items.len());
     for row in line.start..end {
-        let tail = line.tail.as_ref().filter(|tail| tail.row == row);
+        let tail = line.tail_at(row);
         let look = line.turns.iter().find(|look| look.row == row);
         item_groups(items[row], row, tail, look, turn_loads, ctx, &mut last);
     }
@@ -39,23 +39,6 @@ pub(super) fn fill_stretch(
             }
         }
     }
-}
-
-/// Sets `line.open_inner` to the last collapsible inner group inside a Summary view Active work
-/// quiet line's rows (`work[line.start..line.end]`).
-pub(super) fn fill_summary_stretch(
-    line: &mut QuietStretch,
-    work: &[ProjectedMessage],
-    ctx: InnerContext,
-) {
-    let mut last: Option<String> = None;
-    let end = line.end.min(work.len());
-    for row in &work[line.start..end] {
-        for key in message_groups(row, false, false, false, ctx) {
-            last = Some(key);
-        }
-    }
-    line.open_inner = last;
 }
 
 fn push_msg(
@@ -240,7 +223,7 @@ fn item_groups(
                 }
             }
         }
-        TranscriptItem::Summary { .. } | TranscriptItem::Unknown(_) => {}
+        TranscriptItem::Unknown(_) => {}
     }
 }
 

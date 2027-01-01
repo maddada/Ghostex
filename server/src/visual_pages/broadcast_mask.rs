@@ -18,13 +18,26 @@ const SHOWN_ATTRIBUTES: &[&str] = &["title", "alt", "placeholder", "aria-label",
 /// the form sends again, and masking it would send dots (Broadcast mode is display only).
 pub(super) fn masked_record(mut record: serde_json::Value) -> serde_json::Value {
     let known = known_values();
+    let was = record["outsideAnswers"].clone();
     for key in ["answers", "outsideAnswers"] {
         if let Some(value) = record.get_mut(key) {
             mask_json_strings(value, &known);
         }
     }
+    // The owner can put someone's answers on their own page and send them, so an entry that lost
+    // something here says so and stays off it (kit/people.js).
+    if let (Some(now), Some(was)) = (record["outsideAnswers"].as_array_mut(), was.as_array()) {
+        for (entry, was) in now.iter_mut().zip(was) {
+            if entry != was {
+                entry["masked"] = serde_json::json!(true);
+            }
+        }
+    }
     if let Some(cards) = record.get_mut("sentCards") {
         mask_each_card(cards, &known);
+    }
+    if let Some(pages) = record.get_mut(super::card_pages::RECORD_KEY) {
+        mask_each_page(pages, &known);
     }
     record
 }
@@ -35,21 +48,32 @@ pub(super) fn mask_cards(cards: &mut serde_json::Value) {
     mask_each_card(cards, &known_values());
 }
 
-/// Puts back what [`mask_cards`] hid in the answers of a sent card that come back for a change:
-/// one the reader left as the page showed it is the one that was sent, never the dots.
+/// The Live pages asked for from its cards (card_pages.rs) masked: the names, never the addresses.
+pub(super) fn mask_card_pages(pages: &mut serde_json::Value) {
+    mask_each_page(pages, &known_values());
+}
+
+fn mask_each_page(pages: &mut serde_json::Value, known: &[KnownValue]) {
+    for page in pages
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|pages| pages.values_mut())
+    {
+        for path in ["/to", "/title", "/page/title", "/failure"] {
+            if let Some(value) = page.pointer_mut(path) {
+                mask_json_strings(value, known);
+            }
+        }
+    }
+}
+
+/// Puts back what [`mask_cards`] hid in the answers of a sent card that come back for a change
+/// (broadcast_unmask.rs), as far as it can be told.
 pub(super) fn unmask_answers(
     answers: &mut serde_json::Map<String, serde_json::Value>,
     sent: &serde_json::Map<String, serde_json::Value>,
 ) {
-    let known = known_values();
-    for (key, answer) in answers.iter_mut() {
-        let Some(was) = sent.get(key) else { continue };
-        let mut shown = was.clone();
-        mask_json_strings(&mut shown, &known);
-        if shown == *answer {
-            *answer = was.clone();
-        }
-    }
+    super::broadcast_unmask::unmask_answers(answers, sent, &known_values());
 }
 
 fn mask_each_card(cards: &mut serde_json::Value, known: &[KnownValue]) {

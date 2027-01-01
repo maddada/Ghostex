@@ -91,8 +91,9 @@ fn home_prefix(directory: &str, windows: bool) -> Option<&str> {
     let bytes = directory.as_bytes();
     if bytes.first().is_some_and(u8::is_ascii_alphabetic)
         && bytes.get(1) == Some(&b':')
-        && directory.len() > 9
-        && directory[2..9].eq_ignore_ascii_case("/Users/")
+        && directory
+            .get(2..9)
+            .is_some_and(|users| users.eq_ignore_ascii_case("/Users/"))
     {
         let user = directory[9..].split('/').next()?;
         if !user.is_empty() {

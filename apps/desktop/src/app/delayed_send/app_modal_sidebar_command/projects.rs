@@ -1,7 +1,10 @@
 //! Projects modal and Quick Access rows: recent projects, focusing a session, and running a sidebar Action.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_projects_command(
@@ -80,12 +83,8 @@ impl GhostexGpuiApp {
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string)
                 {
-                    let chat_search_query = command
-                        .get("chatSearchQuery")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::trim)
-                        .filter(|query| !query.is_empty())
-                        .map(str::to_string);
+                    let chat_search_query =
+                        crate::app::session_chat_surfaces::ChatSearchJump::from_command(command);
                     let focused = if chat_search_query.is_some() {
                         self.dispatch_gpui_command_palette_session_focus_in_chat(&session_id, cx)
                     } else {

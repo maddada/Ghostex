@@ -39,14 +39,6 @@ impl GhostexGpuiApp {
         self.gx_store_join_inbox(cx);
     }
 
-    pub(crate) fn inbox_tour_chat(
-        &mut self,
-        session: &SessionKey,
-        _: &mut Context<Self>,
-    ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
-        self.native_chats.get(session).map(|(_, chat)| chat.clone())
-    }
-
     /// Escape leaves the Inbox the way its row does.
     pub(crate) fn leave_inbox_page(&mut self, cx: &mut Context<Self>) {
         if self.inbox_open {
@@ -55,14 +47,29 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The Inbox, Storage and Media Gen share the work area column: one of them shows at a time.
+    /// Whether one of them fills the work area column in place of the open chat.
+    pub(crate) fn web_hub_page_open(&self) -> bool {
+        self.inbox_open
+            || self.storage_open
+            || self.library_open.is_some()
+            || self.achievements_open
+            || self.live_pages_open
+    }
+
+    /// The Inbox, Storage, the Library, Achievements and Live pages share the work area column: one of them shows at a time.
     pub(crate) fn close_web_hub_pages(&mut self) {
         self.inbox_open = false;
         self.inbox_takeover = None;
         self.storage_open = false;
         self.storage_takeover = None;
-        self.media_gen_open = false;
-        self.media_gen_takeover = None;
+        self.library_open = None;
+        self.library_takeover = None;
+        self.achievements_open = false;
+        self.achievements_takeover = None;
+        self.live_pages_open = false;
+        self.live_pages_takeover = None;
+        // The page they open, or the chat they leave for, is behind a narrow window's sidebar.
+        self.web_put_away_narrow_sidebar();
     }
 
     pub(crate) fn open_inbox_chat(
@@ -80,6 +87,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn open_inbox_page(&mut self, _: &SessionKey, url: &str, cx: &mut Context<Self>) {
+        crate::app::native_sidebar::getting_started::note_page_opened_from_inbox(cx);
         crate::app::helpers::gpui_open_external_url(url, cx);
     }
 }

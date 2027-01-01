@@ -1,8 +1,9 @@
 //! Pages opened while the window shows Islands: from a link in a chat or a terminal, by a page, by an
 //! agent (`ghostex browser open`) or new. Each is an island right of what it came from, where
-//! today's window goes to its Browser.
+//! today's window goes to its Browser; one a page opened is a tab behind that page, and one from a
+//! chat a tab where the strip has a page open.
 
-use ghostex_gx_core::{DEFAULT_BROWSER_LAUNCH_URL, MachineId, SessionKey};
+use ghostex_gx_core::{MachineId, SessionKey};
 use ghostex_islands_core::{Content, ContentId, LaneId, Row};
 use gpui::{App, Context};
 
@@ -10,8 +11,15 @@ use super::chats::workspace_project_id;
 use super::page_bar::{PageAsked, PageWish};
 use super::pages::PageKey;
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::workspace_events::link_needs_system_browser;
 use crate::cef;
 
@@ -19,6 +27,14 @@ use crate::cef;
 pub(super) enum Near {
     /// Right of this, or of the focused island when it is not open.
     Island(Option<ContentId>),
+    /// In a tab behind this page, which opened it.
+    Tab(ContentId),
+    /// In a tab behind `page`, opened by `from`: the chat whose link it is, when that is in the
+    /// strip.
+    Beside {
+        page: ContentId,
+        from: Option<ContentId>,
+    },
     /// In this lane, which may have nothing open yet, with the order of all.
     Lane(Row, Vec<LaneId>),
 }
@@ -80,9 +96,51 @@ impl GhostexGpuiApp {
         if message.is_new_browser_tab() {
             self.islands_new_page(Some(project), cx);
         } else if let Some(url) = normalize_address(&message.url) {
+            let machine = project_machine(&project);
+            // One of the site that is open already is used again, wherever it is in the strip.
+            let again =
+                self.page_to_reuse(&project, machine.as_deref(), &url, message.reuse, &near, cx);
+            let near = match again {
+                Some(_) => near,
+                None => self.near_open_browser(near, cx),
+            };
             self.islands_open_page(project, url, message.reuse, near, true, cx);
         }
         true
+    }
+
+    /// Where a link of a chat or a terminal opens: behind the page used last in that strip.
+    ///
+    /// CDXC:Browser 2026-12-28 DECISION:
+    /// User picked "As a tab in the open browser pane" for a link in a chat, over opening beside the chat and over a setting; without a page open in that project it is a new pane beside the chat, as before. Supersedes 2026-12-26, when links from chats always opened beside the chat.
+    ///
+    /// CDXC:Browser 2026-12-28 WHY:
+    /// A page that is a tab of the chat's own pane is no place for it: the link would cover the chat it was clicked in.
+    fn near_open_browser(&self, near: Near, cx: &App) -> Near {
+        let Some(stage) = self.islands.stage.as_ref() else {
+            return near;
+        };
+        let lanes = &stage.read(cx).scene.lanes;
+        let by = match &near {
+            Near::Island(by) => by.or(self.islands.focused),
+            Near::Tab(_) | Near::Beside { .. } => return near,
+            Near::Lane(..) => None,
+        };
+        // Not a link of a view.
+        let contents = &self.islands.contents;
+        if by.is_some_and(|by| contents.key(by).is_none()) {
+            return near;
+        }
+        let own = by.and_then(|by| lanes.place(by)).map(|place| place.tile);
+        let lane = self.lane_near(&near, cx).and_then(|lane| lanes.get(lane));
+        let open = lane.into_iter().flat_map(|lane| lane.contents());
+        let pages = open.map(|content| content.id).filter(|id| {
+            let tile = lanes.place(*id).map(|place| place.tile);
+            contents.page(*id).is_some() && tile != own
+        });
+        let used = &self.islands.by_use;
+        let last = pages.max_by_key(|id| used.iter().position(|used| used == id));
+        last.map_or(near, |page| Near::Beside { page, from: by })
     }
 
     /// The project a link is of that names none.
@@ -133,8 +191,7 @@ impl GhostexGpuiApp {
         agent_tab: Option<BrowserTabId>,
         cx: &mut Context<Self>,
     ) -> Option<BrowserTabId> {
-        let machine = gpui_remote_project_reference_from_project_id(project)
-            .map(|project| project.remote_machine_id);
+        let machine = project_machine(project);
         let machine = machine.as_deref();
         let tabs = self.browser_tabs_of(project);
         let known = tabs
@@ -160,7 +217,7 @@ impl GhostexGpuiApp {
                 return known;
             }
         }
-        let tab = self.add_project_page(project, url)?;
+        let tab = self.add_project_page(project, project_machine(project), url)?;
         self.islands_run_unseen(page_of(tab), cx);
         self.persist_shell_layout_state();
         Some(tab)
@@ -173,19 +230,29 @@ impl GhostexGpuiApp {
         id
     }
 
-    /// A new page, with its address to be typed.
+    /// A new page in a pane of its own, with its address to be typed.
     pub(crate) fn islands_new_page(&mut self, project: Option<String>, cx: &mut Context<Self>) {
+        self.islands_new_page_near(project, Near::Island(None), cx);
+    }
+
+    pub(super) fn islands_new_page_near(
+        &mut self,
+        project: Option<String>,
+        near: Near,
+        cx: &mut Context<Self>,
+    ) {
         if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Browser) {
             return;
         }
         let Some(project) = project.or_else(|| self.island_page_project()) else {
             return;
         };
+        let address = self.new_browser_page_url(Some(&project));
         let page = self.islands_open_page(
             project,
-            DEFAULT_BROWSER_LAUNCH_URL.to_string(),
+            address,
             GpuiBrowserRendererOpenReuse::None,
-            Near::Island(None),
+            near,
             true,
             cx,
         );
@@ -225,22 +292,67 @@ impl GhostexGpuiApp {
         go: bool,
         cx: &mut Context<Self>,
     ) -> Option<Content> {
+        let machine = project_machine(&project);
+        self.islands_open_page_on(machine, project, url, reuse, near, go, cx)
+    }
+
+    /// The same for an address of `machine`, or of this computer.
+    ///
+    /// CDXC:Browser 2026-12-25 WHY:
+    /// A project's Browser also shows sites of other computers (Dev Servers), and localhost is a different site on each. So a site picked in Dev Servers, a new window of a page and a visit from History name their computer; taken from the project, another computer's site opened as this one's localhost. Only a page on the same computer is used again.
+    pub(super) fn islands_open_page_on(
+        &mut self,
+        machine: Option<String>,
+        project: String,
+        url: String,
+        reuse: GpuiBrowserRendererOpenReuse,
+        near: Near,
+        go: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Content> {
         if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Browser) {
             self.copy_path_for_disabled_project_workarea(&url, "Browser", cx);
             return None;
         }
-        if let Some(page) = self.page_to_reuse(&project, &url, reuse, &near, cx) {
+        let on = machine.as_deref();
+        if let Some(page) = self.page_to_reuse(&project, on, &url, reuse, &near, cx) {
             let wish = PageWish::Go(url);
             self.island_page_asked(&PageAsked { page, wish }, cx);
             let page = self.islands.contents.page(page).cloned()?;
             return Some(self.islands_put_page(page, near, go, cx));
         }
-        let waiting = self.tab_to_reuse(&project, &url, reuse);
+        let waiting = self.tab_to_reuse(&project, on, &url, reuse);
         let tab = match waiting {
             Some(tab) => tab,
-            None => self.add_project_page(&project, url)?,
+            None => self.add_project_page(&project, machine, url)?,
         };
         Some(self.islands_put_page(PageKey { project, tab }, near, go, cx))
+    }
+
+    /// Opens a site picked in Dev Servers, on `machine` or this computer, in the strip in view.
+    /// `false` while the window shows Classic.
+    pub(crate) fn islands_open_site(
+        &mut self,
+        machine: Option<String>,
+        site: &RemoteBrowserSite,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // Without the web runtime a site of this computer opens in the system browser, as in Classic.
+        let system_browser =
+            machine.is_none() && !crate::app::helpers::web_runtime::web_runtime_available();
+        if !self.islands_on() || system_browser {
+            return false;
+        }
+        let strip = self.view_project_id().map(str::to_owned);
+        let project = strip.or_else(|| self.island_page_project());
+        let Some((project, url)) = project.zip(normalize_address(&site.url)) else {
+            return false;
+        };
+        let reuse = GpuiBrowserRendererOpenReuse::Similar;
+        let near = Near::Island(None);
+        self.islands_open_page_on(machine, project, url, reuse, near, true, cx);
+        self.persist_shell_layout_state();
+        true
     }
 
     pub(super) fn islands_put_page(
@@ -251,13 +363,15 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Content {
         if go {
-            self.islands.inbox = None;
+            self.islands_uncover();
         }
         let stage = self.islands_stage(cx);
         let content = self.islands.contents.page_opened(page);
         let open = stage.read(cx).scene.lanes.place(content.id).is_some();
         match near {
             Near::Island(by) => {
+                // A page from a chat in a popup opens where the strip is, and has nothing to do with it.
+                let by = by.filter(|by| !self.is_popped_out(*by));
                 let by = by.or(self.islands.focused);
                 // One that is open already stays with what it was opened from.
                 if let Some(by) = by.filter(|_| !open) {
@@ -265,13 +379,36 @@ impl GhostexGpuiApp {
                 }
                 stage.update(cx, |stage, cx| stage.open_beside(content, by, go, cx));
             }
+            Near::Tab(by) => {
+                if !open {
+                    self.islands.contents.came_from(content.id, by);
+                }
+                stage.update(cx, |stage, cx| stage.open_tab_behind(content, by, go, cx));
+            }
+            Near::Beside { page, from } => {
+                // Only its place is that page's: it belongs to the chat, for its notes and when it
+                // closes. A chat that isn't in the strip can't be named, and the page's own is
+                // another one.
+                let from = from.filter(|from| !open && !self.is_popped_out(*from));
+                if let Some(from) = from {
+                    self.islands.contents.came_from(content.id, from);
+                }
+                stage.update(cx, |stage, cx| stage.open_tab_behind(content, page, go, cx));
+            }
             Near::Lane(row, order) => stage.update(cx, |stage, cx| {
-                stage.open_content(content, &row, &order, cx)
+                stage.open_content(content, &row, &order, &[], cx)
             }),
         }
         self.islands_reconcile(cx);
         if go && self.islands.focused == Some(content.id) {
             self.islands_focus_moved(cx);
+        }
+        let lanes = &stage.read(cx).scene.lanes;
+        let place = lanes.place(content.id);
+        let tile = place.and_then(|place| lanes.tile(place.tile));
+        if tile.is_some_and(|tile| tile.content().id != content.id) {
+            // A tab in the background loads at once, as a page beside this one does.
+            self.run_island_page_out_of_view(content.id, cx);
         }
         content
     }
@@ -279,6 +416,7 @@ impl GhostexGpuiApp {
     fn page_to_reuse(
         &self,
         project: &str,
+        machine: Option<&str>,
         url: &str,
         reuse: GpuiBrowserRendererOpenReuse,
         near: &Near,
@@ -287,15 +425,8 @@ impl GhostexGpuiApp {
         if reuse == GpuiBrowserRendererOpenReuse::None {
             return None;
         }
-        let lanes = &self.islands.stage.as_ref()?.read(cx).scene.lanes;
-        let lane = match near {
-            Near::Island(by) => {
-                let by = by.or(self.islands.focused).and_then(|by| lanes.place(by));
-                by.map_or_else(|| lanes.current().map(|lane| lane.id), |by| Some(by.lane))?
-            }
-            Near::Lane(row, _) => row.lane,
-        };
-        let pages = self.pages_of_lane(lane, project, cx);
+        let lane = self.lane_near(near, cx)?;
+        let pages = self.pages_of_lane(lane, project, machine, cx);
         let at = |found: &dyn Fn(&str) -> bool| {
             let page = pages.iter().find(|(_, address)| found(address));
             page.map(|(id, _)| *id)
@@ -308,15 +439,33 @@ impl GhostexGpuiApp {
         at(&|address| browser_url_origin_key(address).as_deref() == Some(&site))
     }
 
-    fn pages_of_lane(&self, lane: LaneId, project: &str, cx: &App) -> Vec<(ContentId, String)> {
+    fn lane_near(&self, near: &Near, cx: &App) -> Option<LaneId> {
+        let lanes = &self.islands.stage.as_ref()?.read(cx).scene.lanes;
+        match near {
+            Near::Island(by) => {
+                let by = by.or(self.islands.focused).and_then(|by| lanes.place(by));
+                by.map_or_else(|| lanes.current().map(|lane| lane.id), |by| Some(by.lane))
+            }
+            Near::Tab(by) | Near::Beside { page: by, .. } => Some(lanes.place(*by)?.lane),
+            Near::Lane(row, _) => Some(row.lane),
+        }
+    }
+
+    fn pages_of_lane(
+        &self,
+        lane: LaneId,
+        project: &str,
+        machine: Option<&str>,
+        cx: &App,
+    ) -> Vec<(ContentId, String)> {
         let stage = self.islands.stage.as_ref().map(|stage| stage.read(cx));
         let lane = stage.and_then(|stage| stage.scene.lanes.get(lane));
         let open = lane.into_iter().flat_map(|lane| lane.contents());
         open.filter_map(|content| {
             let page = self.islands.contents.page(content.id)?;
-            let tab = self
-                .island_page_tab(page)
-                .filter(|_| page.project == project)?;
+            let tab = self.island_page_tab(page).filter(|tab| {
+                page.project == project && tab.remote_machine_id.as_deref() == machine
+            })?;
             Some((content.id, tab.url.clone()))
         })
         .collect()
@@ -326,6 +475,7 @@ impl GhostexGpuiApp {
     fn tab_to_reuse(
         &self,
         project: &str,
+        machine: Option<&str>,
         url: &str,
         reuse: GpuiBrowserRendererOpenReuse,
     ) -> Option<BrowserTabId> {
@@ -341,15 +491,19 @@ impl GhostexGpuiApp {
             });
             tab.state == BrowserTabState::Loaded
                 && tab.url == url
+                && tab.remote_machine_id.as_deref() == machine
                 && id.is_none_or(|id| self.islands.unseen.contains(&id))
         });
         tab.map(|tab| tab.id)
     }
 
-    fn add_project_page(&mut self, project: &str, url: String) -> Option<BrowserTabId> {
+    pub(super) fn add_project_page(
+        &mut self,
+        project: &str,
+        machine: Option<String>,
+        url: String,
+    ) -> Option<BrowserTabId> {
         let profile = self.browser_profiles.active_profile_id();
-        let machine = gpui_remote_project_reference_from_project_id(project)
-            .map(|project| project.remote_machine_id);
         let here = self.browser_tabs_project_id.as_deref() == Some(project);
         if !here {
             self.parked_browser_tabs_by_project
@@ -373,6 +527,10 @@ impl GhostexGpuiApp {
         }
         Some(id)
     }
+}
+
+fn project_machine(project: &str) -> Option<String> {
+    gpui_remote_project_reference_from_project_id(project).map(|project| project.remote_machine_id)
 }
 
 /// The session of an agent, `server:project:session`, whose page is one of `project`'s.

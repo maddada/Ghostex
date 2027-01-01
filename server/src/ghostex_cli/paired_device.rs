@@ -8,7 +8,7 @@ use crate::ghostex_cli::rpc::{call_gxserver_rpc, CliError, CliResult};
 CDXC:RemotePairing 2026-09-03:
 The mobile app has no gxserver credential of its own: it reaches this
 computer over SSH with the key it registered at pairing time, and runs this
-verb on every connect so Settings → Remote can show the device as
+verb on every connect so Settings → Devices can show the device as
 "connected now". It is one narrowly scoped bridge to `/api/pairedDeviceSeen`
 on the local gxserver, not a general RPC escape hatch.
 */

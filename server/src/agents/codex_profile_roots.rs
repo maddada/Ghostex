@@ -23,7 +23,7 @@ pub(crate) const CODEX_TMPDIR_FLAG: &str = "shell_environment_policy.set.TMPDIR=
 /// The same holds for the chat's folder on the workspace level: `:workspace` makes the chat's folder writable by its path, so a folder above it that a command can rename, or a link on the way to it that a command can re-point, decides what that path names. A chat whose folder is inside `/tmp`, or is reached through a link, gets the workspace level written out instead (`written_out`): `/` readable, `/tmp` writable, and the folder by its real path only when `/tmp` does not cover it. That is what the full level does for the home folder and `/tmp` (`codex_full_chat_root`).
 /// One spelling for every path: the denied paths are written by their real paths (`codex_deny_paths`), so each writable folder a denied path can lie in is written by its real path too, the home folder (`codex_home_root`) and the chat's folder included. Security review of PR #900, finding 1: with a home folder reached through a link, the denied paths were real paths and the home folder was still `~`, which Codex mounted by the link's name over the denied folders right under it, and they were readable. For the same reason the workspace level is written out for any chat folder whose path has a link in it, wherever the link is kept, and a gbot API chat's folder is listed by its real path.
 /// Linux only: macOS's sandbox has no mounts, so an entry there holds nothing in place.
-/// SEE-ALSO: `check_thread_reply` in server/src/acp/driver_codex_keep_default.rs accepts exactly these roots in a thread open's reply; the profiles are written in server/src/acp/driver_codex.rs (Native), server/src/agents/home_secret_folders.rs (Terminal-based) and `build_cli_switch_argv_with_options` in server/src/acp/spec.rs (Switch to Terminal).
+/// SEE-ALSO: `check_thread_reply` in server/src/acp/driver_codex_keep_default.rs accepts exactly these roots in a thread open's reply; the profiles are written in server/src/acp/driver_codex/ (Native), server/src/agents/home_secret_folders.rs (Terminal-based) and `build_cli_switch_argv_with_options` in server/src/acp/spec.rs (Switch to Terminal).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CodexProfileRoots {
     /// The chat's folder as a root of its own, by its real path.
@@ -363,32 +363,46 @@ pub(crate) fn codex_held_folders(writable: &[PathBuf], deny_paths: &[String]) ->
         .collect()
 }
 
+/// A TOML value as JSON; `None` for a date or a number with a fraction.
+fn toml_as_json(value: &toml_edit::Value) -> Option<serde_json::Value> {
+    Some(match value {
+        toml_edit::Value::String(text) => serde_json::Value::String(text.value().clone()),
+        toml_edit::Value::Boolean(flag) => serde_json::Value::Bool(*flag.value()),
+        toml_edit::Value::Integer(number) => serde_json::Value::from(*number.value()),
+        toml_edit::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(toml_as_json).collect::<Option<Vec<_>>>()?)
+        }
+        toml_edit::Value::InlineTable(table) => serde_json::Value::Object(
+            table
+                .iter()
+                .map(|(key, value)| Some((key.to_string(), toml_as_json(value)?)))
+                .collect::<Option<serde_json::Map<_, _>>>()?,
+        ),
+        toml_edit::Value::Float(_) | toml_edit::Value::Datetime(_) => return None,
+    })
+}
+
 /// A profile's inline TOML table (the text a `-c permissions.<name>=...` flag carries) as the JSON
 /// value a Codex app-server request takes for the same table. `None` when the text is not one
 /// inline table of strings, booleans, whole numbers, arrays and tables.
 pub(crate) fn codex_profile_table(body: &str) -> Option<serde_json::Value> {
-    fn json(value: &toml_edit::Value) -> Option<serde_json::Value> {
-        Some(match value {
-            toml_edit::Value::String(text) => serde_json::Value::String(text.value().clone()),
-            toml_edit::Value::Boolean(flag) => serde_json::Value::Bool(*flag.value()),
-            toml_edit::Value::Integer(number) => serde_json::Value::from(*number.value()),
-            toml_edit::Value::Array(items) => {
-                serde_json::Value::Array(items.iter().map(json).collect::<Option<Vec<_>>>()?)
-            }
-            toml_edit::Value::InlineTable(table) => serde_json::Value::Object(
-                table
-                    .iter()
-                    .map(|(key, value)| Some((key.to_string(), json(value)?)))
-                    .collect::<Option<serde_json::Map<_, _>>>()?,
-            ),
-            toml_edit::Value::Float(_) | toml_edit::Value::Datetime(_) => return None,
-        })
-    }
     let document = format!("profile = {body}")
         .parse::<toml_edit::DocumentMut>()
         .ok()?;
     let table = document.get("profile")?.as_value()?;
-    table.is_inline_table().then(|| json(table)).flatten()
+    table
+        .is_inline_table()
+        .then(|| toml_as_json(table))
+        .flatten()
+}
+
+/// The value of a `-c key=value` argument as an app-server request takes it. Like Codex, text that
+/// is no TOML value stands for itself. `None` for a value JSON can't say exactly.
+pub(crate) fn codex_config_value(raw: &str) -> Option<serde_json::Value> {
+    match format!("value = {raw}").parse::<toml_edit::DocumentMut>() {
+        Ok(document) => toml_as_json(document.get("value")?.as_value()?),
+        Err(_) => Some(serde_json::Value::String(raw.trim().to_string())),
+    }
 }
 
 /// Where each of `deny_paths` is now, by its real path. One that does not resolve is left out.

@@ -1,5 +1,11 @@
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::add_project_dialog::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn watch_gpui_remote_add_project_clone_job(
@@ -115,7 +121,7 @@ impl GhostexGpuiApp {
             local
         };
         let settings = shared_settings::shared_sidebar_settings_snapshot();
-        // Settings > Projects > Default projects folder: where This machine's Local folder and
+        // Settings > Projects > New projects go in: where This machine's Local folder and
         // New project folder start (#419). Remote machines keep their home folder.
         let local = match settings
             .object()

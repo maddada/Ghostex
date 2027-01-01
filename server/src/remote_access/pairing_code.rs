@@ -69,7 +69,7 @@ const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 /*
 CDXC:RemotePairing 2026-12-17 DECISION:
 User (W593, Q1837 "4 letters + numbers (K7M4, no 0/O/1/I/L)"): tighten pairing code lifetime
-from 5 minutes to 3 minutes alongside 4-character PINs (paired with max 3 attempts per 15 min
+from 5 minutes to 3 minutes alongside PINs (paired with max 3 attempts per 15 min
 and 15-minute auto-lockout after 3 failures/denials). Supersedes the 5-minute TTL of 2026-11-08.
 */
 pub const REMOTE_PAIRING_SECRET_TTL: Duration = Duration::minutes(3);
@@ -298,7 +298,15 @@ pub struct RemotePairingRuntime {
     /// hash -> (that device public key, expiry ms). Kept apart from the code Connect a Computer
     /// shows, which they never replace.
     bound_secrets: Arc<Mutex<HashMap<String, (String, u64)>>>,
+    /// The codes a paired phone took to connect another computer to this one: secret hash -> when
+    /// (ms). See [`RemotePairingRuntime::note_phone_linking`].
+    phone_linking: Arc<Mutex<HashMap<String, u64>>>,
 }
+
+/// How long the desktop holds its card back while the phone answers.
+pub const PHONE_ANSWERS_MS: u64 = 30_000;
+/// How long after the phone took the code the other computer's ask still counts as the phone's.
+const PHONE_LINKING_MS: u64 = 2 * 60 * 1000;
 
 /// What [`RemotePairingRuntime::take_bound_secret`] found for a secret.
 #[derive(Debug, PartialEq, Eq)]
@@ -334,7 +342,7 @@ pub struct PendingPairing {
     pub tailcat_client_key: Option<String>,
     pub device_key: StoredDeviceKey,
     pub approver_key: Option<ApproverKey>,
-    /// 4-character match PIN (CDXC:Security 2026-12-17, Q1837); `None` only for legacy pre-PIN phones.
+    /// The match PIN as the device shows it; `None` only for legacy pre-PIN phones.
     pub pin: Option<String>,
     pub words: Vec<String>,
     /// What the owner approves; spent with exactly these facts.
@@ -436,7 +444,7 @@ impl PendingPairing {
         if let Some(key) = text(&action["replaces"]) {
             approval = approval.replaces(key);
         }
-        let pin = text(&saved["pin"]).or_else(|| request.pin.clone());
+        let pin = text(&saved["pin"]).or_else(|| request.shown_pin().map(str::to_string));
         if let Some(pin) = pin.as_deref() {
             approval = approval.pin(pin);
         }
@@ -662,6 +670,22 @@ impl RemotePairingRuntime {
         }
     }
 
+    /// Drops `id` unless its pairing is being written or is done, which is `false`. Under the same
+    /// lock as `start_finalizing`, so either the pairing goes on or it was dropped, never both.
+    pub fn take_unpaired(&self, id: &str) -> bool {
+        let mut map = self.pending_map();
+        let pairs = map.get(id).is_some_and(|pending| {
+            matches!(
+                pending.state,
+                PendingState::Finalizing | PendingState::Finished { .. }
+            )
+        });
+        if !pairs {
+            map.remove(id);
+        }
+        !pairs
+    }
+
     pub fn remove_pending(&self, id: &str) -> Option<PendingPairing> {
         self.pending_map().remove(id)
     }
@@ -718,6 +742,33 @@ impl RemotePairingRuntime {
             }
             Some(_) => BoundSecret::OtherKey,
         }
+    }
+
+    /*
+    CDXC:RemotePairing 2026-12-25 DECISION:
+    User (connecting two Macs from the phone): "I put in my fingerprint on the phone. I didn't see approval on the PC. Maybe it appeared on the PC and then went away right away because I approved on my phone". It did: the card was up for a second and a half. A paired phone that connects two computers says so when it takes this computer's code (`linking`), and the request that code makes carries `phoneAnswersUntilMs`: the desktop shows its card only once that time has passed with no answer, and then keeps it until it is answered or expires. The request itself, its bell row, its push, who may approve it and what it allows are unchanged.
+    SEE-ALSO: apps/desktop/src/app/owner_security/ui.rs (the card), apps/mobile/app/src/machines/linkComputers.ts.
+    */
+    /// A paired phone took the code `secret_hash` to connect another computer to this one.
+    pub fn note_phone_linking(&self, secret_hash: &str, now_ms: u64) {
+        let mut linking = self
+            .phone_linking
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        linking.retain(|_, at| at.saturating_add(PHONE_LINKING_MS) > now_ms);
+        linking.insert(secret_hash.to_string(), now_ms);
+    }
+
+    /// Until when the phone answers the request made with `secret_hash`; `None` for a code no
+    /// phone took to connect computers. Read once: the code is spent with it.
+    pub fn take_phone_linking(&self, secret_hash: &str, now_ms: u64) -> Option<u64> {
+        let at = self
+            .phone_linking
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(secret_hash)?;
+        (at.saturating_add(PHONE_LINKING_MS) > now_ms)
+            .then(|| now_ms.saturating_add(PHONE_ANSWERS_MS))
     }
 
     /// The approval ids of the waiting cards marked as `server_id`'s link back

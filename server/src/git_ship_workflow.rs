@@ -50,11 +50,21 @@ pub(crate) async fn handle_run_git_ship_workflow_http(
     let workflow =
         tokio::spawn(async move { run_git_ship_workflow(&workflow_state, &params).await });
     match workflow.await {
-        Ok(Ok(result)) => routed_json(
-            Some(endpoint_path),
-            StatusCode::OK,
-            rpc_success(request_id, result),
-        ),
+        Ok(Ok(result)) => {
+            let opened = |row: &Value| row["pullRequest"].is_object();
+            if opened(&result)
+                || result["repos"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(opened))
+            {
+                crate::achievements::note(state, "ship-it");
+            }
+            routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            )
+        }
         Ok(Err(error)) => domain_error_response(endpoint_path, request_id, error),
         Err(_) => domain_error_response(
             endpoint_path,
@@ -140,8 +150,10 @@ pub(crate) async fn run_git_ship_workflow(
         .ok_or_else(|| failure("projectId is required."))?;
     let flag = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
     let commit = read_commit_request(params.get("commit"))?;
-    let projects = crate::server::blocking_section(|| {
-        operation_projects(state, params, "/api/runGitShipWorkflow")
+    let ship_state = state.clone();
+    let ship_params = params.clone();
+    let projects = crate::server::blocking_section(move || {
+        operation_projects(&ship_state, &ship_params, "/api/runGitShipWorkflow")
     })
     .await?;
     // CDXC:MultiRepo 2026-11-27: a project with several repos commits, pushes and opens a pull
@@ -716,7 +728,8 @@ fn changed_paths(repo: &std::path::Path) -> Vec<String> {
         }
         let (status, path) = entry.split_at(3);
         paths.push(path.to_string());
-        if status.starts_with('R') || status.starts_with('C') {
+        // `R ` in the index, ` R` in the worktree (after `git add -N`): the old name follows.
+        if status.contains(['R', 'C']) {
             entries.next();
         }
     }

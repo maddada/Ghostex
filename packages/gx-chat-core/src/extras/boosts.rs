@@ -52,25 +52,31 @@
 //! and Schedule it (one Boost for "check back later" and "make it a routine"). Inbox it! means the
 //! agent does not answer in the chat: the ask and its result go together on one Needs you card
 //! (`ghostex needs-you add`, which works in every session), for any ask, a question too.
-//! CDXC:Boosts 2026-11-24 DECISION:
-//! The first-time Boost hint (`hint`) sits inside the chat box at its top-right corner as a small
-//! dismissible chip with an x: clicking x dismisses it (`dismissBoostHint`), and clicking the chip
-//! opens Boosts and dismisses it. Supersedes the 2026-11-20 floating callout bubble above the
-//! Boost pill.
+//! CDXC:Boosts 2026-12-25 DECISION:
+//! User: "Please remove the new boosts notice that appears for new users, or whatever. Just remove it. It's causing bugs also. Just take it out, please." The one-time "New: Boosts" hint is gone on every client: no chip in the chat box, no callout, nothing that announces Boosts to a new user. Do not add one back. Supersedes the 2026-11-20 callout and the 2026-11-24 chip.
 //! CDXC:Boosts 2026-11-24 DECISION:
 //! User: "please remove suggested boosts also, i dont like this feature." Do not surface inline
 //! contextual Boost suggestions above the chat box while typing; keep the Boost menu, `*` picker
 //! and pills.
 //! CDXC:Boosts 2026-11-27 DECISION:
-//! Q24 "Merge into one" supersedes the two separate Triage Boosts: one Triage on one Live page with Requests and Messages sections. Messages keep the time window, urgency and suggested replies.
+//! Q24 "Merge into one" supersedes the two separate Triage Boosts: one Triage for requests and messages. Messages keep the time window, urgency and suggested replies.
 //! Q25 "Ask first time, then remember" saves the source choices on the computer. The user's message takes precedence: "tell the user they can say *Triage github or *Triage all except slack etc if they want to customize the triage sources later".
 //! Q26: "give the user pings for each missing triage source". Triage the sources that are reachable.
+//! CDXC:Boosts 2026-12-26 DECISION:
+//! User: "let's please modify the triage boost to do things per topic by default to make it easier to go thro those triages". One Live page per topic, about 4 to 10 cards each, most urgent first; one page when there are about 8 items or fewer or the user asks for one. Supersedes Q24's one page with Requests and Messages sections (the two Boosts stay merged).
+//! CDXC:Boosts 2026-12-30 DECISION:
+//! User: "I don't even need them to be workers. I think they can just be regular subagents from Claude Code, for example, or from Codex ... we should tell it to use medium effort. On a good model, something like Opus Medium ... we need to run a bunch of them to save on context for each one." Triage spreads its reading over the agent's built-in subagents, many small ones at medium effort; the main agent keeps the topics, recommendations and pages. The prompt says the user asks for that model and effort, because agents' own tools allow choosing them only on the user's word. The main agent looks up the people: in a try with four subagents doing it, GitHub's search limit ran out and one reported a contributor's 11 merged pull requests as not merged; in the next, one missed our reply because it was on the linked pull request.
 //! CDXC:Boosts 2026-12-12 DECISION:
 //! User: "in the Triage boost we must show more details about the poster of the issue. right now we often dont even show who sent it!" Every Triage card opens with its poster: avatar, linked name and @login, relation to the project, prior issue count, opened and last-activity times, and the reported Ghostex version and OS.
 //! Q1441-Q1444: also a plain "what they hit" line, then under a Details fold: attachments inline, code area, effort and risk, PRs that may already fix it, duplicates, version gap, reactions, the last comment and who owes a reply, and the poster's past reports. Not reproduction status or labels.
+//! CDXC:Boosts 2026-12-25 DECISION:
+//! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." The second one is parked: "let's keep this fully for later. i dont want agents on remote machine for now ... let's just do the boost for method #1".
+//! On their long prompts: "you are being VERY perspective on what to do and that will affect the way the user's agent does the work on the remote boxes.. please give me another live page with this toned down". So a cloud box Boost says what the user wants and what the agent can't know (the box, the commands, where their help is), never how to test, build, compare or report; what protects the user is in the command.
+//! Where the coordinator lives: "coordinator on local always on machine (warn user about this when using the boost maybe and tell him to make sure he moves the coordinator to an always on machine, this can be text inside the boost and ends up as item in the inbox of the coordinator" and "tell the user to make sure to use coordinator running on local machine". So the prompt asks a coordinator for that one reminder.
+//! CDXC:Boosts 2026-12-30 DECISION:
+//! User, on how Claude cloud subworkers are turned on: "thing should be configured by talking to the main coordinator tho. not by going in ui at all!!! i want a boost that does this basically for claude cloud for now, later for codex". So `claude-cloud` is a Boost, the lasting switch is one the coordinator sets itself, and no settings page or panel row offers it. Codex's cloud comes later (codex-cli 0.180.0 has no command that starts a cloud task).
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
-//! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview, hint chip, Try a
-//! Boost), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
+//! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
 //! composer/trigger.rs and composer/suggestions.rs (`*`), composer/reference_pills.rs
 //! (`ReferenceKind::Boost`), transcript/markdown_links.rs (the pill in a sent message), the
 //! phone's apps/mobile/app/src/chat/native/cards/Boosts.tsx.
@@ -98,12 +104,12 @@ pub struct Boost {
     pub icon: &'static str,
     /// Its tab: `show`, `do` or `work`.
     pub category: &'static str,
-    /// One line on what the agent does, for the menu, the picker and the callout.
+    /// One line on what the agent does, for the menu and the picker.
     pub description: &'static str,
     /// What the little preview beside the menu draws (`page`, `chart`, `compare`, `map`,
     /// `triage`, `image-gen`, `video-gen`, `form`, `app`, `web`, `browser`, `shots`, `second`,
-    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `ship`, `docs`, `steps`, `needs-you`,
-    /// `inbox`, `schedule`, `notify`).
+    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `cloud`, `claude-cloud`, `ship`, `docs`,
+    /// `steps`, `needs-you`, `inbox`, `schedule`, `notify`).
     pub preview: &'static str,
     /// What the agent is told, unless the user edited it.
     pub prompt: &'static str,
@@ -120,7 +126,7 @@ pub const TABS: [(&str, &str); 4] = [
 ];
 
 /// Ghostex's Boosts, in the menu's order.
-pub const BOOSTS: [Boost; 25] = [
+pub const BOOSTS: [Boost; 27] = [
     Boost {
         id: "live-page",
         label: "Live page",
@@ -130,7 +136,7 @@ pub const BOOSTS: [Boost; 25] = [
         // the Live page of options to pick from, so the two don't read as the same Boost.
         description: "The answer comes back as a page you open: mockups, explainers, small tools.",
         preview: "page",
-        prompt: "Answer with a Live page: one self-contained HTML page you publish with `ghostex show`, then paste the block it prints into your reply. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it.",
+        prompt: "Answer with a Live page: a short list of ready-made parts you publish with `ghostex show page.json`, then paste the block it prints into your reply. If you haven't in this conversation, run `ghostex visual parts` first; for what no part covers, `ghostex visual guide pages`.",
     },
     Boost {
         id: "chart",
@@ -142,7 +148,7 @@ pub const BOOSTS: [Boost; 25] = [
         // CDXC:Boosts 2026-11-20 DECISION: User: Chart it asks for "a Live page with charts (built
         // with ghostex show / the visual guide's chart section), NOT charts drawn inline in the chat
         // message".
-        prompt: "Show the numbers in your answer on a Live page: charts, stat tiles and tables on one self-contained HTML page you publish with `ghostex show`, each chart with one plain sentence on what it shows, then paste the block it prints into your reply. Don't draw the charts in a ```visual block in the chat. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it (charts take its --chart-1 to --chart-6 colours).",
+        prompt: "Show the numbers in your answer on a Live page: the `graph`, `numbers` and `table` parts (`ghostex visual parts`), published with `ghostex show page.json`, each chart with one plain sentence on what it shows, then paste the block it prints into your reply. Don't draw the charts in a ```visual block in the chat. If you haven't in this conversation, run `ghostex visual parts graph numbers table` first; a chart no part draws goes in a `canvas`, in the --chart-1 to --chart-6 colours of `ghostex visual guide pages`.",
     },
     // CDXC:Boosts 2026-11-27 DECISION:
     // User, on the page comparing Live page and Side by side ("Merge"): "i want side by side to be
@@ -158,7 +164,7 @@ pub const BOOSTS: [Boost; 25] = [
         category: "show",
         description: "A Live page of real options drawn side by side, picked with clicks.",
         preview: "compare",
-        prompt: "Answer with a Live page: one self-contained HTML page you publish with `ghostex show`, then paste the block it prints into your reply. On it, lay out the real options side by side, each drawn as it would really look or work, with its trade-offs and your recommended pick. Ask as many questions as the decision needs, one per kind of choice, each right under its options, so I can choose with clicks. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it.",
+        prompt: "Answer with a Live page: a short list of ready-made parts you publish with `ghostex show page.json`, then paste the block it prints into your reply. On it, lay out the real options side by side, each drawn as it would really look or work, with its trade-offs and your recommended pick. Ask as many questions as the decision needs, one per kind of choice, each right under its options, so I can choose with clicks. If you haven't in this conversation, run `ghostex visual parts options try canvas` first.",
     },
     Boost {
         id: "map",
@@ -167,7 +173,7 @@ pub const BOOSTS: [Boost; 25] = [
         category: "show",
         description: "How the parts connect, drawn as a diagram on a Live page.",
         preview: "map",
-        prompt: "Explain it as a map on a Live page: a diagram of the parts and how they connect (a Mermaid diagram works), with a short plain note on each part and on what flows between them. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it.",
+        prompt: "Explain it as a map on a Live page: a diagram of what there is and how it connects (the `flow` part, or your own drawing in a `canvas`), with a short plain note on each part and on what flows between them. If you haven't in this conversation, run `ghostex visual parts` first.",
     },
     Boost {
         id: "form",
@@ -230,15 +236,19 @@ pub const BOOSTS: [Boost; 25] = [
         category: "work",
         description: "Issues, PRs, tickets and messages, one card each with a decision.",
         preview: "triage",
-        prompt: r#"Triage my requests and messages. Read `ghostex visual boosts triage-sources get --json` for this computer's saved picks and last-read times. Check `ghostex connectors status` and `ghostex connectors gh status` for the workspace (pass `--workspace` with `GHOSTEX_WORKSPACE_ID` when it is set). Offer GitHub issues and PRs, Linear, Jira, Gmail, Slack, Discord, and other relevant Ghostex Connectors, with connection status, when you ask for my picks.
+        prompt: r#"Triage my requests and messages. Read `ghostex visual boosts triage-sources get --json` for this computer's saved picks and last-read times. Check `ghostex connectors status` and `ghostex connectors gh status` for the workspace (pass `--workspace` with `GHOSTEX_WORKSPACE_ID` when it is set). When you ask for my picks, offer GitHub issues and PRs, Linear, Jira, Gmail, Slack, Discord and other relevant connectors, with connection status.
 
-If I name sources or exclusions in this message, use those for this run, including "all except slack". Replace the saved picks only if I explicitly ask for a lasting change, such as "from now on only GitHub". Otherwise use the saved picks. With no picks and no override, ask what to read and wait for my answer, then save my picks with `ghostex visual boosts triage-sources set <app> [<app> ...]` using connector slugs (github for GitHub, discordbot for Discord). When you first save my picks, tell me once that I can say `*Triage github` or `*Triage all except slack` to choose other sources. If a saved source that used to work stops working, ask whether I want to replace it, and continue this run. Keep the picks until I ask to change them.
+If this message names sources or exclusions, use those for this run, including "all except slack". Otherwise use the saved picks, and replace them only if I ask for a lasting change, such as "from now on only GitHub". With neither, ask what to read, wait for my answer, and save my picks with `ghostex visual boosts triage-sources set <app> [<app> ...]` using connector slugs (github for GitHub, discordbot for Discord). The first time, tell me I can say `*Triage github` or `*Triage all except slack` to choose other sources. If a saved source stops working, ask whether to replace it and carry on.
 
-For each selected source that needs a connection, add one Ping with `ghostex needs-you add "Connect <App> for triage" --detail "<why the connection is needed and what it unlocks>" --command "ghostex connectors connect <app>"`. Use `ghostex connectors gh sign-in` as GitHub's command. Include the workspace in the command when needed. Reuse any open connection Ping for that source. Continue with the sources you can reach.
+For each source that needs a connection, add one Ping with `ghostex needs-you add "Connect <App> for triage" --detail "<why, and what it unlocks>" --command "ghostex connectors connect <app>"`. GitHub's command is `ghostex connectors gh sign-in`. Include the workspace when needed, and reuse that source's open Ping. Continue with the rest.
 
-Check open requests in scope. For messages, read since the last successful triage of that source. If there is no last-read time, start with recent open items and state the window used. Save the upper bound of each message search (Unix seconds) with `ghostex visual boosts triage-sources mark-read <app> <unix-seconds>` after successfully delivering the results for that source. Leave the time alone after a narrowed, partial, or failed read.
+Check open requests. Read messages since that source's last-read time; without one, start with recent open items and state the window. Save the upper bound of each message search (Unix seconds) with `ghostex visual boosts triage-sources mark-read <app> <unix-seconds>` only after all pages are out, and not after a narrowed, partial, or failed read.
 
-Put everything on one Live page with Requests and Messages sections and one card per item. Open every card with who posted it: avatar, name and @login linked, their relation to the project (owner, member, contributor, first-time, bot), how many issues they opened here and how those went, when it was opened and last active, and the Ghostex version and OS they report ("not given" when missing). For GitHub, `gh api repos/<owner>/<repo>/issues/<n>` has these, and `gh api "search/issues?q=repo:<owner>/<repo>+type:issue+author:<login>"` their past issues. Then one plain sentence on what they hit. Keep that, your recommendation and the choices in view; fold the rest under Details: screenshots and attachments inline, the code area it touches, an effort and risk guess, commits or PRs that may already fix it, duplicates, their version against the latest release, 👍 and comment counts, and the last comment with who owes the next reply. For messages, show the sender's avatar, name, handle and send time. Then give each card a link, short bullets on what it asks for, your recommendation and choices I can click to decide. Show a useful visual for a request where it helps. For messages, surface open mentions, DMs, promises and unanswered asks, drop settled items, group cards by urgency, and include a suggested reply and a note box. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it."#,
+With more than about 5 items, spread the reading over the subagents built into you (such as Claude Code's or Codex's own), not Ghostex workers or other sessions. Give each about 3 or 4 related items so its context stays small, run up to 8 at once, on a good model at medium effort (Opus at medium for Claude): I ask for that model and effort here. Each one reads its items in full, with their attachments and the comments on linked pull requests, and checks the code, possible fixes and duplicates. It returns short facts and links for each card, and never posts, changes, asks me or marks anything as read. GitHub allows only 30 searches a minute for all of you together: give them the titles of the open and recently closed issues and pull requests to look for duplicates in, and look up who posted yourself, everyone in one `gh api graphql` request with a `search(...) { issueCount }` per person and count. You pick the topics, check the facts a recommendation rests on (who owes a reply, whether a fix is out, anything called a guess), and write and publish the pages yourself. Without built-in subagents, read everything yourself.
+
+Make one Live page per topic, titled "Triage: <topic>", with about 4 to 10 cards, one per item. Pick topics from what you find (new in the latest release, an app area, outside pull requests, replies owed); requests and messages about the same thing go together. One or two items join the nearest topic, and no item is on two pages. Make one page for about 8 items or fewer, or when I ask for one. Each page stands alone with its own Send; publish each when ready, most urgent first. End the last page with one compact list of items that are settled or wait on someone else.
+
+Open every card with who posted it: avatar, name and @login linked, relation to the project (owner, member, contributor, first-time, bot), their past issues here and how those went, when it was opened and last active, and the Ghostex version and OS they report ("not given" when missing). For GitHub, `gh api repos/<owner>/<repo>/issues/<n>` has these, and a search for `repo:<owner>/<repo> type:issue author:<login>` their past issues. For a message: the sender's avatar, name, handle and send time. Then a link, one plain sentence on what they hit, short bullets on what it asks for and a visual where it helps. Keep that, your recommendation and choices I can click in view; fold the rest under Details: screenshots and attachments inline, the code area it touches, an effort and risk guess, commits or PRs that may already fix it, duplicates, their version against the latest release, 👍 and comment counts, and the last comment with who owes the next reply. For messages, show open mentions, DMs, promises and unanswered asks, most urgent first, with a suggested reply and a note box. If you haven't yet, run `ghostex visual parts item person reply details closing question` first and make the pages of these parts."#,
     },
     Boost {
         id: "image-gen",
@@ -322,6 +332,24 @@ Put everything on one Live page with Requests and Messages sections and one card
         prompt: "Do this work in a new git worktree of this project on its own branch, not in the current folder, so my checkout stays as it is; tell me the worktree's path and branch when you're done.",
     },
     Boost {
+        id: "cloud-box",
+        label: "Heavy work on a box",
+        icon: "titlebar/cloud.svg",
+        category: "work",
+        description: "The agent stays here; builds and tests run on your cloud box.",
+        preview: "cloud",
+        prompt: "Work on this computer and do the heavy part, yours and your threads', on my cloud box. `ghostex cloud run -- <command>` runs a command there on this project's files as they are now, `ghostex cloud look` uses an app there and brings back pictures, and `ghostex cloud guide` has the rest. If you are a coordinator, remind me once in my Inbox to run you on a computer of my own that stays on.",
+    },
+    Boost {
+        id: "claude-cloud",
+        label: "Claude cloud subworkers",
+        icon: "titlebar/cloud.svg",
+        category: "work",
+        description: "A local agent gives parts of the work to Claude's cloud and checks them here.",
+        preview: "claude-cloud",
+        prompt: "Use Claude cloud subworkers for this: a local agent gives the parts that need only the code on GitHub to Claude sessions in Claude's cloud, then checks them and does the rest here. If you are a coordinator, start the thread with `ghostex coordinator start-thread ... --cloud-subworkers`; if I ask for it from now on, also run `ghostex coordinator panel set cloud-subworkers on`. Otherwise do it yourself: read `ghostex claude-cloud guide` first. This Boost is my go-ahead to push the subworkers' branches and open their pull requests; don't merge them.",
+    },
+    Boost {
         id: "ship-it",
         label: "Ship it",
         icon: "titlebar/git-pull-request.svg",
@@ -373,7 +401,7 @@ Put everything on one Live page with Requests and Messages sections and one card
         category: "work",
         description: "It runs later, or on repeat, as an automation that reports back.",
         preview: "schedule",
-        prompt: "Don't only do this now: schedule it, once later (\"check the deploy in 30 minutes\", \"tomorrow at 9\") or on repeat (\"every weekday at 9\"). Read `ghostex automations --help` first, then save it with `ghostex automation-save --path <this project> --definition-json '<json>'`: a prompt that does the job and reports what it found, a `timer` or `once` schedule for one time or `daily`, `weekly` or `cron` to repeat, enabled. If I named no time, pick a sensible one and say so. Read it back with `ghostex automation-state` and tell me its name, when it runs next, and that All Automations changes or stops it.",
+        prompt: "Don't only do this now: schedule it, once later (\"check the deploy in 30 minutes\", \"tomorrow at 9\") or on repeat (\"every weekday at 9\"). Read `ghostex automations --help` first, then save it with `ghostex automation-save --path <this project> --definition-json '<json>'`: a prompt that does the job and reports what it found, a `timer` or `once` schedule for one time or `daily`, `weekly` or `cron` to repeat, enabled. If I named no time, pick a sensible one and say so. Read it back with `ghostex automation-state` and tell me its name, when it runs next, and that you can change or stop it for me, or I can in the project's Automate view.",
     },
     Boost {
         id: "notify",
@@ -601,13 +629,15 @@ pub fn toggle_boost(text: &str, id: &str, label: &str) -> String {
 pub struct BoostsState {
     /// The prompts the user edited, by Boost id, as gxserver last said.
     pub edited: HashMap<String, String>,
+    /// Boosts that can't do anything on this computer now (the cloud box ones while no box service
+    /// is connected), or that its older gxserver doesn't have: out of the menu and the picker.
+    pub hidden: Vec<String>,
     /// The user's own Boosts, in their order.
     pub custom: Vec<CustomBoost>,
     /// Boosts are switched off in Settings > Boosts: no pill, no picker.
     pub off: bool,
-    /// Whether the one-time callout was seen (on any client of this computer); `None` until
-    /// gxserver answered, so it never flashes.
-    pub hint_seen: Option<bool>,
+    /// gxserver has answered, so the pill and the picker know what they offer.
+    pub loaded: bool,
     /// The call in flight; an answer to another id is dropped.
     pub request: Option<u64>,
     /// The first read went out.
@@ -635,6 +665,7 @@ impl BoostsState {
     fn rows(&self) -> Vec<BoostView> {
         BOOSTS
             .iter()
+            .filter(|boost| !self.hidden.iter().any(|id| id == boost.id))
             .map(|boost| BoostView {
                 id: boost.id.to_string(),
                 label: boost.label.to_string(),
@@ -694,7 +725,7 @@ fn custom_description(prompt: &str) -> String {
 /// The Boosts the `*` picker filters, from the chat's state: each `(id, label, description)`.
 /// Empty while Boosts are off or gxserver has not answered.
 pub fn picker_choices(state: &BoostsState) -> Vec<(String, String, String)> {
-    if state.off || state.unsupported || state.hint_seen.is_none() {
+    if state.off || state.unsupported || !state.loaded {
         return Vec::new();
     }
     state
@@ -789,7 +820,7 @@ pub fn read_for_picker(state: &mut ChatState) -> Option<Effect> {
 /// phone's Boosts sheet.
 pub const MENU_PILL_HINT: &str = "Boosts add a one-click extra to your next message: a Live page, a chart, a browser run and more. Type * to pick one.";
 
-/// Takes gxserver's `{boosts: [{id, prompt, edited}], custom: [...], on, hintSeen}`.
+/// Takes gxserver's `{boosts: [{id, prompt, edited, hidden?}], custom: [...], on}`.
 fn apply_answer(state: &mut ChatState, result: &Value) {
     let boosts = &mut state.extras.boosts;
     boosts.edited = result
@@ -805,13 +836,35 @@ fn apply_answer(state: &mut ChatState, result: &Value) {
             ))
         })
         .collect();
+    // A phone or another computer can be newer than this gxserver: a Boost its list doesn't name
+    // has no prompt there, so it would be offered and then do nothing.
+    let listed: Vec<(&str, bool)> = result
+        .get("boosts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let hidden = row.get("hidden") == Some(&Value::Bool(true));
+            Some((row.get("id")?.as_str()?, hidden))
+        })
+        .collect();
+    boosts.hidden = BOOSTS
+        .iter()
+        .filter(|boost| {
+            listed
+                .iter()
+                .find(|(id, _)| *id == boost.id)
+                .map_or(!listed.is_empty(), |(_, hidden)| *hidden)
+        })
+        .map(|boost| boost.id.to_string())
+        .collect();
     boosts.custom = result
         .get("custom")
         .cloned()
         .and_then(|custom| serde_json::from_value(custom).ok())
         .unwrap_or_default();
     boosts.off = result.get("on") == Some(&Value::Bool(false));
-    boosts.hint_seen = Some(result.get("hintSeen") == Some(&Value::Bool(true)));
+    boosts.loaded = true;
 }
 
 /// Whether a refused Boosts read means the gxserver has no Boosts at all: it does not know
@@ -860,7 +913,7 @@ pub fn settle_rpc(
                     ),
                 }]);
             }
-            if state.extras.boosts.hint_seen.is_none() && gxserver_has_no_boosts(code.as_deref()) {
+            if !state.extras.boosts.loaded && gxserver_has_no_boosts(code.as_deref()) {
                 state.extras.boosts.unsupported = true;
             }
         }
@@ -875,8 +928,7 @@ fn param<'a>(action: &'a UserAction, name: &str) -> Option<&'a str> {
 
 /// The Boost actions: `toggleBoost {id, text?}` (in or out of the draft; `text` is the chat box's
 /// text when the renderer has it, else the core's copy), `setBoostTab {tab}`, `refreshBoosts`
-/// (the menu opened: read the prompts and the user's Boosts again, which Settings may have changed)
-/// and `dismissBoostHint`.
+/// (the menu opened: read the prompts and the user's Boosts again, which Settings may have changed).
 pub fn handle(
     state: &mut ChatState,
     action: &UserAction,
@@ -899,20 +951,12 @@ pub fn handle(
                 .map(str::to_string)
                 .unwrap_or_else(|| state.composer.text.clone());
             let content = toggle_boost(&text, &row.id, &row.label);
-            let mut effects = Vec::new();
-            // Using a Boost is what the callout asked for: it does not come back.
-            if state.extras.boosts.hint_seen == Some(false) {
-                state.extras.boosts.hint_seen = Some(true);
-                state.core.request_publish();
-                effects.push(read(state, next_request_id(), json!({ "op": "hintSeen" })));
-            }
             let caret = content.encode_utf16().count();
-            effects.push(Effect::SetComposerText {
+            vec![Effect::SetComposerText {
                 content,
                 caret: Some(caret),
                 from_history: false,
-            });
-            effects
+            }]
         }
         ActionKind::SetBoostTab => {
             let tab = param(action, "tab").unwrap_or_default();
@@ -949,14 +993,6 @@ pub fn handle(
                 next_request_id(),
                 json!({ "op": "addCustom", "label": label, "prompt": text }),
             )]
-        }
-        ActionKind::DismissBoostHint => {
-            if state.extras.boosts.hint_seen == Some(true) {
-                return Vec::new();
-            }
-            state.extras.boosts.hint_seen = Some(true);
-            state.core.request_publish();
-            vec![read(state, next_request_id(), json!({ "op": "hintSeen" }))]
         }
         _ => Vec::new(),
     }
@@ -1053,18 +1089,16 @@ pub fn pill_menu_rows(id: &str, can_expand: bool) -> Vec<Value> {
 pub const BOOST_PILL: &str = "boost";
 
 /// The `boosts` document key: `null` while there are no Boosts here (an older gxserver, no answer
-/// yet, or Boosts switched off), else `{pill, tabs, tab, list, hint}`:
+/// yet, or Boosts switched off), else `{pill, tabs, tab, list}`:
 /// - `pill`: the strip's Boost pill (`label`, `ariaLabel`, `hint`, `active` while the draft has a
 ///   Boost).
 /// - `tabs`: `[{id, label, count}]`, Custom only once the user has a Boost of their own; `tab`
 ///   the open one.
 /// - `list`: every Boost with `id`, `label`, `iconPath`, `category`, `description`, `preview`,
 ///   `prompt`, `edited`, `custom`, `tooltip` and `inDraft`.
-/// - `hint`: the one-time callout's `{title, text}` while it has not been seen and this chat has
-///   no messages sent yet (`allow_hint`), or `null`.
-pub fn document(state: &ChatState, allow_hint: bool) -> Value {
+pub fn document(state: &ChatState) -> Value {
     let boosts = &state.extras.boosts;
-    if boosts.unsupported || boosts.off || boosts.hint_seen.is_none() {
+    if boosts.unsupported || boosts.off || !boosts.loaded {
         return Value::Null;
     }
     let in_draft: Vec<String> = boosts_in(&state.composer.text)
@@ -1119,9 +1153,5 @@ pub fn document(state: &ChatState, allow_hint: bool) -> Value {
         "tabs": tabs,
         "tab": tab,
         "list": list,
-        "hint": (allow_hint && boosts.hint_seen == Some(false)).then(|| json!({
-            "title": "New: Boosts",
-            "text": "Pages, charts, maps and more.",
-        })),
     })
 }

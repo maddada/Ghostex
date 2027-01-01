@@ -9,6 +9,7 @@ use crate::dispatch::actions;
 use crate::effect::Effect;
 use crate::event::Event;
 use crate::state::{ChatContext, ChatState};
+use crate::wire::RpcOutcome;
 
 /// Routes one event to its owner and returns what the host must do.
 ///
@@ -50,6 +51,12 @@ pub fn dispatch(state: &mut ChatState, event: &Event, context: &ChatContext) -> 
     for settle in SETTLE {
         effects.extend(settle(state, event, context));
     }
+    // Dismiss all left a row alone because the user's answer to it is on its way from another
+    // device: the row is back, and there is nothing to report (extras/inbox_dismiss_all.rs).
+    if matches!(event, Event::RpcSettled { outcome, .. } if answered_elsewhere(outcome)) {
+        effects.retain(|effect| !matches!(effect, Effect::Toast { .. }));
+        state.core.claim_refusal();
+    }
     // `action`'s one `catch` (native-host.ts:1630): a call the arm awaited that refused throws
     // out of the arm, whatever the arm was doing, and the message lands on `operationError`. Run
     // after every family so a family that wants the refusal on a surface of its own can claim it.
@@ -65,9 +72,13 @@ pub fn dispatch(state: &mut ChatState, event: &Event, context: &ChatContext) -> 
     effects
 }
 
+pub(crate) fn answered_elsewhere(outcome: &RpcOutcome) -> bool {
+    matches!(outcome, RpcOutcome::Err { code: Some(code), .. } if code == "answeredElsewhere")
+}
+
 /// One settle per family, in assembly order.
 type Settle = fn(&mut ChatState, &Event, &ChatContext) -> Vec<Effect>;
-const SETTLE: [Settle; 9] = [
+const SETTLE: [Settle; 11] = [
     crate::session::settle,
     crate::transcript::settle,
     crate::questions::settle,
@@ -80,12 +91,20 @@ const SETTLE: [Settle; 9] = [
     // The controller's own `restoreReturned` effect is declared right after
     // `computeNativeChatOptions` in `startController`, so it runs after the option store's write.
     crate::composer::settle::restore_returned_effect,
+    crate::questions::model_switch::open_new_chat,
     crate::extras::settle,
+    crate::extras::coordinator_board::settle_record,
 ];
 
 /// The event's own owner, before any family settles.
 fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
     match event {
+        // A second click never answers the card that slid in under it.
+        Event::Action(action)
+            if crate::questions::press_guard::ignores(state, action, context) =>
+        {
+            Vec::new()
+        }
         Event::Action(action) => actions::dispatch(state, action, context),
         Event::Start(_)
         | Event::Frame(_)
@@ -138,6 +157,10 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if !shown {
                 crate::composer::compact_prompt::hold(state);
             }
+            Vec::new()
+        }
+        Event::WindowCovered { covered } => {
+            state.core.window_covered = *covered;
             Vec::new()
         }
         Event::Focus { focused } => {

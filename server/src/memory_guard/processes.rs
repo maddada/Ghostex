@@ -17,7 +17,8 @@ pub(crate) struct ProcessRow {
     pub(crate) start: u64,
     /// argv joined by spaces; empty when it cannot be read.
     pub(crate) command: String,
-    /// `ZMX_SESSION` from its environment, read for processes outside any session tree (adopted
+    /// `ZMX_SESSION` from its environment, read for commands of the Codex that Native chats share
+    /// and for processes outside any session tree (adopted
     /// by launchd or init) where the system lets it be read.
     pub(crate) session_tag: Option<String>,
 }
@@ -37,18 +38,51 @@ pub(crate) enum StopSignal {
     Kill,
 }
 
+/// Gives each command a shared Codex runs to the chat it runs it for (acp/codex_share/processes.rs).
+#[cfg(unix)]
+pub(super) fn tag_shared_codex_commands(
+    rows: &mut [ProcessRow],
+    session_of: impl FnMut(u32) -> Option<String>,
+) {
+    let table: Vec<_> = rows
+        .iter()
+        .map(|row| (row.pid, row.ppid, row.command.as_str()))
+        .collect();
+    let mut commands =
+        crate::acp::shared_codex_processes::shared_codex_commands(&table, session_of);
+    for row in rows {
+        if let Some(session) = commands.remove(&row.pid) {
+            row.session_tag = Some(session);
+        }
+    }
+}
+
 /// Whether this system has the process scan and signals the guard needs.
 pub(crate) fn supported() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
-/// Every process of this user except gxserver itself.
+/// Every process of this user except gxserver itself (may reuse the short-TTL Linux `/proc`
+/// snapshot for routine monitoring).
 pub(crate) fn snapshot_user_processes() -> Vec<ProcessRow> {
     let own = std::process::id();
     #[cfg(target_os = "macos")]
     let rows = super::processes_macos::user_processes();
     #[cfg(target_os = "linux")]
     let rows = super::processes_linux::user_processes();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let rows: Vec<ProcessRow> = Vec::new();
+    rows.into_iter().filter(|row| row.pid != own).collect()
+}
+
+/// Every process of this user except gxserver itself, guaranteed fresh from the kernel (bypassing
+/// any short-TTL Linux `/proc` snapshot cache) for critical-pressure intervention selection.
+pub(crate) fn snapshot_user_processes_fresh() -> Vec<ProcessRow> {
+    let own = std::process::id();
+    #[cfg(target_os = "macos")]
+    let rows = super::processes_macos::user_processes();
+    #[cfg(target_os = "linux")]
+    let rows = super::processes_linux::user_processes_fresh();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let rows: Vec<ProcessRow> = Vec::new();
     rows.into_iter().filter(|row| row.pid != own).collect()

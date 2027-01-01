@@ -162,6 +162,7 @@ fn attach_claude_tool_pictures(
     record: &Map<String, Value>,
     content: Option<&Value>,
     blocks: &mut Vec<SessionChatBlock>,
+    pictures_mode: DecodePictures,
 ) {
     let read_a_picture_file = record
         .get("toolUseResult")
@@ -178,7 +179,12 @@ fn attach_claude_tool_pictures(
         if item.get("type").and_then(Value::as_str) != Some("tool_result") {
             continue;
         }
-        let pictures = tool_result_pictures(item.get("content"));
+        let mut pictures = tool_result_pictures(item.get("content"), pictures_mode);
+        pictures.extend(crate::session_chat_sounds::tool_result_sounds(
+            item.get("content"),
+            crate::session_chat_sounds::SoundsOf::AnyTool,
+            parse_timestamp(record.get("timestamp")),
+        ));
         if pictures.is_empty() {
             continue;
         }
@@ -207,7 +213,16 @@ fn attach_claude_tool_pictures(
 /// code on every client, so it looks and opens exactly like a Ghostex paste. Only user rows change,
 /// after `claude_content_blocks`, so queue and successor matching read the transcript as before;
 /// the bytes stay on this machine and only the path rides the chat's frames.
-fn keep_claude_pasted_pictures(content: Option<&Value>, blocks: &mut Vec<SessionChatBlock>) {
+fn keep_claude_pasted_pictures(
+    content: Option<&Value>,
+    blocks: &mut Vec<SessionChatBlock>,
+    pictures: DecodePictures,
+) {
+    let resolve = match pictures {
+        DecodePictures::Save => crate::session_chat_files::pasted_picture_path,
+        DecodePictures::ExistingOnly => crate::session_chat_files::existing_pasted_picture_path,
+        DecodePictures::Skip => return,
+    };
     let Some(Value::Array(items)) = content else {
         return;
     };
@@ -233,7 +248,7 @@ fn keep_claude_pasted_pictures(content: Option<&Value>, blocks: &mut Vec<Session
         })
         .map(|record| {
             inline_picture_data(record)
-                .and_then(crate::session_chat_files::pasted_picture_path)
+                .and_then(resolve)
                 .map(|path| path.to_string_lossy().into_owned())
         })
         .collect::<std::collections::VecDeque<_>>();
@@ -245,13 +260,12 @@ fn keep_claude_pasted_pictures(content: Option<&Value>, blocks: &mut Vec<Session
         if !is_chip(block) {
             return true;
         }
-        match kept.pop_front().flatten() {
-            Some(path) => {
-                paths.push_back(path);
-                false
-            }
-            None => true,
-        }
+        let resolved = kept.pop_front().flatten();
+        let keep_chip = resolved.is_none();
+        // Keep `None` slots aligned with the original chip order so an unsaved earlier image
+        // never causes a later saved image's path to attach to the earlier `[Image #N]` marker.
+        paths.push_back(resolved);
+        keep_chip
     });
     let mut highest = 0;
     for block in blocks.iter_mut() {
@@ -263,21 +277,24 @@ fn keep_claude_pasted_pictures(content: Option<&Value>, blocks: &mut Vec<Session
         while let Some((_, end)) =
             crate::session_chat_send::claude_queue_pull::next_bare_image_marker(rest)
         {
-            let Some(path) = paths.pop_front() else {
+            let Some(slot) = paths.pop_front() else {
                 break;
             };
             filled.push_str(&rest[..end]);
-            filled.push_str(&format!("({path})"));
+            if let Some(path) = slot {
+                filled.push_str(&format!("({path})"));
+            }
             rest = &rest[end..];
         }
         filled.push_str(rest);
         highest = highest.max(highest_image_number(&filled));
         *text = filled;
     }
-    if paths.is_empty() {
+    let remaining: Vec<String> = paths.into_iter().flatten().collect();
+    if remaining.is_empty() {
         return;
     }
-    let extra = paths
+    let extra = remaining
         .into_iter()
         .enumerate()
         .map(|(index, path)| format!("[Image #{}]({path})", highest + 1 + index))
@@ -410,6 +427,8 @@ pub(crate) fn claude_transcript_lineage_record(
             queue: Some(claude_queue_operation(record)?),
             delivered_queue_keys: Vec::new(),
             leaf_marker: None,
+            answer: false,
+            start_hook: false,
         });
     }
     if record_type == Some(CLAUDE_LEAF_MARKER_RECORD_TYPE) {
@@ -427,6 +446,8 @@ pub(crate) fn claude_transcript_lineage_record(
             queue: None,
             delivered_queue_keys: Vec::new(),
             leaf_marker: Some(leaf_marker),
+            answer: false,
+            start_hook: false,
         });
     }
     Some(TranscriptLineage {
@@ -436,6 +457,12 @@ pub(crate) fn claude_transcript_lineage_record(
         queue: None,
         delivered_queue_keys: claude_delivered_queue_keys(record),
         leaf_marker: None,
+        answer: record_type == Some("assistant"),
+        start_hook: record
+            .get("attachment")
+            .and_then(|attachment| attachment.get("hookEvent"))
+            .and_then(Value::as_str)
+            == Some("SessionStart"),
     })
 }
 
@@ -490,6 +517,14 @@ struct ClaudeLineageFields {
     subtype: Option<Value>,
     #[serde(rename = "logicalParentUuid", default, deserialize_with = "present")]
     logical_parent_uuid: Option<Value>,
+    #[serde(default)]
+    attachment: Option<ClaudeHookFields>,
+}
+
+#[derive(serde::Deserialize)]
+struct ClaudeHookFields {
+    #[serde(rename = "hookEvent", default)]
+    hook_event: Option<Value>,
 }
 
 /// A field that is there, `null` included (a plain `Option` would read `null` as missing).
@@ -530,6 +565,12 @@ pub(crate) fn claude_lineage_fields(line: &str) -> Option<Map<String, Value>> {
         if let Some(value) = value {
             record.insert(key.to_string(), value);
         }
+    }
+    if let Some(event) = fields.attachment.and_then(|hook| hook.hook_event) {
+        record.insert(
+            "attachment".to_string(),
+            serde_json::json!({ "hookEvent": event }),
+        );
     }
     Some(record)
 }
@@ -969,9 +1010,28 @@ fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatComp
 }
 
 /// A Claude Code transcript line as a chat row; a continued import's first message shows without
-/// its handover lead-in (chat_import/continued.rs).
+/// its handover lead-in (chat_import/continued.rs). Skips saving inline pictures.
 pub fn decode_claude_transcript_line(line: &str, fallback_id: &str) -> Option<SessionChatMessage> {
-    decode_claude_transcript_line_raw(line, fallback_id)
+    decode_claude_line(line, fallback_id, DecodePictures::Skip)
+        .map(crate::chat_import::continued::hide_lead_in)
+}
+
+/// [`decode_claude_transcript_line`] saving inline tool and pasted pictures to `<data>/i/`
+/// (opened chats).
+pub fn decode_claude_transcript_line_saving_pictures(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_claude_line(line, fallback_id, DecodePictures::Save)
+        .map(crate::chat_import::continued::hide_lead_in)
+}
+
+/// [`decode_claude_transcript_line`] resolving only already-saved `<data>/i/` pictures.
+pub fn decode_claude_transcript_line_existing_pictures(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_claude_line(line, fallback_id, DecodePictures::ExistingOnly)
         .map(crate::chat_import::continued::hide_lead_in)
 }
 
@@ -981,7 +1041,7 @@ pub(crate) fn decode_claude_transcript_line_raw(
     line: &str,
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
-    decode_claude_line(line, fallback_id, true)
+    decode_claude_line(line, fallback_id, DecodePictures::Skip)
 }
 
 /// A Claude Code transcript line as Claude itself shows it: no handover lead-in hidden and a
@@ -992,7 +1052,7 @@ pub(crate) fn decode_claude_transcript_line_as_typed(
     line: &str,
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
-    decode_claude_line(line, fallback_id, false)
+    decode_claude_line(line, fallback_id, DecodePictures::Skip)
 }
 
 /// Same as [`decode_claude_transcript_line`] for a record the caller already parsed.
@@ -1000,22 +1060,51 @@ pub(crate) fn decode_claude_transcript_record(
     record: &Map<String, Value>,
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
-    decode_claude_record(record, fallback_id, true).map(crate::chat_import::continued::hide_lead_in)
+    decode_claude_transcript_record_with_pictures(record, fallback_id, DecodePictures::Skip)
+}
+
+/// Same as [`decode_claude_transcript_record`] with explicit picture handling.
+pub(crate) fn decode_claude_transcript_record_with_pictures(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+    pictures: DecodePictures,
+) -> Option<SessionChatMessage> {
+    decode_claude_record(record, fallback_id, pictures)
+        .map(crate::chat_import::continued::hide_lead_in)
 }
 
 fn decode_claude_line(
     line: &str,
     fallback_id: &str,
-    keep_pasted_pictures: bool,
+    pictures: DecodePictures,
 ) -> Option<SessionChatMessage> {
     let record = parse_json_object(line)?;
-    decode_claude_record(&record, fallback_id, keep_pasted_pictures)
+    decode_claude_record(&record, fallback_id, pictures)
 }
 
 fn decode_claude_record(
     record: &Map<String, Value>,
     fallback_id: &str,
-    keep_pasted_pictures: bool,
+    pictures: DecodePictures,
+) -> Option<SessionChatMessage> {
+    let mut message = decode_claude_record_as_written(record, fallback_id, pictures)?;
+    // Here and not in the chat core, so phones already installed don't show it either.
+    for block in &mut message.blocks {
+        if let SessionChatBlock::Text { text } = block {
+            if let Some(shown) =
+                crate::acp::claude_session_start_hook::without_compact_receipt(text)
+            {
+                *text = shown;
+            }
+        }
+    }
+    Some(message)
+}
+
+fn decode_claude_record_as_written(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+    pictures: DecodePictures,
 ) -> Option<SessionChatMessage> {
     // Quick Compact's summary, and the messages it kept: those are further up already.
     if is_summary_row(record) || is_repeated_row(record) {
@@ -1030,6 +1119,15 @@ fn decode_claude_record(
     }
     if let Some(output) = decode_claude_local_command_output(record, fallback_id) {
         return Some(output);
+    }
+    if role == "system" {
+        if let Some(row) = crate::session_chat_claude_model_change::decode_claude_model_change(
+            record,
+            extract_string(record.get("uuid")).unwrap_or_else(|| fallback_id.to_string()),
+            parse_timestamp(record.get("timestamp")),
+        ) {
+            return Some(row);
+        }
     }
     if role == "system" && record.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
     {
@@ -1109,15 +1207,13 @@ fn decode_claude_record(
     let content = message.and_then(|inner| inner.get("content"));
     let mut decoded_blocks = claude_content_blocks(content);
     attach_claude_tool_patch(&record, &mut decoded_blocks);
-    attach_claude_tool_pictures(&record, content, &mut decoded_blocks);
+    attach_claude_tool_pictures(record, content, &mut decoded_blocks, pictures);
     if role == "user" {
         decoded_blocks = decoded_blocks
             .into_iter()
             .map(unwrap_claude_pasted_content_block)
             .collect();
-        if keep_pasted_pictures {
-            keep_claude_pasted_pictures(content, &mut decoded_blocks);
-        }
+        keep_claude_pasted_pictures(content, &mut decoded_blocks, pictures);
     }
     if decoded_blocks.is_empty() {
         return None;
@@ -1168,10 +1264,14 @@ fn decode_claude_record(
         // timestamp, as if I had sent them". `attach_claude_tool_pictures` puts a result's
         // pictures right after it, so a row of results alone no longer held results alone and
         // fell through to the user's role. Those pictures are the tool's output: the row stays a
-        // tool row, as Codex's and Pi's rows with pictures already are.
+        // tool row, as Codex's and Pi's rows with pictures already are. A sound is the same.
         let only_tool_results = blocks.iter().any(is_tool_result_block)
             && blocks.iter().all(|block| {
-                is_tool_result_block(block) || matches!(block, SessionChatBlock::ImageRef { .. })
+                is_tool_result_block(block)
+                    || matches!(
+                        block,
+                        SessionChatBlock::ImageRef { .. } | SessionChatBlock::SoundRef { .. }
+                    )
             });
         if only_tool_results {
             SessionChatRole::Tool
@@ -1183,10 +1283,16 @@ fn decode_claude_record(
     } else {
         SessionChatRole::Assistant
     };
-    // Claude's own record of a failed call (a `<synthetic>` row): the chat draws the transient ones as an error card (accounts/api_errors.rs).
+    // Claude's own record of a failed call (a `<synthetic>` row): the chat draws the transient ones and a reply a safety check stopped, which Claude records as an invalid request, as an error card (packages/gx-chat-core/src/transcript/api_errors.rs).
     let api_error = (final_role == SessionChatRole::Assistant
         && record.get("isApiErrorMessage") == Some(&Value::Bool(true)))
-    .then(|| extract_string(record.get("error")).unwrap_or_else(|| "unknown".to_string()));
+    .then(|| {
+        if claude_api_refusal_record(&record).is_some() {
+            return ghostex_gx_chat_core::transcript::api_errors::REFUSAL_API_ERROR_CODE
+                .to_string();
+        }
+        extract_string(record.get("error")).unwrap_or_else(|| "unknown".to_string())
+    });
     Some(SessionChatMessage {
         id: message_id.unwrap_or_else(|| fallback_id.to_string()),
         role: final_role,

@@ -7,8 +7,8 @@ use std::time::Duration;
 use ghostex_islands_core::ContentId;
 use gpui::{App, Context};
 
-use super::page_cover::cover_of;
 use crate::GhostexGpuiApp;
+use crate::app::broadcast_cover::browser_tab_cover;
 use crate::app::web_page_sleep::web_page_is_due;
 
 impl GhostexGpuiApp {
@@ -27,14 +27,33 @@ impl GhostexGpuiApp {
         !due.is_empty()
     }
 
+    /// The same for the pages of the views in panes, by the Auto Sleep time each view has in Classic.
+    pub(crate) fn sleep_hidden_island_views(
+        &mut self,
+        view_limit: Option<Duration>,
+        code_limit: Option<Duration>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.sleep_view_pages(
+            |slot, page, cx| {
+                let limit = match slot.is_code_editor() {
+                    true => code_limit,
+                    false => view_limit,
+                };
+                limit.is_some_and(|limit| web_page_is_due(page, limit, cx))
+            },
+            cx,
+        )
+    }
+
     /// Those that run and are not on screen.
     fn island_pages_out_of_view(&self, cx: &App) -> Vec<ContentId> {
         let pages = self.islands.pages.keys().copied();
         let hidden = pages.filter(|id| {
             let surface = self.island_page_surface(*id);
-            // A covered one may be on screen.
+            // A page with something in its place may be on screen.
             surface.is_some_and(|surface| !surface.read(cx).is_visible())
-                && self.island_page_cover(*id).is_none()
+                && self.island_page_stand_in(*id).is_none()
         });
         hidden.collect()
     }
@@ -45,6 +64,8 @@ impl GhostexGpuiApp {
             self.islands.unseen.remove(&id);
             self.sleep_island_page(id, cx);
         }
+        // One with something typed in it stays.
+        self.sleep_view_pages(|_, page, cx| web_page_is_due(page, Duration::ZERO, cx), cx);
     }
 
     fn island_pages_due(&self, limit: Duration, cx: &App) -> Vec<ContentId> {
@@ -55,9 +76,11 @@ impl GhostexGpuiApp {
             };
             let tab = self.islands.contents.page(*id);
             let tab = tab.and_then(|page| self.island_page_tab(page));
-            // A covered one may be on screen.
+            // A page with something in its place may be on screen.
             !tab.is_some_and(|tab| {
-                cover_of(tab).is_some() || self.keeps_claude_cloud_page_awake(&tab.url)
+                browser_tab_cover(tab).is_some()
+                    || tab.runtime_crash.is_some()
+                    || self.keeps_claude_cloud_page_awake(&tab.url)
             }) && web_page_is_due(surface, limit, cx)
         });
         due.collect()

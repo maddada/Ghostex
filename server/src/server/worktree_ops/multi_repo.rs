@@ -317,6 +317,7 @@ pub(crate) async fn prepare_multi_repo_session_checkout(
     let prepared = PreparedWorktreeCheckout {
         branch: session.branch.clone(),
         created: true,
+        created_branch: true,
         path: path_to_string(&session.project_dir),
     };
     if let Err(error) = run_worktree_session_setup_command(context, &prepared.path).await {
@@ -356,6 +357,7 @@ pub(crate) fn register_worktree_session_folder(
         &prepared.branch,
         &name,
     )?;
+    crate::agents::worker_folders::mark_like_parent(state, &context.source_project_id, &project)?;
     Ok(Some(value_text(&project, "projectId")?))
 }
 

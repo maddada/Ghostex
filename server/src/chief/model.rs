@@ -133,8 +133,19 @@ pub(crate) fn pick_from(family: &str, entry: Option<&Value>) -> Option<ChiefMode
     })
 }
 
-/// [`pick_from`] over the live catalog.
+/// [`pick_from`] over the live catalog. Neon Hub starts on the default its other new chats start on:
+/// the newest model of its lineup can be one the gateway doesn't serve to this account.
 pub(crate) fn pick(family: &str) -> Option<ChiefModel> {
+    if ghostex_gx_protocol::agent_presets::is_neon_hub(family) {
+        return crate::agent_model_pins::resolve_launch_default(family, None).map(|pin| {
+            ChiefModel {
+                family: family.to_string(),
+                model: pin.model,
+                effort: pin.effort,
+                by_hand: false,
+            }
+        });
+    }
     pick_from(
         family,
         crate::agent_model_catalog::catalog_agent(family).as_ref(),
@@ -199,7 +210,8 @@ pub(crate) fn agent_for_next_chat(
 }
 
 /// What a new Chief of Staff chat on `family` starts on: the user's hand pick from an earlier chat
-/// on the same agent family, else [`pick`].
+/// on the same agent family, else [`pick`]. `family` is the agent's `default_key`
+/// (agent_model_pins.rs), so a pick on OpenCode never starts Neon Hub, nor the other way round.
 pub(crate) fn for_new_chat(family: &str, earlier: Option<&ChiefModel>) -> Option<ChiefModel> {
     earlier
         .filter(|earlier| earlier.by_hand && earlier.family == family)
@@ -227,6 +239,7 @@ pub(crate) fn remember_hand_pick(
     if record.project_id != project_id || record.session_id != session_id || family.is_empty() {
         return;
     }
+    let family = crate::agent_model_pins::default_key(&record.agent_id, family).to_string();
     let earlier = record
         .model
         .take()
@@ -244,7 +257,7 @@ pub(crate) fn remember_hand_pick(
         .map(str::to_string)
         .or_else(|| earlier.and_then(|earlier| earlier.effort));
     record.model = Some(ChiefModel {
-        family: family.to_string(),
+        family,
         model,
         effort,
         by_hand: true,
@@ -281,4 +294,35 @@ pub(crate) fn follow_agent_switch(
         record.model = None;
     }
     let _ = super::record::write_record(&db, paths, &record);
+}
+
+#[cfg(test)]
+mod neon_hub_tests {
+    use super::*;
+
+    #[test]
+    fn a_picked_model_stays_with_its_agent() {
+        let picked = |family: &str, model: &str| ChiefModel {
+            family: family.to_string(),
+            model: model.to_string(),
+            effort: None,
+            by_hand: true,
+        };
+        let next = |key: &str, earlier: ChiefModel| {
+            for_new_chat(key, Some(&earlier)).map(|chosen| chosen.model)
+        };
+        let luna = "openai/gpt-6-luna";
+        assert_eq!(
+            next("neon-hub", picked("opencode", luna)).as_deref(),
+            Some(ghostex_gx_protocol::agent_presets::NEON_HUB_DEFAULT_MODEL)
+        );
+        assert_eq!(
+            next("neon-hub", picked("neon-hub", "neon/glm-5-3")).as_deref(),
+            Some("neon/glm-5-3")
+        );
+        assert_eq!(
+            next("opencode", picked("opencode", luna)).as_deref(),
+            Some(luna)
+        );
+    }
 }

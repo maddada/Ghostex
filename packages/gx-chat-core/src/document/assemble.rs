@@ -26,6 +26,7 @@ pub struct AssembleCache {
     )>,
     board: Option<crate::extras::coordinator_board::KeptBoard>,
     dock: Option<crate::extras::work_cards::KeptDock>,
+    inbox_past: Option<crate::extras::inbox_search::KeptPast>,
     question_list: Option<crate::questions::open_questions::KeptList>,
     turns: Option<crate::extras::work_cards::KeptTurns>,
     work: Option<crate::extras::work_cards::KeptWork>,
@@ -34,8 +35,10 @@ pub struct AssembleCache {
         crate::document::SharedValue,
     )>,
     question_states: Option<crate::document::SharedValue>,
+    reply_cards: Option<crate::extras::reply_cards::KeptReplyCards>,
     model_menu: Option<crate::menus::picker::document::KeptModelMenu>,
     quiet: Option<crate::transcript::quiet_view::KeptQuiet>,
+    reply_folds: Option<crate::transcript::reply_folds::KeptFolds>,
     transcript: Option<crate::transcript::document::KeptTranscript>,
     async_questions: Option<crate::questions::async_controller::KeptAsyncQuestions>,
     /// The screen mask the kept work cards and dock were built under
@@ -51,6 +54,9 @@ pub fn assemble_with(
     context: &ChatContext,
     cache: &mut AssembleCache,
 ) -> Document {
+    if composer::page_box::is_page_box(state) {
+        return composer::page_box::document(state, context);
+    }
     let mut document = Document::default();
     // Broadcast mode turned on or off: the kept work cards and dock hold the other words.
     let screen_mask = crate::transcript::screen_mask::mask_key(state);
@@ -78,20 +84,32 @@ pub fn assemble_with(
     let turns_slice = turns.as_deref().map_or(&[][..], Vec::as_slice);
     let (work_cards, open_asks) =
         crate::extras::work_cards::project_kept(state, context, &mut cache.work, turns_slice);
+    document.work_cards = ghostex_gx_protocol::Tri::Value(work_cards);
+    let work_dock =
+        crate::extras::work_cards::dock_kept(state, context, &mut cache.dock, turns_slice);
     document.open_questions = crate::questions::open_questions::project_with(
         state,
         context,
         &mut cache.question_list,
         &open_asks,
+        crate::questions::open_questions::inbox_asks(&work_dock),
     );
-    document.work_cards = ghostex_gx_protocol::Tri::Value(work_cards);
-    let work_dock =
-        crate::extras::work_cards::dock_kept(state, context, &mut cache.dock, turns_slice);
     document.work_dock = ghostex_gx_protocol::Tri::Value(work_dock.clone());
+    if let Some(past) = crate::extras::inbox_search::past_kept(
+        state,
+        context,
+        cache.question_list.as_ref().map(|(_, list, _)| list),
+        &mut cache.inbox_past,
+    ) {
+        document.inbox_past = ghostex_gx_protocol::Tri::Value(past);
+    }
     document.work_asks_settled =
         ghostex_gx_protocol::Tri::Value(crate::extras::work_cards::settled_asks(state, context));
     document.work_ask_tags = ghostex_gx_protocol::Tri::Value(work_ask_tags(state, cache));
     document.question_states = ghostex_gx_protocol::Tri::Value(question_states(state, cache));
+    document.reply_cards = ghostex_gx_protocol::Tri::Value(
+        crate::extras::reply_cards::project_kept(state, context, &mut cache.reply_cards),
+    );
     composer::document(state, context, &mut document);
     menus::document_with(state, context, &mut document, &mut cache.model_menu);
     // The offline computer and the held messages are dock rows, once both are known.
@@ -106,6 +124,15 @@ pub fn assemble_with(
     extras::document_with_board(state, context, &mut document, board);
     crate::read_aloud::document(state, context, &mut document);
     crate::announcements::document(state, &mut document);
+    document.reply_folds = crate::transcript::reply_folds::document(
+        state,
+        context,
+        document
+            .relayed_approvals
+            .value()
+            .unwrap_or(&serde_json::Value::Null),
+        &mut cache.reply_folds,
+    );
     // After the work item lines and relayed approvals, which the quiet lines read.
     document.quiet_view = crate::transcript::quiet_view::document_kept(
         state,
@@ -119,6 +146,7 @@ pub fn assemble_with(
             .relayed_approvals
             .value()
             .unwrap_or(&serde_json::Value::Null),
+        document.reply_folds.as_ref().map(|folds| folds.until),
         &mut cache.quiet,
     );
     if screen_mask.is_some() {
@@ -199,19 +227,6 @@ fn item_identity(state: &ChatState, item: &TranscriptItem) -> u64 {
     let mix = |seed: u64, part: u64| seed.wrapping_mul(0x0100_0000_01b3).wrapping_add(part);
     match item {
         TranscriptItem::Message { message } => placeholder(message),
-        TranscriptItem::Summary {
-            user,
-            final_message,
-            earlier_replies,
-            work,
-            ..
-        } => earlier_replies.iter().chain(work.iter()).fold(
-            mix(
-                placeholder(user),
-                final_message.as_ref().map_or(0, placeholder),
-            ),
-            |seed, row| mix(seed, placeholder(row)),
-        ),
         TranscriptItem::CompletedWork {
             id,
             deferred,
@@ -273,6 +288,10 @@ pub fn frame_parts_with_items(
     context: &ChatContext,
     items: std::sync::Arc<crate::transcript::items::TranscriptItems>,
 ) -> FrameParts {
+    // A Live page's box draws no transcript.
+    if composer::page_box::is_page_box(state) {
+        return FrameParts::default();
+    }
     let item_identities = items
         .iter()
         .map(|item| item_identity(state, item))

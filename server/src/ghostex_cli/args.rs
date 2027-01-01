@@ -97,6 +97,58 @@ fn normalize_flag_key(key: &str) -> String {
     }
 }
 
+/// Global flags accepted by RPC-backed CLI commands (read by `rpc.rs`).
+pub const RPC_GLOBAL_FLAGS: &[&str] = &[
+    "server",
+    "computer",
+    "port",
+    "timeout",
+    "token",
+    "tokenStdin",
+    "tokenFromStdin",
+    "baseUrl",
+    "localPort",
+    "forwardPort",
+    "remotePort",
+    "noWait",
+];
+
+/// Converts a normalized camelCase flag key back to its CLI spelling (`--kebab-case` or `-x`).
+pub fn format_flag_name(key: &str) -> String {
+    if key.chars().count() == 1 {
+        return format!("-{key}");
+    }
+    let mut out = String::with_capacity(key.len() + 4);
+    out.push_str("--");
+    for ch in key.chars() {
+        if ch.is_ascii_uppercase() {
+            out.push('-');
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Refuses any parsed flag whose normalized key is not listed in `allowed`.
+pub fn reject_unknown_flags(
+    flags: &Flags,
+    command: &str,
+    allowed: &[&str],
+) -> super::rpc::CliResult<()> {
+    let allowed_normalized: Vec<String> = allowed.iter().map(|k| normalize_flag_key(k)).collect();
+    for key in flags.0.keys() {
+        if !allowed_normalized.iter().any(|allowed| allowed == key) {
+            return Err(super::rpc::CliError::Other(format!(
+                "Unknown flag {} for {command}.",
+                format_flag_name(key)
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// JS Number("...") semantics for the subset the CLI uses: trimmed decimal
 /// integers/floats; empty string → 0; otherwise None (NaN).
 pub fn js_number(text: &str) -> Option<f64> {
@@ -114,7 +166,7 @@ pub struct ParsedArgs {
 }
 
 /// `-h` or `--help` anywhere before a `--`.
-pub(crate) fn asks_for_help(args: &[String]) -> bool {
+pub fn asks_for_help(args: &[String]) -> bool {
     args.iter()
         .take_while(|arg| *arg != "--")
         .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
@@ -122,7 +174,7 @@ pub(crate) fn asks_for_help(args: &[String]) -> bool {
 
 /// `-h` written out as `--help`, so [`parse_args`] never reads it as the value of the flag before
 /// it (`agent-hooks install --all -h` installed the hooks).
-pub(crate) fn spell_out_help(args: &mut [String]) {
+pub fn spell_out_help(args: &mut [String]) {
     for arg in args.iter_mut().take_while(|arg| *arg != "--") {
         if arg == "-h" {
             *arg = "--help".to_string();
@@ -267,7 +319,7 @@ pub fn parse_json_value(value: &str) -> Option<Value> {
     serde_json::from_str(value).ok()
 }
 
-pub(super) fn named_body_file(path: Option<&str>) -> bool {
+pub fn named_body_file(path: Option<&str>) -> bool {
     path.is_some_and(|path| !matches!(path, "-" | "/dev/stdin" | "/dev/fd/0"))
 }
 
@@ -364,5 +416,28 @@ mod tests {
         assert_eq!(to_camel_case("token-from-stdin"), "tokenFromStdin");
         assert_eq!(to_camel_case("a--b"), "a-B");
         assert_eq!(to_camel_case("trailing-"), "trailing-");
+    }
+
+    #[test]
+    fn reject_unknown_flags_reports_kebab_and_short_names() {
+        let parsed = parse_args(&args(&["--json", "--project-id", "P1"]));
+        assert!(
+            reject_unknown_flags(&parsed.flags, "ghostex test", &["json", "project-id"]).is_ok()
+        );
+        assert!(
+            reject_unknown_flags(&parsed.flags, "ghostex test", &["json", "projectId"]).is_ok()
+        );
+
+        let parsed = parse_args(&args(&["--json", "--bogus-flag", "1"]));
+        let err = reject_unknown_flags(&parsed.flags, "ghostex test", &["json"])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "Unknown flag --bogus-flag for ghostex test.");
+
+        let parsed = parse_args(&args(&["-z"]));
+        let err = reject_unknown_flags(&parsed.flags, "ghostex test", &["json"])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "Unknown flag -z for ghostex test.");
     }
 }

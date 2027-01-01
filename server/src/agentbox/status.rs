@@ -272,6 +272,11 @@ fn status_value(home: &Path, refresh: bool) -> Value {
         "installed": binary.is_some(),
         "version": doctor.as_ref().and_then(|doctor| doctor.get("version")).cloned().unwrap_or(Value::Null),
         "binaryPath": binary,
+        "installCommand": super::command::install_text(),
+        "tooOld": doctor
+            .as_ref()
+            .and_then(|doctor| doctor.get("version")?.as_str())
+            .and_then(ghostex_gx_cloud::agentbox::too_old),
         "dockerReady": docker_ready,
         "portlessInstalled": doctor
             .as_ref()

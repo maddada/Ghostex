@@ -28,6 +28,26 @@ impl GhostexGpuiApp {
         Some(session_history_id(&session))
     }
 
+    /// The session menus' old Generate Title row: the sidebar's own `renameSession` message (gx-core
+    /// sidebar_menu/commands.rs `generate_session_title`). The row's text, the saved first prompt,
+    /// never reaches this client, so it goes empty and gxserver names the session from its recent
+    /// prompts (gx_store/terminal_lifecycle/session_edits.rs).
+    pub(crate) fn gx_store_run_generate_title(
+        &mut self,
+        session: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.dispatch_native_sidebar_command(
+            json!({
+                "type": "renameSession",
+                "sessionId": session.to_sidebar_session_id(),
+                "title": "",
+                "shouldGenerateTitle": true,
+            }),
+            cx,
+        );
+    }
+
     /// Runs one of the focused-session menu actions (Pin / Unpin, Snooze / Unsnooze, Park /
     /// Unpark, Copy Link) using the exact `MenuItem` gx-core builds for that session's menu.
     ///
@@ -59,6 +79,8 @@ impl GhostexGpuiApp {
         else {
             return false;
         };
+        // Asked from a popup, the menu is in the window behind it.
+        window.activate_window();
         let scale = self.native_sidebar_menu_scale();
         let card_bounds = (!self.sidebar_layout_collapsed())
             .then(|| {

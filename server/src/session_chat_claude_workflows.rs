@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::session_chat::{read_transcript_file_version, MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES};
 use crate::session_chat_fleet_transcript::timestamp;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct WorkflowRun {
     pub name: String,
     /// The latest launch of this run id.
@@ -22,7 +22,7 @@ pub(crate) struct WorkflowRun {
 }
 
 /// One Workflow call: what the chat's workflow card is drawn from.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct WorkflowLaunch {
     /// The `tool_use` id, which the chat's tool row names.
     pub call_id: String,
@@ -38,7 +38,7 @@ pub(crate) struct WorkflowLaunch {
     pub status: Option<String>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct WorkflowRuns {
     runs: HashMap<String, WorkflowRun>,
     run_by_task: HashMap<String, String>,
@@ -83,14 +83,8 @@ impl WorkflowRuns {
         };
         let mut script = script.to_string();
         if script.len() > MAX_WORKFLOW_SCRIPT_BYTES {
-            let cut = script[..MAX_WORKFLOW_SCRIPT_BYTES]
-                .rfind('\n')
-                .unwrap_or_else(|| {
-                    (0..=MAX_WORKFLOW_SCRIPT_BYTES)
-                        .rev()
-                        .find(|at| script.is_char_boundary(*at))
-                        .unwrap_or(0)
-                });
+            let limit = script.floor_char_boundary(MAX_WORKFLOW_SCRIPT_BYTES);
+            let cut = script[..limit].rfind('\n').unwrap_or(limit);
             script.truncate(cut);
         }
         self.scripts.insert(call_id.to_string(), script);

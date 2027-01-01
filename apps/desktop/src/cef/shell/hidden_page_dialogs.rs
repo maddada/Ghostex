@@ -23,6 +23,125 @@ thread_local! {
     /// When a real person last pressed a key or mouse button on each page, by the page's native
     /// view: the presses the app's own views receive, which DevTools input never reaches.
     static REAL_PRESSES: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+    /// The latest of them, on whichever page.
+    static LAST_REAL_PRESS: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+
+    /// The press on each page that a download already came from, as in `REAL_PRESSES`.
+    static DOWNLOAD_PRESSES: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+}
+
+/// How long after a press the download it asked for can start: the server may take a moment.
+const DOWNLOAD_PRESS_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether a download `browser`'s page starts now answers a real press on that page. A press
+/// allows one download, so a page can't save many files after one click. An agent's DevTools
+/// input is no press.
+pub(crate) fn press_allows_download(browser: &cef::Browser) -> bool {
+    let Some(host) = browser.host() else {
+        return false;
+    };
+    let key = host_view_key(&host) as usize;
+    let Some(press) = REAL_PRESSES.with(|presses| presses.borrow().get(&key).copied()) else {
+        return false;
+    };
+    press.elapsed() < DOWNLOAD_PRESS_WINDOW
+        && DOWNLOAD_PRESSES.with(|used| used.borrow_mut().insert(key, press)) != Some(press)
+}
+
+/// The addresses (host and port) that served a page an agent made since the app started. Written
+/// on Chromium's IO thread, read on its UI thread.
+static GHOSTEX_PAGE_HOSTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn host_and_port(url: &url::Url) -> String {
+    format!(
+        "{}:{}",
+        url.host_str().unwrap_or_default(),
+        url.port_or_known_default().unwrap_or_default()
+    )
+}
+
+/// Ghostex's own server answered `url` with a page an agent made.
+pub(crate) fn note_ghostex_page_host(url: &str) {
+    let Ok(url) = url::Url::parse(url) else {
+        return;
+    };
+    let host = host_and_port(&url);
+    let mut hosts = GHOSTEX_PAGE_HOSTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !hosts.contains(&host) {
+        hosts.push(host);
+    }
+}
+
+/// Whether a download in a Browser pane needs a press: always, except on an ordinary web page.
+///
+/// CDXC:Browser 2026-12-29 WHY:
+/// A page an agent made can leave its own address without losing what it may do: it can move to a `blob:`, `data:` or `about:` page of its own, or rename its address on the same host. So the address alone can't tell that it is an ordinary web page. Only `http` and `https` pages count as one, and none on a host that served such a page.
+pub(crate) fn pane_download_needs_press(browser: &cef::Browser) -> bool {
+    let Some(frame) = browser.main_frame() else {
+        return true;
+    };
+    let hosts = GHOSTEX_PAGE_HOSTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    address_needs_press(&CefString::from(&frame.url()).to_string(), &hosts)
+}
+
+fn address_needs_press(address: &str, ghostex_hosts: &[String]) -> bool {
+    let Ok(url) = url::Url::parse(address) else {
+        return true;
+    };
+    !matches!(url.scheme(), "http" | "https") || ghostex_hosts.contains(&host_and_port(&url))
+}
+
+#[cfg(test)]
+mod download_press_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_ordinary_web_page_downloads_without_a_press() {
+        let hosts = ["127.0.0.1:58744".to_string()];
+        for page in [
+            "https://example.com/files",
+            "http://example.com/",
+            "http://127.0.0.1:3000/",
+            // A project of the user's own, on a path Ghostex uses too.
+            "http://localhost:4000/app/1",
+        ] {
+            assert!(!address_needs_press(page, &hosts), "{page}");
+        }
+        for page in [
+            "",
+            "about:blank",
+            "blob:null/0b1c",
+            "blob:https://example.com/0b1c",
+            "data:text/html,hi",
+            "file:///tmp/page.html",
+            "http://127.0.0.1:58744/visual/1",
+            "http://127.0.0.1:58744/renamed",
+        ] {
+            assert!(address_needs_press(page, &hosts), "{page}");
+        }
+    }
+}
+
+/// The path of an address on this computer that serves a page an agent made.
+pub(crate) fn ghostex_page_path(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    let local = url.scheme() == "http"
+        && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    let path = url.path();
+    (local
+        && ["/visual/", "/linked/", "/app/", "/open-file/"]
+            .iter()
+            .any(|prefix| path.starts_with(prefix)))
+    .then(|| path.to_string())
+}
+
+/// Whether a real person pressed a key or mouse button on any page after `then`.
+pub(crate) fn page_pressed_since(then: Instant) -> bool {
+    LAST_REAL_PRESS.with(|last| last.get().is_some_and(|at| at > then))
 }
 
 /// A real person pressed a key or mouse button on `native_view` (macOS: native_view.rs and the
@@ -37,12 +156,15 @@ pub(crate) fn note_real_user_press(native_view: *mut c_void) {
     if !CEF_BROWSERS_BY_NATIVE_VIEW.with(|browsers| browsers.borrow().contains_key(&key)) {
         return;
     }
-    REAL_PRESSES.with(|presses| presses.borrow_mut().insert(key, Instant::now()));
+    let now = Instant::now();
+    REAL_PRESSES.with(|presses| presses.borrow_mut().insert(key, now));
+    LAST_REAL_PRESS.with(|last| last.set(Some(now)));
 }
 
 /// The page of `native_view` closed: its press record goes with it.
 pub(crate) fn forget_real_user_presses(native_view: *mut c_void) {
     REAL_PRESSES.with(|presses| presses.borrow_mut().remove(&(native_view as usize)));
+    DOWNLOAD_PRESSES.with(|used| used.borrow_mut().remove(&(native_view as usize)));
 }
 
 /// How long ago a real person last pressed a key or mouse button on `browser`'s own page.
@@ -135,23 +257,64 @@ mod chooser_rule_tests {
 }
 
 thread_local! {
-    /// The download a hidden page asked for, by the page's native view: where it would be saved
-    /// and the callback that opens its Save panel.
-    static HELD_DOWNLOADS: RefCell<HashMap<usize, (BeforeDownloadCallback, PathBuf)>> =
+    /// The download a hidden page asked for, by the page's native view: where it would be saved,
+    /// its browser and download ids, and the callback that opens its Save panel.
+    static HELD_DOWNLOADS: RefCell<HashMap<usize, (BeforeDownloadCallback, PathBuf, i32, u32)>> =
         RefCell::new(HashMap::new());
 }
 
-/// Whether `browser`'s page is not on screen (its view is hidden).
+thread_local! {
+    /// The pages that were opened before the reader gets to them, by browser id
+    /// (`CefBrowser::set_waiting`).
+    static WAITING_PAGES: RefCell<HashSet<i32>> = RefCell::new(HashSet::new());
+}
+
+/// CDXC:Inbox 2026-12-26 WHY:
+/// The Inbox opens the next Live pages before the reader gets to them, and such a page is laid out, so not hidden, for a moment. Whatever its script asks of the app then (a link, another app, the system's player, a dialog, a question) is not the reader's, so all of it is refused until the page is reached.
+pub(crate) fn page_is_waiting(browser_id: i32) -> bool {
+    WAITING_PAGES.with(|pages| pages.borrow().contains(&browser_id))
+}
+
+pub(crate) fn note_page_waiting(browser_id: i32, waiting: bool) {
+    WAITING_PAGES.with(|pages| {
+        let mut pages = pages.borrow_mut();
+        if waiting {
+            pages.insert(browser_id);
+        } else {
+            pages.remove(&browser_id);
+        }
+    });
+}
+
+/// Whether `browser`'s page is not on screen: its view is hidden, or the reader has not got to it.
 pub(crate) fn browser_is_off_screen(browser: &cef::Browser) -> bool {
-    browser
-        .host()
-        .is_some_and(|host| cef_native_view_is_hidden(host_view_key(&host)))
+    page_is_waiting(browser.identifier())
+        || browser
+            .host()
+            .is_some_and(|host| cef_native_view_is_hidden(host_view_key(&host)))
+}
+
+/// Continues a download with its native Save panel and registers it with `download_close_guard`
+/// so closing the tab during CEF's async `GenerateFilename` -> `ChooseDownloadPath` handoff cannot
+/// destroy `WebContents` under `CefBrowserHostBase::GetBrowserForContents`.
+pub(crate) fn continue_download_with_dialog(
+    browser_id: i32,
+    download_id: u32,
+    callback: &BeforeDownloadCallback,
+    download_path: &std::path::Path,
+) {
+    note_download_dialog_started(browser_id, download_id);
+    callback.cont(
+        Some(&CefString::from(download_path.to_string_lossy().as_ref())),
+        1,
+    );
 }
 
 /// Holds a hidden page's download until the page is shown. Returns false when the page is on
 /// screen (the Save panel may open now) or already has one waiting (this one is cancelled).
 pub(crate) fn hold_hidden_page_download(
     browser: &cef::Browser,
+    download_id: u32,
     callback: &BeforeDownloadCallback,
     download_path: &std::path::Path,
 ) -> HeldDownload {
@@ -159,7 +322,7 @@ pub(crate) fn hold_hidden_page_download(
         return HeldDownload::NotHidden;
     };
     let native_view = host_view_key(&host);
-    if !cef_native_view_is_hidden(native_view) {
+    if !browser_is_off_screen(browser) {
         return HeldDownload::NotHidden;
     }
     HELD_DOWNLOADS.with(|held| {
@@ -169,7 +332,12 @@ pub(crate) fn hold_hidden_page_download(
         }
         held.insert(
             native_view as usize,
-            (callback.clone(), download_path.to_path_buf()),
+            (
+                callback.clone(),
+                download_path.to_path_buf(),
+                browser.identifier(),
+                download_id,
+            ),
         );
         HeldDownload::Held
     })
@@ -188,15 +356,12 @@ pub(crate) enum HeldDownload {
 
 /// The page of `native_view` is on screen again: its held download asks where to save.
 pub(crate) fn release_held_download(native_view: *mut c_void) {
-    let Some((callback, download_path)) =
+    let Some((callback, download_path, browser_id, download_id)) =
         HELD_DOWNLOADS.with(|held| held.borrow_mut().remove(&(native_view as usize)))
     else {
         return;
     };
-    callback.cont(
-        Some(&CefString::from(download_path.to_string_lossy().as_ref())),
-        1,
-    );
+    continue_download_with_dialog(browser_id, download_id, &callback, &download_path);
 }
 
 /// The page of `native_view` closed: its held download goes with it.
@@ -211,7 +376,7 @@ wrap_dialog_handler! {
         fn on_file_dialog(
             &self,
             browser: Option<&mut cef::Browser>,
-            _mode: FileDialogMode,
+            mode: FileDialogMode,
             _title: Option<&CefString>,
             _default_file_path: Option<&CefString>,
             _accept_filters: Option<&mut cef::CefStringList>,
@@ -222,6 +387,12 @@ wrap_dialog_handler! {
             let Some(browser) = browser else {
                 return 0;
             };
+            if mode == FileDialogMode::SAVE && note_download_dialog_reached(browser.identifier()) {
+                if let Some(callback) = callback {
+                    callback.cancel();
+                }
+                return 1;
+            }
             let by_agent = opened_by_agent_input(browser);
             if !by_agent && !browser_is_off_screen(browser) {
                 // On screen and opened by a person: the usual Open panel.

@@ -20,15 +20,48 @@ use gpui_component::h_flex;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
-use crate::app::element::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_art::art_reading_wash;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::render::sleeping_card::{sleeping_card, view_card_button, view_card_frame};
 use crate::app::render::view_instance_tabs::with_view_instance_tab_row;
-use crate::*;
+use crate::component_store;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
+    /// A view with the ground it lies on (`pane_ground`), so no view paints one of its own.
     pub(crate) fn render_project_editor_surface(
+        &mut self,
+        mode: TitlebarMode,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let view = self.render_project_editor_view(mode, window, cx);
+        // A side chat brings the chat's own panel, terminals `terminal_pane_ground`.
+        let own_ground = matches!(mode, TitlebarMode::SideChat | TitlebarMode::Terminal);
+        match art_reading_wash().filter(|_| !own_ground) {
+            Some(wash) => v_flex()
+                .flex_1()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .bg(wash)
+                .child(view)
+                .into_any_element(),
+            None => view,
+        }
+    }
+
+    fn render_project_editor_view(
         &mut self,
         mode: TitlebarMode,
         window: &mut Window,
@@ -38,6 +71,12 @@ impl GhostexGpuiApp {
         // An extension view that loses availability mid-frame closes the panel; the Agents column
         // beside it is already rendering, so there is nothing to draw in its place here.
         if matches!(mode, TitlebarMode::Extension(_)) && !self.titlebar_mode_available(mode) {
+            if self.view_scope().is_some() {
+                // The pane stays: the extension may be back in a moment.
+                let signature = ProjectEditorPlaceholderSignature::for_mode(mode)
+                    .expect("an extension's placeholder signature must exist");
+                return self.render_project_editor_placeholder(signature, cx);
+            }
             let _ = self.set_active_mode(TitlebarMode::Agents, window, cx);
             return gpui::div().into_any_element();
         }
@@ -77,7 +116,8 @@ impl GhostexGpuiApp {
         let page_ready = self
             .project_workarea_runtime_cef_surfaces
             .get(&slot_key)
-            .is_none_or(|owned| owned.page_ready());
+            .is_none_or(|owned| owned.page_ready() && !owned.server_just_gone(cx));
+        self.note_view_page_drawn(page_ready);
         /*
         CDXC:Theming 2026-09-23 DECISION:
         User: "please stop making any of the views have this 6px margin from all sides when we're in glass mode we don't need it". Under window glass these pages, which cannot be see-through, fill the view panel edge to edge like the opaque window. Supersedes the same day's inset solid card.
@@ -100,20 +140,28 @@ impl GhostexGpuiApp {
             } else {
                 chrome_color(0x000000, 0xffffff).into()
             })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.focus_project_editor_surface(mode, window, cx);
-                }),
-            )
+            // In a pane of Flow the island takes the focus, as for any other content.
+            .when(self.view_scope().is_none(), |this| {
+                this.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.focus_project_editor_surface(mode, window, cx);
+                    }),
+                )
+            })
             .child(surface)
             .when(!page_ready, |this| {
                 this.child(
                     div()
                         .absolute()
                         .inset_0()
+                        .bg(if slot_key.is_code_editor() {
+                            source_view_background_color()
+                        } else {
+                            chrome_color(0x000000, 0xffffff).into()
+                        })
                         .child(self.render_view_skeleton(mode)),
                 )
             });
@@ -227,6 +275,15 @@ impl GhostexGpuiApp {
                                 ProjectEditorPlaceholderAction::RetrySourceLoad,
                             ]
                         },
+                    };
+                }
+                #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+                if failure == SourceCodeServerRuntimeFailure::IntelMacUnsupported {
+                    return ProjectEditorPlaceholderSignature {
+                        mode: TitlebarMode::Source,
+                        title: Some("VS Code isn’t supported yet".to_string()),
+                        message: failure.placeholder_message().to_string(),
+                        actions: Vec::new(),
                     };
                 }
                 return ProjectEditorPlaceholderSignature {
@@ -407,6 +464,11 @@ impl GhostexGpuiApp {
         else {
             return page;
         };
+        // A link's page takes the toolbar's phone or tablet frame (app/custom_links/page.rs).
+        let page = match place {
+            crate::app::claude_web::WebPlace::Link => self.custom_link_framed_page(page),
+            _ => page,
+        };
         v_flex()
             .size_full()
             .min_w_0()
@@ -544,6 +606,7 @@ impl GhostexGpuiApp {
         if loading && !has_actions {
             return self.render_view_skeleton(mode);
         }
+        let pane = self.view_scope().cloned();
         let mut action_row = h_flex()
             .mt(px(20.0))
             .items_center()
@@ -588,6 +651,7 @@ impl GhostexGpuiApp {
                 ),
                 ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain => continue,
             };
+            let pane = pane.clone();
             action_row = action_row.child(
                 view_card_button(label.to_string())
                     .id(id)
@@ -603,7 +667,11 @@ impl GhostexGpuiApp {
                         cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
-                            match action {
+                            if action == ProjectEditorPlaceholderAction::HideCodeViewTab {
+                                this.hide_code_view_tab(cx);
+                                return;
+                            }
+                            this.in_view_scope(pane.as_ref(), |this| match action {
                                 ProjectEditorPlaceholderAction::ProjectViewRetry
                                 | ProjectEditorPlaceholderAction::ProjectViewStop
                                 | ProjectEditorPlaceholderAction::ProjectViewOutput
@@ -635,9 +703,7 @@ impl GhostexGpuiApp {
                                         );
                                     }
                                 }
-                                ProjectEditorPlaceholderAction::HideCodeViewTab => {
-                                    this.hide_code_view_tab(cx);
-                                }
+                                ProjectEditorPlaceholderAction::HideCodeViewTab => {}
                                 ProjectEditorPlaceholderAction::InstallSourceComponent => {
                                     this.install_source_code_server_component(cx);
                                 }
@@ -656,7 +722,7 @@ impl GhostexGpuiApp {
                                 ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain => {
                                     this.try_web_runtime_download_again(cx);
                                 }
-                            }
+                            });
                         }),
                     ),
             );
@@ -680,15 +746,17 @@ impl GhostexGpuiApp {
             } else {
                 workspace_background_color()
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.focus_project_editor_surface(mode, window, cx);
-                    cx.notify();
-                }),
-            )
+            .when(self.view_scope().is_none(), |this| {
+                this.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.focus_project_editor_surface(mode, window, cx);
+                        cx.notify();
+                    }),
+                )
+            })
             .p(px(16.0))
             /*
             CDXC:Theming 2026-09-23 DECISION:

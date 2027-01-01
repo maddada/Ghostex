@@ -100,6 +100,7 @@ fn catalogs(catalog: &AgentModelCatalog) -> ModelMenuCatalogs {
                 value: choice.value.clone(),
                 label: choice.label.clone(),
                 description: choice.description.clone(),
+                context_window: None,
                 legacy: false,
                 side_list: None,
             })

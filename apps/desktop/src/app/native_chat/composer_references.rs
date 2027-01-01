@@ -494,12 +494,7 @@ fn session_replacement(
     let gap = 4.0;
     let margin = markdown_links::SESSION_CHIP_MARGIN;
     let padding = 5.0;
-    let computer: f32 = marks
-        .iter()
-        .map(|mark| match mark {
-            super::session_card::PillMark::Icon { size, .. } => f32::from(*size) / s + gap,
-        })
-        .sum();
+    let computer: f32 = marks.iter().map(|mark| mark.width() / s + gap).sum();
     let spaces = |room: f32| "\u{a0}".repeat((room / NBSP_PX).ceil() as usize);
     let icon_inset = margin + padding + computer;
     // The logo, its gap to the title and the room before it, in place of the core's own icon room.

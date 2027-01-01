@@ -14,9 +14,10 @@ use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
 use super::argv::{command_of, Command};
-use super::card::{question, CARD};
+use super::card::{question, title, CARD};
 use super::decide::{decide, send_goes_to, Ask, Decision};
 use super::rules;
+use super::scope::Here;
 
 /// How much of a chat's title a card shows.
 const TITLE_SHOWN: usize = 80;
@@ -103,6 +104,11 @@ pub(crate) async fn call_ghostex_tool(
                     &command,
                     state.metadata.server_id.as_str(),
                     &caller.project_path,
+                    &Here {
+                        state: &state,
+                        project_id: &caller.project_id,
+                        session_id: &caller.session_id,
+                    },
                 );
                 (caller, command, decision)
             }))
@@ -200,23 +206,26 @@ async fn permitted(
         &caller.project_id,
         &caller.session_id,
         call_id,
+        title(ask),
         question(ask, command),
         CARD,
+        None,
         CARD_TIMEOUT,
     )
     .await;
     match answer {
-        Answer::Approve => Ok(()),
+        // Its card offers no whole app.
+        Answer::Approve | Answer::AlwaysApp => Ok(()),
         Answer::Always => {
-            let (paths, project, rule, command) = (
+            let (paths, project, ask, command) = (
                 state.paths.clone(),
                 caller.rules_project.clone(),
-                ask.rule.clone(),
+                ask.clone(),
                 command.clone(),
             );
             // The user said yes to this one either way.
             if let Err(error) = blocking(move || {
-                rules::allow(&paths, &project, &rule, &command)
+                rules::allow(&paths, &project, &ask, &command)
                     .map_err(DomainStateError::bad_request)
             })
             .await
@@ -226,6 +235,8 @@ async fn permitted(
             Ok(())
         }
         Answer::Deny => Err("The user said no, so the command didn't run.".to_string()),
+        Answer::Held => Err("Autopilot held this for the user, so the command didn't run. The user hasn't said no: it waits in their Inbox, and you'll hear it if they allow it. Go on without it.".to_string()),
+        Answer::Unread => Err("Autopilot couldn't read this for certain, so the command didn't run. Its message says how to write it instead.".to_string()),
         Answer::Expired => Err(format!(
             "Nobody answered within {} minutes, so the command didn't run.",
             CARD_TIMEOUT.as_secs() / 60

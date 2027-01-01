@@ -19,7 +19,7 @@ use serde_json::{json, Map, Value};
 use crate::keys::encode_uri_component;
 use crate::sidebar_view::{
     ExtensionDock, SectionCollapse, SidebarCollapseState, SidebarHiddenItems, SidebarMode,
-    LOCAL_MACHINE_ID, MAX_RECENT_SPACE_SESSION_IDS,
+    LOCAL_MACHINE_ID, MAX_RECENT_SPACE_IDS, MAX_RECENT_SPACE_SESSION_IDS,
 };
 
 /// The unscoped part of the collapse key; the window scope is appended.
@@ -136,6 +136,10 @@ pub fn collapse_into_storage(state: &SidebarCollapseState, existing: Option<&str
         ),
     );
     object.insert(
+        RECENT_SPACES_KEY.to_string(),
+        json!(state.recent_spaces_by_section),
+    );
+    object.insert(
         "recentSessionIdsBySpace".to_string(),
         recent_sessions_into_storage(&state.recent_sessions_by_space),
     );
@@ -177,6 +181,7 @@ pub fn hidden_items_from_storage(raw: Option<&str>) -> SidebarHiddenItems {
         group_ids: list("groupIds"),
         collection_keys: list("collectionKeys"),
         auto_hidden_group_ids: list("autoHiddenGroupIds"),
+        shown_again: Vec::new(),
     }
 }
 
@@ -236,6 +241,7 @@ fn normalize_collapse_state(state: Option<&Value>) -> SidebarCollapseState {
         selected_space_by_section: normalize_selected_spaces(
             state.get("selectedSpaceIdBySectionKey"),
         ),
+        recent_spaces_by_section: normalize_recent_spaces(state.get(RECENT_SPACES_KEY)),
         recent_sessions_by_space: normalize_recent_sessions(state.get("recentSessionIdsBySpace")),
         sidebar_mode: state
             .get(SIDEBAR_MODE_KEY)
@@ -245,6 +251,9 @@ fn normalize_collapse_state(state: Option<&Value>) -> SidebarCollapseState {
         extension_dock: read_extension_dock(state.get(EXTENSION_DOCK_KEY)),
     }
 }
+
+/// Where the collapse envelope keeps each section's last chosen Spaces.
+pub(super) const RECENT_SPACES_KEY: &str = "recentSpaceIdsBySectionKey";
 
 /// Where the collapse envelope keeps the panel below the Projects list ([`ExtensionDock`]).
 const EXTENSION_DOCK_KEY: &str = "extensionDock";
@@ -326,6 +335,27 @@ pub(super) fn write_sidebar_mode(object: &mut Map<String, Value>, mode: SidebarM
             object.insert(SIDEBAR_MODE_KEY.to_string(), Value::from(mode.as_wire()));
         }
     }
+}
+
+/// The Spaces used last by section key: unique non-empty ids, cut to the cap.
+fn normalize_recent_spaces(value: Option<&Value>) -> BTreeMap<String, Vec<String>> {
+    let Some(Value::Object(object)) = value else {
+        return BTreeMap::new();
+    };
+    object
+        .iter()
+        .filter(|(section_key, _)| !section_key.is_empty())
+        .filter_map(|(section_key, ids)| {
+            let mut unique: Vec<String> = Vec::new();
+            for id in ids.as_array()?.iter().filter_map(Value::as_str) {
+                if !id.is_empty() && !unique.iter().any(|seen| seen == id) {
+                    unique.push(id.to_string());
+                }
+            }
+            unique.truncate(MAX_RECENT_SPACE_IDS);
+            (!unique.is_empty()).then(|| (section_key.clone(), unique))
+        })
+        .collect()
 }
 
 /// `normalizeStoredRecentSessionIdsBySpace`: non-empty section key, non-empty Space id, a list of
@@ -411,8 +441,8 @@ fn flag_map(keys: &BTreeSet<String>) -> Value {
     )
 }
 
-/// `normalizeProjectSessionSectionCollapseState`: Pinned, Sessions, and Autopilot (when open)
-/// are stored; every other heading takes the default the sidebar starts with. Autopilot is
+/// `normalizeProjectSessionSectionCollapseState`: Pinned, Sessions, Terminals and Autopilot (when
+/// open) are stored; every other heading takes the default the sidebar starts with. Autopilot is
 /// collapsed unless stored open (Q5289, inputs.rs `SectionCollapse`).
 fn normalize_section_collapse(value: Option<&Value>) -> BTreeMap<String, SectionCollapse> {
     let Some(Value::Object(object)) = value else {
@@ -429,6 +459,7 @@ fn normalize_section_collapse(value: Option<&Value>) -> BTreeMap<String, Section
                     pinned: flag("pinned"),
                     autopilot: state.get("autopilot") != Some(&Value::Bool(false)),
                     sessions: flag("sessions"),
+                    terminals: flag("terminals"),
                     ..SectionCollapse::default()
                 },
             ))
@@ -437,7 +468,7 @@ fn normalize_section_collapse(value: Option<&Value>) -> BTreeMap<String, Section
 }
 
 /// Persists one group's section collapse flags: `pinned` and `sessions` always, plus `autopilot`
-/// only when open (it starts collapsed), so envelopes of groups without one stay byte-identical.
+/// only when open (it starts collapsed) and `terminals` only when collapsed, so envelopes of groups without one stay byte-identical.
 pub(super) fn persisted_group_section_collapse(sections: &SectionCollapse) -> Value {
     let mut object = Map::new();
     object.insert("pinned".to_string(), Value::Bool(sections.pinned));
@@ -445,6 +476,9 @@ pub(super) fn persisted_group_section_collapse(sections: &SectionCollapse) -> Va
         object.insert("autopilot".to_string(), Value::Bool(false));
     }
     object.insert("sessions".to_string(), Value::Bool(sections.sessions));
+    if sections.terminals {
+        object.insert("terminals".to_string(), Value::Bool(true));
+    }
     Value::Object(object)
 }
 

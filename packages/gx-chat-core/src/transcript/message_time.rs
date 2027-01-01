@@ -89,6 +89,38 @@ pub(crate) fn clock_label(epoch_ms: i64, context: &ChatContext) -> String {
     )
 }
 
+/// The heading of a day in a chat that has them: "Today", "Yesterday", "Monday, 28 December", with
+/// the year once it differs.
+pub(crate) fn day_heading(at: Civil, context: &ChatContext) -> String {
+    const DAYS: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    let today = civil(context.now_millis(), context.utc_offset_minutes);
+    match today.local_day - at.local_day {
+        ..=0 => return "Today".to_string(),
+        1 => return "Yesterday".to_string(),
+        _ => {}
+    }
+    // 1970-01-01 was a Thursday.
+    let weekday = DAYS[(at.local_day + 4).rem_euclid(7) as usize];
+    let month = MONTHS[(at.month - 1) as usize];
+    let date = match context.clock_format.date_order {
+        DateOrder::DayMonth => format!("{} {month}", at.day),
+        DateOrder::MonthDay | DateOrder::YearMonthDay => format!("{month} {}", at.day),
+    };
+    if at.year == today.year {
+        format!("{weekday}, {date}")
+    } else {
+        format!("{weekday}, {date} {}", at.year)
+    }
+}
+
 fn ordinal_suffix(day: u32) -> &'static str {
     if (11..=13).contains(&(day % 100)) {
         return "th";
@@ -101,33 +133,39 @@ fn ordinal_suffix(day: u32) -> &'static str {
     }
 }
 
-/// How long ago `at_ms` was, as the Chat Resources list words it: "now" under a minute, "4m" and
-/// "2h" within the day, "yesterday" for the day before, then "3d". Elapsed time, not calendar days,
+/// How long ago `at_ms` was, as the Chat Resources list words it: "now" under a minute, "4m", "23h",
+/// "6d", "7w", then "1y", never more than three characters. Elapsed time, not calendar days,
 /// so it needs no timezone and both renderers can recompute it as the clock moves.
 ///
 /// CDXC:SessionChat 2026-10-28 DECISION:
-/// User, of the Chat Resources rows: "i wanna see how long ago the question was sent to me". The row's right end says this instead of the clock time (the hover still has the full date and time), and the open list keeps it current. The phone mirrors this in ChatPills.tsx (`ageLabel`).
+/// User, of the Chat Resources rows: "i wanna see how long ago the question was sent to me". The row's right end says this instead of the clock time (the hover still has the full date and time), and the open list keeps it current. The phone mirrors this in questionAge.ts (`ageLabel`).
+///
+/// CDXC:Inbox 2026-12-29 DECISION:
+/// User: "i want time to have specific max width so all the times have same width always like 3 chars max for time for yesterday for example it can say 1d and 2d etc 7w stuff like that". Days from the first full one, weeks from the seventh day and years after that. Supersedes the 2026-12-26 hours for the day before ("26h").
 pub fn age_label(now_ms: i64, at_ms: i64) -> String {
     let minutes = (now_ms - at_ms).max(0) / 60_000;
     match minutes {
         0 => "now".to_string(),
         1..=59 => format!("{minutes}m"),
         60..=1439 => format!("{}h", minutes / 60),
-        1440..=2879 => "yesterday".to_string(),
-        _ => format!("{}d", minutes / 1440),
+        1440..=10_079 => format!("{}d", minutes / 1440),
+        10_080..=525_599 => format!("{}w", minutes / 10_080),
+        _ => format!("{}y", minutes / 525_600),
     }
 }
 
 /// When [`age_label`] of `at_ms` next reads differently, seen from `now_ms`: the next minute for
-/// the first hour, then the next hour, the "yesterday" day, and the next day after that. What a
+/// the first hour, then the next hour, day, week and year. What a
 /// kept list of ages waits for, instead of building itself again every minute of every row.
 pub fn age_label_changes_at(now_ms: i64, at_ms: i64) -> i64 {
     let minutes = (now_ms - at_ms).max(0) / 60_000;
     let next = match minutes {
         0..=59 => minutes + 1,
         60..=1439 => (minutes / 60 + 1) * 60,
-        1440..=2879 => 2880,
-        _ => (minutes / 1440 + 1) * 1440,
+        1440..=10_079 => (minutes / 1440 + 1) * 1440,
+        // The 52nd week ends a day early, at the first year.
+        10_080..=525_599 => ((minutes / 10_080 + 1) * 10_080).min(525_600),
+        _ => (minutes / 525_600 + 1) * 525_600,
     };
     at_ms + next * 60_000
 }
@@ -195,7 +233,11 @@ mod age_tests {
             24 * 60 * minute,
             47 * 60 * minute,
             48 * 60 * minute,
+            6 * 24 * 60 * minute,
             10 * 24 * 60 * minute + 7,
+            364 * 24 * 60 * minute,
+            365 * 24 * 60 * minute,
+            800 * 24 * 60 * minute,
         ] {
             let now = at + elapsed;
             let changes = age_label_changes_at(now, at);
@@ -214,7 +256,7 @@ mod age_tests {
     }
 
     #[test]
-    fn the_age_reads_now_minutes_hours_yesterday_then_days() {
+    fn the_age_reads_now_then_one_unit_in_three_characters() {
         let at = 1_000_000_000_000;
         let ago = |ms: i64| age_label(at + ms, at);
         assert_eq!(ago(0), "now");
@@ -224,10 +266,15 @@ mod age_tests {
         assert_eq!(ago(59 * 60_000), "59m");
         assert_eq!(ago(60 * 60_000), "1h");
         assert_eq!(ago(23 * 3_600_000 + 59 * 60_000), "23h");
-        assert_eq!(ago(24 * 3_600_000), "yesterday");
-        assert_eq!(ago(47 * 3_600_000), "yesterday");
+        assert_eq!(ago(24 * 3_600_000), "1d");
+        assert_eq!(ago(47 * 3_600_000), "1d");
         assert_eq!(ago(48 * 3_600_000), "2d");
-        assert_eq!(ago(10 * 86_400_000), "10d");
+        assert_eq!(ago(6 * 86_400_000), "6d");
+        assert_eq!(ago(7 * 86_400_000), "1w");
+        assert_eq!(ago(52 * 86_400_000), "7w");
+        assert_eq!(ago(364 * 86_400_000), "52w");
+        assert_eq!(ago(365 * 86_400_000), "1y");
+        assert!((0..800).all(|day| ago(day * 86_400_000).len() <= 3));
         assert_eq!(
             age_label(at - 5_000, at),
             "now",
@@ -251,6 +298,7 @@ mod clock_format_tests {
             hour24: true,
             date_order: DateOrder::MonthDay,
             date_separator: '/',
+            ..ClockFormat::default()
         };
         let context = ChatContext::at(now as f64).with_clock_format(format);
         let time = message_time(Some(at), &context);

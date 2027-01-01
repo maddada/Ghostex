@@ -44,7 +44,7 @@ impl GhostexGpuiApp {
             .web_host
             .links_card_closed_at
             .take()
-            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(400))
+            .is_some_and(crate::app::window::menu_press::MenuClosed::by_this_press)
         {
             return;
         }
@@ -170,7 +170,7 @@ impl GhostexGpuiApp {
                             .when(pill.is_some(), |card| {
                                 card.on_mouse_down_out(cx.listener(|app, _, _, cx| {
                                     app.web_host.links_card_closed_at =
-                                        Some(web_time::Instant::now());
+                                        Some(crate::app::window::menu_press::MenuClosed::now());
                                     app.close_session_links_card(cx);
                                 }))
                             })

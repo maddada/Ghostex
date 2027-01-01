@@ -72,7 +72,9 @@ impl GhostexGpuiApp {
             .as_ref()
             .map(|(path, index)| (path.as_str(), *index));
         if selected != revealed {
-            if let Some((_, index)) = selected {
+            // After the mouse closed a tab the row stays where it is (helpers/even_tabs.rs).
+            let strip = self.tab_strips.get(ViewInstanceRow::OpenFiles.element_id());
+            if let Some((_, index)) = selected.filter(|_| strip.held_width().is_none()) {
                 state.tab_scroll.scroll_to_item(index);
             }
             state.tab_revealed = selected.map(|(path, index)| (path.to_string(), index));

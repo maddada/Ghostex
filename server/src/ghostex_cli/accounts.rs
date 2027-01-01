@@ -3,6 +3,7 @@ use super::{
     output::print_json,
     rpc::{call_gxserver_rpc, CliError, CliResult},
 };
+use ghostex_gx_protocol::limit_resets::{self as reset_rule, ResetFit};
 use serde_json::{json, Value};
 
 const HELP: &str = "Usage: ghostex accounts [--all] [--refresh] [--json] [--server <profile>]
@@ -14,7 +15,7 @@ const HELP: &str = "Usage: ghostex accounts [--all] [--refresh] [--json] [--serv
                                                       Claude or Codex account (agents: only when the
                                                       user explicitly asks for it)
 
-Lists every saved Claude (Claude Swap) and Codex (Codex Swap) account: its number, email,
+Lists every saved Claude (Claude Swap), Codex (Codex Swap) and Grok Build account: its number, email,
 state (ready, limitReached, needsSignIn, refused when Claude refuses its plan or
 organization, disabled when turned off in Settings; a ready account
 with no usage reading says so, noUsageReading in --json, and may be at its limit unseen), usage
@@ -26,14 +27,25 @@ an agent's session doesn't read it sooner (only the user's own Refresh does).
 
 `accounts status` prints one line per account with its 5h/7d window reset times, any available
 limit resets and when each expires (local time; a reset that only covers one model, such as
-Fable, names it), and whether an agent may switch a thread to it.
+Fable, names it, with \"no help now\" while that model has room or something else ran out), and
+whether an agent may switch a thread to it.
 With --json, each account includes structured `windows` (with `resetsAt`) and `limitResets`
-(`count` and `resets` with `id`, `expiresAt`, `clears` and, for a reset that only covers one
-model, `scope` such as Fable; a reset without `scope` covers all usage).
+(`count` and `resets` with `id`, `expiresAt`, `helpsNow`, `clears` and, for a reset that only covers
+one model, `scope` such as Fable; a reset without `scope` covers all usage). `helpsNow` is true only
+when the reset clears a limit that has run out and leaves room after it. A `scope`-labeled
+Claude reset like `Fable` (`clears: [\"seven_day_overage_included\"]`) only clears Fable's weekly
+bucket — it does NOT reset regular weekly (`7d`) usage for Opus or Sonnet.
 
-`accounts use-reset` spends one available limit reset (the soonest expiring by default, or
-`--reset <n>` in `accounts status` order) and prints the outcome and updated usage reading.
+`accounts use-reset` spends one available limit reset (by default the soonest expiring one that
+helps with what ran out; resets that only cover a model with room are left alone unless you name
+one with `--reset <n>`, in `accounts status` order; name one only when the user still wants it)
+and prints the outcome and updated usage reading.
 Never spend a limit reset on your own; agents may run `use-reset` only when the user asks for it.
+Before running `use-reset` on a `scope`-labeled reset (even when the user asks to use a reset),
+check that bucket's current usage first (`ghostex accounts status` or `--json`). If that bucket
+is at 0% (for example, Fable is at 0% while only regular weekly `7d` is full), do NOT spend it
+silently — tell the user plainly that it only clears Fable (currently 0%) and won't give Opus
+or Sonnet any room, so using it would waste the reset.
 
 Then the accounts Ghostex reads only for their usage (Settings > Accounts): Antigravity (the
 Antigravity CLI signed in on this computer, read from its own status line), Grok Build (the Grok
@@ -44,7 +56,7 @@ unavailable, disabled, loading in --json as status) and usage per window with re
 
 CLIProxyAPI hubs and their accounts: ghostex accounts hub --help
 Use a limit reset (when asked):      ghostex accounts use-reset --help
-Move a session to another account:   ghostex agents switch-account <session-ref> --account <number|email>
+Move a session to another account:   ghostex agents switch-account <session-ref> (--account <number|email> | --computer-login)
 Restart a stuck session's agent:     ghostex agents reload <session-ref>";
 
 const USE_RESET_HELP: &str = "Usage: ghostex accounts use-reset <number|email> [--agent claude|codex] [--reset <n>] [--json] [--server <profile>]
@@ -53,13 +65,20 @@ Spends one available limit reset on a saved Claude or Codex account and prints t
 (used, nothing to reset, no reset left, or failed) along with the account's updated usage reading.
 
 Never spend a limit reset on your own: agents may run this command only when the user explicitly
-asks to use a limit reset.
+asks to use a limit reset. A `scope`-labeled Claude reset like `Fable` (`clears:
+[\"seven_day_overage_included\"]`) only clears Fable's weekly bucket — it does NOT reset regular
+weekly (`7d`) usage for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when
+the user asks), check that bucket's current usage first (`ghostex accounts status` or `--json`):
+if Fable is at 0% (or only regular weekly `7d` is full), do NOT spend it silently — tell the user
+plainly that it only clears Fable (currently 0%) and won't give Opus or Sonnet any room, so using
+it would waste the reset.
 
 Arguments:
   <number|email>           Account number (with or without #), email, or account id
   --agent <claude|codex>   Disambiguate when both Claude and Codex have a matching account
   --reset <n>              1-based index of the reset to spend in soonest-expiry order
-                           (default: soonest expiring available reset)
+                           (default: the soonest expiring one that helps with what ran out;
+                           one that only covers a model with room is spent only when named here)
   --json                   Print structured JSON output
   --server <profile>       Target a named gxserver profile";
 
@@ -109,7 +128,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         &flags,
     )?;
     if status {
-        return print_status(&roster, json_output);
+        return print_status(&roster, json_output, refresh);
     }
     if json_output {
         print_json(&json!({
@@ -128,7 +147,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     if rows.is_empty() && usage_rows.is_empty() {
         println!("No accounts are saved. Add one in Settings > Accounts.");
     }
-    for provider in ["claude", "codex"] {
+    for provider in ["claude", "codex", "grok"] {
         let accounts: Vec<&Value> = rows
             .iter()
             .filter(|row| row["provider"] == provider)
@@ -138,10 +157,10 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         }
         println!(
             "{}",
-            if provider == "claude" {
-                "CLAUDE"
-            } else {
-                "CODEX"
+            match provider {
+                "claude" => "CLAUDE",
+                "grok" => "GROK BUILD",
+                _ => "CODEX",
             }
         );
         for row in accounts {
@@ -219,6 +238,12 @@ fn print_usage_account(row: &Value) {
     if let Some(error) = row["usageError"].as_str().filter(|error| !error.is_empty()) {
         println!("        {error}");
     }
+    if let Some(error) = row["refreshError"]
+        .as_str()
+        .filter(|error| !error.is_empty())
+    {
+        println!("        Refresh: {error}");
+    }
 }
 
 /// "5h 12% (resets Nov 22 09:00) · 7d 4% (resets Nov 27 10:00)" for a row's `usage`.
@@ -239,13 +264,24 @@ fn usage_text(row: &Value) -> String {
             {
                 part.push_str(&format!(
                     " (resets {})",
-                    at.with_timezone(&chrono::Local).format("%b %-d %H:%M")
+                    crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}")
                 ));
             }
             part
         })
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+/// "Sign-in ends Jan 21 9:00 AM", with what to do in its last week.
+fn sign_in_ends_line(row: &Value) -> Option<String> {
+    let ends = chrono::DateTime::parse_from_rfc3339(row["signInEndsAt"].as_str()?).ok()?;
+    let day = crate::clock_text::moment(&ends.with_timezone(&chrono::Local), "%b %-d {time}");
+    Some(if row["signInEndsSoon"] == true {
+        format!("Sign-in ends {day}: sign in again in Settings > Accounts before then")
+    } else {
+        format!("Sign-in ends {day}")
+    })
 }
 
 fn print_account(row: &Value, all_sessions: bool) {
@@ -289,8 +325,17 @@ fn print_account(row: &Value, all_sessions: bool) {
     if let Some(error) = row["usageError"].as_str().filter(|error| !error.is_empty()) {
         println!("        {error}");
     }
+    if let Some(error) = row["refreshError"]
+        .as_str()
+        .filter(|error| !error.is_empty())
+    {
+        println!("        Refresh: {error}");
+    }
     if let Some(reason) = row["disabledReason"].as_str() {
         println!("        {reason}");
+    }
+    if let Some(line) = sign_in_ends_line(row) {
+        println!("        {line}");
     }
     if let Some(line) = resets_line(row) {
         println!("        {line}");
@@ -355,8 +400,11 @@ fn resets_line(row: &Value) -> Option<String> {
     if let Some(at) = soonest {
         notes.push(format!(
             "soonest expires {}",
-            at.with_timezone(&chrono::Local).format("%b %-d %H:%M")
+            crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}")
         ));
+    }
+    if reset_rule::only_idle_resets(row) {
+        notes.push("no help now".into());
     }
     let mut line = format!("Limit resets: {count} left");
     if !notes.is_empty() {
@@ -368,11 +416,7 @@ fn resets_line(row: &Value) -> Option<String> {
 /// The model a reset is limited to ("Fable"), as gxserver labels it (accounts/claude_resets.rs
 /// `scope`); `None` for a reset that covers all usage.
 fn reset_scope(credit: &Value) -> Option<String> {
-    credit["scope"]
-        .as_str()
-        .map(str::trim)
-        .filter(|scope| !scope.is_empty())
-        .map(str::to_string)
+    reset_rule::scope(credit).map(str::to_string)
 }
 
 /// CDXC:Coordinators 2026-11-22 DECISION:
@@ -389,7 +433,7 @@ fn reset_scope(credit: &Value) -> Option<String> {
 /// their own.
 /// SEE-ALSO: server/src/accounts/cli.rs (`roster`, `resolve_ready_account`),
 /// server/src/ghostex_cli/coordinator/usage_room.rs, server/src/coordinators/playbook_chapters.md.
-fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
+fn print_status(roster: &Value, json_output: bool, refresh: bool) -> CliResult<()> {
     let rows = roster["accounts"].as_array().cloned().unwrap_or_default();
     let usage_rows = roster["usageAccounts"]
         .as_array()
@@ -411,9 +455,7 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
             .filter(|at| *at > now)
             .max()
             .map(|at| {
-                at.with_timezone(&chrono::Local)
-                    .format("%b %-d %H:%M")
-                    .to_string()
+                crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}")
             });
         let automatic = row
             .get("autoSwitchable")
@@ -479,6 +521,8 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
         }
         let room = if row["noUsageReading"] == true {
             "no usage reading".to_string()
+        } else if row["usageStale"] == true && !room.is_empty() {
+            format!("{room} [old]")
         } else {
             room
         };
@@ -505,7 +549,7 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
                 let (state, room, answer) = verdict(row);
                 let windows = account_windows_json(row);
                 let resets = limit_resets(row, now).to_json();
-                json!({
+                let mut entry = json!({
                     "id": row["id"],
                     "provider": row["provider"],
                     "number": row["number"],
@@ -517,21 +561,39 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
                     "limitResets": resets,
                     "maySwitch": answer.starts_with("yes"),
                     "manualOnly": row["registered"] == true && row["eligible"] != true,
+                    "usageStale": row["usageStale"] == true,
+                    "usageUpdatedAt": row["usageUpdatedAt"],
                     "answer": answer,
-                })
+                });
+                if let Some(error) = row["usageError"].as_str().filter(|e| !e.is_empty()) {
+                    entry["usageError"] = json!(error);
+                }
+                if let Some(error) = row["refreshError"].as_str().filter(|e| !e.is_empty()) {
+                    entry["refreshError"] = json!(error);
+                }
+                entry
             })
             .collect();
         let usage: Vec<Value> = usage_rows
             .iter()
             .map(|row| {
                 let windows = account_windows_json(row);
-                json!({
+                let mut entry = json!({
                     "provider": row["provider"],
                     "email": row["email"],
                     "status": row["status"],
                     "room": format_windows_json(&windows),
                     "windows": windows,
-                })
+                    "usageStale": row["usageStale"] == true,
+                    "usageUpdatedAt": row["usageUpdatedAt"],
+                });
+                if let Some(error) = row["usageError"].as_str().filter(|e| !e.is_empty()) {
+                    entry["usageError"] = json!(error);
+                }
+                if let Some(error) = row["refreshError"].as_str().filter(|e| !e.is_empty()) {
+                    entry["refreshError"] = json!(error);
+                }
+                entry
             })
             .collect();
         print_json(&json!({ "ok": true, "accounts": accounts, "usageAccounts": usage }));
@@ -541,7 +603,11 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
         println!("No accounts are saved. Add one in Settings > Accounts.");
         return Ok(());
     }
-    for (provider, heading) in [("claude", "Claude"), ("codex", "Codex")] {
+    for (provider, heading) in [
+        ("claude", "Claude"),
+        ("codex", "Codex"),
+        ("grok", "Grok Build"),
+    ] {
         let accounts: Vec<&Value> = rows
             .iter()
             .filter(|row| row["provider"] == provider)
@@ -599,6 +665,17 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
                     state,
                 );
             }
+            let refresh_note = row["refreshError"]
+                .as_str()
+                .filter(|e| !e.is_empty())
+                .or_else(|| {
+                    refresh
+                        .then(|| row["usageError"].as_str().filter(|e| !e.is_empty()))
+                        .flatten()
+                });
+            if let Some(note) = refresh_note {
+                println!("        Refresh: {note}");
+            }
         }
     }
     for (provider, heading) in [
@@ -614,10 +691,26 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
                 other => other,
             };
             let room = account_windows_text(row);
+            let room = if row["usageStale"] == true && !room.is_empty() {
+                format!("{room} [old]")
+            } else {
+                room
+            };
             if room.is_empty() {
                 println!("{heading:<21} {}  {status}", label(row));
             } else {
                 println!("{heading:<21} {}  {status}  {room}", label(row));
+            }
+            let refresh_note = row["refreshError"]
+                .as_str()
+                .filter(|e| !e.is_empty())
+                .or_else(|| {
+                    refresh
+                        .then(|| row["usageError"].as_str().filter(|e| !e.is_empty()))
+                        .flatten()
+                });
+            if let Some(note) = refresh_note {
+                println!("        Refresh: {note}");
             }
         }
     }
@@ -643,6 +736,8 @@ pub(crate) struct LimitResetItem {
     pub(crate) scope: Option<String>,
     /// The limits it clears, in Anthropic's names, when the computer says.
     pub(crate) clears: Option<Vec<String>>,
+    /// What it does for the account now.
+    pub(crate) fit: ResetFit,
 }
 
 impl LimitResetItem {
@@ -658,6 +753,8 @@ pub(crate) struct LimitResetSummary {
     pub(crate) count: u64,
     pub(crate) resets: Vec<LimitResetItem>,
     pub(crate) error: Option<String>,
+    /// One of the account's limits is used up.
+    ran_out: bool,
 }
 
 impl LimitResetSummary {
@@ -666,7 +763,10 @@ impl LimitResetSummary {
             .resets
             .iter()
             .map(|item| {
-                let mut entry = json!({ "expiresAt": item.expires_at });
+                let mut entry = json!({
+                    "expiresAt": item.expires_at,
+                    "helpsNow": item.fit == ResetFit::Helps,
+                });
                 if let Some(id) = &item.id {
                     entry["id"] = json!(id);
                 }
@@ -694,6 +794,43 @@ impl LimitResetSummary {
 
     pub(crate) fn text(&self) -> Option<String> {
         format_limit_resets_json(&self.to_json())
+    }
+
+    /// The reset `use-reset` spends when none is named, with its number: the soonest expiring one
+    /// that helps with what ran out; else the soonest for all usage, but only while nothing ran
+    /// out or its computer doesn't say what it clears. `None`: spending one is the user's call.
+    fn pick(&self) -> Option<(usize, &LimitResetItem)> {
+        let first = |wanted: &dyn Fn(&LimitResetItem) -> bool| {
+            self.resets
+                .iter()
+                .enumerate()
+                .find(|(_, item)| wanted(item))
+                .map(|(index, item)| (index + 1, item))
+        };
+        let usable = |item: &LimitResetItem| item.id.is_some() && !item.is_paused();
+        let general = |item: &LimitResetItem| {
+            item.scope.is_none() && (!self.ran_out || item.fit == ResetFit::Unknown)
+        };
+        first(&|item| usable(item) && item.fit == ResetFit::Helps)
+            .or_else(|| first(&|item| usable(item) && general(item)))
+            .or_else(|| first(&|item| item.id.is_some() && general(item)))
+            .or_else(|| first(&general))
+    }
+
+    /// Why [`Self::pick`] named none.
+    fn why_none(&self, row: &Value) -> String {
+        if self
+            .resets
+            .iter()
+            .any(|item| item.is_paused() && item.fit == ResetFit::Helps)
+        {
+            return "The reset that would help is paused by Anthropic for now.".into();
+        }
+        let credits = row["resetCreditDetails"].as_array();
+        credits
+            .filter(|credits| reset_rule::all_for(credits).is_some())
+            .and_then(|credits| reset_rule::only_resets_line(row, &credits[0]))
+            .unwrap_or_else(|| "No reset it has clears the limit that ran out.".into())
     }
 }
 
@@ -741,6 +878,7 @@ pub(crate) fn limit_resets(row: &Value, now: chrono::DateTime<chrono::Utc>) -> L
                     note,
                     scope,
                     clears,
+                    fit: reset_rule::fit_of(row, credit),
                 },
             ));
         }
@@ -755,6 +893,7 @@ pub(crate) fn limit_resets(row: &Value, now: chrono::DateTime<chrono::Utc>) -> L
             count: resets.len() as u64,
             resets,
             error,
+            ran_out: reset_rule::ran_out(row),
         };
     }
     let count = row["resetCredits"].as_u64().unwrap_or(0);
@@ -762,6 +901,7 @@ pub(crate) fn limit_resets(row: &Value, now: chrono::DateTime<chrono::Utc>) -> L
         count,
         resets: Vec::new(),
         error,
+        ran_out: reset_rule::ran_out(row),
     }
 }
 
@@ -778,6 +918,15 @@ pub(crate) fn format_limit_resets_json(value: &Value) -> Option<String> {
     };
     let verb = if count == 1 { "expires" } else { "expire" };
     let resets = value["resets"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    // "2 resets for Fable, no help now (expire ...)": all of them are for one model.
+    let model = reset_rule::all_for(resets);
+    let noun = match model {
+        Some(model) if resets.iter().any(|reset| reset["helpsNow"] == true) => {
+            format!("{noun} for {model}")
+        }
+        Some(model) => format!("{noun} for {model}, no help now"),
+        None => noun,
+    };
     if resets.is_empty() {
         return Some(format!("{noun} (expiry unavailable)"));
     }
@@ -790,14 +939,12 @@ pub(crate) fn format_limit_resets_json(value: &Value) -> Option<String> {
             .as_str()
             .is_some_and(|note| note.to_ascii_lowercase().contains("paused"));
         any_paused |= paused;
-        let scope = reset["scope"].as_str().filter(|scope| !scope.is_empty());
+        let scope = reset_rule::scope(reset).filter(|_| model.is_none());
         let local = reset["expiresAt"]
             .as_str()
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             .map(|at| {
-                at.with_timezone(&chrono::Local)
-                    .format("%b %-d %H:%M")
-                    .to_string()
+                crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}")
             });
         any_expiry |= local.is_some();
         let mut part = local.unwrap_or_else(|| "no expiry".to_string());
@@ -849,7 +996,7 @@ pub(crate) fn format_windows_json(windows: &[Value]) -> String {
             {
                 part.push_str(&format!(
                     " (resets {})",
-                    at.with_timezone(&chrono::Local).format("%b %-d %H:%M")
+                    crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}")
                 ));
             }
             part
@@ -1003,34 +1150,22 @@ fn run_use_reset(args: &[String]) -> CliResult<()> {
             };
             (n, item)
         }
-        None => {
-            let picked = summary
-                .resets
-                .iter()
-                .enumerate()
-                .find(|(_, item)| item.id.is_some() && !item.is_paused())
-                .or_else(|| {
-                    summary
-                        .resets
-                        .iter()
-                        .enumerate()
-                        .find(|(_, item)| item.id.is_some())
-                })
-                .or_else(|| summary.resets.first().map(|item| (0, item)));
-            match picked {
-                Some((index, item)) => (index + 1, item),
-                None => {
-                    finish_use_reset(
-                        "noCredit",
-                        &format!("{account_name} has no available limit resets."),
-                        row,
-                        None,
-                        json_output,
-                    );
-                    return Ok(());
-                }
+        None => match summary.pick() {
+            Some(picked) => picked,
+            None => {
+                finish_use_reset(
+                    "nothingToReset",
+                    &format!(
+                        "{} Nothing was used. Tell the user; only if they still want it, name it with --reset <n>.",
+                        summary.why_none(row)
+                    ),
+                    row,
+                    None,
+                    json_output,
+                );
+                return Ok(());
             }
-        }
+        },
     };
 
     let Some(credit_id) = chosen_reset.id.as_deref() else {
@@ -1279,5 +1414,86 @@ fn finish_use_reset(
     }
     if !ok {
         crate::ghostex_cli::set_exit_code(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(week: f64, fable: f64, only_fable: &[bool]) -> Value {
+        let resets: Vec<Value> = only_fable
+            .iter()
+            .enumerate()
+            .map(|(index, only_fable)| {
+                let mut reset = json!({
+                    "id": format!("r{}", index + 1),
+                    "expiresAt": format!("2099-03-0{}T12:00:00Z", index + 1),
+                    "clears": ["five_hour", "seven_day", "seven_day_overage_included"],
+                });
+                if *only_fable {
+                    reset["clears"] = json!(["seven_day_overage_included"]);
+                    reset["scope"] = json!("Fable");
+                }
+                reset
+            })
+            .collect();
+        json!({
+            "provider": "claude", "resetCredits": resets.len(), "resetCreditDetails": resets,
+            "usage": [
+                {"id": "sevenDay", "label": "7d", "usedPercent": week},
+                {"id": "Fable", "label": "Fable 7d", "model": "Fable", "usedPercent": fable},
+            ],
+        })
+    }
+
+    #[test]
+    fn use_reset_picks_one_that_helps_and_leaves_an_idle_fable_reset_alone() {
+        let picked = |row: &Value| {
+            limit_resets(row, chrono::Utc::now())
+                .pick()
+                .map(|(number, _)| number)
+        };
+        assert_eq!(picked(&row(100., 0., &[true, true])), None);
+        assert_eq!(picked(&row(60., 100., &[true, true])), Some(1));
+        assert_eq!(picked(&row(100., 0., &[true, false])), Some(2));
+        // Nothing ran out: the soonest for all usage, as before.
+        assert_eq!(picked(&row(60., 0., &[false, false])), Some(1));
+        // Fable ran out, and the one for all usage doesn't clear Fable's limit.
+        let mut leaves_fable = row(60., 100., &[false]);
+        leaves_fable["resetCreditDetails"][0]["clears"] = json!(["five_hour", "seven_day"]);
+        assert_eq!(picked(&leaves_fable), None);
+        let why = |row: &Value| limit_resets(row, chrono::Utc::now()).why_none(row);
+        assert_eq!(
+            why(&leaves_fable),
+            "No reset it has clears the limit that ran out."
+        );
+        let mut only_short = row(100., 0., &[false]);
+        only_short["resetCreditDetails"][0]["clears"] = json!(["five_hour"]);
+        assert_eq!(picked(&only_short), None);
+        // Its computer doesn't say what it clears: as before.
+        let mut unsaid = row(100., 0., &[false]);
+        unsaid["resetCreditDetails"][0]["clears"] = Value::Null;
+        assert_eq!(picked(&unsaid), Some(1));
+        let mut paused = row(60., 100., &[true]);
+        paused["resetCreditDetails"][0]["note"] = json!("Paused by Anthropic for now.");
+        assert_eq!(picked(&paused), None);
+        assert!(why(&paused).contains("paused"));
+    }
+
+    #[test]
+    fn status_says_what_resets_are_for_and_whether_they_help() {
+        let text = |row: &Value| limit_resets(row, chrono::Utc::now()).text().unwrap();
+        assert!(text(&row(100., 0., &[true, true]))
+            .starts_with("2 resets for Fable, no help now (expire "));
+        assert!(text(&row(60., 100., &[true])).starts_with("1 reset for Fable (expires "));
+        let mixed = text(&row(100., 0., &[true, false]));
+        assert!(
+            mixed.starts_with("2 resets (expire ") && mixed.contains(", Fable"),
+            "{mixed}"
+        );
+        let json = limit_resets(&row(100., 0., &[true, false]), chrono::Utc::now()).to_json();
+        assert_eq!(json["resets"][0]["helpsNow"], json!(false));
+        assert_eq!(json["resets"][1]["helpsNow"], json!(true));
     }
 }

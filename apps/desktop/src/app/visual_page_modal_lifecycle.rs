@@ -1,13 +1,30 @@
 //! Where a chat page card opens its page (Settings > Chat > Open Ghostex pages in), and the open and
 //! close plumbing for the floating window, the default.
 //! SEE-ALSO: apps/desktop/src/app/window/visual_page_modal.rs (the window entity), apps/desktop/src/app/native_docs/published_page.rs (the page in the Files view), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path), apps/desktop/src/app/cef_deferred_startup.rs (an open that waits for the web runtime).
+use crate::app::core::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::machine_urls::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::helpers::web_runtime::{web_runtime_available, web_runtime_loading};
-use crate::app::helpers::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
+use crate::app::open_link_outside::LinkIn;
 use crate::app::visual_page_hidden::same_page;
-use crate::app::window::*;
+use crate::app::window::titlebar_panels::*;
+use crate::app::window::visual_page_modal;
+use crate::app::window::visual_page_modal::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::shared_settings;
 use crate::web_bridge_types::AppModalHostBridgeEvent;
-use crate::*;
+use ghostex_gx_chat_core::PageStep;
 
 /// Where a session's Live page address resolves on this computer, shared by every surface that
 /// opens, embeds, exports or pictures one (page cards, Inbox, Pop out, Catch up, background
@@ -148,6 +165,10 @@ impl GhostexGpuiApp {
                 url,
                 remote_project,
             } => {
+                if target == ChatPageOpenTarget::SystemBrowser {
+                    self.open_link_outside(&url, Some(&remote_project.remote_machine_id), cx);
+                    return;
+                }
                 self.open_remote_machine_loopback_link(&url, remote_project, cx);
             }
             ResolvedVisualPageUrl::Disconnected { machine_name } => {
@@ -191,7 +212,7 @@ impl GhostexGpuiApp {
                 ResolvedVisualPageUrl::MachineLoopback {
                     url,
                     remote_project,
-                } => self.open_remote_machine_loopback_link(&url, remote_project, cx),
+                } => self.open_link_outside(&url, Some(&remote_project.remote_machine_id), cx),
                 ResolvedVisualPageUrl::Disconnected { machine_name } => self
                     .dispatch_gpui_app_modal_toast(
                         "warning",
@@ -267,6 +288,14 @@ impl GhostexGpuiApp {
                     );
                 }
             }
+            // Gx Air has no Files view.
+            ChatPageOpenTarget::Files if self.gx_air_on() => self.open_resolved_visual_page(
+                ChatPageOpenTarget::Popup,
+                session_id,
+                message,
+                window,
+                cx,
+            ),
             ChatPageOpenTarget::Files => {
                 let Some(url) = text("url")
                     .filter(|url| crate::app::window::visual_page_modal::page_id(url).is_some())
@@ -294,6 +323,7 @@ impl GhostexGpuiApp {
                 self.switch_workarea_from_hotkey(TitlebarMode::Manage, window, cx);
                 self.mark_project_editor_mode_awake(TitlebarMode::Manage, cx);
                 self.focus_project_editor_surface(TitlebarMode::Manage, window, cx);
+                let origin = session_id.and_then(|id| self.workspace_terminal_session_key(id));
                 self.native_docs_open_page(
                     crate::app::native_docs::published_page::DocsPendingPage {
                         source: crate::app::native_docs::published_page::DocsPageSource {
@@ -301,7 +331,7 @@ impl GhostexGpuiApp {
                             remote_project,
                         },
                         title: text("title").unwrap_or_else(|| "Live page".to_string()),
-                        origin: session_id,
+                        origin,
                     },
                     cx,
                 );
@@ -329,6 +359,13 @@ impl GhostexGpuiApp {
                 match gpui_remote_machine_page_link_url(&url, &target) {
                     GpuiRemoteMachineUrl::Gxserver(url) => url,
                     GpuiRemoteMachineUrl::MachineLoopback => {
+                        if !shared_settings::shared_sidebar_settings_snapshot()
+                            .web_links_open_in_app()
+                        {
+                            let machine = &remote_project.remote_machine_id;
+                            self.open_link_outside(&url, Some(machine), cx);
+                            return;
+                        }
                         self.open_remote_machine_loopback_link(&url, remote_project, cx);
                         return;
                     }
@@ -345,6 +382,30 @@ impl GhostexGpuiApp {
         self.open_visual_page_web_link(url, cx);
     }
 
+    /// A Live page's link that goes to the default browser. One on this computer's own tunnel to the
+    /// page's machine already is an address the browser reaches.
+    pub(crate) fn open_page_link_outside(
+        &mut self,
+        from: LinkIn,
+        url: &str,
+        remote_project: Option<&GpuiRemoteProjectReference>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let machine_id = remote_project.map(|project| project.remote_machine_id.as_str());
+        let reached = machine_id
+            .and_then(|machine_id| self.gpui_remote_gxserver_request_target(machine_id))
+            .and_then(
+                |target| match gpui_remote_machine_page_link_url(url, &target) {
+                    GpuiRemoteMachineUrl::Gxserver(url) => Some(url),
+                    GpuiRemoteMachineUrl::MachineLoopback | GpuiRemoteMachineUrl::AsWritten => None,
+                },
+            );
+        match reached {
+            Some(url) => self.open_link_outside_from(from, &url, None, cx),
+            None => self.open_link_outside_from(from, url, machine_id, cx),
+        }
+    }
+
     /// A link from one Live page to another (`…/visual/<32 hex>`), its address already made one
     /// this computer reaches: it opens as a Live page, where Settings > Chat > Open Live pages in
     /// says, with the machine that serves it.
@@ -352,7 +413,7 @@ impl GhostexGpuiApp {
     /// CDXC:RemoteMachines 2026-12-10 WHY:
     /// User, on the MacBook: "this doesn't load from my macbook pls fix http://127.0.0.1:51878/visual/a597dda6…", a link inside m7-arch's "While you were away" page to another of its pages. The link was rightly moved onto this computer's tunnel to m7-arch (51878), then opened as a web link in the Browser of the remote project on screen, which sends every 127.0.0.1 address through that computer (helpers/remote/browser_route.rs), so it dialled 51878 on m7-arch, where nothing listens. A page's link to a page now opens as the page it is, as a chat link to one does (CDXC:SessionChat 2026-10-26 in session_chat/host_actions.rs).
     /// SEE-ALSO: server/src/visual_pages/theme.rs `PAGE_BOOTSTRAP` (gxserver sends such a link to the address that served the page).
-    fn open_linked_visual_page(
+    pub(crate) fn open_linked_visual_page(
         &mut self,
         url: String,
         remote_project: Option<GpuiRemoteProjectReference>,
@@ -377,6 +438,10 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:SessionChat 2026-11-11 DECISION: a link that opens in the app's browser puts the shown page aside (app/visual_page_hidden.rs), so the link's page is not under it; one that leaves for the system browser leaves the page as it is.
     fn open_visual_page_web_link(&mut self, url: String, cx: &mut gpui::Context<Self>) {
+        // The page stays as it is: nothing opens over it.
+        if crate::app::slack_links::open_clicked(&url, None, cx) {
+            return;
+        }
         // The thread that works on a card the reader sent on its own (server/src/visual_pages/
         // cards.rs): its chat opens here, with the page put aside, not through the website.
         if let Some(link) = ghostex_gx_protocol::session_link_of_page(&url) {
@@ -416,6 +481,8 @@ impl GhostexGpuiApp {
         message: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
         let text = |key: &str| {
             message
                 .get(key)
@@ -440,10 +507,28 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        let step = serde_json::from_value::<PageStep>(message["step"].clone()).ok();
+        let place = self.gx_air_page_place(message);
+        if self.gx_air_page_already_beside(&url, &place, cx) {
+            visual_page_modal::open_timing::finish("shownAgain");
+            return;
+        }
         // The same page put aside comes back as it was instead of opening a second time.
-        if let Some(key) = self.hidden_visual_page_showing(&url, cx) {
+        if let Some(key) = self.hidden_visual_page_showing(&url, cx)
+            && place.beside.is_some()
+        {
+            self.close_hidden_visual_page(key, cx);
+        } else if let Some(key) = self.hidden_visual_page_showing(&url, cx) {
             visual_page_modal::open_timing::finish("shownAgain");
             self.show_hidden_visual_page(key, cx);
+            if step.is_some() {
+                let _ = self.update_native_app_modal(
+                    GpuiAppModalKind::VisualPage,
+                    cx,
+                    |modal: &mut GpuiVisualPageModalWindow, _, cx| modal.set_step(step, cx),
+                );
+                self.close_stepped_visual_pages(cx);
+            }
             return;
         }
         // The page shown now is opened again in a new window, as before, not put aside twice.
@@ -480,34 +565,70 @@ impl GhostexGpuiApp {
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
             app.handle_gpui_visual_page_modal_command(command, key, remote_project.clone(), cx);
         });
-        let kind = GpuiAppModalKind::VisualPage;
-        let (width, height) = self.chat_preview_modal_size(cx);
-        self.open_native_app_modal(
-            kind,
-            width,
-            height,
-            move |window, cx| {
-                cx.new(|cx| {
-                    GpuiVisualPageModalWindow::new(
-                        url,
-                        title,
-                        palette,
-                        host,
-                        key,
-                        owner_chat,
-                        remote,
-                        web_runtime_ready,
-                        window,
-                        cx,
-                    )
-                })
-            },
-            cx,
-        );
+        let beside = place.beside.clone();
+        let owner = owner_chat.clone();
+        let build = move |window: &mut Window, cx: &mut gpui::App| {
+            cx.new(|cx| {
+                let mut page = GpuiVisualPageModalWindow::new(
+                    url,
+                    title,
+                    palette,
+                    host,
+                    key,
+                    owner_chat,
+                    remote,
+                    web_runtime_ready,
+                    place,
+                    window,
+                    cx,
+                );
+                page.set_step(step, cx);
+                page
+            })
+        };
+        if let Some(area) = beside {
+            self.gx_air_show_page_beside(key, owner, area, build, cx);
+        } else {
+            let (width, height) = self.chat_preview_modal_size(cx);
+            self.open_native_app_modal(GpuiAppModalKind::VisualPage, width, height, build, cx);
+            if step.is_some() {
+                self.close_stepped_visual_pages(cx);
+            }
+        }
         visual_page_modal::open_timing::mark("windowOpened");
         if !web_runtime_ready {
             self.request_cef_runtime(cx);
         }
+    }
+
+    /// Previous or Next on a page: its chat opens the neighbour in its Chat Resources list
+    /// (gx-chat-core `step_page`), by the way a click on that row takes.
+    fn step_visual_page(
+        &mut self,
+        owner: PageOwnerChat,
+        from: String,
+        back: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let chat = self
+            .native_chat_views
+            .values()
+            .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
+            .find(|view| PageOwnerChat::of_chat(&view.read(cx).config).as_ref() == Some(&owner))
+            .cloned();
+        let Some(chat) = chat else {
+            self.dispatch_gpui_app_modal_toast(
+                "info",
+                "This page's chat is closed",
+                "Open the chat, then go through its pages.",
+                cx,
+            );
+            return;
+        };
+        let action = serde_json::json!({ "type": "stepPage", "from": from, "back": back });
+        // The page's window is busy with the press, and the open needs the main one.
+        cx.defer(move |cx| chat.update(cx, |chat, cx| chat.invoke(action, cx)));
     }
 
     /// The web runtime changed (`refresh_web_runtime_views`): a page window opened before it was
@@ -522,6 +643,7 @@ impl GhostexGpuiApp {
                 modal.web_runtime_changed(window, cx)
             },
         );
+        self.gx_air_page_web_runtime_changed(cx);
     }
 
     /// Closes the right-click menu open over the page window `page_window`, if one is
@@ -604,6 +726,45 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        if let VisualPageModalCommand::Step { owner, from, back } = command {
+            self.step_visual_page(owner, from, back, cx);
+            return;
+        }
+        let beside = self.gx_air_page_key() == Some(key);
+        if matches!(command, VisualPageModalCommand::MovePlace) {
+            if beside || self.shown_visual_page_key(cx) == Some(key) {
+                self.gx_air_move_page(remote_project, cx);
+            }
+            return;
+        }
+        if beside {
+            match command {
+                VisualPageModalCommand::Close | VisualPageModalCommand::Hide => {
+                    self.gx_air_close_page(cx);
+                    return;
+                }
+                VisualPageModalCommand::OpenInBrowser { url } => {
+                    self.open_visual_page_outside(url, key, cx);
+                    return;
+                }
+                VisualPageModalCommand::OpenSender {
+                    project_id,
+                    session_id,
+                    open,
+                    beside,
+                } => {
+                    self.open_page_sender(
+                        remote_project,
+                        (project_id, session_id),
+                        open,
+                        beside,
+                        cx,
+                    );
+                    return;
+                }
+                _ => {}
+            }
+        }
         // A page put aside while its answers were on their way closes itself once they are sent,
         // which takes its pill away too (CDXC:SessionChat 2026-11-11 in visual_page_hidden.rs).
         if matches!(command, VisualPageModalCommand::Close)
@@ -612,11 +773,13 @@ impl GhostexGpuiApp {
             self.close_hidden_visual_page(key, cx);
             return;
         }
-        if self.shown_visual_page_key(cx) != Some(key) {
+        if !beside && self.shown_visual_page_key(cx) != Some(key) {
             return;
         }
         let url = match command {
             VisualPageModalCommand::TabChanged
+            | VisualPageModalCommand::Step { .. }
+            | VisualPageModalCommand::MovePlace
             | VisualPageModalCommand::KeepOpen { .. }
             | VisualPageModalCommand::Zoomed { .. }
             | VisualPageModalCommand::PictureStalePage { .. } => return,
@@ -647,20 +810,32 @@ impl GhostexGpuiApp {
                 });
                 return;
             }
-            VisualPageModalCommand::ReferenceInChat { owner, text } => {
-                if let Some(session) = self.shell_session_for_page_owner(&owner, cx) {
-                    self.append_to_session_chat_composer(session, &text, cx);
-                }
+            VisualPageModalCommand::OpenInBrowser { url } => {
+                self.open_visual_page_outside(url, key, cx);
                 return;
             }
-            VisualPageModalCommand::OpenInBrowser { url } => {
-                self.close_native_app_modal_from_bridge(cx);
-                let _ = gpui_open_external_http_url(&url);
+            // The page stays at hand as its pill while its sender's chat is read.
+            VisualPageModalCommand::OpenSender {
+                project_id,
+                session_id,
+                open,
+                beside,
+            } => {
+                self.hide_visual_page_modal(cx);
+                self.open_page_sender(remote_project, (project_id, session_id), open, beside, cx);
                 return;
             }
             // The exported page is saved where the reader picks; the page stays open.
             VisualPageModalCommand::ExportPage { url } => {
                 self.export_visual_page_to_file(url, cx);
+                return;
+            }
+            VisualPageModalCommand::SendToClaude { url } => {
+                self.send_visual_page_to_claude(url, cx);
+                return;
+            }
+            VisualPageModalCommand::ExportPdf { surface } => {
+                self.export_page_as_pdf(surface, cx);
                 return;
             }
             VisualPageModalCommand::DismissContextMenu { .. } => return,
@@ -698,7 +873,12 @@ impl GhostexGpuiApp {
             // A link the page opened opens where a chat link opens (`open_visual_page_web_link`)
             // and leaves the page open, unless it names the page's machine's own localhost, which
             // only the Browser on that machine's network reaches.
-            VisualPageModalCommand::OpenLink { url } => {
+            VisualPageModalCommand::OpenLink { url, outside } => {
+                let remote = remote_project.as_ref();
+                if outside {
+                    self.open_page_link_outside(LinkIn::PagePopup, &url, remote, cx);
+                    return;
+                }
                 let target = remote_project.as_ref().and_then(|remote_project| {
                     self.gpui_remote_gxserver_request_target(&remote_project.remote_machine_id)
                 });
@@ -707,6 +887,17 @@ impl GhostexGpuiApp {
                         match gpui_remote_machine_page_link_url(&url, &target) {
                             GpuiRemoteMachineUrl::Gxserver(url) => url,
                             GpuiRemoteMachineUrl::MachineLoopback => {
+                                if !shared_settings::shared_sidebar_settings_snapshot()
+                                    .web_links_open_in_app()
+                                {
+                                    self.open_page_link_outside(
+                                        LinkIn::PagePopup,
+                                        &url,
+                                        Some(&remote_project),
+                                        cx,
+                                    );
+                                    return;
+                                }
                                 // It opens in the app's Browser, so the page steps aside.
                                 self.hide_visual_page_modal(cx);
                                 self.open_remote_machine_loopback_link(&url, remote_project, cx);
@@ -732,23 +923,25 @@ impl GhostexGpuiApp {
 impl GhostexGpuiApp {
     /// A page card's Export: the page's address as the session's computer wrote it, made one this
     /// computer can reach (a remote computer's goes through its tunnel, as Open does), then
-    /// exported (`export_visual_page_to_file`).
+    /// exported (`export_visual_page_to_file`), or sent to Claude (`send_visual_page_to_claude`).
     pub(crate) fn export_session_chat_visual_page(
         &mut self,
         session_id: TerminalSessionId,
         url: &str,
+        to_claude: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         match self.resolve_session_visual_page_url(session_id, url) {
-            ResolvedVisualPageUrl::Ready { url, .. } => self.export_visual_page_to_file(url, cx),
-            ResolvedVisualPageUrl::MachineLoopback { url, .. } => {
-                self.export_visual_page_to_file(url, cx);
-            }
+            ResolvedVisualPageUrl::Ready { url, .. }
+            | ResolvedVisualPageUrl::MachineLoopback { url, .. } => match to_claude {
+                true => self.send_visual_page_to_claude(url, cx),
+                false => self.export_visual_page_to_file(url, cx),
+            },
             ResolvedVisualPageUrl::Disconnected { machine_name } => {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",
                     "This page is on another computer",
-                    &format!("Connect {machine_name} to export it."),
+                    &format!("Connect {machine_name} and try again."),
                     cx,
                 );
             }
@@ -764,10 +957,12 @@ impl GhostexGpuiApp {
     /// Export used to hand the page's `/export` address to the system browser. For a page on another computer that is a tunnel port on this machine (`http://127.0.0.1:50423/…`), which the other computer's 11.5.0 gxserver answered with a 404, and a tunnel address has no business in a browser anyway.
     pub(crate) fn export_visual_page_to_file(&mut self, url: String, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let exported = crate::app::gx_store::gx_rpc(
+            // The films go into the file too, and may come from another computer.
+            let exported = crate::app::gx_store::gx_rpc_with_timeout(
                 None,
                 "/api/exportVisualPage",
-                serde_json::json!({ "url": url }),
+                serde_json::json!({ "url": url, "filmBytes": 24 * 1024 * 1024 }),
+                std::time::Duration::from_secs(300),
             )
             .await;
             let exported = match exported {
@@ -790,14 +985,12 @@ impl GhostexGpuiApp {
                 .filter(|name| !name.is_empty())
                 .unwrap_or("ghostex-page.html")
                 .to_string();
-            let folder = std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(std::path::PathBuf::from)
-                .map(|home| {
-                    let downloads = home.join("Downloads");
-                    if downloads.is_dir() { downloads } else { home }
-                })
-                .unwrap_or_else(std::env::temp_dir);
+            let left_out = match exported["filmsLeftOut"].as_u64().unwrap_or(0) {
+                0 => "",
+                1 => ". One video did not go in the file. The page says why in its place.",
+                _ => ". Some videos did not go in the file. The page says why in their place.",
+            };
+            let folder = crate::app::visual_page_pdf::page_export_folder();
             let picked = cx.update(|cx| cx.prompt_for_new_path(&folder, Some(name.as_str())));
             let Ok(Ok(Some(path))) = picked.await else {
                 return;
@@ -807,7 +1000,7 @@ impl GhostexGpuiApp {
                 Ok(()) => this.dispatch_gpui_app_modal_toast(
                     "success",
                     "Page exported",
-                    &format!("Saved to {}", path.display()),
+                    &format!("Saved to {}{left_out}", path.display()),
                     cx,
                 ),
                 Err(error) => this.dispatch_gpui_app_modal_toast(
@@ -875,10 +1068,8 @@ pub(crate) fn visual_page_reader_url(url: &str, light: bool) -> Option<String> {
     {
         url.query_pairs_mut().append_pair("gx-page-script", "1");
     }
-    url.set_fragment(Some(if light {
-        "gx-theme=light"
-    } else {
-        "gx-theme=dark"
-    }));
+    let answers = crate::app::window::visual_page_modal::to_new_answers(url.as_str());
+    let theme = if light { "light" } else { "dark" };
+    url.set_fragment(Some(&format!("gx-theme={theme}{answers}")));
     Some(url.into())
 }

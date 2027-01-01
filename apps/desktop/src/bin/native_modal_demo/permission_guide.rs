@@ -174,7 +174,7 @@ fn system_settings(left: f32, screen: bool, spaceo_in: bool) -> impl IntoElement
 }
 
 impl Render for PermissionGuideDemo {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let off = TagGrant::default();
         let on = TagGrant {
             has: true,
@@ -246,6 +246,7 @@ impl Render for PermissionGuideDemo {
                             drag: Box::new(|_: &mut Self, _, _| eprintln!("drag spaceo")),
                             close: Box::new(|_, _, cx| cx.quit()),
                         },
+                        window.is_window_active(),
                         cx,
                     )),
             )

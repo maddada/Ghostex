@@ -3,9 +3,16 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
-use super::*;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::resource_urls_and_drop_actions::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::manage_docs::file_operations::*;
+use crate::app::helpers::manage_docs::session_context::*;
+use crate::app::helpers::manage_docs::tree_entries::*;
+use crate::app::helpers::manage_docs_chat_files::*;
+use crate::app::helpers::manage_docs_listing::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::model::runtime_state::*;
 
 pub(crate) fn manage_workarea_runtime_url_from_project_snapshot(
     snapshot: &GpuiProjectSnapshot,

@@ -67,6 +67,8 @@ impl EventPayload {
 pub struct EventClientSender {
     sender: mpsc::Sender<EventPayload>,
     overflow_tx: watch::Sender<bool>,
+    /// Broadcasts kept back while this client's list is built (`hold_revisions`).
+    held: Arc<std::sync::Mutex<Option<Vec<EventPayload>>>>,
 }
 
 pub type EventClientReceiver = mpsc::Receiver<EventPayload>;
@@ -94,6 +96,42 @@ impl EventClientSender {
         self.overflow_tx.send_replace(true);
     }
 
+    fn held(&self) -> std::sync::MutexGuard<'_, Option<Vec<EventPayload>>> {
+        self.held
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Passes one hub broadcast on to this client, or keeps it back while its list is built.
+    pub(crate) fn forward_broadcast(
+        &self,
+        event: EventPayload,
+    ) -> Result<(), mpsc::error::TrySendError<EventPayload>> {
+        // Locked until the event is queued, so none can overtake a list that is being delivered.
+        let mut held = self.held();
+        match held.as_mut() {
+            Some(waiting) if event.get("revision").is_some_and(Value::is_number) => {
+                waiting.push(event);
+                Ok(())
+            }
+            _ => self.try_send(event),
+        }
+    }
+
+    /// Keeps this client's revisioned broadcasts back until its list is queued, or the hold is
+    /// dropped. A socket answers one message at a time, so there is only ever one hold.
+    ///
+    /// CDXC:StateSync 2026-12-26 WHY:
+    /// A client applies revisions in order and never treats a gap as loss, so a list at R that
+    /// arrives behind R+1 would undo R+1 for good. Subscribing kept that order by holding the
+    /// presentation event sequencer across the list build, and on an overloaded computer every
+    /// session change then waited seconds for one app that reconnected. Only the subscriber's own
+    /// events wait now. Events without a revision (chat frames) pass, as they always did.
+    pub(crate) fn hold_revisions(&self) -> RevisionHold<'_> {
+        self.held().get_or_insert_with(Vec::new);
+        RevisionHold { client: self }
+    }
+
     pub async fn wait_for_overflow(&self) {
         let mut overflow_rx = self.overflow_tx.subscribe();
         while !*overflow_rx.borrow_and_update() {
@@ -101,6 +139,59 @@ impl EventClientSender {
                 return;
             }
         }
+    }
+}
+
+/// See `EventClientSender::hold_revisions`. Dropping it passes on whatever it kept back.
+pub(crate) struct RevisionHold<'a> {
+    client: &'a EventClientSender,
+}
+
+impl RevisionHold<'_> {
+    /// Whether what came after `revision` still leaves room in the client's bounded queue.
+    pub(crate) fn fits_after(&self, revision: i64) -> bool {
+        let held = self.client.held();
+        let waiting = held.iter().flatten();
+        waiting
+            .filter(|event| !list_replaces(event, revision))
+            .count()
+            <= EVENT_STREAM_QUEUE_CAPACITY / 2
+    }
+
+    /// Queues the list at `revision`, then everything kept back that it does not replace.
+    pub(crate) fn deliver(self, list: EventPayload, revision: i64) -> bool {
+        let mut held = self.client.held();
+        let waiting = held.take().unwrap_or_default();
+        self.client.try_send(list).is_ok()
+            && waiting
+                .into_iter()
+                .filter(|event| !list_replaces(event, revision))
+                .all(|event| self.client.try_send(event).is_ok())
+    }
+}
+
+impl Drop for RevisionHold<'_> {
+    fn drop(&mut self) {
+        let mut held = self.client.held();
+        for event in held.take().unwrap_or_default() {
+            if self.client.try_send(event).is_err() {
+                break;
+            }
+        }
+    }
+}
+
+/// Whether the list at `revision` replaces this event: a delta it already holds (the client would
+/// drop it too), or an older list, which would take the client back behind the deltas dropped here.
+/// A list at the same revision stays: switching workspaces sends one without a new revision.
+fn list_replaces(event: &Value, revision: i64) -> bool {
+    let Some(held) = event.get("revision").and_then(Value::as_i64) else {
+        return false;
+    };
+    match event.get("type").and_then(Value::as_str) {
+        Some("presentationDelta") => held <= revision,
+        Some("presentationSnapshot") => held < revision,
+        _ => false,
     }
 }
 
@@ -118,6 +209,11 @@ struct EventHubInner {
     /// Events that can change what `/api/readPresentationSnapshot` returns
     /// (`presentation_change_count`). High-frequency chat streaming events do not bump this.
     presentation_changes: AtomicU64,
+    /// Events that announce a Cloud Box registry update (`cloudBoxesChanged`).
+    cloud_boxes_changes: AtomicU64,
+    /// Notifies listeners (such as `/api/events?stream=sessionsList`) immediately when a
+    /// presentation-relevant or cloud-box event is broadcast without waking on `sessionChat*`.
+    presentation_changes_tx: watch::Sender<u64>,
     /// Client sockets open now that can show a chat (`viewer_count`).
     viewers: AtomicUsize,
     /// Authenticated client event-stream WebSockets open now across all stream modes
@@ -200,12 +296,15 @@ TypeScript keeps renderer-capable WebSocket clients in insertion order and dispa
 impl GxserverEventHub {
     pub fn new(server_id: impl Into<String>) -> Self {
         let (broadcast_tx, _) = broadcast::channel(EVENT_STREAM_QUEUE_CAPACITY);
+        let (presentation_changes_tx, _) = watch::channel(0u64);
         Self {
             inner: Arc::new(EventHubInner {
                 broadcast_tx,
                 broadcasts: AtomicU64::new(0),
                 tray_changes: AtomicU64::new(0),
                 presentation_changes: AtomicU64::new(0),
+                cloud_boxes_changes: AtomicU64::new(0),
+                presentation_changes_tx,
                 viewers: AtomicUsize::new(0),
                 client_sockets: AtomicUsize::new(0),
                 freefall_sockets: AtomicUsize::new(0),
@@ -221,10 +320,23 @@ impl GxserverEventHub {
         if event_affects_tray_status(&event) {
             self.inner.tray_changes.fetch_add(1, Ordering::Relaxed);
         }
+        let mut wake_sessions_list = false;
         if event_affects_presentation_snapshot(&event) {
             self.inner
                 .presentation_changes
                 .fetch_add(1, Ordering::Relaxed);
+            wake_sessions_list = true;
+        }
+        if event.get("type").and_then(Value::as_str) == Some("cloudBoxesChanged") {
+            self.inner
+                .cloud_boxes_changes
+                .fetch_add(1, Ordering::Relaxed);
+            wake_sessions_list = true;
+        }
+        if wake_sessions_list {
+            self.inner
+                .presentation_changes_tx
+                .send_modify(|gen| *gen = gen.wrapping_add(1));
         }
         let _ = self.inner.broadcast_tx.send(event.into());
     }
@@ -247,6 +359,17 @@ impl GxserverEventHub {
     /// notifications so the snapshot cache stays warm while agents stream.
     pub(crate) fn presentation_change_count(&self) -> u64 {
         self.inner.presentation_changes.load(Ordering::Relaxed)
+    }
+
+    /// How many `cloudBoxesChanged` events were broadcast so far.
+    pub(crate) fn cloud_boxes_change_count(&self) -> u64 {
+        self.inner.cloud_boxes_changes.load(Ordering::Relaxed)
+    }
+
+    /// Subscribes to presentation-relevant and cloud-box broadcast wakeups (never fires on
+    /// high-frequency `sessionChat*` streaming frames).
+    pub(crate) fn subscribe_presentation_changes(&self) -> watch::Receiver<u64> {
+        self.inner.presentation_changes_tx.subscribe()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<EventPayload> {
@@ -309,6 +432,7 @@ impl GxserverEventHub {
             EventClientSender {
                 sender,
                 overflow_tx,
+                held: Arc::default(),
             },
             receiver,
         )
@@ -337,6 +461,26 @@ impl GxserverEventHub {
             .lock()
             .await
             .retain(|client| client.client_id != client_id);
+    }
+
+    /// Whether a desktop app is connected now, for code that isn't async (`false` while the list
+    /// is in use: the caller asks again in its next round).
+    pub(crate) fn has_open_app(&self) -> bool {
+        self.inner
+            .renderer_clients
+            .try_lock()
+            .is_ok_and(|clients| clients.iter().any(|client| !client.sender.is_closed()))
+    }
+
+    /// The desktop apps connected now, each by the id of its connection (none while the list is in
+    /// use).
+    pub(crate) fn open_apps(&self) -> std::collections::BTreeSet<String> {
+        let clients = self.inner.renderer_clients.try_lock();
+        let clients = clients.iter().flat_map(|clients| clients.iter());
+        clients
+            .filter(|client| !client.sender.is_closed())
+            .map(|client| client.client_id.clone())
+            .collect()
     }
 
     pub async fn has_renderer_client(&self) -> bool {
@@ -505,6 +649,7 @@ fn event_affects_tray_status(event: &Value) -> bool {
             | "inboxChanged"
             | "settingsSyncNote"
             | "sharingChanged"
+            | crate::outside_apps::CHANGED_EVENT_TYPE
             | "connectorsChanged"
             | "flowLanesChanged"
             | "accountMetersChanged"
@@ -546,6 +691,7 @@ fn event_affects_presentation_snapshot(event: &Value) -> bool {
             | "inboxChanged"
             | "settingsSyncNote"
             | "sharingChanged"
+            | crate::outside_apps::CHANGED_EVENT_TYPE
             | "connectorsChanged"
             | "flowLanesChanged"
             | "accountMetersChanged"

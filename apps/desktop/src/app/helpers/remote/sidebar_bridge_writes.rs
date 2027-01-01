@@ -31,7 +31,9 @@
 //! dispatch and the response dispatch), apps/desktop/src/app/remote_conn/sidebar_rpc.rs (the one
 //! function both callers go through).
 
-use crate::app::helpers::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::remote::sidebar_bridge::request_params::*;
 
 /// The longest a note may be on the way to the daemon, which enforces the same limit itself
 /// (`SESSION_AGENT_NOTE_MAX_CHARS`). An empty note is a deletion and is deliberately allowed.
@@ -225,9 +227,7 @@ pub(crate) fn gpui_remote_sidebar_workspace_groups_state(
     let mut seen = std::collections::HashSet::new();
     for project_id in source_order {
         let project_id = project_id.as_str()?.trim();
-        if !gpui_remote_sidebar_project_id_allowed(project_id)
-            || !seen.insert(project_id.to_string())
-        {
+        if !order_name_allowed(project_id) || !seen.insert(project_id.to_string()) {
             return None;
         }
         project_order.push(serde_json::Value::String(project_id.to_string()));
@@ -262,6 +262,24 @@ pub(crate) fn gpui_remote_sidebar_workspace_groups_state(
         );
     }
     Some(serde_json::json!({ "projectOrder": project_order, "projects": projects }))
+}
+
+/// What the project order may name: a project by its id, or a GBot the user put somewhere, which is
+/// `gbot:` before the id (gx-core sidebar_view/gbots.rs `PLACED_BOT`). That computer's own list can
+/// hold bots of a third one, as `gbot:remote:<machine>:project:<id>`.
+fn order_name_allowed(name: &str) -> bool {
+    let Some(bot) = name.strip_prefix("gbot:") else {
+        return gpui_remote_sidebar_project_id_allowed(name);
+    };
+    ghostex_gx_core::ProjectKey::parse_workspace_project_id(bot).is_some_and(|bot| {
+        let machine_allowed = match &bot.machine {
+            ghostex_gx_core::MachineId::Local => true,
+            ghostex_gx_core::MachineId::Remote(machine) => {
+                bounded_label(machine, GPUI_REMOTE_SIDEBAR_MAX_ID_CHARS).is_some()
+            }
+        };
+        machine_allowed && gpui_remote_sidebar_project_id_allowed(&bot.project_id)
+    })
 }
 
 fn gpui_remote_sidebar_workspace_group(group: &serde_json::Value) -> Option<serde_json::Value> {
@@ -363,16 +381,31 @@ pub(crate) fn gpui_remote_sidebar_agent_accounts_params(
         "list" => serde_json::json!({}),
         "session" => gpui_remote_sidebar_session_lifecycle_params(params.clone(), None)?,
         "select" => {
-            let account_id = params
-                .get("accountId")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|value| {
-                    bounded_label(value, GPUI_REMOTE_SIDEBAR_MAX_ACCOUNT_ID_CHARS)
-                        .filter(|trimmed| *trimmed == value && !value.contains(['/', '\\']))
-                })?
-                .to_string();
+            let use_own_login = match params.get("useOwnLogin") {
+                None => false,
+                Some(serde_json::Value::Bool(flag)) => *flag,
+                Some(_) => return None,
+            };
             let mut shaped = gpui_remote_sidebar_session_lifecycle_params(params.clone(), None)?;
-            shaped["accountId"] = serde_json::Value::String(account_id);
+            if use_own_login {
+                if params
+                    .get("accountId")
+                    .is_some_and(|value| !value.is_null())
+                {
+                    return None;
+                }
+                shaped["useOwnLogin"] = serde_json::Value::Bool(true);
+            } else {
+                let account_id = params
+                    .get("accountId")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|value| {
+                        bounded_label(value, GPUI_REMOTE_SIDEBAR_MAX_ACCOUNT_ID_CHARS)
+                            .filter(|trimmed| *trimmed == value && !value.contains(['/', '\\']))
+                    })?
+                    .to_string();
+                shaped["accountId"] = serde_json::Value::String(account_id);
+            }
             // A pick never refreshes.
             if refresh.is_some() {
                 return None;
@@ -442,5 +475,65 @@ mod space_icon_tests {
         let untouched = sent(json!({})).expect("sent");
         assert!(untouched.get("hidden").is_none() && untouched.get("workspaceId").is_none());
         assert!(sent(json!({ "hidden": "yes" })).is_none());
+    }
+
+    #[test]
+    fn remote_sidebar_agent_accounts_allows_use_own_login_and_rejects_both() {
+        use super::gpui_remote_sidebar_agent_accounts_params;
+        let own = gpui_remote_sidebar_agent_accounts_params(json!({
+            "operation": "select",
+            "projectId": "P1abc",
+            "sessionId": "G1abc",
+            "useOwnLogin": true,
+        }))
+        .expect("useOwnLogin select allowed");
+        assert_eq!(own["operation"], "select");
+        assert_eq!(own["useOwnLogin"], true);
+        assert!(own.get("accountId").is_none());
+
+        assert!(
+            gpui_remote_sidebar_agent_accounts_params(json!({
+                "operation": "select",
+                "projectId": "P1abc",
+                "sessionId": "G1abc",
+                "accountId": "claude:1",
+                "useOwnLogin": true,
+            }))
+            .is_none()
+        );
+        let saved = gpui_remote_sidebar_agent_accounts_params(json!({
+            "operation": "select",
+            "projectId": "P1abc",
+            "sessionId": "G1abc",
+            "accountId": "claude:1",
+        }))
+        .expect("saved account select still allowed");
+        assert_eq!(saved["accountId"], "claude:1");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// One name that isn't allowed drops the whole order, the projects' places with it.
+    #[test]
+    fn an_order_with_a_bot_in_it_is_saved_on_another_computer() {
+        let kept = |order: serde_json::Value| {
+            let state = json!({ "projectOrder": order, "projects": {} });
+            Some(gpui_remote_sidebar_workspace_groups_state(&state)?["projectOrder"].clone())
+        };
+        let order = json!(["P1a", "gbot:P2b", "gbot:remote:arch:project:P3c", "P4d"]);
+        assert_eq!(kept(order.clone()), Some(order));
+        for name in [
+            "gbot:",
+            "gbot:../x",
+            "gbot:gbot:P1a",
+            "gbot:remote::project:P1a",
+            "bot:P1a",
+        ] {
+            assert_eq!(kept(json!(["P1a", name])), None, "{name}");
+        }
     }
 }

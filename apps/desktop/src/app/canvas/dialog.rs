@@ -22,10 +22,22 @@ pub(crate) enum CanvasDialogKind {
 }
 
 pub(crate) struct CanvasDialog {
+    pub(crate) project_id: String,
     pub(crate) file: String,
     pub(crate) kind: CanvasDialogKind,
     pub(crate) error: Option<String>,
+    /// The window behind the dialog, blurred as it opened (helpers/frozen_glass.rs).
+    frozen: Option<crate::app::helpers::FrozenGlass>,
     _subscription: Option<Subscription>,
+}
+
+impl super::CanvasState {
+    /// The dialog over this project's drawing.
+    pub(crate) fn dialog_of(&self, project_id: &str) -> Option<&CanvasDialog> {
+        self.dialog
+            .as_ref()
+            .filter(|dialog| dialog.project_id == project_id)
+    }
 }
 
 impl GhostexGpuiApp {
@@ -35,12 +47,18 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(project) = self.canvas_project() else {
+            return;
+        };
+        let pane = self.view_scope().cloned();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(drawing_name(file)));
         let subscription = cx.subscribe_in(
             &input,
             window,
-            |this: &mut Self, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.canvas_submit_dialog(window, cx),
+            move |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    this.in_view_scope(pane.as_ref(), |this| this.canvas_submit_dialog(window, cx));
+                }
                 InputEvent::Change => {
                     if let Some(dialog) = this.canvas.dialog.as_mut() {
                         dialog.error = None;
@@ -51,27 +69,44 @@ impl GhostexGpuiApp {
             },
         );
         crate::app::native_docs::actions::focus_and_select_all(&input, window);
+        let frozen = crate::app::ghostex_capture::own_window::freeze_shown_window(window);
         self.canvas.dialog = Some(CanvasDialog {
+            project_id: project.id,
             file: file.to_string(),
             kind: CanvasDialogKind::Rename { input },
             error: None,
+            frozen,
             _subscription: Some(subscription),
         });
         self.canvas_sync_page(cx);
     }
 
-    pub(crate) fn canvas_open_delete(&mut self, file: &str, cx: &mut Context<Self>) {
+    pub(crate) fn canvas_open_delete(
+        &mut self,
+        file: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.canvas_project() else {
+            return;
+        };
+        let frozen = crate::app::ghostex_capture::own_window::freeze_shown_window(window);
         self.canvas.dialog = Some(CanvasDialog {
+            project_id: project.id,
             file: file.to_string(),
             kind: CanvasDialogKind::Delete,
             error: None,
+            frozen,
             _subscription: None,
         });
         self.canvas_sync_page(cx);
     }
 
     pub(crate) fn canvas_close_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.canvas.dialog.take().is_some() {
+        if let Some(dialog) = self.canvas.dialog.take() {
+            if let Some(frozen) = dialog.frozen {
+                frozen.forget(cx);
+            }
             self.canvas_sync_page(cx);
         }
     }
@@ -105,7 +140,8 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let dialog = self.canvas.dialog.as_ref()?;
+        let project = self.canvas_project()?;
+        let dialog = self.canvas.dialog_of(&project.id)?;
         let p = self.gpui_native_notice_palette();
         let name = drawing_name(&dialog.file);
         let error = dialog.error.clone();
@@ -166,6 +202,21 @@ impl GhostexGpuiApp {
             |this: &mut Self, window, cx| this.canvas_submit_dialog(window, cx),
             cx,
         );
+        let glass = if p.glass {
+            crate::app::helpers::card_glass(
+                dialog.frozen.as_ref(),
+                hsla(p.solid_surface),
+                px(MODAL_RADIUS_SECTION),
+                p.light,
+                crate::app::helpers::CardPlace::InWindow,
+            )
+        } else {
+            crate::app::helpers::CardGlass {
+                fill: hsla(p.surface),
+                radius: px(MODAL_RADIUS_SECTION),
+                backdrop: None,
+            }
+        };
         let card = div()
             .id("canvas-dialog")
             .w(px(DIALOG_WIDTH))
@@ -175,7 +226,10 @@ impl GhostexGpuiApp {
             .gap(px(MODAL_SECTION_GAP))
             .p(px(MODAL_WINDOW_PADDING))
             .rounded(px(MODAL_RADIUS_SECTION))
-            .bg(hsla(p.surface))
+            .relative()
+            .rounded(glass.radius)
+            .bg(glass.fill)
+            .children(glass.backdrop)
             .border_1()
             .border_color(hsla(p.hairline))
             .shadow_xl()
@@ -201,24 +255,27 @@ impl GhostexGpuiApp {
                     .p(px(16.0))
                     .bg(crate::app::helpers::glass_veil(gpui::black().opacity(0.3)))
                     .occlude()
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                        match event.keystroke.key.as_str() {
-                            "escape" => this.canvas_close_dialog(cx),
-                            "enter"
-                                if matches!(
-                                    this.canvas.dialog.as_ref().map(|dialog| &dialog.kind),
-                                    Some(CanvasDialogKind::Delete)
-                                ) =>
-                            {
-                                this.canvas_submit_dialog(window, cx)
+                    .on_key_down(self.view_listener(
+                        cx,
+                        |this, event: &KeyDownEvent, window, cx| {
+                            match event.keystroke.key.as_str() {
+                                "escape" => this.canvas_close_dialog(cx),
+                                "enter"
+                                    if matches!(
+                                        this.canvas.dialog.as_ref().map(|dialog| &dialog.kind),
+                                        Some(CanvasDialogKind::Delete)
+                                    ) =>
+                                {
+                                    this.canvas_submit_dialog(window, cx)
+                                }
+                                _ => return,
                             }
-                            _ => return,
-                        }
-                        cx.stop_propagation();
-                    }))
+                            cx.stop_propagation();
+                        },
+                    ))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, _window, cx| {
+                        self.view_listener(cx, |this, _, _window, cx| {
                             this.canvas_close_dialog(cx);
                             cx.stop_propagation();
                         }),

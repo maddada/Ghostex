@@ -15,6 +15,8 @@ step log. One mirror row per rendered message, in this shape:
     {"stepIndex": 2, "part": "tool", "createdAt": "…", "toolType": "GENERIC",
      "text": "The command exited with code 0.\nOutput:\npong", "isError": true}
     {"stepIndex": 64, "part": "compaction", "createdAt": "…", "endsTurn": true}
+    {"stepIndex": 65, "part": "error", "createdAt": "…", "text": "Antigravity stopped at its usage limit.",
+     "usageLimit": true}
 
 `stepIndex` is the CLI's own trajectory index, so ids are stable across mirror
 rewrites; a planner step's reasoning row (its thinking) and message row share
@@ -25,6 +27,7 @@ gets one `task` row per task before its own rows, numbered by `taskIndex`.
 use serde_json::{Map, Value};
 
 use crate::session_chat::*;
+use crate::session_chat_sounds::{tool_result_sounds, SoundsOf};
 
 fn antigravity_row_id(record: &Map<String, Value>, part: &str, fallback_id: &str) -> String {
     match record.get("stepIndex").and_then(Value::as_u64) {
@@ -296,10 +299,16 @@ pub fn decode_antigravity_transcript_line(
             Some(message(SessionChatRole::User, blocks))
         }
         "reasoning" => Some(message(SessionChatRole::Reasoning, vec![text_block(text?)])),
-        "compaction" => Some(message(
-            SessionChatRole::System,
-            vec![text_block(CONTEXT_COMPACTED_STATUS_TEXT)],
-        )),
+        "compaction" => {
+            let tokens_before = record.get("tokensBefore").and_then(Value::as_u64);
+            let tokens_after = record.get("tokensAfter").and_then(Value::as_u64);
+            let mut compacted = message(
+                SessionChatRole::System,
+                vec![text_block(CONTEXT_COMPACTED_STATUS_TEXT)],
+            );
+            compacted.compaction = SessionChatCompaction::from_counts(tokens_before, tokens_after);
+            Some(compacted)
+        }
         "assistant" => {
             let mut blocks = Vec::new();
             if let Some(text) = text {
@@ -311,17 +320,38 @@ pub fn decode_antigravity_transcript_line(
             }
             Some(message(SessionChatRole::Assistant, blocks))
         }
+        // The error a turn ended on, marked like Claude's failed calls.
+        "error" => {
+            let code = if record.get("usageLimit") == Some(&Value::Bool(true)) {
+                "rate_limit"
+            } else {
+                "unknown"
+            };
+            let mut failed = message(SessionChatRole::Assistant, vec![text_block(text?)]);
+            failed.api_error = Some(code.to_string());
+            Some(failed)
+        }
         "tool" => {
             let is_error = (record.get("isError") == Some(&Value::Bool(true))).then_some(true);
-            Some(message(
-                SessionChatRole::Tool,
-                vec![SessionChatBlock::ToolResult {
-                    output: text.unwrap_or_default(),
-                    is_error,
-                    call_id: None,
-                    patch: None,
-                }],
-            ))
+            // The sounds its step names, and the ones the result's own words hold as JSON.
+            let named = record.get("sounds").and_then(Value::as_array);
+            let links = named.into_iter().flatten().filter_map(Value::as_str).map(
+                |path| serde_json::json!({ "type": "resource_link", "uri": format!("file://{path}") }),
+            );
+            let words = text.iter().map(|text| Value::from(text.as_str()));
+            let sounds = tool_result_sounds(
+                Some(&links.chain(words).collect()),
+                SoundsOf::AnyTool,
+                timestamp,
+            );
+            let mut blocks = vec![SessionChatBlock::ToolResult {
+                output: text.unwrap_or_default(),
+                is_error,
+                call_id: None,
+                patch: None,
+            }];
+            blocks.extend(sounds);
+            Some(message(SessionChatRole::Tool, blocks))
         }
         _ => None,
     }
@@ -333,6 +363,7 @@ planner step that answers in prose WITHOUT asking for tools is the turn's last
 step (a step with tool calls is always followed by the tool's result and
 another planner step), unless the mirror marked it `awaitsBackgroundTasks`.
 A `/compact` gets no reply: its compaction row, marked `endsTurn`, closes it.
+An `error` row is the error the turn ended on.
 Interrupts write no closing row, so ready-state recovery for them rides the
 agent-hook activity signal like Pi's.
 */
@@ -375,6 +406,11 @@ pub fn decode_antigravity_turn_lifecycle(
                 timestamp,
             })
         }
+        "error" => Some(SessionChatTurnLifecycle {
+            state: SessionChatTurnLifecycleState::Completed,
+            turn_id,
+            timestamp,
+        }),
         _ => None,
     }
 }

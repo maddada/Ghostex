@@ -30,7 +30,12 @@ pub const MODE_EXISTING: &str = "existingWorktree";
 pub use crate::menus::cloud_box::MODE_CLOUD_BOX;
 /// How often the tray reads a running move's progress.
 pub const POLL_MS: f64 = 1_000.0;
+/// How long the call that closes a moved draft keeps its chat.
+const FINISH_MS: i64 = 60_000;
 const POLL_TIMER: &str = "menus.draftWorktreePoll";
+/// Reads the choices again after gxserver did not answer.
+const READ_TIMER: &str = "menus.draftWorktreeRead";
+const READ_AGAIN_MS: f64 = 2_000.0;
 
 /// Where a move stands, as the tray draws it.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,11 +62,30 @@ pub struct DraftWorktreeState {
     pub mode: Option<String>,
     pub base_branch: Option<String>,
     pub worktree_key: Option<String>,
+    /// The first message brought this draft here from another project (`draft_worktree_ask.rs`).
+    pub moved_here: bool,
+    /// This gxserver has no worktree choices to read.
+    pub unsupported: bool,
+    /// How many reads in a row failed while the message waits for a place that was picked.
+    pub failed_reads: u32,
     /// The move's own calls in flight: its start, then its progress reads.
     pub start_request: Option<u64>,
     pub poll_request: Option<u64>,
+    /// The call after a finished move that closes this draft, and when it was made.
+    pub finish_request: Option<(u64, i64)>,
+    /// gxserver takes along what is sent while the move runs (`move.takesMessages`,
+    /// `menus/draft_worktree_along.rs`).
+    pub takes_messages: bool,
+    /// The first message's row in this draft's queue while the move runs (`move.firstPromptId`).
+    pub first_row: Option<String>,
+    /// How often an ended move was read again for what is still on its way.
+    pub waited_reads: u32,
+    /// The move this draft was found in when it opened is followed, or there was none.
+    pub picked_up: bool,
     /// The message the move carries, put back in the box if it fails.
     pub message: Option<String>,
+    /// That message as this chat draws it while it moves ([`draw`]).
+    pub drawn: Option<crate::composer::send::AgentSend>,
     pub status: Option<MoveStatus>,
     /// This chat sent its first message (any way: Enter, Tab to queue, Compact, a form or question
     /// answer, Send now), so the tray is gone for good ([`note_first_message`]).
@@ -81,7 +105,14 @@ pub struct DraftWorktreeState {
     pub repos: Option<Vec<String>>,
 }
 
-fn text(value: &Value, key: &str) -> Option<String> {
+impl DraftWorktreeState {
+    /// The bubble of the message the move carries, in `state.pending.sends`.
+    pub fn moving_echo(&self) -> Option<&str> {
+        self.drawn.as_ref()?.pending_id.as_deref()
+    }
+}
+
+pub(super) fn text(value: &Value, key: &str) -> Option<String> {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -90,13 +121,13 @@ fn text(value: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn is_draft(state: &ChatState) -> bool {
+pub(super) fn is_draft(state: &ChatState) -> bool {
     state.session.available_agents.is_some()
 }
 
 /// A box picked on the Run on row runs nowhere near this folder: no tray then, unless the tray
 /// offers Cloud Box, whose picker lists that box place under More providers (D3).
-fn box_picked(state: &ChatState) -> bool {
+pub(super) fn box_picked(state: &ChatState) -> bool {
     let offered = state
         .menus
         .draft_worktree
@@ -118,7 +149,7 @@ worktree keeps it, to show that move's progress or give the message back. A chat
 nothing keeps it. The phone runs this core, so its tray follows the same rule.
 */
 /// Whether this session has sent a message already, by this chat or any other.
-fn has_sent(state: &ChatState) -> bool {
+pub(super) fn has_sent(state: &ChatState) -> bool {
     state.menus.draft_worktree.sent
         || state
             .messages
@@ -152,7 +183,8 @@ fn carries_a_message(method: &ChatRpcMethod) -> bool {
 /// Latches the first message: from a send this chat started (`submitted`), or from any effect of
 /// this turn that hands the agent a message. Runs on every turn, before the document is built.
 pub fn note_first_message(state: &mut ChatState, submitted: bool, effects: &[Effect]) {
-    if state.menus.draft_worktree.sent {
+    // One that goes along with the move leaves the tray for a move that fails.
+    if state.menus.draft_worktree.sent || crate::menus::draft_worktree_along::goes_along(state) {
         return;
     }
     let carried = effects.iter().any(
@@ -164,13 +196,27 @@ pub fn note_first_message(state: &mut ChatState, submitted: bool, effects: &[Eff
     }
 }
 
-fn moving(state: &ChatState) -> bool {
+pub(super) fn moving(state: &ChatState) -> bool {
     let tray = &state.menus.draft_worktree;
     tray.start_request.is_some()
         || matches!(
             tray.status,
             Some(MoveStatus::Creating { .. }) | Some(MoveStatus::Opened)
         )
+}
+
+/// Whether a message has not left yet: it waits out its Unsend, or the worktree it starts is being
+/// made. The chat needs its view until then, since gxserver keeps no copy of a worktree's message.
+/// [`MoveStatus::Opened`] never ends, so what counts after the move is its last call, for
+/// [`FINISH_MS`]: the draft's view may go before it hears the answer.
+pub fn message_is_leaving(state: &ChatState, now_ms: i64) -> bool {
+    let tray = &state.menus.draft_worktree;
+    !state.composer.unsend.waiting.is_empty()
+        || tray.start_request.is_some()
+        || tray
+            .finish_request
+            .is_some_and(|(_, asked_ms)| now_ms - asked_ms < FINISH_MS)
+        || matches!(tray.status, Some(MoveStatus::Creating { .. }))
 }
 
 /// Reads the tray once per draft. Runs on every event.
@@ -184,7 +230,11 @@ fn observe(state: &mut ChatState) -> Vec<Effect> {
         return Vec::new();
     }
     let tray = &state.menus.draft_worktree;
-    if !state.core.controller_started || tray.read_request.is_some() || tray.read_done {
+    if !state.core.controller_started
+        || tray.read_request.is_some()
+        || tray.read_done
+        || state.core.timers.is_armed(READ_TIMER)
+    {
         return Vec::new();
     }
     let request_id = state.core.allocate_request_id();
@@ -196,25 +246,45 @@ fn observe(state: &mut ChatState) -> Vec<Effect> {
     }]
 }
 
-fn move_status(answer: &Value) -> Option<(String, Value)> {
+pub(super) fn move_status(answer: &Value) -> Option<(String, Value)> {
     let status = answer.get("move").filter(|value| value.is_object())?;
     Some((text(status, "status")?, status.clone()))
 }
 
+/*
+CDXC:Worktrees 2026-12-26 DECISION:
+User ("Do it", on "Your message disappears for about 8 seconds after you start a chat in a new
+worktree"): the message stays visible from Enter until the agent's own copy replaces it, in the same
+place, without a jump or a second copy. So its bubble stays in this chat while the worktree is made,
+the new chat draws it on its first frame (`unsend::hand_over`) and from its queue (gxserver's
+`queue_first_message`, server/src/server/worktree_ops/draft_worktree.rs), and a move that fails takes the bubble away as
+the words come back to the chat box. A Cloud Box start draws no bubble: its card shows the message.
+*/
+/// Draws the message the move carries.
+fn draw(state: &mut ChatState, context: &ChatContext, text: &str, image_paths: &[String]) {
+    let drawn = crate::composer::send::draw_moving_message(state, context, text, image_paths);
+    state.menus.draft_worktree.drawn = Some(drawn);
+}
+
 /// The message goes back to the box and the tray says why.
 fn give_back(state: &mut ChatState, message: String) -> Vec<Effect> {
+    if let Some(drawn) = state.menus.draft_worktree.drawn.take() {
+        crate::composer::send::undo_agent_send(state, &drawn);
+    }
     let tray = &mut state.menus.draft_worktree;
     tray.start_request = None;
     tray.poll_request = None;
+    tray.takes_messages = false;
     tray.status = Some(MoveStatus::Failed { message });
     state.core.request_render();
-    match tray.message.take() {
-        Some(text) => vec![Effect::HostAction {
+    let (texts, mut effects) = crate::menus::draft_worktree_along::take_back(state);
+    if !texts.is_empty() {
+        effects.push(Effect::HostAction {
             action: "submissionFailed".to_string(),
-            params: Box::new(json!({ "method": "send", "text": text })),
-        }],
-        None => Vec::new(),
+            params: Box::new(json!({ "method": "send", "text": texts.join("\n") })),
+        });
     }
+    effects
 }
 
 /// Keeps the setup steps a worktree move reported (gxserver's
@@ -277,7 +347,23 @@ fn setup_card(label: &str, steps: Option<&Value>) -> Value {
 }
 
 /// Folds what a running move reported: keep reading, give the message back, or open the new chat.
-fn follow(state: &mut ChatState, context: &ChatContext, answer: &Value) -> Vec<Effect> {
+pub(super) fn follow(state: &mut ChatState, context: &ChatContext, answer: &Value) -> Vec<Effect> {
+    if let Some((_, value)) = move_status(answer) {
+        let tray = &mut state.menus.draft_worktree;
+        tray.takes_messages = value.get("takesMessages").and_then(Value::as_bool) == Some(true);
+        if let Some(row) = text(&value, "firstPromptId") {
+            tray.first_row = Some(row);
+        }
+    }
+    let status = move_status(answer).map(|(status, _)| status);
+    let gives_back = status.as_deref() != Some("done");
+    if let Some(effects) = (status.as_deref() != Some("creating"))
+        .then(|| crate::menus::draft_worktree_along::still_leaving(state, context, gives_back))
+        .flatten()
+    {
+        state.core.timers.arm(POLL_TIMER, context.now_ms, POLL_MS);
+        return effects;
+    }
     match move_status(answer) {
         Some((status, value)) if status == "creating" => {
             if let Some(row) = value.get("cloudBox").filter(|row| row.is_object()) {
@@ -309,14 +395,29 @@ fn follow(state: &mut ChatState, context: &ChatContext, answer: &Value) -> Vec<E
                 tray.cloud_box = Some(row.clone());
             }
             let sent = tray.message.take().unwrap_or_default();
-            // A cloud box session opens on the box's own machine (`cloudbox:<boxId>`).
-            let mut open = json!({ "projectId": project_id, "sessionId": session_id });
+            // A cloud box session opens on the box's own machine (`cloudbox:<boxId>`). `inPlace`:
+            // it goes on where this draft is, which closes.
+            let mut open =
+                json!({ "projectId": project_id, "sessionId": session_id, "inPlace": true });
             if let Some(machine_id) = text(&value, "machineId") {
                 open["machineId"] = json!(machine_id);
             }
             state.core.request_render();
+            let mut effects = Vec::new();
+            let mut finish = json!({ "finish": true });
+            // A chat on a cloud box's own machine keeps its record there.
+            if open["machineId"].is_null() {
+                effects.extend(crate::menus::draft_worktree_along::hand_over(
+                    state,
+                    context,
+                    (&project_id, &session_id),
+                    text(&value, "firstPromptId"),
+                    &mut finish,
+                ));
+            }
             let request_id = state.core.allocate_request_id();
-            vec![
+            state.menus.draft_worktree.finish_request = Some((request_id, context.now_millis()));
+            effects.extend([
                 Effect::HostAction {
                     action: "draftSubmitted".to_string(),
                     params: Box::new(json!({ "method": "send", "text": sent })),
@@ -329,9 +430,10 @@ fn follow(state: &mut ChatState, context: &ChatContext, answer: &Value) -> Vec<E
                 Effect::SendRpc {
                     request_id,
                     method: ChatRpcMethod::DraftWorktree,
-                    params: Box::new(json!({ "finish": true })),
+                    params: Box::new(finish),
                 },
-            ]
+            ]);
+            effects
         }
         // gxserver no longer knows the move: it restarted while the worktree was being made.
         _ => give_back(
@@ -359,10 +461,39 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             tray.read_request = None;
             tray.read_done = true;
             // An older gxserver without the endpoint leaves no answer, so no tray.
-            if let RpcOutcome::Ok { result } = outcome.as_ref() {
-                tray.answer = Some(result.clone());
+            match outcome.as_ref() {
+                RpcOutcome::Ok { result } => {
+                    tray.answer = Some(result.clone());
+                    tray.failed_reads = 0;
+                }
+                RpcOutcome::Err { code, .. }
+                    if crate::session::reads::is_unreachable(code.as_deref())
+                        && crate::menus::draft_worktree_ask::reads_again(tray) =>
+                {
+                    tray.read_done = false;
+                    state
+                        .core
+                        .timers
+                        .arm(READ_TIMER, context.now_ms, READ_AGAIN_MS);
+                }
+                RpcOutcome::Err { code, .. } => {
+                    tray.unsupported = matches!(
+                        code.as_deref(),
+                        Some(
+                            "notFound"
+                                | "unknownEndpoint"
+                                | "unsupportedOperation"
+                                | "unsupportedClient"
+                        )
+                    );
+                }
             }
             state.core.request_render();
+        } else if tray.finish_request.map(|(id, _)| id) == id {
+            state.menus.draft_worktree.finish_request = None;
+            if matches!(outcome.as_ref(), RpcOutcome::Ok { result } if result["ownChat"] == true) {
+                crate::menus::draft_worktree_along::let_go(state);
+            }
         } else if tray.start_request == id {
             state.menus.draft_worktree.start_request = None;
             effects.extend(match outcome.as_ref() {
@@ -390,7 +521,9 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             params: Box::new(json!({ "light": true })),
         });
     }
+    crate::menus::draft_worktree_ask::settle(state);
     effects.extend(observe(state));
+    effects.extend(crate::menus::draft_worktree_along::pick_up(state, context));
     effects
 }
 
@@ -409,7 +542,7 @@ fn branches(answer: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn worktrees(answer: &Value) -> Vec<Value> {
+pub(super) fn worktrees(answer: &Value) -> Vec<Value> {
     answer
         .get("worktrees")
         .and_then(Value::as_array)
@@ -800,6 +933,9 @@ pub fn tray(state: &ChatState) -> Option<Value> {
     value.insert("worktrees".to_string(), Value::Array(worktree_list));
     value.insert("worktreeKey".to_string(), json!(worktree_key));
     value.insert("worktreeLabel".to_string(), json!(worktree_label));
+    // The mode is this chat's own pick, not the project's remembered one: New worktree stays on when
+    // the user aims the chat at another project (`draft_worktree_ask.rs`).
+    value.insert("picked".to_string(), json!(tray.mode.is_some()));
     value.insert("busy".to_string(), json!(moving));
     value.insert(
         "repos".to_string(),
@@ -814,13 +950,17 @@ pub fn tray(state: &ChatState) -> Option<Value> {
         },
     );
     value.insert("status".to_string(), status);
+    value.insert(
+        "cloudBoxLine".to_string(),
+        json!(crate::menus::cloud_box::choice_line(answer)),
+    );
     if mode == MODE_CLOUD_BOX {
         if let Some(facts) = crate::menus::cloud_box::facts(answer) {
             let picked = crate::menus::cloud_box::resolved(state, facts);
             value.insert(
                 "cloudBox".to_string(),
                 json!({
-                    "chip": crate::menus::cloud_box::chip(state, &picked),
+                    "chip": crate::menus::cloud_box::chip(state, facts, &picked),
                     "menu": crate::menus::cloud_box::menu(state, facts, &picked),
                 }),
             );
@@ -870,7 +1010,7 @@ fn choice_words(mode: &str, tray: &Value) -> (&'static str, &'static str, &'stat
             crate::menus::cloud_box::SEGMENT_LABEL,
             crate::menus::cloud_box::SEGMENT_LABEL,
             crate::menus::cloud_box::ICON,
-            "A box in the cloud that clones the project".to_string(),
+            text(tray, "cloudBoxLine").unwrap_or_default(),
         ),
         _ => match text(tray, "worktreeName") {
             // The chat's project is a worktree: This folder is that worktree.
@@ -1279,13 +1419,36 @@ pub fn pick_cloud(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     effects
 }
 
+/// Whether the first message of this chat would move it into a worktree.
+pub fn moves_on_send(state: &ChatState) -> bool {
+    tray(state)
+        .and_then(|current| text(&current, "mode"))
+        .is_some_and(|mode| mode == MODE_NEW || mode == MODE_EXISTING)
+}
+
 /// The first message of a chat whose tray says a worktree: the move instead of an ordinary send.
 /// `None` when the tray is hidden or says This folder, so the ordinary send goes ahead.
 pub fn intercept_send(
     state: &mut ChatState,
+    context: &ChatContext,
     text_to_send: &str,
     image_paths: &[String],
 ) -> Option<Vec<Effect>> {
+    if let Some(reason) = crate::menus::draft_worktree_ask::refusal(state) {
+        // What was sent after it comes back with it: alone it would start the chat, in a place the
+        // user has not seen yet.
+        let (later, mut effects) = crate::composer::unsend::take_all_back(state);
+        let texts: Vec<String> = std::iter::once(text_to_send.to_string())
+            .chain(later)
+            .collect();
+        state.menus.draft_worktree.message = Some(texts.join("\n"));
+        effects.extend(give_back(state, reason.clone()));
+        // No tray to say it on.
+        if tray(state).is_none() {
+            state.core.fail(reason, None);
+        }
+        return Some(effects);
+    }
     let current = tray(state)?;
     let mode = text(&current, "mode")?;
     if mode == MODE_FOLDER {
@@ -1295,7 +1458,11 @@ pub fn intercept_send(
         return intercept_cloud_send(state, &current, text_to_send, image_paths);
     }
     if current.get("busy").and_then(Value::as_bool) == Some(true) {
-        // One move at a time: the message goes straight back.
+        // It goes the usual way, and gxserver puts it behind the first one.
+        if state.menus.draft_worktree.takes_messages {
+            return None;
+        }
+        // An older gxserver has one move at a time: the message goes straight back.
         return Some(vec![Effect::HostAction {
             action: "submissionFailed".to_string(),
             params: Box::new(json!({ "method": "send", "text": text_to_send })),
@@ -1310,6 +1477,7 @@ pub fn intercept_send(
             "Pick an existing worktree first.".to_string(),
         ));
     }
+    draw(state, context, text_to_send, image_paths);
     let base = text(&current, "baseBranch");
     let label = match (mode.as_str(), base.as_deref()) {
         (MODE_EXISTING, _) => format!(
@@ -1321,6 +1489,10 @@ pub fn intercept_send(
     };
     let tray_state = &mut state.menus.draft_worktree;
     tray_state.status = Some(MoveStatus::Creating { label });
+    tray_state.takes_messages = false;
+    tray_state.first_row = None;
+    tray_state.waited_reads = 0;
+    tray_state.picked_up = true;
     tray_state.move_steps = None;
     let request_id = state.core.allocate_request_id();
     tray_state.start_request = Some(request_id);
@@ -1329,6 +1501,7 @@ pub fn intercept_send(
         "mode": mode,
         "text": text_to_send,
         "imagePaths": image_paths,
+        "holdsFirst": true,
     });
     if mode == MODE_NEW {
         start["baseBranch"] = json!(base);
@@ -1378,9 +1551,13 @@ fn intercept_cloud_send(
     if let Some(reason) = crate::menus::cloud_box::refusal(&facts, &picked) {
         return Some(give_back(state, reason));
     }
-    let label = crate::menus::cloud_box::start_label(&picked);
+    let label = crate::menus::cloud_box::start_label(&facts, &picked);
     let tray_state = &mut state.menus.draft_worktree;
     tray_state.status = Some(MoveStatus::Creating { label });
+    tray_state.takes_messages = false;
+    tray_state.first_row = None;
+    tray_state.waited_reads = 0;
+    tray_state.picked_up = true;
     tray_state.cloud_start = true;
     tray_state.cloud_box = None;
     let request_id = state.core.allocate_request_id();
@@ -1520,7 +1697,7 @@ mod tests {
     fn a_running_move_shows_no_detail_and_a_plain_folder_no_where() {
         let mut state = draft_state();
         answered(&mut state, json!({ "mode": "newWorktree" }));
-        let _ = intercept_send(&mut state, "go", &[]).expect("the move");
+        let _ = intercept_send(&mut state, &ChatContext::default(), "go", &[]).expect("the move");
         let shown = tray(&state).expect("tray");
         assert!(shown["where"].is_object());
         assert!(shown["detail"].is_null());
@@ -1548,11 +1725,16 @@ mod tests {
     fn this_folder_sends_as_always_and_a_worktree_send_starts_the_move() {
         let mut state = draft_state();
         answered(&mut state, json!({ "mode": "folder" }));
-        assert!(intercept_send(&mut state, "hello", &[]).is_none());
+        assert!(intercept_send(&mut state, &ChatContext::default(), "hello", &[]).is_none());
 
         let _ = pick(&mut state, &action(json!({ "mode": "newWorktree" })));
-        let effects =
-            intercept_send(&mut state, "SPX-1 fix it", &["/a.png".to_string()]).expect("the move");
+        let effects = intercept_send(
+            &mut state,
+            &ChatContext::default(),
+            "SPX-1 fix it",
+            &["/a.png".to_string()],
+        )
+        .expect("the move");
         let (_, params) = sent_rpc(&effects).expect("start call");
         assert_eq!(
             params,
@@ -1560,6 +1742,7 @@ mod tests {
                 "mode": "newWorktree",
                 "text": "SPX-1 fix it",
                 "imagePaths": ["/a.png"],
+                    "holdsFirst": true,
                 "baseBranch": "main",
             }})
         );
@@ -1574,7 +1757,8 @@ mod tests {
         let mut state = draft_state();
         answered(&mut state, json!({ "mode": "newWorktree" }));
         let context = ChatContext::default();
-        let effects = intercept_send(&mut state, "fix it", &[]).expect("the move");
+        let effects =
+            intercept_send(&mut state, &ChatContext::default(), "fix it", &[]).expect("the move");
         let (request_id, _) = sent_rpc(&effects).expect("start call");
         let effects = settle(
             &mut state,
@@ -1609,12 +1793,162 @@ mod tests {
         assert_eq!(shown["status"]["message"], "Worktree setup command failed.");
     }
 
+    fn told(state: &mut ChatState, request_id: u64, status: Value) -> Vec<Effect> {
+        settle(
+            state,
+            &Event::RpcSettled {
+                request_id,
+                outcome: Box::new(RpcOutcome::Ok {
+                    result: json!({ "move": status }),
+                }),
+            },
+            &ChatContext::default(),
+        )
+    }
+
+    /// A chat whose first message makes its worktree, on a gxserver that takes later ones along.
+    fn moving_state() -> ChatState {
+        let mut state = draft_state();
+        answered(&mut state, json!({ "mode": "newWorktree" }));
+        let effects =
+            intercept_send(&mut state, &ChatContext::default(), "first", &[]).expect("the move");
+        let (request_id, _) = sent_rpc(&effects).expect("start call");
+        let creating = json!({ "status": "creating", "label": "…", "takesMessages": true });
+        assert!(told(&mut state, request_id, creating).is_empty());
+        state
+    }
+
+    #[test]
+    fn a_message_sent_while_the_worktree_is_made_goes_out_and_says_so() {
+        let mut state = moving_state();
+        assert!(intercept_send(&mut state, &ChatContext::default(), "second", &[]).is_none());
+        let mut call = json!({ "text": "second" });
+        crate::menus::draft_worktree_along::mark(&state, &mut call);
+        assert_eq!(call["withMove"], true);
+        note_first_message(&mut state, true, &[]);
+        assert!(!has_sent(&state), "a failed move still offers a worktree");
+
+        // An older gxserver would give it to this draft's own agent.
+        state.menus.draft_worktree.takes_messages = false;
+        assert!(intercept_send(&mut state, &ChatContext::default(), "second", &[]).is_some());
+    }
+
+    #[test]
+    fn a_failure_gives_later_messages_back_behind_the_first_one() {
+        let mut state = moving_state();
+        let rows = vec![
+            json!({ "id": "q2", "text": "second", "startupSend": true, "paused": true }),
+            json!({ "id": "q3", "text": "third", "startupSend": true, "paused": true }),
+        ];
+        *state.session.queue_prompts = Some(rows.clone());
+        state.menus.draft_worktree.poll_request = Some(99);
+        let failed = json!({ "status": "failed", "message": "No.", "takesMessages": true });
+        let effects = told(&mut state, 99, failed);
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::HostAction { action, params }
+                if action == "submissionFailed" && params["text"] == "first\nsecond\nthird"
+        )));
+        let removed = effects
+            .iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    Effect::SendRpc {
+                        method: ChatRpcMethod::RemoveSessionChatQueuedPrompt,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(removed, 2);
+        // A queue gxserver sent before it removed them does not draw them again.
+        crate::session::apply::apply_server_queue_versioned(&mut state, &rows, Some(7), true);
+        assert_eq!(*state.session.queue_prompts, Some(Vec::new()));
+        assert_eq!(tray(&state).expect("tray")["mode"], MODE_NEW);
+    }
+
+    /// A draft opened with `status` as its move and `rows` waiting in its queue.
+    fn opened(status: Value, rows: Vec<Value>) -> (ChatState, Vec<Effect>) {
+        let mut state = draft_state();
+        answered(&mut state, json!({ "mode": "newWorktree" }));
+        state.menus.draft_worktree.answer.as_mut().expect("answer")["move"] = status;
+        *state.session.queue_prompts = Some(rows);
+        let effects =
+            crate::menus::draft_worktree_along::pick_up(&mut state, &ChatContext::default());
+        (state, effects)
+    }
+
+    #[test]
+    fn a_draft_opened_later_follows_its_move_or_gives_the_messages_back() {
+        let held = |id: &str, text: &str| json!({ "id": id, "text": text, "startupSend": true, "paused": true });
+        let rows = vec![held("q1", "first"), held("q2", "second")];
+
+        let creating = json!({ "status": "creating", "label": "…", "takesMessages": true });
+        let (state, effects) = opened(creating, rows.clone());
+        assert!(effects.is_empty());
+        assert!(state.core.timers.is_armed(POLL_TIMER));
+        assert_eq!(tray(&state).expect("tray")["busy"], true);
+
+        let done = json!({
+            "status": "done", "projectId": "P2", "sessionId": "S2", "takesMessages": true,
+        });
+        let (_, effects) = opened(done, Vec::new());
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::HostAction { action, params }
+                if action == "openAgentSession" && params["sessionId"] == "S2"
+        )));
+
+        // A failed move, and one that ended with a restart of gxserver.
+        let failed = json!({ "status": "failed", "message": "No.", "takesMessages": true });
+        for ended in [failed.clone(), Value::Null] {
+            let (mut state, effects) = opened(ended, rows.clone());
+            assert!(effects.iter().any(|effect| matches!(
+                effect,
+                Effect::HostAction { action, params }
+                    if action == "submissionFailed" && params["text"] == "first\nsecond"
+            )));
+            let again =
+                crate::menus::draft_worktree_along::pick_up(&mut state, &ChatContext::default());
+            assert!(again.is_empty());
+        }
+        let (_, effects) = opened(failed, Vec::new());
+        assert!(effects.is_empty(), "it was given back before");
+    }
+
+    #[test]
+    fn a_finished_move_waits_for_a_picture_and_then_takes_the_typed_text_along() {
+        let mut state = moving_state();
+        state.composer.text = "half a thought".to_string();
+        state.composer.version = Some(crate::composer::queue::DraftVersion {
+            draft_id: "d1".to_string(),
+            revision: 4,
+        });
+        state.composer.pending_attachments = 1;
+        state.menus.draft_worktree.poll_request = Some(98);
+        let done = json!({
+            "status": "done", "projectId": "P2", "sessionId": "S2", "takesMessages": true,
+        });
+        assert!(told(&mut state, 98, done.clone()).is_empty());
+        assert!(state.core.timers.is_armed(POLL_TIMER));
+
+        state.composer.pending_attachments = 0;
+        state.menus.draft_worktree.poll_request = Some(99);
+        let effects = told(&mut state, 99, done);
+        let (_, finish) = sent_rpc(&effects).expect("finish call");
+        assert_eq!(finish["finish"], true);
+        assert_eq!(finish["typed"]["content"], "half a thought");
+        assert_eq!(finish["typed"]["draftVersion"]["revision"], 4);
+    }
+
     #[test]
     fn a_finished_move_opens_the_new_chat_and_closes_the_draft() {
         let mut state = draft_state();
         answered(&mut state, json!({ "mode": "existingWorktree" }));
         let _ = pick(&mut state, &action(json!({ "worktreeKey": "k-old" })));
-        let effects = intercept_send(&mut state, "carry on", &[]).expect("the move");
+        let effects =
+            intercept_send(&mut state, &ChatContext::default(), "carry on", &[]).expect("the move");
         let (request_id, params) = sent_rpc(&effects).expect("start call");
         assert_eq!(params["start"]["worktreeKey"], "k-old");
         let effects = settle(
@@ -1639,10 +1973,37 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_that_became_a_chat_of_its_own_keeps_what_is_sent_to_it_later() {
+        let mut state = moving_state();
+        state.menus.draft_worktree.poll_request = Some(99);
+        let done = json!({
+            "status": "done", "projectId": "P2", "sessionId": "S2", "takesMessages": true,
+        });
+        let effects = told(&mut state, 99, done);
+        let (request_id, _) = sent_rpc(&effects).expect("finish call");
+        assert!(moving(&state) && !state.pending.sends.is_empty());
+
+        let finished = Event::RpcSettled {
+            request_id,
+            outcome: Box::new(RpcOutcome::Ok {
+                result: json!({ "closed": false, "ownChat": true }),
+            }),
+        };
+        settle(&mut state, &finished, &ChatContext::default());
+
+        assert!(!moving(&state) && state.pending.sends.is_empty() && tray(&state).is_none());
+        let mut call = json!({ "text": "for this one" });
+        crate::menus::draft_worktree_along::mark(&state, &mut call);
+        assert_eq!(call.get("withMove"), None);
+        assert!(intercept_send(&mut state, &ChatContext::default(), "x", &[]).is_none());
+    }
+
+    #[test]
     fn an_existing_worktree_must_be_picked_before_sending() {
         let mut state = draft_state();
         answered(&mut state, json!({ "mode": "existingWorktree" }));
-        let effects = intercept_send(&mut state, "go", &[]).expect("refused");
+        let effects =
+            intercept_send(&mut state, &ChatContext::default(), "go", &[]).expect("refused");
         assert!(sent_rpc(&effects).is_none());
         assert_eq!(
             tray(&state).expect("tray")["status"]["message"],
@@ -1711,7 +2072,8 @@ mod tests {
     fn a_move_into_a_worktree_keeps_the_tray_for_its_progress_and_its_failure() {
         let mut state = draft_state();
         answered(&mut state, json!({ "mode": "newWorktree" }));
-        let effects = intercept_send(&mut state, "fix it", &[]).expect("the move");
+        let effects =
+            intercept_send(&mut state, &ChatContext::default(), "fix it", &[]).expect("the move");
         note_first_message(&mut state, false, &effects);
         assert_eq!(
             tray(&state).expect("progress")["status"]["state"],
@@ -1749,7 +2111,7 @@ mod tests {
         assert_eq!(current["projectName"], "notes");
         assert_eq!(current["mode"], MODE_FOLDER);
         assert_eq!(current["segments"], json!([]));
-        assert!(intercept_send(&mut state, "hello", &[]).is_none());
+        assert!(intercept_send(&mut state, &ChatContext::default(), "hello", &[]).is_none());
     }
 
     #[test]

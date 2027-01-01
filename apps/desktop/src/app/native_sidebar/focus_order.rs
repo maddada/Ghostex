@@ -58,32 +58,17 @@ pub(crate) struct UnbuiltSpan {
     /// Each row's top and height in unscaled pixels.
     pub(crate) tops: Rc<[f32]>,
     pub(crate) heights: Rc<[f32]>,
-    pub(crate) rows: SpanRows,
+    pub(crate) sessions: Rc<[Arc<NativeSidebarSession>]>,
     /// The rows in view, which the list built.
     pub(crate) built: Range<usize>,
     /// The focused row, built wherever it is (session_list.rs).
     pub(crate) kept: Option<usize>,
 }
 
-/// What the rows of a span are called.
-pub(crate) enum SpanRows {
-    Sessions(Rc<[Arc<NativeSidebarSession>]>),
-    /// Each row's only stop, or none (native_sidebar/flow/).
-    #[cfg_attr(ghostex_web, allow(dead_code))]
-    Named(Arc<[Option<SharedString>]>),
-}
-
 impl UnbuiltSpan {
     fn unbuilt(&self) -> impl Iterator<Item = usize> + '_ {
-        let rows = match &self.rows {
-            SpanRows::Sessions(sessions) => sessions.len(),
-            SpanRows::Named(names) => names.len(),
-        };
-        (0..rows).filter(|index| {
-            !self.built.contains(index)
-                && self.kept != Some(*index)
-                && !matches!(&self.rows, SpanRows::Named(names) if names[*index].is_none())
-        })
+        (0..self.sessions.len())
+            .filter(|index| !self.built.contains(index) && self.kept != Some(*index))
     }
 
     fn bounds(&self, index: usize) -> Bounds<Pixels> {
@@ -95,13 +80,7 @@ impl UnbuiltSpan {
 
     /// The row's first stop (the row) and its last (its coordinator fold button, when it has one).
     fn keys(&self, index: usize) -> (SharedString, SharedString) {
-        let session = match &self.rows {
-            SpanRows::Sessions(sessions) => &sessions[index],
-            SpanRows::Named(names) => {
-                let name = names[index].clone().unwrap_or_default();
-                return (name.clone(), name);
-            }
-        };
+        let session = &self.sessions[index];
         let first = session_stop_key(&session.session_id);
         let last = super::decorations::coordinator_fold_button(session)
             .map(|_| coordinator_fold_stop_key(&session.session_id))
@@ -214,6 +193,19 @@ impl SidebarFocusStops {
         Some(self.scale.get())
             .filter(|scale| *scale > 0.0)
             .unwrap_or(1.0)
+    }
+
+    /// The row drawn under `pointer`, the whole row where a button of its own is there too; without
+    /// one, the focused row.
+    pub(super) fn pressed_row(&self, pointer: Option<Point<Pixels>>) -> Option<Bounds<Pixels>> {
+        let Some(pointer) = pointer else {
+            return self.focused.borrow().as_ref().map(|stop| stop.bounds);
+        };
+        let drawn = self.drawn.borrow();
+        let under = drawn.iter().filter(|stop| stop.bounds.contains(&pointer));
+        under
+            .map(|stop| stop.bounds)
+            .max_by(|a, b| a.size.width.as_f32().total_cmp(&b.size.width.as_f32()))
     }
 
     /// A Project list's rows this frame.
@@ -475,16 +467,8 @@ impl GhostexGpuiApp {
             // Enter on a session row: after the row's own click, which selected the session once,
             // the keyboard follows the session it opened.
             .when(session_row, |element| {
-                element.on_click(cx.listener(|_, event: &gpui::ClickEvent, window, cx| {
-                    if let gpui::ClickEvent::Keyboard(click) = event
-                        && click.button == gpui::KeyboardButton::Enter
-                    {
-                        cx.defer_in(window, |app, window, cx| {
-                            if app.native_sidebar_stop_focused(window) {
-                                app.sidebar_keyboard_open_session_surface(window, cx);
-                            }
-                        });
-                    }
+                element.on_click(cx.listener(|app, event: &gpui::ClickEvent, window, cx| {
+                    app.sidebar_keyboard_follow_opened(event, window, cx);
                 }))
             });
         let focused = stops.focused.clone();

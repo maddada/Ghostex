@@ -622,25 +622,61 @@ pub struct ActiveProject<'a> {
     pub project_id: &'a str,
 }
 
-/// Where the New thread picker starts: the filtered repository when the filter is exactly one,
-/// else the project you have open, else the first project of the list.
+/// Where New session starts while no chat is open and the filter shows exactly one repository: the
+/// machine the repository starts on ([`default_machine`]), or one the filter picks. `None` leaves
+/// it to the caller's own start.
+///
+/// Only a pick of the filter's Projects counts. Machine and Space picks and the text search can
+/// leave one project on screen too, but they name no project, so nothing is guessed from them. A
+/// pick that names nothing here (its project is hidden, or its machine is away) is one the list
+/// doesn't show either ([`UnifiedFilter::within`]), so it doesn't count.
+///
+/// CDXC:Sidebar 2026-12-24 DECISION:
+/// User, asked what New session should do while the sidebar shows one project: "only when no chat is open". An open chat's project always wins; with no chat open and one project in the filter, New session starts there instead of in No project. With several projects picked it starts as it did. Supersedes the part of the 2026-11-03 decision (Q1182) by which one filtered repository won over the open chat's project.
+/// SEE-ALSO: apps/desktop/src/app/gx_store/unified_new_session.rs (`new_session_group`, the desktop and the web build), apps/mobile/app/src/contract/unified/choices.ts (`filteredNewSessionTarget`, the phone's copy).
+pub fn filtered_new_session_target(
+    filter: &UnifiedFilter,
+    choices: &[UnifiedProjectChoice],
+) -> Option<UnifiedNewSessionTarget> {
+    let mut picked = choices
+        .iter()
+        .filter(|choice| filter.repos.contains(&choice.repo_key));
+    let choice = picked.next()?;
+    if picked.next().is_some() {
+        return None;
+    }
+    let machine_picks = choices
+        .iter()
+        .flat_map(|choice| &choice.machines)
+        .any(|machine| filter.machines.contains(&machine.machine_id));
+    let starts = |machine: &&UnifiedChoiceMachine| {
+        machine.connected && (!machine_picks || filter.machines.contains(&machine.machine_id))
+    };
+    let machine = choice
+        .selected_machine()
+        .filter(starts)
+        .or_else(|| choice.machines.iter().find(starts))?;
+    Some(UnifiedNewSessionTarget {
+        repo_key: choice.repo_key.clone(),
+        machine_id: machine.machine_id.clone(),
+        project_id: machine.project_id.clone(),
+    })
+}
+
+/// The project a new session aims at among `choices`: the project you have open, on its machine,
+/// else the one filtered repository ([`filtered_new_session_target`]), else the list's first
+/// project.
 ///
 /// CDXC:Sidebar 2026-11-03 DECISION:
-/// User (Q1182 "open", Q1181 "per-project"): the picker starts on the project of the session you have open, on that session's machine, so another session here stays one press. With the filter on exactly one repository it starts there instead: on the machine you have open when that project is yours, else on the repository's own start (`default_machine`). Nothing is activated on the way (CDXC:Sidebar 2026-10-31 WHY below), and the picker's top row and Run on row change the project and the machine before anything starts. This supersedes Q847's rule that only the filtered repository was aimed at and that the machine was changed after the draft opened.
+/// User (Q1182 "open", Q1181 "per-project"): it starts on the project of the session you have open, on that session's machine, so another session here stays one press. What the filter does is 2026-12-24 above.
 ///
 /// CDXC:Sidebar 2026-10-31 WHY:
-/// User: "Fix the stray-session bug". The button used to activate the filtered project first, and activating a project with no sessions starts its default agent (gx_store_activate_project), so one press could leave a stray session in that project beside the one the picker then started.
+/// User: "Fix the stray-session bug". The button used to activate the filtered project first, and activating a project with no sessions starts its default agent (gx_store_activate_project), so one press could leave a stray session in that project beside the one it then started.
 pub fn unified_new_session_target(
     filter: &UnifiedFilter,
     choices: &[UnifiedProjectChoice],
     active: Option<ActiveProject<'_>>,
 ) -> Option<UnifiedNewSessionTarget> {
-    let target =
-        |choice: &UnifiedProjectChoice, machine: &UnifiedChoiceMachine| UnifiedNewSessionTarget {
-            repo_key: choice.repo_key.clone(),
-            machine_id: machine.machine_id.clone(),
-            project_id: machine.project_id.clone(),
-        };
     // The open project, when its repository is listed on that machine.
     let here = active.and_then(|active| {
         let choice = choices
@@ -656,20 +692,16 @@ pub fn unified_new_session_target(
                 project_id: active.project_id.to_string(),
             })
     });
-    if filter.repos.len() == 1 {
-        let repo_key = filter.repos.first()?;
-        if let Some(choice) = choices.iter().find(|choice| &choice.repo_key == repo_key) {
-            if let Some(here) = here.as_ref().filter(|here| &here.repo_key == repo_key) {
-                return Some(here.clone());
-            }
-            return Some(target(choice, choice.selected_machine()?));
-        }
-    }
-    if here.is_some() {
-        return here;
-    }
-    let first = choices.first()?;
-    Some(target(first, first.selected_machine()?))
+    here.or_else(|| filtered_new_session_target(filter, choices))
+        .or_else(|| {
+            let first = choices.first()?;
+            let machine = first.selected_machine()?;
+            Some(UnifiedNewSessionTarget {
+                repo_key: first.repo_key.clone(),
+                machine_id: machine.machine_id.clone(),
+                project_id: machine.project_id.clone(),
+            })
+        })
 }
 
 /// The filter once a session has started in `repo_key` on `machine_id` (in the Space

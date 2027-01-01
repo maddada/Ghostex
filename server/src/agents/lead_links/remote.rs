@@ -316,9 +316,8 @@ pub fn note_remote_lead_send(
     }
     let now = now_iso();
     let _ = update_remote_lead_link(db, &remote, |entry| {
-        if entry.owed_since.is_none() {
-            entry.owed_since = Some(now);
-        }
+        // Always the newest message: a report on its way settles only what was owed when it left.
+        entry.owed_since = Some(now);
         entry.reported_prompt_key = None;
         entry.reported_quiet_since = None;
     });

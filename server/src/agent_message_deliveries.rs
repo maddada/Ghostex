@@ -38,6 +38,10 @@ pub struct WatchedSend {
     pub recipient: SessionKey,
     pub needles: Vec<String>,
     pub sent_at_ms: i64,
+    /// Creation time or most recent release from a queue / `--with-next` hold, so a send held or
+    /// queued past `MAX_UNQUEUED_WATCH_AGE_MS` still gets a full post-release confirmation window
+    /// (bounded by [`WATCH_FOR_MS`] on `sent_at_ms`).
+    pub updated_at_ms: i64,
 }
 
 impl WatchedSend {
@@ -142,7 +146,7 @@ pub fn waiting_sends(db: &Connection) -> Vec<WatchedSend> {
     let Ok(mut statement) = db.prepare(
         r#"
         SELECT senderProjectId, senderSessionId, sendRequestId, projectId, sessionId, needles,
-               sentAtMs
+               sentAtMs, updatedAtMs
         FROM agent_message_deliveries
         WHERE state = 'waiting' AND sentAtMs >= ?1
         ORDER BY sentAtMs
@@ -158,10 +162,96 @@ pub fn waiting_sends(db: &Connection) -> Vec<WatchedSend> {
                 recipient: (row.get(3)?, row.get(4)?),
                 needles: serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default(),
                 sent_at_ms: row.get(6)?,
+                updated_at_ms: row.get(7)?,
             })
         })
         .map(|rows| rows.filter_map(Result::ok).collect())
         .unwrap_or_default()
+}
+
+/// Durably refreshes `updatedAtMs` when `--with-next` notes are released for `(project_id,
+/// session_id)`, giving each released watch a fresh post-release window across restarts and
+/// between watcher ticks.
+pub fn note_released_with_next(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    send_request_ids: &[&str],
+) {
+    if send_request_ids.is_empty() {
+        return;
+    }
+    let now = now_ms();
+    for send_request_id in send_request_ids {
+        let _ = db.execute(
+            r#"
+            UPDATE agent_message_deliveries
+            SET updatedAtMs = ?4
+            WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3 AND state = 'waiting'
+            "#,
+            params![project_id, session_id, send_request_id, now],
+        );
+    }
+}
+
+/// Durably refreshes `updatedAtMs` on waiting deliveries whose needles match a queued prompt
+/// being released from `session_chat_queued_prompts`, so queued sends released after
+/// `MAX_UNQUEUED_WATCH_AGE_MS` keep a post-release confirmation window across restarts and
+/// between watcher ticks.
+pub fn note_released_queued_prompt(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    normalized_text: &str,
+) {
+    if normalized_text.is_empty() {
+        return;
+    }
+    let Ok(mut statement) = db.prepare(
+        r#"
+        SELECT senderProjectId, senderSessionId, sendRequestId, needles
+        FROM agent_message_deliveries
+        WHERE state = 'waiting' AND projectId = ?1 AND sessionId = ?2
+        "#,
+    ) else {
+        return;
+    };
+    let matching: Vec<(String, String, String)> = statement
+        .query_map(params![project_id, session_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .map(|rows| {
+            rows.flatten()
+                .filter_map(|(sp, ss, id, needles_json)| {
+                    let needles: Vec<String> =
+                        serde_json::from_str(&needles_json).unwrap_or_default();
+                    crate::coordinators::holds_message(normalized_text, &needles)
+                        .then_some((sp, ss, id))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    drop(statement);
+    if matching.is_empty() {
+        return;
+    }
+    let now = now_ms();
+    for (sender_project, sender_session, send_request_id) in matching {
+        let _ = db.execute(
+            r#"
+            UPDATE agent_message_deliveries
+            SET updatedAtMs = ?4
+            WHERE senderProjectId = ?1 AND senderSessionId = ?2 AND sendRequestId = ?3
+              AND state = 'waiting'
+            "#,
+            params![sender_project, sender_session, send_request_id, now],
+        );
+    }
 }
 
 /// Marks every send still waiting past [`WATCH_FOR_MS`] untracked and returns the senders whose

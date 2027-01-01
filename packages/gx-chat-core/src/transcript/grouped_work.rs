@@ -10,7 +10,7 @@
 //!
 //! CDXC:SessionChat 2026-11-07 WHY: the line is timed from its first turn's opener to the latest end of its turns, a wake-up counting only its reply (`presentation::turn_times`), the way a prompt's own label runs on through its OMP wake-ups (`turn_worked_label`, 2026-11-03). Adding up each turn's own span dropped the wait between a reply and its wake-up that the label counts on purpose, so the same reply read "1m 16s" in Default and "16s" in Reduced; adding up the labels would count the wake-ups twice. So the line never reads shorter than any of its turns.
 //!
-//! CDXC:SessionChat 2026-11-07 SEE-ALSO: apps/desktop/src/app/native_chat/ (desktop and web) and apps/mobile/app/src/chat/ (phone) draw `grouped-work`; `extras/transcript_search.rs` reads its fold for Find; `transcript/rows.rs` (`without_worked_time`) relabels the newest one "Previous turn".
+//! CDXC:SessionChat 2026-11-07 SEE-ALSO: apps/desktop/src/app/native_chat/ (desktop and web) and apps/mobile/app/src/chat/ (phone) draw `grouped-work`; `extras/transcript_search.rs` reads its fold for Find.
 
 use serde_json::Value;
 
@@ -155,6 +155,7 @@ fn merge(run: Vec<TranscriptItem>, hidden: Option<&[String]>) -> TranscriptItem 
         turns.push(GroupedTurn {
             work_start: turn_start,
             unread: tally.unread,
+            worked_on: tally.worked_on,
             label: turn_label,
             id: turn_id,
             deferred,
@@ -228,6 +229,7 @@ fn merge(run: Vec<TranscriptItem>, hidden: Option<&[String]>) -> TranscriptItem 
             started_ms: started,
             ended_ms: ended,
             extends_to_ms: ended,
+            worked_on: false,
             unread: false,
             tool_calls,
             sent_calls,
@@ -260,6 +262,8 @@ fn reply_calls(
             "actionContent",
             "copyText",
             "images",
+            "sounds",
+            "mediaFiles",
             "questions",
             "sentMessages",
             "gbotCards",
@@ -364,17 +368,6 @@ pub fn hide_work(
                 keeps_live_row(message, live, finished_before, before.contains(&at))
             }
             // The Summary view's running turn: its "Active work" fold holds the same rows.
-            TranscriptItem::Summary { work, .. } => {
-                let rows: Vec<Option<&Value>> = work.iter().map(|row| Some(&**row)).collect();
-                let before = before_question(&rows, live);
-                let mut place = 0usize;
-                work.retain_mut(|message| {
-                    let at = place;
-                    place += 1;
-                    keeps_live_row(message, live, finished_before, before.contains(&at))
-                });
-                true
-            }
             _ => true,
         }
     });
@@ -419,55 +412,8 @@ pub fn hide_live_calls(items: &mut Vec<TranscriptItem>, live: &std::collections:
     };
     items.retain_mut(|item| match item {
         TranscriptItem::Message { message } => keep(message),
-        TranscriptItem::Summary { work, .. } => {
-            work.retain_mut(|message| keep(message));
-            true
-        }
         _ => true,
     });
-}
-
-/// The Summary view under Agent work Reduced and Quiet, where the running turn's "Active work"
-/// starts shut: every row of it that needs the user (`chat_look::needs_the_user`: a question, an
-/// approval, a picture, a card) joins the rows drawn in full under the prompt (`cards`, which the
-/// fold leaves out), in the order they came, with its calls as one quiet line. Runs once the
-/// waiting call is marked and Quiet has hidden the rest. Marking a waiting call opens the fold
-/// around it (`approval_wait::mark_waiting_call`); once its row is drawn here the fold goes back
-/// to shut, so an approval never opens the earlier work beside it.
-///
-/// CDXC:SessionChat 2026-11-09 WHY: the summary turn only hoisted fenced forms, pages and charts (`turns::content_rows`), which was enough while the running fold started open; shut, it also hid one-click answers in a sentence, shared pictures and approvals, which must surface at once (the 2026-11-08 decision on `chat_look::needs_the_user`).
-pub fn keep_in_view_while_shut(items: &mut [TranscriptItem]) {
-    for item in items {
-        let TranscriptItem::Summary {
-            active: true,
-            work,
-            work_open,
-            cards,
-            ..
-        } = item
-        else {
-            continue;
-        };
-        if work.iter().any(|row| waits_on_approval(row)) {
-            *work_open = false;
-        }
-        let id = |row: &crate::document::ProjectedMessage| row["id"].as_str().map(str::to_string);
-        let carded: Vec<Option<String>> = cards.iter().map(id).collect();
-        let mut kept: Vec<crate::document::ProjectedMessage> = work
-            .iter()
-            .filter(|row| carded.contains(&id(row)) || needs_the_user(row))
-            .map(|row| {
-                let mut row = row.clone();
-                if let Value::Object(fields) = std::sync::Arc::make_mut(&mut row) {
-                    fields.insert("toolsShowAllRows".into(), Value::Bool(false));
-                }
-                row
-            })
-            .collect();
-        let shown: Vec<Option<String>> = kept.iter().map(id).collect();
-        kept.extend(cards.drain(..).filter(|card| !shown.contains(&id(card))));
-        *cards = kept;
-    }
 }
 
 /// [`hide_work`] for one row: whether it stays, and what of it.
@@ -660,16 +606,5 @@ fn work_button(time: Option<&str>, tools: usize, files: usize) -> String {
         "Worked".to_string()
     } else {
         parts.join(" \u{b7} ")
-    }
-}
-
-/// `button` without its leading time, for the newest reply while the working card shows that time
-/// (`rows::without_worked_time`): "5 tools · 2 files", or `heading` ("Previous turn", "Worked" in a
-/// one-turn chat) when only the time was there.
-pub(crate) fn without_time(button: &str, time: &str, heading: &str) -> String {
-    match button.strip_prefix(time) {
-        Some("") => heading.to_string(),
-        Some(rest) => rest.strip_prefix(" \u{b7} ").unwrap_or(rest).to_string(),
-        None => button.to_string(),
     }
 }

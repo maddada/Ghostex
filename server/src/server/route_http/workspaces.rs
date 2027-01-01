@@ -153,11 +153,11 @@ pub(super) async fn route_workspaces_http(
     Ok(match endpoint.path.as_str() {
         "/api/readWorkspaces" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, _, _| {
+                body_json,
+                move |_, db, _, _| {
                     read_sidebar_workspaces(db)
                         .map(|workspaces| json!({ "sidebarWorkspaces": workspaces }))
                 },
@@ -171,11 +171,11 @@ pub(super) async fn route_workspaces_http(
                 return Ok(refused);
             }
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
+                body_json,
+                move |_, db, params, _| {
                     let _event_sequence = lock_presentation_event_sequence(&state)?;
                     let current = read_sidebar_workspaces(db)?;
                     refuse_other_trackers(params)?;
@@ -193,20 +193,22 @@ pub(super) async fn route_workspaces_http(
             {
                 return Ok(refused);
             }
+            let handler_state = state.clone();
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
-                    let _event_sequence = lock_presentation_event_sequence(&state)?;
+                body_json,
+                move |_, db, params, _| {
+                    let _event_sequence = lock_presentation_event_sequence(&handler_state)?;
                     let current = read_sidebar_workspaces(db)?;
                     let workspace_id = required_workspace(&current, params)?;
                     refuse_other_trackers(params)?;
                     let next = update_workspace_in(&current, &workspace_id, params)?;
+                    crate::accounts::membership::refuse_apart_in_personal(db, &current, &next)?;
                     let workspaces = write_sidebar_workspaces(db, &next)?;
                     if workspaces != current {
-                        broadcast_workspaces(&state, db, &workspaces)?;
+                        broadcast_workspaces(&handler_state, db, &workspaces)?;
                     }
                     Ok(json!({ "workspaceId": workspace_id, "sidebarWorkspaces": workspaces }))
                 },
@@ -221,39 +223,51 @@ pub(super) async fn route_workspaces_http(
             {
                 return Ok(refused);
             }
+            let handler_state = state.clone();
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
-                    let (workspaces, workspace_id) = presentation_write(&state, db, |events| {
-                        let current = read_sidebar_workspaces(db)?;
-                        let workspace_id = required_workspace(&current, params)?;
-                        let next = delete_workspace_in(&current, &workspace_id)?;
-                        let workspaces = write_sidebar_workspaces(db, &next)?;
-                        if crate::workspaces::workspaces_feature_enabled() {
-                            events.push(json!({"type":"sidebarWorkspacesChanged","sidebarWorkspaces":workspaces}));
-                        }
-                        if let Some(spaces) =
-                            rehome_sidebar_spaces_for_workspaces(db, Some(&workspace_id), &[])?
-                        {
-                            queue_spaces(&state, events, spaces);
-                        }
-                        let changed =
-                            reapply_workspace_defaults(repository, &workspaces, DEFAULT_WORKSPACE_ID)?;
-                        queue_workspace_projects(events, repository, &changed)?;
-                        Ok((workspaces, workspace_id))
-                    })?;
+                body_json,
+                move |repository, db, params, _| {
+                    let (workspaces, workspace_id) =
+                        presentation_write(&handler_state, db, |events| {
+                            let current = read_sidebar_workspaces(db)?;
+                            let workspace_id = required_workspace(&current, params)?;
+                            let next = delete_workspace_in(&current, &workspace_id)?;
+                            crate::accounts::membership::refuse_apart_in_personal(
+                                db, &current, &next,
+                            )?;
+                            let workspaces = write_sidebar_workspaces(db, &next)?;
+                            if crate::workspaces::workspaces_feature_enabled() {
+                                events.push(json!({"type":"sidebarWorkspacesChanged","sidebarWorkspaces":workspaces}));
+                            }
+                            if let Some(spaces) =
+                                rehome_sidebar_spaces_for_workspaces(db, Some(&workspace_id), &[])?
+                            {
+                                queue_spaces(&handler_state, events, spaces);
+                            }
+                            let changed = reapply_workspace_defaults(
+                                repository,
+                                &workspaces,
+                                DEFAULT_WORKSPACE_ID,
+                            )?;
+                            queue_workspace_projects(events, repository, &changed)?;
+                            Ok((workspaces, workspace_id))
+                        })?;
+                    crate::server::inbox_http::publish_mutes(&handler_state);
                     let _ = store_linear_api_key(
-                        &state.paths,
+                        &handler_state.paths,
                         LinearKeyScope::Workspace(&workspace_id),
                         None,
                     );
                     // Its Jira sign-in goes with it: nothing would show or remove it afterwards.
-                    let _ =
-                        crate::work_mode::store_jira_credential(&state.paths, &workspace_id, None);
-                    delete_workspace_instructions_file(&state.paths, &workspace_id);
+                    let _ = crate::work_mode::store_jira_credential(
+                        &handler_state.paths,
+                        &workspace_id,
+                        None,
+                    );
+                    delete_workspace_instructions_file(&handler_state.paths, &workspace_id);
                     Ok(json!({ "workspaceId": workspace_id, "sidebarWorkspaces": workspaces }))
                 },
             )
@@ -268,11 +282,11 @@ pub(super) async fn route_workspaces_http(
                 return Ok(refused);
             }
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
+                body_json,
+                move |_, db, params, _| {
                     let workspaces = read_sidebar_workspaces(db)?;
                     if params.contains_key("workspaceId") {
                         let workspace_id = required_workspace(&workspaces, params)?;
@@ -326,11 +340,11 @@ pub(super) async fn route_workspaces_http(
                 return Ok(refused);
             }
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
+                body_json,
+                move |_, db, params, _| {
                     let workspaces = read_sidebar_workspaces(db)?;
                     let workspace_id = required_workspace(&workspaces, params)?;
                     let content = params
@@ -358,13 +372,14 @@ pub(super) async fn route_workspaces_http(
             {
                 return Ok(refused);
             }
+            let handler_state = state.clone();
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
-                    presentation_write(&state, db, |events| {
+                body_json,
+                move |repository, db, params, _| {
+                    let moved = presentation_write(&handler_state, db, |events| {
                         let project_id = match required_text(params, "projectId") {
                             Ok(project_id) => project_id,
                             // `ghostex workspace move-project` names the project by id, name or folder.
@@ -384,7 +399,7 @@ pub(super) async fn route_workspaces_http(
                             &workspace_id,
                         )?;
                         if !changed.is_empty() {
-                            leave_old_workspace_groups(&state, db, &changed, events)?;
+                            leave_old_workspace_groups(&handler_state, db, &changed, events)?;
                         }
                         queue_workspace_projects(events, repository, &changed)?;
                         Ok(json!({
@@ -392,7 +407,10 @@ pub(super) async fn route_workspaces_http(
                             "workspaceId": workspace_id,
                             "movedProjectIds": changed,
                         }))
-                    })
+                    })?;
+                    // It left the Spaces of the workspace it was in, a muted one among them.
+                    crate::server::inbox_http::publish_mutes(&handler_state);
+                    Ok(moved)
                 },
             )
             .await;
@@ -406,11 +424,11 @@ pub(super) async fn route_workspaces_http(
                 return Ok(refused);
             }
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
+                body_json,
+                move |_, db, params, _| {
                     let machine_id = required_text(params, "machineId")?;
                     let _event_sequence = lock_presentation_event_sequence(&state)?;
                     let current = read_sidebar_workspaces(db)?;
@@ -436,11 +454,11 @@ pub(super) async fn route_workspaces_http(
                 return Ok(refused);
             }
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
+                body_json,
+                move |_, db, params, _| {
                     let machine_id = required_text(params, "machineId")?;
                     let project_id = required_text(params, "projectId")?;
                     let _event_sequence = lock_presentation_event_sequence(&state)?;
@@ -579,7 +597,7 @@ fn queue_workspace_projects(
 /// Callers hold the presentation event sequencer. Nothing is sent while the Workspaces built-in
 /// extension is off: clients then hold no workspaces document, and one frame would bring the tile
 /// back.
-fn broadcast_workspaces(
+pub(crate) fn broadcast_workspaces(
     state: &AppState,
     db: &rusqlite::Connection,
     workspaces: &Value,

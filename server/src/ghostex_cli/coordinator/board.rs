@@ -24,7 +24,7 @@ const USAGE: &str =
     "Usage: ghostex coordinator board [add|move|note|done|drop] … (see ghostex coordinator --help)";
 
 /// Each group's heading, in the board's order.
-const HEADINGS: [(&str, &str); 8] = [
+const HEADINGS: [(&str, &str); 9] = [
     ("ideas", "Backlog"),
     ("later", "To do"),
     ("needs", "Needs you"),
@@ -32,6 +32,7 @@ const HEADINGS: [(&str, &str); 8] = [
     ("hold", "On hold"),
     // The `moving` group, read as In progress (see the CDXC DECISION in server/src/coordinators/board.rs).
     ("moving", "In progress"),
+    ("idle", "Not being worked on"),
     ("done", "Done today"),
     ("removed", "Removed"),
 ];
@@ -58,20 +59,8 @@ pub(super) fn board(parsed: &ParsedArgs) -> CliResult<()> {
     // marked as gxserver stores it ("Yes*,No").
     if let Some(answers) = flag_text(&parsed.flags, "answers") {
         let recommended = flag_text(&parsed.flags, "recommended").unwrap_or_default();
-        let marked = answers
-            .split(',')
-            .map(str::trim)
-            .filter(|answer| !answer.is_empty())
-            .map(|answer| {
-                let answer = answer.trim_end_matches('*');
-                if answer.eq_ignore_ascii_case(&recommended) {
-                    format!("{answer}*")
-                } else {
-                    answer.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(",");
+        let marked = crate::coordinators::mark_answers(&answers, &recommended, false)
+            .map_err(CliError::Other)?;
         params.insert("answers".into(), json!(marked));
     }
     if parsed.flags.truthy("untested") {
@@ -190,7 +179,8 @@ fn item_equivalent(verb: &str, name: &str, params: &Map<String, Value>) -> Optio
             Some((_, reason)) if !reason.is_empty() => {
                 format!("{base} edit {item} --status {reason}")
             }
-            _ => format!("{base} edit {item} --status later"),
+            Some(_) => format!("{base} edit {item} --status later"),
+            None => return None,
         },
         _ => return None,
     })

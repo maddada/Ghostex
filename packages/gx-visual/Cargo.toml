@@ -11,6 +11,8 @@ name = "ghostex_gx_visual"
 path = "src/lib.rs"
 
 [dependencies]
+# Times of day as Settings > General > Time format says (its `clock` module: pure, no I/O).
+ghostex-i18n = { path = "../i18n" }
 serde = { version = "1", features = ["derive"] }
 # `preserve_order` keeps an object's key order: a table built from row objects takes its columns
 # from the first row's keys in the order the agent wrote them, and Vega-Lite rows keep theirs.

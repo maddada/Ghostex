@@ -64,7 +64,7 @@ pub type SessionChatQueueWaker = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 
 /// Posts `(project, session, body)` to the notification bell when the session's head row has been
 /// stuck on a missing input box for five minutes (`INPUT_BOX_STUCK_AFTER_MS`), once per row.
-pub type SessionChatQueueStuckNotifier = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+pub type SessionChatQueueStuckNotifier = Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync>;
 
 /// Reloads the agent of `(project, session)` for its head row `prompt` held on a missing input box
 /// (held_reload.rs); the scheduler awaits it under the session's delivery claim. Answers false when
@@ -147,8 +147,9 @@ struct NotedWait {
 struct StuckReport {
     /// The row's words.
     text: String,
-    /// The bell notification's body.
+    /// The full coordinator report and the shorter notification without a terminal excerpt.
     body: String,
+    visible: String,
     /// The cached screen the words quote.
     screen: Vec<String>,
 }
@@ -250,6 +251,9 @@ pub(crate) struct SessionChatTranscriptGate {
     /// When a negative (`None`) resolution last ran for `identity`, so callers polling every
     /// 2 seconds do not re-scan agent homes while a conversation still has no file on disk.
     negative_resolved_at: Option<std::time::Instant>,
+    /// The last `lifecycle` read, kept while the transcript file `(len, mtime)` and rewind
+    /// generation are unchanged so idle sessions skip global tail-cache locks and re-reads.
+    lifecycle: Option<CachedTranscriptLifecycle>,
     /// The last `tail` read, kept while the transcript file is unchanged.
     tail: Option<CachedTranscriptTail>,
 }
@@ -263,10 +267,19 @@ pub(crate) struct TranscriptTail {
     pub messages: Vec<crate::session_chat::SessionChatMessage>,
 }
 
+struct CachedTranscriptLifecycle {
+    path: PathBuf,
+    /// The file's length and modification time when it was read.
+    stamp: (u64, Option<std::time::SystemTime>),
+    rewinds: u64,
+    lifecycle: Option<crate::session_chat::SessionChatTurnLifecycle>,
+}
+
 struct CachedTranscriptTail {
     path: PathBuf,
     /// The file's length and modification time when it was read.
     stamp: (u64, Option<std::time::SystemTime>),
+    rewinds: u64,
     limit: usize,
     tail: TranscriptTail,
 }
@@ -278,25 +291,87 @@ impl SessionChatTranscriptGate {
             .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Working)
     }
 
+    /// [`Self::is_working`] reading only mirror files already on disk (never asks OpenCode over
+    /// HTTP).
+    #[track_caller]
+    pub(crate) fn is_working_local(&mut self, session: &Value) -> bool {
+        self.lifecycle_local(session)
+            .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Working)
+    }
+
     /// The newest turn's lifecycle in the session's transcript, `None` without one.
+    /// Gated by `(len, mtime)` (and rewind generation) so unchanged transcripts cost one `stat`.
     #[track_caller]
     pub(crate) fn lifecycle(
         &mut self,
         session: &Value,
     ) -> Option<crate::session_chat::SessionChatTurnLifecycle> {
-        let (transcript_agent, path) = self.resolve(session)?;
-        // No transcript on disk yet: agent hooks are the only signal, and they already said idle.
-        match read_session_chat_tail_page(
-            transcript_agent,
-            &path,
-            SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
-            None,
-        )
-        .as_deref()
-        {
-            Ok(SessionChatTailPage::Page { lifecycle, .. }) => lifecycle.clone(),
-            _ => None,
+        self.lifecycle_with(session, true)
+    }
+
+    /// [`Self::lifecycle`] without asking OpenCode's service over HTTP.
+    #[track_caller]
+    pub(crate) fn lifecycle_local(
+        &mut self,
+        session: &Value,
+    ) -> Option<crate::session_chat::SessionChatTurnLifecycle> {
+        self.lifecycle_with(session, false)
+    }
+
+    #[track_caller]
+    fn lifecycle_with(
+        &mut self,
+        session: &Value,
+        refresh_opencode: bool,
+    ) -> Option<crate::session_chat::SessionChatTurnLifecycle> {
+        let (transcript_agent, path) = self.resolve_with(session, refresh_opencode)?;
+        let stamp = std::fs::metadata(&path)
+            .map(|metadata| (metadata.len(), metadata.modified().ok()))
+            .ok()?;
+        let rewinds = crate::session_chat_rewind_state::session_chat_pending_rewind_generation();
+        if let Some(cached) = self.lifecycle.as_ref() {
+            if cached.path == path && cached.stamp == stamp && cached.rewinds == rewinds {
+                return cached.lifecycle.clone();
+            }
         }
+        if let Some(cached) = self.tail.as_ref() {
+            if cached.path == path && cached.stamp == stamp && cached.rewinds == rewinds {
+                self.lifecycle = Some(CachedTranscriptLifecycle {
+                    path,
+                    stamp,
+                    rewinds,
+                    lifecycle: cached.tail.lifecycle.clone(),
+                });
+                return cached.tail.lifecycle.clone();
+            }
+        }
+        // No transcript on disk yet: agent hooks are the only signal, and they already said idle.
+        let page = if refresh_opencode {
+            read_session_chat_tail_page(
+                transcript_agent,
+                &path,
+                SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
+                None,
+            )
+        } else {
+            read_session_chat_tail_page_local(
+                transcript_agent,
+                &path,
+                SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
+                None,
+            )
+        };
+        let lifecycle = match page.as_deref() {
+            Ok(SessionChatTailPage::Page { lifecycle, .. }) => lifecycle.clone(),
+            _ => return None,
+        };
+        self.lifecycle = Some(CachedTranscriptLifecycle {
+            path,
+            stamp,
+            rewinds,
+            lifecycle: lifecycle.clone(),
+        });
+        lifecycle
     }
 
     /// The newest `limit` messages and the newest turn's lifecycle, read again only when the
@@ -304,17 +379,41 @@ impl SessionChatTranscriptGate {
     /// watcher that looks at many idle sessions every tick: an unchanged file costs one `stat`.
     #[track_caller]
     pub(crate) fn tail(&mut self, session: &Value, limit: usize) -> Option<&TranscriptTail> {
-        let (transcript_agent, path) = self.resolve(session)?;
+        self.tail_with(session, limit, true)
+    }
+
+    /// [`Self::tail`] without asking OpenCode's service over HTTP: reads only the mirror file
+    /// already on disk.
+    #[track_caller]
+    pub(crate) fn tail_local(&mut self, session: &Value, limit: usize) -> Option<&TranscriptTail> {
+        self.tail_with(session, limit, false)
+    }
+
+    #[track_caller]
+    fn tail_with(
+        &mut self,
+        session: &Value,
+        limit: usize,
+        refresh_opencode: bool,
+    ) -> Option<&TranscriptTail> {
+        let (transcript_agent, path) = self.resolve_with(session, refresh_opencode)?;
         let stamp = std::fs::metadata(&path)
             .map(|metadata| (metadata.len(), metadata.modified().ok()))
             .ok()?;
+        let rewinds = crate::session_chat_rewind_state::session_chat_pending_rewind_generation();
         let fresh = self.tail.as_ref().is_some_and(|cached| {
-            cached.path == path && cached.stamp == stamp && cached.limit == limit
+            cached.path == path
+                && cached.stamp == stamp
+                && cached.rewinds == rewinds
+                && cached.limit == limit
         });
         if !fresh {
-            let tail = match read_session_chat_tail_page(transcript_agent, &path, limit, None)
-                .as_deref()
-            {
+            let page = if refresh_opencode {
+                read_session_chat_tail_page(transcript_agent, &path, limit, None)
+            } else {
+                read_session_chat_tail_page_local(transcript_agent, &path, limit, None)
+            };
+            let tail = match page.as_deref() {
                 Ok(SessionChatTailPage::Page {
                     lifecycle,
                     messages,
@@ -325,9 +424,16 @@ impl SessionChatTranscriptGate {
                 },
                 _ => return None,
             };
+            self.lifecycle = Some(CachedTranscriptLifecycle {
+                path: path.clone(),
+                stamp,
+                rewinds,
+                lifecycle: tail.lifecycle.clone(),
+            });
             self.tail = Some(CachedTranscriptTail {
                 path,
                 stamp,
+                rewinds,
                 limit,
                 tail,
             });
@@ -335,19 +441,21 @@ impl SessionChatTranscriptGate {
         self.tail.as_ref().map(|cached| &cached.tail)
     }
 
-    /// The session's transcript agent and file (`resolve`), for a reader that pages through more
-    /// than the newest rows (coordinators/turn_work.rs).
-    pub(crate) fn transcript(
+    /// The session's transcript agent and file (`resolve_with` without OpenCode HTTP), for a
+    /// reader under coordinator locks that pages through more than the newest rows
+    /// (`coordinators/turn_work.rs`).
+    pub(crate) fn transcript_local(
         &mut self,
         session: &Value,
     ) -> Option<(crate::session_chat::SessionChatTranscriptAgent, PathBuf)> {
-        self.resolve(session)
+        self.resolve_with(session, false)
     }
 
     /// The session's transcript agent and file, resolved once per conversation identity.
-    fn resolve(
+    fn resolve_with(
         &mut self,
         session: &Value,
+        refresh_opencode: bool,
     ) -> Option<(crate::session_chat::SessionChatTranscriptAgent, PathBuf)> {
         let agent = session_text(session, "agentId").or_else(|| runtime_text(session, "agentName"));
         let agent_icon = session
@@ -372,7 +480,12 @@ impl SessionChatTranscriptGate {
             .then(|| self.path.clone())
             .flatten()
             .filter(|path| path.is_file());
+        // Local OpenCode lookup is a single `stat()` on the mirror path; never hide a freshly
+        // mirrored file behind the 2-second negative cache after the background refresher writes it.
+        let use_negative_cache = refresh_opencode
+            || transcript_agent != crate::session_chat::SessionChatTranscriptAgent::OpenCode;
         if cached.is_none()
+            && use_negative_cache
             && !cfg!(test)
             && self.identity == identity
             && self.path.is_none()
@@ -405,12 +518,24 @@ impl SessionChatTranscriptGate {
                 }
                 // CDXC:Coordinators 2026-11-10 WHY:
                 // So is OpenCode's (session_chat_opencode/mirror.rs, written from OpenCode's service on each read). On 11.2.2 nothing read the service for a thread whose TUI plugin was silent, so after its turn ended the mirror still said working, the coordinator's supervisor kept the thread Working and reported "no new output" 8 minutes later instead of its finished turn (GitHub #538, a comment from 2026-11-10). The read is cached and refetched only when OpenCode reports a change.
-                if transcript_agent == crate::session_chat::SessionChatTranscriptAgent::OpenCode {
+                // CDXC:Coordinators 2026-12-30 WHY:
+                // Callers under coordinator locks and on the supervisor pass use the `_local`
+                // methods (`refresh_opencode = false`) so a slow OpenCode history never holds up
+                // other coordinators or reports; `coordinator_runtime/opencode_mirrors.rs` keeps
+                // those mirror files current in its own background task instead.
+                if refresh_opencode
+                    && transcript_agent == crate::session_chat::SessionChatTranscriptAgent::OpenCode
+                {
                     crate::session_chat_opencode::refresh_for_path(&path);
                 }
                 Some(path)
             }
-            None => resolve_session_chat_transcript_path(
+            None if refresh_opencode => resolve_session_chat_transcript_path(
+                transcript_agent,
+                agent_session_id.as_deref(),
+                agent_session_path.as_deref(),
+            ),
+            None => resolve_session_chat_transcript_path_local(
                 transcript_agent,
                 agent_session_id.as_deref(),
                 agent_session_path.as_deref(),
@@ -577,16 +702,26 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Delivering;
         }
+        // Deleted: its messages wait as they are until an Undo, or go with it.
+        if crate::session_delete::is_deleted(project_id, session_id) {
+            self.reset_gate(key);
+            return Assessment::Skip;
+        }
         // Hold queued messages (including coordinator thread reports) while a Terminal <-> Native
         // switch is cycling the provider so the scheduler never races a duplicate wake against it.
-        if crate::acp::channel::is_switching(project_id, session_id) {
+        // The same while Retry starts a slow agent again, or while a Native rewind is in flight.
+        if crate::acp::channel::is_switching(project_id, session_id)
+            || crate::session_chat_slow_start::retrying(project_id, session_id)
+            || crate::session_chat_rewind::rewind_in_flight(project_id, session_id)
+        {
             self.reset_gate(key);
+            self.restart_wait_clock(key);
             let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
             return snapshot
                 .deliverable_head()
                 .map_or(Assessment::Skip, |head| hold(head, WaitReason::Starting));
         }
-        let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
+        let Ok(Some(session)) = repository.get_shared_session(project_id, session_id) else {
             self.reset_gate(key);
             return Assessment::Skip;
         };
@@ -618,6 +753,26 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
             let head = snapshot.deliverable_head();
+            if crate::session_chat_queue_hold::held(project_id, session_id) {
+                return head.map_or(Assessment::Skip, |head| {
+                    hold(head, asleep_wait_reason(Some(&session)))
+                });
+            }
+            // A sleeping chat bound to a removed account with no usable saved replacement cannot
+            // wake until the user clicks "Use this computer's login" or switches accounts. Hold
+            // waiting messages cleanly instead of failing wake attempts.
+            if lifecycle.as_deref() == Some("sleeping")
+                && head.is_some()
+                && crate::accounts::removed_account::blocks_without_replacement(
+                    repository, &session,
+                )
+            {
+                let stays = crate::accounts::removed_account::waits_with(repository, &session)
+                    .unwrap_or_default();
+                return head.map_or(Assessment::Skip, |head| {
+                    hold(head, WaitReason::removed(stays))
+                });
+            }
             return match not_running_head(lifecycle.as_deref(), head) {
                 NotRunningHead::CheckWake(id) => {
                     if self.composer_holds.wake_check_due(key, id, now) {
@@ -718,20 +873,29 @@ impl SessionChatQueueRuntime {
                 && !crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id)
             {
                 crate::session_chat_model_selection::saw_agent_working(&selection.id);
-                crate::session_chat_model_selection_alert::forget_first_failure(
-                    project_id,
-                    session_id,
-                    &selection.id,
-                );
+                if selection.failing_since > 0 {
+                    crate::session_chat_model_selection::reset_failing_since(
+                        db,
+                        project_id,
+                        session_id,
+                        &selection.id,
+                    );
+                }
                 return head.map_or(Assessment::Skip, |head| hold(head, WaitReason::ModelChange));
             }
             // A busy pick's longer wait (session_chat_model_selection.rs `busy_retry`) ends once a
             // message waits behind it: the message waits at most about 7.5 s for the next try, or
             // about 90 s for a queued chat message once the pick has been busy for 30 minutes, and a
             // pick that met Codex's running turn is tried once more when the session stops working
-            // (`busy_wait_ends_early`).
-            let wait_ms = selection.retry_at - now.timestamp_millis();
-            if wait_ms > 0
+            // (`busy_wait_ends_early`). Never sleep past the 30-second failure limit.
+            let now_ms = now.timestamp_millis();
+            let deadline_reached = crate::session_chat_model_selection::failure_deadline_reached(
+                selection.failing_since,
+                now_ms,
+            );
+            let wait_ms = selection.retry_at - now_ms;
+            if !deadline_reached
+                && wait_ms > 0
                 && !crate::session_chat_model_selection::busy_wait_ends_early(
                     &selection.id,
                     &snapshot,
@@ -975,10 +1139,19 @@ impl SessionChatQueueRuntime {
         */
         if account_recovery_waiting(&session) {
             self.reset_gate(key);
+            let recovery = &session["runtimeSettings"]["accountRecovery"];
             return hold(
                 head,
-                if crate::accounts::limit_hold::waits_at_limit(&session) {
+                if let Some(stays) =
+                    crate::accounts::removed_account::waits_with(repository, &session)
+                {
+                    WaitReason::removed(stays)
+                } else if crate::accounts::limit_hold::waits_at_limit(&session) {
                     WaitReason::AtLimit(crate::accounts::limit_hold::RowWaitsFor::Account)
+                } else if recovery["trigger"].as_str() == Some("loginExpired")
+                    && recovery["status"].as_str() != Some("retrying")
+                {
+                    WaitReason::MissingLogin
                 } else {
                     WaitReason::AccountRecovery
                 },
@@ -1009,10 +1182,20 @@ impl SessionChatQueueRuntime {
         (Tab, `--queue`, answers with the setting on) still waits for the turn to end: the
         2026-09-04 "one attention" rule above is narrowed to rows queued on purpose.
         */
-        let working = !prompt_waits && presentation_activity(&session, generated_at) == "working";
+        // CDXC:SessionChat 2026-12-24 WHY: a chat counts as working everywhere while its subagents run (the 2026-09-28 DECISION in presentation/session_attributes.rs), and this gate read that status, so a row for the next stop also waited through every stop the lead made meanwhile. A coordinator that always has background agents held eight of the user's answers for up to four hours under "Delivers when the current reply ends.", though its replies had ended many times. Only the queue looks at the lead's own turn; the status stays as decided.
+        let background_only = !prompt_waits && only_background_work_runs(&session, generated_at);
+        let working = !prompt_waits
+            && !background_only
+            && presentation_activity(&session, generated_at) == "working";
         if !gateway_idle
             && !agent_gone
-            && !(working && startup_composer_ready && (!acp_session || acp_mid_turn_ready))
+            // A row a restart cut off reads the transcript before it goes (`deliver_once`), which
+            // may not have a message the agent still holds for the end of its turn.
+            && !(working
+                && startup_composer_ready
+                && !head.after_restart
+                && (!acp_session || acp_mid_turn_ready))
+            && !background_only
             && (prompt_waits || !session_chat_queue_activity_is_deliverable(&session, generated_at))
         {
             self.reset_gate(key);
@@ -1099,6 +1282,13 @@ impl SessionChatQueueRuntime {
             return hold(head, WaitReason::AgentExited);
         }
         if let Some(notice) = notice {
+            if notice.account_removed_blocking() {
+                self.reset_gate(key);
+                return hold(
+                    head,
+                    WaitReason::removed(notice.removed_account_stays.clone()),
+                );
+            }
             if let Some(reason) = sign_in_wait(repository, &session, &notice) {
                 self.reset_gate(key);
                 return hold(head, reason);
@@ -1155,7 +1345,7 @@ impl SessionChatQueueRuntime {
 
         CDXC:SessionChat 2026-10-29 DECISION:
         User: "i came back to my pc all these were paused and waiting since yesterday.... and as soon as i switched to terminal on your session then things started flowing. this is crazy bad. please fix this." The coordinator (S90:P3lv0:G1pif) sat idle from 02:14 to 10:09 UTC with page answers, a message and thread reports queued. The head row was an ordinary queued row, and this gate read only the cached screen verdict, which (by everything logged) said Claude's input box was unreadable (Claude repaints only cells it thinks changed, so a frame damaged by a grid resize stays damaged on an idle Claude). Only a held startup send got a fresh look and the redraw (held_redraw.rs); no capture, redraw or write reached the session for eight hours, until the terminal view's resize repainted Claude.
-        Asked "Should a queued message show in the chat why it is still waiting?" (Q752), the user answered "show reason" and added "and please self heal better...... this should never happen again". So a row this gate holds climbs a ladder, every step logged in session-chat-send-failures.jsonl (thresholds and reasons in wait_reason.rs): a cached verdict never holds a row on its own (the first tick it would, the screen is read fresh, then every 2 s easing to 15 s); at 20 s Claude gets a Ctrl+L (`sessionChatQueueRedrewClaude`, once a minute); at 45 s any agent gets a one-row resize and back, which is what the terminal view did (`sessionChatQueueResizedForRepaint`, every two minutes, repaint_nudge.rs); at a minute the row says why it waits and is logged (`sessionChatQueueHeldForInputBox`); at three minutes it goes to the send path anyway (`sessionChatQueueLastResort`), whose own fresh capture, repaint and dialog and question guards decide, and which marks it Not sent with the reason and Retry after two more minutes of finding no box. A startup send keeps waiting instead of Not sent (the 2026-10-11 DECISION in session_chat_send_wake.rs). Every reason a row waits for is shown on it after a minute, and a watchdog hands a row held five minutes by a gate that should have let it go, on a session idle by every signal, to the same last resort (`sessionChatQueueWatchdog`).
+        Asked "Should a queued message show in the chat why it is still waiting?" (Q752), the user answered "show reason" and added "and please self heal better...... this should never happen again". So a row this gate holds climbs a ladder, every step logged in session-chat-send-failures.jsonl (thresholds and reasons in wait_reason.rs): a cached verdict never holds a row on its own (the first tick it would, the screen is read fresh, then every 2 s easing to 15 s); at 20 s Claude gets a Ctrl+L (`sessionChatQueueRedrewClaude`, once a minute); at 45 s any agent gets a one-row resize and back, which is what the terminal view did (`sessionChatQueueResizedForRepaint`, every two minutes, repaint_nudge.rs); at a minute the row says why it waits and is logged (`sessionChatQueueHeldForInputBox`); at three minutes it goes to the send path anyway (`sessionChatQueueLastResort`), whose own fresh capture, repaint and dialog and question guards decide, and which marks it Not sent with the reason and Retry after two more minutes of finding no box. A startup send keeps waiting instead of Not sent (the 2026-10-11 DECISION in session_chat_send_wake.rs). Every reason a row waits for is shown on it after a minute (since 2026-12-28 a slow start is the exception, after 15 seconds: the DECISION in session_chat_slow_start.rs), and a watchdog hands a row held five minutes by a gate that should have let it go, on a session idle by every signal, to the same last resort (`sessionChatQueueWatchdog`).
         */
         // A gone agent's shell is no input box that will ever come back on its own: the send path
         // restarts the agent and waits for its box (the 2026-11-11 WHY above).
@@ -1172,8 +1362,10 @@ impl SessionChatQueueRuntime {
             if self.composer_holds.screen_read_due(key, &head.id, now) {
                 (self.compacting_refresher)(project_id, session_id, composer_agent.as_deref());
             }
-            // Every gate above has passed, so the agent is idle by every other signal.
+            // Every gate above has passed, so the agent is idle by every other signal, except
+            // that its subagents may still run, which a reload would end.
             if waited >= INPUT_BOX_RELOAD_AFTER_MS
+                && !background_only
                 && self.claim_input_box_reload(key, &head.id, now)
             {
                 return reload(head);
@@ -1232,6 +1424,15 @@ impl SessionChatQueueRuntime {
                 .max(delivered_at.unwrap_or_default())
         });
         now.signed_duration_since(since).num_milliseconds() >= SESSION_CHAT_QUEUE_STABILITY_MS
+    }
+
+    /// The head row waits anew: its agent is being started again.
+    fn restart_wait_clock(&self, key: &str) {
+        if let Ok(mut gates) = self.gates.lock() {
+            if let Some(gate) = gates.get_mut(key) {
+                gate.head_wait = None;
+            }
+        }
     }
 
     fn reset_gate(&self, key: &str) {
@@ -1397,7 +1598,7 @@ fn not_running_head<'a>(
         Some(head) if head.startup_send => NotRunningHead::CheckWake(&head.id),
         Some(head)
             if lifecycle == Some("sleeping")
-                && crate::session_chat_send_wake::wakes_sleeping_session_for(&head.created_at) =>
+                && crate::session_chat_send_wake::prompt_wakes_sleeping_session(head) =>
         {
             NotRunningHead::HoldAndWake(&head.id)
         }
@@ -1425,7 +1626,9 @@ fn notice_fails_a_row(notice: &crate::session_chat_notice::SessionChatTerminalNo
 fn startup_notice_wait(
     notice: &crate::session_chat_notice::SessionChatTerminalNotice,
 ) -> Option<WaitReason> {
-    if notice.missing_login() || (notice.sign_in.is_some() && notice.blocks_input()) {
+    if notice.account_removed_blocking() {
+        Some(WaitReason::removed(notice.removed_account_stays.clone()))
+    } else if notice.missing_login() || (notice.sign_in.is_some() && notice.blocks_input()) {
         Some(WaitReason::MissingLogin)
     } else if notice.start_failed() {
         Some(WaitReason::StartFailed)
@@ -1438,9 +1641,10 @@ fn startup_notice_wait(
     }
 }
 
-/// What a row waits for while the agent's account has to be ready again, or `None`. A chat on the
-/// computer's own login has no account to recover: it waits for the sign-in (CDXC:AgentProviders
-/// 2026-12-15 in session_chat_own_login.rs).
+/// What a row waits for while the agent's account has to be ready again, or `None`. Once a chat
+/// waits on the user's own sign-in (own-login card, `needsAttention`, or auto-switch off) the row
+/// says "Sign in to send this."; while Ghostex is moving a saved-account chat by itself it stays
+/// `AccountRecovery`.
 fn sign_in_wait(
     repository: &DomainRepository<'_>,
     session: &Value,
@@ -1449,10 +1653,19 @@ fn sign_in_wait(
     if !crate::accounts::recovery::holds_queue(repository, session, notice) {
         return None;
     }
-    if notice.sign_in_error()
-        && crate::session_chat_own_login::uses_own_claude_login(repository, session)
-    {
-        Some(WaitReason::MissingLogin)
+    if notice.sign_in_error() {
+        let needs_user_sign_in = notice.sign_in.is_some()
+            || crate::session_chat_own_login::uses_own_claude_login(repository, session)
+            || session
+                .pointer("/runtimeSettings/accountRecovery/status")
+                .and_then(Value::as_str)
+                == Some("needsAttention")
+            || !crate::accounts::recovery::recovery_retries(repository, session, true);
+        Some(if needs_user_sign_in {
+            WaitReason::MissingLogin
+        } else {
+            WaitReason::AccountRecovery
+        })
     } else if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT {
         Some(WaitReason::AtLimit(
             crate::accounts::limit_hold::RowWaitsFor::Account,
@@ -1464,6 +1677,14 @@ fn sign_in_wait(
 
 /// An account switch or recovery is under way, which owns the session's next input.
 fn account_recovery_waiting(session: &Value) -> bool {
+    if matches!(
+        session
+            .pointer("/runtimeSettings/accountSwitch/phase")
+            .and_then(Value::as_str),
+        Some("switching" | "resuming")
+    ) {
+        return true;
+    }
     matches!(
         session
             .pointer("/runtimeSettings/accountRecovery/status")
@@ -1510,6 +1731,22 @@ pub(crate) fn session_chat_queue_activity_is_deliverable(
         }
         _ => false,
     }
+}
+
+/// Whether the agent's own turn is over and only work it left running makes the session `working`:
+/// its subagents, or background tasks its Stop listed. A message sent now starts its next turn.
+fn only_background_work_runs(session: &Value, generated_at: &str) -> bool {
+    presentation_activity(session, generated_at) == "working"
+        && !crate::session_chat_model_selection::agent_turn_running(session, generated_at)
+        && {
+            let activity = session.pointer("/runtimeSettings/agentActivity");
+            let stored = activity
+                .and_then(|activity| activity.get("activity"))
+                .and_then(Value::as_str);
+            stored != Some("attention")
+                || (is_turn_complete_attention(activity)
+                    && crate::agents::session_chat_prompt_setting(session).is_none())
+        }
 }
 
 /// CDXC:SessionChat 2026-11-07 WHY: GitHub #479: the queue read the session's activity, and

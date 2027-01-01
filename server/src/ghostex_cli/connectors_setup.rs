@@ -17,7 +17,7 @@ use super::connectors::slow;
 use super::rpc::{self, CliError, CliResult};
 
 /// The Connectors chapter of the guide (`ghostex connectors guide`, `ghostex guide connectors`).
-pub(crate) const CONNECTORS_GUIDE_MD: &str = include_str!("guide/connectors.md");
+pub const CONNECTORS_GUIDE_MD: &str = include_str!("guide/connectors.md");
 
 /// How long `--wait` waits for a sign-in when it names no minutes.
 const DEFAULT_WAIT_MINUTES: u64 = 10;
@@ -27,6 +27,7 @@ const POLL_EVERY: Duration = Duration::from_secs(3);
 const SECTIONS: &[(&str, &str)] = &[
     ("map", "connectorsMap"),
     ("services", "connectorsConnectService"),
+    ("start", "connectorsStartWhenUsed"),
     ("composio", "composioSignIn"),
     ("sources", "composioSignIn"),
     ("executor", "executorCli"),
@@ -200,6 +201,22 @@ fn standing(workspace: &Value, service: &Service) -> (bool, String) {
     if service.id == "github" && truthy(workspace, "/cli/gh/signedIn") {
         ways.push("the workspace's gh sign-in".to_string());
     }
+    if service.id == "slack" {
+        let accounts: Vec<String> = workspace
+            .pointer("/claudeSlack/accounts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|account| text(account, "/state") == "signedIn")
+            .map(|account| text(account, "/label").to_string())
+            .collect();
+        if !accounts.is_empty() {
+            ways.push(format!(
+                "Claude accounts signed in to it ({}; other agents don't get it)",
+                accounts.join(", ")
+            ));
+        }
+    }
     let works = !ways.is_empty();
     let mut line = if works {
         format!("connected through {}", ways.join(" and "))
@@ -298,8 +315,8 @@ fn best_way(service: &Service, composio_signed_in: bool) -> (Vec<String>, String
         ),
         "slack" => (
             vec![
-                "Two ways, and Ghostex has no Slack app of its own:".to_string(),
-                "- Each agent's own Slack connector (Claude: claude.ai > Customize > Connectors; Codex and Antigravity: their own connector settings). Works without the Slack admin; set up once per agent.".to_string(),
+                "Two ways:".to_string(),
+                "- On the user's Claude accounts: the user signs each one in under Settings > Connectors > Connect app > Slack, once per workspace and computer. Usually needs no new approval where Slack already allows Claude.".to_string(),
                 "- Composio, once for every agent: the Slack admin must approve Composio's Slack app (or the user is the admin).".to_string(),
                 "Ask the user which. setup puts that question above the chat.".to_string(),
             ],
@@ -565,14 +582,14 @@ pub(super) fn setup(
             }
             let asked = ask_user(
                 "Pick how to connect Slack",
-                "**Each agent's own Slack connector**: works without your Slack admin; connect it once in each agent you use (Claude: claude.ai > Customize > Connectors > Slack; Codex and Antigravity: their own connector settings).\n\n**Composio for every agent**: one setup that every agent in this workspace gets, but your Slack admin must approve Composio's Slack app (or you are the admin).",
-                &["Each agent's own", "Composio for every agent"],
+                "**On your Claude accounts**: you sign each Claude account in to this workspace's Slack, once per computer. Usually needs no new approval where Slack already allows Claude.\n\n**Composio for every agent**: one setup that every agent in this workspace gets, but your Slack admin must approve Composio's Slack app (or you are the admin).",
+                &["On my Claude accounts", "Composio for every agent"],
                 flags,
             )?;
             if !asked {
                 println!("Ask the user which. For Composio: ghostex connectors setup slack --via composio");
             } else {
-                println!("If they pick Composio: ghostex connectors setup slack --via composio. Otherwise tell them where each agent's own Slack connector is (above).");
+                println!("If they pick Composio: ghostex connectors setup slack --via composio. For their Claude accounts, open it for them with `ghostex connectors open services` and point them to Connect app > Slack.");
             }
             Ok(())
         }
@@ -662,7 +679,7 @@ pub(super) fn server_sign_in_step(
         open,
         open_in_browser,
     )?;
-    follow(flags, tag.as_deref(), check, &|| {
+    let signed_in = follow(flags, tag.as_deref(), check, &|| {
         let all =
             rpc::call_gxserver_rpc("/api/readConnectors", &Value::Object(params.clone()), flags)?;
         let signed_in = all
@@ -676,6 +693,10 @@ pub(super) fn server_sign_in_step(
             format!("{name} is connected. Agents in this workspace find its tools with mcp_search_tools.")
         }))
     })?;
+    // The Sign in button reads the exit code: a wait that ran out must not count as done.
+    if !signed_in && wait_minutes(flags).is_some() {
+        return Err(CliError::Other(format!("Nobody signed in to {name} yet.")));
+    }
     Ok(())
 }
 

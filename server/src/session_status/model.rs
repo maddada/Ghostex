@@ -93,6 +93,9 @@ pub(super) struct ActivityState {
     /// focused Ghostex window (GitHub #1312). Kept only while `activity == "attention"`; cleared
     /// automatically when leaving attention or on a fresh attention entry.
     pub(super) quiet_while_viewing: Option<bool>,
+    /// The agent said it waits for the user's permission or answer (user_wait.rs). Unlike the
+    /// attention it came with, looking at the session does not clear it.
+    pub(super) waits_on_user: Option<bool>,
 }
 
 impl ActivityState {
@@ -224,6 +227,13 @@ pub fn compute_activity_update(
             program_status_activity: program_status_activity.clone(),
             reuse_attention_event_id: read_text(params, "reuseAttentionEventId"),
         });
+        next.waits_on_user = next_waits_on_user(
+            &previous,
+            &next,
+            params,
+            event.as_deref(),
+            event_name.as_deref(),
+        );
         if next.activity == "working" && turn_end_keeps_working(params) {
             next.background_only_since = previous
                 .background_only_since
@@ -406,6 +416,14 @@ pub fn update_enters_turn_complete_attention(update: &ActivityUpdate) -> bool {
     update.entered_attention && is_turn_complete_attention(Some(&update.activity))
 }
 
+/// When the agent started the work a stored `agentActivity` is in, or ended with, in epoch ms.
+pub(crate) fn working_started_ms(activity: Option<&Value>) -> Option<i64> {
+    activity?
+        .get("workingStartedAt")
+        .and_then(Value::as_str)
+        .and_then(parse_iso_ms)
+}
+
 /// Turns a finished turn `update` is entering into the state a user's acknowledgement leaves
 /// (idle, seen), so it enters no attention: no dot, no Notifications row, sound or push. The
 /// turn's end time stays its last change. Used for a coordinator's turn that ends while its threads
@@ -417,6 +435,7 @@ pub fn settle_entered_turn_end_as_seen(update: &mut ActivityUpdate) {
     state.is_acknowledged = Some(true);
     state.working_started_at = None;
     state.quiet_while_viewing = None;
+    state.waits_on_user = None;
     update.activity = state.to_value();
     update.entered_attention = false;
 }
@@ -574,6 +593,9 @@ impl ActivityState {
         if self.activity == "attention" && self.quiet_while_viewing == Some(true) {
             output.insert("quietWhileViewing".to_string(), Value::Bool(true));
         }
+        if self.waits_on_user == Some(true) {
+            output.insert("waitsOnUser".to_string(), Value::Bool(true));
+        }
         Value::Object(output)
     }
 }
@@ -586,7 +608,7 @@ fn object_field(value: &Value, key: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn read_text(params: &Map<String, Value>, key: &str) -> Option<String> {
+pub(super) fn read_text(params: &Map<String, Value>, key: &str) -> Option<String> {
     params
         .get(key)
         .and_then(Value::as_str)
@@ -604,6 +626,9 @@ fn read_text_value(value: &Value, key: &str) -> Option<String> {
 /// a custom agent's titles are read by its own family's rules.
 fn session_status_agent_family(session: &Value) -> Option<String> {
     let agent_id = read_text_value(session, "agentId")?;
+    if let Some(family) = ghostex_gx_protocol::agent_presets::preset_agent_family(&agent_id) {
+        return Some(family.to_string());
+    }
     if !agent_id.starts_with("custom-") {
         return Some(agent_id);
     }

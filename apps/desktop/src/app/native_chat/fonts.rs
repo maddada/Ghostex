@@ -71,7 +71,7 @@ const LABEL_WIDTHS_KEPT: usize = 4096;
 /// substitution (ui_fonts.rs `apply_fonts`), which keeps the name, so widths measured before it
 /// applied stayed under the same key: DM Sans widths for wider text, and the where pill sizes its
 /// labels to them. The text system's font generation, which moves with every added font and
-/// substitution, is in the key now. The coordinator dock and its work item rows (work_cards.rs `dock_text_width`, merged from main 2026-11-11) measure through here too.
+/// substitution, is in the key now. The coordinator dock and its work item rows (work_cards/sizes.rs `dock_text_width`, merged from main 2026-11-11) measure through here too.
 pub(crate) fn label_width(
     label: &str,
     font: &str,

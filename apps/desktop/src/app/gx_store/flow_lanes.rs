@@ -1,34 +1,36 @@
-//! Ghostex Flow's lanes on this computer: the list with today's chats in it, and the way to change
-//! it. gx-core's `flow_lanes` decides what the list holds; this reads the saved lanes from this
-//! computer's gxserver, sends edits there and puts both together with the per-computer lists the
-//! Unified sidebar keeps. The sidebar's rows are worked out in flow_sidebar.rs, and
-//! flow_new_chats.rs has the chats made in a lane.
+//! What the strip of Ghostex Flow is worked out from: one lane for each project of Ghostex Classic's
+//! sidebar, with today's chats in it. gx-core's `flow_lanes` decides what the list holds; this puts
+//! the saved places (chat_places.rs) together with the lists of every computer that the Unified
+//! sidebar keeps. flow_new_chats.rs says where a chat goes, flow_scope.rs what the picked Space has.
 //!
 //! Nothing here runs until this window shows Ghostex Flow, and it stops when it goes back to
 //! Classic.
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ghostex_gx_core::flow_lanes::{
-    FlowApplied, FlowChat, FlowDocument, FlowEdit, FlowEditContext, FlowEditor, FlowFiled,
-    FlowHolds, FlowList, FlowNames, FlowSpaceRef, flow_list,
+    FLOW_UNGROUPED, FlowChat, FlowCopies, FlowEdit, FlowEditContext, FlowEditor, FlowHolds,
+    FlowList, FlowNewChats, FlowScope, FlowSpaceRef, flow_list, flow_scope,
 };
-use ghostex_gx_core::{ChangeSummary, SessionKey};
+use ghostex_gx_core::unified_sidebar::unified_space_scope;
+use ghostex_gx_core::{
+    ChangeSummary, MergedProjectRow, PresentationStore, SessionKey, SidebarInputs, SidebarView,
+    merged_projects_as_drawn,
+};
 use gpui::App;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::flow_agent::FlowFindsHost;
-use super::flow_new_chats::FlowNewChatsHost;
-use super::flow_sidebar::FlowSidebarHost;
 use super::host::now_ms;
-use super::rpc::gx_rpc;
-use super::unified_sidebar::unified_machines;
+use super::unified_sidebar::flow_machines;
 use crate::GhostexGpuiApp;
 
-/// What Flow files within this long is told in one notice.
-const FILED_TOGETHER_MS: u64 = 60 * 1000;
+/// The strip of the chats with Ghostex AI, which has a line of its own in the sidebar.
+pub(crate) const GHOSTEX_AI_STRIP: &str = "ghostex-ai";
+/// The strip of the chats without a project.
+pub(crate) const NO_PROJECT_STRIP: &str = FLOW_UNGROUPED;
+
 /// A snooze can end later than a timer should wait at once.
 const LONGEST_WAIT_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -36,37 +38,43 @@ const LONGEST_WAIT_MS: u64 = 24 * 60 * 60 * 1000;
 pub(crate) struct FlowLanesHost {
     /// This window shows Ghostex Flow, so the list is kept up to date.
     running: bool,
-    /// The saved lanes, with an edit on its way to gxserver already in them. `None` until the
-    /// first read answers, so a merged lane never shows as the lanes it was made of.
-    document: Option<FlowDocument>,
+    /// `None` until the saved places are read, so no chat shows in a strip it is not in.
     pub(super) list: Option<Arc<FlowList>>,
     /// Where each open or listed session is in `list`.
     pub(super) places: HashMap<SessionKey, FlowPlace>,
-    /// The newest read or edit sent; an older answer is dropped.
-    request: u64,
     deadline_booked: Option<u64>,
-    /// The lanes changed while the islands were sliding; the list waits for them to stop.
+    /// The list changed while the islands were sliding; it waits for them to stop.
     pub(super) held: bool,
     /// So did something the rows show; it is in the store's changes until then.
     held_update: bool,
-    /// Or only the web pages that have a row.
-    pub(super) held_pages: bool,
-    pub(super) sidebar: FlowSidebarHost,
-    pub(super) new_chats: FlowNewChatsHost,
-    pub(super) finds: FlowFindsHost,
-    /// The chat with Flow this window opened last.
-    pub(super) agent_chat: Option<SessionKey>,
+    /// The sidebar's rows `list` has its order from, and whether they stood without folders.
+    ordered_by: (Vec<MergedProjectRow>, bool),
+    /// What the Space row has picked of them.
+    pub(super) scope: FlowScope,
+    /// Which of the strips of Home the sidebar lists, while its Active projects are picked.
+    pub(super) home_listed: HomeListed,
+    /// When a new chat was asked for that is not there yet.
+    pub(super) asked: Option<Instant>,
 }
 
-/// A chat's id in the list and the lane it is in; `None` in Ungrouped, and for the chats with Flow.
+/// Whether the sidebar lists Ghostex AI and the chats without a project.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct HomeListed {
+    pub(crate) ghostex_ai: bool,
+    pub(crate) no_project: bool,
+}
+
+/// A chat's id in the list and the strip it is in.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FlowPlace {
     pub(crate) chat: String,
-    pub(crate) lane: Option<String>,
+    pub(crate) lane: String,
+    /// The user put it there, or the coordinator it goes with, and it is no strip of its own.
+    pub(crate) brought: bool,
 }
 
 impl GhostexGpuiApp {
-    /// The lanes of every Space and the chats without one, or `None` until they are read.
+    /// The strips of every Space and the chats without a project, or `None` until they are read.
     pub(crate) fn gx_store_flow_list(&self) -> Option<Arc<FlowList>> {
         self.gx_store.flow_lanes.list.clone()
     }
@@ -76,28 +84,22 @@ impl GhostexGpuiApp {
         self.gx_store.flow_lanes.places.get(session)
     }
 
-    /// The lane that has the chats of `lane` now, which may have been merged into another; `None`
-    /// when the list has none.
-    pub(crate) fn gx_store_flow_lane_now(&self, lane: &str) -> Option<String> {
-        let host = &self.gx_store.flow_lanes;
-        let now = host.document.as_ref()?.resolve(lane);
-        Some(host.list.as_ref()?.lane(now)?.id.clone())
-    }
-
-    /// What the Space of `lane` holds; `None` for a lane outside every Space.
+    /// What the Space of `lane` holds; `None` for a lane outside every Space, and for a GBot's.
     pub(crate) fn gx_store_flow_holds_of(&self, lane: &str) -> Option<FlowHolds> {
+        if self.gx_store_flow_list()?.lane(lane)?.is_gbots() {
+            return None;
+        }
         let space = self.gx_store_flow_space_of(lane)?;
         (!space.id.is_empty()).then(|| self.gx_store_flow_space_holds(&space))?
     }
 
     pub(crate) fn gx_store_flow_space_holds(&self, space: &FlowSpaceRef) -> Option<FlowHolds> {
-        let host = &self.gx_store.flow_lanes;
-        let spaces = known_spaces(host.list.as_ref()?);
-        Some(host.document.as_ref()?.space_holds(space, &spaces))
+        let spaces = known_spaces(self.gx_store.flow_lanes.list.as_ref()?);
+        Some(self.gx_store_chat_places()?.space_holds(space, &spaces))
     }
 
-    /// Makes `edits` as one change. The list shows it at once; gxserver saves it, tells the other
-    /// clients and syncs it to the user's other computers. A change that can't be made says why.
+    /// Makes `edits` as one change. It shows at once; gxserver saves it, tells the other clients and
+    /// syncs it to the user's other computers. A change that can't be made says why.
     pub(crate) fn gx_store_edit_flow_lanes(
         &mut self,
         edits: Vec<FlowEdit>,
@@ -122,237 +124,77 @@ impl GhostexGpuiApp {
         undo_beside: Option<Option<String>>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let host = &self.gx_store.flow_lanes;
-        let (Some(document), Some(list)) = (&host.document, &host.list) else {
+        let places = self.gx_store_chat_places();
+        let (Some(places), Some(list)) = (places, &self.gx_store.flow_lanes.list) else {
             return;
         };
         let names = list.names(&edits);
         let token = uuid::Uuid::new_v4().simple().to_string();
         let spaces = known_spaces(list);
-        let shown = document.apply(&edits, &names, &shown_only(&token, &spaces));
-        let change = json!({ "edits": edits, "names": names });
-        self.gx_store_show_flow_change(shown, change, undo_beside, cx);
-    }
-
-    /// The user's answer to Flow's merge suggestions, as one change. `later` is no answer: those
-    /// come back another day.
-    pub(super) fn gx_store_answer_flow_merges(
-        &mut self,
-        yes: Vec<String>,
-        no: Vec<String>,
-        later: Vec<String>,
-        names: FlowNames,
-        row: Option<String>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(document) = &self.gx_store.flow_lanes.document else {
-            return;
-        };
-        let token = uuid::Uuid::new_v4().simple().to_string();
-        // A merge names no Space.
-        let context = shown_only(&token, &[]);
-        let mut shown = document.answer_flow_suggestions(&yes, &no, &names, &context);
-        if let Ok(shown) = &mut shown {
-            shown.document.put_off_flow_suggestions(&later, now_ms());
-        }
-        let answer = json!({ "yes": yes, "no": no, "later": later });
-        let change = json!({ "suggestions": answer, "names": names });
-        self.gx_store_show_flow_change(shown, change, Some(row), cx);
-    }
-
-    /// Shows what a change comes to, and sends it when it comes to anything.
-    fn gx_store_show_flow_change(
-        &mut self,
-        shown: Result<FlowApplied, String>,
-        change: Value,
-        undo_beside: Option<Option<String>>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        match shown {
-            Ok(FlowApplied { document, .. }) => {
-                if self.gx_store.flow_lanes.document.as_ref() == Some(&document) {
-                    return;
-                }
-                self.gx_store.flow_lanes.document = Some(document);
-                self.gx_store_build_flow_list(cx);
-                self.gx_store_send_flow_change(change, undo_beside, cx);
-            }
-            Err(reason) => self.gx_store_flow_change_failed(&reason, cx),
-        }
-    }
-
-    /// Takes back the change `id`, or the last one made on any computer.
-    pub(crate) fn gx_store_undo_flow_change(
-        &mut self,
-        id: Option<&str>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let undo = id.map_or(json!(true), |id| json!(id));
-        self.gx_store_send_flow_change(json!({ "undo": undo }), None, cx);
-    }
-
-    /// Takes back several changes, one after the other in this order. Those changed again since
-    /// stay, and are only told about when nothing came back.
-    pub(crate) fn gx_store_undo_flow_changes(
-        &mut self,
-        ids: Vec<String>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let request = self.gx_store.flow_lanes.next_request();
-        cx.spawn(async move |this, cx| {
-            let (mut undone, mut refused) = (None, None);
-            for id in ids {
-                match gx_rpc(None, "/api/updateFlowLanes", json!({ "undo": id })).await {
-                    Ok(answer) => undone = Some(answer),
-                    Err(error) => refused = Some(error.message),
-                }
-            }
-            let _ = this.update(cx, |this, cx| match (undone, refused) {
-                (Some(answer), _) => this.gx_store_flow_lanes_read(request, &answer, cx),
-                (None, Some(reason)) => this.gx_store_flow_change_failed(&reason, cx),
-                (None, None) => {}
-            });
-        })
-        .detach();
-    }
-
-    fn gx_store_send_flow_change(
-        &mut self,
-        params: Value,
-        undo_beside: Option<Option<String>>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let request = self.gx_store.flow_lanes.next_request();
-        // Several merges at once name too many lanes for one line; the history has them all.
-        let merges = params.pointer("/suggestions/yes").and_then(Value::as_array);
-        let merges = merges.map(Vec::len).filter(|merges| *merges > 1);
-        let several = merges.map(|merges| format!("Merged {merges} groups of lanes"));
-        cx.spawn(async move |this, cx| {
-            let answer = gx_rpc(None, "/api/updateFlowLanes", params).await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(answer) => {
-                    this.gx_store_flow_lanes_read(request, &answer, cx);
-                    let text = |key: &str| Some(answer.get(key)?.as_str()?.to_string());
-                    if let (Some(row), Some(id), Some(said)) =
-                        (undo_beside, text("edit"), several.or(text("text")))
-                    {
-                        this.lanes_undo_record(id, said, row, cx);
-                    }
-                }
-                Err(error) => {
-                    this.gx_store_flow_change_failed(&error.message, cx);
-                    this.gx_store_refresh_flow_lanes(cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn gx_store_flow_change_failed(&mut self, reason: &str, cx: &mut gpui::Context<Self>) {
-        self.dispatch_gpui_workspace_action_toast("error", "Lanes not changed", reason, cx);
-    }
-
-    /// Reads the saved lanes: at the start, when this computer's gxserver is back, and when it says
-    /// they changed (here, in the CLI, or on another computer).
-    pub(super) fn gx_store_refresh_flow_lanes(&mut self, cx: &mut gpui::Context<Self>) {
-        if !self.gx_store.flow_lanes.running {
-            self.gx_store_read_sign_ins(cx);
-            return;
-        }
-        let request = self.gx_store.flow_lanes.next_request();
-        cx.spawn(async move |this, cx| {
-            // While gxserver is away the list stays as it was; its return reads again.
-            if let Ok(answer) = gx_rpc(None, "/api/readFlowLanes", json!({})).await {
-                let _ = this.update(cx, |this, cx| {
-                    this.gx_store_flow_lanes_read(request, &answer, cx);
+        match places.apply(&edits, &names, &shown_only(&token, &spaces)) {
+            Ok(applied) if applied.document == *places => {}
+            Ok(applied) => {
+                self.gx_store_set_chat_places(Some(applied.document), cx);
+                let change = json!({ "edits": edits, "names": names });
+                let beside = undo_beside.map(|row| super::chat_places::ChatPlaceNotice {
+                    row,
+                    ..Default::default()
                 });
+                self.gx_store_send_chat_place(change, beside, cx);
             }
-        })
-        .detach();
-    }
-
-    fn gx_store_flow_lanes_read(
-        &mut self,
-        request: u64,
-        answer: &Value,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let host = &mut self.gx_store.flow_lanes;
-        let Some(wire) = answer.get("flowLanes").filter(|_| host.request == request) else {
-            return;
-        };
-        let read = FlowDocument::from_wire(wire);
-        let filed = host.document.as_ref().map(|was| newly_filed(was, &read));
-        host.document = Some(read);
-        self.gx_store_sign_ins_read(answer, cx);
-        self.gx_store_build_flow_list(cx);
-        self.flow_space_read_accounts(cx);
-        match filed {
-            // Which sign-ins a page opens with was not known until now.
-            None => self.retry_island_pages(cx),
-            Some(filed) if filed.is_empty() => {}
-            Some(filed) => self.show_flow_filed(filed, cx),
+            Err(reason) => self.gx_store_chat_not_moved(&reason, cx),
         }
     }
 
-    /// The store moved, or this window switched between Classic and Flow. Returns whether Flow's
-    /// lanes are what the sidebar draws.
-    pub(super) fn gx_store_flow_sidebar_changed(
+    /// The saved places were read or changed.
+    pub(super) fn gx_store_flow_places_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.gx_store.flow_lanes.running {
+            self.gx_store_build_flow_list(cx);
+        }
+    }
+
+    /// The store moved, or this window switched between Classic and Flow: the strips follow. The
+    /// sidebar itself is Ghostex Classic's in both, and `moved` says that the lists of the computers
+    /// that it draws from did.
+    pub(super) fn gx_store_flow_strips_changed(
         &mut self,
+        moved: bool,
         changes: &ChangeSummary,
         cx: &mut gpui::Context<Self>,
-    ) -> bool {
+    ) {
         self.gx_store_follow_sign_ins(changes, cx);
         if !self.islands_on() {
             if self.gx_store.flow_lanes.running {
-                self.gx_store_stop_flow_sidebar(cx);
-                let host = std::mem::take(&mut self.gx_store.flow_lanes);
-                self.gx_store.flow_lanes = FlowLanesHost {
-                    request: host.request + 1,
-                    // The chats still empty are where they were when Flow comes back.
-                    new_chats: host.new_chats,
-                    ..FlowLanesHost::default()
-                };
-                self.gx_store.unified_sidebar.forget_lanes();
+                self.gx_store.flow_lanes = FlowLanesHost::default();
             }
-            return false;
+            return;
         }
-        let starts = !self.gx_store.flow_lanes.running;
+        let starts = !std::mem::replace(&mut self.gx_store.flow_lanes.running, true);
         if starts {
-            self.gx_store.flow_lanes.running = true;
-            self.native_sidebar.unified = None;
-            self.gx_store_start_flow_sidebar();
-            self.gx_store_refresh_flow_lanes(cx);
+            self.gx_store_read_chat_places(cx);
         }
-        // Without the HUD no row can be drawn, and the lists would miss this change: they start
-        // over once it is back, as the Unified sidebar's do.
-        let Some(hud) = self.gx_store_sidebar_hud() else {
-            self.gx_store.unified_sidebar.forget_lanes();
-            return true;
-        };
-        let menu_host = self.gx_store_menu_host();
-        let store = &mut self.gx_store;
-        let (core, list_inputs) = (&store.core, &store.sidebar_list.last_inputs);
-        let machines = unified_machines(core, list_inputs);
-        let moved = store.unified_sidebar.update_lanes(
-            core,
-            list_inputs,
-            &machines,
-            changes,
-            &menu_host,
-            &hud,
-            now_ms(),
-        );
-        // The chats with Flow are in none of those lists.
-        let moved = moved || self.gx_store_flow_chat_changed(changes);
-        if starts || moved || changes.side_state.any() {
-            // A row may say something new that the list knows nothing of (its shortcut, the time).
-            self.notify_native_sidebar(cx);
+        if starts
+            || moved
+            || self.gx_store_flow_order_changed()
+            || self.gx_store_flow_chat_changed(changes)
+        {
             self.gx_store_build_flow_list(cx);
         } else {
-            self.gx_store_build_flow_rows(cx);
+            self.gx_store_follow_flow_scope(cx);
         }
-        true
+    }
+
+    /// Whether the sidebar has its projects in another order than the strips. A drag there changes no
+    /// computer's own list when it moves a project of another computer.
+    fn gx_store_flow_order_changed(&self) -> bool {
+        let store = &self.gx_store;
+        let (rows, flat) = &store.flow_lanes.ordered_by;
+        *rows != store.sidebar_list.view().merged_project_rows
+            || *flat
+                != active_projects_picked(
+                    store.core.presentation(),
+                    &store.sidebar_list.last_inputs,
+                )
     }
 
     fn gx_store_flow_chat_changed(&self, changes: &ChangeSummary) -> bool {
@@ -382,7 +224,7 @@ impl GhostexGpuiApp {
     /// projects they are longer than a frame, and built within it they held it back.
     pub(crate) fn gx_store_flow_slide_ended(&mut self, cx: &mut gpui::Context<Self>) {
         let host = &self.gx_store.flow_lanes;
-        if host.held || host.held_update || host.held_pages {
+        if host.held || host.held_update {
             cx.spawn(async move |this, cx| {
                 let _ = this.update(cx, |this, cx| this.gx_store_flow_after_slide(cx));
             })
@@ -394,18 +236,11 @@ impl GhostexGpuiApp {
     pub(crate) fn gx_store_flow_after_slide(&mut self, cx: &mut gpui::Context<Self>) {
         let host = &mut self.gx_store.flow_lanes;
         let list = std::mem::take(&mut host.held);
-        let pages = std::mem::take(&mut host.held_pages);
         if std::mem::take(&mut host.held_update) {
             self.gx_store_update_sidebar_list(cx);
         }
-        match list {
-            true => self.gx_store_build_flow_list(cx),
-            false if pages => self.gx_store_build_flow_rows(cx),
-            false => {}
-        }
-        if pages {
-            // The rows know nothing of the icons.
-            self.notify_native_sidebar(cx);
+        if list {
+            self.gx_store_build_flow_list(cx);
         }
     }
 
@@ -415,42 +250,49 @@ impl GhostexGpuiApp {
             return;
         }
         let store = &mut self.gx_store;
-        let Some(document) = &store.flow_lanes.document else {
+        let Some(places_saved) = store.sidebar_list.last_inputs.host.chat_places.clone() else {
             return;
         };
         let (core, list_inputs) = (&store.core, &store.sidebar_list.last_inputs);
         // The computers in Classic's order, this one first: whose place in it a project takes.
-        let views: HashMap<_, _> = store.unified_sidebar.lane_views().collect();
-        let machines = unified_machines(core, list_inputs);
+        let views = store.unified_sidebar.lane_views();
+        let views: HashMap<_, _> = views.map(|view| (view.0, view)).collect();
+        let machines = flow_machines(core, list_inputs);
         let views = machines
             .iter()
-            .filter_map(|(machine, _)| Some((machine, *views.get(machine)?)));
+            .filter_map(|(machine, _)| views.get(machine).copied());
         let presentation = core.presentation();
-        let new_chats = store.flow_lanes.new_chats.listed(|session| {
-            let loaded = presentation.loaded(&session.machine)?;
-            Some(loaded.server_id.clone())
-        });
+        let strips = places_saved.for_strips();
+        let rows = store.sidebar_list.view().merged_project_rows.clone();
+        let flat = active_projects_picked(presentation, list_inputs);
+        let drawn = merged_projects_as_drawn(presentation, list_inputs, &rows, flat);
         let list = flow_list(
             presentation,
             list_inputs,
+            &drawn,
             views,
-            document,
-            &new_chats,
+            &strips,
+            &FlowNewChats::default(),
+            FlowCopies::listed_by(&list_inputs.settings),
             now_ms(),
         );
+        let deadline = list.deadline_ms;
+        store.flow_lanes.ordered_by = (rows, flat);
         store.flow_lanes.places = places(&list);
-        store.flow_lanes.list = Some(Arc::new(list));
-        self.gx_store_build_flow_rows(cx);
+        store.flow_lanes.scope = flow_scope(presentation, list_inputs, &list);
+        store.flow_lanes.home_listed = home_listed(store.sidebar_list.view());
+        let first = store.flow_lanes.list.replace(Arc::new(list)).is_none();
+        self.gx_store_book_flow_deadline(deadline, cx);
         self.islands_follow_lanes(cx);
-        self.gx_store_flow_keep_new_chats(cx);
+        if first {
+            // Whose strip it is, and which sign-ins a page opens with, was not known until now.
+            self.islands_follow_project(cx);
+            self.retry_island_pages(cx);
+        }
     }
 
     /// Builds the list again at `deadline`: the next snoozed chat wakes, or one stops being recent.
-    pub(super) fn gx_store_book_flow_deadline(
-        &mut self,
-        deadline: Option<u64>,
-        cx: &mut gpui::Context<Self>,
-    ) {
+    fn gx_store_book_flow_deadline(&mut self, deadline: Option<u64>, cx: &mut gpui::Context<Self>) {
         let host = &mut self.gx_store.flow_lanes;
         if host.deadline_booked == deadline {
             return;
@@ -478,6 +320,26 @@ impl GhostexGpuiApp {
     }
 }
 
+pub(super) fn home_listed(view: &SidebarView) -> HomeListed {
+    let is_listed = |id: &str| view.order.iter().any(|item| item.id == id);
+    let no_project = view.groups.iter().any(|group| {
+        let project = group.core.project_context.as_ref();
+        project.is_some_and(|project| project.is_no_project) && is_listed(&group.core.group_id)
+    });
+    HomeListed {
+        // A computer without a home project has its own row for it, under every Space.
+        ghostex_ai: !view.home_headers.is_empty()
+            || (view.chiefs.iter())
+                .any(|chief| !view.machines_with_home.contains(&chief.machine_id)),
+        no_project,
+    }
+}
+
+/// Whether the sidebar lists the Active projects, which have no folders.
+fn active_projects_picked(store: &PresentationStore, list_inputs: &SidebarInputs) -> bool {
+    unified_space_scope(store, list_inputs).is_some_and(|scope| scope.is_active_projects())
+}
+
 /// The context of a change shown before gxserver answers; the answer brings the saved one.
 fn shown_only<'a>(token: &'a str, spaces: &'a [FlowSpaceRef]) -> FlowEditContext<'a> {
     FlowEditContext {
@@ -489,53 +351,45 @@ fn shown_only<'a>(token: &'a str, spaces: &'a [FlowSpaceRef]) -> FlowEditContext
     }
 }
 
-impl FlowLanesHost {
-    pub(super) fn running(&self) -> bool {
-        self.running
-    }
-
-    pub(super) fn document(&self) -> Option<&FlowDocument> {
-        self.document.as_ref()
-    }
-
-    fn next_request(&mut self) -> u64 {
-        self.request += 1;
-        self.request
-    }
-}
-
-/// The Spaces the list shows, as saved facts name them.
+/// The Spaces the list shows, as saved facts name them. Home has accounts and apps like the others.
 fn known_spaces(list: &FlowList) -> Vec<FlowSpaceRef> {
     let spaces = list.spaces.iter().map(|at| at.space.clone());
-    spaces.filter(|space| !space.id.is_empty()).collect()
-}
-
-/// What Flow filed by itself in the last minute, the last one first, when `read` has news of it.
-fn newly_filed(was: &FlowDocument, read: &FlowDocument) -> Vec<FlowFiled> {
-    let since = now_ms().saturating_sub(FILED_TOGETHER_MS);
-    let filed = read.filed_by_flow(since);
-    if filed.is_empty() {
-        return filed;
-    }
-    let known = was.filed_by_flow(since);
-    let is_known = |filed: &FlowFiled| known.iter().any(|known| known.edit == filed.edit);
-    match filed.iter().all(is_known) {
-        true => Vec::new(),
-        false => filed,
-    }
+    let spaces = spaces.filter(|space| !space.id.is_empty() && !space.is_home());
+    std::iter::once(FlowSpaceRef::home())
+        .chain(spaces)
+        .collect()
 }
 
 fn places(list: &FlowList) -> HashMap<SessionKey, FlowPlace> {
-    let key = |chat: &FlowChat| chat.row.as_deref()?.key.clone();
-    list.chats()
-        .into_iter()
-        .chain(list.flow_chats().map(|chat| (None, chat)))
-        .filter_map(|(lane, chat)| {
-            let place = FlowPlace {
-                chat: chat.id.clone(),
-                lane: lane.map(|lane| lane.id.clone()),
-            };
-            Some((key(chat)?, place))
-        })
-        .collect()
+    let mut places = HashMap::new();
+    for lane in list.lanes() {
+        // A strip that is one chat's own is where that chat belongs.
+        let lead = lane.coordinator.iter();
+        lead.for_each(|chat| place(&mut places, &lane.id, chat, chat.by_hand && !lane.own));
+        for chat in &lane.chats {
+            place(&mut places, &lane.id, chat, chat.by_hand);
+        }
+    }
+    // One with Flow itself, from before the sidebar was Classic's, has no row there.
+    for chat in list.ghostex_ai.iter().chain(list.flow_chats()) {
+        place(&mut places, GHOSTEX_AI_STRIP, chat, chat.by_hand);
+    }
+    for chat in list.recent.iter().chain(&list.more) {
+        place(&mut places, NO_PROJECT_STRIP, chat, chat.by_hand);
+    }
+    places
+}
+
+fn place(places: &mut HashMap<SessionKey, FlowPlace>, lane: &str, chat: &FlowChat, brought: bool) {
+    if let Some(key) = chat.row.as_deref().and_then(|row| row.key.clone()) {
+        let place = FlowPlace {
+            chat: chat.id.clone(),
+            lane: lane.to_string(),
+            brought,
+        };
+        places.insert(key, place);
+    }
+    for thread in &chat.threads {
+        place(places, lane, thread, brought || thread.by_hand);
+    }
 }

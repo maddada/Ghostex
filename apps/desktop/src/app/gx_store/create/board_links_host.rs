@@ -533,27 +533,7 @@ async fn create_agent_record(
             .or_else(|| text("/session/runtimeSettings/agentSessionPath")),
         zmx_name: text("/session/zmxName"),
     };
-    if let Some(machine_id) = context.remote_machine_id.as_deref() {
-        let sidebar_session_id =
-            SessionKey::remote(machine_id, project_id, &session_id).to_sidebar_session_id();
-        let _ = this.update(cx, |this, cx| {
-            this.dispatch_native_sidebar_ui(
-                json!({ "type": "selectSession", "mode": "focus", "sessionId": sidebar_session_id }),
-                cx,
-            );
-        });
-    } else {
-        let focused = SessionKey::local(project_id, &session_id);
-        let _ = this.update(cx, |this, cx| {
-            this.gx_store_focus_created_session(
-                &focused.project_id,
-                &focused.session_id,
-                false,
-                None,
-                cx,
-            );
-        });
-    }
+    open_made_session(this, cx, context, project_id, &session_id);
     gx_rpc(
         remote.clone(),
         "/api/startSessionProvider",
@@ -645,21 +625,33 @@ pub(super) async fn jump(
         context,
     )
     .await?;
-    if let Some(machine_id) = context.remote_machine_id.as_deref() {
-        let sidebar_session_id = SessionKey::remote(machine_id, &opened_project, &opened_session)
-            .to_sidebar_session_id();
-        let _ = this.update(cx, |this, cx| {
+    open_made_session(this, cx, context, &opened_project, &opened_session);
+    Ok(())
+}
+
+/// Opens a session the board had made, for a user who is still where they asked for it.
+fn open_made_session(
+    this: &App,
+    cx: &mut AsyncApp,
+    context: &BoardContext,
+    project_id: &str,
+    session_id: &str,
+) {
+    let _ = this.update(cx, |this, cx| {
+        let Some(machine_id) = context.remote_machine_id.as_deref() else {
+            let session = SessionKey::local(project_id, session_id);
+            this.gx_store_open_created_session(&context.asked, &session, false, None, cx);
+            return;
+        };
+        let session = SessionKey::remote(machine_id, project_id, session_id);
+        if this.gx_store_still_where_asked(&context.asked, &session) {
+            let id = session.to_sidebar_session_id();
             this.dispatch_native_sidebar_ui(
-                json!({ "type": "selectSession", "mode": "focus", "sessionId": sidebar_session_id }),
+                json!({ "type": "selectSession", "mode": "focus", "sessionId": id }),
                 cx,
             );
-        });
-    } else {
-        let _ = this.update(cx, |this, cx| {
-            this.gx_store_focus_created_session(&opened_project, &opened_session, false, None, cx);
-        });
-    }
-    Ok(())
+        }
+    });
 }
 
 /// `replaceGpuiProjectBoardConversationLinkSession`: macOS `replaceProjectBoardConversationLinkSession`.

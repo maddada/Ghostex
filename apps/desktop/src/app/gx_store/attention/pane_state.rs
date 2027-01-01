@@ -36,7 +36,13 @@ impl GhostexGpuiApp {
                         })
                     })
             });
-        key.and_then(|key| self.gx_store.core.presentation().session(&key))
-            .is_some_and(|session| session.activity.as_str() == "attention")
+        let store = self.gx_store.core.presentation();
+        // No dot in the sidebar, so no line here (server/src/inbox_list/mutes.rs).
+        key.filter(|key| {
+            !(store.machine(&key.machine))
+                .is_some_and(|machine| machine.project_is_muted(&key.project_id))
+        })
+        .and_then(|key| store.session(&key))
+        .is_some_and(|session| session.activity.as_str() == "attention")
     }
 }

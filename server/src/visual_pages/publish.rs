@@ -98,6 +98,51 @@ pub(crate) fn handle_publish_visual_page_http(
                 .collect()
         })
         .unwrap_or_default();
+    // `ghostex show` can say that a page's one question went out as a buttons card (one_question.rs).
+    let mut stays_page = String::new();
+    if params.get("oneQuestionCard").and_then(Value::as_bool) == Some(true) {
+        match super::one_question::publish(
+            state,
+            caller,
+            &title,
+            html,
+            session_ref,
+            source,
+            &replaces,
+        ) {
+            Ok(card) => {
+                if let Some(about) = text("about") {
+                    let _ = super::card_pages::note_made(state, caller, about, &card.id, &title);
+                }
+                if let Some(purpose) =
+                    text("purpose").and_then(crate::coordinators::LinkPurpose::parse)
+                {
+                    super::store::note_page_purpose(&state.paths.root_dir, &card.id, purpose);
+                }
+                crate::telemetry::feature_used("live_page", "one_question_card", Some("cli"));
+                crate::library::note_published(&card.id);
+                return routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(
+                        request_id,
+                        json!({
+                            "id": &card.id,
+                            "title": title,
+                            "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{}", card.id),
+                            "questionCard": {
+                                "tag": card.tag,
+                                "answers": card.answers,
+                                "coordinator": card.coordinator,
+                                "linked": card.linked,
+                            },
+                        }),
+                    ),
+                );
+            }
+            Err(why) => stays_page = why,
+        }
+    }
     let outcome = match publish_page_detailed(
         state,
         Some(caller),
@@ -106,7 +151,7 @@ pub(crate) fn handle_publish_visual_page_http(
         session_ref,
         source,
         awaits_seen,
-        !keep_local,
+        keep_local,
         &replaces,
     ) {
         Ok(outcome) => outcome,
@@ -125,6 +170,9 @@ pub(crate) fn handle_publish_visual_page_http(
         }
     };
     let id = outcome.id;
+    // `ghostex show --about <page>#<card>`: the page a card asked for (card_pages.rs).
+    let about =
+        text("about").map(|about| super::card_pages::note_made(state, caller, about, &id, &title));
     // `ghostex show --purpose <word>`: what the page is for, read by a Finished card linking it
     // (coordinators/link_purpose.rs). An unknown word is refused by the CLI and ignored here.
     if let Some(purpose) = text("purpose").and_then(crate::coordinators::LinkPurpose::parse) {
@@ -154,11 +202,19 @@ pub(crate) fn handle_publish_visual_page_http(
     // Here, not in `publish_page`: forward.rs also calls that to copy a thread's page to its
     // coordinator, which is not another page. Only the `ghostex` CLI calls this route.
     crate::telemetry::feature_used("live_page", "published", Some("cli"));
+    if session_ref.is_some() {
+        crate::achievements::note(state, "show-me");
+    }
+    super::picture_maker::published(&state.paths, &id);
+    crate::library::note_published(&id);
     let mut payload = json!({
-        "id": id,
+        "id": &id,
         "title": title,
         "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{id}"),
     });
+    if !stays_page.is_empty() {
+        payload["staysPage"] = json!(stays_page);
+    }
     if outcome.forwarded_to_coordinator {
         payload["forwardedToCoordinator"] = json!(true);
         if let Some(coord_ref) = outcome.coordinator_ref {
@@ -178,6 +234,20 @@ pub(crate) fn handle_publish_visual_page_http(
         payload["assignedTags"] = json!(outcome.assigned_tags);
         // Every tag the page asks now, the author's own included, for the block `show` prints.
         payload["questionTags"] = json!(outcome.question_tags);
+    }
+    if let Some(html) = super::store::read_page(&state.paths.root_dir, &id) {
+        let numbers = super::source::section_numbers_json(&String::from_utf8_lossy(&html));
+        if numbers
+            .as_array()
+            .is_some_and(|numbers| !numbers.is_empty())
+        {
+            payload["numbers"] = numbers;
+        }
+    }
+    match about {
+        Some(Ok(())) => payload["aboutCard"] = json!(true),
+        Some(Err(why)) => payload["aboutProblem"] = json!(why),
+        None => {}
     }
     if !outcome.retired.is_empty() {
         payload["retired"] = Value::Array(outcome.retired);
@@ -258,10 +328,128 @@ pub(crate) fn publish_page(
         session_ref,
         source,
         awaits_seen,
-        true,
+        false,
         &[],
     )
     .map(|outcome| outcome.id)
+}
+
+/// CDXC:SessionChat 2026-12-30 DECISION:
+/// User (Q3650 on #3244 follow-up): `ghostex show --keep-local` sends `keepLocal` so a worker of a
+/// lead (such as a sub-lead talking directly to the user) can keep a Live page in the chat that
+/// made it instead of forwarding it to its lead. Only for workers of a lead: threads of a
+/// coordinator keep going to the coordinator's Inbox and are refused with one clear line.
+const KEEP_LOCAL_COORDINATOR_REFUSAL: &str = "Refused: --keep-local is only for workers of a lead; coordinator threads always publish to their coordinator's Inbox.";
+
+fn resolve_worker_origin(
+    state: &Arc<AppState>,
+    caller_key: &(String, String),
+    keep_local: bool,
+) -> Result<Option<WorkerOrigin>, PublishError> {
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return Ok(None);
+    };
+    let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let (target_key, thread_title, is_lead) = if let Some(thread) =
+        crate::coordinators::read_thread(&db, &caller_key.0, &caller_key.1)
+            .ok()
+            .flatten()
+            .filter(|t| !t.is_resolved())
+    {
+        if keep_local {
+            return Err(PublishError::Refused(
+                KEEP_LOCAL_COORDINATOR_REFUSAL.to_string(),
+            ));
+        }
+        let coord_key = thread.coordinator_key();
+        if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
+            return Ok(None);
+        }
+        let title = repo
+            .get_session(&caller_key.0, &caller_key.1)
+            .ok()
+            .flatten()
+            .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| caller_key.1.clone());
+        (coord_key, title, false)
+    } else if let Some(link) =
+        crate::agents::lead_links::read_lead_link(&db, &caller_key.0, &caller_key.1)
+            .ok()
+            .flatten()
+    {
+        if keep_local {
+            return Ok(None);
+        }
+        let lead_key = link.lead_key();
+        if repo
+            .get_session(&lead_key.0, &lead_key.1)
+            .ok()
+            .flatten()
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let title = repo
+            .get_session(&caller_key.0, &caller_key.1)
+            .ok()
+            .flatten()
+            .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| caller_key.1.clone());
+        (lead_key, title, true)
+    } else {
+        // Automation runs configured with `reportTo` pointing at a live v2 coordinator
+        // forward `ghostex show` pages straight onto that coordinator's Inbox (#1459).
+        let Some(session) = repo
+            .get_session(&caller_key.0, &caller_key.1)
+            .ok()
+            .flatten()
+        else {
+            return Ok(None);
+        };
+        let Some(target) = crate::automations::automation_reports_to_of(&session) else {
+            return Ok(None);
+        };
+        if target.project_id == caller_key.0 && target.session_id == caller_key.1 {
+            return Ok(None);
+        }
+        let coord_key = (target.project_id, target.session_id);
+        if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
+            return Ok(None);
+        }
+        if crate::automations::live_session_title(&repo, &coord_key.0, &coord_key.1).is_none() {
+            return Ok(None);
+        }
+        if keep_local {
+            return Err(PublishError::Refused(
+                KEEP_LOCAL_COORDINATOR_REFUSAL.to_string(),
+            ));
+        }
+        (
+            coord_key,
+            format!("Automation: {}", target.automation_name),
+            false,
+        )
+    };
+    let worker_ref = crate::ids::create_global_session_ref(
+        state.metadata.server_id.as_str(),
+        &caller_key.0,
+        &caller_key.1,
+    );
+    let target_ref = crate::ids::create_global_session_ref(
+        state.metadata.server_id.as_str(),
+        &target_key.0,
+        &target_key.1,
+    );
+    Ok(Some(WorkerOrigin {
+        worker_key: caller_key.clone(),
+        worker_ref,
+        thread_title,
+        target_key,
+        target_ref,
+        is_lead,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -273,96 +461,36 @@ fn publish_page_detailed(
     session_ref: Option<&str>,
     source: Option<&std::path::Path>,
     awaits_seen: bool,
-    route_worker_to_coordinator: bool,
+    keep_local: bool,
     replaces: &[String],
 ) -> Result<PublishOutcome, PublishError> {
+    // Here too, so an older `ghostex` or another computer's page cannot get past it.
+    if let Some(refusal) = super::doubled_page_refusal(html) {
+        return Err(PublishError::Refused(refusal));
+    }
     let raw_publisher = session_ref
         .map(crate::agent_hooks::probing::parse_global_session_ref)
         .and_then(|parts| match parts {
             (Some(project_id), Some(session_id)) => Some((project_id, session_id)),
             _ => None,
         });
+    if raw_publisher
+        .as_ref()
+        .is_some_and(|(project_id, _)| crate::autopilot::is_supervisor_project_id(project_id))
+    {
+        return Err(PublishError::Refused(
+            crate::autopilot::NOBODY_READS_THIS_CHAT.to_string(),
+        ));
+    }
     // Coordinators v2 and Leads: when an unresolved local worker thread or linked lead worker
     // publishes a validated page via `ghostex show`, publish it directly onto its parent
     // coordinator's Inbox or lead's chat (`sessionRef = target_ref`) with `fromThread` and
     // `replyToSessionRef` metadata so user answers route straight back to the worker.
-    let worker_origin: Option<WorkerOrigin> = if route_worker_to_coordinator {
-        raw_publisher.as_ref().and_then(|caller_key| {
-            let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-            let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-            let (target_key, thread_title, is_lead) = if let Some(thread) =
-                crate::coordinators::read_thread(&db, &caller_key.0, &caller_key.1)
-                    .ok()
-                    .flatten()
-                    .filter(|t| !t.is_resolved())
-            {
-                let coord_key = thread.coordinator_key();
-                if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
-                    return None;
-                }
-                let title = repo
-                    .get_session(&caller_key.0, &caller_key.1)
-                    .ok()
-                    .flatten()
-                    .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| caller_key.1.clone());
-                (coord_key, title, false)
-            } else if let Some(link) =
-                crate::agents::lead_links::read_lead_link(&db, &caller_key.0, &caller_key.1)
-                    .ok()
-                    .flatten()
-            {
-                let lead_key = link.lead_key();
-                repo.get_session(&lead_key.0, &lead_key.1).ok()??;
-                let title = repo
-                    .get_session(&caller_key.0, &caller_key.1)
-                    .ok()
-                    .flatten()
-                    .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| caller_key.1.clone());
-                (lead_key, title, true)
-            } else {
-                // Automation runs configured with `reportTo` pointing at a live v2 coordinator
-                // forward `ghostex show` pages straight onto that coordinator's Inbox (#1459).
-                let session = repo.get_session(&caller_key.0, &caller_key.1).ok()??;
-                let target = crate::automations::automation_reports_to_of(&session)?;
-                if target.project_id == caller_key.0 && target.session_id == caller_key.1 {
-                    return None;
-                }
-                let coord_key = (target.project_id, target.session_id);
-                if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
-                    return None;
-                }
-                crate::automations::live_session_title(&repo, &coord_key.0, &coord_key.1)?;
-                (
-                    coord_key,
-                    format!("Automation: {}", target.automation_name),
-                    false,
-                )
-            };
-            let worker_ref = crate::ids::create_global_session_ref(
-                state.metadata.server_id.as_str(),
-                &caller_key.0,
-                &caller_key.1,
-            );
-            let target_ref = crate::ids::create_global_session_ref(
-                state.metadata.server_id.as_str(),
-                &target_key.0,
-                &target_key.1,
-            );
-            Some(WorkerOrigin {
-                worker_key: caller_key.clone(),
-                worker_ref,
-                thread_title,
-                target_key,
-                target_ref,
-                is_lead,
-            })
-        })
-    } else {
-        None
+    // `keepLocal` suppresses forwarding ONLY for workers of a lead; coordinator threads (and
+    // coordinator-bound automations) are refused so their pages always reach the Inbox.
+    let worker_origin: Option<WorkerOrigin> = match raw_publisher.as_ref() {
+        Some(caller_key) => resolve_worker_origin(state, caller_key, keep_local)?,
+        None => None,
     };
     let effective_ref_owned: Option<String> = worker_origin
         .as_ref()
@@ -382,12 +510,18 @@ fn publish_page_detailed(
     } else {
         (html.to_string(), Vec::new())
     };
-    let tags = super::questions::page_tags(&final_html);
+    let parsed_questions = super::questions::parse_questions(&final_html);
+    let tags = super::questions::tags_of(&parsed_questions);
+    let asks = !parsed_questions.is_empty() || final_html.contains("ghostex.submit(");
     if let (Some(key), false) = (&publisher, tags.is_empty()) {
         if let Some(refusal) = taken_tag_refusal(state, key, &tags, source, replaces) {
             return Err(PublishError::Refused(refusal));
         }
     }
+    let final_html = super::section_numbers::number_sections(
+        &final_html,
+        replaced_html(state, publisher.as_ref(), source, replaces).as_deref(),
+    );
     let id = write_page(
         &state.paths.root_dir,
         title,
@@ -396,8 +530,12 @@ fn publish_page_detailed(
         source,
     )
     .map_err(PublishError::Io)?;
+    super::videos::prepare_copies(&final_html);
     if awaits_seen {
         let _ = note_awaits_seen(&state.paths.root_dir, &id);
+        if shows_pictures(html) {
+            let _ = super::store::note_has_pictures(&state.paths.root_dir, &id);
+        }
     }
     if let Some(origin) = &worker_origin {
         let from_thread = json!({
@@ -406,7 +544,7 @@ fn publish_page_detailed(
             "globalRef": origin.worker_ref,
             "title": origin.thread_title,
         });
-        let reply_ref = (!awaits_seen && !tags.is_empty()).then_some(origin.worker_ref.as_str());
+        let reply_ref = (!awaits_seen && asks).then_some(origin.worker_ref.as_str());
         let _ = note_thread_origin(&state.paths.root_dir, &id, from_thread, reply_ref);
         if !origin.is_lead {
             crate::coordinators::note_thread_page_published(
@@ -414,6 +552,7 @@ fn publish_page_detailed(
                 &id,
                 title,
                 awaits_seen,
+                asks,
                 &tags,
             );
         }
@@ -525,25 +664,47 @@ fn publish_page_detailed(
     let mut requested = replaced_ids
         .iter()
         .any(|old_id| is_requested_page(&state.paths.root_dir, old_id));
+    let replaced_titles: Vec<String> = replaced_ids
+        .iter()
+        .filter_map(|old_id| {
+            super::store::read_record(&state.paths.root_dir, old_id)
+                .and_then(|rec| rec.get("title").and_then(Value::as_str).map(str::to_string))
+        })
+        .collect();
     if let Some(key) = &publisher {
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
             let is_lead_origin = worker_origin.as_ref().is_some_and(|origin| origin.is_lead);
             if !is_lead_origin {
                 let settled_by_worker = worker_origin.as_ref().is_some_and(|origin| {
-                    crate::coordinators::note_page_shown(
+                    crate::coordinators::note_page_shown_with_replaced(
                         &db,
                         &origin.worker_key,
                         title,
                         source,
                         &id,
+                        &replaced_titles,
                     )
                 });
                 let settled_by_owner = if !settled_by_worker {
-                    crate::coordinators::note_page_shown(&db, key, title, source, &id)
+                    crate::coordinators::note_page_shown_with_replaced(
+                        &db,
+                        key,
+                        title,
+                        source,
+                        &id,
+                        &replaced_titles,
+                    )
                 } else {
                     false
                 };
-                if settled_by_worker || settled_by_owner {
+                let settled_replaced = !replaced_titles.is_empty()
+                    && crate::coordinators::settle_replaced_coming_pages(
+                        &db,
+                        key,
+                        &replaced_titles,
+                        &id,
+                    );
+                if settled_by_worker || settled_by_owner || settled_replaced {
                     requested = true;
                 }
                 if requested {
@@ -551,8 +712,10 @@ fn publish_page_detailed(
                 }
             }
             if let Some(origin) = worker_origin.as_ref().filter(|origin| !origin.is_lead) {
-                let bucket = if awaits_seen || tags.is_empty() {
+                let bucket = if awaits_seen || !asks {
                     "Statuses".to_string()
+                } else if tags.is_empty() {
+                    "Pings".to_string()
                 } else {
                     let tag_summary = match tags.as_slice() {
                         [only] => only.clone(),
@@ -655,12 +818,49 @@ fn publish_page_detailed(
     })
 }
 
+/// The page a new one takes the place of, whose section numbers it keeps: the one the agent names
+/// with `--replaces`, else the newest its chat has from the same file.
+fn replaced_html(
+    state: &AppState,
+    publisher: Option<&(String, String)>,
+    source: Option<&std::path::Path>,
+    replaces: &[String],
+) -> Option<String> {
+    let root = &state.paths.root_dir;
+    let read = |id: &str| {
+        super::store::read_page(root, id).and_then(|bytes| String::from_utf8(bytes).ok())
+    };
+    let named = replaces.iter().find_map(|text| {
+        super::retire::page_id_of(text)
+            .and_then(|id| read(&id))
+            .or_else(|| {
+                from_file(state, publisher, std::path::Path::new(text)).and_then(|id| read(&id))
+            })
+    });
+    named.or_else(|| read(&from_file(state, publisher, source?)?))
+}
+
+/// The newest page `publisher` published from `file`.
+fn from_file(
+    state: &AppState,
+    publisher: Option<&(String, String)>,
+    file: &std::path::Path,
+) -> Option<String> {
+    let (project_id, session_id) = publisher?;
+    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+    let root = &state.paths.root_dir;
+    crate::session_chat_open_questions::read_published_page_ids(&db, project_id, session_id)
+        .into_iter()
+        .rev()
+        .find(|id| same_source_file(Some(file), page_source_path(root, id).as_deref()))
+}
+
 /// Replaces placeholder tags (`tag="auto"`, `tag="Q?"`, `tag=""`) on `<gx-question>` elements and,
 /// when `retag_collisions` is true (parallel worker threads), any tag already taken in `owner`,
 /// with atomically reserved `Q<n>` tags from `session_needs_you::reserve_tag`. A question written
 /// without a tag gets one too on a worker's page and on a v2 coordinator's own, so both wait, are
 /// named and are answered alike.
-fn rewrite_question_tags_if_needed(
+pub(super) fn rewrite_question_tags_if_needed(
     state: &AppState,
     owner: &(String, String),
     html: &str,
@@ -683,7 +883,13 @@ fn rewrite_question_tags_if_needed(
         || html.contains("tag=\"AUTO\"")
         || html.contains("tag=\"Q?\"")
         || html.contains("tag='Q?'")
-        || html.contains("tag=\"\"");
+        || html.contains("tag=\"\"")
+        || super::questions::parse_questions(html)
+            .iter()
+            .any(|question| {
+                !question.tag.trim().is_empty()
+                    && super::question_numbers::is_placeholder(&question.tag)
+            });
     let has_missing_tag = has_question_without_tag(html)
         && (retag_collisions || crate::coordinators::is_coordinator_v2(&db, owner));
     if !has_placeholder && !has_collision && !has_missing_tag {
@@ -707,6 +913,9 @@ fn rewrite_question_tags_if_needed(
                 .max()
                 .unwrap_or(0),
         );
+    // Only a real tag gets a new attribute: the same words in the page's own script are inside a
+    // string there, which the added quotes would end.
+    let real: std::collections::HashMap<usize, usize> = question_tags(html).collect();
     let mut out = String::with_capacity(html.len() + 32);
     let mut cursor = 0;
     let mut remapped: Vec<(String, String)> = Vec::new();
@@ -719,18 +928,19 @@ fn rewrite_question_tags_if_needed(
             cursor = start + "<gx-question".len();
             continue;
         }
-        let Some(gt_rel) = html[start..].find('>') else {
+        let Some(end) = real
+            .get(&start)
+            .copied()
+            .or_else(|| html[start..].find('>').map(|gt| start + gt + 1))
+        else {
             break;
         };
-        let end = start + gt_rel + 1;
         out.push_str(&html[cursor..start]);
         let tag_str = &html[start..end];
         let mut replaced = tag_str.to_string();
         if let Some((old_val, val_start, val_end)) = find_tag_attr_value(tag_str) {
             let trimmed = old_val.trim();
-            let is_placeholder = trimmed.is_empty()
-                || trimmed.eq_ignore_ascii_case("auto")
-                || trimmed.eq_ignore_ascii_case("q?");
+            let is_placeholder = super::question_numbers::is_placeholder(trimmed);
             let collides = retag_collisions
                 && !trimmed.is_empty()
                 && taken_tag_refusal(state, owner, &[trimmed.to_string()], source, replaces)
@@ -751,7 +961,7 @@ fn rewrite_question_tags_if_needed(
                     assigned.push(new_tag);
                 }
             }
-        } else if has_missing_tag {
+        } else if has_missing_tag && real.contains_key(&start) {
             if let Ok(num) = crate::session_needs_you::reserve_tag(&db, owner, floor) {
                 floor = floor.max(num);
                 let new_tag = format!("Q{num}");
@@ -768,17 +978,7 @@ fn rewrite_question_tags_if_needed(
         cursor = end;
     }
     out.push_str(&html[cursor..]);
-    for (old_tag, new_tag) in remapped {
-        out = out
-            .replace(
-                &format!("data-question=\"{old_tag}\""),
-                &format!("data-question=\"{new_tag}\""),
-            )
-            .replace(
-                &format!("data-question='{old_tag}'"),
-                &format!("data-question='{new_tag}'"),
-            );
-    }
+    out = super::question_numbers::rename_references(&out, &remapped.into_iter().collect());
     (out, assigned)
 }
 
@@ -837,17 +1037,7 @@ pub(crate) fn rewrite_stored_page_tags(
         return Ok(false);
     }
     out.push_str(&html[cursor..]);
-    for (old_tag, new_tag) in applied {
-        out = out
-            .replace(
-                &format!("data-question=\"{old_tag}\""),
-                &format!("data-question=\"{new_tag}\""),
-            )
-            .replace(
-                &format!("data-question='{old_tag}'"),
-                &format!("data-question='{new_tag}'"),
-            );
-    }
+    out = super::question_numbers::rename_references(&out, &applied.into_iter().collect());
     let mtime = super::store::read_record(gxserver_state_dir, id)
         .and_then(|rec| rec.get("sourceModifiedMs").and_then(Value::as_u64));
     super::store::replace_page_html(gxserver_state_dir, id, &out, mtime).map_err(
@@ -862,28 +1052,23 @@ pub(crate) fn rewrite_stored_page_tags(
     Ok(true)
 }
 
-fn has_question_without_tag(html: &str) -> bool {
-    let mut cursor = 0;
-    while let Some(rel) = html[cursor..].find("<gx-question") {
-        let start = cursor + rel;
-        let after = html.as_bytes().get(start + "<gx-question".len()).copied();
-        if matches!(after, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')) {
-            if let Some(gt_rel) = html[start..].find('>') {
-                let tag_str = &html[start..start + gt_rel + 1];
-                if find_tag_attr_value(tag_str).is_none() {
-                    return true;
-                }
-                cursor = start + gt_rel + 1;
-                continue;
-            }
-            break;
-        }
-        cursor = start + "<gx-question".len();
-    }
-    false
+/// Where each `<gx-question` start tag of the page begins and ends, none in scripts, styles or
+/// comments.
+fn question_tags(html: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    super::markup::tokens(html).filter_map(|token| match token {
+        super::markup::Token::Start(tag) if tag.name == "gx-question" => Some((tag.start, tag.end)),
+        _ => None,
+    })
 }
 
-fn find_tag_attr_value(open_tag: &str) -> Option<(&str, usize, usize)> {
+fn has_question_without_tag(html: &str) -> bool {
+    question_tags(html).any(|(start, end)| {
+        html[start..].starts_with("<gx-question")
+            && find_tag_attr_value(&html[start..end]).is_none()
+    })
+}
+
+pub(super) fn find_tag_attr_value(open_tag: &str) -> Option<(&str, usize, usize)> {
     let bytes = open_tag.as_bytes();
     let mut i = 0;
     while i + 4 < bytes.len() {
@@ -933,6 +1118,66 @@ pub(crate) fn visual_block_for_published_page(port: u16, summary: &PublishedPage
     format!("```visual\n{}\n```", json!({ "page": page }))
 }
 
+/// Fills in, for the pages from before the Inbox's Review section that still wait to be read,
+/// whether they show pictures. Blocking.
+pub(crate) fn note_pictures_of_unread_pages(gxserver_state_dir: &std::path::Path) {
+    let Ok(files) = std::fs::read_dir(super::store::visual_pages_dir(gxserver_state_dir)) else {
+        return;
+    };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+            .filter(|id| super::store::is_page_id(id))
+        else {
+            continue;
+        };
+        let waits = super::store::read_record(gxserver_state_dir, id).is_some_and(|record| {
+            record["awaitsSeen"] == true
+                && record["hasPictures"] != true
+                && record["retiredAt"].is_null()
+                && record["answeredAt"].is_null()
+        });
+        if waits
+            && super::store::read_page(gxserver_state_dir, id)
+                .is_some_and(|html| shows_pictures(&String::from_utf8_lossy(&html)))
+        {
+            let _ = super::store::note_has_pictures(gxserver_state_dir, id);
+        }
+    }
+}
+
+/// Whether the agent's page holds a picture or a video of its own (an inline drawing or an icon is
+/// neither). Styles, scripts and comments are skipped: the ones Ghostex adds name `<img>` themselves.
+fn shows_pictures(html: &str) -> bool {
+    let mut html = html.to_ascii_lowercase();
+    for (open, close) in [
+        ("<style", "</style"),
+        ("<script", "</script"),
+        ("<!--", "-->"),
+    ] {
+        let mut kept = String::with_capacity(html.len());
+        let mut rest = html.as_str();
+        while let Some(at) = rest.find(open) {
+            kept.push_str(&rest[..at]);
+            rest = rest[at..]
+                .find(close)
+                .map_or("", |end| &rest[at + end + close.len()..]);
+        }
+        kept.push_str(rest);
+        html = kept;
+    }
+    ["<img", "<picture", "<video"].iter().any(|tag| {
+        html.match_indices(tag).any(|(at, _)| {
+            html[at + tag.len()..]
+                .chars()
+                .next()
+                .is_some_and(|next| next.is_whitespace() || matches!(next, '>' | '/'))
+        })
+    })
+}
+
 /// Metadata read back from `<id>.json` and `<id>.html` for a page published via `ghostex show`.
 pub(crate) struct PublishedPageSummary {
     pub(crate) id: String,
@@ -943,6 +1188,7 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) untagged_questions: bool,
     pub(crate) awaits_seen: bool,
     pub(crate) requested: bool,
+    pub(crate) has_pictures: bool,
     pub(crate) created_ms: Option<i64>,
     pub(crate) imported_ms: Option<i64>,
     pub(crate) answered: bool,
@@ -1060,6 +1306,7 @@ fn read_published_page_summary_with_mode(
         untagged_questions,
         awaits_seen,
         requested: record.get("requested") == Some(&Value::Bool(true)),
+        has_pictures: record.get("hasPictures") == Some(&Value::Bool(true)),
         created_ms,
         imported_ms,
         answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),
@@ -1109,6 +1356,27 @@ pub(crate) fn published_page_metadata(
     }
 }
 
+/// Whether `id` is a page a session other than `chat` published here that is neither taken back nor
+/// answered (a thread's page its coordinator lists).
+pub(crate) fn another_sessions_page_waits(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    chat: (&str, &str),
+) -> bool {
+    let publisher = super::store::read_record_shared(gxserver_state_dir, id).and_then(|record| {
+        let session_ref = record.get("sessionRef")?.as_str()?;
+        Some(crate::agent_hooks::probing::parse_global_session_ref(
+            session_ref,
+        ))
+    });
+    let Some((Some(project_id), Some(session_id))) = publisher else {
+        return false;
+    };
+    (project_id.as_str(), session_id.as_str()) != chat
+        && published_page_metadata(gxserver_state_dir, id, &project_id, &session_id)
+            .is_some_and(|page| !page.retired && !page.answered)
+}
+
 /// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
 /// created from a cover's link).
 pub(crate) fn published_page_summary(
@@ -1129,7 +1397,7 @@ pub(crate) fn published_page_summary(
     }
 }
 
-fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {
+pub(super) fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {
     let (Some(left), Some(right)) = (source, other) else {
         return false;
     };
@@ -1162,7 +1430,7 @@ fn highest_tag(tags: &[String]) -> Option<u64> {
 /// Three consecutive pages reused colliding tags Q1-Q6 after compaction, knocking open questions
 /// out of the dock. Now also checks open and settled chat tags and previously published pages
 /// from other files (including same-turn `ghostex show` calls not yet pasted into chat).
-fn taken_tag_refusal(
+pub(super) fn taken_tag_refusal(
     state: &AppState,
     key: &(String, String),
     tags: &[String],
@@ -1178,6 +1446,26 @@ fn taken_tag_refusal(
         .iter()
         .filter_map(|id| published_page_summary(&state.paths.root_dir, id, &key.0, &key.1))
         .collect();
+    // The sections opened through links on this chat's pages, each with whether its tags are this
+    // page's to take: an unanswered page of this file.
+    let linked: Vec<(super::file_page::LinkedPageSummary, bool)> =
+        crate::session_chat_open_questions::read_linked_page_ids(&db, &key.0, &key.1)
+            .iter()
+            .filter_map(|id| {
+                let root = &state.paths.root_dir;
+                let page = super::file_page::linked_page_summary(root, id, &key.0, &key.1)?;
+                let own = !page.answered
+                    && same_source_file(source, page_source_path(root, id).as_deref());
+                // One `--replaces` names passes its tags on, as a published page does.
+                let own = own
+                    || (!page.answered
+                        && replaces
+                            .iter()
+                            .filter_map(|text| super::retire::page_id_of(text))
+                            .any(|old| old.eq_ignore_ascii_case(id)));
+                Some((page, own))
+            })
+            .collect();
     // Tags on an earlier unanswered copy of this exact file are replaced on republish, not taken.
     let same_file_open_tags: std::collections::HashSet<String> = published
         .iter()
@@ -1189,6 +1477,12 @@ fn taken_tag_refusal(
     // Also allow republishing an earlier unanswered page in the transcript from the exact same
     // file when it was published before `sessionChatPublishedPages` existed.
     let mut same_file_open_tags = same_file_open_tags;
+    same_file_open_tags.extend(
+        linked
+            .iter()
+            .filter(|(_, own)| *own)
+            .flat_map(|(page, _)| page.tags.iter().cloned()),
+    );
     // A page named by `--replaces` is retired right after this one is stored, so its open tags
     // pass to the new page instead of making it take new numbers (the reader's answers follow
     // them, draft_carry.rs).
@@ -1247,6 +1541,12 @@ fn taken_tag_refusal(
                 } else {
                     format!("{upper} is already on published page “{}”", other.title)
                 });
+            }
+            if let Some((page, _)) = linked
+                .iter()
+                .find(|(page, own)| !*own && page.tags.contains(&upper))
+            {
+                return Some(format!("{upper} is already on page “{}”", page.title));
             }
             match chat_tags.get(&upper) {
                 Some(true) => Some(format!(

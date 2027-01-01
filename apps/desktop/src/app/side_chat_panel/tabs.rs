@@ -2,9 +2,11 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn has_side_chat_tabs(&self) -> bool {
@@ -12,7 +14,7 @@ impl GhostexGpuiApp {
     }
 
     /// The side chat `TitlebarMode::SideChat` shows: the one picked last, else the first open one.
-    fn current_side_chat_tab(&self) -> Option<SideChatTabId> {
+    pub(crate) fn current_side_chat_tab(&self) -> Option<SideChatTabId> {
         let layout = &self.view_strip_layout;
         layout
             .active_side_chat
@@ -171,9 +173,28 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let Some(key) = self.side_chat_key_from_host_action(session_id, message) {
-            self.open_side_chat_tab(key, window, cx);
+        let Some(key) = self.side_chat_key_from_host_action(session_id, message) else {
+            return;
+        };
+        if self.islands_on() {
+            let main = self.workspace_terminal_session_key(session_id);
+            self.islands_open_side_chat(key, main, cx);
+            return;
         }
+        // While the project's side panel is in its own window, side chats open there.
+        if let Some(panel) = self.popped_out_side_panel_app()
+            && let Some(open) = self.side_panel_window()
+        {
+            let panel_window = open.window;
+            cx.defer(move |cx| {
+                let _ = panel_window.update(cx, |_, window, cx| {
+                    panel.update(cx, |panel, cx| panel.open_side_chat_tab(key, window, cx))
+                });
+            });
+            self.focus_side_panel_window(cx);
+            return;
+        }
+        self.open_side_chat_tab(key, window, cx);
     }
 
     /// `sideChatDeleted`, from the main chat's menu or the side chat's own Delete: its tab closes
@@ -207,5 +228,6 @@ impl GhostexGpuiApp {
             }
         }
         self.close_side_chat_tab(tab_id, window, cx);
+        self.islands_close_side_chat(&key, cx);
     }
 }

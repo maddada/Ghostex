@@ -11,7 +11,8 @@
 //! client lays the project's `gitConfig` over the answer.
 //!
 //! Three shapes. A full read (`gitHub` asks for the GitHub CLI probe as well) answers what the
-//! titlebar Git menu and the Git actions need. A diff-stats read (`diffStatsOnly`) answers only the
+//! titlebar Git menu and the Git actions need, and the header's numbers (`diffStats`) when its own
+//! diff has them. A diff-stats read (`diffStatsOnly`) answers only the
 //! project header's numbers, cheaply: `diffNumstat` first, and a repository check only when that
 //! fails, so a poll of a healthy repository spawns one process. A GitHub read (`gitHubOnly`) runs
 //! only the two `gh` probes, for a client that published local facts first.
@@ -21,6 +22,7 @@
 
 pub mod checkout;
 mod diff_stats_cache;
+mod slow_reads;
 
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
@@ -45,6 +47,13 @@ const MULTI_REPO_READS_AT_ONCE: usize = 4;
 pub(super) enum CacheWatchPlan {
     WorktreeDefault,
     ExactPaths(Vec<String>),
+    /// Reused a partial-walk (`!walked_all`) shared worktree fact: preserve its original
+    /// `observed_at` and tight `PARTIAL_WORKTREE_FACT_MAX_AGE` expiry in the outer cache instead
+    /// of extending it to a 60–240s TTL.
+    ReusedPartialFact {
+        paths: Vec<String>,
+        observed_at: std::time::Instant,
+    },
     DoNotCache,
 }
 
@@ -61,11 +70,15 @@ pub(crate) async fn handle_read_project_git_state_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    let projects = match crate::server::blocking_section(|| requested_project(state, &params)).await
-    {
-        Ok(projects) => projects,
-        Err(error) => return domain_error_response(endpoint_path, request_id, error),
-    };
+    let git_state = state.clone();
+    let git_params = params.clone();
+    let projects =
+        match crate::server::blocking_section(move || requested_project(&git_state, &git_params))
+            .await
+        {
+            Ok(projects) => projects,
+            Err(error) => return domain_error_response(endpoint_path, request_id, error),
+        };
     match read_project_git_state(&params, projects).await {
         Ok(result) => routed_json(
             Some(endpoint_path),
@@ -123,6 +136,7 @@ pub(crate) fn list_projects(state: &AppState) -> Result<Vec<Value>, DomainStateE
 }
 
 /// One typed operation against `project_id`.
+#[crate::one_copy]
 pub(crate) async fn run_project_operation(
     endpoint: &str,
     projects: &[Value],
@@ -190,11 +204,17 @@ fn read_project_id(params: &Map<String, Value>) -> Result<String, TypedOperation
         .ok_or_else(|| TypedOperationError::bad_request("projectId is required."))
 }
 
+/// Maximum concurrent `readProjectGitState { checkout: true }` blocking tasks so a burst of
+/// relayed worktree requests cannot flood Tokio's blocking pool while sharing the checkout cache.
+const CONCURRENT_CHECKOUT_READS: usize = 16;
+
 /// `checkout: true`: `{"checkout": …}` for the project's folder, read off the async workers.
 async fn read_checkout(
     params: &Map<String, Value>,
     projects: &[Value],
 ) -> Result<Value, TypedOperationError> {
+    static CHECKOUT_READ_PERMITS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::OnceLock::new();
     let path = projects
         .first()
         .and_then(|project| project.get("path"))
@@ -206,7 +226,14 @@ async fn read_checkout(
         .get("ifOrigin")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let permits = CHECKOUT_READ_PERMITS.get_or_init(|| {
+        std::sync::Arc::new(tokio::sync::Semaphore::new(CONCURRENT_CHECKOUT_READS))
+    });
+    let permit = permits.clone().acquire_owned().await.map_err(|error| {
+        TypedOperationError::bad_request(format!("Reading the checkout failed: {error}"))
+    })?;
     let checkout = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         checkout::read_checkout_state(&path, if_origin.as_deref())
     })
     .await
@@ -233,17 +260,44 @@ pub async fn read_project_git_state(
         return read_checkout(params, &projects).await;
     }
     let bypass_backoff = flag("gitHub") || flag("force");
+    // A poll of a project whose Git is slow takes its last answer for a while (slow_reads.rs).
+    let paced = flag("paced") && !bypass_backoff;
+    let folder = projects
+        .first()
+        .and_then(|project| project.get("path"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     if flag("diffStatsOnly") {
         let count_untracked = flag("countUntrackedWhenClean");
+        let kind = slow_reads::Kind::DiffStats { count_untracked };
+        let pace = match slow_reads::look(kind, vec![folder], paced).await {
+            slow_reads::Paced::Resting(answer) => return Ok(answer),
+            slow_reads::Paced::Ask(pace) => pace,
+        };
         return match diff_stats_cache::read_diff_stats_cached(
             &projects,
             count_untracked,
             bypass_backoff,
-            || read_diff_stats(&projects, &project_id, count_untracked, !bypass_backoff),
+            || {
+                pace.time(read_diff_stats(
+                    &projects,
+                    &project_id,
+                    count_untracked,
+                    !bypass_backoff,
+                ))
+            },
         )
         .await
         {
             Err(error) if error.is_command_not_found() => Ok(not_a_repo_diff_stats()),
+            Ok(answer) => {
+                // `null`: the numbers couldn't be read now, so the next poll asks again.
+                if !answer["diffStats"].is_null() {
+                    pace.keep(&answer);
+                }
+                Ok(answer)
+            }
             result => result,
         };
     }
@@ -259,20 +313,32 @@ pub async fn read_project_git_state(
                 false => Ok(None),
             }
         };
+        let repos = std::iter::once(folder)
+            .chain(set.repos.iter().map(|repo| repo.path.to_string()))
+            .collect();
+        let pace = match slow_reads::look(slow_reads::Kind::State, repos, paced).await {
+            slow_reads::Paced::Resting(answer) => return Ok(answer),
+            slow_reads::Paced::Ask(pace) => pace,
+        };
         let state = diff_stats_cache::read_multi_repo_git_state_cached(
             &project,
             &set,
             bypass_backoff,
-            || read_multi_repo_git_state(&project, &set, bypass_backoff),
+            || pace.time(read_multi_repo_git_state(&project, &set, bypass_backoff)),
         );
         let (mut state, git_hub) = tokio::try_join!(state, git_hub)?;
+        pace.keep(&state);
         if let Some(git_hub) = git_hub {
             state["gitHub"] = git_hub;
         }
         return Ok(state);
     }
+    let pace = match slow_reads::look(slow_reads::Kind::State, vec![folder], paced).await {
+        slow_reads::Paced::Resting(answer) => return Ok(answer),
+        slow_reads::Paced::Ask(pace) => pace,
+    };
     let state = match diff_stats_cache::read_git_state_cached(&projects, bypass_backoff, || {
-        read_git_state(&projects, &project_id, false)
+        pace.time(read_git_state(&projects, &project_id, false))
     })
     .await
     {
@@ -282,6 +348,7 @@ pub async fn read_project_git_state(
     let Some(mut state) = state else {
         return Ok(json!({ "isRepo": false }));
     };
+    pace.keep(&state);
     if flag("gitHub") {
         state["gitHub"] = read_git_hub_state(&projects, &project_id).await?;
     }
@@ -666,6 +733,7 @@ async fn read_remotes_cached(
 
 /// The local facts, or `None` when the project is not inside a work tree. `skip_submodules`
 /// leaves out what is inside the repo's submodules (a project that reads them on their own).
+#[crate::one_copy]
 pub(crate) async fn read_git_state(
     projects: &[Value],
     project_id: &str,
@@ -861,6 +929,12 @@ pub(crate) async fn read_git_state(
     let files = merge_changed_files(files);
     let additions: i64 = files.iter().map(|file| file.additions).sum();
     let deletions: i64 = files.iter().map(|file| file.deletions).sum();
+    // The project header's numbers out of the diff this read ran, so a client that asked for the
+    // full state needs no `diffStatsOnly` read beside it. `null` (no commit yet, a clean checkout,
+    // whose `status` does not prove the header's diff empty) sends it there.
+    let diff_stats = head_diff_numstat.map(|(additions, deletions, files)| {
+        json!({ "additions": additions, "deletions": deletions, "files": files, "isRepo": true })
+    });
     let (has_origin_remote, origin_url) = remotes;
     let resolved_provider = crate::source_control::pull_request::resolve_repo_provider_from_origin(
         origin_url.as_deref(),
@@ -871,6 +945,7 @@ pub(crate) async fn read_git_state(
         "behindCount": status.behind,
         "branch": status.branch,
         "deletions": deletions,
+        "diffStats": diff_stats,
         "files": files
             .iter()
             .map(|file| json!({ "additions": file.additions, "deletions": file.deletions, "path": file.path }))
@@ -974,6 +1049,7 @@ fn map_cwd_paths_to_worktree(
     Some(mapped)
 }
 
+#[crate::one_copy]
 async fn read_diff_stats(
     projects: &[Value],
     project_id: &str,
@@ -1012,7 +1088,11 @@ async fn read_diff_stats(
                                 inv_gen,
                                 std::time::Duration::from_secs(60),
                             )
-                            .and_then(|fact| fact.head_diff_numstat)
+                            .and_then(|fact| {
+                                fact.head_diff_numstat.map(|stats| {
+                                    (stats, fact.walked_all, fact.dirty_paths, fact.observed_at)
+                                })
+                            })
                         } else {
                             None
                         };
@@ -1031,7 +1111,22 @@ async fn read_diff_stats(
     let Ok(precheck) = precheck else {
         return Ok((not_a_repo_diff_stats(), CacheWatchPlan::WorktreeDefault));
     };
-    if let Some((_, _, _, Some((additions, deletions, file_count)), _)) = &precheck {
+    if let Some((
+        _,
+        _,
+        _,
+        Some(((additions, deletions, file_count), walked_all, dirty_paths, observed_at)),
+        _,
+    )) = &precheck
+    {
+        let watch_plan = if *walked_all {
+            CacheWatchPlan::ExactPaths(dirty_paths.clone())
+        } else {
+            CacheWatchPlan::ReusedPartialFact {
+                paths: dirty_paths.clone(),
+                observed_at: *observed_at,
+            }
+        };
         return Ok((
             json!({
                 "diffStats": {
@@ -1042,7 +1137,7 @@ async fn read_diff_stats(
                 },
                 "isRepo": true,
             }),
-            CacheWatchPlan::WorktreeDefault,
+            watch_plan,
         ));
     }
 
@@ -1097,24 +1192,17 @@ async fn read_diff_stats(
         let tracked_clean = file_count == 0;
         let head_stats = Some((additions, deletions, file_count));
         let _ = tokio::task::spawn_blocking(move || {
-            let existing = crate::session_git_status::git_stamp::lookup_worktree_tracked_fact(
+            let head_oid = crate::session_git_status::git_stamp::read_head_info(&layout_clone)
+                .and_then(|h| h.oid);
+            crate::session_git_status::git_stamp::record_worktree_tracked_fact(
                 &layout_clone,
-                pre_clone.invalidation_gen,
-                std::time::Duration::from_secs(60),
+                &pre_clone,
+                head_oid,
+                tracked_clean,
+                paths_complete,
+                head_stats,
+                dirty_paths,
             );
-            if existing.is_none() {
-                let head_oid = crate::session_git_status::git_stamp::read_head_info(&layout_clone)
-                    .and_then(|h| h.oid);
-                crate::session_git_status::git_stamp::record_worktree_tracked_fact(
-                    &layout_clone,
-                    &pre_clone,
-                    head_oid,
-                    tracked_clean,
-                    paths_complete,
-                    head_stats,
-                    dirty_paths,
-                );
-            }
         })
         .await;
     }

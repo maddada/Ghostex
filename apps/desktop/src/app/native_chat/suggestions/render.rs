@@ -71,6 +71,13 @@ impl Render for SuggestionPanel {
         } else {
             p.menu_opaque()
         };
+        // A browser blurs nothing behind the list, so what is under it (a Live page, the Inbox) would
+        // show through a thinned fill as sharp text.
+        let popover = if cfg!(ghostex_web) {
+            popover.alpha(1.0)
+        } else {
+            popover
+        };
         let highlight: Hsla = if lifted {
             crate::app::helpers::glass_wash(p.light, 1.5)
         } else if glass {
@@ -206,7 +213,9 @@ impl Render for SuggestionPanel {
         }
         for (index, row) in rows.into_iter().enumerate() {
             let label = row["label"].as_str().unwrap_or_default().to_owned();
-            let detail = row["detail"].as_str().unwrap_or_default().to_owned();
+            let detail = crate::hotkey_label::text_with_key_icons(
+                row["detail"].as_str().unwrap_or_default(),
+            );
             // Only the list's outer corners are rounded (sessionChatSuggestionRowCorners).
             let (round_top, round_bottom) = (row["roundTop"] == true, row["roundBottom"] == true);
             let logo = sessions.then(|| {
@@ -414,12 +423,12 @@ impl Render for SuggestionPanel {
                                         .build(window, cx)
                                 })
                             })
-                            .child(
-                                gpui::svg()
-                                    .path(icon)
-                                    .size(px(spec.icon_px * s))
-                                    .text_color(p.muted),
-                            ),
+                            .child(icon.element_in(
+                                spec.icon_px * s,
+                                s,
+                                p.muted,
+                                crate::app::native_chat::fonts::CHAT_MONO,
+                            )),
                     )
                 })
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
@@ -472,6 +481,11 @@ impl Render for SuggestionPanel {
             .border(px(spec.border_px))
             .border_color(card_border)
             .bg(popover)
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(card_radius),
+                popover,
+                p.light,
+            ))
             .text_color(p.foreground)
             .font_family(p.font)
             .text_size(px(spec.row_font_size_px * s))

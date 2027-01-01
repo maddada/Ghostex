@@ -126,8 +126,22 @@ pub fn merge_status(
 }
 
 fn has_optimistic_send(state: &crate::state::ChatState) -> bool {
+    // A message whose Unsend just ran out is choosing how it goes (send, queue, interrupt): its own
+    // bubble is not a turn that runs.
+    let leaving = state
+        .composer
+        .unsend
+        .leaving
+        .as_ref()
+        .and_then(|leaving| leaving.pending_id.as_deref());
+    // Nor is the message a chat takes along into a worktree: no agent has it yet.
+    let moving = state.menus.draft_worktree.moving_echo();
     state.pending.sends.iter().any(|entry| {
         entry.queued_prompt_id.is_none()
+            && entry.card != Some(crate::state::CardSend::Undoable)
+            && !super::unrecorded::is_marked(entry)
+            && moving != Some(entry.id.as_str())
+            && leaving != Some(entry.id.as_str())
             && !state.composer.unsend.holds_echo(&entry.id)
             && !super::sends::native_antigravity_follow_up(state, entry)
     })
@@ -140,10 +154,14 @@ fn has_optimistic_send(state: &crate::state::ChatState) -> bool {
 ///
 /// CDXC:SessionChat 2026-11-09 WHY: gxserver's `agentGone` means no agent process runs in the session, so the server's working flag is stale (nothing ever reports the turn's end) and only a send the user just made counts. Without this the card kept naming the killed call and the composer kept Stop after Quiet had let its words go; subagents run inside the agent, so a roster still saying "working" is stale too.
 pub fn working_signal(state: &crate::state::ChatState) -> bool {
+    has_optimistic_send(state) || agent_reports_work(state)
+}
+
+/// [`working_signal`] without the sends of this chat that the transcript does not show yet.
+pub fn agent_reports_work(state: &crate::state::ChatState) -> bool {
     let session = &state.session;
-    let optimistic = has_optimistic_send(state);
     if session.agent_gone {
-        return optimistic;
+        return false;
     }
     let compacting = session
         .terminal_activity
@@ -151,8 +169,7 @@ pub fn working_signal(state: &crate::state::ChatState) -> bool {
         .and_then(|activity| activity.get("kind"))
         .and_then(|kind| kind.as_str())
         == Some("compacting");
-    optimistic
-        || compacting
+    compacting
         || session.server_working
         || matches!(session.server_status, ChatStatus::Working)
         || session.external_working
@@ -251,14 +268,28 @@ pub fn agent_exited(state: &crate::state::ChatState) -> bool {
 /// finished: its reply and its calls came into view beside the card, and left once it was answered.
 /// So is one whose card just left, until [`track_quiet_card`] lets go.
 pub fn quiet_holds_turn_open(state: &crate::state::ChatState) -> bool {
-    state.transcript_view.hidden_work()
-        && !newest_turn_ended(state)
+    state.transcript_view.hidden_work() && turn_waits_on_user(state)
+}
+
+/// Whether the newest turn stands still for the user in any look: a card it waits on is up, or
+/// just left and the agent has not reported since. A usage limit is not one: the turn stopped.
+pub fn turn_waits_on_user(state: &crate::state::ChatState) -> bool {
+    !newest_turn_ended(state)
         && !agent_exited(state)
-        && (waits_on_user(state)
+        && (waits_inside_turn(state)
             || (!state.session.interrupted
                 && !matches!(state.transcript_view.quiet_card, QuietCard::Stopped(_))
                 && asks_a_question(state))
             || matches!(state.transcript_view.quiet_card, QuietCard::Left(_)))
+}
+
+/// [`waits_on_user`] without the usage-limit card, which offers ways on after the agent stopped.
+fn waits_inside_turn(state: &crate::state::ChatState) -> bool {
+    use crate::questions::model::TerminalNotice;
+    waits_on_user(state)
+        && (state.session.prompt.is_some()
+            || TerminalNotice::parse(state.session.terminal_notice.as_ref())
+                .is_none_or(|notice| notice.kind != "usageLimit"))
 }
 
 /// Whether the newest row ends in a question the agent asks (`AskUserQuestion` and the like) that
@@ -274,15 +305,14 @@ fn asks_a_question(state: &crate::state::ChatState) -> bool {
         })
 }
 
-/// Agent work Quiet: keeps a turn open in the gap between its card leaving and the agent reporting
-/// again. Run once per pass, before [`quiet_holds_turn_open`] is read.
+/// Keeps a turn open in the gap between its card leaving and the agent reporting again, for Agent
+/// work Quiet and for Quiet View's newest line. Run once per pass, before [`turn_waits_on_user`]
+/// is read.
 ///
 /// CDXC:SessionChat 2026-11-08 WHY: answering a card leaves the working signal false for a moment (Claude reads as idle while it waits on the user), and with nothing bridging that gap the transcript recorded its newest row as settled and drew the running turn as finished, its work button and in-between words included, until the next row. No timer: the hold rests on the row the card left on, and only when that row ends in a call or a call's result, which no finished turn ends on, so a reply is never hidden by it. It lets go when working returns, on a new row other than a call's bare result (the answer being recorded, which arrives before the agent reports and is not it reporting), on a Completed or Interrupted lifecycle, on an interrupt, or once gxserver reports that the agent left its terminal ([`agent_exited`]; 2026-11-09, Sebastian decided an agent that dies there must not keep its words hidden until the next send or reload, which this hold did before).
 pub fn track_quiet_card(state: &mut crate::state::ChatState) {
     let newest_id = newest_row(state).map(|row| row.id.clone());
-    let next = if !state.transcript_view.hidden_work() {
-        QuietCard::None
-    } else if state.session.interrupted {
+    let next = if state.session.interrupted {
         stopped_at(state)
     } else if matches!(&state.transcript_view.quiet_card,
             QuietCard::Stopped(at) if Some(at) == newest_id.as_ref())
@@ -292,7 +322,7 @@ pub fn track_quiet_card(state: &mut crate::state::ChatState) {
         state.transcript_view.quiet_card.clone()
     } else if agent_exited(state) || newest_turn_ended(state) {
         QuietCard::None
-    } else if waits_on_user(state) || asks_a_question(state) {
+    } else if waits_inside_turn(state) || asks_a_question(state) {
         QuietCard::Up
     } else if transcript_working(state) {
         QuietCard::None
@@ -321,12 +351,12 @@ fn newest_row(state: &crate::state::ChatState) -> Option<&ChatMessage> {
         .map(|row| &**row)
 }
 
-/// Agent work Quiet: what a Stop leaves. An unanswered question at the newest row no longer holds
+/// What a Stop leaves. An unanswered question at the newest row no longer holds
 /// the turn open, so the stopped turn shows, until a new row arrives.
 pub fn stopped_at(state: &crate::state::ChatState) -> QuietCard {
     match newest_row(state) {
-        Some(row) if state.transcript_view.hidden_work() => QuietCard::Stopped(row.id.clone()),
-        _ => QuietCard::None,
+        Some(row) => QuietCard::Stopped(row.id.clone()),
+        None => QuietCard::None,
     }
 }
 

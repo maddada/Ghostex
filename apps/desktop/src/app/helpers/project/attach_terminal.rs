@@ -6,8 +6,26 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::board_gxserver::command_terminal_sessions::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::editor_daemon::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_shell_state::*;
+use crate::app::model::command_terminal_attach::*;
+use crate::app::model::launch_payload::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 pub(crate) fn gpui_prepare_local_workspace_attach_terminal_plan(
     reference: &GpuiLocalWorkspaceSessionKey,
@@ -257,7 +275,7 @@ pub(crate) fn gpui_create_local_project_workspace_terminal(
         GpuiLocalWorkspaceSessionKey,
         GpuiLocalWorkspaceAttachTerminalPlan,
     ),
-    String,
+    GpuiGxserverRpcError,
 > {
     gpui_create_local_project_workspace_terminal_then(project_id, |_| {})
 }
@@ -273,10 +291,10 @@ pub(crate) fn gpui_create_local_project_workspace_terminal_then(
         GpuiLocalWorkspaceSessionKey,
         GpuiLocalWorkspaceAttachTerminalPlan,
     ),
-    String,
+    GpuiGxserverRpcError,
 > {
     if !gpui_remote_sidebar_project_id_allowed(project_id) {
-        return Err("The active project is unavailable.".to_string());
+        return Err("The active project is unavailable.".to_string().into());
     }
     /*
     CDXC:PlatformSupport 2026-07-26:
@@ -299,14 +317,14 @@ pub(crate) fn gpui_create_local_project_workspace_terminal_then(
                 serde_json::Value::String("monaco".to_string()),
             );
         }
-        gpui_gxserver_rpc_result(
+        gpui_gxserver_rpc_result_with_code(
             "/api/createWorkspaceTerminal",
             &serde_json::Value::Object(params),
             Duration::from_secs(30),
         )?
     };
     #[cfg(not(target_os = "windows"))]
-    let result = gpui_gxserver_rpc_result(
+    let result = gpui_gxserver_rpc_result_with_code(
         "/api/createSession",
         &serde_json::json!({
             "kind": "terminal",
@@ -330,7 +348,9 @@ pub(crate) fn gpui_create_local_project_workspace_terminal_then(
     if !gpui_remote_sidebar_project_id_allowed(created_project_id.as_str())
         || !gpui_remote_sidebar_session_id_allowed(session_id.as_str())
     {
-        return Err("gxserver returned an invalid companion terminal id.".to_string());
+        return Err("gxserver returned an invalid companion terminal id."
+            .to_string()
+            .into());
     }
     let key = GpuiLocalWorkspaceSessionKey {
         project_id: created_project_id,

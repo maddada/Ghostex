@@ -122,6 +122,187 @@ pub(crate) fn apply_accept_all_spec(
     }
 }
 
+/// `command` for a launch with a permission mode of its own (`own_mode`, permission_level.rs):
+/// Ask for everything (`disabled`) or Auto decides how the agent starts, so the command's own
+/// permission switches step back. Everything else in it stays exactly as written, and so does the
+/// whole command for any other mode, `inherit` included.
+///
+/// CDXC:AgentProviders 2026-12-29 WHY:
+/// An agent's own mode decides how it starts, in Terminal as in Native (the decision of 2026-11-25 in acp/spec.rs, `owner_command_requests_full_access`). It is a step of its own and not more aliases in [`accept_all_spec`], which also decide whether Skip permissions still adds its own switch. Auto keeps the settings in [`asks_less_width`], which name how the user wants that agent to run.
+/// SEE-ALSO: server/src/acp/custom_command.rs `keep_own_mode` (the same for a custom agent's own command in Native).
+pub(crate) fn with_own_mode(
+    command: &str,
+    agent_id: &str,
+    icon: Option<&str>,
+    own_mode: Option<&str>,
+) -> String {
+    let asks = own_mode == Some("disabled");
+    if !asks && own_mode != Some("auto") {
+        return command.to_string();
+    }
+    let Some(family) = permission_family(agent_id, icon) else {
+        return command.to_string();
+    };
+    let ranges = shell_words(command);
+    let words = ranges
+        .iter()
+        .map(|range| {
+            crate::acp::spec::tokenize_cli_command(&command[range.clone()])
+                .into_iter()
+                .next()
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    let mut output = String::new();
+    let mut kept_from = 0;
+    let mut index = 0;
+    while index < words.len() {
+        let word = words[index].as_str();
+        let next = words.get(index + 1).map(String::as_str);
+        let width = permission_switch_width(family, word, next, asks);
+        for range in &ranges[index..index + width] {
+            output.push_str(command[kept_from..range.start].trim_end());
+            kept_from = range.end;
+        }
+        index += width.max(1);
+    }
+    output.push_str(&command[kept_from..]);
+    output
+}
+
+/// The CLI whose permission switches an agent's command takes.
+fn permission_family(agent_id: &str, icon: Option<&str>) -> Option<&'static str> {
+    let family = |id: &str| match id {
+        "openclaude" => Some("claude"),
+        "copilot" => Some("copilot"),
+        id => crate::acp::canonical_native_family(id),
+    };
+    family(agent_id).or_else(|| icon.and_then(default_agent_icon_to_id).and_then(family))
+}
+
+/// `command`, already started without the switches its agent's row gives it, for a chat that
+/// itself names Ask: the switch that says so stands behind everything the command says itself.
+pub(crate) fn with_chats_ask(command: String, agent_id: &str, icon: Option<&str>) -> String {
+    let args = permission_family(agent_id, icon)
+        .map(crate::acp::spec::chats_ask_args)
+        .unwrap_or_default();
+    let Some(switch) = args.first().filter(|_| !command.is_empty()) else {
+        return command;
+    };
+    let args = args.join(" ");
+    let last = command.rfind(switch).map(|at| &command[at..]);
+    if last.is_some_and(|last| last.starts_with(&args)) {
+        return command;
+    }
+    format!("{command} {args}")
+}
+
+/// How many words at `word` are a permission switch that steps back for a mode of the agent's own:
+/// Auto, or with `asks` Ask for everything. 0 when `word` is none.
+pub(crate) fn permission_switch_width(
+    family: &str,
+    word: &str,
+    next: Option<&str>,
+    asks: bool,
+) -> usize {
+    match crate::acp::spec::full_access_flag_width(family, word, next) {
+        0 if asks => asks_less_width(family, word, next),
+        width => width,
+    }
+}
+
+/// How many words at `word` set `family`'s CLI to a mode of its own between Ask for everything and
+/// Skip permissions.
+fn asks_less_width(family: &str, word: &str, next: Option<&str>) -> usize {
+    let (switches, settings): (&[&str], &[(&str, &[&str])]) = match family {
+        "claude" | "grok" => (&[], &[("--permission-mode", &["auto", "acceptEdits"])]),
+        "codex" => (
+            &["--approve-for-me", "--full-auto"],
+            &[
+                ("-a", &["never"]),
+                ("--ask-for-approval", &["never"]),
+                ("-s", &["danger-full-access"]),
+                ("--sandbox", &["danger-full-access"]),
+            ],
+        ),
+        "antigravity" => (&[], &[("--mode", &["auto", "accept-edits"])]),
+        "copilot" => (
+            &["--allow-all-tools", "--allow-all-paths", "--allow-all-urls"],
+            &[],
+        ),
+        _ => (&[], &[]),
+    };
+    if switches.contains(&word) {
+        return 1;
+    }
+    let config = || {
+        ["-c", "--config"]
+            .into_iter()
+            .filter(|_| family == "codex")
+            .filter_map(|flag| flag_value(flag, word, next))
+            .find(|(setting, _)| codex_config_asks_less(setting))
+    };
+    settings
+        .iter()
+        .filter_map(|(flag, values)| flag_value(flag, word, next).map(|found| (found, values)))
+        .find(|((value, _), values)| values.contains(value))
+        .map(|(found, _)| found)
+        .or_else(config)
+        .map_or(0, |(_, width)| width)
+}
+
+/// The value `word` gives `flag` and how many words that takes: `--flag value`, `--flag=value`,
+/// and `-fvalue` for a short one.
+fn flag_value<'a>(flag: &str, word: &'a str, next: Option<&'a str>) -> Option<(&'a str, usize)> {
+    match word.strip_prefix(flag)? {
+        "" => next.map(|value| (value, 2)),
+        rest => match rest.strip_prefix('=') {
+            Some(value) => Some((value, 1)),
+            None => (!flag.starts_with("--")).then_some((rest, 1)),
+        },
+    }
+}
+
+/// Whether `setting`, a `key=value` of Codex's `-c`, keeps it from ever asking or runs it without
+/// its sandbox. The value is TOML, so it can stand in quotes.
+fn codex_config_asks_less(setting: &str) -> bool {
+    setting.split_once('=').is_some_and(|(key, value)| {
+        let value = value.trim().trim_matches(['"', '\'']);
+        matches!(
+            (key.trim(), value),
+            ("approval_policy", "never") | ("sandbox_mode", "danger-full-access")
+        )
+    })
+}
+
+/// The byte ranges of the words a shell reads in `command`: a quoted text is part of its word, and
+/// `;`, `&`, `|` and brackets end one.
+fn shell_words(command: &str) -> Vec<std::ops::Range<usize>> {
+    let mut words = Vec::new();
+    let mut start = None;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, ch) in command.char_indices() {
+        let ends = ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')');
+        if ends && quote.is_none() && !escaped {
+            words.extend(start.take().map(|start| start..index));
+            continue;
+        }
+        start.get_or_insert(index);
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' && !cfg!(windows) && quote != Some('\'') {
+            escaped = true;
+        } else if quote == Some(ch) {
+            quote = None;
+        } else if quote.is_none() && matches!(ch, '\'' | '"') {
+            quote = Some(ch);
+        }
+    }
+    words.extend(start.map(|start| start..command.len()));
+    words
+}
+
 /// Apply the per-agent Auto permission mode to a Terminal-based launch command (`acceptAllMode: "auto"`):
 /// Claude gets `--permission-mode auto`, Codex gets `--approve-for-me`, Antigravity gets `--mode auto`
 /// (its own Auto, not the skip-all `--dangerously-skip-permissions`; CDXC:AgentProviders 2026-11-25
@@ -253,7 +434,7 @@ pub(crate) fn accept_all_spec(agent_id: &str) -> Option<AcceptAllSpec> {
             assignments: vec!["MASTRACODE_YOLO=1".to_string()],
             legacy_aliases: vec![],
         },
-        "opencode" => AcceptAllSpec::Flag {
+        "opencode" | "neon-hub" => AcceptAllSpec::Flag {
             aliases: vec![
                 "--auto".to_string(),
                 "--yolo".to_string(),

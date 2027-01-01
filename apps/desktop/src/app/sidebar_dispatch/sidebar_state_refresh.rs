@@ -3,9 +3,16 @@
 use std::time::Instant;
 use std::time::SystemTime;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::model::command_pane_action_run::*;
+use crate::app::model::command_pane_delayed_send::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn next_local_workspace_lifecycle_request_id(&mut self) -> Option<u64> {
@@ -197,6 +204,7 @@ impl GhostexGpuiApp {
         if self.project_editor_auto_sleep_epochs.epoch(mode) != Some(token)
             || self.active_mode == mode
             || !self.project_editor_shell.is_mode_awake(mode)
+            || self.flow_keeps_view_awake(mode)
         {
             return;
         }
@@ -212,14 +220,14 @@ impl GhostexGpuiApp {
         }
         if mode == TitlebarMode::Source {
             /*
-            macOS `stopCodeServerRuntimeIfEveryEditorSleeping` parity: when the
-            last awake Source surface sleeps, the shared code-server process
-            exits instead of idling hidden. GPUI's single workspace window has
-            exactly one Source surface, so Source-mode sleep IS "every editor
-            sleeping"; the click-to-wake path relaunches the runtime through
-            the existing ensure/start pipeline.
+            Release Classic's VS Code CEF surfaces when auto-sleep fires, and hand server lifetime
+            to `stop_code_runtimes_without_pages` so ready local servers honor the 10-minute warm
+            keep-alive (Q3941) while remote or unneeded servers stop immediately.
             */
-            self.stop_source_code_server_runtime(cx);
+            if self.remove_classic_code_editor_surfaces(cx) {
+                self.refresh_project_workarea_runtime_cef_surfaces_from_runtime_state(cx);
+            }
+            self.stop_code_runtimes_without_pages(cx);
         }
         self.persist_shell_layout_state();
         cx.notify();

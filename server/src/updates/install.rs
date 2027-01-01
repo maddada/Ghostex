@@ -81,6 +81,7 @@ pub(super) fn start(
     started
 }
 
+#[crate::one_copy]
 async fn run(state: &AppState, id: &str, source: &'static str) {
     store::set_phase(id, "Updating…");
     let result = if let Some(agent) = id.strip_prefix("agent:") {
@@ -104,8 +105,46 @@ async fn run(state: &AppState, id: &str, source: &'static str) {
         Err(failed("Ghostex doesn't know how to update this."))
     };
     let updated = result.is_ok();
+    note_in_bell(state, id, result.as_ref().err()).await;
     store::finish(id, result.err());
     items::changed(id, updated);
+}
+
+/// A failed update of an agent CLI or of Ghostex in the bell (standing_still.rs). An agent that isn't
+/// installed was an Install, which says so where it was clicked.
+async fn note_in_bell(state: &AppState, id: &str, outcome: Option<&Outcome>) {
+    use crate::notification_feed::standing_still::{update_failed, update_settled};
+    let agent = id.strip_prefix("agent:");
+    if agent.is_none() && id != "app" {
+        return;
+    }
+    let Some(outcome) = outcome.filter(|outcome| outcome.state == "failed") else {
+        // Ghostex's own update has only started here; app_update/record.rs says how it ended.
+        if id != "app" {
+            update_settled(state, id);
+        }
+        return;
+    };
+    let name = match agent {
+        None => "Ghostex".to_string(),
+        Some(agent) => {
+            let home = state.paths.agent_config_home_dir().to_path_buf();
+            let current = crate::agent_cli::endpoint::read_agent(&home, agent)
+                .await
+                .unwrap_or_default();
+            if !current["executablePath"].is_string() {
+                return;
+            }
+            current["name"].as_str().unwrap_or(agent).to_string()
+        }
+    };
+    update_failed(
+        state,
+        id,
+        &name,
+        &outcome.message,
+        agent.map(items::agent_icon),
+    );
 }
 
 async fn usage(state: &AppState) -> Usage {

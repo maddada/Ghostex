@@ -1,6 +1,9 @@
 use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex, OnceLock},
+    collections::{HashMap, HashSet},
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::{Duration, Instant},
 };
 
@@ -10,7 +13,10 @@ use serde_json::{json, Value};
 
 use crate::server::AppState;
 
-use super::store::{is_page_id, read_record, update_answer_delivery, visual_pages_dir};
+use super::{
+    change_send,
+    store::{is_page_id, read_record, update_answer_delivery, visual_pages_dir},
+};
 
 const REQUEST_PREFIX: &str = "visual-page-delivery-";
 const RETRY_DELAYS: [i64; 5] = [5, 10, 20, 40, 60];
@@ -36,6 +42,23 @@ pub(super) struct Delivery {
     /// ignores this and sends the message at the same moment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
+    /// The user's words of a change request (change_send.rs), put back on the page if it can't be
+    /// sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_note: Option<String>,
+    /// The id its sender gave the request, free again once it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_id: Option<String>,
+    /// Ends the id of its request, so the chat takes a page's second answer too (take_back.rs).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub request: String,
+    /// The words of a Send that had nothing else to say (cards.rs `send_but`), put back on the page
+    /// if it can't be sent: no card shows that failure.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub words: serde_json::Map<String, Value>,
+    /// When the user sent it: a chat gets what was sent first, first (`earlier_sends`).
+    #[serde(default)]
+    pub sent_at_ms: i64,
     #[serde(skip)]
     pub delivered: bool,
 }
@@ -45,6 +68,21 @@ struct DeliveryPing {
     project_id: String,
     session_id: String,
     tag: String,
+}
+
+/// Strictly increasing wall-clock milliseconds so two Sends made in the same millisecond (or across
+/// a small clock step back) still keep the order they were made in.
+fn next_sent_at_ms() -> i64 {
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut last = LAST.load(Ordering::Relaxed);
+    loop {
+        let next = now.max(last.saturating_add(1));
+        match LAST.compare_exchange_weak(last, next, Ordering::AcqRel, Ordering::Relaxed) {
+            Ok(_) => return next,
+            Err(seen) => last = seen,
+        }
+    }
 }
 
 impl Delivery {
@@ -59,9 +97,28 @@ impl Delivery {
             notice_raised: false,
             ping: None,
             held: false,
+            change_note: None,
+            change_id: None,
+            request: String::new(),
+            words: serde_json::Map::new(),
+            sent_at_ms: next_sent_at_ms(),
             delivered: false,
         }
     }
+}
+
+/// Whether answers of this page are on their way to the agent, a card's own included.
+pub(super) fn is_sending(record: &Value) -> bool {
+    record["answerDeliveries"].as_object().is_some_and(|jobs| {
+        jobs.iter().any(|(key, job)| {
+            (key == OWNER || super::cards::is_card_job(key)) && job["failure"].is_null()
+        })
+    })
+}
+
+/// Whether the chat may have got the answers of a send that failed with `reason`.
+pub(super) fn may_have_arrived(reason: &str) -> bool {
+    reason.contains("could not confirm")
 }
 
 pub(super) fn log_timing(state: &AppState, event: &str, duration: Duration, details: Value) {
@@ -89,17 +146,124 @@ struct Active((String, String));
 
 impl Drop for Active {
     fn drop(&mut self) {
+        line().lock().unwrap().remove(&self.0);
         active().lock().unwrap().remove(&self.0);
     }
 }
 
-/// These answers already have a durable retry job. A failed chat card would settle the
-/// send ledger as accepted and let the user retry the same answers from two places.
+/// A job on its way to a chat.
+struct Place {
+    chat: String,
+    /// When the user sent it.
+    sent_at_ms: i64,
+    /// Since when one try has been running; empty between two tries.
+    trying_since: Option<Instant>,
+}
+
+/// The jobs on their way, by page and job id.
+type Line = HashMap<(String, String), Place>;
+
+/// A single try takes seconds. One that hangs longer than this (a chat that never takes its text)
+/// holds up nobody any more.
+const HANGS: Duration = Duration::from_secs(120);
+
+fn hangs(place: &Place, now: Instant) -> bool {
+    (place.trying_since).is_some_and(|since| now.saturating_duration_since(since) > HANGS)
+}
+
+fn take_place(me: &(String, String), chat: String, sent_at_ms: i64) {
+    let mut line = line().lock().unwrap();
+    let place = line.entry(me.clone()).or_insert(Place {
+        chat: String::new(),
+        sent_at_ms,
+        trying_since: None,
+    });
+    place.chat = chat;
+    place.sent_at_ms = sent_at_ms;
+}
+
+/// Notes that a try begins or is over; one that goes on keeps its first moment.
+fn note_try(me: &(String, String), running: bool) {
+    if let Some(place) = line().lock().unwrap().get_mut(me) {
+        place.trying_since = running.then(|| place.trying_since.unwrap_or_else(Instant::now));
+    }
+}
+
+/// Whether a later job still waits for `other`: one without a worker (its page could not be written)
+/// or one that hangs holds up nobody.
+fn holds_up(other: &(String, String)) -> bool {
+    if !active().lock().unwrap().contains(other) {
+        return false;
+    }
+    let line = line().lock().unwrap();
+    !line
+        .get(other)
+        .is_some_and(|place| hangs(place, Instant::now()))
+}
+
+/// CDXC:LivePages 2026-12-30 DECISION:
+/// PM, after two Sends to a chat out of reach arrived as "b, a": messages from pages reach the agent
+/// in the order the user sent them, also after a retry. A later one waits while an earlier one to the
+/// same chat is still being tried; once that one failed for good it shows as not sent, and the later
+/// ones go on. Only what goes through these jobs waits, not what is typed in the chat itself.
+fn line() -> &'static Mutex<Line> {
+    static LINE: OnceLock<Mutex<Line>> = OnceLock::new();
+    LINE.get_or_init(Default::default)
+}
+
+/// The chat a page's messages go to.
+fn chat_of(record: &Value) -> String {
+    super::store::reply_session_ref(record)
+        .or_else(|| record["sessionRef"].as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+/// Whether later messages wait for this one: not for a failed one, and not for a request for a Live
+/// page that can still be unsent, which waits its turn in the chat's own queue anyway.
+fn holds_the_line(key: &str, job: &Delivery) -> bool {
+    job.failure.is_none() && !(job.held && super::card_pages::is_job(key))
+}
+
+/// What the user sent to the same chat before the job `me` and is still being tried, from this page
+/// (its record knows it before its worker is in line) or another one.
+fn earlier_sends(
+    record: &Value,
+    me: &(String, String),
+    sent_at_ms: i64,
+    line: &Line,
+) -> Vec<(String, String)> {
+    let chat = chat_of(record);
+    let before = |at: i64, other: &(String, String)| (at, other) < (sent_at_ms, me);
+    let here = record["answerDeliveries"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, job)| {
+            let job = serde_json::from_value::<Delivery>(job.clone()).ok()?;
+            let other = (me.0.clone(), key.clone());
+            (holds_the_line(key, &job) && before(job.sent_at_ms, &other)).then_some(other)
+        });
+    let elsewhere = line
+        .iter()
+        .filter(|(other, place)| {
+            other.0 != me.0 && place.chat == chat && before(place.sent_at_ms, other)
+        })
+        .map(|(other, _)| other.clone());
+    here.chain(elsewhere).collect()
+}
+
+/// These answers and change requests already have a durable retry job. A failed chat card would
+/// settle the send ledger as accepted and let the user retry the same words from two places.
 pub(crate) fn is_retried_answer_send(params: &serde_json::Map<String, Value>) -> bool {
     params
         .get("sendRequestId")
         .and_then(Value::as_str)
-        .is_some_and(|id| id.starts_with(REQUEST_PREFIX))
+        .is_some_and(|id| {
+            id.starts_with(REQUEST_PREFIX)
+                || id.starts_with(super::user_actions::CHANGE_DELIVERY_PREFIX)
+        })
 }
 
 /// Finds submissions saved before gxserver shut down. New submissions wake their own job directly.
@@ -125,19 +289,28 @@ pub(crate) fn resume(state: Arc<AppState>) {
                     continue;
                 };
                 if let Some(deliveries) = record["answerDeliveries"].as_object() {
-                    jobs.extend(
-                        deliveries
-                            .keys()
-                            .map(|key| (id.to_string(), key.to_string())),
-                    );
+                    let chat = chat_of(&record);
+                    for (key, job) in deliveries {
+                        let Ok(job) = serde_json::from_value::<Delivery>(job.clone()) else {
+                            continue;
+                        };
+                        let chat = holds_the_line(key, &job).then(|| chat.clone());
+                        jobs.push((job.sent_at_ms, (id.to_string(), key.to_string()), chat));
+                    }
                 }
             }
             jobs
         })
         .await
         .unwrap_or_default();
-        for (id, key) in jobs {
-            start(state.clone(), id, key);
+        // The first sent first, each in line with its worker before the next one looks.
+        let mut jobs: Vec<(i64, (String, String), Option<String>)> = jobs;
+        jobs.sort();
+        for (sent_at, me, chat) in jobs {
+            if let Some(chat) = chat {
+                take_place(&me, chat, sent_at);
+            }
+            start(state.clone(), me.0, me.1);
         }
     });
 }
@@ -150,6 +323,7 @@ pub(super) fn start(state: Arc<AppState>, id: String, key: String) {
     tokio::spawn(run(state, Active(identity)));
 }
 
+#[crate::one_copy]
 async fn run(state: Arc<AppState>, guard: Active) {
     let (id, key) = guard.0.clone();
     loop {
@@ -166,15 +340,46 @@ async fn run(state: Arc<AppState>, guard: Active) {
         .ok()
         .flatten();
         let Some((record, job)) = job else { return };
-        if let Some(reason) = job.failure {
+        if let Some(reason) = &job.failure {
             if !job.notice_raised {
-                let state = state.clone();
+                let (state, reason) = (state.clone(), reason.clone());
                 let _ = tokio::task::spawn_blocking(move || {
+                    // gxserver stopped between the failure and what follows it.
+                    if change_send::is_change_job(&key) {
+                        change_send::put_back(&state, &id, &key, &job, &reason);
+                    }
+                    super::cards::put_words_back(&state, &id, &key, &job);
                     ensure_notice(&state, &record, &id, &key, &reason)
                 })
                 .await;
             }
             return;
+        }
+        if change_send::is_change_job(&key) && !change_send::still_wanted(&record) {
+            let Some(reason) = change_send::overtaken(&record) else {
+                let _ =
+                    tokio::task::spawn_blocking(move || change_send::drop_job(&state, &id, &key))
+                        .await;
+                return;
+            };
+            let root = state.paths.root_dir.clone();
+            let (page_id, delivery_id) = (id.clone(), key.clone());
+            let failed = tokio::task::spawn_blocking(move || {
+                update_answer_delivery(&root, &page_id, &delivery_id, |job| {
+                    job.failure = Some(reason.to_string());
+                    true
+                })
+            })
+            .await;
+            if matches!(failed, Ok(Ok(Some(_)))) {
+                continue;
+            }
+            return;
+        }
+        if holds_the_line(&key, &job) {
+            take_place(&guard.0, chat_of(&record), job.sent_at_ms);
+        } else {
+            line().lock().unwrap().remove(&guard.0);
         }
         let wait = job.next_at - chrono::Utc::now().timestamp_millis();
         if wait > 0 {
@@ -182,11 +387,22 @@ async fn run(state: Arc<AppState>, guard: Active) {
             continue;
         }
         if job.held {
+            note_try(&guard.0, true);
             end_unsend_window(&state, &id, &key).await;
             continue;
         }
+        note_try(&guard.0, false);
+        let earlier = earlier_sends(&record, &guard.0, job.sent_at_ms, &line().lock().unwrap());
+        if earlier.iter().any(holds_up) {
+            // Looked up anew each time: "Try again" gives a failed job a later place under the same
+            // id, and with an old list the two would wait for each other.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            continue;
+        }
+        note_try(&guard.0, true);
         let started = Instant::now();
         let result = attempt(&state, &id, &key, &record, job).await;
+        note_try(&guard.0, false);
         let (saving, page_id, delivery_id) = (state.clone(), id.clone(), key.clone());
         let saved = tokio::task::spawn_blocking(move || {
             let saved =
@@ -204,9 +420,19 @@ async fn run(state: Arc<AppState>, guard: Active) {
                     true
                 });
             if let Ok(Some(job)) = &saved {
+                let change = change_send::is_change_job(&delivery_id);
                 if let Some(reason) = &job.failure {
+                    if change {
+                        change_send::put_back(&saving, &page_id, &delivery_id, job, reason);
+                    }
+                    super::cards::put_words_back(&saving, &page_id, &delivery_id, job);
                     ensure_notice(&saving, &record, &page_id, &delivery_id, reason);
+                } else if job.delivered && change {
+                    change_send::note_sent(&saving, &page_id, &delivery_id);
                 } else if job.delivered {
+                    if super::card_pages::is_job(&delivery_id) {
+                        super::card_pages::settle_delivered(&saving, &page_id);
+                    }
                     refresh(&saving, &record);
                 }
             }
@@ -238,13 +464,23 @@ async fn run(state: Arc<AppState>, guard: Active) {
 /// counts as answered when they were its last ones.
 async fn end_unsend_window(state: &Arc<AppState>, id: &str, key: &str) {
     let (worker, page_id, batch) = (state.clone(), id.to_string(), key.to_string());
+    if super::card_pages::is_job(key) {
+        let claimed = tokio::task::spawn_blocking(move || {
+            super::card_pages::claim(&worker, &page_id, &batch)
+        })
+        .await;
+        if !claimed.unwrap_or(false) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        return;
+    }
     let claimed =
         tokio::task::spawn_blocking(move || super::cards::claim(&worker, &page_id, &batch)).await;
     match claimed {
         Ok(super::cards::Claim::Ready) => {}
         Ok(super::cards::Claim::Settled(record, answers)) => {
             super::answers::note_answered(&record, id, false);
-            super::answers::start_after_approval(state, &record, id).await;
+            super::answers::note_after_approval(state, &record, id).await;
             super::answers::refresh_after_answers(state.clone(), record, answers, id.to_string());
         }
         // The record could not be written (a full disk); the cards wait on it.
@@ -254,6 +490,7 @@ async fn end_unsend_window(state: &Arc<AppState>, id: &str, key: &str) {
     }
 }
 
+#[crate::one_copy]
 async fn attempt(
     state: &Arc<AppState>,
     id: &str,
@@ -261,6 +498,9 @@ async fn attempt(
     record: &Value,
     job: Delivery,
 ) -> Result<(), String> {
+    if change_send::is_change_job(key) {
+        return change_send::attempt(state, id, key, record, job).await;
+    }
     let owner_ref = record["sessionRef"].as_str().unwrap_or_default().trim();
     if let Some(target) = thread_target(state, record, owner_ref).await {
         return send_to_thread(state, id, key, record, job, target).await;
@@ -274,7 +514,23 @@ async fn attempt(
     else {
         return Err("The original chat could not be found.".to_string());
     };
-    let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
+    let request_id = format!("{REQUEST_PREFIX}{id}-{key}{}", job.request);
+    // Its chat moved to another computer without the page, as every move did in 14.2.0.
+    let moved = {
+        let (worker, project, session) = (state.clone(), project.clone(), session.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::joined_chat::moved_away::elsewhere_of(&worker, &project, &session)
+        })
+        .await
+        .ok()
+        .flatten()
+        .filter(|_| server_id == state.metadata.server_id.as_str())
+    };
+    let (server_id, project, session) = match moved {
+        Some(to) => (to.server_id, to.project_id, to.session_id),
+        None => (server_id.to_string(), project, session),
+    };
+    let server_id = server_id.as_str();
     if server_id != state.metadata.server_id.as_str() {
         let started = Instant::now();
         let result = crate::server::deliver_remote_page_answers(
@@ -295,16 +551,7 @@ async fn attempt(
         return result;
     }
     let started = Instant::now();
-    let (error, _) = super::answers::deliver_message(
-        state,
-        project,
-        session,
-        job.message,
-        request_id,
-        job.as_user,
-        job.collab,
-    )
-    .await;
+    let error = deliver_here(state, key, (project, session), &job, request_id).await;
     log_timing(
         state,
         "visualPageChatSend",
@@ -312,6 +559,40 @@ async fn attempt(
         json!({"pageId": id}),
     );
     error.map_or(Ok(()), |error| Err(plain_reason(&error)))
+}
+
+/// Hands a job's message to a chat on this computer; a request for a Live page always waits in its
+/// queue, where it can be unsent (card_pages.rs).
+async fn deliver_here(
+    state: &Arc<AppState>,
+    key: &str,
+    (project, session): crate::coordinators::SessionKey,
+    job: &Delivery,
+    request_id: String,
+) -> Option<String> {
+    let message = job.message.clone();
+    if super::card_pages::is_job(key) {
+        return super::answers::queue_message(
+            state,
+            project,
+            session,
+            message,
+            request_id,
+            job.as_user,
+        )
+        .await;
+    }
+    super::answers::deliver_message(
+        state,
+        project,
+        session,
+        message,
+        request_id,
+        job.as_user,
+        job.collab,
+    )
+    .await
+    .0
 }
 
 /// A coordinator thread or linked lead worker a page's answers go straight to.
@@ -335,10 +616,8 @@ async fn thread_target(
     tokio::task::spawn_blocking(move || {
         let server_id = state.metadata.server_id.as_str();
         let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-        let reply_to = record["replyToSessionRef"]
-            .as_str()
-            .map(str::trim)
-            .filter(|r| !r.is_empty() && r.starts_with(&format!("{server_id}:")));
+        let reply_to = super::store::reply_session_ref(&record)
+            .filter(|r| r.starts_with(&format!("{server_id}:")));
         let (thread, coordinator, is_lead) = match reply_to {
             Some(worker_ref) => {
                 let (Some(project), Some(session)) =
@@ -402,9 +681,21 @@ async fn thread_target(
     .flatten()
 }
 
+#[cfg(test)]
+pub(crate) async fn thread_target_session_for_test(
+    state: &Arc<AppState>,
+    record: &Value,
+    owner_ref: &str,
+) -> Option<(String, String)> {
+    thread_target(state, record, owner_ref)
+        .await
+        .map(|target| target.thread)
+}
+
 /// Types the answers into the thread (or lead worker). For coordinator threads, reopens when
 /// marked done and leaves a passive digest line on the coordinator; for lead workers, skips
 /// coordinator-only reopen/digest bookkeeping.
+#[crate::one_copy]
 async fn send_to_thread(
     state: &Arc<AppState>,
     id: &str,
@@ -413,7 +704,7 @@ async fn send_to_thread(
     job: Delivery,
     target: ThreadTarget,
 ) -> Result<(), String> {
-    let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
+    let request_id = format!("{REQUEST_PREFIX}{id}-{key}{}", job.request);
     let started = Instant::now();
     let plan = if target.is_lead {
         None
@@ -425,16 +716,7 @@ async fn send_to_thread(
         )
         .await
     };
-    let (error, _) = super::answers::deliver_message(
-        state,
-        target.thread.0.clone(),
-        target.thread.1.clone(),
-        job.message.clone(),
-        request_id.clone(),
-        job.as_user,
-        job.collab,
-    )
-    .await;
+    let error = deliver_here(state, key, target.thread.clone(), &job, request_id.clone()).await;
     if let Some(error) = error {
         return Err(plain_reason(&error));
     }
@@ -447,14 +729,18 @@ async fn send_to_thread(
         );
         return Ok(());
     }
+    let asks_page = super::card_pages::is_job(key);
     let one_card = super::cards::is_card_job(key);
     let (pick_summary, autopilot) = if one_card {
         (super::cards::digest_words(record, key), false)
+    } else if asks_page {
+        (None, false)
     } else {
         summarize_answer_picks(&job.message)
     };
+    let changed = super::take_back::replaced_answers(record).is_some();
     // A page with cards left still waits on the reader.
-    let page_open = one_card && !super::questions::answered_in(record);
+    let page_open = (one_card || asks_page) && !super::questions::answered_in(record);
     let reopened = match plan {
         Some(plan) => {
             crate::session_chat_send::apply_page_answer_reopen(state, plan, job.message, request_id)
@@ -482,8 +768,12 @@ async fn send_to_thread(
                     std::slice::from_ref(&page_id),
                 );
             }
-            let answered = if one_card {
+            let answered = if asks_page {
+                "asked for a Live page about one part of Live page"
+            } else if one_card {
                 "sent one part of Live page"
+            } else if changed {
+                "changed their answer on Live page"
             } else {
                 "answered Live page"
             };
@@ -612,6 +902,11 @@ fn summarize_answer_picks(message: &str) -> (Option<String>, bool) {
 }
 
 pub(crate) fn plain_reason(error: &str) -> String {
+    plain_reason_for(error, "your answers")
+}
+
+/// `what` is what the chat did not get: "your answers", "your change request".
+pub(super) fn plain_reason_for(error: &str, what: &str) -> String {
     let error = serde_json::from_str::<Value>(error).ok();
     let code = error
         .as_ref()
@@ -619,15 +914,15 @@ pub(crate) fn plain_reason(error: &str) -> String {
         .unwrap_or_default();
     match code {
         "notFound" | "sessionNotFound" => "The original chat could not be found.",
-        "composerNotReady" | "sessionStarting" => "The chat wasn't ready to receive your answers.",
+        "composerNotReady" | "sessionStarting" => "The chat wasn't ready to receive {what}.",
         "sessionInputFailed" | "dependencyUnavailable" => {
-            "Ghostex couldn't enter your answers in the chat."
+            "Ghostex couldn't enter {what} in the chat."
         }
-        "forbidden" => "The chat refused the answers.",
-        "sendOutcomeUnknown" => "Ghostex could not confirm that the chat received your answers.",
-        _ => "The chat could not accept your answers.",
+        "forbidden" => "The chat refused {what}.",
+        "sendOutcomeUnknown" => "Ghostex could not confirm that the chat received {what}.",
+        _ => "The chat could not accept {what}.",
     }
-    .to_string()
+    .replace("{what}", what)
 }
 
 pub(super) fn refresh(state: &AppState, record: &Value) {
@@ -642,7 +937,27 @@ pub(super) fn refresh(state: &AppState, record: &Value) {
     }
 }
 
-const NOTICE_TITLE: &str = "Page answers not sent";
+/// What the notice of a send that failed says.
+/// `unkept` holds the words of a change request that no page could take back.
+fn notice_words(key: &str, reason: &str, unkept: Option<&str>) -> (&'static str, String) {
+    if change_send::is_change_job(key) {
+        let next = match unkept {
+            Some(note) => format!("You wrote: \u{201c}{note}\u{201d}"),
+            None => "What you wrote is kept on the page: open it and send it again.".to_string(),
+        };
+        return ("Change request not sent", format!("{reason} {next}"));
+    }
+    if super::card_pages::is_job(key) {
+        return (
+            "Live page not asked for",
+            format!("{reason} The card is still open: ask again from the page."),
+        );
+    }
+    (
+        "Page answers not sent",
+        format!("{reason} Your answers are saved and you can send them again from the page."),
+    )
+}
 
 fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: &str) {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
@@ -651,6 +966,7 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
     let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
     let session_ref = record["sessionRef"].as_str().unwrap_or_default();
     let (project, session) = crate::agent_hooks::probing::parse_global_session_ref(session_ref);
+    let own_chat = project.clone().zip(session.clone());
     let target = project
         .clone()
         .zip(session.clone())
@@ -659,18 +975,32 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
                 && repo.get_session(project, session).ok().flatten().is_some()
         })
         .or_else(|| crate::chief::chief_key(&state.paths));
-    let body =
-        format!("{reason} Your answers are saved and you can choose Send again on the page.");
+    let note = record["answerDeliveries"][key]["changeNote"].as_str();
+    // The page to open: the newest version, when the words went there.
+    let kept = note.and_then(|note| change_send::page_with_unsent(&state.paths.root_dir, id, note));
+    let unkept = note.filter(|_| kept.is_none());
+    let page = kept.as_ref().map_or(id, |(page, _)| page.as_str());
+    let (title, body) = notice_words(key, reason, unkept);
     let ping = target.and_then(|(project_id, session_id)| {
-        let port = state.config.listeners.local.port;
-        let detail = format!("{body} [Open page](http://127.0.0.1:{port}/visual/{id})");
+        // A page whose change was not sent waits in its chat's Inbox again, which hides a to-do that
+        // links to a page it lists (gx-chat-core work_cards/dock.rs): this one names the page.
+        let listed = change_send::is_change_job(key)
+            && own_chat.as_ref() == Some(&(project_id.clone(), session_id.clone()))
+            && super::questions::stored_page_asks(&state.paths.root_dir, page) == Some(true);
+        let detail = if listed {
+            let title = record["title"].as_str().unwrap_or("Live page");
+            format!("\u{201c}{title}\u{201d}: {body}")
+        } else {
+            let port = state.config.listeners.local.port;
+            format!("{body} [Open page](http://127.0.0.1:{port}/visual/{page})")
+        };
         let tag = crate::session_needs_you::add_ghostex_item(
             state,
             &db,
             &repo,
             &project_id,
             &session_id,
-            NOTICE_TITLE,
+            title,
             &detail,
         )
         .ok()?;
@@ -680,7 +1010,9 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
             tag,
         })
     });
-    if ping.is_none() && !publish_failure(state, &db, record, id, key, body, project, session) {
+    if ping.is_none()
+        && !publish_failure(state, &db, record, id, key, title, body, project, session)
+    {
         return;
     }
     let saved = update_answer_delivery(&state.paths.root_dir, id, key, |job| {
@@ -714,13 +1046,41 @@ fn clear_ping(
     );
 }
 
+/// Takes back the notice of a failed send that no longer stands: its item in Pings, or the
+/// ordinary notification a removed chat got.
+pub(super) fn clear_notice(state: &AppState, id: &str, key: &str, job: Option<Delivery>) {
+    clear_raised(state, &notice_id(id, key), job.and_then(|job| job.ping));
+}
+
+fn clear_raised(state: &AppState, event_id: &str, ping: Option<DeliveryPing>) {
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    if let Some(ping) = ping {
+        let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+        clear_ping(state, &db, &repo, &ping);
+    }
+    if db
+        .execute(
+            "DELETE FROM notification_feed WHERE attentionEventId = ?1",
+            [event_id],
+        )
+        .unwrap_or_default()
+        > 0
+    {
+        crate::notification_feed::api::broadcast_notification_feed_changed(state);
+    }
+}
+
 /// A removed chat on a computer with no Chief still has an ordinary failed-send notification.
+#[allow(clippy::too_many_arguments)]
 fn publish_failure(
     state: &AppState,
     db: &rusqlite::Connection,
     record: &Value,
     id: &str,
     key: &str,
+    title: &str,
     body: String,
     project_id: Option<String>,
     session_id: Option<String>,
@@ -745,7 +1105,7 @@ fn publish_failure(
             project_id: project_id.unwrap_or_else(|| "live-pages".to_string()),
             session_id: session_id.unwrap_or_else(|| id.to_string()),
             kind: NOTIFICATION_FEED_KIND_SEND_FAILED,
-            title: NOTICE_TITLE.to_string(),
+            title: title.to_string(),
             subtitle: record["title"].as_str().unwrap_or("Live page").to_string(),
             body,
             agent_name: None,
@@ -783,6 +1143,7 @@ pub(crate) async fn shared_status(state: &AppState, id: &str, key: uuid::Uuid) -
     .flatten()
 }
 
+#[crate::one_copy]
 pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (StatusCode, Value) {
     let root = state.paths.root_dir.clone();
     let (page_id, delivery_id) = (id.clone(), key.clone());
@@ -794,6 +1155,7 @@ pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (Sta
             }
             job.attempts = 0;
             job.next_at = 0;
+            job.sent_at_ms = next_sent_at_ms();
             job.notice_raised = false;
             ping = job.ping.take();
             true
@@ -814,31 +1176,8 @@ pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (Sta
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 };
                 let data = (state.clone(), notice_id(&id, &key));
-                let _ = tokio::task::spawn_blocking(move || {
-                    let (state, event_id) = data;
-                    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                        if let Some(ping) = ping {
-                            let repo = crate::domain::DomainRepository::new(
-                                &db,
-                                state.metadata.server_id.as_str(),
-                            );
-                            clear_ping(&state, &db, &repo, &ping);
-                        }
-                        if db
-                            .execute(
-                                "DELETE FROM notification_feed WHERE attentionEventId = ?1",
-                                [&event_id],
-                            )
-                            .unwrap_or_default()
-                            > 0
-                        {
-                            crate::notification_feed::api::broadcast_notification_feed_changed(
-                                &state,
-                            );
-                        }
-                    }
-                })
-                .await;
+                let _ =
+                    tokio::task::spawn_blocking(move || clear_raised(&data.0, &data.1, ping)).await;
                 run(state, guard).await;
             });
             (StatusCode::OK, json!({"ok": true, "deliveryPending": true}))
@@ -851,5 +1190,132 @@ pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (Sta
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"ok": false, "error": "Could not send the saved answers again."}),
         ),
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    const PAGE: &str = "0123456789abcdef0123456789abcdef";
+    const OTHER: &str = "fedcba9876543210fedcba9876543210";
+
+    fn sent(at: i64) -> Delivery {
+        let mut job = Delivery::new("words".into(), true);
+        job.sent_at_ms = at;
+        job
+    }
+
+    fn me(page: &str, key: &str) -> (String, String) {
+        (page.to_string(), key.to_string())
+    }
+
+    fn waits_for(record: &Value, key: &str, at: i64, line: &Line) -> Vec<String> {
+        let mut keys: Vec<String> = earlier_sends(record, &me(PAGE, key), at, line)
+            .into_iter()
+            .map(|(_, key)| key)
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    /// "a", then "b", to a chat out of reach: "b" waits for as long as "a" is tried.
+    #[test]
+    fn a_later_send_waits_until_the_earlier_one_arrived_or_failed_for_good() {
+        let (mut a, b) = (sent(1), sent(2));
+        a.attempts = 3;
+        a.next_at = i64::MAX;
+        let mut record =
+            json!({"sessionRef": "S:P:G", "answerDeliveries": {"card-a": a, "card-b": b}});
+        let line = Line::new();
+        assert_eq!(waits_for(&record, "card-b", 2, &line), ["card-a"]);
+        assert!(waits_for(&record, "card-a", 1, &line).is_empty());
+        record["answerDeliveries"]["card-a"]["failure"] = json!("out of reach");
+        assert!(waits_for(&record, "card-b", 2, &line).is_empty());
+        // Sent in the same millisecond, only one of them waits.
+        record["answerDeliveries"] = json!({"card-a": sent(1), "card-b": sent(1)});
+        assert_eq!(waits_for(&record, "card-b", 1, &line), ["card-a"]);
+        assert!(waits_for(&record, "card-a", 1, &line).is_empty());
+    }
+
+    /// "Try again" on the first while the second waits for it: the second goes, then the first.
+    #[test]
+    fn a_failed_send_that_is_tried_again_goes_behind_the_ones_that_waited_for_it() {
+        let mut record = json!({
+            "sessionRef": "S:P:G",
+            "answerDeliveries": {"card-a": sent(1), "card-b": sent(2)},
+        });
+        let line = Line::new();
+        assert_eq!(waits_for(&record, "card-b", 2, &line), ["card-a"]);
+        record["answerDeliveries"]["card-a"] = json!(sent(3));
+        assert!(waits_for(&record, "card-b", 2, &line).is_empty());
+        assert_eq!(waits_for(&record, "card-a", 3, &line), ["card-b"]);
+        record["answerDeliveries"] = json!({"card-a": sent(3)});
+        assert!(waits_for(&record, "card-a", 3, &line).is_empty());
+    }
+
+    #[test]
+    fn a_card_that_can_be_unsent_keeps_its_place_and_a_live_page_request_has_none() {
+        let mut held = sent(1);
+        held.held = true;
+        let record = json!({
+            "sessionRef": "S:P:G",
+            "answerDeliveries": {"card-a": held, "explain-a": held, "card-b": sent(2)},
+        });
+        assert_eq!(waits_for(&record, "card-b", 2, &Line::new()), ["card-a"]);
+    }
+
+    #[test]
+    fn sends_from_another_page_count_only_for_the_same_chat() {
+        let record = json!({"sessionRef": "S:P:G", "answerDeliveries": {"card-b": sent(5)}});
+        let place = |chat: &str, sent_at_ms: i64| Place {
+            chat: chat.to_string(),
+            sent_at_ms,
+            trying_since: None,
+        };
+        let line = Line::from([
+            (me(OTHER, "owner"), place("S:P:G", 3)),
+            (me(OTHER, "card-later"), place("S:P:G", 7)),
+            (me(OTHER, "card-else"), place("S:P:H", 1)),
+            (me(PAGE, "card-b"), place("S:P:G", 5)),
+        ]);
+        assert_eq!(waits_for(&record, "card-b", 5, &line), ["owner"]);
+    }
+
+    /// A chat that never takes its text must not hold up what was sent later for good.
+    #[test]
+    fn a_try_that_hangs_holds_up_nobody_but_the_pause_between_two_tries_does() {
+        let now = Instant::now();
+        let mut place = Place {
+            chat: "S:P:G".to_string(),
+            sent_at_ms: 1,
+            trying_since: Some(now),
+        };
+        assert!(!hangs(&place, now + HANGS));
+        assert!(hangs(&place, now + HANGS + Duration::from_secs(1)));
+        place.trying_since = None;
+        assert!(!hangs(&place, now + HANGS * 10));
+    }
+
+    #[test]
+    fn a_job_without_a_worker_holds_up_nobody() {
+        let job = me(PAGE, "card-nobody-works-on");
+        take_place(&job, "S:P:G".into(), 1);
+        assert!(!holds_up(&job));
+        active().lock().unwrap().insert(job.clone());
+        assert!(holds_up(&job));
+        note_try(&job, true);
+        assert!(holds_up(&job));
+        drop(Active(job.clone()));
+        assert!(!holds_up(&job));
+        assert!(!line().lock().unwrap().contains_key(&job));
+    }
+
+    /// Two Sends made in the same millisecond still keep their order.
+    #[test]
+    fn two_deliveries_made_together_get_increasing_sent_times() {
+        let first = Delivery::new("a".into(), true);
+        let second = Delivery::new("b".into(), true);
+        assert!(first.sent_at_ms < second.sent_at_ms);
     }
 }

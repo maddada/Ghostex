@@ -16,7 +16,10 @@ use super::render::SidePanelWindowKind;
 use super::saved;
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
-use crate::app::model::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_tree::*;
+use crate::app::model::titlebar_mode::*;
 
 const DEFAULT_WIDTH: f32 = 760.0;
 const MIN_WIDTH: f32 = 360.0;

@@ -115,7 +115,8 @@ jobs:
   # Mirrors jobs.build in .github/workflows/release-gpui-macos.yml.
   macos_arm64:
     runs-on: macos-15
-    timeout-minutes: 75
+    # CDXC:Build 2026-12-27 WHY: at 75 minutes all seven runs of 26 December were stopped before they saved their store, so no macOS cache was left and a release would compile everything again. A cold run needs about 125.
+    timeout-minutes: 150
     env:
       CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
@@ -145,12 +146,12 @@ jobs:
       # macos.sh requires `bun` on PATH in its prologue.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Resolve dependency cache keys
         id: cache_keys
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -177,22 +178,8 @@ jobs:
             ~/.cache/zig
           key: zig-macos-arm64-${{ steps.cache_keys.outputs.zig }}
           restore-keys: zig-macos-arm64-
-      # Warm-only cache. apps/desktop/build.rs links the GhosttyKit static
-      # archive into the ghostex-gpui binaries, so the desktop cargo build
-      # cannot finish without it. The release builds it fresh inside
-      # `macos.sh --phase prepare`; here it is a pure function of the vendored
-      # ghostty tree and the pinned Zig, so it is cached on that revision. The
-      # archive is a link input only, never a kache key input.
-      - name: Restore GhosttyKit build cache
-        uses: actions/cache@v6
-        id: ghosttykit_cache
-        with:
-          path: .dependencies/ghostty/macos/GhosttyKit.xcframework
-          key: warm-ghosttykit-macos-arm64-zig0.17.1-releasesafe-${{ steps.cache_keys.outputs.zig }}
-      # x264, opus and pkg-config build the remote screen helper (tooling/build-screen-helper.sh links
-      # them statically into GhostexScreen.app, #1702).
       - name: Install build tools
-        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen x264 opus pkg-config
+        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen
       - name: Install pinned Zig toolchain
         run: |
           tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'
@@ -209,28 +196,6 @@ jobs:
         run: tooling/release-gpui/prepare-references.sh
       - name: Pre-fetch Zig package dependencies
         run: tooling/release-gpui/fetch-zig-deps.sh ghostty
-      # DUPLICATED COMMAND (not a cargo command): mirrors the GhosttyKit build
-      # in tooling/release-gpui/macos.sh prepare_ghosttykit (the
-      # `zig build -Demit-xcframework -Dxcframework-target=universal
-      # -Demit-macos-app=false -Doptimize=ReleaseSafe` block with DEVELOPER_DIR / SDKROOT /
-      # GHOSTTY_METAL_DEVELOPER_DIR). Only runs on a GhosttyKit cache miss.
-      - name: Build GhosttyKit
-        if: ${{ steps.ghosttykit_cache.outputs.cache-hit != 'true' }}
-        run: |
-          [[ "$("$GHOSTEX_ZIG" version)" == "0.17.1" ]]
-          GHOSTTY_DEVELOPER_DIR="$(xcode-select -p)"
-          GHOSTTY_SDKROOT="$(DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" xcrun --sdk macosx --show-sdk-path)"
-          cd .dependencies/ghostty
-          env \
-            DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" \
-            SDKROOT="$GHOSTTY_SDKROOT" \
-            GHOSTTY_METAL_DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" \
-            "$GHOSTEX_ZIG" build \
-            -Demit-xcframework \
-            -Dxcframework-target=universal \
-            -Demit-macos-app=false \
-            -Doptimize=ReleaseSafe
-          [[ -d macos/GhosttyKit.xcframework ]]
       # macos.sh refuses every phase but the prepare ones unless the release output
       # directory already exists (the prologue of tooling/release-gpui/macos.sh);
       # `prepare` itself needs the gxserver and code-server archives, which no
@@ -268,14 +233,13 @@ jobs:
             echo "- Cargo registry cache: ${{ steps.cargo_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
             echo "- CEF distribution cache: ${{ steps.cef_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
             echo "- Zig package cache: ${{ steps.zig_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
-            echo "- GhosttyKit build cache: ${{ steps.ghosttykit_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Mirrors jobs.build in .github/workflows/release-gpui-windows.yml with
   # inputs.arch = x64.
   windows_x64:
     runs-on: windows-2025
-    timeout-minutes: 100
+    timeout-minutes: 130
     env:
       KACHE_STORE_SET: windows-x64-1
       CARGO_INCREMENTAL: '0'
@@ -285,13 +249,13 @@ jobs:
           submodules: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Resolve dependency cache keys
         id: cache_keys
         shell: bash
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -378,7 +342,7 @@ jobs:
   # inputs.arch = arm64.
   windows_arm64:
     runs-on: windows-11-arm
-    timeout-minutes: 100
+    timeout-minutes: 130
     env:
       KACHE_STORE_SET: windows-arm64-1
       CARGO_INCREMENTAL: '0'
@@ -388,13 +352,13 @@ jobs:
           submodules: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Resolve dependency cache keys
         id: cache_keys
         shell: bash
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -488,7 +452,7 @@ jobs:
           submodules: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       # The kache store this job compiles through: the newest one warm-rust-build-cache.yml saved for this set.
       - name: Restore the kache store
         uses: actions/cache/restore@v6
@@ -510,7 +474,7 @@ jobs:
         id: cache_keys
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -548,29 +512,16 @@ jobs:
           ZIG_BIN="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
           [[ "$($ZIG_BIN version)" == "0.17.1" ]]
           printf 'ZIG=%s\nGHOSTEX_ZIG=%s\n' "$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"
-      # The release runs this from tooling/release-gpui/linux-stage.sh line 22.
-      - name: Prepare pinned source references
-        run: tooling/release-gpui/prepare-references.sh
       - name: Pre-fetch Zig package dependencies
         run: tooling/release-gpui/fetch-zig-deps.sh ghostty
-      # DUPLICATED CARGO COMMAND. linux-stage.sh cannot be used as the entry
-      # point: it refuses to start without the gxserver runtime package and the
-      # verified code-server archive, neither of which the cargo build reads.
-      # This mirrors build_release_rust in apps/desktop/scripts/build-linux-app.sh
-      # (`cd "$GPUI_DIR"; cargo build --release --bins`) as invoked by
-      # tooling/release-gpui/linux-stage.sh lines 35-39, which is the only
-      # place in that chain that sets GHOSTEX_GPUI_MARKETING_VERSION. CEF_PATH
-      # is the job env above, which build-linux-app.sh exports verbatim when
-      # set. The remaining linux-stage.sh env (GHOSTEX_ON_DEMAND_ASSETS,
-      # GHOSTEX_CODE_SERVER_COMPONENT_VERSION,
-      # GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_X64_ARCHIVE) is read by the staging
-      # steps after cargo, never by build.rs or any env!() in the crates.
-      # Watched for drift by tooling/release-workflow-assertions.mjs.
+      # Same entry point, cwd (repo root) and flags as release-gpui-linux.yml's
+      # "Cargo build ghostex-gpui (desktop crate)" step. linux-stage.sh --phase
+      # build-desktop runs prepare-references.sh and build-linux-rust.sh without
+      # needing the gxserver or code-server archives.
       - name: Cargo build ghostex-gpui (desktop crate)
-        working-directory: apps/desktop
         env:
-          GHOSTEX_GPUI_MARKETING_VERSION: ${{ env.WARM_MARKETING_VERSION }}
-        run: cargo build --release --bins
+          GHOSTEX_RELEASE_SKIP_VSCODE_SOURCE: '1'
+        run: tooling/release-gpui/linux-stage.sh --phase build-desktop "$WARM_MARKETING_VERSION"
       - name: Report kache statistics
         if: ${{ always() && steps.kache.conclusion == 'success' }}
         run: kache stats
@@ -640,7 +591,7 @@ jobs:
           restore-keys: zig-gxserver-${{ runner.os }}-x64-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       # The kache store this job compiles through: the newest one warm-rust-build-cache.yml saved for this set.
       - name: Restore the kache store
         uses: actions/cache/restore@v6
@@ -756,7 +707,7 @@ jobs:
           restore-keys: zig-gxserver-${{ runner.os }}-arm64-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       # The kache store this job compiles through: the newest one warm-rust-build-cache.yml saved for this set.
       - name: Restore the kache store
         uses: actions/cache/restore@v6

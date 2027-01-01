@@ -4,8 +4,8 @@
 // bridge runtime context.
 // See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::model::runtime_state::*;
 
 #[derive(Clone)]
 pub(crate) struct ProjectBoardBridgeRuntimeContext {

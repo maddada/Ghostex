@@ -4,10 +4,11 @@
 
 use std::collections::HashSet;
 
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::terminal_model::ZMX_RESTING_GRID_COLS;
 use crate::terminal_model::{zmx_client_chat_sequence, zmx_client_hidden_sequence};
-use crate::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiEngineTerminalZmxVisibility {

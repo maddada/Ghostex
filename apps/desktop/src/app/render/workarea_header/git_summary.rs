@@ -1,13 +1,12 @@
 //! The header Commit pill's summary of the active project's Git state: its text, arrows and
 //! tooltip. The desktop's Commit split button (action_buttons.rs) and the web build's Commit
-//! button (apps/gpui-web/src/shell.rs) both draw it, so the two read the same.
+//! button (apps/gpui-web/src/app/web_host/header.rs) both draw it, so the two read the same.
 
 use gpui::AnyElement;
 use gpui::IntoElement;
 use gpui::ParentElement as _;
 use gpui::Styled as _;
 use gpui::div;
-use gpui::prelude::FluentBuilder as _;
 use gpui::px;
 use gpui_component::h_flex;
 
@@ -91,12 +90,9 @@ impl WorkareaHeaderGitSummary {
     /// commits to push or pull show as one arrow without a count (↑ push, ↓ pull, ↕ both) before
     /// "+N -N"; with no lines changed the arrows keep their counts ("↑3 ↓12"). The commit icon is
     /// left out whenever an arrow shows (`shows_arrows`). The tooltip keeps every number in full.
-    /// Line numbers use the sidebar project header's own colours and opacity (`project_status.rs`).
-    pub(crate) fn render(self) -> Option<AnyElement> {
-        use crate::app::native_sidebar::project_status::{
-            PROJECT_DIFF_OPACITY, compact_count, project_diff_additions_color,
-            project_diff_deletions_color,
-        };
+    /// The line numbers are `commit_lines` (`project_status.rs`).
+    pub(crate) fn render(self, scale: f32) -> Option<AnyElement> {
+        use crate::app::native_sidebar::project_status::{commit_lines, compact_count};
         if self.is_empty() {
             return None;
         }
@@ -118,26 +114,14 @@ impl WorkareaHeaderGitSummary {
         Some(
             h_flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(8.0 * scale))
                 .children(arrows.into_iter().map(|arrow| div().child(arrow)))
-                .when(self.has_diff(), |this| {
-                    this.child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .opacity(PROJECT_DIFF_OPACITY)
-                            .child(
-                                div()
-                                    .text_color(project_diff_additions_color())
-                                    .child(format!("+{}", compact_count(self.additions))),
-                            )
-                            .child(
-                                div()
-                                    .text_color(project_diff_deletions_color())
-                                    .child(format!("-{}", compact_count(self.deletions))),
-                            ),
-                    )
-                })
+                .children(commit_lines(
+                    self.additions,
+                    self.deletions,
+                    12.5 * scale,
+                    compact_count,
+                ))
                 .into_any_element(),
         )
     }

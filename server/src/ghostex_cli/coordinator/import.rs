@@ -97,6 +97,15 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         return Ok(());
     }
 
+    if result["pendingApproval"] == true {
+        let msg = result
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Waiting for user confirmation before taking over. Nothing has moved yet.");
+        println!("{msg}");
+        return Ok(());
+    }
+
     let from_title = agents::text(&result["from"], "title");
     let from_global = agents::text(&result["from"], "globalRef");
     let from_ver = agents::text(&result["from"], "version");
@@ -145,13 +154,25 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
             None => format!("{tag}: {title}"),
         }
     });
-    print_group(&result["forms"], "Inline question forms", |row| {
-        format!(
-            "{}: {}",
-            agents::text(row, "tag"),
-            agents::text(row, "title")
-        )
-    });
+    print_group(
+        &result["forms"],
+        "Question forms (each becomes a Live page)",
+        |row| {
+            let title = agents::text(row, "title");
+            let tags = row["tags"]
+                .as_array()
+                .map(|tags| tags.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+                .unwrap_or_default()
+                .join(", ");
+            match row["url"].as_str() {
+                Some(url) => format!("{tags}: [{title}]({url})"),
+                None if row["textMissing"] == true => {
+                    format!("{tags}: {title} (a to-do: its text can't be read back)")
+                }
+                None => format!("{tags}: {title}"),
+            }
+        },
+    );
     print_group(&result["pages"], "Live pages", |row| {
         let title = agents::text(row, "title");
         let kind = agents::text(row, "kind");
@@ -183,6 +204,18 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
             agents::text(row, "title")
         )
     });
+    print_group(
+        &result["scheduledReminders"],
+        "Scheduled reminders",
+        |row| {
+            format!(
+                "{}: {} (due {})",
+                agents::text(row, "tag"),
+                agents::text(row, "message"),
+                agents::text(row, "dueAt")
+            )
+        },
+    );
     print_group(&result["statuses"], "Unread statuses", |row| {
         format!(
             "{}: {}",
@@ -201,14 +234,89 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         );
     }
 
+    if let Some(skipped) = result.pointer("/receipt/skipped").and_then(Value::as_array) {
+        let extra_skipped: Vec<&Value> = skipped
+            .iter()
+            .filter(|row| !matches!(row["kind"].as_str(), Some("policy" | "thread" | "workItem")))
+            .collect();
+        if !extra_skipped.is_empty() {
+            println!("Skipped ({}):", extra_skipped.len());
+            for row in extra_skipped {
+                println!("  - {}", format_skipped_row(row));
+            }
+        }
+    }
+    if let Some(blocked) = result
+        .pointer("/receipt/blocked")
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
+    {
+        println!("Blocked ({}):", blocked.len());
+        for row in blocked {
+            println!(
+                "  - {} ({}): {} [{}]",
+                agents::text(row, "id"),
+                agents::text(row, "kind"),
+                agents::text(row, "title"),
+                agents::text(row, "reason"),
+            );
+        }
+    }
+
+    if let Some(merged) = result.get("mergedFromV2").filter(|v| v.is_object()) {
+        let mut parts = Vec::new();
+        if merged["goalAdded"] == true {
+            parts.push("goal".to_string());
+        }
+        if merged["instructionsAdded"] == true {
+            parts.push("instructions".to_string());
+        }
+        let notes = merged["memoryNotesAdded"].as_u64().unwrap_or(0);
+        if notes > 0 {
+            parts.push(format!(
+                "{notes} memory note{}",
+                if notes == 1 { "" } else { "s" }
+            ));
+        }
+        let rules = merged["standingRulesAdded"].as_u64().unwrap_or(0);
+        if rules > 0 {
+            parts.push(format!(
+                "{rules} standing rule{}",
+                if rules == 1 { "" } else { "s" }
+            ));
+        }
+        let outcomes = merged["itemOutcomesMoved"].as_u64().unwrap_or(0);
+        if outcomes > 0 {
+            parts.push(format!(
+                "{outcomes} item target{}",
+                if outcomes == 1 { "" } else { "s" }
+            ));
+        }
+        if !parts.is_empty() {
+            println!(
+                "Merged into main coordinator (kept own goal and Control panel settings): {} (each attributed to \"{from_title}\").",
+                parts.join(", ")
+            );
+        }
+    }
+
     let policy = &result["skippedPolicy"];
-    println!(
-        "Not copied: {} chars standing instructions, {} memory rule(s), {} chars playbook overrides, {} section override(s).",
-        policy["instructionsCharsSkipped"].as_u64().unwrap_or(0),
-        policy["memoryRulesSkipped"].as_u64().unwrap_or(0),
-        policy["playbookOverridesCharsSkipped"].as_u64().unwrap_or(0),
-        policy["sectionOverridesSkipped"].as_u64().unwrap_or(0),
-    );
+    if let Some(lines) = policy["lines"].as_array().filter(|arr| !arr.is_empty()) {
+        println!("Left behind:");
+        for line in lines {
+            if let Some(text) = line.as_str() {
+                println!("  - {text}");
+            }
+        }
+    } else {
+        println!(
+            "Not copied: {} chars standing instructions, {} memory rule(s), {} chars playbook overrides, {} section override(s).",
+            policy["instructionsCharsSkipped"].as_u64().unwrap_or(0),
+            policy["memoryRulesSkipped"].as_u64().unwrap_or(0),
+            policy["playbookOverridesCharsSkipped"].as_u64().unwrap_or(0),
+            policy["sectionOverridesSkipped"].as_u64().unwrap_or(0),
+        );
+    }
 
     if let Some(page) = result["summaryPage"].as_object() {
         let title = page
@@ -241,5 +349,41 @@ fn print_group(list: &Value, heading: &str, format_row: impl Fn(&Value) -> Strin
     println!("{heading} ({}):", items.len());
     for row in items {
         println!("  - {}", format_row(row));
+    }
+}
+
+fn format_skipped_row(row: &Value) -> String {
+    let id = agents::text(row, "id");
+    let kind = match agents::text(row, "kind") {
+        "scheduledReminder" => "scheduled reminder",
+        "queuedPrompt" => "queued message",
+        "delayedSend" => "delayed send",
+        "agentDelivery" => "pending delivery",
+        other => other,
+    };
+    let title = agents::text(row, "title");
+    let reason = match agents::text(row, "reason") {
+        "requiresOwnerOrUpgrade" => "stays with the old coordinator",
+        other => other,
+    };
+    format!("{id} ({kind}): {title}, {reason}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_skipped_row_uses_plain_words_for_owner_only_reminders() {
+        let row = json!({
+            "id": "rem-2",
+            "kind": "scheduledReminder",
+            "title": "Follow up on 14.4.0 release (due 2026-12-28T06:07:01Z)",
+            "reason": "requiresOwnerOrUpgrade",
+        });
+        assert_eq!(
+            format_skipped_row(&row),
+            "rem-2 (scheduled reminder): Follow up on 14.4.0 release (due 2026-12-28T06:07:01Z), stays with the old coordinator"
+        );
     }
 }

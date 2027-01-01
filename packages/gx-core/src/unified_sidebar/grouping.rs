@@ -18,6 +18,8 @@ pub struct UnifiedGroup {
     pub working: Vec<UnifiedRow>,
     pub snoozed: Vec<UnifiedRow>,
     pub parked: Vec<UnifiedRow>,
+    /// Only its folded header (`UnifiedSidebarView::passing`).
+    pub passing: bool,
 }
 
 impl UnifiedGroup {
@@ -79,7 +81,12 @@ pub fn group_unified_sidebar(view: &UnifiedSidebarView, order: &[String]) -> Vec
     ordered_repo_keys(&view.options.repos, order)
         .into_iter()
         .filter_map(|key| {
-            let mut group = groups.remove(key)?;
+            let passing = || UnifiedGroup {
+                passing: true,
+                ..UnifiedGroup::default()
+            };
+            let known = groups.remove(key);
+            let mut group = known.or_else(|| view.passing.contains(key).then(passing))?;
             let option = view.options.repos.iter().find(|option| option.key == key)?;
             group.repo_key = key.to_string();
             group.label.clone_from(&option.label);

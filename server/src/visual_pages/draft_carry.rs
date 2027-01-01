@@ -16,6 +16,9 @@
 //! User approved Option F (Q1185 to Q1189) after losing every typed answer when a newer Triage page replaced the one they were answering: carry unsent edits across replacements and onto overlapping questions of a new page in the same chat, open the new page filled in with a quiet Undo bar, never retire a page that holds unsent typed answers (it stays in the Inbox), show a "Replaced" banner with "Open newest" inside an old page, refresh drafts when a page window comes back, and forward drafts that reach a replaced page (even after being offline) to its replacement.
 //! CDXC:SessionChat 2026-12-10 WHY:
 //! Only real edits move: the kit saves the whole form on the first click, Recommended picks included, so a value equal to the old page's prefill is the page's suggestion, not the reader's, and must not override the new page's updated recommendation.
+//!
+//! CDXC:LivePages 2026-12-30 DECISION:
+//! User, asked whether picks they cleared (kit/clear_picks.js, or one by one) should stay cleared when an agent sends a new version of the page (Q3795): "Yes, stay cleared", which was put to them for questions whose choices are the same; a new or changed question still comes with its Recommended pick. Extends the 2026-12-10 WHY above: a pick taken off is an edit too.
 
 use std::path::Path;
 
@@ -291,6 +294,15 @@ fn same_question<'a>(
         .filter(|question| !asked_anew(&old.tag, &question.tag))
 }
 
+/// The question of the page that replaces an earlier one that is still the same question.
+pub(super) fn question_on_replacement<'a>(
+    old: &PageQuestion,
+    old_questions: &[PageQuestion],
+    new_questions: &'a [PageQuestion],
+) -> Option<&'a PageQuestion> {
+    same_question(old, old_questions, new_questions, Mode::Replace)
+}
+
 fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
     let label = |value: &str| {
         old_question
@@ -320,6 +332,23 @@ fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
     format!("- {name}: {}", parts.join(" — "))
 }
 
+/// Whether the page lists the answer to `key` as the reader's own (kit/setup.js `touched`), so it is
+/// not one the page opened with.
+fn touched_by_reader(record: &Value, key: &str) -> bool {
+    record
+        .pointer("/draft/touched")
+        .and_then(Value::as_array)
+        .is_some_and(|touched| touched.iter().any(|own| own == key))
+}
+
+/// Whether two questions offer the same choices, in any order.
+fn same_choices(a: &PageQuestion, b: &PageQuestion) -> bool {
+    let values = |question: &PageQuestion| -> Vec<String> {
+        question.choices.iter().map(|c| c.value.clone()).collect()
+    };
+    a.multiple == b.multiple && same_set(&values(a), &values(b))
+}
+
 /// The key of the new page's free note box, as the kit picks it (kit/setup.js `notesKey`).
 pub(super) fn notes_key(record: &Value, questions: &[PageQuestion]) -> String {
     if record.get("awaitsSeen").and_then(Value::as_bool) == Some(true) {
@@ -337,7 +366,7 @@ pub(super) fn notes_key(record: &Value, questions: &[PageQuestion]) -> String {
     key
 }
 
-/// Whether the page's record holds answers the reader typed or picked and has not sent.
+/// Whether the page's record holds something the reader typed or picked and has not sent.
 pub(crate) fn has_unsent_edits(gxserver_state_dir: &Path, id: &str) -> bool {
     let Some(record) = read_record(gxserver_state_dir, id) else {
         return false;
@@ -345,7 +374,7 @@ pub(crate) fn has_unsent_edits(gxserver_state_dir: &Path, id: &str) -> bool {
     record_has_unsent_edits(gxserver_state_dir, id, &record)
 }
 
-fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) -> bool {
+pub(super) fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) -> bool {
     if super::questions::answered_in(record) {
         return false;
     }
@@ -358,6 +387,14 @@ fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) 
         .is_some_and(|by| super::store::page_exists(gxserver_state_dir, by))
     {
         return false;
+    }
+    // An answer that was taken back is the reader's to send again, whatever it says.
+    if super::take_back::taken_back_at(record).is_some() {
+        return true;
+    }
+    // A change request that could not be sent waits in the page's box.
+    if super::change_send::unsent_words(record).is_some() {
+        return true;
     }
     let Some(draft) = record.get("draft").and_then(Value::as_object) else {
         return false;
@@ -417,6 +454,7 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                 }
             }
         }
+        let own = mode == Mode::Overlap || holds_own_edits(record);
         let before = record.get("draft").cloned().unwrap_or(Value::Null);
         let mut draft = before.as_object().cloned().unwrap_or_default();
         let mut kit = draft
@@ -429,6 +467,7 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
         let mut leftover: Vec<String> = Vec::new();
         let mut used: Vec<usize> = Vec::new();
         let mut landed: Vec<&str> = Vec::new();
+        let mut answered: Vec<&str> = Vec::new();
         for edit in &edits {
             let old_question = old_questions.iter().find(|q| q.key == edit.key);
             let Some(at) = match_question(edit, &old_questions, &new_questions, mode)
@@ -465,12 +504,15 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                             json!(valid[0])
                         },
                     );
+                    answered.push(question.key.as_str());
                 }
                 Some(Answer::Text(text)) if question.choices.is_empty() => {
                     kit.insert(question.key.clone(), json!(text));
+                    answered.push(question.key.as_str());
                 }
                 Some(Answer::Menus(menus)) if question.choices.is_empty() => {
                     kit.insert(question.key.clone(), menus.clone());
+                    answered.push(question.key.as_str());
                 }
                 Some(Answer::Picks(_)) | Some(Answer::Text(_)) => {
                     // The question changed kind: what was given becomes its note.
@@ -497,6 +539,13 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                 } else {
                     kit.insert(note_key, json!(note));
                 }
+            }
+            // Whose answer it is on a shared page (kit/people.js) stays known.
+            if let Some(from) = old_draft
+                .get("taken")
+                .and_then(|taken| taken.get(&edit.key))
+            {
+                draft.entry("taken").or_insert_with(|| json!({}))[&question.key] = from.clone();
             }
             landed.push(question.key.as_str());
             count += 1;
@@ -532,6 +581,72 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                 if !open.iter().any(|key| key == question.key.as_str()) {
                     open.push(json!(question.key));
                     count += 1;
+                }
+            }
+        }
+        // A pick the reader took off stays off where the question and its choices are the same.
+        let mut cleared = 0;
+        for old_question in old_questions.iter().filter(|_| mode != Mode::Overlap) {
+            // Matched like an unsent answer: every version numbers its questions anew.
+            let asked = Edit {
+                tag: old_question.tag.trim().to_ascii_uppercase(),
+                key: old_question.key.clone(),
+                title: old_question.title.clone(),
+                answer: None,
+                note: None,
+            };
+            let Some(question) = match_question(&asked, &old_questions, &new_questions, mode)
+                .map(|at| &new_questions[at])
+                .filter(|question| {
+                    // A tag can stay while what it asks is new.
+                    normal(&old_question.title) == normal(&question.title)
+                        && same_choices(old_question, question)
+                })
+                .filter(|question| !answered.contains(&question.key.as_str()))
+            else {
+                continue;
+            };
+            if !touched_by_reader(&old, &old_question.key)
+                || super::cards::is_reopened(&old, &old_question.key)
+                || super::cards::is_sent(record, &question.key)
+                || (mode != Mode::Forward
+                    && answered_here.iter().any(|done| done.key == question.key))
+            {
+                continue;
+            }
+            let here = kit.get(&question.key);
+            if has_suggestion(old_question)
+                && old_kit
+                    .get(&old_question.key)
+                    .is_some_and(|was| was == SKIPPED)
+            {
+                if here.is_some_and(|here| mode != Mode::Forward || here == SKIPPED) {
+                    continue;
+                }
+                kit.insert(question.key.clone(), json!(SKIPPED));
+                // The next version, or the Inbox's count, may read this before the page is opened.
+                draft.entry("touched").or_insert_with(|| json!([]));
+                if !landed.contains(&question.key.as_str()) {
+                    landed.push(question.key.as_str());
+                }
+                cleared += 1;
+            } else if mode == Mode::Forward && here.is_some_and(|here| here == SKIPPED) {
+                // Picked again on the old page after it was handed on without the pick.
+                let picks = old_kit
+                    .get(&old_question.key)
+                    .map(picks_of)
+                    .unwrap_or_default();
+                if !picks.is_empty() {
+                    let pick = if question.multiple {
+                        json!(picks)
+                    } else {
+                        json!(picks[0])
+                    };
+                    kit.insert(question.key.clone(), pick);
+                    if !landed.contains(&question.key.as_str()) {
+                        landed.push(question.key.as_str());
+                        count += 1;
+                    }
                 }
             }
         }
@@ -606,7 +721,7 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                 }
             }
         }
-        if count == 0 {
+        if count + cleared == 0 {
             return None;
         }
         // Small copies of pasted pictures, so the carried notes still show their thumbnails.
@@ -638,11 +753,13 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
             "from": from,
             "fromTitle": from_title,
             "count": count,
+            "cleared": cleared,
             "at": edited_at,
             "before": undo_to,
             "notes": carried_notes,
+            "own": own,
         });
-        Some(count)
+        Some(count + cleared)
     })
     .unwrap_or(0)
 }
@@ -653,13 +770,14 @@ fn carry_sent_cards(gxserver_state_dir: &Path, from: &str, to: &str) {
     let Some(old) = read_record(gxserver_state_dir, from) else {
         return;
     };
-    if super::cards::sent_count(&old) == 0 {
+    let asked = old.get(super::card_pages::RECORD_KEY).is_some();
+    if super::cards::sent_count(&old) == 0 && !asked && !super::cards::has_sent_words(&old) {
         return;
     }
     let old_questions = stored_page_questions(gxserver_state_dir, from).unwrap_or_default();
     let new_questions = stored_page_questions(gxserver_state_dir, to).unwrap_or_default();
     update_record(gxserver_state_dir, to, |record| {
-        super::cards::carry_sent(&old, record, |key, tag, title| {
+        let same = |key: &str, tag: &str, title: &str| {
             let edit = Edit {
                 tag: tag.to_ascii_uppercase(),
                 key: key.to_string(),
@@ -677,8 +795,12 @@ fn carry_sent_cards(gxserver_state_dir: &Path, from: &str, to: &str) {
                         question.title.clone(),
                     )
                 })
-        })
-        .then_some(())
+        };
+        let sent = super::cards::carry_sent(&old, record, same);
+        let asked = super::card_pages::carry(from, &old, record, same);
+        let words =
+            super::cards::carry_sent_words(&old, record, &old_questions, &new_questions, same);
+        (sent || asked || words).then_some(())
     });
 }
 
@@ -692,13 +814,16 @@ fn note_replaced(gxserver_state_dir: &Path, old: &str, new: &str) {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "Live page".to_string());
-    update_record(gxserver_state_dir, old, |record| {
+    let unsent = update_record(gxserver_state_dir, old, |record| {
         record["replacedBy"] = json!({"id": new, "title": title});
-        if let Some(obj) = record.as_object_mut() {
-            obj.remove("changeRequest");
-        }
-        Some(())
+        let fields = record.as_object_mut()?;
+        fields.remove("changeRequest");
+        Some(fields.remove("changeUnsent"))
     });
+    super::user_actions::forget_active_change_request(gxserver_state_dir, old, None);
+    if let Some(words) = unsent.flatten() {
+        super::change_send::add_unsent(gxserver_state_dir, new, old, words);
+    }
 }
 
 /// Before `old` pages are retired because `newest` replaces them: their drafts move onto it and
@@ -727,6 +852,8 @@ pub(super) fn carry_to_replacement(gxserver_state_dir: &Path, old: &[String], ne
         // From here on the old page takes no more cards, so the ones that go along are all of them.
         note_replaced(gxserver_state_dir, id, newest);
         carry_sent_cards(gxserver_state_dir, id, newest);
+        super::take_back::carry(gxserver_state_dir, id, newest);
+        super::outside_carry::carry(gxserver_state_dir, id, newest);
         discard_draft(gxserver_state_dir, id);
     }
 }
@@ -775,6 +902,13 @@ pub(super) fn carry_overlapping(gxserver_state_dir: &Path, candidates: &[String]
 /// too, newer edits winning. Runs after every draft save, so a window left open on an old page
 /// or an offline phone or laptop that catches up never strands what it typed.
 pub(super) fn forward_late_draft(gxserver_state_dir: &Path, id: &str) {
+    if let Some(target) = newest_replacement(gxserver_state_dir, id) {
+        carry(gxserver_state_dir, id, &target, Mode::Forward);
+    }
+}
+
+/// The newest page in the line of pages that replaced `id`, if any did.
+pub(super) fn newest_replacement(gxserver_state_dir: &Path, id: &str) -> Option<String> {
     let mut from = id.to_string();
     let mut target = None;
     for _ in 0..FORWARD_MAX_HOPS {
@@ -793,13 +927,123 @@ pub(super) fn forward_late_draft(gxserver_state_dir: &Path, id: &str) {
         target = Some(next.clone());
         from = next;
     }
-    if let Some(target) = target {
-        carry(gxserver_state_dir, id, &target, Mode::Forward);
+    target
+}
+
+/// The page that takes the answers sent from `id`: the newest version of it when that one came right
+/// after it, asks exactly the same and nobody has touched it, else `id` itself.
+///
+/// CDXC:LivePages 2026-12-30 WHY:
+/// An open page learns that a newer version replaced it only when it looks again (up to 30 s, theme.rs `refresh`), and what it sends first waits out its Undo (held.rs). Answers sent in between settled the replaced page alone, so the user was asked the same thing again on the new one. Only the plain case moves along: being asked twice is better than losing something the user did on the new version, or answering a question with one other word for them.
+pub(super) fn page_to_answer(gxserver_state_dir: &Path, id: &str) -> String {
+    newest_replacement(gxserver_state_dir, id)
+        .filter(|newest| takes_answers_of(gxserver_state_dir, id, newest))
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// Whether `newest` takes the answers sent from `id` ([`page_to_answer`]). Asked once more while the
+/// answers are stored (answers.rs), as the reader may have done something there meanwhile.
+pub(super) fn takes_answers_of(gxserver_state_dir: &Path, id: &str, newest: &str) -> bool {
+    let read = |id| read_record(gxserver_state_dir, id);
+    let (Some(old), Some(new)) = (read(id), read(newest)) else {
+        return false;
+    };
+    let agent = |record: &Value| {
+        let reply_to = super::store::reply_session_ref(record).map(str::to_string);
+        (record["sessionRef"].clone(), reply_to)
+    };
+    if !is_untouched(&old)
+        || !is_untouched(&new)
+        || !new["retiredAt"].is_null()
+        // What was done on a version in between can't be seen on the newest.
+        || old["replacedBy"]["id"] != json!(newest)
+        || holds_own_edits(&new)
+        || agent(&old) != agent(&new)
+    {
+        return false;
     }
+    let asked = asked_words(gxserver_state_dir, id);
+    asked.is_some() && asked == asked_words(gxserver_state_dir, newest)
+}
+
+/// Whether nothing was sent from the page, asked of its agent or taken back, whole or in part.
+fn is_untouched(record: &Value) -> bool {
+    [
+        "answeredAt",
+        "outsideAnswers",
+        "changeRequest",
+        // Also of a request that ended without a new version.
+        "changeIds",
+        "changeUnsent",
+        "withdrawn",
+        super::cards::RECORD_KEY,
+        super::cards::SEND_IDS,
+        super::card_pages::RECORD_KEY,
+        super::take_back::RECORD_KEY,
+    ]
+    .iter()
+    .all(|field| record[*field].is_null())
+        && !super::cards::has_sent_words(record)
+}
+
+/// Whether the page's draft holds more than what came over from the page it replaced: something
+/// the reader changed or cleared here, also when a late draft of the old page joined it since.
+fn holds_own_edits(record: &Value) -> bool {
+    let (carried, edited_at) = (&record["draftCarried"], &record["draftEditedAt"]);
+    carried["own"] == json!(true)
+        || record[super::store::DRAFT_UNDATED] == json!(true)
+        || if edited_at.is_null() {
+            // Saved before `DRAFT_UNDATED` was noted.
+            !record["draft"].is_null()
+        } else {
+            *edited_at != carried["at"]
+        }
+}
+
+/// Everything the page's questions say, as written, without their tags: `tag="auto"` gets another
+/// number with every version. `None` when it asks nothing, has choices elsewhere on the page, or
+/// shows something in a question that its markup doesn't say.
+fn asked_words(gxserver_state_dir: &Path, id: &str) -> Option<String> {
+    let html = super::store::read_page(gxserver_state_dir, id)?;
+    let html = String::from_utf8_lossy(&html);
+    let markup = super::markup::rendered_markup(&html);
+    let elsewhere = ["<gx-pick", "data-pick", "data-choice"];
+    if elsewhere
+        .iter()
+        .any(|choice| super::markup::find_ignoring_case(&markup, 0, choice).is_some())
+    {
+        return None;
+    }
+    // `rendered_markup` leaves these out, and the reader sees what is in them.
+    let unread = ["textarea", "iframe", "script", "xmp"];
+    if super::markup::tokens(super::questions::question_form(&html)).any(|token| {
+        matches!(token, super::markup::Token::Start(tag) if unread.contains(&tag.name.as_str()))
+    }) {
+        return None;
+    }
+    let form = super::questions::question_form(&markup);
+    let mut words = String::new();
+    let mut copied = 0;
+    for token in super::markup::tokens(form) {
+        let super::markup::Token::Start(tag) = token else {
+            continue;
+        };
+        if tag.name != "gx-question" {
+            continue;
+        }
+        let attributes = super::autofix::parse_attributes(tag.head);
+        if let Some(number) = attributes.iter().find(|attribute| attribute.name == "tag") {
+            let head_at = tag.start + 1 + tag.name.len();
+            words.push_str(&form[copied..head_at + number.value_start]);
+            copied = head_at + number.value_end;
+        }
+    }
+    words.push_str(&form[copied..]);
+    (!words.trim().is_empty()).then_some(words)
 }
 
 /// What the page is told about a replacement and a carried draft (serve.rs and drafts.rs):
-/// `replacedBy` `{id, title}` for its banner, `carried` `{count, fromTitle}` for its Undo bar
+/// `replacedBy` `{id, title}` for its banner, `carried` `{count, cleared, fromTitle}` for its Undo bar
 /// while the reader has not dismissed it.
 pub(super) fn page_notices(record: &Value) -> Map<String, Value> {
     let mut out = Map::new();
@@ -812,6 +1056,7 @@ pub(super) fn page_notices(record: &Value) -> Map<String, Value> {
                 "carried".into(),
                 json!({
                     "count": carried.get("count").cloned().unwrap_or(json!(0)),
+                    "cleared": carried.get("cleared").cloned().unwrap_or(json!(0)),
                     "fromTitle": carried.get("fromTitle").cloned().unwrap_or(Value::Null),
                     "before": carried.get("before").cloned().unwrap_or(Value::Null),
                 }),
@@ -829,4 +1074,175 @@ pub(super) fn note_carried_seen(gxserver_state_dir: &Path, id: &str) -> bool {
         Some(())
     })
     .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1";
+    const NEW: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2";
+    const NEWEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3";
+
+    fn page(dir: &Path, id: &str, tag: &str, path: &[&str], record: Value) {
+        let choices: String = path
+            .iter()
+            .map(|choice| format!("<gx-choice>{choice}</gx-choice>"))
+            .collect();
+        let ask = |title: &str, choices: &str| {
+            format!("<gx-question tag=\"{tag}{title}\" title=\"{title}\">{choices}</gx-question>")
+        };
+        let html = format!(
+            "<gx-questions>{}{}{}</gx-questions>",
+            ask(
+                "Shed",
+                "<gx-choice recommended>Green</gx-choice><gx-choice>White</gx-choice>"
+            ),
+            ask(
+                "Path",
+                &format!("<gx-choice recommended>Gravel</gx-choice>{choices}")
+            ),
+            ask(
+                "Bench",
+                "<gx-choice recommended>Tree</gx-choice><gx-choice>Pond</gx-choice>"
+            ),
+        );
+        let pages = super::super::store::visual_pages_dir(dir);
+        std::fs::create_dir_all(&pages).unwrap();
+        std::fs::write(pages.join(format!("{id}.html")), html).unwrap();
+        std::fs::write(pages.join(format!("{id}.json")), record.to_string()).unwrap();
+    }
+
+    /// A cleared pick that came back would be sent as an answer the reader never gave. It stays
+    /// cleared where the question and its choices are the same, also in the version after that,
+    /// which nobody opened in between. A question with other choices, and one the reader only never
+    /// touched, open with the page's pick.
+    #[test]
+    fn picks_the_reader_cleared_stay_cleared_in_every_new_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = json!({"title": "Garden", "draftEditedAt": 5, "draft": {
+            "kit": {"Shed": "skipped", "Path": "skipped", "Bench": "skipped"},
+            "touched": ["Shed", "Path"],
+        }});
+        page(dir.path(), OLD, "Q1", &["Stone"], draft);
+        page(
+            dir.path(),
+            NEW,
+            "Q2",
+            &["Stone", "Brick"],
+            json!({"title": "Garden"}),
+        );
+        page(
+            dir.path(),
+            NEWEST,
+            "Q3",
+            &["Stone", "Brick"],
+            json!({"title": "Garden"}),
+        );
+
+        carry_to_replacement(dir.path(), &[OLD.to_string()], NEW);
+        let record = read_record(dir.path(), NEW).unwrap();
+        assert_eq!(record["draft"]["kit"], json!({"Shed": "skipped"}));
+        assert_eq!(record["draftCarried"]["count"], json!(0));
+        assert_eq!(record["draftCarried"]["cleared"], json!(1));
+
+        carry_to_replacement(dir.path(), &[NEW.to_string()], NEWEST);
+        let record = read_record(dir.path(), NEWEST).unwrap();
+        assert_eq!(record["draft"]["kit"], json!({"Shed": "skipped"}));
+    }
+
+    /// The kit saves its whole form at every change, so a window left open on the old page hands on
+    /// the page's own picks too. Only one the reader made again there replaces a cleared pick.
+    #[test]
+    fn a_late_draft_brings_back_only_a_pick_the_reader_made_again() {
+        let late = |touched: Value| {
+            let dir = tempfile::tempdir().unwrap();
+            let old = json!({"title": "Garden", "draftEditedAt": 9, "draft": {
+                "kit": {"Shed": "Green", "Path": "Gravel", "Bench": "Tree", "Bench (note)": "Oak"},
+                "touched": touched,
+            }});
+            let new = json!({"title": "Garden", "draftEditedAt": 5, "draft": {
+                "kit": {"Shed": "skipped", "Path": "Gravel", "Bench": "Tree"},
+                "touched": ["Shed"],
+            }});
+            page(dir.path(), OLD, "Q1", &["Stone"], old);
+            page(dir.path(), NEW, "Q2", &["Stone"], new);
+            note_replaced(dir.path(), OLD, NEW);
+            forward_late_draft(dir.path(), OLD);
+            let kit = read_record(dir.path(), NEW).unwrap()["draft"]["kit"].clone();
+            assert_eq!(kit["Bench (note)"], json!("Oak"));
+            kit["Shed"].clone()
+        };
+        assert_eq!(late(json!(["Bench"])), json!("skipped"));
+        assert_eq!(late(json!(["Bench", "Shed"])), json!("Green"));
+    }
+
+    /// A cleared pick that also has a note on the same question ("None of these, use oak") stays
+    /// cleared in the new version alongside its note, and a late re-pick of the recommended choice
+    /// with a note restores both.
+    #[test]
+    fn a_cleared_pick_with_a_note_stays_cleared_and_late_repick_with_note_restores_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = json!({"title": "Garden", "draftEditedAt": 5, "draft": {
+            "kit": {"Shed": "skipped", "Shed (note)": "Oak instead"},
+            "touched": ["Shed"],
+        }});
+        page(dir.path(), OLD, "Q1", &["Stone"], draft);
+        page(
+            dir.path(),
+            NEW,
+            "Q2",
+            &["Stone"],
+            json!({"title": "Garden"}),
+        );
+
+        carry_to_replacement(dir.path(), &[OLD.to_string()], NEW);
+        let record = read_record(dir.path(), NEW).unwrap();
+        assert_eq!(
+            record["draft"]["kit"],
+            json!({"Shed": "skipped", "Shed (note)": "Oak instead"})
+        );
+        assert_eq!(record["draft"]["touched"], json!(["Shed"]));
+        assert_eq!(record["draftCarried"]["count"], json!(1));
+        assert_eq!(record["draftCarried"]["cleared"], json!(1));
+
+        // Now the reader re-picks the recommended choice on the old page and changes the note.
+        let dir = tempfile::tempdir().unwrap();
+        let old = json!({"title": "Garden", "draftEditedAt": 9, "draft": {
+            "kit": {"Shed": "Green", "Shed (note)": "Green fits", "Path": "Gravel", "Bench": "Tree"},
+            "touched": ["Shed"],
+        }});
+        let new = json!({"title": "Garden", "draftEditedAt": 5, "draft": {
+            "kit": {"Shed": "skipped", "Path": "Gravel", "Bench": "Tree"},
+            "touched": ["Shed"],
+        }});
+        page(dir.path(), OLD, "Q1", &["Stone"], old);
+        page(dir.path(), NEW, "Q2", &["Stone"], new);
+        note_replaced(dir.path(), OLD, NEW);
+        forward_late_draft(dir.path(), OLD);
+        let record = read_record(dir.path(), NEW).unwrap();
+        assert_eq!(record["draft"]["kit"]["Shed"], json!("Green"));
+        assert_eq!(record["draft"]["kit"]["Shed (note)"], json!("Green fits"));
+    }
+
+    /// A question under the same tag that asks something else opens with its own suggestion.
+    #[test]
+    fn a_question_that_asks_something_else_is_not_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let ask = |id: &str, title: &str, record: Value| {
+            page(dir.path(), id, "Q1", &[], record);
+            let html = format!("<gx-questions><gx-question tag=\"Q1\" title=\"{title}\"><gx-choice recommended>Yes</gx-choice><gx-choice>No</gx-choice></gx-question></gx-questions>");
+            let pages = super::super::store::visual_pages_dir(dir.path());
+            std::fs::write(pages.join(format!("{id}.html")), html).unwrap();
+        };
+        let draft = json!({"kit": {"Paint it?": "skipped"}, "touched": ["Paint it?"]});
+        ask(
+            OLD,
+            "Paint it?",
+            json!({"draftEditedAt": 5, "draft": draft}),
+        );
+        ask(NEW, "Tear it down?", json!({"title": "Garden"}));
+        carry_to_replacement(dir.path(), &[OLD.to_string()], NEW);
+        assert!(read_record(dir.path(), NEW).unwrap().get("draft").is_none());
+    }
 }

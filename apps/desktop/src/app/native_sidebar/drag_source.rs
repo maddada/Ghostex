@@ -24,6 +24,7 @@ pub(super) trait SidebarDragSource:
             .on_drag(drag, move |drag, _, window, cx| {
                 let _ = view.update(cx, |app, cx| {
                     app.native_sidebar.dragging = Some((drag.kind, drag.id.clone()));
+                    app.native_sidebar.drag_selection = drag.selection.clone();
                     cx.notify();
                 });
                 let mut preview = drag.clone();

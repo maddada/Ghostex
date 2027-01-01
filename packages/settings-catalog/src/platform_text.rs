@@ -1,7 +1,7 @@
 //! The Settings values that differ by platform: shortcut wording and the macOS copy-on-select options.
 
 use crate::data::{GHOSTTY_COPY_ON_SELECT_MAC_OPTIONS, GHOSTTY_COPY_ON_SELECT_OPTIONS};
-use crate::hotkey_label::hotkey_label;
+use crate::hotkey_label::hotkey_words;
 use crate::json::Opt;
 use crate::Platform;
 
@@ -25,8 +25,8 @@ pub fn copy_on_select_description(platform: Platform) -> &'static str {
 pub fn paste_previewable_images_description(platform: Platform) -> String {
     format!(
         "Paste clipboard images as previewable Markdown links with {}. Hold {} over the linked path to preview it in the terminal, and see the same image preview in the {} Rich Prompt Editor.",
-        hotkey_label("cmd+v", platform),
-        hotkey_label("cmd", platform),
-        hotkey_label("ctrl+g", platform),
+        hotkey_words("cmd+v", platform),
+        hotkey_words("cmd", platform),
+        hotkey_words("ctrl+g", platform),
     )
 }

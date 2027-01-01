@@ -34,6 +34,9 @@ struct SelfHealTickCache {
     candidates: Vec<CachedHealCandidate>,
     by_key: HashMap<SessionKey, usize>,
     pending_gave_up: HashMap<SessionKey, (i64, GiveUpReason)>,
+    /// Native sessions never seen alive by this gxserver whose `acp-host` looked absent on the
+    /// previous tick; requiring two consecutive ticks avoids marking a brand-new session mid-start.
+    unseen_dead_acp: HashSet<SessionKey>,
     had_active_heal_notice: bool,
     initialized: bool,
 }
@@ -52,6 +55,7 @@ impl SelfHealTickCache {
             candidates: Vec::new(),
             by_key: HashMap::new(),
             pending_gave_up: HashMap::new(),
+            unseen_dead_acp: HashSet::new(),
             had_active_heal_notice: false,
             initialized: false,
         }
@@ -272,6 +276,9 @@ pub(crate) fn start_session_self_heal_runtime(state: Arc<AppState>) {
             .await
             {
                 Ok(pair) => pair,
+                // A tick that panicked loses its cache, not self-heal for every session until
+                // gxserver restarts.
+                Err(error) if error.is_panic() => (Vec::new(), SelfHealTickCache::new()),
                 Err(_) => break,
             };
             cache = returned_cache;
@@ -517,13 +524,41 @@ fn acp_host_exited_in_live_daemon(
     live_acp_host_evidence(state, key, zmx_name).is_none()
 }
 
+static DEAD_ACP_CLEARING: std::sync::LazyLock<Mutex<HashSet<SessionKey>>> =
+    std::sync::LazyLock::new(Default::default);
+
+struct DeadAcpClearGuard(SessionKey);
+
+impl Drop for DeadAcpClearGuard {
+    fn drop(&mut self) {
+        DEAD_ACP_CLEARING
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.0);
+    }
+}
+
 /// Immediately clears a stale `"working"` activity claim when a Native host died mid-turn so the
 /// sidebar, coordinators, and interrupt button never sit stuck on `"working"` while self-heal
-/// confirms and restarts the host.
+/// confirms and restarts the host. When this gxserver never saw the host alive (it died while
+/// gxserver was down, so self-heal will not restart it and record its own mark), also records an
+/// interrupted-turn mark so the chat shows "Agent was interrupted" instead of an open turn.
 fn clear_dead_acp_working_activity(state: &AppState, session: &Value, key: &SessionKey) {
     if !crate::agents::stored_activity_is_working(session) {
         return;
     }
+    if !DEAD_ACP_CLEARING
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(key.clone())
+    {
+        return;
+    }
+    let clear_guard = DeadAcpClearGuard(key.clone());
+    let record_interrupted = !crate::session_self_heal::was_seen_alive(key)
+        && !crate::session_status::is_background_only_working(
+            session.pointer("/runtimeSettings/agentActivity"),
+        );
     let agent_name = session
         .pointer("/runtimeSettings/acpFamily")
         .or_else(|| session.get("agentId"))
@@ -534,19 +569,51 @@ fn clear_dead_acp_working_activity(state: &AppState, session: &Value, key: &Sess
     let project_id = key.0.clone();
     let session_id = key.1.clone();
     tokio::task::spawn_blocking(move || {
+        let _clear_guard = clear_guard;
+        // Re-check SQLite so concurrent ticks never double-record an interruption mark.
+        let still_working = open_gxserver_database(&state.paths)
+            .ok()
+            .and_then(|db| {
+                DomainRepository::new(&db, state.metadata.server_id.as_str())
+                    .get_session(&project_id, &session_id)
+                    .ok()
+                    .flatten()
+            })
+            .is_some_and(|current| crate::agents::stored_activity_is_working(&current));
+        if !still_working {
+            return;
+        }
+        let at_ms = now_ms();
+        if record_interrupted {
+            if let Ok(db) = open_gxserver_database(&state.paths) {
+                let _ = crate::session_chat_agent_restarts::record_agent_restarted_mid_turn(
+                    &db,
+                    &project_id,
+                    &session_id,
+                    at_ms,
+                );
+            }
+        }
         let mut params = Map::new();
         params.insert("projectId".to_string(), json!(project_id));
         params.insert("sessionId".to_string(), json!(session_id));
         params.insert("agentName".to_string(), json!(agent_name));
         params.insert("eventName".to_string(), json!("Interrupt"));
         params.insert("status".to_string(), json!("idle"));
-        params.insert("timestamp".to_string(), json!(now_ms()));
+        params.insert("timestamp".to_string(), json!(at_ms));
         let _ = crate::server::dispatch_agent_http_blocking(
             &state,
             "/api/ingestAgentHookEvent".to_string(),
             format!("acp-host-exited-{project_id}-{session_id}"),
             params,
         );
+        if record_interrupted {
+            crate::session_chat_agent_restart::note_agent_restarted(
+                &state,
+                &project_id,
+                &session_id,
+            );
+        }
     });
 }
 
@@ -659,7 +726,8 @@ fn tick(state: &AppState, cache: &mut SelfHealTickCache) -> Vec<HealDue> {
             &check_set,
             agents.as_ref(),
         );
-        candidates
+        let mut next_unseen_dead_acp = HashSet::new();
+        let sightings: Vec<Sighting> = candidates
             .into_iter()
             .map(|(key, zmx_name, working)| {
                 let session = cache
@@ -682,7 +750,15 @@ fn tick(state: &AppState, cache: &mut SelfHealTickCache) -> Vec<HealDue> {
                         };
                     }
                     if acp_host_exited_in_live_daemon(state, session, &key, &zmx_name) {
-                        clear_dead_acp_working_activity(state, session, &key);
+                        if crate::session_self_heal::was_seen_alive(&key)
+                            || cache.unseen_dead_acp.contains(&key)
+                        {
+                            clear_dead_acp_working_activity(state, session, &key);
+                        } else {
+                            // Confirm on a second consecutive tick before settling an unseen host,
+                            // so a brand-new session whose host is still starting is never marked.
+                            next_unseen_dead_acp.insert(key.clone());
+                        }
                         return Sighting {
                             daemon_alive: false,
                             agent_running: Some(false),
@@ -708,7 +784,9 @@ fn tick(state: &AppState, cache: &mut SelfHealTickCache) -> Vec<HealDue> {
                     key,
                 }
             })
-            .collect()
+            .collect();
+        cache.unseen_dead_acp = next_unseen_dead_acp;
+        sightings
     };
 
     let outcome = heal::observe(sightings, now);
@@ -1096,6 +1174,12 @@ async fn run_heal(state: &Arc<AppState>, due: &HealDue) -> HealOutcome {
             return HealOutcome::Cancelled;
         }
     }
+    // Read before the host was stopped, so it still says whether the user had pressed Stop.
+    let held = (state.clone(), session.clone());
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::session_chat_native_watch::host_died(&held.0, &held.1)
+    })
+    .await;
     let routed = super::zmx_http::handle_zmx_lifecycle_http(
         state,
         "/api/wakeSession".to_string(),
@@ -1232,7 +1316,7 @@ async fn run_heal(state: &Arc<AppState>, due: &HealDue) -> HealOutcome {
 /// delivered).
 ///
 /// CDXC:Coordinators 2026-11-29 WHY:
-/// Every zmx daemon on the computer died at 08:58 and the Maestro Ed coordinator's thread G2tin was restarted twice; its resumed agent had lost its task, answered "carry on" in seconds with "What were you having me do?" and stopped. The supervisor skips a thread while its restart report is pending (the coordinator, restarted too, took a while to take it) and the restart cleared `observedWorking`, so it never saw that turn working: its end was never reported, and with no report yet (`reportedAt` empty) no idle watch started either. The coordinator had been told "Nothing to do: you hear from it when it finishes" and called the work in progress for eleven hours. Watching the carry-on the way a coordinator's own message is watched (`pending_delivery` in coordinator_runtime.rs) marks the thread seen working once its transcript records the message, whatever the timing, so the next idle tick reports that turn's final message.
+/// Every zmx daemon on the computer died at 08:58 and the Maestro Ed coordinator's thread G2tin was restarted twice; its resumed agent had lost its task, answered "carry on" in seconds with "What were you having me do?" and stopped. The supervisor skips a thread while its restart report is pending (the coordinator, restarted too, took a while to take it) and the restart cleared `observedWorking`, so it never saw that turn working: its end was never reported, and with no report yet (`reportedAt` empty) no idle watch started either. The coordinator had been told "Nothing to do: you hear from it when it finishes" and called the work in progress for eleven hours. Watching the carry-on the way a coordinator's own message is watched (`pending_delivery` in coordinator_runtime/pending_message.rs) marks the thread seen working once its transcript records the message, whatever the timing, so the next idle tick reports that turn's final message.
 fn watch_carry_on_message(db: &rusqlite::Connection, key: &SessionKey, sent_at: &str) {
     let excerpt = coordinators::pending_message_excerpt(heal::CARRY_ON_MESSAGE);
     let _ = coordinators::set_thread_pending_message(db, &key.0, &key.1, &excerpt, sent_at, None);

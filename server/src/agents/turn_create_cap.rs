@@ -108,7 +108,7 @@ fn helper_name(
 
 /// Whether `folder` is the Ghostex config folder, the project Ghostex Help chats run in (Ask
 /// Ghostex in the app, `ghostex help ask`).
-pub(crate) fn is_ghostex_help_folder(paths: &GxserverPaths, folder: &Path) -> bool {
+pub fn is_ghostex_help_folder(paths: &GxserverPaths, folder: &Path) -> bool {
     same_folder(folder, &paths.app_config_dir)
 }
 

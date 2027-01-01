@@ -36,7 +36,7 @@ open_string_enum! {
         CollabChangeShare => "collabChangeShare",
         /// Turn on Send mode for a share (a guest types into the agent without approval).
         CollabEnableSendMode => "collabEnableSendMode",
-        /// Approve a guest's message in Approve mode.
+        /// Approve a guest's message in a share set to Ask me.
         CollabApproveGuestMessage => "collabApproveGuestMessage",
         /// Change the Collab relay.
         CollabChangeRelay => "collabChangeRelay",
@@ -66,6 +66,14 @@ open_string_enum! {
         AutopilotAnswerApprovals => "autopilotAnswerApprovals",
         /// Lift or raise Autopilot's hard limits.
         AutopilotLiftLimits => "autopilotLiftLimits",
+        /// Let an agent do one step Autopilot held, once (server/src/autopilot/held.rs). gxserver
+        /// makes the request itself, and lets the step through the moment it is approved.
+        AutopilotHeldStep => "autopilotHeldStep",
+        // Apps outside Ghostex
+        /// Hand one message of a connected app to a chat that acts without asking
+        /// (server/src/outside_apps/send.rs). gxserver makes the request and sends the message
+        /// itself once it is approved.
+        OutsideAppMessage => "outsideAppMessage",
         // GBots
         /// Turn GBots on.
         GbotsEnable => "gbotsEnable",
@@ -117,12 +125,97 @@ open_string_enum! {
         /// project's secret files onto a box (`/api/cloudBoxes` `create`, `setAgentLogin` with
         /// `allowed: true`, `projectSettings` with `settings`).
         CloudBoxShareLogins => "cloudBoxShareLogins",
+        /// Run a project's heavy commands on the user's cloud boxes (`ghostex cloud run`, the
+        /// first time in a project; the target is the repository's folder).
+        UseCloudBoxes => "useCloudBoxes",
+        /// Raise the daily limit of the boxes agents' commands run on (`ghostex cloud limit`).
+        /// gxserver makes this change itself the moment it is approved.
+        RaiseCloudLimit => "raiseCloudLimit",
+        // What agents change for the user (server/src/agent_controls/)
+        /// Change which agent, model and effort new threads use, or what they do when one runs low.
+        ChangeThreadModels => "changeThreadModels",
+        /// Turn a feature or an installed extension on.
+        TurnOnFeature => "turnOnFeature",
+        /// Wake a computer that sleeps.
+        WakeComputer => "wakeComputer",
         // Teams
         /// Connect a workspace to a team backend with a token made elsewhere
         /// (`ghostex team deploy`'s last step), by anyone but the owner's devices; the target is
         /// the backend's address. Joining, invites and the team's keys are the owner's alone.
         TeamSyncConnect => "teamSyncConnect",
+        // The mesh
+        /// A paired phone asking to change the mesh ([`MeshChange`]). Never approved with
+        /// `/api/approveApprovalRequest`: the app signs the change itself and hands it in with the
+        /// request's id (server/src/connected_computers/mesh/requests.rs).
+        MeshChange => "meshChange",
     }
+}
+
+open_string_enum! {
+    /// The changes a phone may ask for in the mesh.
+    MeshChangeKind {
+        /// Agent access of a computer in it, on or off.
+        Access => "access",
+        /// Take a computer out of it.
+        Remove => "remove",
+        /// Let one of the user's computers in.
+        Add => "add",
+        /// "Fall back to Easy Connect" for all of them, on or off. It is about no computer, so
+        /// `server_id` and `name` are the asked computer's own.
+        Easy => "easy",
+        /// Let the asking phone itself use all of the computers. It is about no computer either.
+        Phone => "phone",
+    }
+}
+
+/// The one change a phone asks for, as gxserver wrote it down from the mesh the phone saw. The
+/// app shows it, checks it against the records it holds and signs only this.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshChange {
+    /// The paired phone's name on this computer.
+    pub phone: String,
+    pub change: MeshChangeKind,
+    /// The computer it is about, by its Ghostex server id and name.
+    pub server_id: String,
+    pub name: String,
+    /// Its place in the mesh; none for one to add.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
+    /// Agent access after the change; none for a removal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    /// What "Fall back to Easy Connect" becomes for all of them with a computer to add, when the
+    /// phone turned it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub easy: Option<bool>,
+    /// The device key of the phone to let in ([`MeshChangeKind::Phone`]): the app reads what it
+    /// signs from the card that phone signed with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_key: Option<String>,
+    /// How far the PIN of that phone's ask is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<PhoneCheck>,
+    /// The mesh, and the version of it the phone saw (hex). Any change since ends the request.
+    pub mesh: String,
+    pub version: String,
+}
+
+/// The values the phone and one app pass each other for the PIN of a [`MeshChangeKind::Phone`]
+/// (CDXC:RemotePairing 2026-12-26 at [`crate::pairing::phone_ask_commit_input`]), in this order.
+/// gxserver only passes them on: neither side takes a PIN from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneCheck {
+    /// The hash the phone sent with its ask.
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_random: Option<String>,
+    /// The computer of the app that gave it, for the phone to name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_random: Option<String>,
 }
 
 /// Who an action in [`STILL_ASKS`] asks for: anyone, or only an agent (your own click is the
@@ -137,51 +230,18 @@ pub enum AsksWhen {
 
 /*
 CDXC:Security 2026-11-10 DECISION:
-User (Q2140 = B, then Q2173 for Settings > Permissions' "What still asks"): only what lets someone new in asks for an Approve. This list is the rule: gxserver's `SecurityState::skips_approval` (server/src/security/policy.rs) asks for exactly these actions and nothing else, and Settings > Permissions shows each line as written here, so the page can't drift from the code. Add or remove an action here and both follow.
+User (Q2140 = B, then Q2173 for Settings > Agent Permissions' "What always asks you"): only what lets someone new in asks for an Approve. This list is the rule: gxserver's `SecurityState::skips_approval` (server/src/security/policy.rs) asks for exactly these actions and nothing else. The docs list each one in plain words (ghostex.dev/docs/customize/agent-permissions, "What always asks you"; Settings links there since 2026-12-29), so add or remove its line there when you change this list.
 */
-/// Every action that still asks for an Approve under option B, with when it asks and the line
-/// Settings > Permissions shows for it.
-pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
-    (
-        SensitiveAction::UseLocalExecutor,
-        AsksWhen::Always,
-        "A request to use this computer’s local Executor for all workspaces",
-    ),
-    (
-        SensitiveAction::InstallExecutor,
-        AsksWhen::Always,
-        "A request to install Executor for your account on this computer",
-    ),
-    (
-        SensitiveAction::PairingApproveDevice,
-        AsksWhen::Always,
-        "A phone or computer asking to pair with this computer",
-    ),
-    (
-        SensitiveAction::CollabApproveGuestMessage,
-        AsksWhen::Always,
-        "A Collab guest's message, when the share is in Approve mode",
-    ),
-    (
-        SensitiveAction::EasyConnectEnable,
-        AsksWhen::AgentAsks,
-        "An agent turning on Easy Connect (the first time only)",
-    ),
-    (
-        SensitiveAction::EasyConnectAllowList,
-        AsksWhen::AgentAsks,
-        "An agent letting another device connect through Easy Connect",
-    ),
-    (
-        SensitiveAction::CollabShareChat,
-        AsksWhen::AgentAsks,
-        "An agent sharing a chat through Collab, or showing a share's link again",
-    ),
-    (
-        SensitiveAction::CollabEnableSendMode,
-        AsksWhen::AgentAsks,
-        "An agent letting a share's guests send messages without your approval",
-    ),
+/// Every action that still asks for an Approve under option B, with when it asks.
+pub const STILL_ASKS: &[(SensitiveAction, AsksWhen)] = &[
+    (SensitiveAction::UseLocalExecutor, AsksWhen::Always),
+    (SensitiveAction::InstallExecutor, AsksWhen::Always),
+    (SensitiveAction::PairingApproveDevice, AsksWhen::Always),
+    (SensitiveAction::CollabApproveGuestMessage, AsksWhen::Always),
+    (SensitiveAction::EasyConnectEnable, AsksWhen::AgentAsks),
+    (SensitiveAction::EasyConnectAllowList, AsksWhen::AgentAsks),
+    (SensitiveAction::CollabShareChat, AsksWhen::AgentAsks),
+    (SensitiveAction::CollabEnableSendMode, AsksWhen::AgentAsks),
     /*
     CDXC:Storage 2026-12-16 DECISION:
     User, on Storage removing folders on another computer ("Yes, to that computer's Trash", then Q1694 "Delete for real, safe items only"): a removal or a scanner install that reaches this computer through another computer's relay needs the owner's signed approval; your own devices' Storage page confirms its own deletes and never asks. This adds one line to the 2026-11-10 list of what still asks.
@@ -189,20 +249,42 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::StorageFromAnotherComputer,
         AsksWhen::AgentAsks,
-        "Another computer or an agent deleting files here through Storage, or installing its disk scanner",
     ),
+    /*
+    CDXC:AgentControls 2026-12-24 DECISION:
+    User (Q2477): picked "Which model new threads use" ("asks first"), "Turn features and extensions on or off" ("turning on asks first") and "Reconnect or wake a computer" ("waking asks first") from the Live page of what agents may control. These three lines add to the 2026-11-10 list of what still asks.
+    */
+    (SensitiveAction::ChangeThreadModels, AsksWhen::AgentAsks),
+    (SensitiveAction::TurnOnFeature, AsksWhen::AgentAsks),
+    (SensitiveAction::WakeComputer, AsksWhen::AgentAsks),
+    /*
+    CDXC:RemotePairing 2026-12-25 DECISION:
+    User, on what a phone may do with the mesh: "The phone asks, a computer approves". The phone's request waits until Approve is pressed in Ghostex on one of the user's computers, whose app signs the change; the phone never gets the power itself. This line adds to the 2026-11-10 list of what still asks.
+    */
+    (SensitiveAction::MeshChange, AsksWhen::Always),
+    /*
+    CDXC:CloudBoxes 2026-12-25 DECISION:
+    User, on which projects an agent may run on the cloud boxes: "ask per project". This line adds to the 2026-11-10 list of what still asks.
+    */
+    (SensitiveAction::UseCloudBoxes, AsksWhen::AgentAsks),
+    /*
+    CDXC:CloudBoxes 2026-12-25 DECISION:
+    User, on the daily limit of those boxes: "Make it 20 by default and allow agent to show me a ping to change it if needed if i accept it raises". A terminal gets the card too: an agent types there as well.
+    */
+    (SensitiveAction::RaiseCloudLimit, AsksWhen::AgentAsks),
+    /*
+    CDXC:OutsideApps 2026-12-30 DECISION:
+    User, on the Live page about letting other apps in: "address": tunnel and own, "who": everyone, with the page's rule that a message to a chat that skips permissions waits for their yes. This line adds to the 2026-11-10 list of what still asks.
+    */
+    (SensitiveAction::OutsideAppMessage, AsksWhen::Always),
 ];
-
-/// The line under the list: what doesn't ask.
-pub const STILL_ASKS_CLOSING: &str =
-    "Everything else works without asking, and your own clicks never ask.";
 
 /// When `action` asks for an Approve ([`STILL_ASKS`]); `None` when it never asks.
 pub fn asks_when(action: &SensitiveAction) -> Option<AsksWhen> {
     STILL_ASKS
         .iter()
-        .find(|(listed, ..)| listed == action)
-        .map(|(_, when, _)| *when)
+        .find(|(listed, _)| listed == action)
+        .map(|(_, when)| *when)
 }
 
 open_string_enum! {
@@ -267,6 +349,68 @@ pub struct ApprovalRequester {
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
+    /// When one that joined a waiting request asked for it ([`ApprovalRequest::also_asked_by`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at_ms: Option<u64>,
+}
+
+impl ApprovalRequester {
+    /// The chat that asked, as `(project id, session id)`.
+    pub fn chat(&self) -> Option<(&str, &str)> {
+        Some((self.project_id.as_deref()?, self.session_id.as_deref()?))
+    }
+}
+
+/// The target of a [`SensitiveAction::RaiseCloudLimit`] that is about one box without a known price.
+/// Any other is about the limit.
+pub const CLOUD_BOX_WITHOUT_PRICE: &str = "boxWithoutPrice";
+
+/// One more way to say yes on a card, beside plain Approve.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalChoice {
+    /// What [`ApproveApprovalParams::choice`] names.
+    pub id: String,
+    /// Its button.
+    pub label: String,
+}
+
+impl ApprovalRequest {
+    /// The match PIN its card shows, as the device that asks shows it.
+    pub fn shown_pin(&self) -> Option<&str> {
+        self.full_pin.as_deref().or(self.pin.as_deref())
+    }
+
+    /// The words of the yes it got (or is getting), where its card has more than one.
+    pub fn decided_label(&self) -> Option<&str> {
+        match &self.decided_choice {
+            Some(id) => (self.choices.iter())
+                .find(|choice| &choice.id == id)
+                .map(|choice| choice.label.as_str()),
+            None => self.approve_label.as_deref(),
+        }
+    }
+
+    /// Everyone who waits for its answer, the first one first.
+    pub fn askers(&self) -> impl Iterator<Item = &ApprovalRequester> {
+        std::iter::once(&self.requested_by).chain(&self.also_asked_by)
+    }
+
+    /// The names they asked under, as in "Checkout tests, Photo import".
+    pub fn asker_names(&self) -> String {
+        let names: Vec<&str> = self
+            .askers()
+            .map(|asker| asker.label.trim())
+            .filter(|name| !name.is_empty())
+            .collect();
+        names.join(", ")
+    }
+
+    /// Whether the chat `session_id` is one of [`ApprovalRequest::askers`].
+    pub fn is_asked_by(&self, project_id: &str, session_id: &str) -> bool {
+        self.askers()
+            .any(|asker| asker.chat() == Some((project_id, session_id)))
+    }
 }
 
 /// One request for the owner's approval.
@@ -288,6 +432,10 @@ pub struct ApprovalRequest {
     /// 32 random bytes, base64url without padding.
     pub nonce: String,
     pub requested_by: ApprovalRequester,
+    /// Who else asked for the same while it waited: one answer is for all of them. Older apps
+    /// ignore it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_asked_by: Vec<ApprovalRequester>,
     pub created_at_ms: u64,
     /// While pending: when the request lapses. Once approved: when the approval lapses unused.
     pub expires_at_ms: u64,
@@ -310,10 +458,42 @@ pub struct ApprovalRequest {
     /// An app that sent nothing showed gxserver's older wording.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decided_understanding: Vec<String>,
-    /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837). Optional on
-    /// the wire so older phones (11.2.1+) ignore it cleanly and sign the same payload.
+    /// The match PIN's first four characters: all of it for an app from 13.7.0 until the PIN of
+    /// six, which takes no other length. Optional on the wire so older phones (11.2.1+) ignore it
+    /// cleanly and sign the same payload. Read [`ApprovalRequest::shown_pin`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// The whole match PIN, when the device that asks shows six characters. Older apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_pin: Option<String>,
+    /// The change a phone asks for in the mesh ([`SensitiveAction::MeshChange`]). Older apps
+    /// ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_change: Option<MeshChange>,
+    /// Until when a paired phone that is connecting two computers answers this itself
+    /// (CDXC:RemotePairing 2026-12-25 in server/src/remote_access/pairing_code.rs): the desktop
+    /// holds its card back until then. It says nothing about who may approve. Older apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_answers_until_ms: Option<u64>,
+    /// More ways to say yes than plain Approve, which always grants the least. Older apps ignore
+    /// them and show Approve alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<ApprovalChoice>,
+    /// What plain Approve's button says beside `choices`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve_label: Option<String>,
+    /// The id of the one of `choices` the owner took; `None` for plain Approve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_choice: Option<String>,
+    /// It ended because what it asks for was allowed another way meanwhile: a command that waits
+    /// for it goes on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_needed: bool,
+    /// The id of the pairing key a computer or phone asks with, so the app knows that computer
+    /// again when it connects back, and that phone when it asks for the other computers. Older
+    /// apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking_key: Option<String>,
 }
 
 /// An app that words a server link's ask as one ("Let B link its agents with A?") says so when it
@@ -333,6 +513,8 @@ pub fn expired_message(request: &ApprovalRequest) -> String {
         }
         SensitiveAction::PairingApproveDevice => "Ask again from the other computer.",
         SensitiveAction::CollabApproveGuestMessage => "The guest can send it again.",
+        SensitiveAction::MeshChange => "Ask again from the phone.",
+        SensitiveAction::OutsideAppMessage => "The app can send it again.",
         _ => "The agent can ask again.",
     };
     format!("This request expired. {again}")
@@ -378,6 +560,9 @@ pub struct ApproveApprovalParams {
     /// gxservers ignore it; older apps don't send it.
     #[serde(default)]
     pub understands: Vec<String>,
+    /// The one of the request's [`ApprovalRequest::choices`] the owner took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<String>,
 }
 
 /// `/api/denyApprovalRequest`.
@@ -456,6 +641,18 @@ impl SensitiveAction {
     pub fn is_executor_setup(&self) -> bool {
         matches!(self, Self::InstallExecutor | Self::UseLocalExecutor)
     }
+
+    /// gxserver makes the change itself at the owner's click, so an approval of it is never handed
+    /// to the asker to spend, and only the app or a paired phone gives it.
+    pub fn is_made_on_approval(&self) -> bool {
+        matches!(
+            self,
+            Self::RaiseCloudLimit
+                | Self::UseCloudBoxes
+                | Self::AutopilotHeldStep
+                | Self::OutsideAppMessage
+        )
+    }
 }
 
 /// CDXC:Connectors 2026-12-13 DECISION:
@@ -529,13 +726,13 @@ pub const OWNER_KEY_WORDS_DOMAIN: &str = "ghostex-owner-key-words-v1";
 /// First line of what [`owner_key_pin`] hashes (CDXC:Security 2026-12-17, Q1837).
 pub const OWNER_KEY_PIN_DOMAIN: &str = "ghostex-owner-key-pin-v1";
 
-/// What an "act as you" request's 4-character PIN comes from: the request's own `nonce` and the
+/// What an "act as you" request's PIN comes from: the request's own `nonce` and the
 /// key's `keyId`. Hash with SHA-256 and pass the digest to [`owner_key_pin`].
 pub fn owner_key_pin_input(request_nonce: &str, key_id: &str) -> Vec<u8> {
     format!("{OWNER_KEY_PIN_DOMAIN}\n{request_nonce}\n{key_id}").into_bytes()
 }
 
-/// The 4-character PIN of an "act as you" request, from the SHA-256 digest of
+/// The PIN of an "act as you" request, from the SHA-256 digest of
 /// [`owner_key_pin_input`].
 pub fn owner_key_pin(digest: &[u8]) -> String {
     crate::pairing::pairing_match_pin(digest)
@@ -690,4 +887,109 @@ pub fn owner_key_approval_signing_payload(
     payload.push_str(OWNER_SCOPE_DOOR);
     payload.push_str("\napprove");
     Ok(payload.into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_executor_request(action: SensitiveAction) -> ApprovalRequest {
+        let (id, summary, detail) = match action {
+            SensitiveAction::InstallExecutor => (
+                "apr_exec_install_1",
+                "Install Executor on Workbox (S42)?",
+                "Run https://executor.sh/docs/install.sh once as your user for all workspaces. Choose Local or hosted separately.",
+            ),
+            SensitiveAction::UseLocalExecutor => (
+                "apr_exec_local_1",
+                "Use local Executor on Workbox (S42)?",
+                "All workspaces will use local apps at 127.0.0.1:4312. Startup may download dependencies. Keep hosted sign-in and tool rules.",
+            ),
+            _ => unreachable!(),
+        };
+        ApprovalRequest {
+            id: id.to_string(),
+            action,
+            target: Some("S42".to_string()),
+            summary: summary.to_string(),
+            detail: Some(detail.to_string()),
+            pin: None,
+            full_pin: None,
+            params_digest: "0123456789abcdef".to_string(),
+            nonce: "nonce-abc".to_string(),
+            requested_by: ApprovalRequester {
+                kind: "session".to_string(),
+                label: "Agent chat".to_string(),
+                project_id: Some("P1".to_string()),
+                session_id: Some("G1".to_string()),
+                device_id: None,
+                asked_at_ms: None,
+            },
+            also_asked_by: Vec::new(),
+            created_at_ms: 1_700_000_000_000,
+            expires_at_ms: 1_700_000_600_000,
+            status: ApprovalStatus::Pending,
+            decided_at_ms: None,
+            decided_by: None,
+            replaced_by: None,
+            decided_by_kind: None,
+            decided_understanding: Vec::new(),
+            mesh_change: None,
+            not_needed: false,
+            choices: Vec::new(),
+            approve_label: None,
+            decided_choice: None,
+            phone_answers_until_ms: None,
+            asking_key: None,
+        }
+    }
+
+    /// Pinned identically in `apps/mobile/app/src/security/approvalPayload.test.ts`.
+    #[test]
+    fn executor_setup_payload_is_line_based_and_stable() {
+        let install = sample_executor_request(SensitiveAction::InstallExecutor);
+        assert_eq!(
+            String::from_utf8(executor_setup_payload("S42", &install).unwrap()).unwrap(),
+            [
+                "ghostex-executor-install-v1",
+                "ghostex-approval-v1",
+                "S42",
+                "apr_exec_install_1",
+                "nonce-abc",
+                "installExecutor",
+                "S42",
+                "0123456789abcdef",
+                "1700000600000",
+                "approve",
+                "Install Executor on Workbox (S42)?",
+                "Run https://executor.sh/docs/install.sh once as your user for all workspaces. Choose Local or hosted separately.",
+            ]
+            .join("\n")
+        );
+
+        let local = sample_executor_request(SensitiveAction::UseLocalExecutor);
+        assert_eq!(
+            String::from_utf8(executor_setup_payload("S42", &local).unwrap()).unwrap(),
+            [
+                "ghostex-executor-local-v1",
+                "ghostex-approval-v1",
+                "S42",
+                "apr_exec_local_1",
+                "nonce-abc",
+                "useLocalExecutor",
+                "S42",
+                "0123456789abcdef",
+                "1700000600000",
+                "approve",
+                "Use local Executor on Workbox (S42)?",
+                "All workspaces will use local apps at 127.0.0.1:4312. Startup may download dependencies. Keep hosted sign-in and tool rules.",
+            ]
+            .join("\n")
+        );
+
+        assert!(executor_setup_payload("S99", &install).is_err());
+        let mut missing_detail = install.clone();
+        missing_detail.detail = None;
+        assert!(executor_setup_payload("S42", &missing_detail).is_err());
+    }
 }

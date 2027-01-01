@@ -13,26 +13,36 @@ use serde_json::{json, Map, Value};
 use crate::domain::DomainStateError;
 use crate::protocol::rpc_success;
 use crate::security::{Capability, Principal};
+use crate::server::own_call_card_gate::callers_session;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 
 use super::catalog;
 use super::main_computer::forward::{call_main_if_remote, ForwardTarget};
-use super::main_computer::pick;
+use super::main_computer::{pick, READ_SHAPE_OP};
 use super::runner;
 use super::store;
 use super::types::{GenerateInput, MediaKind, MediaProviderId};
 
-pub(crate) const READ_MEDIA_GEN_ENDPOINT: &str = "/api/readMediaGen";
+pub const READ_MEDIA_GEN_ENDPOINT: &str = "/api/readMediaGen";
+/// How long Settings > Media Gen is, for the app to know before the page is opened: nobody asked for
+/// anything yet, so no saved key is opened.
+///
+/// CDXC:MediaGen 2026-12-30 WHY: opening a key can bring up a Keychain question on a Mac. This is an endpoint of its own, and `READ_SHAPE_OP` an op of its own, not a flag on `/api/readMediaGen`: a gxserver that doesn't know the flag, here or on the main computer, would ignore it and open the keys. One it doesn't know is refused.
+pub(crate) const READ_MEDIA_GEN_SHAPE_ENDPOINT: &str = "/api/readMediaGenShape";
 pub(crate) const SET_MEDIA_GEN_KEY_ENDPOINT: &str = "/api/setMediaGenKey";
-pub(crate) const SET_MEDIA_GEN_CONFIG_ENDPOINT: &str = "/api/setMediaGenConfig";
-pub(crate) const LIST_MEDIA_MODELS_ENDPOINT: &str = "/api/listMediaModels";
-pub(crate) const GENERATE_MEDIA_ENDPOINT: &str = "/api/generateMedia";
-pub(crate) const LIST_MEDIA_HISTORY_ENDPOINT: &str = "/api/listMediaHistory";
+pub const SET_MEDIA_GEN_CONFIG_ENDPOINT: &str = "/api/setMediaGenConfig";
+pub const LIST_MEDIA_MODELS_ENDPOINT: &str = "/api/listMediaModels";
+pub const GENERATE_MEDIA_ENDPOINT: &str = "/api/generateMedia";
+pub const LIST_MEDIA_HISTORY_ENDPOINT: &str = "/api/listMediaHistory";
 pub(crate) const DELETE_MEDIA_ITEM_ENDPOINT: &str = "/api/deleteMediaItem";
 pub(crate) const READ_MEDIA_FILE_ENDPOINT: &str = "/api/readMediaFile";
+/// A short sample of a voice, `{ sample }` as a model's voices name it.
+pub(crate) const READ_MEDIA_VOICE_SAMPLE_ENDPOINT: &str = "/api/readMediaVoiceSample";
 pub(crate) const MEDIA_FILE_ROUTE_PREFIX: &str = "/api/media/file/";
 
 const TIMEOUT_SHORT: Duration = Duration::from_secs(20);
+/// The plans' own CLIs are started to ask whether they are signed in.
+const TIMEOUT_SIGN_IN: Duration = Duration::from_secs(40);
 const TIMEOUT_KEY: Duration = Duration::from_secs(90);
 const TIMEOUT_FILE: Duration = Duration::from_secs(60);
 
@@ -44,6 +54,7 @@ pub(crate) fn is_media_endpoint(path: &str) -> bool {
     matches!(
         path,
         READ_MEDIA_GEN_ENDPOINT
+            | READ_MEDIA_GEN_SHAPE_ENDPOINT
             | SET_MEDIA_GEN_KEY_ENDPOINT
             | SET_MEDIA_GEN_CONFIG_ENDPOINT
             | LIST_MEDIA_MODELS_ENDPOINT
@@ -51,6 +62,7 @@ pub(crate) fn is_media_endpoint(path: &str) -> bool {
             | LIST_MEDIA_HISTORY_ENDPOINT
             | DELETE_MEDIA_ITEM_ENDPOINT
             | READ_MEDIA_FILE_ENDPOINT
+            | READ_MEDIA_VOICE_SAMPLE_ENDPOINT
             | super::main_computer::SET_MEDIA_MAIN_COMPUTER_ENDPOINT
             | super::main_computer::MEDIA_REMOTE_ENDPOINT
     )
@@ -76,11 +88,12 @@ pub(crate) async fn handle_media_http(
         .unwrap_or_default();
 
     let result = match path {
-        READ_MEDIA_GEN_ENDPOINT => handle_read(&state).await,
+        READ_MEDIA_GEN_ENDPOINT => handle_read(&state, params).await,
+        READ_MEDIA_GEN_SHAPE_ENDPOINT => handle_read_shape(&state).await,
         SET_MEDIA_GEN_KEY_ENDPOINT => handle_set_key(&state, params, caller).await,
         SET_MEDIA_GEN_CONFIG_ENDPOINT => handle_set_config(&state, params, caller).await,
         super::main_computer::SET_MEDIA_MAIN_COMPUTER_ENDPOINT => {
-            if matches!(caller, Principal::Session { .. }) {
+            if !caller.is_users_own_caller() {
                 Err(DomainStateError {
                     code: "forbidden",
                     message: "Only the user can change the main computer for Media Gen."
@@ -95,6 +108,7 @@ pub(crate) async fn handle_media_http(
         LIST_MEDIA_HISTORY_ENDPOINT => handle_list_history(&state, params).await,
         DELETE_MEDIA_ITEM_ENDPOINT => handle_delete_item(&state, params, caller).await,
         READ_MEDIA_FILE_ENDPOINT => handle_read_file(&state, params).await,
+        READ_MEDIA_VOICE_SAMPLE_ENDPOINT => handle_voice_sample(&state, params).await,
         _ => Err(bad("Unknown Media Gen endpoint.")),
     };
 
@@ -108,14 +122,24 @@ pub(crate) async fn handle_media_http(
     }
 }
 
-async fn handle_read(state: &AppState) -> Result<Value, DomainStateError> {
+async fn handle_read(
+    state: &AppState,
+    params: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
     let media_main = pick::status_json(state);
-    let mut payload = match call_main_if_remote(state, "readState", json!({}), TIMEOUT_SHORT).await
-    {
+    let mut asked = params.clone();
+    asked.insert("audio".into(), json!(true));
+    let asked = Value::Object(asked);
+    let timeout = if asked["checkSignIn"] == true {
+        TIMEOUT_SIGN_IN
+    } else {
+        TIMEOUT_SHORT
+    };
+    let mut payload = match call_main_if_remote(state, "readState", asked, timeout).await {
         Ok(ForwardTarget::Remote(val)) => val,
         Ok(ForwardTarget::Local) => {
             let paths = state.paths.clone();
-            tokio::task::spawn_blocking(move || runner::local_read_state(&paths))
+            tokio::task::spawn_blocking(move || runner::local_read_state_for(&paths, &params))
                 .await
                 .map_err(|_| bad("Failed reading Media Gen state."))?
         }
@@ -140,13 +164,30 @@ async fn handle_read(state: &AppState) -> Result<Value, DomainStateError> {
     Ok(payload)
 }
 
+async fn handle_read_shape(state: &AppState) -> Result<Value, DomainStateError> {
+    let asked = json!({});
+    let mut shape = match call_main_if_remote(state, READ_SHAPE_OP, asked, TIMEOUT_SHORT).await? {
+        ForwardTarget::Remote(shape) => shape,
+        ForwardTarget::Local => {
+            let paths = state.paths.clone();
+            tokio::task::spawn_blocking(move || runner::local_read_shape(&paths))
+                .await
+                .map_err(|_| bad("Failed reading Media Gen state."))?
+        }
+    };
+    if let Some(shape) = shape.as_object_mut() {
+        shape.insert("mediaMain".into(), pick::status_json(state));
+    }
+    Ok(shape)
+}
+
 async fn handle_set_key(
     state: &AppState,
     params: Map<String, Value>,
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
     // Agents can never save or delete provider API keys.
-    if matches!(caller, Principal::Session { .. }) {
+    if !caller.is_users_own_caller() {
         return Err(DomainStateError {
             code: "forbidden",
             message: "Agents can't change Media Gen API keys. Add keys in Settings > Media Gen."
@@ -191,10 +232,10 @@ async fn handle_set_config(
     params: Map<String, Value>,
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
-    if matches!(caller, Principal::Session { .. }) {
+    if !caller.is_users_own_caller() {
         return Err(DomainStateError {
             code: "forbidden",
-            message: "Agents can't change Media Gen settings directly. Change defaults or spend caps in Settings > Media Gen."
+            message: "Agents can't change Media Gen settings. The user changes models and limits in Settings > Media Gen."
                 .to_string(),
         });
     }
@@ -271,18 +312,13 @@ async fn handle_generate(
     let mut input: GenerateInput = serde_json::from_value(Value::Object(params))
         .map_err(|e| bad(format!("Invalid Media Gen parameters: {e}")))?;
 
-    // Bind session identity when called with a session token (cannot spoof another session).
-    if let Principal::Session {
-        project_id,
-        session_id,
-        ..
-    } = caller
-    {
-        input.project_id = Some(project_id.clone());
-        input.session_id = Some(session_id.clone());
-        // Agents can never bypass spend approval cards with `spendApproved: true`.
-        input.spend_approved = false;
+    // Bind session identity when called from inside a session (cannot spoof another session).
+    if let Some((project_id, session_id)) = callers_session(caller) {
+        input.project_id = Some(project_id);
+        input.session_id = Some(session_id);
     }
+    // Agents can never bypass spend approval cards with `spendApproved: true`.
+    input.spend_approved &= caller.is_users_own_caller();
 
     runner::run_generate(state, input).await
 }
@@ -339,7 +375,7 @@ async fn handle_delete_item(
     params: Map<String, Value>,
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
-    if matches!(caller, Principal::Session { .. }) {
+    if !caller.is_users_own_caller() {
         return Err(DomainStateError {
             code: "forbidden",
             message: "Agents can't delete items from your Media Gen gallery.".to_string(),
@@ -374,6 +410,23 @@ async fn handle_delete_item(
         .event_hub
         .broadcast(json!({ "type": "mediaGalleryChanged" }));
     Ok(result)
+}
+
+/// Any computer answers this itself: a sample needs none of the main computer's keys.
+async fn handle_voice_sample(
+    state: &AppState,
+    params: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let sample = params
+        .get("sample")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || super::sound::samples::read(&paths, &sample))
+        .await
+        .map_err(|_| bad("Reading the sample stopped unexpectedly."))?
+        .map_err(bad)
 }
 
 async fn handle_read_file(
@@ -501,5 +554,108 @@ pub(crate) async fn serve_media_file(
                 .body(Body::from(err.message))
                 .unwrap(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::{with_caller, Caller};
+
+    #[tokio::test]
+    async fn only_the_user_changes_the_limits() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state = crate::server::tests::helpers::test_app_state(
+            crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf())),
+        );
+        let raise = |claimed_session: Option<&str>| {
+            let caller = Caller::SharedToken {
+                claimed_session: claimed_session.map(str::to_string),
+            };
+            let state = state.clone();
+            async move {
+                with_caller(
+                    caller,
+                    handle_media_http(
+                        state,
+                        SET_MEDIA_GEN_CONFIG_ENDPOINT,
+                        json!({ "params": { "dailyCapUsd": 80.0 } }),
+                        "raise".to_string(),
+                        &Principal::LocalAgent,
+                    ),
+                )
+                .await
+                .response
+                .status()
+            }
+        };
+        let limit = || store::load_config(&state.paths).daily_cap_usd;
+        let before = limit();
+        assert_eq!(raise(Some("S7k:P1:G1")).await, StatusCode::FORBIDDEN);
+        assert_eq!(limit(), before);
+        assert_eq!(raise(None).await, StatusCode::OK);
+        assert_eq!(limit(), 80.0);
+    }
+
+    /// The app reads the page's shape by itself, so it must never be what opens a key. The first one
+    /// that is opened makes the vault's key file, here as in a real install without a Keychain.
+    #[tokio::test]
+    async fn the_shape_of_the_page_opens_no_key() {
+        use crate::media::keys;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state = crate::server::tests::helpers::test_app_state(
+            crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf())),
+        );
+        let saved = state.paths.auth_dir.join("media");
+        std::fs::create_dir_all(&saved).expect("folder");
+        let sealed = "AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA==.AAAA";
+        std::fs::write(saved.join("openrouter.sealed"), sealed).expect("a sealed key");
+        std::fs::write(saved.join("gemini.ref.json"), "{}").expect("a reference");
+        let opened = || state.paths.auth_dir.join("vault.key").is_file();
+        assert!(!opened());
+
+        let path = READ_MEDIA_GEN_SHAPE_ENDPOINT;
+        assert!(is_media_endpoint(path) && crate::protocol::endpoint_for(path).is_some());
+        let caller = Principal::LocalAgent;
+        let id = "shape".to_string();
+        let answer = handle_media_http(state.clone(), path, json!({}), id, &caller).await;
+        assert_eq!(answer.response.status(), StatusCode::OK);
+        let answer = crate::server::tests::helpers::response_json(answer.response).await;
+        let here = &answer["result"];
+        assert_eq!(here["mediaMain"]["thisComputer"], true);
+        // The same for another computer, whose main computer this one is.
+        let there = super::super::main_computer::peer::dispatch_op(
+            state.clone(),
+            READ_SHAPE_OP,
+            Map::new(),
+        );
+        for shape in [here, &there.await.expect("a shape")] {
+            let with_a_key: Vec<&str> = (shape["providers"].as_array().expect("providers").iter())
+                .filter(|known| known["mode"] == "api" && known["configured"] == true)
+                .filter_map(|known| known["id"].as_str())
+                .collect();
+            assert_eq!(with_a_key, ["openrouter", "gemini"]);
+            assert_eq!(shape["madeCount"], 0);
+        }
+        assert!(!opened());
+
+        // One that is opened is seen by that file.
+        assert!(keys::read_key(&state.paths, MediaProviderId::Openrouter).is_err());
+        assert!(opened());
+    }
+
+    /// The card of a request shows in the chat that made it, whatever chat the request names.
+    #[tokio::test]
+    async fn a_request_belongs_to_the_session_it_comes_from() {
+        let from = |claimed_session: Option<&str>| {
+            let claimed_session = claimed_session.map(str::to_string);
+            with_caller(Caller::SharedToken { claimed_session }, async {
+                callers_session(&Principal::LocalAgent)
+            })
+        };
+        let own = Some(("P1".to_string(), "G1".to_string()));
+        assert_eq!(from(Some("S7k:P1:G1")).await, own);
+        assert_eq!(from(Some("S7k-P1-G1")).await, own);
+        assert_eq!(from(None).await, None);
     }
 }

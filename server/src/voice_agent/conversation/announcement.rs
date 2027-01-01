@@ -12,7 +12,8 @@ pub(in crate::voice_agent) struct Announcement {
     pub(in crate::voice_agent) session_id: String,
     /// The connected computer the session runs on, when it is not this one.
     pub(in crate::voice_agent) server_id: Option<String>,
-    /// The session is a thread a coordinator runs (`SessionInfo::thread_of`): a call about all
+    /// The session is a thread a coordinator runs (`SessionInfo::thread_of`), or its project is
+    /// muted: a call about all
     /// sessions leaves it out (`reaches_all_sessions_call`).
     pub(in crate::voice_agent) sub_thread: bool,
     /// What the model is told instead of `text`, when it needs more (a focused call's finished

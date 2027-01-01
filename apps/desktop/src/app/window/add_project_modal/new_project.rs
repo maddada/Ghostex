@@ -152,27 +152,41 @@ pub(super) struct NewProjectForm {
 impl NewProjectForm {
     /// The folder the project gets, `<parent>/<name>`.
     pub(super) fn folder_path(&self) -> String {
-        format!(
-            "{}{}",
-            ensure_browse_directory_path(&self.parent),
-            self.name.trim()
-        )
+        new_project_folder(&self.parent, &self.name)
     }
 
     /// Why Create is refused, or `None` when it can go.
     pub(super) fn name_problem(&self) -> Option<&'static str> {
-        let name = self.name.trim();
-        if name.is_empty() {
-            return Some("Type a name for the new project.");
-        }
-        if name.contains(['/', '\\']) {
-            return Some("A project name cannot contain a path separator.");
-        }
-        if name == "." || name == ".." {
-            return Some("Choose another name.");
-        }
-        None
+        new_project_name_problem(&self.name)
     }
+}
+
+/// Why a project cannot be made with this name.
+pub(crate) fn new_project_name_problem(name: &str) -> Option<&'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Some("Type a name for the new project.");
+    }
+    if name.contains(['/', '\\']) {
+        return Some("A project name cannot contain a path separator.");
+    }
+    if name == "." || name == ".." {
+        return Some("Choose another name.");
+    }
+    None
+}
+
+/// The folder a new project goes in without a Default projects folder: where the selected project's
+/// folder is (`beside`).
+pub(crate) fn new_project_parent_beside(beside: Option<String>) -> String {
+    beside
+        .filter(|parent| !parent.trim().is_empty())
+        .unwrap_or_else(|| NEW_PROJECT_FALLBACK_PARENT.to_string())
+}
+
+/// The folder of a new project called `name`.
+pub(crate) fn new_project_folder(parent: &str, name: &str) -> String {
+    format!("{}{}", ensure_browse_directory_path(parent), name.trim())
 }
 
 impl GpuiAddProjectModalWindow {
@@ -198,13 +212,14 @@ impl GpuiAddProjectModalWindow {
         {
             return (normalize_project_path_for_dispatch(folder), false);
         }
-        let suggested = self
+        let beside = self
             .new_project_placement(machine_id)
-            .selected_project_parent
-            .filter(|parent| !parent.trim().is_empty())
-            .unwrap_or_else(|| NEW_PROJECT_FALLBACK_PARENT.to_string());
+            .selected_project_parent;
         // The setting is this computer's; a remote machine's suggestion is never saved.
-        (suggested, machine_id == LOCAL_MACHINE_ID)
+        (
+            new_project_parent_beside(beside),
+            machine_id == LOCAL_MACHINE_ID,
+        )
     }
 
     /// New project folder: opens the form on `machine_id`, filled in from where the user is.

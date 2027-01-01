@@ -1,40 +1,62 @@
 //! The Power User Flags fold at the bottom of a page: a line of muted text with a chevron that opens
 //! the page's Power User Flags under it (CDXC:Settings 2026-11-27 DECISION in search.rs; it was the Advanced
-//! fold of CDXC:Settings 2026-10-29). Cloud Boxes keeps an Advanced fold of its own for its older
-//! providers (`advanced_fold_header`). The sections themselves are ordinary `settings_section`s the page appends
-//! after this header while it is open. Settings > Projects draws its Global settings fold with the
-//! same row (`settings_fold_row`), as the header of the panel that holds those sections.
+//! fold of CDXC:Settings 2026-10-29). Cloud Boxes draws the same line for its older providers
+//! (`plain_fold_header`), and Autopilot keeps an Advanced card (`advanced_fold_header`). The sections themselves are ordinary `settings_section`s the page appends
+//! after this header while it is open. Settings > Projects draws its For every project fold with the
+//! same row (`settings_fold_row`).
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::SettingsPage;
 use super::icon;
-use super::row::{ROW_MIN_HEIGHT, ROW_PADDING_X, settings_icon};
+use super::row::{LIST_ITEM_ICON, ROW_GAP, ROW_MIN_HEIGHT, ROW_PADDING_X, settings_icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, v_flex};
 
-/// The Power User Flags fold row (`ghostex_settings_catalog::power_user_flags::SECTION_TITLE`).
+/// The fold row of page `tab`'s Power User Flags (`ghostex_settings_catalog::power_user_flags`): its
+/// title, and the small line under it on Terminal.
 ///
 /// CDXC:Settings 2026-12-07 DECISION:
 /// User: "also i want power user flags to be just plain text with a chevron next to it to not entice people to click it. it's basically there to hide features i don't think most people would use". So the row is muted text with a small chevron after it: no card, border, fill or hover wash. Supersedes the 2026-11-27 card look (the fold itself, CDXC:Settings 2026-11-27 in search.rs, is unchanged).
 pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
     p: &SettingsPalette,
+    tab: super::super::model::SettingsTabId,
     open: bool,
     on_toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let label = ghostex_i18n::tr(ghostex_settings_catalog::power_user_flags::SECTION_TITLE);
+    let note =
+        ghostex_settings_catalog::power_user_flags::fold_note(tab.id()).map(ghostex_i18n::tr);
     let id = "settings-power-user-flags-fold";
-    let label = ghostex_settings_catalog::power_user_flags::SECTION_TITLE;
-    h_flex()
+    plain_fold_header(p, id, label, note, open, on_toggle, cx)
+}
+
+/// A fold that doesn't ask to be opened: muted text with a small chevron after it, and an optional
+/// small line under it. For the Power User Flags, and Cloud Boxes' older providers (CDXC:CloudBoxes
+/// 2026-11-02).
+pub(crate) fn plain_fold_header<V: SettingsPage>(
+    p: &SettingsPalette,
+    id: &'static str,
+    label: &str,
+    note: Option<&str>,
+    open: bool,
+    on_toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    v_flex()
         .w_full()
         .pt(px(6.0))
+        .items_start()
         .child(
             h_flex()
                 .id(id)
-                .aria_label(label)
+                .aria_label(crate::app::window::native_modal_kit::tr_text(
+                    label.to_string(),
+                ))
                 .aria_expanded(open)
                 .accessibility_id(id)
                 .role(gpui::Role::Button)
@@ -49,7 +71,9 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
                         .text_size(px(12.5))
                         .line_height(px(17.0))
                         .text_color(hsla(p.muted))
-                        .child(label),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            label.to_string(),
+                        )),
                 )
                 .child(settings_icon(
                     if open {
@@ -61,10 +85,20 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
                     p.muted,
                 )),
         )
+        .children(note.map(|note| {
+            div()
+                .px(px(ROW_PADDING_X))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
+                .text_color(hsla(p.muted))
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    note.to_string(),
+                ))
+        }))
         .into_any_element()
 }
 
-/// Cloud Boxes' Advanced fold (its older agentbox providers, CDXC:CloudBoxes 2026-11-02).
+/// Autopilot's Advanced fold.
 pub(crate) fn advanced_fold_header<V: SettingsPage>(
     p: &SettingsPalette,
     open: bool,
@@ -74,8 +108,8 @@ pub(crate) fn advanced_fold_header<V: SettingsPage>(
     settings_fold_row(
         p,
         FoldRow {
-            id: "settings-advanced-fold",
-            label: "Advanced",
+            id: "settings-advanced-fold".into(),
+            label: "Advanced".into(),
             open,
             frame: FoldFrame::Card,
             trailing: None,
@@ -89,19 +123,25 @@ pub(crate) fn advanced_fold_header<V: SettingsPage>(
 /// Where a fold row sits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FoldFrame {
-    /// Its own bordered card (Advanced at the bottom of a page).
+    /// Its own bordered card (Advanced and For every project at the bottom of a page).
     Card,
-    /// The header row of a hairline panel that holds the fold's sections (Settings > Projects'
-    /// Global settings): no border of its own, a hairline under it while open.
+    /// The header row of a hairline panel that holds the fold's sections (Settings > Updates'
+    /// checks): no border of its own, a hairline under it while open.
     PanelHeader,
-    /// The first row of a `settings_section` card, which draws the hairlines between its rows
-    /// (Settings > Permissions' log).
+    /// A row of a `settings_section` card, which draws the hairlines between its rows (Settings >
+    /// Permissions' log, and the services of Cloud Boxes that aren't connected).
     SectionRow,
+    /// [`Self::SectionRow`] among `settings_list_item`s with an icon: the chevron is centered under
+    /// the icons and the label starts where the names do.
+    ListRow,
 }
 
+/// The chevron of a fold row.
+const FOLD_CHEVRON: f32 = 16.0;
+
 pub(crate) struct FoldRow {
-    pub(crate) id: &'static str,
-    pub(crate) label: &'static str,
+    pub(crate) id: SharedString,
+    pub(crate) label: SharedString,
     pub(crate) open: bool,
     pub(crate) frame: FoldFrame,
     /// Muted content at the row's right end, such as a summary of what the fold holds.
@@ -127,10 +167,11 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
         held_open,
     } = row;
     let pressable = held_open.is_none();
+    let ring = ui_focus_ring_inset(p.ring);
     // GPUI has no disabled state to announce, so a held-open row is plain text, not a button.
     let base = h_flex()
-        .id(id)
-        .aria_label(label)
+        .id(id.clone())
+        .aria_label(label.clone())
         .aria_expanded(open)
         .accessibility_id(id)
         .w_full()
@@ -139,6 +180,13 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
         .when_some(held_open, |row, reason| row.aria_description(reason))
         .when(pressable, |row| {
             row.role(gpui::Role::Button)
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |this| this.shadow(ring))
+                // A mouse press leaves the focus where it was.
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                    window.prevent_default()
+                })
                 .cursor_pointer()
                 .on_press(cx, move |page, window, cx| on_toggle(page, window, cx))
         });
@@ -153,7 +201,7 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
                 .bg(hsla(p.raised))
                 .when(pressable, |row| row.hover(move |this| this.bg(hsla(hover))))
         }
-        FoldFrame::SectionRow => {
+        FoldFrame::SectionRow | FoldFrame::ListRow => {
             let hover = p.raised_hover;
             base.min_h(px(ROW_MIN_HEIGHT))
                 .px(px(ROW_PADDING_X))
@@ -175,19 +223,31 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
             }
         }
     };
+    let (chevron_side, label_side) = if frame == FoldFrame::ListRow {
+        // What the narrower chevron leaves on each side of the icons' column.
+        let side = (LIST_ITEM_ICON - FOLD_CHEVRON) / 2.0;
+        (side, ROW_GAP - 10.0)
+    } else {
+        (0.0, 0.0)
+    };
     framed
-        .child(settings_icon(
-            if open {
-                icon::CHEVRON_DOWN
-            } else {
-                icon::CHEVRON_RIGHT
-            },
-            16.0,
-            p.muted,
-        ))
+        .child(
+            settings_icon(
+                if open {
+                    icon::CHEVRON_DOWN
+                } else {
+                    icon::CHEVRON_RIGHT
+                },
+                FOLD_CHEVRON,
+                p.muted,
+            )
+            .flex_shrink_0()
+            .mx(px(chevron_side)),
+        )
         .child(
             div()
-                .flex_shrink_0()
+                .min_w_0()
+                .ml(px(label_side))
                 .text_size(px(14.0))
                 .line_height(px(18.9))
                 .text_color(hsla(p.foreground))
@@ -245,6 +305,7 @@ pub(crate) fn push_power_user_flags<V: SettingsPage>(
         "powerUserFlagsFold",
         power_user_flags_fold_header(
             p,
+            tab,
             open,
             move |page: &mut V, _window, cx| {
                 let store = page.settings_store().clone();

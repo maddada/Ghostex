@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 #[cfg(not(windows))]
 use crate::platform::shell::{command_shell, user_login_shell_exec_command, user_login_shell_path};
 
@@ -29,25 +31,39 @@ pub(crate) struct ZmxRunCommandInput {
     /// `GHOSTEX_COORDINATOR_ROLE` and `GHOSTEX_COORDINATOR_SESSION` for a coordinator's or a
     /// thread's agent (coordinators/launch_env.rs); empty for every other session.
     pub(crate) coordinator_environment: Vec<(&'static str, String)>,
-    /// The session's own `gxs_` token, exported as `GHOSTEX_SESSION_TOKEN` (crate::security).
-    pub(crate) session_token: Option<String>,
+    /// The file with the session's own `gxs_` token, exported as `GHOSTEX_SESSION_TOKEN_FILE`
+    /// alongside `GHOSTEX_SESSION_TOKEN=gxs_in-file` (keeps running sessions working with an older
+    /// `ghostex`). The token itself is never in a script: `sh -c` shows it to `ps`.
+    pub(crate) session_token_file: Option<PathBuf>,
 }
 
 impl ZmxRunCommandInput {
-    /// The coordinator variables and the session token, exported after the identity reset.
+    /// The coordinator variables and the session's token file, exported after the identity reset.
     pub(crate) fn launch_environment(&self) -> Vec<(&'static str, String)> {
         let mut environment = self.coordinator_environment.clone();
-        environment.extend(session_token_environment(self.session_token.as_deref()));
+        environment.extend(session_token_environment(
+            self.session_token_file.as_deref(),
+        ));
         environment
     }
 }
 
-pub(crate) fn session_token_environment(token: Option<&str>) -> Vec<(&'static str, String)> {
-    token
-        .filter(|token| !token.is_empty())
-        .map(|token| (crate::security::SESSION_TOKEN_ENV, token.to_string()))
-        .into_iter()
-        .collect()
+pub(crate) fn session_token_environment(file: Option<&Path>) -> Vec<(&'static str, String)> {
+    file.map(|file| {
+        [
+            (
+                crate::security::SESSION_TOKEN_FILE_ENV,
+                file.to_string_lossy().into_owned(),
+            ),
+            (
+                crate::security::SESSION_TOKEN_ENV,
+                crate::security::SESSION_TOKEN_IN_FILE.to_string(),
+            ),
+        ]
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 pub(crate) struct ZmxShellProviderCommandInput {
@@ -59,8 +75,8 @@ pub(crate) struct ZmxShellProviderCommandInput {
     pub(crate) prompt_editor: Option<String>,
     pub(crate) session_name: String,
     pub(crate) zmx_executable_path: String,
-    /// The terminal's own `gxs_` token, exported as `GHOSTEX_SESSION_TOKEN` (crate::security).
-    pub(crate) session_token: Option<String>,
+    /// The file with the terminal's own `gxs_` token (see [`ZmxRunCommandInput`]).
+    pub(crate) session_token_file: Option<PathBuf>,
 }
 
 #[cfg(not(windows))]
@@ -215,6 +231,7 @@ exec "$zmx_bin" attach --require-existing $zmx_prompt_editor_attach_args "$zmx_s
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)]
 pub(crate) fn build_zmx_kill_command(session_name: &str, zmx_executable_path: &str) -> String {
     format!(
         r#"
@@ -341,11 +358,17 @@ pub(crate) fn build_zmx_run_command(input: ZmxRunCommandInput) -> String {
     let has_acp_secret = input
         .coordinator_environment
         .iter()
-        .any(|(key, _)| *key == crate::acp::channel::ACP_CHANNEL_SECRET_ENV);
+        .any(|(key, _)| *key == crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV);
     // The agent's run carries the launch mark (zmx/foreground_job.rs), taken away again after it
     // so a program the user starts later at the prompt never has it.
+    // Not for a Native chat: its host raises only the agent it starts (acp/child_lifetime.rs).
+    let raise = if has_acp_secret {
+        String::new()
+    } else {
+        crate::memory_guard::raise_shell_line()
+    };
     let marked_startup = format!(
-        "export {mark}=1\n{startup_command}\nunset {mark}",
+        "{raise}export {mark}=1\n{startup_command}\nunset {mark}",
         mark = super::foreground_job::AGENT_LAUNCH_MARK,
     );
     // Atuin's pty-proxy is held back from the start script on (`atuin_pty_proxy::HOLD` below) and
@@ -356,7 +379,7 @@ pub(crate) fn build_zmx_run_command(input: ZmxRunCommandInput) -> String {
             "{lift}\n{}\n{}\nunset {}",
             prompt_editor_setup,
             marked_startup,
-            crate::acp::channel::ACP_CHANNEL_SECRET_ENV
+            crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV
         )
     } else {
         format!("{lift}\n{}\n{}", prompt_editor_setup, marked_startup)
@@ -425,7 +448,7 @@ pub(crate) fn build_zmx_shell_provider_command(input: ZmxShellProviderCommandInp
         &provider_shell_command,
         "zmx_shell_command",
         &input.zmx_executable_path,
-        &session_token_environment(input.session_token.as_deref()),
+        &session_token_environment(input.session_token_file.as_deref()),
         "",
     )
 }
@@ -586,9 +609,7 @@ fn login_shell_exec_command(login_shell: &str) -> String {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn zmx_provider_prompt_editor_setup_shell_command(
-    prompt_editor: Option<&str>,
-) -> String {
+pub fn zmx_provider_prompt_editor_setup_shell_command(prompt_editor: Option<&str>) -> String {
     /*
     CDXC:PromptEditor 2026-06-30-03:11:
     zmx providers still need a stable EDITOR wrapper so Ctrl+G can block through

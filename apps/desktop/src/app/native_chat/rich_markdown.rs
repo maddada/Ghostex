@@ -344,6 +344,9 @@ impl Element for CachedTextView {
                 .prepare_cached(&self.id, &self.content, self.row)
         {
             let _guard = LayoutGuard::enter(handle.in_layout);
+            if super::glide::text_settles() {
+                window.render_view_this_frame(handle.state.entity_id());
+            }
             // If this state was just captured from a frame-1 synchronous `Seeded` parse,
             // `state.parse_synchronously` is still `true` until `TextView::new(&state)
             // .parse_synchronously(false)` runs `request_layout`. Defer a large non-prefix
@@ -418,7 +421,7 @@ impl Element for CachedTextView {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        match request_layout {
+        super::glide::placing_text(&self.id, || match request_layout {
             CachedTextViewLayout::Cached(el) => {
                 el.prepaint(window, cx);
                 CachedTextViewPrepaint::Cached
@@ -426,7 +429,7 @@ impl Element for CachedTextView {
             CachedTextViewLayout::Seeded { view, layout } => CachedTextViewPrepaint::Seeded(
                 Element::prepaint(view, None, None, bounds, layout, window, cx),
             ),
-        }
+        })
     }
 
     fn paint(
@@ -1164,9 +1167,7 @@ fn table_actions(
                 .on_click(
                     cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        if chat.chat_menu_toggled_shut(TABLE_MENU_TRIGGER, cx) {
-                            return;
-                        }
+                        chat.menu_toggle.arm(TABLE_MENU_TRIGGER);
                         chat.table_menu = Some(key.clone());
                         let rows = table_menu_rows(&menu_source, menu_real.as_deref());
                         let at = event.position();
@@ -1235,6 +1236,12 @@ impl NativeChatView {
                 .runtime
                 .as_ref()
                 .is_some_and(|runtime| runtime.holds_unrecorded_send())
+    }
+
+    /// A message is being sent or a picture uploads: this view does it, so it has to stay.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn has_work_on_its_way(&self) -> bool {
+        self.holds_unrecorded_send() || self.has_unfinished_composer_uploads()
     }
 
     #[cfg_attr(ghostex_web, allow(dead_code))]
@@ -1663,6 +1670,7 @@ impl NativeChatView {
             // React's fences scroll sideways until the reader asks for wrapping
             // (session-chat-code-wrap.ts (deleted 2026-10-01)); the native ones follow the same choice.
             .code_block_wrap(wraps)
+            .block_frame(super::glide::text_block)
             // A long block's code scrolls under its header until the reader shows it whole.
             .code_block_max_height(move |block| {
                 let key = super::code_block::wrap_key(&cap_id, block);
@@ -2219,7 +2227,12 @@ impl NativeChatView {
             .gap(px(super::markdown_style::paragraph_gap(p)))
             .children(segments.iter().enumerate().map(|(index, segment)| {
                 let real = real.map(|real| &real[index]);
-                self.segment(&id, index, segment, real, references, p, projected, cx)
+                let drawn = self.segment(&id, index, segment, real, references, p, projected, cx);
+                match segment {
+                    // Its paragraphs glide by themselves.
+                    Segment::Markdown(_) => drawn,
+                    _ => super::glide::part(&format!("{id}:{index}"), drawn),
+                }
             }))
             .into_any_element()
     }

@@ -104,19 +104,26 @@ impl ConnectorsTab {
         let answer = &state.answer;
         let id = text(answer, "serverId");
         let title = if id.is_empty() {
-            format!("Executor on {}", choice.name)
+            ghostex_i18n::tr_args("Executor on {name}", &[("name", &choice.name)])
         } else {
-            format!("Executor on {} ({id})", text(answer, "name"))
+            ghostex_i18n::tr_args(
+                "Executor on {name} ({id})",
+                &[("name", &text(answer, "name")), ("id", &id)],
+            )
         };
         let mut message = state.error.clone().unwrap_or_else(|| {
             if answer.is_null() {
-                "Check the installation and sign-in on this computer first.".to_string()
+                "Check the installation and sign-in first.".to_string()
             } else {
                 text(answer, "message")
             }
         });
         if let Some(version) = answer["version"].as_str() {
-            message = format!("Executor {version}. {message}");
+            message = format!(
+                "{} {}",
+                ghostex_i18n::tr_args("Executor {version}.", &[("version", version)]),
+                ghostex_i18n::tr(&message)
+            );
         }
         let target = machine.clone();
         let check = settings_button(

@@ -1,8 +1,8 @@
 use super::super::window::ChatOptionMenuPanel;
 use super::footer::{BUTTON_PADDING, ICON_SIZE, VALUE_GAP, compact_buttons};
 use super::style::{
-    BAR_HEIGHT, BUTTON_GAP, CARD_WIDTH, ERROR_HEIGHT, HINTS_HEIGHT, ITEM_RADIUS, MIN_LIST_HEIGHT,
-    Palette, ROW_GAP, SEARCH_HEIGHT, TRAIT_ROW_HEIGHT, button_lines,
+    BAR_HEIGHT, BUTTON_GAP, CARD_WIDTH, DEGRADED_NOTE_HEIGHT, ERROR_HEIGHT, ITEM_RADIUS,
+    MIN_LIST_HEIGHT, Palette, ROW_GAP, SEARCH_HEIGHT, TRAIT_ROW_HEIGHT, button_lines,
 };
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::appearance::ChatAppearance;
@@ -118,14 +118,7 @@ impl ChatOptionMenuPanel {
             let active = tab["active"] == true;
             let id = tab["id"].clone();
             let name = tab["name"].as_str().unwrap_or_default().to_owned();
-            // CDXC:SessionChat 2026-09-24 DECISION:
-            // User: show a handoff icon where switching to another agent means another agent CLI, but "don't show the icon for handover so much, just show it on the agent icons up top": another agent's tab carries a small badge and the model rows carry none. A draft switches agents without a handoff, so it shows none.
-            let handoff = tab["handoff"] == true;
-            let tooltip = if handoff {
-                format!("{name}: picking a model hands off to {name}")
-            } else {
-                name.clone()
-            };
+            let tooltip = name.clone();
             let hover = palette.ink(0.06);
             let icon = match tab["icon"].as_str() {
                 Some(icon) => agent_logo(icon, appearance).size(px(16.0 * scale)),
@@ -157,26 +150,6 @@ impl ChatOptionMenuPanel {
                         );
                     }))
                     .child(icon.opacity(if active { 1.0 } else { 0.72 }))
-                    .when(handoff, |tab| {
-                        tab.child(
-                            div()
-                                .absolute()
-                                .right(px(3.0 * scale))
-                                .bottom(px(3.0 * scale))
-                                .size(px(12.0 * scale))
-                                .rounded_full()
-                                .bg(palette.surface)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    svg()
-                                        .path("titlebar/switch-horizontal.svg")
-                                        .size(px(9.0 * scale))
-                                        .text_color(palette.muted),
-                                ),
-                        )
-                    })
                     // The 32px tab sits centred in the 40px bar, so 4px below it is the bar's own hairline.
                     .when(active, |tab| {
                         tab.child(
@@ -281,6 +254,8 @@ impl ChatOptionMenuPanel {
             .child(name);
         // CDXC:SessionChat 2026-09-24 DECISION:
         // User: a model's description is not written next to it in the picker; an info-circle icon that appears when the row is hovered shows it on hover instead (replaces the eye of 2026-09-22).
+        let row_group = gpui::SharedString::from(format!("model-menu-row-{index}"));
+        let row_hover = palette.ink(0.05);
         let about = description.map(|description| {
             let about_hover = palette.ink(0.08);
             div()
@@ -294,6 +269,7 @@ impl ChatOptionMenuPanel {
                 .items_center()
                 .justify_center()
                 .opacity(if active { 1.0 } else { 0.0 })
+                .group_hover(row_group.clone(), |style| style.opacity(1.0))
                 .hover(move |style| style.bg(about_hover))
                 .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .on_click(|_, _, cx| cx.stop_propagation())
@@ -306,6 +282,8 @@ impl ChatOptionMenuPanel {
                         div()
                             .max_w(px(HINT_TOOLTIP_WIDTH * scale))
                             .whitespace_normal()
+                            .line_clamp(gpui_component::tooltip::TOOLTIP_MAX_LINES)
+                            .text_ellipsis()
                             .child(description.clone())
                     })
                     .build(window, cx)
@@ -320,6 +298,7 @@ impl ChatOptionMenuPanel {
         let star_hover = palette.ink(0.08);
         let item = div()
             .id(("model-menu-row", index))
+            .group(row_group)
             .role(gpui::Role::MenuItemRadio)
             .aria_label(label)
             .px(px(8.0 * scale))
@@ -330,19 +309,24 @@ impl ChatOptionMenuPanel {
             .gap(px(10.0 * scale))
             // The selected row's ring is a border every row reserves, so rows keep one height.
             .border_1()
-            .border_color(if selected {
+            .border_color(if active {
+                palette.ink(0.28)
+            } else if selected {
                 palette.ink(0.09)
             } else {
                 gpui::transparent_black()
             })
             .when(selected, |item| item.bg(palette.ink(0.11)))
             .when(active && !selected, |item| item.bg(palette.ink(0.05)))
-            // Hover moves the keyboard cursor instead of painting its own wash, so two rows never look lit.
+            .when(!selected, |item| {
+                item.hover(move |style| style.bg(row_hover))
+            })
+            // The degraded note follows the pointed row; the keyboard cursor does not (`reached`).
             .on_mouse_move(cx.listener(move |panel, _, _, cx| {
                 if let Some(state) = panel.model_menu.as_mut()
-                    && state.active != index
+                    && state.cursor.pointed != Some(index)
                 {
-                    state.active = index;
+                    state.cursor.point_at(index);
                     cx.notify();
                 }
             }))
@@ -367,21 +351,21 @@ impl ChatOptionMenuPanel {
             .child(body)
             .children(about)
             .when_some(row["shortcut"].as_u64(), |item, slot| {
+                let keys =
+                    crate::app::native_chat::keyboard::chat_chord_label(&format!("alt+{slot}"));
                 item.child(
                     div()
                         .flex_shrink_0()
-                        .px(px(5.0 * scale))
-                        .py(px(1.0 * scale))
-                        .rounded(px(5.0 * scale))
-                        .bg(palette.ink(0.05))
+                        .when(!crate::hotkey_label::is_spaced_label(&keys), |chip| {
+                            chip.px(px(5.0 * scale))
+                                .py(px(1.0 * scale))
+                                .rounded(px(5.0 * scale))
+                                .bg(palette.ink(0.05))
+                        })
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                         .text_size(px(11.0 * scale))
                         .text_color(palette.muted)
-                        .child(if crate::app::native_chat::keyboard::chat_mac_keys() {
-                            format!("⌥{slot}")
-                        } else {
-                            format!("Alt+{slot}")
-                        }),
+                        .child(keys),
                 )
             })
             .when(starrable, |item| {
@@ -423,18 +407,25 @@ impl ChatOptionMenuPanel {
         div().pb(px(ROW_GAP * scale)).child(item).into_any_element()
     }
 
-    fn render_model_traits(
+    /// The settings that don't stand on the slider's line: Account and an agent's own.
+    pub(super) fn render_model_traits(
         &self,
         view: &Value,
-        traits: &[Value],
         active: usize,
-        shake: f32,
         appearance: &ChatAppearance,
         palette: &Palette,
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let scale = appearance.scale;
+        let state = self.model_menu.as_ref()?;
+        // The core's settings are ordered with the slider's line first (`split_effort`).
+        let first = state
+            .traits()
+            .iter()
+            .filter(|setting| super::bottom_line::on_the_line(setting))
+            .count();
+        let traits = &state.traits()[first..];
         if traits.is_empty() {
             return None;
         }
@@ -447,20 +438,16 @@ impl ChatOptionMenuPanel {
         let side_list_chevron = self.menu.read(cx).side_list_place.chevron();
         let mut tray = div()
             .flex_shrink_0()
-            .border_t_1()
-            .border_color(palette.ink(0.08))
-            .p(px(4.0 * scale))
+            .pt(px(BUTTON_GAP * scale))
             .flex()
             .flex_col()
             .gap(px(BUTTON_GAP * scale));
-        let tops = &self.model_menu.as_ref()?.button_tops;
-        tops.borrow_mut()
-            .resize(traits.len(), gpui::Pixels::default());
+        let tops = &state.button_tops;
         let per_line = button_lines(traits.len()).1.max(1);
         for (line, settings) in traits.chunks(per_line).enumerate() {
             // CDXC:ModelPicker 2026-12-15 DECISION:
             // User (Q1634, Q1635, Q1647) picked Option A ("Adaptive labeled row") for the bottom
-            // reasoning/controls tray: 1 control draws as a full-width labeled menu row, 2 controls
+            // controls tray, which since 2026-12-30 holds only what the slider's line doesn't: 1 control draws as a full-width labeled menu row, 2 controls
             // draw as two flat labeled halves separated by a short vertical divider line (no boxed
             // frames), and 3+ controls keep the compact centered icon + value bar. Tooltips never
             // repeat a visible label.
@@ -483,14 +470,11 @@ impl ChatOptionMenuPanel {
                             .bg(palette.ink(0.12)),
                     );
                 }
-                let index = line * per_line + offset;
+                let index = first + line * per_line + offset;
                 let icon_only = compact[offset];
                 let disabled = setting["disabled"] == true || view["disabled"] == true;
                 let label = setting["label"].as_str().unwrap_or_default().to_owned();
                 let short_label = match setting["icon"].as_str() {
-                    Some("reasoning") => "Reasoning".to_string(),
-                    Some("context") => "Context".to_string(),
-                    Some("fast") => "Fast".to_string(),
                     Some("plan") => "Plan".to_string(),
                     Some("account") => "Account".to_string(),
                     _ => label.clone(),
@@ -500,9 +484,6 @@ impl ChatOptionMenuPanel {
                     .unwrap_or_default()
                     .to_owned();
                 let icon = match setting["icon"].as_str() {
-                    Some("reasoning") => Some("titlebar/brain.svg"),
-                    Some("context") => Some("titlebar/chart-bar.svg"),
-                    Some("fast") => Some("titlebar/bolt.svg"),
                     Some("plan") => Some("titlebar/map.svg"),
                     Some("account") => Some("titlebar/user.svg"),
                     _ => None,
@@ -510,8 +491,7 @@ impl ChatOptionMenuPanel {
                 let letter = setting["icon"]
                     .as_str()
                     .and_then(super::keys::button_letter);
-                let shaking = setting["id"] == "effort" && shake != 0.0;
-                let switch = matches!(setting["icon"].as_str(), Some("fast" | "plan"));
+                let switch = setting["icon"] == "plan";
                 let opens_flyout = !switch
                     && setting["toggle"].is_null()
                     && setting["choices"]
@@ -531,6 +511,7 @@ impl ChatOptionMenuPanel {
                     palette.text
                 };
                 let lit = open == Some(index) || active == rows + index;
+                let button_hover = palette.ink(0.06);
                 // The value stays in the accessible name; tooltips never repeat a visible label.
                 let spoken = match (value.is_empty(), letter) {
                     (true, _) => label.clone(),
@@ -557,10 +538,7 @@ impl ChatOptionMenuPanel {
                 let wraps = hint.is_some();
                 // CDXC:SessionChat 2026-09-24 DECISION:
                 // Keep these values whole. The compact version uses the icon alone.
-                let keeps_width = matches!(
-                    setting["icon"].as_str(),
-                    Some("reasoning" | "context" | "fast" | "plan")
-                );
+                let keeps_width = setting["icon"] == "plan";
                 let button_tops = tops.clone();
                 let icon_size = if is_dual { 13.0 } else { ICON_SIZE } * scale;
                 let render_icon = || {
@@ -652,7 +630,6 @@ impl ChatOptionMenuPanel {
                             .when(on, |button| button.bg(palette.on.opacity(0.14)))
                             .when(lit, |button| button.bg(palette.ink(0.11)))
                     })
-                    .when(shaking, |button| button.relative().left(px(shake * scale)))
                     // CDXC:SessionChat 2026-12-12 DECISION: User (W406, Q1466) picked "Key cap after the label" for the Reasoning, Context and Fast tooltips, noting "remove the word \": High\"": the tooltip names the button ("Reasoning") with its hotkey as the app's key cap on the right, and no value, which the button already shows. When the label is already visible (1-2 controls), only the hotkey cap or hint shows.
                     .when(show_tooltip, |button| {
                         let tooltip = tooltip_text.clone();
@@ -665,6 +642,8 @@ impl ChatOptionMenuPanel {
                                     div()
                                         .max_w(px(HINT_TOOLTIP_WIDTH * scale))
                                         .whitespace_normal()
+                                        .line_clamp(gpui_component::tooltip::TOOLTIP_MAX_LINES)
+                                        .text_ellipsis()
                                         .child(tooltip.clone())
                                 })
                                 .keys(keys)
@@ -676,14 +655,9 @@ impl ChatOptionMenuPanel {
                             }
                         })
                     })
-                    .on_mouse_move(cx.listener(move |panel, _, _, cx| {
-                        if let Some(state) = panel.model_menu.as_mut()
-                            && state.active != rows + index
-                        {
-                            state.active = rows + index;
-                            cx.notify();
-                        }
-                    }))
+                    .when(!lit, |button| {
+                        button.hover(move |style| style.bg(button_hover))
+                    })
                     .on_click(cx.listener(move |panel, _, window, cx| {
                         panel.activate_model_button(index, false, window, cx)
                     }))
@@ -792,6 +766,7 @@ impl ChatOptionMenuPanel {
         let label = row["label"].as_str().unwrap_or_default().to_owned();
         let selected = row["selected"] == true;
         // CDXC:SessionChat 2026-11-30 DECISION: User: "Make each agent family have the full row always, and the chevron to the right should be on the rightmost side, right-aligned." A backend's row, its hover and its highlight span the list's width like a model row, with the chevron at the right edge.
+        let row_hover = palette.ink(0.05);
         let item = div()
             .id(("model-menu-side-list", index))
             .role(gpui::Role::MenuItem)
@@ -804,21 +779,18 @@ impl ChatOptionMenuPanel {
             .items_center()
             .gap(px(10.0 * scale))
             .border_1()
-            .border_color(if selected {
+            .border_color(if active {
+                palette.ink(0.28)
+            } else if selected {
                 palette.ink(0.09)
             } else {
                 gpui::transparent_black()
             })
             .when(selected, |item| item.bg(palette.ink(0.11)))
             .when(active && !selected, |item| item.bg(palette.ink(0.05)))
-            .on_mouse_move(cx.listener(move |panel, _, _, cx| {
-                if let Some(state) = panel.model_menu.as_mut()
-                    && state.active != index
-                {
-                    state.active = index;
-                    cx.notify();
-                }
-            }))
+            .when(!selected, |item| {
+                item.hover(move |style| style.bg(row_hover))
+            })
             .on_click(cx.listener(move |panel, _, window, cx| {
                 panel.open_model_side_list(index, window, cx)
             }))
@@ -893,15 +865,6 @@ impl ChatOptionMenuPanel {
             .text_color(palette.muted)
             .when(lit, |row| row.bg(hover))
             .hover(move |style| style.bg(hover))
-            // Hover moves the keyboard cursor here, as it does over a model.
-            .on_mouse_move(cx.listener(move |panel, _, _, cx| {
-                if let Some(state) = panel.model_menu.as_mut()
-                    && state.active != index
-                {
-                    state.active = index;
-                    cx.notify();
-                }
-            }))
             .on_click(cx.listener(move |panel, _, _, cx| {
                 panel.model_menu_send(json!({"type":"modelMenuView","legacyOpen":!open}), cx);
             }))
@@ -1004,6 +967,8 @@ impl ChatOptionMenuPanel {
                         div()
                             .max_w(px(HINT_TOOLTIP_WIDTH * scale))
                             .whitespace_normal()
+                            .line_clamp(gpui_component::tooltip::TOOLTIP_MAX_LINES)
+                            .text_ellipsis()
                             .child(tooltip.clone())
                     })
                     .build(window, cx)
@@ -1025,9 +990,7 @@ impl ChatOptionMenuPanel {
             return div().into_any_element();
         };
         let view = state.view.clone();
-        let active = state.active;
-        let traits = state.display_traits(self.menu.read(cx).model_effort.as_deref());
-        let effort_keys = state.browsed_row().is_some_and(super::state::has_efforts);
+        let active = state.shown_stop();
         let degraded_note = state.degraded_note(self.menu.read(cx).model_effort.as_deref());
         let shake = state
             .shake_at
@@ -1062,7 +1025,7 @@ impl ChatOptionMenuPanel {
                     let Some(state) = panel.model_menu.as_ref() else {
                         return Vec::new();
                     };
-                    let active = state.active;
+                    let active = state.shown_stop();
                     let split = state.fold_split();
                     let fold = state.fold_stop();
                     let legacy = state.view["legacy"].as_object().cloned();
@@ -1119,6 +1082,7 @@ impl ChatOptionMenuPanel {
             .track_focus(&self.focus)
             .role(gpui::Role::Menu)
             .capture_action(cx.listener(Self::model_menu_key_action))
+            .capture_key_down(cx.listener(Self::model_menu_typed))
             .size_full()
             .flex()
             .flex_col()
@@ -1126,6 +1090,11 @@ impl ChatOptionMenuPanel {
             .border_1()
             .border_color(palette.border)
             .bg(palette.surface)
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(self.card_radius),
+                palette.surface,
+                appearance.light,
+            ))
             .overflow_hidden()
             // Only scroll the card itself if even one model and the fixed controls cannot fit.
             .overflow_y_scroll()
@@ -1202,6 +1171,8 @@ impl ChatOptionMenuPanel {
                                         div()
                                             .max_w(px(HINT_TOOLTIP_WIDTH * scale))
                                             .whitespace_normal()
+                                            .line_clamp(gpui_component::tooltip::TOOLTIP_MAX_LINES)
+                                            .text_ellipsis()
                                             .child(reason.clone())
                                     })
                                     .build(window, cx)
@@ -1225,6 +1196,9 @@ impl ChatOptionMenuPanel {
                     // CDXC:AgentModelCatalog 2026-11-12 DECISION:
                     // User: "please align legacy models item to the bottom of the picker always". The shut Legacy models row is pinned to the bottom of the list's room, right above the footer buttons, however short the list; the models scroll above it. Opened, it stays the last thing after the current models and its models are listed under it (the list draws it then, above).
                     .child(div().flex_1().min_h_0().overflow_hidden().child(list))
+                    .children(
+                        degraded_note.map(|note| render_degraded_note(note, &appearance, &palette)),
+                    )
                     .when(pinned_fold, |area| {
                         let legacy = view["legacy"].as_object().cloned().unwrap_or_default();
                         let index = fold.unwrap_or(count);
@@ -1238,10 +1212,8 @@ impl ChatOptionMenuPanel {
                         ))
                     }),
             )
-            .children(self.render_model_mode_row(active, &appearance, &palette, cx))
-            .children(self.render_model_traits(
+            .children(self.render_bottom_line(
                 &view,
-                &traits,
                 active,
                 shake,
                 &appearance,
@@ -1249,22 +1221,12 @@ impl ChatOptionMenuPanel {
                 window,
                 cx,
             ))
-            .child(match degraded_note {
-                Some(note) => render_degraded_note(note, &appearance, &palette),
-                None => render_key_hints(
-                    effort_keys,
-                    window.viewport_size().width < px(CARD_WIDTH * scale),
-                    &appearance,
-                    &palette,
-                ),
-            })
             .into_any_element()
     }
 }
 
-/// A coordinator picker's quiet note, in the key reminder's place along the card's bottom edge
-/// while the highlighted pick may give a degraded
-/// experience.
+/// A coordinator picker's quiet note under the models while the highlighted pick may give a
+/// degraded experience. The list gives it its room, so it never moves the card or the slider.
 ///
 /// CDXC:Coordinators 2026-11-18 DECISION: GitHub #665, user: "let's just show a warning in the model picker if it's a low end model ... just say you might get degraded experience that's all". A small amber mark and muted words, never red and never a dialog. SEE-ALSO: gx-protocol `coordinator_model_may_degrade` (the rule).
 fn render_degraded_note(
@@ -1276,11 +1238,8 @@ fn render_degraded_note(
     div()
         .id("model-menu-degraded-note")
         .flex_shrink_0()
-        .min_h(px(HINTS_HEIGHT * scale))
-        .py(px(3.0 * scale))
-        .px(px(10.0 * scale))
-        .border_t_1()
-        .border_color(palette.ink(0.08))
+        .h(px(DEGRADED_NOTE_HEIGHT * scale))
+        .px(px(12.0 * scale))
         .flex()
         .items_center()
         .gap(px(6.0 * scale))
@@ -1296,58 +1255,7 @@ fn render_degraded_note(
         .into_any_element()
 }
 
-/// The compact key reminder along the card's bottom edge. Left and Right are listed only while
-/// the highlighted model has levels to move (CDXC:SessionChat 2026-11-25 in `reasoning_for`,
-/// state.rs).
-///
-/// CDXC:SessionChat 2026-12-12 DECISION: User (W406): "remove \"default and session\" hotkeys from being mentioned here in the model picker please". Enter and Option+Enter are not listed; they still work (Enter picks the way Settings > Chat > Picking a model says, Option+Enter does the other), as do click and right-click.
-fn render_key_hints(
-    effort_keys: bool,
-    narrow: bool,
-    appearance: &ChatAppearance,
-    palette: &Palette,
-) -> AnyElement {
-    // A narrow card can wrap the shortcuts. Let the list give up room for the extra line.
-    let hints: [(&str, &str); 4] = [
-        ("↑↓", "model"),
-        ("←→", "effort"),
-        ("⇥", "agent"),
-        ("esc", "close"),
-    ];
-    let scale = appearance.scale;
-    div()
-        .flex_shrink_0()
-        .min_h(px(HINTS_HEIGHT * scale))
-        .py(px(3.0 * scale))
-        .px(px(if narrow { 5.0 } else { 10.0 } * scale))
-        .border_t_1()
-        .border_color(palette.ink(0.08))
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .content_center()
-        .justify_center()
-        .gap_x(px(if narrow { 8.0 } else { 12.0 } * scale))
-        .gap_y(px(2.0 * scale))
-        .text_size(px(11.0 * scale))
-        .text_color(palette.muted)
-        .children(
-            hints
-                .into_iter()
-                .filter(|(keys, _)| effort_keys || *keys != "←→")
-                .map(|(keys, label)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0 * scale))
-                        .child(div().text_color(palette.text).child(keys))
-                        .child(label)
-                }),
-        )
-        .into_any_element()
-}
-
-/// The Reasoning button's shake when Left or Right can go no further: 3px left, 3px right, back,
+/// The slider's shake when Left or Right can go no further: 3px left, 3px right, back,
 /// over 220ms (`ghostex-chat-model-menu-shake` in session-chat-model-menu.css). Zero once it is over.
 fn shake_offset(seconds: f32) -> f32 {
     const DURATION: f32 = 0.22;

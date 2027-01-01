@@ -127,6 +127,26 @@ pub(crate) fn quota_countdown_badge(
     Some(row.into_any_element())
 }
 
+/// The ring of a coordinator whose chat has news the user has not seen, in the attention dot's blue
+/// and size. Hollow, so it reads as quieter than the dot of a finished turn.
+pub(crate) fn news_indicator(scale: f32) -> AnyElement {
+    div()
+        .w(px(STATUS_SLOT_WIDTH * scale))
+        .h(px(16.0 * scale))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(STATUS_DOT_SIZE * scale))
+                .rounded_full()
+                .border(px(1.5 * scale))
+                .border_color(chrome_color(ATTENTION_COLOR, 0x3b9fd1)),
+        )
+        .into_any_element()
+}
+
 pub(crate) fn activity_indicator(
     activity: &str,
     has_background_work: bool,
@@ -167,6 +187,72 @@ pub(crate) fn activity_indicator(
             .child(indicator)
             .into_any_element(),
     )
+}
+
+/// The colour of a tile status: red, pink, blue, orange or grey ([`TileCounts`]).
+pub(crate) fn tile_status_color(status: ghostex_gx_core::TileStatus) -> Hsla {
+    use ghostex_gx_core::TileStatus;
+    match status {
+        TileStatus::Approval | TileStatus::Failed => rgb(FAILED_COLOR).into(),
+        TileStatus::Question => rgb(QUESTION_COLOR).into(),
+        TileStatus::Attention => rgb(ATTENTION_COLOR).into(),
+        TileStatus::Working => rgb(WORKING_COLOR).into(),
+        TileStatus::BackgroundWork => background_work_color().into(),
+    }
+}
+
+/// What the where pill's list says beside a computer's Ghostex AI.
+pub(crate) fn tile_status_words(status: ghostex_gx_core::TileStatus) -> &'static str {
+    use ghostex_gx_core::TileStatus;
+    match status {
+        TileStatus::Approval => "Needs approval",
+        TileStatus::Failed => "Blocked or failed",
+        TileStatus::Question => "Has a question",
+        TileStatus::Attention => "Finished",
+        TileStatus::Working | TileStatus::BackgroundWork => "Working",
+    }
+}
+
+/// What the where pill's dot says: which computer's Ghostex AI wants the user, and why.
+pub(crate) fn computer_status_sentence(name: &str, status: ghostex_gx_core::TileStatus) -> String {
+    use ghostex_gx_core::TileStatus;
+    let name = [("computer", name)];
+    match status {
+        TileStatus::Approval => ghostex_i18n::tr_args("{computer} needs your approval", &name),
+        TileStatus::Failed => ghostex_i18n::tr_args("{computer} is blocked or failed", &name),
+        TileStatus::Question => ghostex_i18n::tr_args("{computer} has a question", &name),
+        _ => ghostex_i18n::tr_args("{computer} finished", &name),
+    }
+}
+
+/// What a screen reader says of the dot of another computer's Ghostex AI.
+pub(crate) fn elsewhere_words(status: ghostex_gx_core::TileStatus) -> &'static str {
+    use ghostex_gx_core::TileStatus;
+    match status {
+        TileStatus::Approval => "another computer is waiting for approval",
+        TileStatus::Failed => "blocked or failed on another computer",
+        TileStatus::Question => "a question on another computer",
+        _ => "finished on another computer",
+    }
+}
+
+/// The dot of a Ghostex AI on another computer, in the slot of every other indicator (gx-core
+/// `SessionRow::elsewhere_dot`).
+pub(crate) fn elsewhere_indicator(status: ghostex_gx_core::TileStatus, scale: f32) -> AnyElement {
+    div()
+        .w(px(STATUS_SLOT_WIDTH * scale))
+        .h(px(16.0 * scale))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(STATUS_DOT_SIZE * scale))
+                .rounded_full()
+                .bg(tile_status_color(status)),
+        )
+        .into_any_element()
 }
 
 /// What a tile's status dot sits on, so each dot's ring matches it: the colour at rest, the colour while the pointer is over the owner, and the owner's GPUI group name (the owner calls `.group(..)` with the same name).
@@ -218,7 +304,7 @@ impl TileCounts {
     }
 
     /// The dot's colour: the most urgent state with a session in it.
-    fn color(&self) -> Option<Hsla> {
+    pub(super) fn color(&self) -> Option<Hsla> {
         if self.approval + self.failed > 0 {
             Some(rgb(FAILED_COLOR).into())
         } else if self.question > 0 {
@@ -337,7 +423,7 @@ pub(crate) fn corner_dot(
 /// most urgent dot in front, in the order the Space and computer tiles pick their one dot
 /// (`TileCounts::color`): red > pink > blue > amber > grey. Supersedes the 2026-10-23 order with
 /// the pink dot at the back.
-fn stack_colors(
+pub(crate) fn stack_colors(
     working: bool,
     attention: bool,
     background_work: bool,
@@ -560,6 +646,21 @@ impl OptimisticSidebarPings {
         reporters.retain(|(existing, _)| existing != &view);
         reporters.push((view, count));
         previous != Some(count)
+    }
+
+    /// `view` reports nothing until its next [`Self::set`]. Returns whether it had.
+    pub(crate) fn forget(
+        sidebar_session_id: &str,
+        view: &gpui::WeakEntity<crate::app::native_chat::state::NativeChatView>,
+        cx: &mut gpui::App,
+    ) -> bool {
+        let table = cx.default_global::<Self>();
+        let Some(reporters) = table.by_session.get_mut(sidebar_session_id) else {
+            return false;
+        };
+        let before = reporters.len();
+        reporters.retain(|(existing, _)| existing != view);
+        reporters.len() != before
     }
 
     /// Returns the most recently reported live chat view's optimistic unread-ping count for

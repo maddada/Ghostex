@@ -142,7 +142,7 @@ pub(crate) fn link_port(paths: &GxserverPaths, box_id: &str) -> Result<u16, Doma
     }
     let binary = crate::tailcat::resolve_client_tailcat_binary().ok_or_else(|| {
         params::wrong_state(format!(
-            "Easy Connect (tailcat {} or newer) is not installed on this computer. Install it in Settings › Devices › Easy Connect.",
+            "Easy Connect (tailcat {} or newer) is not installed on this computer. Install it in Settings › Devices › Ways to connect.",
             ghostex_paths::tailcat::TAILCAT_MIN_VERSION
         ))
     })?;
@@ -182,6 +182,19 @@ pub(super) fn drop_link(box_id: &str) {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(box_id);
     if let Some(link) = link {
+        link.forward.stop();
+    }
+}
+
+/// Stops every open Cloud Box link on `gxserver` shutdown.
+pub(crate) fn stop_all() {
+    let active: Vec<Link> = links()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .drain()
+        .map(|(_, link)| link)
+        .collect();
+    for link in active {
         link.forward.stop();
     }
 }

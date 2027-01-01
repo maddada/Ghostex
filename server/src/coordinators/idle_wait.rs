@@ -1,6 +1,6 @@
 //! A coordinator's thread that ended its turn and sits idle although something waits for it: task
 //! notifications its agent queued and never took, or a last message saying it waits on a
-//! background job that no longer runs. The supervisor (server/coordinator_runtime.rs) keeps one
+//! background job that no longer runs. The supervisor (server/coordinator_runtime/) keeps one
 //! `IdleWatch` per idle thread: after 10 minutes without a new turn it nudges the thread and
 //! reports to its coordinator, again every 10 minutes until a new turn starts, and 10 minutes after
 //! the nudge the thread counts as stuck (the red dot, a notification and the not-moving sound,
@@ -12,6 +12,7 @@
 //! CDXC:Coordinators 2026-11-06 DECISION:
 //! User, of a board that showed three threads as "parked" while one was put to sleep mid-command and another had stopped after "Now opening the fold.": "why is board not up to date?? what can we do to avoid this please?". Two more things leave a thread owing work after its turn: (c) its last message, which carries no handover marker, ends saying what it does next ("Now opening the fold."), so the agent stopped mid-task; (d) its transcript's newest turn never ended (the agent was put to sleep or died mid-turn, or a restart cut it off). Both get the same rounds as (a) and (b), with their own nudge, and while one holds, Auto Sleep leaves the thread awake and the board shows it under In progress with what it owes instead of as parked (board.rs, panel.rs).
 
+use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 
 use serde_json::Value;
@@ -19,6 +20,7 @@ use serde_json::Value;
 use super::idle_progress::IdleProgress;
 use super::records::ThreadRecord;
 use super::stall::{test_scaled, SessionQuiet};
+use crate::session_details::OwnScript;
 
 /// One round of idleness: nudged and reported after one, reported again after each further one.
 pub const IDLE_ROUND_MS: i64 = 10 * 60_000;
@@ -44,6 +46,24 @@ pub const IDLE_NUDGE_MESSAGE: &str =
 pub const IDLE_CARRY_ON_MESSAGE: &str =
     "Ghostex: your last turn stopped before your task was done: carry on where you left off, or say you're finished.";
 
+/// The same for a thread on another computer.
+pub const REMOTE_CARRY_ON_MESSAGE: &str =
+    "You stopped before finishing your task. Carry on from where you left off.";
+
+/// Whether a prompt is the reminder of a finished job (`IDLE_NUDGE_MESSAGE`).
+pub fn is_job_reminder_text(text: &str) -> bool {
+    text.trim_start().starts_with(IDLE_NUDGE_MESSAGE)
+}
+
+/// Whether a prompt is one of the reminders Ghostex sends a thread by itself.
+pub fn is_reminder_text(text: &str) -> bool {
+    is_job_reminder_text(text)
+        || super::is_ask_for_a_word(text)
+        || text.trim_start().starts_with(IDLE_CARRY_ON_MESSAGE)
+        || text.trim_start().starts_with(REMOTE_CARRY_ON_MESSAGE)
+        || super::stall::is_stall_nudge_text(text)
+}
+
 /// Why an idle thread is watched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdleWaitReason {
@@ -56,8 +76,8 @@ pub enum IdleWaitReason {
     /// Its transcript's newest turn never ended: the agent was put to sleep, died or was
     /// restarted mid-turn.
     TurnCutOff,
-    /// Its last message says it waits on a background job that still runs: nothing is wrong, it
-    /// gets the result when the job ends. Shown on the board, never reported or nudged.
+    /// Its last message says it waits on a background job that still runs, or that it said so again
+    /// when reminded: nothing is wrong. Shown on the board, never reported or nudged.
     JobRunning,
 }
 
@@ -109,6 +129,62 @@ pub struct IdleWatch {
     holding: bool,
     /// The progress the thread's row holds for this stretch.
     saved: IdleProgress,
+    waits: WaitedJobs,
+}
+
+/// What an idle stretch saw of the jobs its thread waits on.
+///
+/// CDXC:Coordinators 2026-12-26 DECISION:
+/// User ("Do it"): "A reminder the thread answered with nothing changed is not repeated until something changes (a job really ends, a new message, the item's due time)." Every answer ends a turn and so starts a new idle stretch, which is why the ten-minute round began again each time (G0sr9, three reminders in half an hour). A stretch that began with the answer to the job reminder, still saying it waits, is quiet until a job seen running in it ends; a new message starts another stretch by itself, and a due date is told to its coordinator (active_pipeline.rs).
+#[derive(Default)]
+struct WaitedJobs {
+    /// The scripts of its own seen at the last look.
+    last: HashSet<OwnScript>,
+    /// Those seen at two looks: one that comes and goes between looks is no job.
+    lasting: HashSet<OwnScript>,
+    /// Any job was seen running.
+    ran: bool,
+    /// One of its own scripts ended while it waited.
+    ended: bool,
+}
+
+impl WaitedJobs {
+    /// The reason a look gives, after what the stretch saw before it. `answered` says the stretch
+    /// began with the thread's answer to the job reminder.
+    fn settle(&mut self, look: IdleLook, answered: bool) -> Option<IdleWaitReason> {
+        if let Some(scripts) = look.scripts {
+            self.ended |= self.lasting.iter().any(|script| !scripts.contains(script));
+            self.lasting = self.last.intersection(&scripts).cloned().collect();
+            self.last = scripts;
+        }
+        match look.reason {
+            Some(IdleWaitReason::JobRunning) if self.ended => Some(IdleWaitReason::SaidWaiting),
+            Some(IdleWaitReason::JobRunning) => {
+                self.ran = true;
+                look.reason
+            }
+            Some(IdleWaitReason::SaidWaiting) if answered && !self.ran && !self.ended => {
+                Some(IdleWaitReason::JobRunning)
+            }
+            reason => reason,
+        }
+    }
+}
+
+/// One look at an idle session.
+struct IdleLook {
+    reason: Option<IdleWaitReason>,
+    /// The scripts of its own that run, when the look asked for them.
+    scripts: Option<HashSet<OwnScript>>,
+}
+
+impl From<Option<IdleWaitReason>> for IdleLook {
+    fn from(reason: Option<IdleWaitReason>) -> Self {
+        Self {
+            reason,
+            scripts: None,
+        }
+    }
 }
 
 impl IdleWatch {
@@ -122,6 +198,7 @@ impl IdleWatch {
             reported_rounds: 0,
             holding: false,
             saved: IdleProgress::fresh(since),
+            waits: WaitedJobs::default(),
         }
     }
 
@@ -160,15 +237,19 @@ impl IdleWatch {
     }
 
     /// BLOCKING (a transcript tail read), at most every `IDLE_CHECK_EVERY_MS`. Returns the report
-    /// due now, if any. `turn_open` says the transcript's newest turn never ended.
+    /// due now, if any. `turn_open` says the transcript's newest turn never ended, `answered` that
+    /// it was the answer to the job reminder.
     pub fn observe(
         &mut self,
         session: &Value,
         thread: &ThreadRecord,
         turn_open: bool,
+        answered: bool,
         now: i64,
     ) -> Option<IdleDue> {
-        if crate::network_status::session_offline(session) {
+        if crate::network_status::session_offline(session)
+            || crate::owner_asks::waits_for_user(session)
+        {
             self.hold(now);
             return None;
         }
@@ -178,7 +259,14 @@ impl IdleWatch {
             .is_none_or(|checked| now - checked >= test_scaled(IDLE_CHECK_EVERY_MS))
         {
             self.checked_at = Some(now);
-            self.reason = idle_wait_reason(session, thread, turn_open, &mut self.path);
+            let look = idle_look(
+                session,
+                thread.last_report.as_deref(),
+                turn_open,
+                answered,
+                &mut self.path,
+            );
+            self.reason = self.waits.settle(look, answered);
         }
         if matches!(
             self.reason,
@@ -189,10 +277,13 @@ impl IdleWatch {
             self.hold(now);
             return None;
         }
-        // A job that still runs hands the thread its result itself.
-        let reason = self
-            .reason
-            .filter(|reason| *reason != IdleWaitReason::JobRunning)?;
+        // A job that still runs hands the thread its result itself. The rounds count from its end,
+        // so the first report after it still carries the nudge.
+        if self.reason == Some(IdleWaitReason::JobRunning) {
+            self.hold(now);
+            return None;
+        }
+        let reason = self.reason?;
         let round = self.round(now);
         (round > self.reported_rounds).then(|| IdleDue {
             since: self.clock_from(),
@@ -201,8 +292,8 @@ impl IdleWatch {
         })
     }
 
-    /// The computer (or the agent's API) is offline: a nudge could not help, so the idle clock
-    /// starts again from the last held moment.
+    /// The computer (or the agent's API) is offline, or its job runs: a nudge could not help, so the
+    /// idle clock starts again from the last held moment.
     pub fn hold(&mut self, now: i64) {
         self.held_at = self.held_at.max(now);
         self.reported_rounds = 0;
@@ -241,31 +332,35 @@ impl IdleWatch {
     }
 }
 
-/// BLOCKING. Why an idle thread should be taking a new turn, if anything says so.
-/// `turn_open` says the transcript's newest turn never ended.
-pub fn idle_wait_reason(
-    session: &Value,
-    thread: &ThreadRecord,
-    turn_open: bool,
-    path: &mut super::delivery::ThreadTranscriptPath,
-) -> Option<IdleWaitReason> {
-    session_idle_reason(session, thread.last_report.as_deref(), turn_open, path)
-}
-
-/// BLOCKING. [`idle_wait_reason`] for any session, judged by its last words (a thread's are its
-/// last report); Autopilot reads every covered session this way (server/autopilot_runtime.rs).
+/// BLOCKING. Why an idle session should be taking a new turn, if anything says so, judged by its
+/// last words (a thread's are its last report). `turn_open` says the transcript's newest turn never
+/// ended. Autopilot reads every covered session this way (server/autopilot_runtime.rs).
 pub fn session_idle_reason(
     session: &Value,
     last: Option<&str>,
     turn_open: bool,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> Option<IdleWaitReason> {
+    idle_look(session, last, turn_open, false, path).reason
+}
+
+/// `answered`: `last` answers the job reminder, so "nothing has finished" says it waits too.
+fn idle_look(
+    session: &Value,
+    last: Option<&str>,
+    turn_open: bool,
+    answered: bool,
+    path: &mut super::delivery::ThreadTranscriptPath,
+) -> IdleLook {
+    let says_it_waits = |last: &str| {
+        says_it_waits(last) || (answered && super::reminder_answer_has_nothing_new(last))
+    };
     let queued = queued_harness_rows(session, path);
     if queued > 0 {
-        return Some(IdleWaitReason::Queued(queued));
+        return Some(IdleWaitReason::Queued(queued)).into();
     }
     if !turn_open && super::task_wait::active(session) {
-        return Some(IdleWaitReason::JobRunning);
+        return Some(IdleWaitReason::JobRunning).into();
     }
     let background_runs =
         crate::presentation::session_background_work_detected_at(session).is_some();
@@ -273,16 +368,74 @@ pub fn session_idle_reason(
     if background_runs {
         return last
             .is_some_and(says_it_waits)
-            .then_some(IdleWaitReason::JobRunning);
+            .then_some(IdleWaitReason::JobRunning)
+            .into();
     }
     if turn_open {
-        return Some(IdleWaitReason::TurnCutOff);
+        return Some(IdleWaitReason::TurnCutOff).into();
     }
-    let last = last?;
-    if says_it_waits(last) {
-        return Some(IdleWaitReason::SaidWaiting);
+    let waits = last.is_some_and(says_it_waits);
+    if !waits && !last.is_some_and(says_it_carries_on) {
+        return None.into();
     }
-    says_it_carries_on(last).then_some(IdleWaitReason::SaidCarryingOn)
+    // A Native chat's job, or one Codex left running, shows in no terminal footer.
+    if crate::session_details::agent_job_runs(session) {
+        return waits.then_some(IdleWaitReason::JobRunning).into();
+    }
+    if !waits {
+        return Some(IdleWaitReason::SaidCarryingOn).into();
+    }
+    let scripts = own_scripts(session, path);
+    IdleLook {
+        reason: Some(if scripts.is_empty() {
+            IdleWaitReason::SaidWaiting
+        } else {
+            IdleWaitReason::JobRunning
+        }),
+        scripts: Some(scripts),
+    }
+}
+
+/// BLOCKING. Whether a script the session started outside its agent's own list still runs.
+pub(super) fn own_script_runs(session: &Value) -> bool {
+    !own_scripts(session, &mut Default::default()).is_empty()
+}
+
+/// BLOCKING. The scripts the session started outside its agent's own list that still run
+/// (session_details/own_scripts.rs).
+fn own_scripts(
+    session: &Value,
+    path: &mut super::delivery::ThreadTranscriptPath,
+) -> HashSet<OwnScript> {
+    super::delivery::resolve_thread_transcript_local(session, path);
+    let (Ok(zmx_name), Some(transcript)) =
+        (crate::zmx::provider_zmx_session_name(session), path.file())
+    else {
+        return HashSet::new();
+    };
+    crate::session_details::running_own_scripts(&zmx_name, transcript)
+}
+
+/// Whether a coordinator's thread has no work left: it is marked done, or every work item it was
+/// attached to is finished. A session that is no thread, or a thread without items, has not.
+pub fn thread_work_is_closed(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> bool {
+    let Ok(Some(thread)) = super::records::read_thread(db, project_id, session_id) else {
+        return false;
+    };
+    if thread.is_resolved() {
+        return true;
+    }
+    let items = super::work::list_work_items(db, &thread.coordinator_key()).unwrap_or_default();
+    let mut attached = items
+        .iter()
+        .filter(|item| item.dropped_at.is_none() && item.has_thread(project_id, session_id))
+        .peekable();
+    attached.peek().is_some()
+        && attached.all(|item| item.finished_at.is_some() || item.status == "finished")
 }
 
 /// The handover markers a thread's final report opens its sections with (✅ 🚀 📣 🛫 🔄 ⏸️ 📦
@@ -394,7 +547,10 @@ fn ongoing_sections(message: &str) -> String {
 /// waits on. A message carrying handover markers is a report, so only its 🔄 In progress and
 /// 🛫 Kicked off sections can say it waits on a job (as `says_it_carries_on` already treats a
 /// report as finished); an unmarked message is read as before. A done or closed thread is not
-/// watched at all (`supervise` in server/coordinator_runtime.rs).
+/// watched at all (`supervise` in server/coordinator_runtime/supervise.rs).
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// A finished thread (G6w60) was reminded three times of jobs that had ended long before: its words "A Flow test copy …, from another thread, is still running there" and then its own answer "Both background jobs had already finished" held the same phrases. Words about a job that ended, or about someone else's, wait on nothing.
 pub fn says_it_waits(message: &str) -> bool {
     if message.contains(HANDOVER_MARKERS) {
         let ongoing = ongoing_sections(message);
@@ -435,6 +591,11 @@ fn says_it_waits_unmarked(message: &str) -> bool {
             let sentence = before
                 .rfind(['.', '!', '?', '\n'])
                 .map_or(before, |end| &before[end + 1..]);
+            let whole = part_around(&tail, at, &['.', '!', '?', '\n']);
+            let clause = part_around(&tail, at, &['.', '!', '?', '\n', ',', ';', ':']);
+            if is_someone_elses_job(whole) || (names_a_job(phrase) && says_the_job_ended(clause)) {
+                return false;
+            }
             let words: Vec<&str> = sentence
                 .split(|c: char| !c.is_alphanumeric() && c != '\'')
                 .filter(|word| !word.is_empty())
@@ -447,11 +608,50 @@ fn says_it_waits_unmarked(message: &str) -> bool {
     })
 }
 
+/// The stretch of `text` between two of `ends` that holds the byte `at`.
+fn part_around<'a>(text: &'a str, at: usize, ends: &[char]) -> &'a str {
+    let from = text[..at].rfind(ends).map_or(0, |end| end + 1);
+    let to = text[at..].find(ends).map_or(text.len(), |end| at + end);
+    &text[from..to]
+}
+
+/// A phrase that only names a job, so the rest of its clause says how the job is doing.
+fn names_a_job(phrase: &str) -> bool {
+    phrase.starts_with("background ") || matches!(phrase, "in the background" | "watcher")
+}
+
+fn is_someone_elses_job(sentence: &str) -> bool {
+    [
+        "another thread",
+        "another agent",
+        "another session",
+        "someone else",
+    ]
+    .iter()
+    .any(|owner| sentence.contains(owner))
+}
+
+/// "Both background jobs had already finished", not "once the background job has finished" and not
+/// "the first background job finished, the second is still running".
+fn says_the_job_ended(sentence: &str) -> bool {
+    let mut ended = false;
+    for word in sentence.split(|c: char| !c.is_alphanumeric() && c != '\'') {
+        match word {
+            "when" | "once" | "until" | "till" | "after" | "if" | "unless" | "still" | "not"
+            | "never" | "waiting" | "wait" => return false,
+            _ if word.ends_with("n't") => return false,
+            "finished" | "ended" | "completed" | "exited" => ended = true,
+            _ => {}
+        }
+    }
+    ended
+}
+
 /// BLOCKING. Task notifications (and other harness rows) a Claude thread queued after its last
 /// turn and never took: `queue-operation` `enqueue` rows that no user or assistant row follows.
 /// Other agents keep no such queue in their transcript, so they read as none.
 fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTranscriptPath) -> usize {
-    let Some(agent) = super::delivery::resolve_thread_transcript(session, path) else {
+    let Some(agent) = super::delivery::resolve_thread_transcript_local(session, path) else {
         return 0;
     };
     if agent != crate::session_chat::SessionChatTranscriptAgent::Claude {
@@ -460,6 +660,23 @@ fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTransc
     let Some(path) = path.file() else {
         return 0;
     };
+    type QueuedRowsCache = crate::lru_map::LruMap<
+        std::path::PathBuf,
+        (crate::session_chat::TranscriptFileVersion, usize),
+    >;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<QueuedRowsCache>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(crate::lru_map::LruMap::new(512)));
+    let Ok(version) = crate::session_chat::read_transcript_file_version(path) else {
+        return 0;
+    };
+    if let Ok(mut cache) = cache.lock() {
+        if let Some((cached_version, pending)) = cache.get(path) {
+            if *cached_version == version {
+                return *pending;
+            }
+        }
+    }
     let Ok(mut file) = std::fs::File::open(path) else {
         return 0;
     };
@@ -468,8 +685,8 @@ fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTransc
     if file.seek(SeekFrom::Start(start)).is_err() {
         return 0;
     }
-    let mut bytes = Vec::new();
-    if file.read_to_end(&mut bytes).is_err() {
+    let mut bytes = Vec::with_capacity((length - start) as usize);
+    if file.take(length - start).read_to_end(&mut bytes).is_err() {
         return 0;
     }
     let text = String::from_utf8_lossy(&bytes);
@@ -495,6 +712,16 @@ fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTransc
                 pending += 1;
             }
             _ => {}
+        }
+    }
+    if crate::session_chat::read_transcript_file_version(path)
+        .ok()
+        .as_ref()
+        == Some(&version)
+        && length == version.size
+    {
+        if let Ok(mut cache) = cache.lock() {
+            cache.insert(path.to_path_buf(), (version, pending));
         }
     }
     pending
@@ -523,5 +750,144 @@ mod offline_tests {
         assert_eq!(watch.view(70 * MIN).expect("watched").quiet_since, 60 * MIN);
         // Its identity stays the turn's end, so the supervisor keeps this watch.
         assert_eq!(watch.since(), 0);
+    }
+}
+
+#[cfg(test)]
+mod waited_job_tests {
+    use super::*;
+
+    fn look(reason: IdleWaitReason, scripts: &[i64]) -> IdleLook {
+        IdleLook {
+            reason: Some(reason),
+            scripts: Some(
+                scripts
+                    .iter()
+                    .map(|pid| OwnScript::Process(*pid, "start".to_string()))
+                    .collect(),
+            ),
+        }
+    }
+    use IdleWaitReason::{JobRunning, Queued, SaidCarryingOn, SaidWaiting, TurnCutOff};
+
+    #[test]
+    fn a_thread_is_reminded_once_a_script_it_waits_on_ends() {
+        // G0sr9's two scripts: the watcher (1) and the one waiting for Mac16 (2).
+        let mut jobs = WaitedJobs::default();
+        for _ in 0..200 {
+            assert_eq!(
+                jobs.settle(look(JobRunning, &[1, 2]), false),
+                Some(JobRunning)
+            );
+        }
+        assert_eq!(
+            jobs.settle(look(JobRunning, &[1]), false),
+            Some(SaidWaiting)
+        );
+        assert_eq!(
+            jobs.settle(look(JobRunning, &[1]), false),
+            Some(SaidWaiting)
+        );
+        // Its answer starts a new stretch with the watcher alone.
+        let mut jobs = WaitedJobs::default();
+        assert_eq!(jobs.settle(look(JobRunning, &[1]), true), Some(JobRunning));
+        assert_eq!(jobs.settle(look(JobRunning, &[1]), true), Some(JobRunning));
+        assert_eq!(jobs.settle(look(SaidWaiting, &[]), true), Some(SaidWaiting));
+    }
+
+    #[test]
+    fn a_script_seen_once_is_no_job_that_ended() {
+        let mut jobs = WaitedJobs::default();
+        assert_eq!(
+            jobs.settle(look(JobRunning, &[1, 7]), false),
+            Some(JobRunning)
+        );
+        assert_eq!(jobs.settle(look(JobRunning, &[1]), false), Some(JobRunning));
+    }
+
+    #[test]
+    fn an_answered_reminder_is_not_repeated_but_a_stuck_thread_is_still_found() {
+        let settle = |reason, answered| WaitedJobs::default().settle(look(reason, &[]), answered);
+        assert_eq!(settle(SaidWaiting, false), Some(SaidWaiting));
+        assert_eq!(settle(SaidWaiting, true), Some(JobRunning));
+        for reason in [Queued(1), TurnCutOff, SaidCarryingOn] {
+            assert_eq!(settle(reason, true), Some(reason));
+        }
+    }
+
+    #[test]
+    fn the_rounds_count_from_the_end_of_the_job() {
+        const MIN: i64 = 60_000;
+        let mut watch = IdleWatch::new(0);
+        watch.reason = Some(JobRunning);
+        watch.hold(180 * MIN);
+        watch.reason = Some(SaidWaiting);
+        assert_eq!(watch.round(189 * MIN), 0);
+        assert_eq!(watch.round(190 * MIN), 1);
+    }
+}
+
+#[cfg(test)]
+mod native_job_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn words_about_a_job_that_ended_or_is_not_its_own_wait_on_nothing() {
+        // G6w60's last words before each of its three reminders, 2026-12-24.
+        for words in [
+            "It is done with the screen, and its message reached this computer directly, which was also a test.\n\nA Flow test copy called \"spaces\", from another thread, is still running there on its own hidden display. It isn't mine, so I'm leaving it alone.\n\nNothing is needed from you, and W920 stays closed.",
+            "Both background jobs had already finished. They were only waiting for the last Freefall builds, and those all passed (server, desktop and web) before I merged.\n\nNothing of mine is still running, there are no open questions for you, and all my changes are committed.",
+            "There's nothing to carry on with. I checked this a moment ago: both background jobs ended normally, their builds passed, and nothing of mine is still running.",
+        ] {
+            assert!(!says_it_waits(words), "{words}");
+        }
+        for words in [
+            "The Linux check and both watchers are still running in the background; I'll pick up the result when it lands.",
+            "The first background job finished, the second is still running.",
+            "The background job hasn't finished yet.",
+            "I'll carry on once the background build has finished.",
+            "The background job hasn't started: it waits for a build slot, and I pick up the result when it lands.",
+        ] {
+            assert!(says_it_waits(words), "{words}");
+        }
+    }
+
+    /// G0510, 2026-12-24: a Native chat whose job waited in the build queue was told it "looks
+    /// finished".
+    #[test]
+    fn a_native_chats_running_job_is_not_called_finished() {
+        let folder = tempfile::tempdir().expect("folder");
+        let transcript = folder.path().join("thread.jsonl");
+        let at = |second: u32| format!("2026-12-24T07:19:{second:02}.000Z");
+        let words = "The build waits for a slot in the background; I'll read it when it finishes.";
+        let mut rows = vec![
+            json!({"type": "user", "uuid": "u1", "timestamp": at(0), "message": {"role": "user", "content": "Build it"}}),
+            json!({"type": "assistant", "uuid": "a1", "timestamp": at(1), "message": {"id": "m1", "role": "assistant", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "build-slot cargo test", "description": "Build", "run_in_background": true}}]}}),
+            json!({"type": "user", "uuid": "r1", "timestamp": at(2), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "Command running in background with ID: bgtiqtqyz."}]}, "toolUseResult": {"backgroundTaskId": "bgtiqtqyz"}}),
+            json!({"type": "assistant", "uuid": "a2", "timestamp": at(3), "message": {"id": "m2", "role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": words}]}}),
+        ];
+        let write = |rows: &[Value]| {
+            let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+            std::fs::write(&transcript, text).expect("transcript");
+        };
+        write(&rows);
+        let session = json!({
+            "projectId": "p-native-job", "sessionId": "s-native-job", "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": {
+                "agentName": "claude", "nonCliMode": true, "agentSessionPath": transcript,
+                "agentActivity": {"activity": "idle"},
+            },
+        });
+        let reason = |session: &Value| {
+            session_idle_reason(session, Some(words), false, &mut Default::default())
+        };
+        assert_eq!(reason(&session), Some(IdleWaitReason::JobRunning));
+        // It ended and its result was taken: waiting for it now is worth a reminder, as before.
+        rows.push(json!({"type": "user", "uuid": "n1", "timestamp": at(10), "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "<task-notification>\n<task-id>bgtiqtqyz</task-id>\n<status>completed</status>\n</task-notification>"}}));
+        rows.push(json!({"type": "assistant", "uuid": "a3", "timestamp": at(12), "message": {"id": "m3", "role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": words}]}}));
+        write(&rows);
+        assert_eq!(reason(&session), Some(IdleWaitReason::SaidWaiting));
     }
 }

@@ -6,10 +6,23 @@
 use gpui::ClipboardItem;
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::clipboard_read::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_clipboard::*;
+use crate::app::model::terminal_input_handling::*;
+use crate::app::window::terminal_paste_confirm_modal::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
     pub(crate) fn paste_into_focused_terminal_from_clipboard(
@@ -508,6 +521,26 @@ impl GhostexGpuiApp {
         else {
             return true;
         };
+        // These two are only for the session that has the focus.
+        if let GpuiEngineTerminalEventTarget::Agents(session_id) = target
+            && matches!(action_id, "exportTranscript" | "toggleAgentActions")
+            && self.focused_agents_or_companion_shell_session_id() != Some(session_id)
+        {
+            return true;
+        }
+        self.run_terminal_hotkey(target, runtime_session_id, action_id, window, cx);
+        true
+    }
+
+    /// One of these shortcuts for a given terminal, which `window` shows.
+    pub(crate) fn run_terminal_hotkey(
+        &mut self,
+        target: GpuiEngineTerminalEventTarget,
+        runtime_session_id: AgentsTerminalRuntimeSessionId,
+        action_id: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         match action_id {
             "attachFileOrFolder" => {
                 if let Some(attachment_target) =
@@ -526,14 +559,12 @@ impl GhostexGpuiApp {
                 }
             }
             "stashedPrompts" => {
-                if matches!(target, GpuiEngineTerminalEventTarget::Agents(_)) {
-                    let _ = self.open_gpui_stashed_prompts_modal_for_focused_agents_session(cx);
+                if let GpuiEngineTerminalEventTarget::Agents(session_id) = target {
+                    let _ = self.open_gpui_stashed_prompts_modal_for_session(session_id, cx);
                 }
             }
             "exportTranscript" => {
-                if let GpuiEngineTerminalEventTarget::Agents(session_id) = target
-                    && self.focused_agents_or_companion_shell_session_id() == Some(session_id)
-                {
+                if let GpuiEngineTerminalEventTarget::Agents(session_id) = target {
                     let _ = self.dispatch_gpui_workspace_terminal_runtime_action(
                         "exportTranscript",
                         session_id,
@@ -542,15 +573,13 @@ impl GhostexGpuiApp {
                 }
             }
             "toggleAgentActions" => {
-                if let GpuiEngineTerminalEventTarget::Agents(session_id) = target
-                    && self.focused_agents_or_companion_shell_session_id() == Some(session_id)
-                {
+                if let GpuiEngineTerminalEventTarget::Agents(session_id) = target {
                     self.toggle_terminal_agent_action_bar_menu(session_id, cx);
                 }
             }
             "scrollTerminalToTop" | "scrollTerminalToBottom" => {
                 let Some(view) = self.gpui_engine_terminal_view_for_target(target) else {
-                    return true;
+                    return;
                 };
                 view.update(cx, |view, cx| {
                     if action_id == "scrollTerminalToTop" {
@@ -562,7 +591,6 @@ impl GhostexGpuiApp {
             }
             _ => {}
         }
-        true
     }
 }
 

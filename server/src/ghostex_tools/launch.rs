@@ -2,12 +2,11 @@
 //! launch beside the connector tools' (connectors/agent/launch.rs), and what it is told about them.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{json, Value};
 
-/// The MCP server's name: its tools read `mcp__ghostex__<tool>`.
-pub(crate) const MCP_SERVER_NAME: &str = "ghostex";
+use ghostex_agent_tools::catalog::MCP_SERVER_NAME;
 
 const MCP_ARGS: [&str; 2] = ["tools", "mcp"];
 
@@ -163,26 +162,12 @@ fn is_standard_sandbox_system_dir(dir: &Path) -> bool {
         .any(|prefix| dir.starts_with(prefix))
 }
 
-fn antigravity_acp_settings_path(home: &Path, private_profile: bool) -> PathBuf {
-    if private_profile {
-        home.join(".gemini-profiles")
-            .join("ghostex")
-            .join("antigravity-cli")
-            .join("settings.json")
-    } else {
-        home.join(".gemini")
-            .join("antigravity-cli")
-            .join("ghostex-acp")
-            .join("settings.json")
-    }
-}
-
-/// Ensures Ghostex's isolated Antigravity ACP settings file (`ghostex-acp/settings.json`, or the
-/// private profile's `settings.json`) carries a read-only `read_file(<bin_dir>)` allow rule when
+/// Ensures Ghostex's isolated Antigravity ACP settings file (`settings_path`: the one in the folder
+/// acp/antigravity_rules.rs readies, or the private profile's) carries a read-only `read_file(<bin_dir>)` allow rule when
 /// the bundled `ghostex` binary lives outside standard system mounts (such as `/opt/ghostex` on
 /// Linux), so offline shell commands like `ghostex visual build` and `ghostex --help` work inside
 /// the sandbox without exit 127. Never modifies the user's own `~/.gemini/antigravity-cli/settings.json`.
-pub(crate) fn ensure_antigravity_acp_cli_sandbox_read_allow(home: &Path, private_profile: bool) {
+pub(crate) fn ensure_antigravity_acp_cli_sandbox_read_allow(settings_path: &Path) {
     if cfg!(test) {
         return;
     }
@@ -210,8 +195,7 @@ pub(crate) fn ensure_antigravity_acp_cli_sandbox_read_allow(home: &Path, private
     if rules.is_empty() {
         return;
     }
-    let settings_path = antigravity_acp_settings_path(home, private_profile);
-    let mut root = match fs::read_to_string(&settings_path) {
+    let mut root = match fs::read_to_string(settings_path) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(map)) => map,
             // Leave custom/invalid files untouched.
@@ -253,7 +237,7 @@ pub(crate) fn ensure_antigravity_acp_cli_sandbox_read_allow(home: &Path, private
     };
     let tmp = parent.join(format!(".settings.json.tmp.{}", std::process::id()));
     if fs::write(&tmp, format!("{serialized}\n")).is_ok() {
-        let _ = fs::rename(&tmp, &settings_path);
+        let _ = fs::rename(&tmp, settings_path);
     }
 }
 
@@ -293,13 +277,3 @@ pub(crate) fn native_tool_args(family: &str) -> Vec<String> {
         })
         .collect()
 }
-
-/// What the server says it is for. An agent reads it beside the tools, so it also carries the rule
-/// for using them.
-///
-/// CDXC:AgentSandbox 2026-12-19 DECISION:
-/// User (Q1997 to Q1999): Native chats have the tools and Terminal-based ones the command, and an agent is told which it has.
-///
-/// CDXC:AgentSandbox 2026-12-19 WHY:
-/// The rule is here and not in the Ghostex note: Codex keeps the developer instructions a conversation started with, so a chat switched between Native and Terminal-based, or started before it had the tools, would go on with the wrong ones. It does announce this text when the server comes, and says the server went, on every resume; it shows only the first 250 characters there, so the rule comes first (measured on 0.179.0).
-pub(crate) const SERVER_ABOUT: &str = "Ghostex's commands as tools: call them instead of running `ghostex` in the shell. Words join with underscores and flags keep their names (`ghostex needs-you add` is needs_you_add); the tool `ghostex` runs any other command. Your sandbox may cut a `ghostex` run in the shell off from Ghostex, so wherever you are told to run one, call its tool: `ghostex needs-you add \"Pick a color\" --answer Red --answer Blue` is needs_you_add with {\"title\": \"Pick a color\", \"answer\": [\"Red\", \"Blue\"]}, and `ghostex agents close <ref>` is ghostex with {\"args\": [\"agents\", \"close\", \"<ref>\"]}. They show the user a Live page, ask them something or add a to-do, request a secret, report a work item, read other chats, and message or start agents. The user is asked before a call messages or starts an agent or changes something else. Only `ghostex visual build` is for the shell: it just writes a file.";

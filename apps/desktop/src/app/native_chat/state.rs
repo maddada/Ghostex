@@ -31,7 +31,6 @@ pub(crate) struct PendingDraftTarget {
 pub(super) struct PendingTargetTray {
     pub(super) project_id: String,
     pub(super) answer: Value,
-    pub(super) mode: Option<String>,
     pub(super) base_branch: Option<String>,
     pub(super) worktree_key: Option<String>,
 }
@@ -53,9 +52,6 @@ pub(crate) struct PendingDraftSend {
     pub(crate) send_request_id: String,
     pub(crate) submission: Value,
     pub(crate) original_draft: String,
-    /// Worktree/branch pick chosen for `target` before Send, applied on the target chat right
-    /// before dispatching `submission`.
-    pub(crate) pending_worktree_action: Option<Value>,
 }
 
 /// A keystroke captured while a switched-to chat view was still mounting, replayed in order
@@ -158,13 +154,14 @@ pub(crate) struct NativeChatConfig {
     pub(crate) parent_native_view: *mut std::ffi::c_void,
     pub(crate) initial_snapshot: Option<Value>,
     pub(crate) initial_presentation: Option<Value>,
-    /// The chat is an island of Ghostex Flow (app/islands/chats.rs). It says lane and chat where
-    /// Classic says session, and leaves the project, folder, branch and worktree out of what it
-    /// shows; it works in the same folder as ever.
+    /// The chat is an island of Ghostex Flow (app/islands/chats.rs).
     ///
-    /// CDXC:Islands 2026-12-23 DECISION:
-    /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically."
+    /// CDXC:Islands 2026-12-26 DECISION:
+    /// User: "why are we differentiating classic vs flow here? aren't they mostly the same now? I removed the requirement for no git or folders for flow for now." A chat shows its folder, branch and worktree in Flow as in Classic (Q2985). It replaces the 2026-12-23 decision that left them out.
     pub(crate) in_flow: bool,
+    /// The Live page this view is the "Ask for changes" box of (page_box.rs): it draws only its chat
+    /// box, whose draft is that page's own.
+    pub(crate) page_box: Option<String>,
 }
 
 #[derive(Clone)]
@@ -185,6 +182,8 @@ pub(crate) enum NativeChatEvent {
     /// The where pill started or stopped showing the project (`where_pill_shows_project`). The app
     /// draws the header, which leaves the project out of its breadcrumb meanwhile.
     WherePillProject,
+    /// Sent by a Live page's "Ask for changes" box only (page_box.rs).
+    PageBox(super::page_box::PageBoxEvent),
 }
 
 pub(crate) struct NativeChatView {
@@ -201,8 +200,17 @@ pub(crate) struct NativeChatView {
     /// The open subagent transcript's items, projected and spliced on their own channel.
     pub(crate) subagent_items: Arc<Vec<TranscriptItem>>,
     pub(crate) error: Option<String>,
+    /// The chat did not start: the card that says so, over the box with what was typed
+    /// (gx_store/create/failed_start.rs).
+    pub(crate) start_failure: Option<Entity<super::start_failure_card::StartFailureCard>>,
     pub(crate) input: Option<Entity<TextareaState>>,
     input_enter_sends: bool,
+    /// Send was pressed in a page box (page_box.rs), which happens once in its life.
+    pub(super) page_box_sent: bool,
+    /// Words for a page box that came before it was ready to take them.
+    pub(super) page_box_words: Option<String>,
+    /// "goes to PM v2", which a page box says in its empty field.
+    pub(crate) page_box_hint: String,
     input_subscription: Option<Subscription>,
     input_observer: Option<Subscription>,
     pub(super) suggestions: super::suggestions::SuggestionWindowState,
@@ -234,8 +242,6 @@ pub(crate) struct NativeChatView {
     /// Each one-line card's title width as last painted, the time stepped aside (unscaled), by
     /// card, which its name and time fit in (cards.rs `title_fit`).
     pub(super) title_room: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
-    /// What the working card measured at its last paint (`working_card.rs`).
-    pub(super) working_card: super::working_card::WorkingCardCells,
     /// The running tool calls' shimmer and spinner, drawn over the rows (row_motion.rs).
     pub(super) row_motion: super::row_motion::RowMotion,
     /// The repeating indicators the pane draws over the chat (indicator_overlay.rs).
@@ -247,7 +253,7 @@ pub(crate) struct NativeChatView {
     /// The snapshot's `finalIds` as a set, with the snapshot it was built from (message_actions.rs).
     pub(super) final_ids:
         std::cell::RefCell<Option<(std::sync::Weak<Value>, std::collections::HashSet<String>)>>,
-    /// The snapshot's `workCards` indexed by `anchorId` (work_cards.rs).
+    /// The snapshot's `workCards` indexed by `anchorId` (work_cards/).
     pub(super) work_cards_by_anchor: std::cell::RefCell<
         Option<(
             std::sync::Weak<Value>,
@@ -267,6 +273,12 @@ pub(crate) struct NativeChatView {
     /// How many rows the transcript list holds after the transcript's own for messages just
     /// sent that the core has not drawn yet (send_watch.rs).
     pub(super) sent_rows_listed: usize,
+    /// The transcript list ends with the agent's status row (status_row.rs).
+    pub(super) status_row: bool,
+    /// The end of the chat, where the agent's status is, is scrolled out of sight.
+    pub(super) status_out_of_sight: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The ring round the ↓ button, where the pane draws it (scroll_bottom.rs).
+    pub(super) jump_ring: super::indicator_overlay::LiftedPlace,
     /// The chat box's pill strip (pills_strip.rs).
     pub(super) pills_strip: super::pills_strip::PillsStripCells,
     pub(super) save_markdown_window: super::save_markdown::SaveMarkdownWindowState,
@@ -296,6 +308,13 @@ pub(crate) struct NativeChatView {
     /// True while an opened Quiet View Working line's rows render (`line.running`): running
     /// thoughts sit in `SINGLE_LINE_CARD.shell` like plain tool-call groups (`thinking_card.rs`).
     pub(super) quiet_working: bool,
+    /// True while a row a thread sent renders beside its icon (thread_bubble.rs): the bubble has
+    /// the time, and an answered page is a bubble too.
+    pub(super) delivered_row: bool,
+    /// That row's time.
+    pub(super) delivered_time: String,
+    /// The bubbles in the chat by row id, with whether another one follows right after it.
+    pub(super) joined_bubbles: HashMap<String, bool>,
     /// How the finished turn row an opened Quiet View line is drawing right now looks there
     /// (gx-chat-core `QuietTurnLook`); the turn's row takes it, so nothing nested in it sees it.
     pub(super) quiet_turn: Option<ghostex_gx_chat_core::transcript::quiet_view::QuietTurnLook>,
@@ -333,11 +352,11 @@ pub(crate) struct NativeChatView {
     /// Every disclosure that is opening, closing or folding, and the state each was last drawn in.
     /// A cell because rows drawn through `&self` report their state too.
     pub(super) disclosure_motion: std::cell::RefCell<super::disclosure_motion::DisclosureMotions>,
+    pub(super) answer_pieces: std::cell::RefCell<super::ask_piece::AnswerPieces>,
     /// True while a row of the subagent viewer's transcript renders, where a rewind would act on the wrong conversation.
     pub(super) in_subagent: bool,
-    /// True while a summary-mode turn's rows render: its work item cards are drawn under the whole
-    /// turn (work_cards.rs), not under the reply inside its fold.
-    pub(super) in_summary_turn: bool,
+    /// The Summary view's shut replies (reply_folds.rs).
+    pub(super) reply_folds: super::reply_folds::ReplyFoldView,
     pub(super) context_editor_window: super::context_editor::ContextEditorWindowState,
     pub(crate) maximized_window: Option<gpui::WindowHandle<gpui_component::Root>>,
     /// Whether this session's composer is maximized, which outlives the window while the pane is off screen.
@@ -346,15 +365,29 @@ pub(crate) struct NativeChatView {
     pub(super) maximized_opening: bool,
     /// True while this session's pane is off screen: its modal windows stay closed, and the state behind them waits for the pane to come back.
     pub(super) pane_hidden: bool,
+    /// It shows as a small picture in Flow's overview: its windows stay closed as in a hidden pane, but what it says is still drawn.
+    pub(crate) pictured: bool,
+    /// Its document stands still (`set_document_paused`).
+    pub(crate) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
+    /// `main_window` is minimized or fully covered (`child_window.rs`).
+    #[cfg(not(ghostex_web))]
+    pub(super) window_covered: bool,
+    /// Follows `main_window`'s visibility for `window_covered`.
+    #[cfg(not(ghostex_web))]
+    pub(super) window_visibility: Option<gpui::Subscription>,
     /// The native view of `main_window`, which the chat's own child windows attach to and are placed in.
     pub(super) drawn_native_view: Option<*mut std::ffi::c_void>,
+    /// What Catch up's Live page is made in, in that window. Linux names one here only: its child windows are placed without a parent.
+    pub(super) drawn_page_parent: Option<*mut std::ffi::c_void>,
     /// The content size of the window that drew the chat last, which an expanded table or picture opens over.
     pub(in crate::app::native_chat) drawn_window_size: gpui::Size<gpui::Pixels>,
     /// Where the composer's model pill was last painted, which Option+P opens the model pop-up against.
     pub(super) model_pill_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Set while the next menu this view opens belongs to another surface (the terminal's model pill), not to its own pane.
     pub(super) menu_outside_pane: bool,
+    /// The next menu this view opens was asked for by a click on one of the chat box's pills; see `typing_belongs_to_message`.
+    pub(super) menu_from_pill: bool,
     /// The next menu opens above its trigger, on this side of it (`MenuSide`, option_menu/window.rs).
     pub(super) menu_side: Option<super::option_menu::MenuSide>,
     /// Where the composer's More actions, Attach and Send buttons were last painted, which their
@@ -377,6 +410,8 @@ pub(crate) struct NativeChatView {
     /// Redraws the view when an app modal opens or closes over the window (`AppModalOverChat`).
     _app_modal_subscription: Subscription,
     pub(crate) send_hold_task: Option<gpui::Task<()>>,
+    /// The queue's rows are shown while there are enough of them to fold (queue.rs `queue_folds`).
+    pub(crate) queue_open: bool,
     pub(crate) send_hold_fired: bool,
     pub(crate) stop_cooldown_task: Option<gpui::Task<()>>,
     /// How far the status line under the composer is scrolled sideways (context_meter.rs).
@@ -427,6 +462,13 @@ pub(crate) struct NativeChatView {
     /// keep this frame while one slides (`render.rs` `hold_text_width_while_sliding`).
     pub(super) settled_text_width: Option<f32>,
     pub(super) held_text_width: Option<f32>,
+    /// The rows gliding to their new place while the sidebar slides.
+    pub(crate) glide: super::glide::Glide,
+    /// What the pane was yet to get in width after the last frame drawn, or `None` where nobody
+    /// says (`set_shared_width_to_come`).
+    pub(super) width_to_come: Option<f32>,
+    /// The same for the frame being drawn, with the width the panes share in it.
+    pub(super) shared_width_to_come: (f32, f32),
     /// The transcript rows' natural text width (`transcript_text_width`) measured by this frame's
     /// render, before the transcript list lays out. A row reads this instead of measuring: a row is
     /// drawn from inside the list's own layout, which holds the list's state, so a row that asks the
@@ -470,6 +512,8 @@ pub(crate) struct NativeChatView {
     pub(super) composer_reference_task: Option<gpui::Task<()>>,
     /// A quote pill pressed in the chat box, which a drag moves (quote_pill_drag.rs).
     pub(super) quote_drag: Option<super::quote_pill_drag::QuoteDrag>,
+    /// A queued message being dragged to another place (queue_drag.rs).
+    pub(super) queue_drag: super::queue_drag::QueueDrag,
     /// Path of the image pill under the pointer.
     pub(super) composer_image_hover: Option<String>,
     /// Image the caret last sat against, so a caret move repaints the thumbnails only when it matters.
@@ -508,10 +552,12 @@ pub(crate) struct NativeChatView {
     /// Top edge of any bar or card stacked above the chat box (`composer.rs`), so floating
     /// callouts anchored to the Boost pill sit above the stack and never overlap it.
     pub(super) composer_above_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    /// The error banners over the Inbox, and the cards between it and the chat box (low_pane.rs).
+    pub(super) error_run: super::low_pane::CardRun,
+    pub(super) card_run: super::low_pane::CardRun,
+    pub(super) stack_room: super::low_pane::StackRoom,
     /// The note and text boxes of the open question forms, by `<form id>:<question>`.
     pub(super) form_inputs: std::collections::HashMap<String, super::question_form::FormInput>,
-    /// Open question form currently asking the reader to confirm Skip all (`question_form.rs`).
-    pub(super) confirm_skip_all_form: Option<String>,
     /// Transcript search (Cmd+F): the field, and the navigation it last scrolled to.
     pub(super) search_input: Option<Entity<InputState>>,
     pub(super) search_subscription: Option<Subscription>,
@@ -525,25 +571,24 @@ pub(crate) struct NativeChatView {
     /// The Files and links menu is about to open, or its close has been sent to the core and the
     /// document still says open: either way the next render must not open it again.
     pub(super) files_links_menu_pending: bool,
-    /// The Resources modal's text boxes, made in the modal's own window (`resource_modal.rs`).
+    /// The text boxes of a form's floating card, made in the card's window (`resource_modal.rs`).
     pub(super) modal_form_inputs:
         std::collections::HashMap<String, super::question_form::FormInput>,
     /// The modal is being drawn, so a form's boxes are looked up in `modal_form_inputs`.
     pub(super) form_in_modal: std::cell::Cell<bool>,
+    /// The box of `modal_form_inputs` that has the keyboard in the card being drawn.
+    pub(super) modal_form_focused: std::cell::RefCell<Option<String>>,
     /// Dictations the core wrote into a form box's draft, by the box (modal's copy or not, and
     /// its key), until that box's next draw shows them (`show_dictated` in dictation.rs).
     pub(super) dictated_boxes:
         std::collections::HashMap<(bool, String), super::dictation::Dictated>,
-    /// The modal's window was asked for and not yet open, or the reader closed it and the core has
-    /// not yet been told.
-    pub(super) resource_modal_pending: bool,
-    pub(super) resource_modal_closing: bool,
-    /// The modal's form the reader sent (Send or Skip all) and whether its call was seen in
-    /// flight: the modal fades out and closes once the send settles OK (`resource_modal.rs`).
-    pub(super) resource_modal_sent: Option<(String, bool)>,
+    /// The form whose card the reader closed while the core still says it is open, and the one
+    /// they sent from its card, which closes as it goes out (`resource_modal.rs`).
+    pub(super) resource_modal_closing: Option<String>,
+    pub(super) resource_modal_sent: Option<String>,
     /// The Session details panel: wanted, docked or floating (session_details/).
     pub(crate) session_details: super::session_details::SessionDetailsView,
-    /// A coordinator's board: open, docked or floating (coordinator_board.rs).
+    /// A coordinator's board: open, docked or floating (coordinator_board/).
     pub(crate) board: super::coordinator_board::CoordinatorBoardView,
     pub(super) files_links_closing: bool,
     pub(super) files_links_jump_revision: u64,
@@ -569,10 +614,14 @@ pub(crate) struct NativeChatView {
     /// highlight on the question it landed on (open_questions.rs).
     pub(super) open_question_jump_revision: Option<u64>,
     pub(super) question_flash: Option<super::open_questions::QuestionFlash>,
+    /// The row a jump from the Inbox landed on, and when (`landed_row_mark`).
+    pub(super) landed_row: Option<(usize, web_time::Instant)>,
+    /// The Inbox item this chat was opened from (item_sender.rs).
+    pub(super) way_back: Option<super::item_sender::WayBack>,
     /// The form question (and answer) the question keys have in focus (question_steps.rs).
     pub(super) question_step: Option<super::question_steps::FormStep>,
-    /// The form popup's scroll area, and whether a question key has moved the focus since the
-    /// popup last scrolled to it (question_steps.rs `StepScroll`).
+    /// The form card's scroll area, and whether a question key has moved the focus since the
+    /// card last scrolled to it (question_steps.rs `StepScroll`).
     pub(super) modal_form_scroll: gpui::ScrollHandle,
     pub(super) step_scroll_pending: std::rc::Rc<std::cell::Cell<bool>>,
     /// The ? pill's question list: its hover and folded sections (questions_list.rs).
@@ -608,6 +657,8 @@ pub(crate) struct NativeChatView {
     pub(super) search_pending_query: Option<String>,
     /// The chat zoom this view's transcript rows were last measured at (zoom.rs).
     pub(super) drawn_zoom_percent: Option<f32>,
+    /// The app's zoom its floating controls were last placed at.
+    pub(super) drawn_app_zoom: f32,
     pub(crate) draft: String,
     /// True once the user changed any setup option (model, effort, worktree, branch, agent,
     /// account, attachments, etc.) on this draft, so leaving it keeps the draft instead of
@@ -627,6 +678,8 @@ pub(crate) struct NativeChatView {
     pub(super) no_project_return: Option<PendingDraftTarget>,
     /// Prewarmed `/api/draftWorktree` answer and choices for `pending_draft_target`.
     pub(super) pending_target_tray: Option<PendingTargetTray>,
+    /// Where the user last picked that this draft runs, while it is aimed at another project.
+    pub(super) pending_worktree_mode: Option<String>,
     /// Generation counter for background `/api/draftWorktree` prewarm reads so stale replies drop.
     pub(super) pending_target_tray_generation: u64,
     /// True while a Send with a `pending_draft_target` is committing on gxserver.
@@ -654,6 +707,10 @@ pub(crate) struct NativeChatView {
     /// The message the send gate holds, as it was when the hold began (send_watch.rs).
     pub(super) held_log: Option<super::send_watch::HeldLog>,
     pub(crate) composer_ready: bool,
+    /// The store has text for this box that it opened without, because it is parked or was submitted.
+    holds_unshown_text: bool,
+    /// What the box opened with from the store.
+    stored_draft: ghostex_gx_chat_core::composer::view_drafts::StoredDraft,
     pub(crate) expanded: FoldKeys,
     /// Pending page-answers disclosure cards waiting to move onto their settled transcript row.
     pub(super) retired_answer_cards: std::collections::VecDeque<RetiredAnswerCard>,
@@ -676,6 +733,8 @@ pub(crate) struct NativeChatView {
     /// Armed Delayed Send / Close After Done labels drawn on the working card, set by the app (session_chat_armed_actions.rs).
     pub(crate) armed_actions: Value,
     pub(crate) collapsed: FoldKeys,
+    /// The quiet lines kept open under a reader after the agent stopped (`quiet_view_hold.rs`).
+    pub(super) held_quiet_lines: std::collections::HashSet<String>,
     /// How each fenced block the reader has touched wraps; untouched Inbox blocks wrap by default.
     pub(super) code_wrap: Arc<HashMap<String, bool>>,
     /// React's remembered last choice (session-chat-code-wrap.ts (deleted 2026-10-01)): the blocks that
@@ -686,6 +745,8 @@ pub(crate) struct NativeChatView {
     /// The row picked on a usage limit card's pick list, by card key (relayed_approval.rs
     /// `relayed_pick_list`); a card not in it has its first row picked.
     pub(super) relay_picks: HashMap<String, usize>,
+    /// How tall the Needs you menu's cards are and may be (relayed_approval.rs).
+    pub(super) approvals_fit: std::rc::Rc<super::relayed_approval::ApprovalsFit>,
     /// Delivery-failure status rows whose Retry button was clicked in this view.
     pub(super) retried_delivery_notices: HashSet<String>,
     /// The composer's dictation session, made the first time the reader presses Dictate.
@@ -718,6 +779,14 @@ pub(crate) struct NativeChatView {
     pub(super) board_dock_host: Entity<super::coordinator_board::CoordinatorBoardDockHost>,
     /// The docked Session Details panel's own view so scrolling it never notifies `NativeChatView`.
     pub(super) session_details_dock_host: Entity<super::session_details::SessionDetailsDockHost>,
+    /// The chat has not shown its own contents yet (last_picture.rs).
+    pub(super) opening: Option<super::last_picture::Opening>,
+    /// The text its last picture put in the chat box, until its own draft is read.
+    pub(super) last_picture_draft: Option<String>,
+    /// Whether account emails were hidden when `snapshot` came.
+    pub(super) without_emails: bool,
+    /// When the pane came back on screen, until the view has caught up with what it missed.
+    pub(super) back_since: Option<web_time::Instant>,
     /// The loading hold and the fade that ends it (transcript_reveal.rs).
     pub(super) transcript_reveal: super::transcript_reveal::TranscriptReveal,
     /// Painted bounds of the composer overlay band (`ComposerHost`) so pointer/wheel handlers in
@@ -727,6 +796,12 @@ pub(crate) struct NativeChatView {
     pub(super) composer_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
     /// Whether this frame overlays `ComposerHost` on top of a fixed-height `TranscriptHost`.
     pub(super) composer_overlay_active: bool,
+    /// The last frame drew rows, and whether the one before it had none.
+    pub(super) rows_drawn: bool,
+    pub(super) first_rows: bool,
+    /// How far above the stage's bottom the overlaid rows were last laid out to end
+    /// (transcript_stage.rs).
+    pub(super) rows_end: std::rc::Rc<std::cell::Cell<f32>>,
     /// The transcript minimap's dashes, hover and measured column (minimap.rs).
     pub(super) minimap: super::minimap::MinimapState,
     /// The subagent viewer's list, kept apart so opening it never disturbs the main transcript's scroll.
@@ -738,6 +813,8 @@ pub(crate) struct NativeChatView {
     /// The whole chat view's own focus (`render.rs`), taken by a click on the transcript's empty space.
     pub(super) surface_focus: gpui::FocusHandle,
     pub(crate) pane_focused: bool,
+    /// Another pane of Flow's strip is in front, and the keyboard is its (`island_is_behind`).
+    pub(crate) pane_behind: bool,
     /// Last `snapshot["announcement"]["seq"]` seen by this view, so each new announcement fires
     /// once and stale announcements from a retained core never re-fire on attach.
     pub(super) last_announced_seq: Option<u64>,
@@ -763,6 +840,11 @@ pub(crate) struct NativeChatView {
     /// The transcript starts at the window's top edge under the floating work area header, so its
     /// first row reserves the header's height (`set_under_workarea_header`).
     pub(crate) under_workarea_header: bool,
+    /// Gx Air shows this chat: its box has no strip of pills (`set_in_gx_air`).
+    pub(crate) in_gx_air: bool,
+    /// The solid middle of the panel behind the transcript over a dotted or ASCII artwork, as last
+    /// drawn: its width and colour (`art_reading_panel`).
+    pub(crate) art_panel: std::cell::Cell<Option<(f32, gpui::Hsla)>>,
     /// How far a resize rail's grab strip on the pane's right reaches into it; the pane keeps
     /// that much room so the strip never covers the scrollbar (`set_right_rail_reach`).
     pub(crate) right_rail_reach: f32,
@@ -777,6 +859,15 @@ pub(crate) struct NativeChatView {
 impl EventEmitter<NativeChatEvent> for NativeChatView {}
 
 impl NativeChatView {
+    /// Whether this chat currently has an open floating card, question modal, secret request, or
+    /// Catch up panel on screen.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn has_open_card_or_question(&self) -> bool {
+        self.board.dock_modal.is_some()
+            || self.inbox_catch_up().is_object()
+            || self.secret_request_open()
+    }
+
     pub(crate) fn new(config: NativeChatConfig, cx: &mut Context<Self>) -> Self {
         super::fonts::register(cx);
         super::keyboard::register(cx);
@@ -798,29 +889,28 @@ impl NativeChatView {
             json!({"baseUrl": format!("http://127.0.0.1:{}", target.local_port), "authToken": target.token})
         });
         let runtime = ChatRuntimeWorker::start(
-            json!({"clientId":config.client_id,"machineId":config.machine_id,"projectId":config.project_id,"sessionId":config.session_id,"initialSnapshot":config.initial_snapshot,"initialPresentation":config.initial_presentation,"endpoint":endpoint}),
+            json!({"clientId":config.client_id,"machineId":config.machine_id,"projectId":config.project_id,"sessionId":config.session_id,"initialSnapshot":config.initial_snapshot,"initialPresentation":config.initial_presentation,"endpoint":endpoint,"pageBox":config.page_box}),
             move || {
                 if !wake_pending_send.swap(true, std::sync::atomic::Ordering::AcqRel) {
                     let _ = wake.unbounded_send(());
                 }
             },
         );
+        // A page box shows none of the chat's pages.
         #[cfg(not(ghostex_web))]
-        {
-            for (page_id, seen_only, at_ms) in
-                crate::app::pending_actions::in_flight_page_submits(&config.machine_id, cx)
+        if config.page_box.is_none() {
+            for action in
+                crate::app::pending_actions::in_flight_page_actions(&config.machine_id, cx)
             {
-                runtime.call(
-                    "action",
-                    vec![json!({
-                        "type": "pageSubmitPending",
-                        "pageId": page_id,
-                        "seenOnly": seen_only,
-                        "atMs": at_ms,
-                    })],
-                );
+                runtime.call("action", vec![action]);
             }
             crate::app::pending_actions::register_chat_view(cx.weak_entity(), cx);
+        }
+        if config.page_box.is_none() {
+            let chat = cx.weak_entity();
+            for action in crate::app::gx_store::inbox_chat_opened(config, chat, cx) {
+                runtime.call("action", vec![action]);
+            }
         }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
@@ -840,6 +930,7 @@ impl NativeChatView {
         error: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let in_flow = config.in_flow;
         Self::release_chat_images_with_view(cx);
         let list = gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.0));
         list.set_follow_mode(gpui::FollowMode::Tail);
@@ -879,7 +970,10 @@ impl NativeChatView {
         });
         indicator_overlay.set_host(indicator_overlay_host.downgrade());
         let scrollbar_host_id = scrollbar_host.entity_id();
+        let glide = super::glide::Glide::default();
+        let gliding = glide.clone();
         list.set_scroll_handler(move |event, _, cx| {
+            gliding.stop();
             // `List::scroll` already schedules a redraw on `TranscriptHost` (or advances GPUI
             // Fast's scroll layer directly); recording the timestamp synchronously avoids
             // notifying `NativeChatView` on every wheel tick.
@@ -921,7 +1015,13 @@ impl NativeChatView {
                 initial_option_labels["modelDisplay"] = json!(model_label);
             }
         }
-        Self {
+        // Until the core's first document.
+        let placeholder = if config.page_box.is_some() {
+            ghostex_gx_chat_core::composer::page_box::PLACEHOLDER
+        } else {
+            ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER
+        };
+        let mut chat = Self {
             draft_id: format!(
                 "{}-{}",
                 config.client_id,
@@ -933,8 +1033,9 @@ impl NativeChatView {
             config,
             runtime,
             error,
+            start_failure: None,
             snapshot: Arc::new(json!({
-                "composerPlaceholder": ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER,
+                "composerPlaceholder": placeholder,
                 "composerActions": {"summary": true, "note": false, "stash": true, "attach": true, "terminal": true},
                 "optionLabels": initial_option_labels
             })),
@@ -944,6 +1045,9 @@ impl NativeChatView {
             subagent_items: Arc::default(),
             input: None,
             input_enter_sends: true,
+            page_box_sent: false,
+            page_box_words: None,
+            page_box_hint: String::new(),
             input_subscription: None,
             input_observer: None,
             suggestions: Default::default(),
@@ -964,6 +1068,7 @@ impl NativeChatView {
             pending_draft_target: None,
             no_project_return: None,
             pending_target_tray: None,
+            pending_worktree_mode: None,
             pending_target_tray_generation: 0,
             pending_target_move_in_flight: false,
             draft_project_picker: None,
@@ -976,7 +1081,6 @@ impl NativeChatView {
             pill_bounds: Default::default(),
             stat_room: Default::default(),
             title_room: Default::default(),
-            working_card: Default::default(),
             row_motion: Default::default(),
             indicator_overlay,
             _indicator_overlay_host: indicator_overlay_host,
@@ -988,6 +1092,9 @@ impl NativeChatView {
             link_presentations_cache: Default::default(),
             transcript_appearance: None,
             sent_rows_listed: 0,
+            status_row: false,
+            status_out_of_sight: Default::default(),
+            jump_ring: Default::default(),
             pills_strip: Default::default(),
             context_editor_window: Default::default(),
             save_markdown_window: Default::default(),
@@ -1003,6 +1110,9 @@ impl NativeChatView {
             hide_file_changes: false,
             quiet_steps: false,
             quiet_boxed: false,
+            delivered_row: false,
+            delivered_time: String::new(),
+            joined_bubbles: HashMap::new(),
             quiet_working: false,
             quiet_turn: None,
             quiet_card_header: false,
@@ -1016,22 +1126,31 @@ impl NativeChatView {
             table_menu: None,
             hidden_work: None,
             disclosure_motion: Default::default(),
+            answer_pieces: Default::default(),
             transcript_focus_follow: Default::default(),
             reply_arrival: Default::default(),
             answer_hold: Default::default(),
             transcript_focus_field_top: Default::default(),
             transcript_focus_field_stalled: Default::default(),
             in_subagent: false,
-            in_summary_turn: false,
+            reply_folds: Default::default(),
             maximized_window: None,
             maximized_wanted: false,
             maximized_opening: false,
             pane_hidden: false,
+            pictured: false,
+            document_paused: false,
             main_window: None,
+            #[cfg(not(ghostex_web))]
+            window_covered: false,
+            #[cfg(not(ghostex_web))]
+            window_visibility: None,
             drawn_native_view: None,
+            drawn_page_parent: None,
             drawn_window_size: gpui::Size::default(),
             model_pill_bounds: Default::default(),
             menu_outside_pane: false,
+            menu_from_pill: false,
             menu_side: None,
             composer_button_bounds: Default::default(),
             send_tip_open: false,
@@ -1046,6 +1165,7 @@ impl NativeChatView {
                     cx.notify()
                 }),
             send_hold_task: None,
+            queue_open: false,
             send_hold_fired: false,
             stop_cooldown_task: None,
             composer_measurements: None,
@@ -1069,6 +1189,10 @@ impl NativeChatView {
             bounds: Default::default(),
             settled_text_width: None,
             held_text_width: None,
+            glide,
+            // Flow lays its islands out for the size they come to rest at.
+            width_to_come: in_flow.then_some(0.0),
+            shared_width_to_come: (0.0, 0.0),
             frame_text_width: 0.0,
             window_width: 0.0,
             scrollbar_track: Default::default(),
@@ -1088,6 +1212,7 @@ impl NativeChatView {
             composer_reference_click: 0,
             composer_reference_task: None,
             quote_drag: None,
+            queue_drag: Default::default(),
             composer_image_hover: None,
             composer_caret_image: None,
             async_answer_input: None,
@@ -1115,8 +1240,10 @@ impl NativeChatView {
             boost_filter_query: String::new(),
             boost_pill_bounds: Default::default(),
             composer_above_top: Default::default(),
+            error_run: Default::default(),
+            card_run: Default::default(),
+            stack_room: Default::default(),
             form_inputs: Default::default(),
-            confirm_skip_all_form: None,
             search_input: None,
             search_subscription: None,
             search_scrolled_revision: -1,
@@ -1126,9 +1253,9 @@ impl NativeChatView {
             files_links_menu_pending: false,
             modal_form_inputs: Default::default(),
             form_in_modal: Default::default(),
+            modal_form_focused: Default::default(),
             dictated_boxes: Default::default(),
-            resource_modal_pending: false,
-            resource_modal_closing: false,
+            resource_modal_closing: None,
             resource_modal_sent: None,
             session_details: Default::default(),
             board: Default::default(),
@@ -1147,6 +1274,8 @@ impl NativeChatView {
             sent_history_card_menu_dismissed: None,
             open_question_jump_revision: None,
             question_flash: None,
+            landed_row: None,
+            way_back: None,
             question_step: None,
             modal_form_scroll: Default::default(),
             step_scroll_pending: Default::default(),
@@ -1162,6 +1291,7 @@ impl NativeChatView {
             search_pending_open: None,
             search_pending_query: None,
             drawn_zoom_percent: None,
+            drawn_app_zoom: crate::app::app_zoom::app_zoom(),
             draft: String::new(),
             draft_revision: 0,
             pending_send: false,
@@ -1170,6 +1300,8 @@ impl NativeChatView {
             last_send_at: None,
             held_log: None,
             composer_ready: false,
+            holds_unshown_text: false,
+            stored_draft: Default::default(),
             expanded: FoldKeys::default(),
             retired_answer_cards: Default::default(),
             recent_real_answer_rows: Default::default(),
@@ -1183,10 +1315,12 @@ impl NativeChatView {
             detail_sync_scheduled: false,
             armed_actions: Value::Array(Vec::new()),
             collapsed: FoldKeys::default(),
+            held_quiet_lines: Default::default(),
             code_wrap: Arc::new(HashMap::new()),
             code_wrap_default: false,
             code_expanded: Arc::new(HashSet::new()),
             relay_picks: HashMap::new(),
+            approvals_fit: Default::default(),
             retried_delivery_notices: HashSet::new(),
             dictation: None,
             dictate_pressed: Default::default(),
@@ -1197,16 +1331,24 @@ impl NativeChatView {
             jump_down_host,
             board_dock_host,
             session_details_dock_host,
+            opening: None,
+            last_picture_draft: None,
+            without_emails: false,
+            back_since: None,
             transcript_reveal: Default::default(),
             composer_outer_bounds: Default::default(),
             composer_outer_height: Default::default(),
             composer_overlay_active: false,
+            rows_drawn: false,
+            first_rows: true,
+            rows_end: Default::default(),
             minimap: Default::default(),
             subagent_list,
             subagent_focus: cx.focus_handle(),
             subagent_focused: false,
             surface_focus: cx.focus_handle(),
             pane_focused: false,
+            pane_behind: false,
             last_announced_seq: None,
             active_announcement: None,
             composer_focused: false,
@@ -1219,10 +1361,14 @@ impl NativeChatView {
             api_error_tick: std::cell::Cell::new(false),
             tool_clock_tick: std::cell::Cell::new(false),
             under_workarea_header: false,
+            in_gx_air: false,
+            art_panel: Default::default(),
             right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,
-        }
+        };
+        chat.open_on_last_picture(cx);
+        chat
     }
 
     pub(crate) fn composer_painted_focused(&self) -> bool {
@@ -1230,7 +1376,7 @@ impl NativeChatView {
     }
 
     /// For who had the chat painted into a picture, which takes no input.
-    #[cfg_attr(any(ghostex_web, not(target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn set_composer_painted_focused(&self, focused: bool) {
         self.composer_painted_focused.set(focused);
     }
@@ -1268,17 +1414,17 @@ impl NativeChatView {
     }
 
     fn ensure_input_inner(&mut self, in_render: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let enter_sends = super::keyboard::enter_sends();
+        let enter_sends = super::keyboard::enter_sends() && !self.is_page_box();
         let input_created = self.input.is_none();
         if input_created {
             self.composer_painted_focused.set(false);
             let draft = self.draft.clone();
             // Kept at the box's cap from here on by `sync_composer_rows` (composer_rows.rs).
-            let max_lines = self.composer_rows.max_lines;
+            let rows = self.composer_rows;
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(enter_sends)
-                    .auto_grow(1, max_lines)
+                    .auto_grow(rows.min_lines, rows.max_lines)
                     .auto_text_direction(true)
                     .default_value(draft)
             });
@@ -1296,8 +1442,12 @@ impl NativeChatView {
                 .unwrap_or_default(),
             super::keyboard::tab_queues(),
         );
+        let placeholder = match self.in_gx_air {
+            true => ghostex_i18n::tr("Message").into(),
+            false => self.page_box_placeholder(placeholder),
+        };
         if self.input_placeholder != placeholder {
-            self.input_placeholder = placeholder.to_owned();
+            self.input_placeholder = placeholder.into_owned();
             self.input.as_ref().unwrap().update(cx, |input, cx| {
                 input.set_placeholder(self.input_placeholder.clone(), window, cx)
             });
@@ -1430,6 +1580,7 @@ impl NativeChatView {
         // And while a card is open, a chat box that holds the keyboard without having been clicked
         // into hands it to the card at every draw: GPUI runs the field's own shortcuts (Paste)
         // before the chat's key handler (`secret_card_key`) can send them to the card.
+        self.settle_private_field(window, cx);
         if self.input_window == Some(window.window_handle().window_id()) {
             let composer_focused = self
                 .input
@@ -1440,10 +1591,18 @@ impl NativeChatView {
             } else if !self.secret_request_inputs.composer_chosen
                 && let Some(secret) = self.open_secret_field()
             {
-                secret.update(cx, |secret, cx| secret.focus(window, cx));
+                let field = secret.read(cx).focus_handle(cx);
+                self.focus_private_field(field, window, cx);
+            } else if self.secret_floats_over_box() {
+                // Its card is a window of its own (secret_panel.rs): this one's keyboard waits
+                // beside the box, so nothing meant for the card is written into it.
+                self.surface_focus.clone().focus(window, cx);
             }
         }
-        if self.focus_requested {
+        // Catch up covers the chat box, which gets the keyboard once it closes. A chat behind
+        // another pane waits too: a worktree that can't be set up puts the message back in its box
+        // while the user already types the next one elsewhere.
+        if self.focus_requested && !self.pane_behind && !self.inbox_catch_up().is_object() {
             self.focus_requested = false;
             if let Some(input) = &self.input {
                 let composer = input.read(cx).focus_handle(cx);
@@ -1452,15 +1611,22 @@ impl NativeChatView {
                 let mut focused_secret = false;
                 // An open secret request card takes a chat box focus the user did not click into
                 // the box for (#648, CDXC:Secrets 2026-11-19 in secret_request.rs).
+                let floats = self.secret_floats_over_box();
                 let chosen = was_focused
-                    && (self.secret_request_inputs.composer_chosen || !self.secret_request_open());
+                    && (self.secret_request_inputs.composer_chosen
+                        || !(self.secret_request_open() || floats));
                 if chosen {
                     composer.focus(window, cx);
                     focused_composer = true;
                 } else if was_focused || !self.chat_text_field_focused(window, cx) {
                     match self.open_secret_field() {
                         Some(secret) => {
-                            secret.update(cx, |secret, cx| secret.focus(window, cx));
+                            let field = secret.read(cx).focus_handle(cx);
+                            self.focus_private_field(field, window, cx);
+                            focused_secret = true;
+                        }
+                        None if floats => {
+                            self.surface_focus.clone().focus(window, cx);
                             focused_secret = true;
                         }
                         None => {
@@ -1510,7 +1676,7 @@ impl NativeChatView {
         if keys.is_empty() {
             return;
         }
-        let secret_open = self.open_secret_field().is_some();
+        let secret_open = self.open_secret_field().is_some() || self.secret_floats_over_box();
         if secret_open || self.other_chat_text_field_focused(window, cx) {
             // Typing that never reaches the chat box is the loss #1116 is about, so it is kept
             // without the Diagnostic logs switches (a "warning" level always writes). Counts only.
@@ -1612,6 +1778,16 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// Whether its message box holds something of the user's: text, or a picture or file.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn holds_something_unsent(&self) -> bool {
+        let full = |list: &Value| list.as_array().is_some_and(|list| !list.is_empty());
+        !self.draft.trim().is_empty()
+            || !self.failed_uploads.is_empty()
+            || full(&self.snapshot["attachments"])
+            || full(&self.snapshot["composer"]["attachments"])
+    }
+
     /// Whether this chat is still an untouched draft: no text typed, no setup options changed,
     /// nothing sent, queued, or attached.
     pub(crate) fn is_untouched_draft(&self) -> bool {
@@ -1619,6 +1795,7 @@ impl NativeChatView {
             && self.pending_draft_target.is_none()
             && !self.pending_target_move_in_flight
             && self.draft.trim().is_empty()
+            && !self.holds_unshown_text
             && self.items.is_empty()
             && self.sent_rows_listed == 0
             && !self.pending_send
@@ -1635,13 +1812,21 @@ impl NativeChatView {
                 .is_none_or(Vec::is_empty)
     }
 
+    /// Whether nothing of the user's is in this draft or on its way into it: no picture that is still
+    /// read from the clipboard, and no dictation that records or is written out.
+    ///
+    /// CDXC:Drafts 2026-12-29 WHY:
+    /// The box is empty until those are there, and nothing else says that the user began something. What is being uploaded counts as a change from its first moment (`action_marks_draft_changed`).
+    pub(crate) fn is_unused_draft(&self, cx: &gpui::App) -> bool {
+        self.is_untouched_draft() && !self.has_work_on_its_way() && !self.dictation_on_its_way(cx)
+    }
+
     /// Rebinds this live `NativeChatView` in place after its draft committed to a pending target
     /// project on Send (Q4849 `"follow"` + Q4850 `"keep-space"`), preserving the 0ms optimistic
     /// user message row, composer focus, and transcript state with zero remount flash.
     pub(crate) fn rebind_moved_session(
         &mut self,
         mut config: NativeChatConfig,
-        pending_worktree_action: Option<Value>,
         submission: Option<Value>,
         cx: &mut Context<Self>,
     ) {
@@ -1654,14 +1839,14 @@ impl NativeChatView {
         self.config = config;
         self.pending_draft_target = None;
         self.pending_target_tray = None;
+        self.pending_worktree_mode = None;
         self.pending_target_tray_generation = self.pending_target_tray_generation.wrapping_add(1);
         self.pending_target_move_in_flight = false;
         self.retarget_send_watch();
         let runtime = Self::start_runtime(&self.config, cx);
         runtime.set_focused(self.pane_focused);
-        if let Some(worktree_action) = pending_worktree_action {
-            runtime.call("action", vec![worktree_action]);
-        }
+        #[cfg(not(ghostex_web))]
+        runtime.set_window_covered(self.window_covered);
         if let Some(action) = submission {
             runtime.call("action", vec![action]);
         }
@@ -1687,11 +1872,16 @@ impl NativeChatView {
             self.draft_coordinator_mode = true;
         }
         self.cancel_send_watch(send_request_id);
-        if self.draft.is_empty() && !original_draft.is_empty() {
-            self.draft = original_draft.to_string();
-            self.draft_revision += 1;
-            self.input_needs_sync = true;
-            self.focus_requested = true;
+        // What was typed while it waited stays, behind the message that comes back.
+        self.held_send = None;
+        if !original_draft.is_empty() && self.draft != original_draft {
+            let draft = if self.draft.trim().is_empty() {
+                original_draft.to_string()
+            } else {
+                format!("{original_draft}\n\n{}", self.draft)
+            };
+            // Saved too: the kept draft is what was typed last.
+            self.replace_draft(&draft, false, false, cx);
             cx.emit(NativeChatEvent::DraftState(false));
         }
         cx.notify();
@@ -1700,16 +1890,47 @@ impl NativeChatView {
     pub(crate) fn invoke(&mut self, action: Value, cx: &mut Context<Self>) {
         // A pick in the dock ask panel's ⋯ menu closes the panel as it goes (dock_ask_modal.rs).
         let action = self.unwrap_dock_ask_command(action, cx);
+        if self.shows_last_picture()
+            && let Some(kind) = action["type"].as_str()
+            && kind.starts_with("answer")
+        {
+            return;
+        }
         // Picked in an account card's dropdown (notice.rs `notice_action_menu_rows`): the app's own
         // Settings, never the chat core.
         if action.get("type").and_then(Value::as_str) == Some("openAccountsSettings") {
-            self.open_accounts_settings(action["reconnectAccountId"].as_str(), cx);
+            self.open_accounts_settings(
+                action["reconnectAccountId"].as_str(),
+                action["there"] == true,
+                cx,
+            );
             return;
         }
         // Catch up's ⋯ menu Pop out (inbox_catch_up.rs): the app opens the page, never the core.
         if action.get("type").and_then(Value::as_str) == Some(super::inbox_catch_up::POP_OUT) {
             self.catch_up_pop_out(cx);
             return;
+        }
+        if action.get("type").and_then(Value::as_str) == Some(super::inbox_catch_up::FIND) {
+            self.open_catch_up_page_find(cx);
+            return;
+        }
+        // A row's or card's ⋯ menu For agents (dock_row_card.rs): only what the card shows.
+        if action.get("type").and_then(Value::as_str) == Some(super::work_cards::FOR_AGENTS) {
+            self.toggle_for_agents(action["key"].as_str().unwrap_or_default(), cx);
+            return;
+        }
+        // Undo of a Reply that still waited: its words go back in the Reply box, then it runs.
+        if action["type"] == "inboxCatchUp"
+            && let Some(words) = action["typed"].as_str()
+        {
+            let row = action["row"].as_str().unwrap_or_default();
+            self.reopen_undone_reply(row, action["draft"].as_str(), words, cx);
+        }
+        // Sent from an answered card or the history window (recent_panel.rs): it closes, or the
+        // notice with Undo would show behind it.
+        if action["type"] == "recentReply" && self.board.dock_modal.is_some() {
+            self.close_dock_ask_modal(cx);
         }
         // The long paste toast's Keep inline (long_paste.rs): the chat box's own text.
         if action.get("type").and_then(Value::as_str) == Some(super::long_paste::KEEP_PASTE_INLINE)
@@ -1728,13 +1949,6 @@ impl NativeChatView {
             && self.handle_pending_target_tray_action(&action, cx)
         {
             return;
-        }
-        if action
-            .get("type")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| kind.starts_with("form"))
-        {
-            self.confirm_skip_all_form = None;
         }
         self.hold_for_answer(&action, cx);
         self.note_resource_modal_send(&action);
@@ -1793,6 +2007,38 @@ impl NativeChatView {
         let next =
             ghostex_gx_chat_core::composer::review_comments::append_to_draft(&self.draft, &content);
         self.replace_draft(&next, false, false, cx);
+    }
+
+    /// The same for a chat the user is not in: the keyboard stays where it is, also when the chat
+    /// is drawn next.
+    pub(crate) fn append_prompt_without_focus(&mut self, content: &str, cx: &mut Context<Self>) {
+        let focus_requested = self.focus_requested;
+        self.append_prompt(content, cx);
+        self.focus_requested = focus_requested;
+    }
+
+    /// What this chat starts with, and what was typed for it before it had a box, join what the box
+    /// has by now.
+    pub(crate) fn open_with(
+        &mut self,
+        starts: &str,
+        typed: &str,
+        focus: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let focus_requested = self.focus_requested || focus;
+        let starts = ghostex_gx_chat_core::composer::references::renumber_image_references(
+            &self.draft,
+            starts,
+        );
+        let next = ghostex_gx_chat_core::composer::view_drafts::opening_text(
+            &starts,
+            &self.stored_draft,
+            typed,
+            &self.draft,
+        );
+        self.replace_draft(&next, false, false, cx);
+        self.focus_requested = focus_requested;
     }
 
     pub(super) fn replace_draft(
@@ -1944,6 +2190,9 @@ impl NativeChatView {
             match output {
                 ChatRuntimeOutput::Drained(output) => {
                     saw_drained = true;
+                    let Some(output) = self.hold_while_opening(output, cx) else {
+                        continue;
+                    };
                     changed |= self.apply_output(output, &mut row_details_before, cx);
                 }
                 ChatRuntimeOutput::Error(error) => {
@@ -1952,7 +2201,11 @@ impl NativeChatView {
                 }
             }
         }
+        for output in self.opening_ends(cx).into_iter().flatten() {
+            changed |= self.apply_output(output, &mut row_details_before, cx);
+        }
         if saw_drained {
+            self.caught_up_after_coming_back();
             // Whatever the batch carried, the host thread is alive (send_watch.rs); check once
             // against the settled items instead of rescanning on every intermediate frame.
             self.note_send_progress();
@@ -1986,13 +2239,16 @@ impl NativeChatView {
                     || drawn["secretRequests"] != self.snapshot["secretRequests"]));
         if board_changed {
             self.note_work_button(cx);
-            if self.board.docked {
-                gpui::App::notify(cx, self.board_dock_host.entity_id());
-            }
+        }
+        // The docked panel lists the Inbox too.
+        if (board_changed || dock_changed) && self.board.docked {
+            gpui::App::notify(cx, self.board_dock_host.entity_id());
         }
         if saw_drained
             && (dock_changed || self.snapshot["workDock"].is_object())
             && !self.config.sidebar_session_id.is_empty()
+            && !self.document_paused
+            && self.opening.is_none()
         {
             let ping_count = self.snapshot["workDock"]["pingCount"].as_u64().unwrap_or(0);
             let async_q = u64::from(self.snapshot["asyncQuestion"].is_object());
@@ -2009,6 +2265,9 @@ impl NativeChatView {
         if !snapshot_changed {
             drop(drawn);
         } else {
+            self.hold_read_quiet_lines(&drawn);
+            // Before the quiet lines, which mark rows for measuring: it reads where rows stand.
+            self.sync_reply_folds(&drawn, cx);
             self.remeasure_changed_quiet_rows(&drawn);
             drop_off_main_thread(drawn, cx);
         }
@@ -2022,7 +2281,11 @@ impl NativeChatView {
     }
 
     fn notify_if_shown_immediate(&mut self, cx: &mut Context<Self>) {
-        if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
+        if self.pictured && !cfg!(target_os = "macos") {
+            return self.notify_if_shown(cx);
+        }
+        let hidden = self.pane_hidden && !self.pictured;
+        if self.option_menu.is_none() && (hidden || self.last_render.is_none()) {
             return;
         }
         self.last_notified = Some(web_time::Instant::now());
@@ -2041,16 +2304,25 @@ impl NativeChatView {
     /// Elapsed time since a draw cannot tell whether a pane is hidden: an idle visible chat stopped painting model results after one second until a hover redrew it. Use the pane's existing visibility state. Claude's first-run cards on a new Windows install stayed blank the same way.
     fn notify_if_shown(&mut self, cx: &mut Context<Self>) {
         const NOTIFY_MIN_INTERVAL: Duration = Duration::from_millis(50);
-        if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
+        /// Each one lays the whole chat out again for its picture. On the Mac the picture itself
+        /// sees to it that this is not too often (`FRESH_SMALL` in islands/picture.rs).
+        const PICTURED_MIN_INTERVAL: Duration = Duration::from_millis(250);
+        let hidden = self.pane_hidden && !self.pictured;
+        if self.option_menu.is_none() && (hidden || self.last_render.is_none()) {
             return;
         }
+        let min_interval = if self.pictured && !cfg!(target_os = "macos") {
+            PICTURED_MIN_INTERVAL
+        } else {
+            NOTIFY_MIN_INTERVAL
+        };
         let now = web_time::Instant::now();
         if let Some(at) = self.last_notified
-            && now.duration_since(at) < NOTIFY_MIN_INTERVAL
+            && now.duration_since(at) < min_interval
         {
             if !self.notify_scheduled {
                 self.notify_scheduled = true;
-                let wait = NOTIFY_MIN_INTERVAL - now.duration_since(at);
+                let wait = min_interval - now.duration_since(at);
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(wait).await;
                     let _ = this.update(cx, |this, cx| {
@@ -2069,7 +2341,7 @@ impl NativeChatView {
 
     /// Applies one drained frame; returns whether anything changed and lazily captures the
     /// pre-batch `row_details` via `std::mem::replace` only when `rowDetails` actually mutates.
-    fn apply_output(
+    pub(super) fn apply_output(
         &mut self,
         output: DrainedFrame,
         row_details_before: &mut Option<Value>,
@@ -2132,6 +2404,7 @@ impl NativeChatView {
             .as_object_mut()
             .and_then(|output| output.remove("snapshot"))
         {
+            self.without_emails = crate::app::screenshot_mode::account_emails_hidden();
             self.retain_launch_welcome(&mut snapshot);
             if !self.staged_pending_actions.is_empty() {
                 for key in [
@@ -2168,8 +2441,8 @@ impl NativeChatView {
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_catch_up(cx);
-            self.flush_catch_up_stop(cx);
             self.sync_inbox_undo_toast(&before, cx);
+            self.take_back_ask_ticks(&before);
             self.sync_chat_extension_undo_toast(cx);
             self.sync_announcement();
             drop_off_main_thread(before, cx);
@@ -2200,6 +2473,16 @@ impl NativeChatView {
                 Some("composerClearExpected") => {
                     if request["params"]["text"].as_str() == Some(self.draft.as_str()) { self.replace_draft("",false,false,cx); }
                 }
+                // A tapped answer goes into the chat box, or what stood there comes back
+                // (gx-chat-core `questions/box_answers.rs`).
+                Some("composerSwapExpected") => {
+                    let placed = request["params"]["expected"].as_str() == Some(self.draft.as_str());
+                    if placed {
+                        let content = request["params"]["content"].as_str().unwrap_or_default();
+                        self.replace_draft(content,false,false,cx);
+                    }
+                    self.invoke(json!({"type":"boxAnswersPlaced","placed":placed,"text":self.draft}),cx);
+                }
                 Some("returnedPrompt") => self.invoke(json!({"type":"applyReturned","text":request["params"]["text"],"current":self.draft}),cx),
                 Some("composerInit") => {
                     let live_input = self
@@ -2214,15 +2497,28 @@ impl NativeChatView {
                             (self.draft_revision > 0 && !self.draft.is_empty())
                                 .then(|| self.draft.clone())
                         });
+                    let (local_draft, went_on_from_picture) = self.early_text(local_draft);
                     let entry = &request["params"]["entry"];
                     self.config.client_id = request["params"]["clientId"].as_str().unwrap_or_default().to_string();
                     self.draft_id = entry["version"]["draftId"].as_str().unwrap_or_default().to_string();
                     self.draft_revision = entry["version"]["revision"].as_u64().unwrap_or(1);
                     let restored = if entry["parked"] == true || entry["submitted"] == true { String::new() } else { entry["text"].as_str().unwrap_or_default().to_string() };
+                    self.holds_unshown_text = restored.is_empty() && !entry["text"].as_str().unwrap_or_default().trim().is_empty();
+                    self.stored_draft = ghostex_gx_chat_core::composer::view_drafts::StoredDraft::new(
+                        &restored,
+                        entry["updatedAt"].as_f64(),
+                        crate::app::gx_chat::now_millis() as f64,
+                    );
                     // Text that went in before the chat box was ready (typed keys or a review
-                    // comment pill) joins the restored draft the way a later one would.
+                    // comment pill) joins the restored draft.
                     let draft = match &local_draft {
-                        Some(local) => ghostex_gx_chat_core::composer::review_comments::append_to_draft(&restored, local),
+                        Some(local) if went_on_from_picture => local.clone(),
+                        Some(local) => ghostex_gx_chat_core::composer::view_drafts::join_early_text(
+                            &restored,
+                            entry["updatedAt"].as_f64(),
+                            local,
+                            crate::app::gx_chat::now_millis() as f64,
+                        ),
                         None => restored,
                     };
                     let current_text = live_input.as_deref().unwrap_or(self.draft.as_str());
@@ -2240,6 +2536,9 @@ impl NativeChatView {
                     self.invoke(json!({"type":"refreshComposerChrome","sessionId":self.config.session_id}), cx);
                     for action in std::mem::take(&mut self.staged_pending_actions) {
                         self.invoke(action, cx);
+                    }
+                    if let Some(words) = self.page_box_words.take() {
+                        self.page_box_restore(&words, cx);
                     }
                     cx.emit(NativeChatEvent::DraftState(self.draft.is_empty()));
                     cx.notify();
@@ -2259,6 +2558,9 @@ impl NativeChatView {
                 Some("submissionFailed") => {
                     self.pending_send = false;
                     self.invoke(json!({"type":"restoreSubmission","text":request["params"]["text"],"current":self.draft}),cx);
+                    if self.page_box_sent {
+                        cx.emit(NativeChatEvent::PageBox(super::page_box::PageBoxEvent::Failed));
+                    }
                 }
                 Some("draftReceived")
                     if request["method"]
@@ -2297,12 +2599,29 @@ impl NativeChatView {
                         });
                     }
                 }
+                Some("host") if self.take_page_box_request(request, cx) => {}
+                // Undo on a page sent from Catch up: what waits is dropped (catch_up_page.rs).
+                #[cfg(not(ghostex_web))]
+                Some("host") if request["method"] == "undoPage" => self.undo_catch_up_page(&request["params"], cx),
                 // The page card's picture (`page_card.rs`), which the view keeps for itself.
                 Some("host") if request["method"] == "pageThumbnail" => self.receive_page_thumbnail(&request["params"], cx),
                 // A work item Reply that did not go opens again with its words (reply_popover.rs).
                 Some("host") if request["method"] == "workReplyFailed" => self.reopen_failed_reply(&request["params"], cx),
                 // The offline-computer card's check and Retry name the chat's machine for the app
                 // (remote_conn/chat_computers.rs).
+                // The user's answer to what only they may allow, which the app gives as this
+                // computer's owner (owner_security/chat_asks.rs).
+                Some("host") if request["method"] == "answerOwnerAsk" => {
+                    let mut answer = request["params"].clone();
+                    answer["machineId"] = json!(self.config.machine_id);
+                    self.host("answerOwnerAsk", answer, cx)
+                }
+                // "In all chats" on an approval card (owner_security/skip_everywhere.rs).
+                Some("host") if request["method"] == "skipPermissionsOnThisComputer" => {
+                    let mut asked = request["params"].clone();
+                    asked["machineId"] = json!(self.config.machine_id);
+                    self.host("skipPermissionsOnThisComputer", asked, cx)
+                }
                 Some("host") if matches!(request["method"].as_str(), Some("checkComputer" | "reconnectComputer")) => {
                     self.host(request["method"].as_str().unwrap_or_default(), json!({"machineId": self.config.machine_id}), cx)
                 }
@@ -2337,8 +2656,10 @@ impl NativeChatView {
                     let caret_utf16 = request["params"]["caret"]
                         .as_u64()
                         .map(|caret| caret as usize);
+                    let (content, caret_utf16) =
+                        self.page_box_line_after_pick(content, caret_utf16);
                     self.replace_draft(
-                        content,
+                        &content,
                         request["method"] == "history",
                         request["params"]["preserveError"] == true,
                         cx,
@@ -2419,13 +2740,17 @@ impl NativeChatView {
         let diagnostic_session = format!("{}:{}", config.project_id, config.session_id);
         params.insert("projectId".into(), config.project_id.into());
         params.insert("sessionId".into(), config.session_id.into());
+        let before_message = params
+            .remove(crate::app::gx_chat::SAVE_BEFORE_MESSAGE)
+            .is_some();
         let params = Value::Object(params);
         let id = request["id"].clone();
         // A message's own call to gxserver: when it left after Enter and how long it took go in
         // the send log (send_watch.rs).
         let delivery_call = matches!(method, "sendSessionChatMessage" | "queueSessionChatPrompt")
             .then(|| (self.since_last_send_ms(), web_time::Instant::now()));
-        let task = cx.background_executor().spawn(async move {
+        let started_as = endpoint.clone();
+        let call = async move {
             let remote_unconnected = config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
                 && config.remote.is_none();
             if import_attachments {
@@ -2472,7 +2797,8 @@ impl NativeChatView {
                 }
             };
             super::rpc::request(remote, &endpoint, &params).await
-        });
+        };
+        let task = super::rpc::start(&started_as, before_message, cx.background_executor(), call);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -2792,7 +3118,6 @@ fn drain_card_disclosures(keys: &mut FoldKeys, card_prefix: &str) -> Vec<String>
 fn item_candidate_rows(item: &TranscriptItem) -> Vec<&Value> {
     match item {
         TranscriptItem::Message { message } => vec![message.as_ref()],
-        TranscriptItem::Summary { user, .. } => vec![user.as_ref()],
         TranscriptItem::Unknown(row) => vec![row],
         _ => Vec::new(),
     }

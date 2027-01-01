@@ -8,7 +8,10 @@ use std::{io::Read, path::Path, sync::mpsc, time::Duration};
 /// CDXC:AgentHooks 2026-10-09 WHY:
 /// Claude Code and Grok use PowerShell or Git Bash and take the statusline's space-free executable and single-quoted arguments. PowerShell startup exceeded these hooks' budgets even outside Ghostex.
 pub(crate) fn command(agent: &str, notify_path: &Path) -> String {
-    let executable = std::env::current_exe().unwrap_or_default();
+    let executable =
+        ghostex_paths::chat_link::plain_windows_path(std::env::current_exe().unwrap_or_default());
+    let notify_path_buf = ghostex_paths::chat_link::plain_windows_path(notify_path.to_path_buf());
+    let notify_path = notify_path_buf.as_path();
     let notify = notify_path.to_string_lossy();
     let quote = crate::platform::shell::powershell_single_quote;
     if agent == "codex" {
@@ -92,7 +95,8 @@ fn cmd_word(path: &Path) -> Option<String> {
 /// would read. `None` when the volume keeps no short names and the long path needs quoting.
 pub(crate) fn bare_command_path(path: &Path) -> Option<String> {
     use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let plain = ghostex_paths::chat_link::plain_windows_path(path.to_path_buf());
+    let wide: Vec<u16> = plain.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut buffer = vec![0u16; 1024];
     // SAFETY: `wide` is NUL-terminated and `buffer` holds `buffer.len()` UTF-16 units.
     let length = unsafe {
@@ -105,10 +109,13 @@ pub(crate) fn bare_command_path(path: &Path) -> Option<String> {
     if length == 0 || length >= buffer.len() {
         return None;
     }
-    let short = std::ffi::OsString::from_wide(&buffer[..length])
-        .into_string()
-        .ok()?
-        .replace('\\', "/");
+    let short = ghostex_paths::chat_link::plain_windows_path(std::path::PathBuf::from(
+        std::ffi::OsString::from_wide(&buffer[..length]),
+    ))
+    .into_os_string()
+    .into_string()
+    .ok()?
+    .replace('\\', "/");
     short
         .chars()
         .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, ':' | '/' | '.' | '_' | '~' | '-'))

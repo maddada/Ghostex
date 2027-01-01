@@ -11,6 +11,7 @@ use crate::app::window::popup_frame;
 use crate::app::window::snooze_picker::{
     SNOOZE_PICKER_HEIGHT, SNOOZE_PICKER_WIDTH, SnoozePicker, SnoozePickerAnswer, SnoozePickerLook,
 };
+use ghostex_gx_chat_core::extras::page_menu::PageAction;
 use ghostex_gx_protocol::snooze::SnoozeFor;
 use gpui::{
     AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement as _, Pixels, Render,
@@ -35,7 +36,7 @@ impl SnoozePopover {
     fn dismiss(&mut self, cx: &mut Context<Self>) {
         let page = self.page.clone();
         cx.defer(move |cx| {
-            let _ = page.update(cx, |page, cx| page.close_snooze_popover(cx));
+            let _ = page.update(cx, |page, cx| page.close_window_over(cx));
         });
     }
 }
@@ -66,6 +67,24 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
+    /// Whether a small window that takes the keyboard is open over this page: the picker, or the
+    /// Share link popover (window/share_link_popover.rs).
+    pub(super) fn has_window_over(&self, cx: &gpui::App) -> bool {
+        self.snooze_popover.is_some()
+            || crate::app::window::share_link_popover::share_link_popover_is_open(cx)
+    }
+
+    /// Closes that window, if there is one, and says whether there was. Escape and a press beside
+    /// it close it alone, never this page under it.
+    pub(super) fn close_window_over(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.snooze_popover.is_none() {
+            return crate::app::window::share_link_popover::close_share_link_popover(cx);
+        }
+        crate::app::window::menu_press::note_menu_closed(super::more_menu::MORE_BUTTON);
+        self.close_snooze_popover(cx);
+        true
+    }
+
     /// The picker's answer: the picked end snoozes the page, Back shows the lengths again.
     fn snooze_popover_answered(
         &mut self,
@@ -79,7 +98,7 @@ impl GpuiVisualPageModalWindow {
             return;
         }
         self.more_menu = Some(OpenMoreMenu {
-            snooze: true,
+            open: Some(PageAction::Snooze),
             ..menu
         });
         self.show_more_menu(cx);

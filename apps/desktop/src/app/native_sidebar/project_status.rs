@@ -1,27 +1,12 @@
+pub(crate) use super::commit_lines::{
+    commit_lines, compact_count, project_diff_additions_color, project_diff_deletions_color,
+};
 use super::{appearance::SidebarAppearance, model::NativeSidebarGroup};
 use crate::app::helpers::chrome_color;
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::h_flex;
 use serde_json::Value;
-
-/// The project header's "+N" (added lines) and "-N" (removed lines) colours, which the sidebar's
-/// link badge and the chat's Links pill take too (link_chips.rs `session_link_badge_color`).
-pub(crate) fn project_diff_additions_color() -> gpui::Rgba {
-    chrome_color(0x9cc894, 0x2a7a3a)
-}
-
-pub(crate) fn project_diff_deletions_color() -> gpui::Rgba {
-    chrome_color(0xdca8a4, 0xc43a42)
-}
-
-/// CDXC:Titlebar 2026-11-25 DECISION:
-/// User: big numbers read the same everywhere: 1000 and up read 7.3k, 10000 and up 13k, in the
-/// project header's "+N -N", the header's Commit pill and the header ⋯ menu's Commit row, with no
-/// 9999 cap. The chat core's one compact-number formatter (the context-usage numbers use it too).
-pub(crate) fn compact_count(value: u64) -> String {
-    ghostex_gx_chat_core::menus::context::usage::format_context_tokens(Some(value as f64))
-}
 
 /// The opacity the project header draws its diff numbers at (the 2026-09-22 decision below).
 pub(crate) const PROJECT_DIFF_OPACITY: f32 = 0.7;

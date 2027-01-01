@@ -9,8 +9,8 @@
 //! (Q413, was one hour, at most 12), shows 5 rows then a way into a full history window (Q412 C),
 //! gives each row the same kind icon as the open Needs you rows in green with a denied approval
 //! staying red (Q414 B), and a click opens the same panel as an open ask, marked answered and
-//! read only (pages open as themselves, locked; forms in the Resources modal). Nothing in it can be
-//! changed or sent again.
+//! read only (pages open as themselves, locked; forms in the Resources modal). What its menu still
+//! does since 2026-12-28 is in `recent_menu.rs`, with the user's words.
 //!
 //! CDXC:Coordinators 2026-12-08 DECISION:
 //! User, dropping the "Marked 1 status seen · Undo" toast: "i want to be able to mark as unread
@@ -18,10 +18,12 @@
 //! that can come back carries `markUnread` (`markInboxUnread`): the computer's ⋯ and right-click
 //! menu and the phone's long press show Mark as unread, which puts it back where it was, unread,
 //! on every client through gxserver: a status under Statuses (a page un-seen and un-opened, a
-//! to-do style status unseen), a to-do (answered, done or not needed, which now also waits in
+//! to-do style status unseen), a to-do (answered, done or dismissed, which now also waits in
 //! Recent) open again under Pings or Blocked. An answered question, form, work item ask or
-//! approval has already reached the agent and a finished work item is done, so they carry none.
+//! approval has already reached the agent and a finished work item is done, so they carry none:
+//! a question's other answers are Change my answer (`recent_menu.rs`).
 
+use ghostex_gx_protocol::answer_with_note;
 use serde_json::{json, Value};
 
 /// How long an answered ask, to-do, page, form or approval stays in Recent.
@@ -56,8 +58,9 @@ pub fn outcome(answer: &str) -> String {
 /// The read-only view of an answered question or to-do: its choices with the ones the reader
 /// picked marked, and the words they typed instead of a pick (`said`). `answer` is the answer as
 /// stored. A typed Reply is stored as the answer itself, so an answer that is not one of the
-/// choices (or a comma-joined set of them, for a pick-several ask) reads as typed words.
-pub fn read_only(labels: &[String], answer: &str) -> Value {
+/// choices (or a comma-joined set of them, for a pick-several ask) reads as typed words. `note` is
+/// what they wrote beside a pick, shown in the same place.
+pub fn read_only(labels: &[String], answer: &str, note: &str) -> Value {
     let answer = answer.trim();
     let picked: Vec<&str> = if answer.is_empty() {
         Vec::new()
@@ -75,9 +78,9 @@ pub fn read_only(labels: &[String], answer: &str) -> Value {
         .iter()
         .any(|word| answer.eq_ignore_ascii_case(word));
     let said = if picked.is_empty() && !generic {
-        answer
+        answer_with_note(answer, note)
     } else {
-        ""
+        note.to_string()
     };
     json!({
         "choices": labels
@@ -85,7 +88,7 @@ pub fn read_only(labels: &[String], answer: &str) -> Value {
             .map(|label| json!({ "label": label, "picked": picked.contains(&label.as_str()) }))
             .collect::<Vec<_>>(),
         "said": said,
-        "answer": answer,
+        "answer": answer_with_note(answer, note),
     })
 }
 

@@ -57,7 +57,7 @@ pub struct MenuItem {
     /// The second line of an agent launcher account row.
     pub detail: Option<String>,
     pub suffix: Option<String>,
-    /// A small chip after the label ("New" on Import Chats...).
+    /// A small chip after the label ("main" on a project's main folder).
     pub tag: Option<String>,
     pub image_data_url: Option<String>,
     pub agent_icon: Option<String>,
@@ -80,10 +80,14 @@ pub struct MenuItem {
     pub danger: bool,
     /// The row asks "Are you sure?" in its own place before it runs (crate::confirm_in_place).
     pub confirm: bool,
+    /// What the armed row asks, when it says more than "Are you sure?".
+    pub confirm_label: Option<&'static str>,
     pub separator: bool,
     /// Snooze's Custom…: the renderer shows its picker in the panel and runs `command` with the end
     /// picked there (gx-protocol `snooze::with_custom_end`).
     pub custom: bool,
+    /// The row is never cut short: the menu grows past the sidebar's side for it.
+    pub whole: bool,
     /// `presentation: 'page'`: the submenu replaces the panel rather than opening beside it.
     pub page: bool,
     /// `presentation: 'beside'`: the submenu opens beside the menu, level with this row, where
@@ -96,12 +100,17 @@ pub struct MenuItem {
     /// The hotkey action id (`ghostex-hotkeys.ts`) that runs the same action; the renderer shows
     /// its current binding in the button's tooltip.
     pub hotkey: Option<String>,
+    /// The letter that picks this row in every language, instead of one its label earns it
+    /// (crate::menu_letters). No other row of the menu gets it.
+    pub letter: Option<char>,
     /// Text behind an (i) icon at the row's end, shown as a tooltip while it is hovered (a tap
     /// shows it on the phone).
     pub info: Option<String>,
     /// A project or group header's button that starts a session there (`startsSession`): with
     /// Always show new session on headers on, the header draws these at rest, not only on hover.
     pub starts_session: bool,
+    /// On a panel's first row: the panel has a filter field, with this placeholder.
+    pub search: Option<&'static str>,
 }
 
 impl MenuItem {
@@ -113,6 +122,18 @@ impl MenuItem {
             command: Some(command),
             ..Self::default()
         }
+    }
+
+    /// Copy Path, naming the other computer the path is on (crate::copy_path). The name is what
+    /// the row is there to say, so a narrow sidebar doesn't cut it.
+    pub(crate) fn copy_path(computer: Option<&str>, command: MenuCommand) -> Self {
+        Self::row(&crate::copy_path::copy_path_row(computer), "copy", command)
+            .with_whole(computer.is_some())
+    }
+
+    pub(crate) fn with_whole(mut self, whole: bool) -> Self {
+        self.whole = whole;
+        self
     }
 
     /// A row with a label and a submenu.
@@ -176,6 +197,11 @@ impl MenuItem {
         self
     }
 
+    pub(crate) fn with_letter(mut self, letter: char) -> Self {
+        self.letter = Some(letter);
+        self
+    }
+
     /// A header button that starts a session (`starts_session`).
     pub(crate) fn starting_session(mut self) -> Self {
         self.starts_session = true;
@@ -232,6 +258,8 @@ impl MenuItem {
         text("menuOwner", &self.menu_owner);
         text("hotkey", &self.hotkey);
         text("info", &self.info);
+        text("letter", &self.letter.map(String::from));
+        text("confirmLabel", &self.confirm_label.map(String::from));
         let mut flag = |key: &str, value: bool| {
             if value {
                 object.insert(key.to_string(), Value::Bool(true));
@@ -245,6 +273,7 @@ impl MenuItem {
         flag("separator", self.separator);
         flag("custom", self.custom);
         flag("primary", self.primary);
+        flag("whole", self.whole);
         flag("badge", self.badge);
         flag("startsSession", self.starts_session);
         // Always present: see the type's comment. A refresh of an open panel reads these two and
@@ -266,6 +295,12 @@ impl MenuItem {
             object.insert(
                 "menuStyle".to_string(),
                 Value::String("agentLauncher".to_string()),
+            );
+        }
+        if let Some(placeholder) = self.search {
+            object.insert(
+                "search".to_string(),
+                serde_json::json!({ "placeholder": placeholder, "startsFirst": true }),
             );
         }
         if let Some(split) = self.split {

@@ -107,7 +107,7 @@ pub(crate) fn answer(
             return Err((
                 403,
                 format!(
-                    "{here} asks for Touch ID, Windows Hello or your password before an Approve (Settings › Permissions), and this approval came without it, so the link back was not approved. Approve its card on {here}, or on a phone paired with it."
+                    "{here} asks for Touch ID, Windows Hello or your password before an Approve (Settings › Agent Permissions), and this approval came without it, so the link back was not approved. Approve its card on {here}, or on a phone paired with it."
                 ),
             ));
         }
@@ -237,6 +237,7 @@ pub(crate) fn approve_if_owner_approved(
         now_ms,
         false,
         &[ghostex_gx_protocol::approval::UNDERSTANDS_SERVER_LINK.to_string()],
+        None,
     ) else {
         return false;
     };

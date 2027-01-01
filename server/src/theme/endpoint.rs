@@ -5,7 +5,7 @@
 //! read), `set` (`changes: {key: value}`, saved as one change), `undo` and `redo` (`change`, else
 //! the newest one that can be), `history` (the kept changes, newest first) and `change` (one,
 //! for its card). The community themes' ops (`communityList`, `communityApply`,
-//! `communityPreview`, `communityArt`, `communitySubmit`) are in community.rs and
+//! `communityPreview`, `communityArt`, `communityThumbnail`, `communitySubmit`) are in community.rs and
 //! community_submit.rs.
 //!
 //! CDXC:Theming 2026-11-14 DECISION:
@@ -653,6 +653,7 @@ const SAVED_THEME_EXCLUDED: &[&str] = &[
     "windowGlassVideoDark",
     "windowGlassVideoLight",
     "terminalBackgroundImage",
+    "popUpSeconds",
 ];
 
 /// Settings a look is made of that have no row of their own (matches `WITHOUT_ROWS` in
@@ -690,6 +691,12 @@ async fn save_current_theme(
                     .collect()
             })
             .unwrap_or_default();
+    // The terminal's colours are on Settings > Terminal, and still part of a theme.
+    keys.extend(
+        ghostex_settings_catalog::terminal_look::TERMINAL_THEME_KEYS
+            .iter()
+            .map(|key| (*key).to_string()),
+    );
     keys.retain(|key| !SAVED_THEME_EXCLUDED.contains(&key.as_str()));
     keys.extend(SAVED_THEME_EXTRA_KEYS.iter().map(|key| (*key).to_string()));
     let mut snapshot = Map::new();
@@ -772,6 +779,7 @@ pub(crate) async fn handle_theme_http(
         "communityApply" => community::apply(&state, &caller, &params).await,
         "communityPreview" => community::file(&state, &params, FileKind::Preview).await,
         "communityArt" => community::file(&state, &params, FileKind::Artwork).await,
+        "communityThumbnail" => community::thumbnail(&state, &params).await,
         "communitySubmit" => community_submit::submit(&state, &params).await,
         "undo" => undo_or_redo(&state, &caller, &params, true).await,
         "redo" => undo_or_redo(&state, &caller, &params, false).await,

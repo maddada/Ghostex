@@ -23,6 +23,8 @@ export interface App {
 	inputPaused: boolean;
 	/** Whether clipboard sync is permitted for this lease (defaults true for older servers). */
 	clipboardEnabled: boolean;
+	/** Ghostex: the person shares no clipboard from this computer (`clipboardHost`). */
+	clipboardUnshared: boolean;
 	/** A paste went out as the shortcut alone, because clipboard sync is off. */
 	onClipboardRefused?: () => void;
 	/** CSS px the window around the page covers at its top (host.ts). */

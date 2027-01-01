@@ -8,7 +8,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::os_cli::cua_driver_status::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::spaceo_job::*;
+use crate::app::helpers::os_cli::tool_permissions::*;
+#[cfg(any(target_os = "windows", test))]
+use crate::app::helpers::project::open_target_scan::*;
 
 const SPACEO_LATEST_RELEASE_URL: &str = "https://github.com/ParthJadhav/SpaceO/releases/latest";
 /// How long a successful latest-release answer is reused, like cua-driver's own update cache.
@@ -24,15 +32,24 @@ pub(crate) fn gpui_spaceo_supported() -> bool {
         {
             // `hw.optional.arm64` stays 1 under Rosetta, where the build's own arch would say x86_64.
             let apple_silicon = gpui_sysctl_int("hw.optional.arm64") == Some(1);
-            let major = gpui_sysctl_text("kern.osproductversion")
-                .and_then(|version| version.split('.').next()?.parse::<u32>().ok());
-            apple_silicon && major.is_some_and(|major| major >= 14)
+            apple_silicon && gpui_macos_version().is_some_and(|macos| macos.major >= 14)
         }
         #[cfg(not(target_os = "macos"))]
         {
             false
         }
     })
+}
+
+/// This Mac's macOS version, such as 27.3; `None` elsewhere.
+pub(crate) fn gpui_macos_version() -> Option<ghostex_gx_protocol::remote_screen::MacosVersion> {
+    #[cfg(target_os = "macos")]
+    {
+        let version = gpui_sysctl_text("kern.osproductversion")?;
+        ghostex_gx_protocol::remote_screen::MacosVersion::parse(&version)
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 #[cfg(target_os = "macos")]
@@ -200,7 +217,7 @@ fn gpui_spaceo_latest_version(fresh: bool) -> Option<String> {
 }
 
 /// Numeric `MAJOR.MINOR.PATCH` comparison; a part that is not a number counts as 0.
-fn gpui_compare_release_versions(left: &str, right: &str) -> std::cmp::Ordering {
+pub(crate) fn gpui_compare_release_versions(left: &str, right: &str) -> std::cmp::Ordering {
     let parts = |version: &str| -> Vec<u64> {
         version
             .split(['.', '-', '+'])
@@ -232,11 +249,6 @@ pub(crate) fn gpui_spaceo_status_fields(status: &GpuiSpaceoStatus) -> serde_json
         "spaceoLatestVersion": status.latest_version,
         "spaceoUpdateAvailable": status.update_available,
         "spaceoInstallCommand": GPUI_SPACEO_INSTALL_COMMAND,
-        "spaceoDaemonRunning": status.permissions.daemon_running,
-        "spaceoPermissionApp": status.permissions.permission_app,
-        "spaceoAccessibilityPermission": status.permissions.accessibility.as_str(),
-        "spaceoScreenRecordingPermission": status.permissions.screen_recording.as_str(),
-        "spaceoRestarting": gpui_spaceo_restarting(),
         "spaceoHealth": status.health,
     })
 }

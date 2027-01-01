@@ -26,6 +26,7 @@ pub fn parse_shell(script: &str) -> Vec<ShellCommand> {
     Reader {
         chars: &chars,
         at: 0,
+        nesting: 0,
     }
     .script(false)
 }
@@ -81,7 +82,12 @@ struct PendingHeredoc {
 struct Reader<'a> {
     chars: &'a [char],
     at: usize,
+    nesting: usize,
 }
+
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// A substitution inside a substitution is read by recursion, and a stack overflow ends the whole app (or gxserver), not one command. A command of a few thousand nested `$(` (a fuzzing payload, a generated file) overflowed it, so past this depth a `$(` is plain text.
+const MAX_SUBSTITUTION_NESTING: usize = 64;
 
 impl Reader<'_> {
     fn peek(&self) -> Option<char> {
@@ -283,7 +289,12 @@ impl Reader<'_> {
     fn substitution(&mut self) -> String {
         let start = self.at;
         self.at += 2;
+        if self.nesting >= MAX_SUBSTITUTION_NESTING {
+            return "$(".to_string();
+        }
+        self.nesting += 1;
         let inner = self.script(true);
+        self.nesting -= 1;
         if let [command] = inner.as_slice() {
             if command.words == ["cat"] {
                 if let Some(body) = &command.heredoc {

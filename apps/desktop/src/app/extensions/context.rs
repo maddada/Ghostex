@@ -1,10 +1,14 @@
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::runtime_state::*;
+use crate::cef;
 
 use super::{GpuiExtensionPlacement, GpuiExtensionSurfaceContext};
 
 impl GhostexGpuiApp {
     pub(crate) fn extension_launch_context_value(&self) -> serde_json::Value {
-        let snapshot = self.latest_sidebar_project_snapshot.as_ref();
+        let snapshot = self.view_project_snapshot();
         let project_id = snapshot
             .and_then(|snapshot| snapshot.active_project_id.as_ref())
             .map(|id| id.0.as_str());
@@ -37,6 +41,30 @@ impl GhostexGpuiApp {
         GpuiExtensionSurfaceContext {
             placement,
             start_session: self.active_extension_session_details(),
+            is_view: false,
+            is_sidebar_page: false,
+        }
+    }
+
+    pub(crate) fn extension_view_context(&self) -> GpuiExtensionSurfaceContext {
+        GpuiExtensionSurfaceContext {
+            is_view: true,
+            ..self.extension_surface_context(GpuiExtensionPlacement::View)
+        }
+    }
+
+    /// The project an extension's page is told of, and runs its commands in. A view's is the one of
+    /// its pane (`in_view_scope`), and Classic's own while its page has no pane: such a page can go
+    /// on working out of sight while Flow shows another project. Any other page goes by the project
+    /// on screen.
+    pub(super) fn extension_page_project(
+        &self,
+        surface: &GpuiExtensionSurfaceContext,
+    ) -> Option<&GpuiProjectSnapshot> {
+        if surface.is_view {
+            self.latest_sidebar_project_snapshot.as_ref()
+        } else {
+            self.view_project_snapshot()
         }
     }
 
@@ -45,15 +73,22 @@ impl GhostexGpuiApp {
         surface: &GpuiExtensionSurfaceContext,
     ) -> serde_json::Value {
         let active_session = self.active_extension_session_details();
-        let project_id = self
-            .latest_sidebar_project_snapshot
-            .as_ref()
+        let snapshot = self.extension_page_project(surface);
+        let project_id = snapshot
             .and_then(|snapshot| snapshot.active_project_id.as_ref())
             .map(|id| id.0.as_str());
         let project_metadata = project_id.and_then(|id| self.extension_projects.get(id));
-        let snapshot = self.latest_sidebar_project_snapshot.as_ref();
+        let active_space_id = self
+            .gx_store
+            .sidebar_list
+            .view()
+            .spaces
+            .iter()
+            .find(|space| space.selected)
+            .map(|space| space.id.as_str());
         serde_json::json!({
             "activeSession": active_session,
+            "activeSpaceId": active_space_id,
             "startSession": surface.start_session,
             "project": {
                 "name": project_metadata
@@ -81,11 +116,9 @@ impl GhostexGpuiApp {
             .cloned()
     }
 
-    pub(crate) fn broadcast_extension_context_changes(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn send_context_to_extension_views(&mut self, cx: &mut gpui::Context<Self>) {
         let view_message = cef::sidebar_bridge_manifest::extension_bridge_context_changed_message(
-            self.extension_context_payload(
-                &self.extension_surface_context(GpuiExtensionPlacement::View),
-            ),
+            self.extension_context_payload(&self.extension_view_context()),
         );
         let view_surfaces = self
             .project_workarea_runtime_cef_surfaces
@@ -108,6 +141,13 @@ impl GhostexGpuiApp {
                 surface.dispatch_extension_bridge_message(&view_message);
             });
         }
+    }
+
+    pub(crate) fn broadcast_extension_context_changes(&mut self, cx: &mut gpui::Context<Self>) {
+        self.send_context_to_extension_views(cx);
+        self.send_context_to_extension_web_blocks(cx);
+        // Each pane of Flow hears of its own project.
+        self.for_each_extension_pane(|app, _| app.send_context_to_extension_views(cx));
 
         if let Some(panel) = self
             .titlebar_extension_popup

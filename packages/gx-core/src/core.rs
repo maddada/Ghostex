@@ -11,6 +11,7 @@ use crate::change::{ChangeSummary, IgnoredReason};
 use crate::connection::ConnectionUpdate;
 use crate::focus::{ExternalFocusUpdate, FocusOutcome, FocusState};
 use crate::keys::{MachineId, ProjectKey, SessionKey};
+use crate::main_coordinators::ProjectJoining;
 use crate::overlay::SessionPatch;
 use crate::presentation_store::{PresentationStore, SideStateUpdate, SnapshotOrigin};
 use crate::selectors::{Loadable, TabDirection, TabSession};
@@ -50,6 +51,13 @@ pub enum Intent {
     SetSideState {
         machine: MachineId,
         update: Box<SideStateUpdate>,
+    },
+    /// Show project groups or Spaces changed on another computer until it publishes them; `ends`
+    /// when that failed or had its time.
+    EditDocument {
+        machine: MachineId,
+        document: Box<SideStateUpdate>,
+        ends: bool,
     },
     /// The host reports the exact set of sessions that own a pane.
     SetVisibleSessions {
@@ -93,6 +101,21 @@ pub enum Intent {
     UnhideProject {
         project: ProjectKey,
     },
+    /// Show a project's new name until its computer publishes it.
+    RenameProject {
+        project: ProjectKey,
+        title: String,
+    },
+    /// That rename failed.
+    TakeBackProjectRename {
+        project: ProjectKey,
+        title: String,
+    },
+    /// Say on a session's row what is being done to it, or that it is over.
+    ShowRowWork {
+        session: SessionKey,
+        work: Option<crate::RowWork>,
+    },
     /// Show an optimistic lifecycle or activity value until the daemon reports it, reports
     /// something newer, or the patch expires.
     PatchSession {
@@ -102,6 +125,11 @@ pub enum Intent {
     /// The request a patch anticipated failed.
     ClearSessionPatch {
         session: SessionKey,
+    },
+    /// The request that showed `refused` failed: only what it showed goes.
+    TakeBackSessionPatch {
+        session: SessionKey,
+        refused: SessionPatch,
     },
     /// The user saw the session: acknowledge its attention now, or once it has been visible for
     /// the minimum time (`attention.rs`).
@@ -126,11 +154,6 @@ pub enum Intent {
     ReorderProjectSessions {
         project: ProjectKey,
         session_ids: Vec<String>,
-    },
-    /// The `sidebarOrder` each session takes from a Unified sidebar pinned reorder, written
-    /// locally before the pin calls are awaited so the cards move under the user's finger.
-    SetSessionSidebarOrders {
-        orders: Vec<(SessionKey, i64)>,
     },
 }
 
@@ -274,19 +297,20 @@ pub enum Effect {
         session: SessionKey,
         on_screen: bool,
     },
-    /// A live delta moved a session of this computer into unacknowledged attention: play the
-    /// configured sound (`needsYouSound` when `needs_you` is true, else `completionSound`) unless
-    /// the user turned it off.
+    /// A live delta moved a session of this or a connected computer into unacknowledged attention:
+    /// play the configured sound (`needsYouSound` when `needs_you` is true, else
+    /// `completionSound`) unless the user turned it off.
     SessionAttentionRaised {
         session: SessionKey,
         needs_you: bool,
     },
-    /// A live delta showed a session of this computer newly stuck (gxserver's `stuckSince`): play
-    /// the not-moving sound and show a banner unless the user turned those off.
+    /// A live delta showed a session of this or a connected computer newly stuck (gxserver's
+    /// `stuckSince`): play the not-moving sound and show a banner unless the user turned those
+    /// off.
     SessionStuckRaised { session: SessionKey },
-    /// A live delta showed a session of this computer newly blocked (gxserver's `blockedSince`:
-    /// out of usage on every account, or an error recovery could not get past): play the
-    /// not-moving sound and show a banner with `reason` unless the user turned those off.
+    /// A live delta showed a session of this or a connected computer newly blocked (gxserver's
+    /// `blockedSince`: out of usage on every account, or an error recovery could not get past):
+    /// play the not-moving sound and show a banner with `reason` unless the user turned those off.
     SessionBlockedRaised { session: SessionKey, reason: String },
     /// Persist the user's last selected session of a project (it must survive restarts, and the
     /// project being closed and reopened).
@@ -335,6 +359,45 @@ impl Core {
         Self::default()
     }
 
+    /// A core for one look at these computers' lists, each with its server id. It holds what
+    /// [`Event::SnapshotRead`] and a live connection leave in the store, and follows nothing after.
+    ///
+    /// CDXC:Islands 2026-12-26 WHY:
+    /// gxserver works out Flow's list this way. Through [`Core::handle`] it also carried the code
+    /// for every other event (stream frames, clicks, notices), 0.4 MB that never ran there.
+    pub fn reading(
+        computers: impl IntoIterator<Item = (MachineId, String, PresentationSnapshot)>,
+        now_ms: u64,
+    ) -> Self {
+        let mut core = Self::default();
+        for (machine, server_id, snapshot) in computers {
+            core.presentation
+                .apply_snapshot(&machine, &server_id, snapshot, SnapshotOrigin::Read);
+            core.presentation
+                .apply_connection(&machine, ConnectionUpdate::Live, now_ms);
+        }
+        core.presentation
+            .settle_main_coordinators(&mut ChangeSummary::default());
+        core.focus.reconcile(&core.presentation);
+        core
+    }
+
+    /// Says which of the computers of [`Core::reading`] are away now: their lists are the last seen.
+    pub fn mark_away(&mut self, away: &[MachineId]) {
+        for machine in away {
+            let lost = ConnectionUpdate::Lost { error: None };
+            self.presentation.apply_connection(machine, lost, 0);
+        }
+        self.presentation
+            .settle_main_coordinators(&mut ChangeSummary::default());
+    }
+
+    /// Sets which projects the lists draw as one, whenever Settings may have changed. Returns the
+    /// rows whose mark as main coordinator moved with it.
+    pub fn set_project_joining(&mut self, joining: ProjectJoining) -> ChangeSummary {
+        self.presentation.set_project_joining(joining)
+    }
+
     pub fn presentation(&self) -> &PresentationStore {
         &self.presentation
     }
@@ -376,7 +439,7 @@ impl Core {
         };
         // The same two follow-ups a frame gets, so a seeded machine cannot leave focus or the tab
         // generation behind, and its effects reach the host rather than being dropped here.
-        self.settle_after_change(&mut output);
+        self.settle_after_change(&mut output, 0);
         output
     }
 
@@ -453,6 +516,14 @@ impl Core {
             Event::Frame { machine, frame } => {
                 matches!(**frame, ServerEvent::PresentationDelta(_)).then(|| machine.clone())
             }
+            // Linked computers (`gx_store/linked.rs`) poll `/api/readPresentationSnapshot`
+            // instead of keeping a WebSocket stream. First connect and reconnect run before
+            // `ConnectionUpdate::Live`, so only a poll while already live raises live alerts.
+            Event::SnapshotRead { machine, .. }
+                if self.is_live(machine) && self.presentation.loaded_live(machine).is_some() =>
+            {
+                Some(machine.clone())
+            }
             _ => None,
         };
         match event {
@@ -491,7 +562,7 @@ impl Core {
                 output.changes.cloud_boxes_changed = self.cloud_boxes.replace_all(boxes);
             }
         }
-        self.settle_after_change(&mut output);
+        self.settle_after_change(&mut output, now_ms);
         crate::attention::acknowledge_threads_of_focused_coordinator(
             &self.attention,
             &self.presentation,
@@ -513,7 +584,20 @@ impl Core {
     /// focus if anything changed, and advance the tab generation if a tab list did. One function
     /// rather than two copies, because a seed that skipped either would leave focus naming a row
     /// nobody holds and a tab strip drawing a list that moved.
-    fn settle_after_change(&mut self, output: &mut Output) {
+    fn settle_after_change(&mut self, output: &mut Output, now_ms: u64) {
+        let changes = &output.changes;
+        if !(changes.sessions_changed.is_empty()
+            && changes.sessions_removed.is_empty()
+            && changes.projects_changed.is_empty()
+            && changes.projects_removed.is_empty()
+            && changes.machines_reloaded.is_empty()
+            && changes.connection_changed.is_empty())
+        {
+            self.presentation
+                .settle_main_coordinators(&mut output.changes);
+            self.presentation
+                .settle_waiting_rows(&mut output.changes, now_ms);
+        }
         if let Some(pending) = self.pending_focus.as_ref() {
             let still_pending = self
                 .presentation
@@ -634,7 +718,11 @@ impl Core {
                     None,
                     SideStateUpdate::ExtensionPanels(frame.extension_panels),
                     output,
-                )
+                );
+                if frame.extensions_changed {
+                    output.changes.side_state.installed_extensions = true;
+                    output.changes.ignored = None;
+                }
             }
             ServerEvent::ChatExtensionsChanged(frame) => {
                 let frame = *frame;
@@ -856,6 +944,13 @@ impl Core {
                     .presentation
                     .apply_side_state(&machine, "", None, *update);
             }
+            Intent::EditDocument {
+                machine,
+                document,
+                ends,
+            } => {
+                output.changes = self.presentation.edit_document(&machine, *document, ends);
+            }
             Intent::SetVisibleSessions { sessions } => {
                 let focus = self.focus.set_visible_sessions(sessions, now_ms);
                 self.note_focus(focus, output);
@@ -929,11 +1024,25 @@ impl Core {
             Intent::UnhideProject { project } => {
                 output.changes = self.presentation.unhide_project(&project);
             }
+            Intent::RenameProject { project, title } => {
+                output.changes = self.presentation.rename_project(&project, &title);
+            }
+            Intent::ShowRowWork { session, work } => {
+                output.changes = self.presentation.set_row_work(&session, work);
+            }
+            Intent::TakeBackProjectRename { project, title } => {
+                output.changes = self.presentation.take_back_project_rename(&project, &title);
+            }
             Intent::PatchSession { session, patch } => {
                 output.changes = self.presentation.patch_session(&session, patch);
             }
             Intent::ClearSessionPatch { session } => {
                 output.changes = self.presentation.clear_session_patch(&session);
+            }
+            Intent::TakeBackSessionPatch { session, refused } => {
+                output.changes = self
+                    .presentation
+                    .take_back_session_patch(&session, &refused);
             }
             Intent::AcknowledgeAttention { session } => crate::attention::acknowledge(
                 &mut self.attention,
@@ -974,9 +1083,6 @@ impl Core {
                 output.changes = self
                     .presentation
                     .reorder_project_sessions(&project, &session_ids);
-            }
-            Intent::SetSessionSidebarOrders { orders } => {
-                output.changes = self.presentation.set_session_sidebar_orders(&orders);
             }
         }
     }

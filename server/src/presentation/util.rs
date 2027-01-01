@@ -79,7 +79,7 @@ pub(crate) fn custom_agent_display_name(
 ) -> Option<String> {
     let agent_id = string_field(session, "agentId")?;
     let agent_id = agent_id.trim();
-    if !agent_id.starts_with("custom-") {
+    if !ghostex_gx_protocol::agent_presets::is_agent_configuration_id(agent_id) {
         return None;
     }
     project
@@ -97,6 +97,10 @@ pub(crate) fn custom_agent_display_name(
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .or_else(|| {
+            // Neon Hub has a name of its own, not OpenCode's.
+            if let Some(name) = crate::sidebar_hud::default_agent_name(agent_id) {
+                return Some(name.to_string());
+            }
             let icon = session_agent_icon(project, session)?;
             let base = crate::agents::default_agent_icon_to_id(&icon)?;
             crate::sidebar_hud::default_agent_name(base).map(str::to_string)
@@ -113,7 +117,10 @@ pub(crate) fn session_agent_name(project: Option<&Value>, session: &Value) -> Op
     let agent_id = string_field(session, "agentId").unwrap_or_default();
     let agent_id = agent_id.trim();
     read_runtime_text(session, "agentName")
-        .filter(|name| !(is_custom_agent_id(agent_id) && name.eq_ignore_ascii_case(agent_id)))
+        .filter(|name| {
+            !(ghostex_gx_protocol::agent_presets::is_agent_configuration_id(agent_id)
+                && name.eq_ignore_ascii_case(agent_id))
+        })
         .filter(|name| !is_custom_agent_id(name))
         .or_else(|| custom_agent_display_name(project, session))
 }

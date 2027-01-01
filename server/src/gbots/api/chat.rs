@@ -79,8 +79,13 @@ pub(crate) fn check_agent(
     match family {
         Some("claude") => Ok(()),
         Some("codex") if !cfg!(windows) => Ok(()),
+        // Drawn in the app's language through packages/i18n/src/sent.rs: change both together.
+        _ if cfg!(windows) => Err(DomainStateError::bad_request(format!(
+            "On Windows, the Bot API works only with a GBot on Claude Code. Change the agent {} runs on in its Profile, then try again.",
+            bot.name
+        ))),
         _ => Err(DomainStateError::bad_request(format!(
-            "The Bot API needs a GBot on Claude Code or Codex, which Ghostex can keep out of your secret folders. Move {} to one of them in its Profile first.",
+            "The Bot API works only with a GBot on Claude Code or Codex. Change the agent {} runs on in its Profile, then try again.",
             bot.name
         ))),
     }

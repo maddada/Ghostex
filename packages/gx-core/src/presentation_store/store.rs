@@ -1,7 +1,8 @@
 //! The store and its per-machine entries.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use ghostex_gx_protocol::{
     CustomSessionTagsState, PresentationSession, SidebarProjectCollectionsState,
@@ -12,6 +13,7 @@ use serde_json::Value;
 use super::loaded::LoadedPresentation;
 use crate::connection::ConnectionState;
 use crate::keys::MachineId;
+use crate::main_coordinators::{ComputersMain, ProjectJoining};
 use crate::overlay::{Overlays, PendingSession, SessionPatch};
 
 /// The side-state documents of one machine. `None` means the daemon never published that
@@ -68,10 +70,21 @@ pub struct MachinePresentation {
     /// Full domain project rows by project id, as far as the store has seen them (deltas carry
     /// one; the host can load the full list). Kept loose until a narrow typed view is needed.
     pub(crate) domain_projects: BTreeMap<String, Value>,
+    /// Shared `Arc<str>` copies of validated custom project icon data URLs extracted from
+    /// `domain_projects`, updated whenever `domain_projects` changes so `build_project_meta`
+    /// shares icons by `Arc::clone` instead of copying base64 strings across hundreds of projects.
+    pub(crate) domain_project_icons: HashMap<String, Arc<str>>,
     pub(crate) connection: ConnectionState,
     /// A resubscribe was requested and no stream snapshot has answered it yet. Keeps the core from
     /// asking again for every frame it has to ignore in the meantime.
     pub(crate) resubscribe_requested: bool,
+    /// This computer's main coordinators, as (project, session), whose project has its one main
+    /// coordinator elsewhere (main_coordinators.rs).
+    pub(crate) mains_set_aside: BTreeSet<(String, String)>,
+    /// Its rows no list draws for now, some of them only until a time (waiting_rows.rs).
+    pub(super) waiting_rows: BTreeMap<(String, String), Option<u64>>,
+    /// The coordinators that stand in for another one, and how long a missing one is waited for.
+    pub(super) stand_ins: BTreeMap<(String, String), Option<u64>>,
 }
 
 impl Default for MachinePresentation {
@@ -81,8 +94,12 @@ impl Default for MachinePresentation {
             side: SideState::default(),
             overlays: Overlays::default(),
             domain_projects: BTreeMap::new(),
+            domain_project_icons: HashMap::new(),
             connection: ConnectionState::default(),
             resubscribe_requested: false,
+            mains_set_aside: BTreeSet::new(),
+            waiting_rows: BTreeMap::new(),
+            stand_ins: BTreeMap::new(),
         }
     }
 }
@@ -110,12 +127,26 @@ impl MachinePresentation {
         }
     }
 
+    /// The daemon numbered its rows for Manual, so a Session order nobody saved is Manual there
+    /// (server/src/session_order_start.rs).
+    pub fn manual_order_ready(&self) -> bool {
+        self.loaded()
+            .and_then(|loaded| loaded.capabilities.as_ref())
+            .is_some_and(|capabilities| capabilities.manual_session_order)
+    }
+
     pub fn side_state(&self) -> &SideState {
         &self.side
     }
 
     pub fn domain_project(&self, project_id: &str) -> Option<&Value> {
         self.domain_projects.get(project_id)
+    }
+
+    /// Validated custom project icon data URL as a shared `Arc<str>`, avoiding base64 string
+    /// copies across `build_project_meta` / `ProjectOverlay` / `ProjectContextInput`.
+    pub(crate) fn domain_project_icon_url(&self, project_id: &str) -> Option<Arc<str>> {
+        self.domain_project_icons.get(project_id).cloned()
     }
 
     /// Every domain project row the store holds, by project id.
@@ -140,6 +171,17 @@ impl MachinePresentation {
         self.overlays.pending_sessions.project(project_id)
     }
 
+    pub(super) fn loaded_project_mut(
+        &mut self,
+        project_id: &str,
+    ) -> Option<&mut ghostex_gx_protocol::PresentationProject> {
+        let PresentationState::Loaded(loaded) = &mut self.state else {
+            return None;
+        };
+        let index = *loaded.project_index.get(project_id)?;
+        loaded.projects.get_mut(index)
+    }
+
     pub fn is_project_hidden(&self, project_id: &str) -> bool {
         self.overlays.hidden_projects.contains(project_id)
     }
@@ -153,6 +195,24 @@ impl MachinePresentation {
 
     pub fn connection(&self) -> &ConnectionState {
         &self.connection
+    }
+
+    /// Whether the project is muted there, by itself or by its Space: nothing of it draws a dot,
+    /// sounds or notifies (server/src/inbox_list/mutes.rs).
+    pub fn project_is_muted(&self, project_id: &str) -> bool {
+        self.loaded()
+            .and_then(|loaded| loaded.project(project_id))
+            .is_some_and(|project| project.muted || project.muted_by_space)
+    }
+
+    /// Whether one of this computer's rows is its project's one main coordinator. The row's own
+    /// `is_main_coordinator` says only what that computer picked (main_coordinators.rs).
+    pub fn is_main_coordinator(&self, session: &PresentationSession) -> bool {
+        session.is_main_coordinator
+            && !self
+                .mains_set_aside
+                .iter()
+                .any(|(project, id)| *project == session.project_id && *id == session.session_id)
     }
 
     /// The session as the UI should see it: the daemon row with the local patch applied, an
@@ -170,14 +230,16 @@ impl MachinePresentation {
             .loaded()
             .and_then(|loaded| loaded.server_session(project_id, session_id))
         {
-            return Some(
-                // A stored patch is always pending: one the daemon caught up with, or moved past, is
-                // dropped the moment that row arrives.
-                match self.overlays.session_patches.get(project_id, session_id) {
-                    Some(stored) => Cow::Owned(stored.patch.apply_to(server)),
-                    None => Cow::Borrowed(server),
-                },
-            );
+            // A stored patch is always pending: one the daemon caught up with, or moved past, is
+            // dropped the moment that row arrives.
+            let mut session = match self.overlays.session_patches.get(project_id, session_id) {
+                Some(stored) => Cow::Owned(stored.patch.apply_to(server)),
+                None => Cow::Borrowed(server),
+            };
+            if session.is_main_coordinator && !self.is_main_coordinator(server) {
+                session.to_mut().is_main_coordinator = false;
+            }
+            return Some(session);
         }
         self.overlays
             .pending_sessions
@@ -190,7 +252,11 @@ impl MachinePresentation {
 /// daemon and every remote one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PresentationStore {
-    pub(super) machines: BTreeMap<MachineId, MachinePresentation>,
+    pub(crate) machines: BTreeMap<MachineId, MachinePresentation>,
+    /// Which projects the lists draw as one, and what each computer calls its main coordinators
+    /// (main_coordinators.rs).
+    pub(crate) joining: ProjectJoining,
+    pub(crate) mains: Vec<ComputersMain>,
 }
 
 impl PresentationStore {

@@ -93,6 +93,25 @@ async fn open(
     }))
 }
 
+/// Runs `command` in a new plain terminal of the project, for a button that says it opens one.
+pub(crate) async fn run_in_project_terminal(
+    state: &AppState,
+    project_id: &str,
+    title: &str,
+    command: &str,
+) -> Result<(), DomainStateError> {
+    let worker = state.clone();
+    let (project, title) = (project_id.to_string(), title.to_string());
+    let (project_id, session_id) = tokio::task::spawn_blocking(move || {
+        create_started_terminal_in(&worker, Some(&project), &title)
+    })
+    .await
+    .map_err(|error| internal(format!("The terminal could not be made: {error}")))??;
+    wait_for_prompt(state, &project_id, &session_id).await;
+    type_text(state, &project_id, &session_id, command).await?;
+    type_text(state, &project_id, &session_id, "\r").await
+}
+
 /// An agent CLI update that needs the password (`agentSystemUpdate:claude,codex`): a terminal
 /// with the update already running, so sudo waits for the password there (CDXC:Updates 2026-12-12
 /// in agent_cli/password_runs.rs). A run that still waits brings its terminal back.
@@ -248,11 +267,25 @@ fn create_started_terminal(
     state: &AppState,
     title: &str,
 ) -> Result<(String, String), DomainStateError> {
+    create_started_terminal_in(state, None, title)
+}
+
+/// [`create_started_terminal`] in `project_id`, or in No project without one.
+fn create_started_terminal_in(
+    state: &AppState,
+    project_id: Option<&str>,
+    title: &str,
+) -> Result<(String, String), DomainStateError> {
     let db = open_gxserver_database(&state.paths)
         .map_err(|error| internal(format!("SQLite gxserver state error: {error}")))?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
-    let project = crate::no_project::ensure_no_project_project(state, &db, &repository)?;
-    let project_id = text_of(&project, "projectId")?;
+    let project_id = match project_id {
+        Some(project_id) => project_id.to_string(),
+        None => {
+            let project = crate::no_project::ensure_no_project_project(state, &db, &repository)?;
+            text_of(&project, "projectId")?
+        }
+    };
     let mut params = Map::new();
     params.insert("kind".into(), json!("terminal"));
     params.insert("lifecycleState".into(), json!("running"));

@@ -41,9 +41,10 @@ pub(crate) use model::{default_agent, follow_agent_switch, remember_hand_pick};
 pub(crate) use presentation::{
     chief_home_session_trusted, insert_chief_presentation_payload, insert_chief_session_projection,
 };
-pub(crate) use record::{chief_key, read_record};
+pub(crate) use record::{chief_key, read_record, ChiefRecord};
 pub(crate) use session::{
-    chief_agent_rows, dated_title, spawn_start_provider, start_provider, CHIEF_GOAL,
+    carry_restored_chat, chief_agent_rows, dated_title, is_ghostex_ai_chat, is_recorded_chat,
+    open_record, restored_chat_title, spawn_start_provider, start_provider, CHIEF_GOAL,
 };
 pub(crate) use sweep::start_chief_sweep;
 pub(crate) use welcome::{remember_asked, welcome_state, welcome_state_cached};

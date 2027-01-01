@@ -1,4 +1,4 @@
-//! `/api/boosts`: the Boost pill's prompt editor and one-time hint, and `ghostex visual boosts`,
+//! `/api/boosts`: the Boost pill's prompt editor, and `ghostex visual boosts`,
 //! read and change the edited Boost prompts here (server/src/boosts.rs).
 
 use super::*;
@@ -14,7 +14,13 @@ pub(crate) async fn handle_boosts_http(
             code: "badRequest",
             message: error.message,
         })
-        .and_then(|params| crate::boosts::handle(&state.paths, &params));
+        .and_then(|params| {
+            let answer = crate::boosts::handle(&state.paths, &params)?;
+            if crate::boosts::has_own(&state.paths) {
+                crate::achievements::note(state, "secret-sauce");
+            }
+            Ok(answer)
+        });
     match result {
         Ok(result) => routed_json(
             Some(endpoint_path),

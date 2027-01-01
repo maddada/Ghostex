@@ -5,9 +5,11 @@
 //!   `org.freedesktop.portal.ScreenCast` + PipeWire + persisted `restore_token`)
 //! - `x11`: existing voxl X11 backend (`capture.rs`, `input.rs`, `desktop.rs`, `screen.rs`)
 
+pub mod clipboard;
 pub mod keysym;
 pub mod pipewire_ffi;
 pub mod portal;
+pub mod portal_clipboard;
 pub mod wlroots;
 
 use parking_lot::Mutex;
@@ -490,7 +492,7 @@ pub mod capture {
 // ============================================================================
 
 pub mod desktop {
-    use super::{backend, wlroots, BackendKind};
+    use super::{backend, clipboard, portal, BackendKind};
     use crate::hub::Hub;
     use nix::unistd::write;
     use std::os::fd::OwnedFd;
@@ -505,6 +507,8 @@ pub mod desktop {
             tx: mpsc::Sender<(ClipContent, mpsc::SyncSender<()>)>,
             wake_w: Arc<OwnedFd>,
         },
+        /// Ghostex: GNOME.
+        Portal(super::portal_clipboard::PortalClipboard),
         Noop,
     }
 
@@ -526,6 +530,7 @@ pub mod desktop {
                         let _ = done_rx.recv_timeout(std::time::Duration::from_millis(300));
                     }
                 }
+                ClipboardHandle::Portal(clipboard) => clipboard.set(content),
                 ClipboardHandle::Noop => {}
             }
         }
@@ -537,8 +542,13 @@ pub mod desktop {
         mode: ClipboardMode,
     ) -> Result<ClipboardHandle, String> {
         match backend() {
-            BackendKind::WaylandWlroots => wlroots::spawn_desktop(hub, mode),
-            BackendKind::WaylandPortal => Ok(ClipboardHandle::Noop),
+            // Ghostex: KDE shares its screen through the portal, but offers its clipboard directly.
+            BackendKind::WaylandWlroots | BackendKind::WaylandPortal => {
+                if let Some(clipboard) = clipboard::spawn(&hub, mode) {
+                    return Ok(clipboard);
+                }
+                Ok(portal::spawn_clipboard(hub, mode).unwrap_or(ClipboardHandle::Noop))
+            }
             BackendKind::X11 => {
                 crate::x11_desktop::spawn(display, hub, mode).map(ClipboardHandle::X11)
             }

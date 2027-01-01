@@ -76,7 +76,7 @@ pub(super) fn folded_slot(
 
 /// The thread's row with its time labels read now from its session, as a card reads its own: the
 /// row was built with the list, and the Project list's relabel pass refreshes only its own rows.
-pub(in crate::app::native_sidebar) fn with_live_labels(
+pub(crate) fn with_live_labels(
     session: &std::sync::Arc<NativeSidebarSession>,
     row: &ghostex_gx_core::SessionRow,
 ) -> std::sync::Arc<NativeSidebarSession> {

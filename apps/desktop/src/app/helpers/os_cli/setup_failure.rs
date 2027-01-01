@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::app::helpers::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::prelude::*;
 
 /// How much of a setup command's output is kept for Copy details.
 const SETUP_OUTPUT_LIMIT: usize = 32 * 1024;

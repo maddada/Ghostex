@@ -12,6 +12,8 @@ pub const SESSION_CHAT_NOTICE_ACTION_RETRY_START: &str = "retryStart";
 
 /// What claude-swap prints when `cswap run <slot>` finds no saved login for that slot.
 const CSWAP_NO_CREDENTIALS: &str = "has no stored credentials";
+/// What it prints when that login is signed out: "Session profile for Account-1 (<email>) failed validation. Log in with that account and re-add it: …".
+const CSWAP_SIGNED_OUT: &str = "failed validation. Log in with that account";
 
 /// CDXC:AgentProviders 2026-10-14 WHY:
 /// Waking a session on a cswap account with no saved login printed "Error: Account-5 has no stored credentials", the restore script's fallback failed the same way, and the terminal dropped to the shell; nothing classified that screen, so gxserver kept the session running and idle, the chat showed nothing, and the message the user had sent waited as a startup send for good. The screen now becomes a sign-in card that names the account and offers Switch account (every `loginExpired` card has it), Sign in to that account and Try again. Waiting cannot bring a login back, so the queue holds the message behind this card instead of retrying it, and sends it once the agent is up (session_chat_agent_restart.rs heals the start when a working account or the login appears).
@@ -57,23 +59,29 @@ pub(super) fn detect_claude_missing_login(
 /// The card for an agent whose start command ended before the agent came up, when `screen_text`
 /// is back at a shell prompt. Only the screen half: the session's process tree and its missing
 /// conversation, which make it a start failure, are checked by session_chat_start_failure.rs.
-pub fn agent_start_failure_notice(screen_text: &str) -> Option<SessionChatTerminalNotice> {
+/// `message_waits` is asked only once the screen shows a failed start.
+pub fn agent_start_failure_notice(
+    screen_text: &str,
+    message_waits: impl FnOnce() -> bool,
+) -> Option<SessionChatTerminalNotice> {
     let screen = NoticeScreen::new(screen_text);
     if !screen.ends_with_any_shell_prompt() {
         return None;
     }
     let screen_tail = screen.screen_tail();
     let error_lines = start_failure_error_lines(screen_text);
+    let message_waits = message_waits();
     Some(
         SessionChatTerminalNotice::new(
             SESSION_CHAT_NOTICE_AGENT_EXITED,
             SessionChatTerminalNoticeSeverity::Error,
             SessionChatTerminalNoticeSource::Screen,
-            "The agent couldn't start",
+            stopped_title("The agent"),
         )
         .with_input_blocking(true)
-        .with_detail(START_FAILURE_DETAIL)
+        .with_detail(stopped_detail(error_lines.is_some(), message_waits))
         .with_error_lines(error_lines)
+        .with_other_agent()
         .with_screen_tail(screen_tail)
         .with_actions(vec![
             SessionChatTerminalNoticeAction {
@@ -118,9 +126,33 @@ pub fn agent_exited_again_notice(
     ])
 }
 
-/// What a failed start's card says; its error lines sit behind the card's Details toggle.
-pub const START_FAILURE_DETAIL: &str =
-    "It stopped with an error. Fix it and try again; messages you send wait until it starts.";
+/// The title of the card of an agent that closed while it was starting.
+pub(crate) fn stopped_title(agent_name: &str) -> String {
+    format!("{agent_name} stopped right away")
+}
+
+/// What that card says. `details`: the card has the agent's own words behind Details.
+/// `message_waits`: a message the user sent is held for this agent.
+///
+/// CDXC:SessionChat 2026-12-28 DECISION:
+/// User, on the page "When a chat can't start" (Q3256 B, "Plain words, error behind Details"): "Claude stopped right away" / "It closed with an error before it could answer. Details shows what it said. Your message goes out when it starts." The error itself stays off the card (the rule of 2026-11-03), and the words are only for an agent that did stop: one that never answered has "Claude didn't answer" (acp/startup_error.rs).
+pub(crate) fn stopped_detail(details: bool, message_waits: bool) -> String {
+    let mut words = "It closed with an error before it could answer.".to_string();
+    if details {
+        words.push_str(" Details shows what it said.");
+    }
+    words.push_str(waiting_words(message_waits));
+    words
+}
+
+/// What happens to the user's messages while the agent of a failed start's card is not there.
+pub(crate) fn waiting_words(message_waits: bool) -> &'static str {
+    if message_waits {
+        " Your message goes out when it starts."
+    } else {
+        " Messages you send wait until it starts."
+    }
+}
 
 /// How a card names a saved account, the way Settings > Accounts lists it: the name the user gave
 /// it, else its email, else "Account N". With Hide account emails on, an email (alone or inside
@@ -129,18 +161,33 @@ pub const START_FAILURE_DETAIL: &str =
 /// CDXC:AgentProviders 2026-11-06 DECISION: User, about "Account 5 is signed out": "how would i know wtf is Account 5. why not put the email or the nickname i gave the account anywhere??" The name comes first (the nickname, or the email Settings shows when there is none), then the email, and the number only when neither is known. Hidden emails are masked as Settings masks them instead of turning the card into "Account 5", so the card and the Accounts list read the same.
 /// SEE-ALSO: server/src/session_chat_account_sign_in.rs, accounts/store.rs (`saved_name`), packages/gx-core/src/sidebar_accounts/usage.rs (`mask_account_text`), packages/settings-catalog/src/data/defaults.rs (`hideAccountEmails`).
 pub(crate) fn card_account_name(selector: &str, name: Option<&str>, email: Option<&str>) -> String {
+    card_account_name_with(
+        selector,
+        name,
+        email,
+        account_emails_hidden(),
+        screenshot_mode_on(),
+    )
+}
+
+/// [`card_account_name`] with what is hidden given: Hide account emails, and Broadcast mode.
+pub(crate) fn card_account_name_with(
+    selector: &str,
+    name: Option<&str>,
+    email: Option<&str>,
+    hide_emails: bool,
+    broadcast: bool,
+) -> String {
     fn known(value: Option<&str>) -> Option<&str> {
         value.map(str::trim).filter(|value| !value.is_empty())
     }
     // Screenshot mode names no account (CDXC:ScreenshotMode 2026-12-16 in
     // apps/desktop/src/app/screenshot_mode.rs).
-    let label = known(name)
-        .or_else(|| known(email))
-        .filter(|_| !screenshot_mode_on());
+    let label = known(name).or_else(|| known(email)).filter(|_| !broadcast);
     let Some(label) = label else {
         return format!("Account {selector}");
     };
-    if account_emails_hidden() {
+    if hide_emails {
         ghostex_gx_core::mask_account_text(label)
     } else {
         label.to_string()
@@ -209,7 +256,11 @@ pub fn missing_start_command(error_lines: &str) -> Option<String> {
                 basename
                     .len()
                     .checked_sub(ext.len())
-                    .filter(|&cut| basename[cut..].eq_ignore_ascii_case(ext))
+                    .filter(|&cut| {
+                        basename
+                            .get(cut..)
+                            .is_some_and(|ending| ending.eq_ignore_ascii_case(ext))
+                    })
                     .map(|cut| &basename[..cut])
             })
             .unwrap_or(basename);
@@ -292,9 +343,9 @@ pub fn agent_command_missing_notice(
             ];
         }
         Some(path) => {
-            notice.title = format!("This terminal can't find {command}");
+            notice.title = format!("Your shell can't find {command}");
             notice.detail = Some(format!(
-                "{agent_name} is installed at {path}, but the terminal doesn't look there. Use Add to PATH in Settings > Agents, then try again."
+                "{agent_name} is installed at {path}, but your shell doesn't look there. Use Add to PATH in Settings > Agents, then try again."
             ));
         }
     }
@@ -425,8 +476,16 @@ pub(crate) fn claude_slot_email(slot: &str) -> Option<String> {
     }
 }
 
-/// The cswap slot named by the last "Account-<slot> has no stored credentials" in `text`.
+/// The cswap slot named by the last "Account-<slot> has no stored credentials", or by the message
+/// about a signed-out login, in `text`.
 pub fn cswap_missing_login_slot(text: &str) -> Option<String> {
+    if let Some(at) = text.rfind(CSWAP_SIGNED_OUT) {
+        let before = &text[..at];
+        let label = &before[before.rfind("Account-")? + "Account-".len()..];
+        let slot = label.split_once('(')?.0.trim();
+        return (!slot.is_empty() && slot.chars().all(|ch| ch.is_ascii_digit()))
+            .then(|| slot.to_string());
+    }
     let before = &text[..text.rfind(CSWAP_NO_CREDENTIALS)?];
     let after_label = &before[before.rfind("Account-")? + "Account-".len()..];
     // A narrow terminal can wrap the line right after the hyphen.
@@ -445,14 +504,35 @@ impl SessionChatTerminalNotice {
                 .any(|action| action.id == SESSION_CHAT_NOTICE_ACTION_SIGN_IN)
     }
 
+    /// The chat's saved account was removed from Ghostex (`accounts/removed_account.rs`).
+    pub fn account_removed(&self) -> bool {
+        self.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
+            && (self.removed_account_stays != crate::accounts::apart::Stays::No
+                || self.actions.iter().any(|action| {
+                    use crate::accounts::removed_account::{
+                        ACTION_KEPT_APART, ACTION_USE_OWN_LOGIN,
+                    };
+                    [ACTION_USE_OWN_LOGIN, ACTION_KEPT_APART].contains(&action.id.as_str())
+                }))
+    }
+
+    /// True when the removed-account card came from an actual login or start failure (so sends and
+    /// queued messages must hold until the user switches logins), false for the passive card shown
+    /// while a running agent is still working on its existing login.
+    pub fn account_removed_blocking(&self) -> bool {
+        self.account_removed() && !self.passive_account_removed
+    }
+
     /// Claude or Codex reported that a request could not sign in ("Login expired · Please run
     /// /login") while the agent kept running: not a disabled organization, a missing saved login,
-    /// or a sign-in screen waiting in the terminal, which all block input or have their own card.
+    /// a removed saved account, or a sign-in screen waiting in the terminal, which all block input
+    /// or have their own card.
     pub fn sign_in_error(&self) -> bool {
         self.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
             && !self.blocks_input()
             && !self.account_disabled()
             && !self.missing_login()
+            && !self.account_removed()
     }
 
     /// The agent's start command ended before the agent came up (`agent_start_failure_notice`):
@@ -553,7 +633,7 @@ mod tests {
     fn cursor_refusing_its_launch_model_is_a_failed_start_that_says_why() {
         let screen = include_str!("../../tests/fixtures/cursor-unknown-model-start-failure.txt");
         assert!(classify_session_chat_terminal_notice(Some("cursor"), screen).is_none());
-        let notice = agent_start_failure_notice(screen).expect("a failed start");
+        let notice = agent_start_failure_notice(screen, || false).expect("a failed start");
         assert!(notice.start_failed());
         let lines = notice.error_lines.expect("the agent's words");
         assert!(
@@ -577,7 +657,7 @@ mod tests {
             "~/dev/scratch \u{276f}                                         \u{2714}  10:42:07",
             "madda@mac scratch % ",
         ] {
-            let notice = agent_start_failure_notice(&format!("{error}{prompt}\n"))
+            let notice = agent_start_failure_notice(&format!("{error}{prompt}\n"), || false)
                 .unwrap_or_else(|| panic!("no failed start under {prompt:?}"));
             assert!(notice
                 .error_lines
@@ -589,7 +669,7 @@ mod tests {
             "  New Agent \u{b7} Auto Balance \u{b7} 0 used",
         ] {
             assert!(
-                agent_start_failure_notice(&format!("{error}{row}\n")).is_none(),
+                agent_start_failure_notice(&format!("{error}{row}\n"), || false).is_none(),
                 "{row}"
             );
         }
@@ -599,6 +679,7 @@ mod tests {
     fn short_error_lines_are_shown_as_they_are() {
         let notice = agent_start_failure_notice(
             "PS C:\\Users\\me> cswap run 3 --share-history -- claude\n--share-history is not supported on Windows yet\nPS C:\\Users\\me>",
+            || false,
         )
         .expect("a failed start");
         assert_eq!(
@@ -644,6 +725,7 @@ mod missing_command_tests {
     fn a_missing_agent_card_offers_install_or_says_where_it_is() {
         let base = agent_start_failure_notice(
             "$ env DSH_TUI_NO_LAUNCHPAD=1 dsh-tui\nenv: dsh-tui: No such file or directory\nuser@mac ~ % ",
+            || false,
         )
         .expect("a failed start");
         let missing =
@@ -663,7 +745,7 @@ mod missing_command_tests {
             "dsh-tui",
             Some("/opt/tools/dsh-tui"),
         );
-        assert_eq!(elsewhere.title, "This terminal can't find dsh-tui");
+        assert_eq!(elsewhere.title, "Your shell can't find dsh-tui");
         assert!(elsewhere
             .detail
             .unwrap()

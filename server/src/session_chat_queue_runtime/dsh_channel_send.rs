@@ -34,13 +34,9 @@ pub(super) async fn send_dsh_channel_message(
         }
     }
     let (project_id, session_id) = (target.project_id.as_str(), target.session_id.as_str());
-    crate::telemetry::prompt_sent(
-        &target.session,
-        match source {
-            SessionChatMessageSource::Composer => "chat",
-            _ => "queue",
-        },
-    );
+    if let Some(prompt_source) = super::send::prompt_source_for_message_source(source) {
+        crate::telemetry::prompt_sent(&target.session, prompt_source);
+    }
     promote_draft_session_after_send(state, project_id, session_id);
     unpark_session_after_send(state, project_id, session_id);
     crate::session_chat_returned_prompt::record_session_chat_send_submitted(project_id, session_id);

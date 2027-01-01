@@ -1,4 +1,5 @@
 //! `SoundField`: a sound select with a Play button.
+use super::super::super::native_modal_kit::{PartMark, hsla, part_mark};
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::palette::SettingsPalette;
 use super::controls::{ButtonVariant, settings_icon_button};
@@ -11,7 +12,7 @@ use gpui::{
     px,
 };
 use gpui_component::h_flex;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// Which leading options a [`sound_field`] offers before `COMPLETION_SOUND_OPTIONS`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +96,7 @@ pub(crate) fn sound_field<V: SettingsPage>(
     };
     let off = effective == "off";
     let sound = effective.to_string();
-    let play = settings_icon_button(
+    let play = sound_part_mark(page, p, key, effective, cx).unwrap_or_else(|| settings_icon_button(
         p,
         SharedString::from(format!("{key}-play")),
         icon::PLAYER_PLAY,
@@ -119,7 +120,7 @@ pub(crate) fn sound_field<V: SettingsPage>(
             );
         },
         cx,
-    );
+    ));
     let _ = label;
     let control = h_flex()
         .w(px(CONTROL_LANE_WIDTH))
@@ -130,4 +131,51 @@ pub(crate) fn sound_field<V: SettingsPage>(
         .child(play)
         .into_any_element();
     setting_row(p, key, spec, on_reset, control, cx)
+}
+
+/// The sounds nobody picked are not in the app (packages/first-use/parts.json): the first time one
+/// is played, the part's mark stands where its Play button is until it is here
+/// (`gpui_sounds_download_message`).
+fn sound_part_mark<V: SettingsPage>(
+    page: &V,
+    p: &SettingsPalette,
+    key: &'static str,
+    sound: &str,
+    cx: &mut Context<V>,
+) -> Option<AnyElement> {
+    let store = page.settings_store().clone();
+    let part = store.read(cx).host_payload("soundsDownload")?;
+    let mark = PartMark {
+        says: part.get("says")?.as_str()?.to_string(),
+        failed: part.get("failed").and_then(Value::as_bool) == Some(true),
+    };
+    if part.get("sound").and_then(Value::as_str) != Some(sound) {
+        return None;
+    }
+    let sound = sound.to_string();
+    let mark = part_mark(
+        format!("{key}-part"),
+        &mark,
+        16.0,
+        hsla(p.muted),
+        hsla(p.destructive),
+        move |_, cx| {
+            let volume = store.read(cx).f64(NOTIFICATION_SOUND_VOLUME_KEY);
+            super::super::store::post_store_message(
+                &store,
+                json!({ "sound": sound, "type": "playCompletionSoundPreview", "volume": volume }),
+                cx,
+            );
+        },
+    );
+    // As wide as the Play button, so the picker beside it keeps its size.
+    Some(
+        h_flex()
+            .flex_none()
+            .size(px(32.0))
+            .items_center()
+            .justify_center()
+            .child(mark)
+            .into_any_element(),
+    )
 }

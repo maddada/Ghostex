@@ -16,7 +16,8 @@
 
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 
-use crate::transcript::internal_wake::is_system_prompt;
+use crate::transcript::ghostex_words::{marked_as_the_users, Words};
+use crate::transcript::internal_wake::{is_system_prompt, read};
 
 /// Under a coordinator's next message after its shipped guide changed (a Ghostex update, or the
 /// Marked handovers setting, which picks the guide's reply format). It names no change: the guide
@@ -358,8 +359,6 @@ pub fn without_note_turns(rows: Vec<crate::state::ChatRow>) -> Vec<crate::state:
 /// be read on their own (`session/composition.rs` `refresh_boundaried`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NoteTurns {
-    /// A coordinator's chat, which draws no row for a prompt Ghostex typed (`internal_wake.rs`).
-    coordinator: bool,
     /// The role of the last row read that was not a system row.
     previous: Option<ChatRole>,
     /// That row's time, when it has one.
@@ -370,21 +369,11 @@ pub struct NoteTurns {
     in_note_turn: bool,
     /// Whether that row is in a turn a message from another agent (a thread's report) opened.
     in_report_turn: bool,
-    /// Whether a note joined the running turn (it opened none of its own) since the last message
-    /// the user or another agent sent.
+    /// Whether a note or a report joined the running turn (it opened none of its own) since the
+    /// message that opened it.
     note_joined: bool,
     /// Whether the agent wrote a real reply (more than an acknowledgement) since that message.
     replied: bool,
-}
-
-impl NoteTurns {
-    /// Nothing read yet, in a coordinator's chat or another one.
-    pub fn in_chat(coordinator: bool) -> Self {
-        Self {
-            coordinator,
-            ..Self::default()
-        }
-    }
 }
 
 /// What an agent answers a message that needs nothing of it: a bare acknowledgement, matched
@@ -393,7 +382,7 @@ const ACKNOWLEDGEMENTS: [&str; 5] = ["", "ok", "okay", "noted", "got it"];
 
 /// Whether `message` is the agent's reply that only acknowledges (`ACKNOWLEDGEMENTS`): words only,
 /// no tool call.
-fn is_acknowledgement(message: &ChatMessage) -> bool {
+pub fn is_acknowledgement(message: &ChatMessage) -> bool {
     if message.role != ChatRole::Assistant {
         return false;
     }
@@ -413,7 +402,7 @@ fn is_acknowledgement(message: &ChatMessage) -> bool {
 }
 
 /// Whether `message` is the agent's reply in words: text that is more than an acknowledgement.
-fn is_real_reply(message: &ChatMessage) -> bool {
+pub fn is_real_reply(message: &ChatMessage) -> bool {
     if message.role != ChatRole::Assistant {
         return false;
     }
@@ -497,6 +486,8 @@ fn opens_own_turn(row: &ChatMessage, turns: &NoteTurns) -> bool {
 /// short explicit list) is dropped from a turn a report opened, the same way a note's turn is read:
 /// only right after the agent's finished reply does the report open a turn, and the user's own
 /// words end it. A real reply is never hidden, nor anything in a turn the user's message opened.
+/// One exception (user, 2026-12-30, GitHub #3376): in a turn the user's message opened, a bare "ok"
+/// after a report that joined it no longer replaces the real answer, so that "ok" is dropped.
 /// A turn a note opened already goes whole, its "ok" with it.
 ///
 /// CDXC:Coordinators 2026-12-05 WHY:
@@ -506,6 +497,7 @@ fn opens_own_turn(row: &ChatMessage, turns: &NoteTurns) -> bool {
 /// turn's last text, so it was drawn as the reply and the real answer folded into "Worked for".
 /// In a turn the user's message opened, a bare acknowledgement after a note that joined it is
 /// dropped once the agent has already replied in words, so the answer is the turn's reply again.
+/// A report that joined the turn counts like the note: the coordinator is told to answer it with "ok".
 /// A lone "ok" (the turn's only words) still shows: it may be the reply to the user.
 pub fn without_note_turns_after(
     rows: Vec<crate::state::ChatRow>,
@@ -514,9 +506,9 @@ pub fn without_note_turns_after(
     if !turns.in_note_turn
         && !turns.in_report_turn
         && !turns.note_joined
-        && !rows.iter().any(|row| {
-            is_system_only(row) || is_report(row) || (turns.coordinator && is_system_prompt(row))
-        })
+        && !rows
+            .iter()
+            .any(|row| is_system_only(row) || is_report(row) || is_system_prompt(row))
     {
         for row in &rows {
             if row.role == ChatRole::User {
@@ -559,7 +551,7 @@ pub fn without_note_turns_after(
             turns.previous_turn.clone_from(&row.turn_id);
             continue;
         }
-        if turns.coordinator && is_system_prompt(&row) {
+        if is_system_prompt(&row) {
             // Its row stays in the list, undrawn (`presentation::drop_hidden_rows`). One that
             // opened a turn is answered like a report; one that joined a running turn is a note.
             turns.in_note_turn = false;
@@ -575,17 +567,17 @@ pub fn without_note_turns_after(
         } else if row.role == ChatRole::User {
             // Any user row ends a note's turn, a report included: the report card always shows.
             turns.in_note_turn = false;
-            turns.note_joined = false;
-            turns.replied = false;
-            if is_report(&row) {
+            let report = is_report(&row);
+            if report && !opens_own_turn(&row, turns) {
                 // Like a note: a report opens a turn of its own only after the agent's finished
-                // reply; landing in a running turn it changes nothing.
-                if opens_own_turn(&row, turns) {
-                    turns.in_report_turn = true;
-                }
+                // reply. One that joined the running turn leaves the agent's words before it the
+                // reply, so a bare "ok" after them is for the report.
+                turns.note_joined |= !row.queued && turns.previous.is_some();
             } else {
+                turns.note_joined = false;
+                turns.replied = false;
                 // The user's own words end a report's turn, wherever they land.
-                turns.in_report_turn = false;
+                turns.in_report_turn = report;
             }
         }
         turns.previous = Some(row.role.clone());
@@ -804,9 +796,30 @@ pub fn without_system_blocks(text: &str) -> Option<String> {
     Some(kept.trim_end().to_string())
 }
 
-/// `text` without anything gxserver added for the agent: its `<ghostex-system>` blocks, and the
-/// bare notes of older versions under it (`without_appended_notes`). What the user sent.
+/// The mark gxserver set on `text` saying which of its words are Ghostex's
+/// (`transcript/ghostex_words.rs`).
+pub(crate) fn mark_of(text: &str) -> Option<String> {
+    system_blocks(text).into_iter().find_map(|range| {
+        let body = text[range].strip_prefix(SYSTEM_OPEN)?;
+        let body = body.trim_start().strip_prefix(SYSTEM_HEADER)?;
+        crate::transcript::ghostex_words::mark_in(body).map(str::to_string)
+    })
+}
+
+/// [`without_added_notes`], and without Ghostex's part of a message that also holds the user's
+/// words (`transcript/internal_wake.rs`). A message that is only Ghostex's keeps its words here:
+/// a chat draws no row for one (`is_system_prompt`), and other readers ask for
+/// `internal_wake::shown_words`.
 pub fn without_notes(text: &str) -> String {
+    match read(text) {
+        Words::Mixed(kept) => kept,
+        Words::Shown | Words::Hidden => without_added_notes(text),
+    }
+}
+
+/// `text` without anything gxserver added under it for the agent: its `<ghostex-system>` blocks,
+/// and the bare notes of older versions (`without_appended_notes`). What was sent, whoever wrote it.
+pub fn without_added_notes(text: &str) -> String {
     let base = match without_system_blocks(text) {
         Some(plain) => without_appended_notes(&plain).to_string(),
         None => without_appended_notes(text).to_string(),
@@ -869,10 +882,16 @@ fn without_thread_title_reminder(text: &str) -> Option<String> {
 pub fn shown_message(message: &ChatMessage) -> Option<ChatMessage> {
     // A message of nothing but Ghostex's notes stays whole: the transcript drops it, and the turn
     // it opened, where it can tell the two apart (`without_note_turns`).
-    if message.role != ChatRole::User || is_system_only(message) {
+    // One that is only Ghostex's instructions stays whole too, with the mark that says so.
+    if message.role != ChatRole::User || is_system_only(message) || is_system_prompt(message) {
         return None;
     }
+    let pictures = message
+        .blocks
+        .iter()
+        .any(|block| !matches!(block, ChatBlock::Text { .. }));
     let mut changed = false;
+    let mut user_wrote = false;
     let mut held = Vec::new();
     let joined = joined_note_text(&message.blocks);
     // A fence may itself be in the previous block. Do not parse its contents a second
@@ -896,7 +915,20 @@ pub fn shown_message(message: &ChatMessage) -> Option<ChatMessage> {
                     text.as_str()
                 };
                 held.extend(held_notes(text));
-                let stripped = without_notes(text);
+                // What is left of a mixed message is the user's, also where it quotes Ghostex:
+                // the next reading of this row has no mark to tell by.
+                user_wrote |= marked_as_the_users(text)
+                    || matches!(read(text), Words::Mixed(kept) if read(&kept) != Words::Shown);
+                // Pictures the user sent as a role's first request, under its instructions.
+                if pictures && !message.user_wrote && read(text) == Words::Hidden {
+                    changed = true;
+                    return None;
+                }
+                let stripped = if message.user_wrote {
+                    without_added_notes(text)
+                } else {
+                    without_notes(text)
+                };
                 let plain = if stripped.len() != text.trim_end().len() {
                     stripped
                 } else {
@@ -926,6 +958,7 @@ pub fn shown_message(message: &ChatMessage) -> Option<ChatMessage> {
         held_notes: (!held.is_empty())
             .then_some(held)
             .or(message.held_notes.clone()),
+        user_wrote: message.user_wrote || user_wrote,
         ..message.clone()
     })
 }

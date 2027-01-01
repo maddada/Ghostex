@@ -55,6 +55,8 @@ pub(crate) struct GpuiAppModalGxserverHydrate {
     recent_projects: Vec<serde_json::Value>,
     pinned_prompts: Vec<serde_json::Value>,
     custom_session_tags: Option<serde_json::Value>,
+    /// gxserver answered: without that the agents are only missing, not none.
+    pub(crate) answered: bool,
 }
 
 impl GpuiAppModalGxserverHydrate {
@@ -65,6 +67,18 @@ impl GpuiAppModalGxserverHydrate {
             commands: serde_json::json!([]),
             global_commands: serde_json::json!([]),
             ..Self::default()
+        }
+    }
+
+    /// The same data while `active_project_id` is in front: only the actions are a project's own.
+    pub(crate) fn for_project(&self, active_project_id: Option<String>) -> Self {
+        if self.active_project_id == active_project_id {
+            return self.clone();
+        }
+        Self {
+            active_project_id,
+            commands: serde_json::json!([]),
+            ..self.clone()
         }
     }
 }
@@ -146,6 +160,7 @@ pub(crate) fn gpui_fetch_app_modal_gxserver_hydrate(
         recent_projects,
         pinned_prompts,
         custom_session_tags,
+        answered: sidebar_hud.is_some(),
     }
 }
 
@@ -300,14 +315,14 @@ pub(crate) fn gpui_session_chat_background_rgb(
 /// With a view open the workarea has to hold the Agents column, the split divider and the view panel,
 /// so the sidebar may only grow into what is left after all three (and the rail, which always sits
 /// left of it).
-pub(crate) fn current_sidebar_max_width(window: &Window, mode: TitlebarMode) -> f32 {
+pub(crate) fn current_sidebar_max_width(window: &Window, mode: TitlebarMode, rail: f32) -> f32 {
     let workspace_min_width = if mode.is_project_editor_mode() {
         workarea_min_width_beside_open_view()
     } else {
         WORKSPACE_MIN_WIDTH
     };
     let max_for_window = window.bounds().size.width.as_f32()
-        - crate::app::sidebar_rail::RAIL_WIDTH
+        - rail
         - SIDEBAR_DIVIDER_WIDTH
         - workspace_min_width
         - WORK_AREA_FRAME_GUTTER_WIDTH;

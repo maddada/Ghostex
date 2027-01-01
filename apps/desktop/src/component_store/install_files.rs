@@ -1,26 +1,27 @@
 use std::{
-    fs,
-    fs::File,
-    io,
+    fs, io,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use flate2::read::GzDecoder;
-
 use super::*;
 #[cfg(target_os = "macos")]
-use std::process::Command;
+use std::{
+    ffi::CString,
+    os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _},
+    path::PathBuf,
+    process::Command,
+};
 
-pub(crate) fn unpack_tar_gz(archive_path: &Path, destination: &Path) -> Result<(), String> {
-    let file = File::open(archive_path).map_err(|error| {
+/// Unpacks a verified component, `.tar.gz` or `.tar.xz`.
+pub(crate) fn unpack_component(archive_path: &Path, destination: &Path) -> Result<(), String> {
+    let stream = ghostex_first_use::packing::tar_stream(archive_path).map_err(|error| {
         format!(
             "Could not open verified component archive {}: {error}",
             archive_path.display()
         )
     })?;
-    let decoder = GzDecoder::new(file);
-    let mut archive = tar::Archive::new(decoder);
+    let mut archive = tar::Archive::new(stream);
     archive.unpack(destination).map_err(|error| {
         format!(
             "Could not unpack verified component archive {}: {error}",
@@ -29,25 +30,96 @@ pub(crate) fn unpack_tar_gz(archive_path: &Path, destination: &Path) -> Result<(
     })
 }
 
+/// Takes macOS's quarantine flag off a checked archive, or off everything in an unpacked component.
+///
+/// CDXC:Components 2026-12-28 WHY:
+/// The Mac Browser component of 15.0.0 holds one read-only file (gpu_shader_cache.bin). `xattr -dr` may not touch such a file and exits with an error even when nothing carries the flag, so no Mac could install the Browser. The owner may write to every file first (a code signature doesn't cover permissions), and only a flag that is really still there fails the install.
 #[cfg(target_os = "macos")]
 pub(crate) fn remove_macos_quarantine(path: &Path) -> Result<(), String> {
+    let failed = |reason: String| {
+        format!(
+            "Could not strip macOS quarantine from verified component {}: {reason}",
+            path.display()
+        )
+    };
+    let entries = files_and_folders(path).map_err(|error| failed(error.to_string()))?;
+    for (entry, metadata) in &entries {
+        let mut permissions = metadata.permissions();
+        if permissions.mode() & 0o200 == 0 {
+            permissions.set_mode(permissions.mode() | 0o200);
+            if let Err(error) = fs::set_permissions(entry, permissions) {
+                log::warn!("Could not make {} writable: {error}", entry.display());
+            }
+        }
+    }
     let status = Command::new("/usr/bin/xattr")
-        .args(["-dr", "com.apple.quarantine"])
+        .args(["-dr", QUARANTINE])
         .arg(path)
         .status()
-        .map_err(|error| {
-            format!(
-                "Could not strip macOS quarantine from verified component {}: {error}",
-                path.display()
-            )
-        })?;
-    if !status.success() {
-        return Err(format!(
-            "Could not strip macOS quarantine from verified component {}: xattr exited with {status}",
-            path.display()
-        ));
+        .map_err(|error| failed(error.to_string()))?;
+    if status.success() {
+        return Ok(());
     }
+    for (entry, _) in &entries {
+        match quarantined(entry) {
+            Ok(false) => {}
+            Ok(true) => return Err(failed(format!("{} still has it", entry.display()))),
+            Err(error) => return Err(failed(format!("{}: {error}", entry.display()))),
+        }
+    }
+    log::warn!(
+        "xattr exited with {status} on {}, which has no quarantine flag",
+        path.display()
+    );
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+const QUARANTINE: &str = "com.apple.quarantine";
+
+/// `path` and everything below it, without symbolic links and without following them.
+#[cfg(target_os = "macos")]
+fn files_and_folders(path: &Path) -> io::Result<Vec<(PathBuf, fs::Metadata)>> {
+    let mut found = Vec::new();
+    let mut next = vec![path.to_path_buf()];
+    while let Some(path) = next.pop() {
+        let metadata = path.symlink_metadata()?;
+        if metadata.is_symlink() {
+            continue;
+        }
+        if metadata.is_dir() {
+            for entry in fs::read_dir(&path)? {
+                next.push(entry?.path());
+            }
+        }
+        found.push((path, metadata));
+    }
+    Ok(found)
+}
+
+#[cfg(target_os = "macos")]
+fn quarantined(path: &Path) -> io::Result<bool> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    let name = CString::new(QUARANTINE)?;
+    // SAFETY: both strings end with NUL and outlive the call; without a buffer it only answers the size.
+    let size = unsafe {
+        libc::getxattr(
+            path.as_ptr(),
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            0,
+            libc::XATTR_NOFOLLOW,
+        )
+    };
+    if size >= 0 {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ENOATTR | libc::ENOTSUP) => Ok(false),
+        _ => Err(error),
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -68,14 +140,12 @@ pub(crate) fn write_install_marker(
         "platform": platform,
         "sha256": sha256,
     });
-    fs::write(
-        path.join(".ghostex-component.json"),
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&marker).map_err(|error| error.to_string())?
-        ),
-    )
-    .map_err(|error| format!("Could not write component install marker: {error}"))
+    let encoded = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&marker).map_err(|error| error.to_string())?
+    );
+    write_and_sync(&path.join(".ghostex-component.json"), encoded.as_bytes())
+        .map_err(|error| format!("Could not write component install marker: {error}"))
 }
 
 /// What an install's `.ghostex-component.json` says it holds.
@@ -105,6 +175,14 @@ pub(crate) fn read_install_marker(path: &Path) -> Option<InstallMarker> {
     })
 }
 
+pub(crate) fn marker_is_malformed(path: &Path) -> bool {
+    let marker_path = path.join(".ghostex-component.json");
+    match retry_transient_io(|| fs::read_to_string(&marker_path)) {
+        Ok(data) => serde_json::from_str::<serde_json::Value>(&data).is_err(),
+        Err(_) => false,
+    }
+}
+
 pub(crate) fn installed_marker_matches(
     path: &Path,
     name: &str,
@@ -112,11 +190,19 @@ pub(crate) fn installed_marker_matches(
     platform: &str,
     expected_sha256: Option<&str>,
 ) -> Result<bool, String> {
-    if !path.is_dir() {
-        return Ok(false);
+    match retry_transient_io(|| path.symlink_metadata()) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect component directory {}: {error}",
+                path.display()
+            ));
+        }
     }
     let marker_path = path.join(".ghostex-component.json");
-    let data = match fs::read_to_string(&marker_path) {
+    let data = match retry_transient_io(|| fs::read_to_string(&marker_path)) {
         Ok(data) => data,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => {
@@ -126,12 +212,16 @@ pub(crate) fn installed_marker_matches(
             ));
         }
     };
-    let marker = serde_json::from_str::<serde_json::Value>(&data).map_err(|error| {
-        format!(
-            "Malformed component marker {}: {error}",
-            marker_path.display()
-        )
-    })?;
+    let marker = match serde_json::from_str::<serde_json::Value>(&data) {
+        Ok(marker) => marker,
+        Err(error) => {
+            log::warn!(
+                "Malformed component marker {} (treating component as damaged): {error}",
+                marker_path.display()
+            );
+            return Ok(false);
+        }
+    };
     Ok(
         marker.get("name").and_then(serde_json::Value::as_str) == Some(name)
             && marker.get("version").and_then(serde_json::Value::as_str) == Some(version)
@@ -171,13 +261,15 @@ pub(crate) fn prune_temporary_install_artifacts(version_root: &Path) {
     let Ok(entries) = fs::read_dir(version_root) else {
         return;
     };
+    let own = format!("{}-", std::process::id());
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !name.starts_with(".download-")
-            && !name.starts_with(".install-")
-            && !name.starts_with(".previous-")
-        {
+        let leftover = [".download-", ".install-", ".previous-"]
+            .iter()
+            .filter_map(|prefix| name.strip_prefix(prefix))
+            .any(|stamp| !stamp.starts_with(&own));
+        if !leftover {
             continue;
         }
         let path = entry.path();

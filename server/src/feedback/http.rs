@@ -1,4 +1,5 @@
-//! `POST /api/draftFeedback`, `POST /api/sendFeedback` and `POST /api/feedbackComment`.
+//! `POST /api/draftFeedback`, `POST /api/sendFeedback`, `POST /api/feedbackComment` and
+//! `POST /api/feedbackWaiting`.
 
 use std::path::PathBuf;
 
@@ -12,10 +13,31 @@ use crate::{
 };
 
 use super::draft::{draft_title, github_username, with_reporter, FeedbackClient};
-use super::follow_up::{remember_follow_up_token, FollowUp};
+use super::follow_up::FollowUp;
+use super::outbox::{self, NewPost, Outcome};
 use super::relay::FeedbackSubmission;
 
-pub(crate) const FEEDBACK_COMMENT_ENDPOINT: &str = "/api/feedbackComment";
+pub const FEEDBACK_COMMENT_ENDPOINT: &str = "/api/feedbackComment";
+pub const FEEDBACK_WAITING_ENDPOINT: &str = "/api/feedbackWaiting";
+
+/// Public entry point for integration tests driving `/api/draftFeedback`, `/api/sendFeedback` and
+/// `/api/feedbackComment` directly through the real HTTP handler.
+pub async fn handle_feedback_http_for_test(
+    state_dir: PathBuf,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> (u16, Value) {
+    let response = handle_feedback_http(state_dir, endpoint_path, request_id, body)
+        .await
+        .response;
+    let status = response.status().as_u16();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("read feedback response body");
+    let json = serde_json::from_slice(&bytes).expect("parse feedback response json");
+    (status, json)
+}
 
 /// `draftFeedback { app, message, githubUsername? }` answers `{ title, body, footer }`: the issue
 /// the message becomes (the reporter line on top when a username is given), which the client shows
@@ -27,6 +49,10 @@ pub(crate) const FEEDBACK_COMMENT_ENDPOINT: &str = "/api/feedbackComment";
 /// `feedbackComment { app, issue, body, images?, attachments?, githubUsername?, followUpToken?,
 /// collectedByAgent?, dryRun? }` posts a follow-up on an issue sent earlier and answers
 /// `{ issueNumber, issueUrl, commentUrl }` (`ghostex feedback comment`).
+/// Either answers `{ waiting: true, waitingId, sendsAtMs?, message }` when the post can't go out now:
+/// gxserver keeps it and sends it by itself (outbox.rs).
+/// `feedbackWaiting { cancel?, dismiss? }` lists what waits and what waited (`ghostex feedback waiting`), or
+/// takes the named report out and answers its text.
 pub(crate) async fn handle_feedback_http(
     state_dir: PathBuf,
     endpoint_path: String,
@@ -50,6 +76,7 @@ pub(crate) async fn handle_feedback_http(
         move || match endpoint_path.as_str() {
             "/api/draftFeedback" => draft_feedback(&params),
             FEEDBACK_COMMENT_ENDPOINT => comment_feedback(&params, &state_dir),
+            FEEDBACK_WAITING_ENDPOINT => waiting_feedback(&params, &state_dir),
             _ => send_feedback(&params, &state_dir),
         }
     })
@@ -118,15 +145,43 @@ fn send_feedback(
     if params.get("dryRun").and_then(Value::as_bool) == Some(true) {
         return Ok(submission.dry_run());
     }
-    let issue = submission
-        .send()
-        .map_err(|message| (StatusCode::BAD_GATEWAY, "feedbackRelay", message))?;
-    let mut answer = json!({ "issueNumber": issue.number, "issueUrl": issue.url });
-    if let Some(token) = &issue.follow_up_token {
-        remember_follow_up_token(state_dir, issue.number, &issue.url, token);
-        answer["followUpToken"] = json!(token);
+    if let Some(reason) = super::relay::feedback_send_blocked_reason() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            super::relay::TEST_COPY_FEEDBACK_BLOCKED_CODE,
+            reason,
+        ));
     }
-    Ok(answer)
+    send_or_keep(
+        state_dir,
+        NewPost {
+            follow_up_on: None,
+            title: submission.title().to_string(),
+            payload: submission.payload(),
+        },
+    )
+}
+
+fn send_or_keep(state_dir: &std::path::Path, post: NewPost) -> Result<Value, FeedbackFailure> {
+    match outbox::send_or_keep(state_dir, post) {
+        Outcome::Sent(answer) | Outcome::Waiting(answer) => Ok(answer),
+        Outcome::Refused(message) => Err((StatusCode::BAD_GATEWAY, "feedbackRelay", message)),
+    }
+}
+
+fn waiting_feedback(
+    params: &Map<String, Value>,
+    state_dir: &std::path::Path,
+) -> Result<Value, FeedbackFailure> {
+    if let Some(id) = params.get("dismiss").and_then(Value::as_str) {
+        outbox::dismiss(state_dir, id);
+        return Ok(outbox::list(state_dir));
+    }
+    match params.get("cancel").and_then(Value::as_str) {
+        Some(id) => outbox::cancel(state_dir, id)
+            .map_err(|message| (StatusCode::CONFLICT, "notWaiting", message)),
+        None => Ok(outbox::list(state_dir)),
+    }
 }
 
 fn comment_feedback(
@@ -139,9 +194,21 @@ fn comment_feedback(
     if params.get("dryRun").and_then(Value::as_bool) == Some(true) {
         return Ok(follow_up.dry_run());
     }
-    follow_up
-        .send()
-        .map_err(|message| (StatusCode::BAD_GATEWAY, "feedbackRelay", message))
+    if let Some(reason) = super::relay::feedback_send_blocked_reason() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            super::relay::TEST_COPY_FEEDBACK_BLOCKED_CODE,
+            reason,
+        ));
+    }
+    send_or_keep(
+        state_dir,
+        NewPost {
+            follow_up_on: Some(follow_up.issue()),
+            title: format!("Follow-up on issue #{}", follow_up.issue()),
+            payload: follow_up.payload(),
+        },
+    )
 }
 
 fn feedback_error(

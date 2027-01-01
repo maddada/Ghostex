@@ -12,6 +12,9 @@
 //! fix says so in the popover, which closes about 3 seconds later; the project's next snapshot has
 //! no mark. A click outside or on the mark again closes it, and nothing opens it by itself.
 //!
+//! CDXC:Projects 2026-12-29 WHY:
+//! The popover is no part of the list's height, so under one of the last projects it ran out of the window and nothing could scroll to its buttons. The list now keeps room for it below its last row (`FolderCardRoom`), glides until all of it shows when it opens or grows, and the wheel works over it.
+//!
 //! CDXC:Projects 2026-12-06 DECISION: User (Q662): Remove project asks "Are you sure?" in its own
 //! row, the menus' confirm-in-place (gx-core confirm_in_place.rs): the first press arms it in the
 //! same spot with its icon kept, a second under 200 ms counts for nothing, and it goes back after
@@ -21,18 +24,24 @@
 //! server/src/project_folder_problem.rs (the diagnosis), gx_store/create/folder_pick.rs (Locate's
 //! relocation, which reports back here).
 
-use super::{appearance::SidebarAppearance, model::NativeSidebarGroup};
+use super::{
+    appearance::SidebarAppearance,
+    model::{NativeSidebarGroup, NativeSidebarSnapshot},
+};
 use crate::app::gx_store::gx_rpc;
+use crate::app::window::menu_press::MenuClosed;
 use crate::app::window::native_modal_kit::MODAL_MONO_FONT;
+use crate::opened_into_view::{MARGIN, reveal_distance};
 use crate::{GhostexGpuiApp, app::helpers::*};
 use ghostex_gx_core::{FolderProblemView, ProjectKey};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, px, rgb,
+    AnyElement, Bounds, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::json;
+use std::cell::Cell;
 use std::time::Duration;
 use web_time::Instant;
 
@@ -43,8 +52,6 @@ pub(crate) const FOLDER_MARK_ICON: &str = "titlebar/device-laptop-off.svg";
 const DESKTOP_FIXES: bool = cfg!(not(ghostex_web));
 /// How long the popover shows a fix before it closes.
 const DONE_FOR: Duration = Duration::from_secs(3);
-/// A click on the mark right after a click outside closed the popover is that same click.
-const REOPEN_GUARD: Duration = Duration::from_millis(300);
 
 /// The open popover: which project's, and what it shows besides the fixes.
 #[derive(Clone, Debug, Default)]
@@ -57,6 +64,17 @@ pub(crate) struct FolderPopover {
     pub(crate) error: Option<String>,
     /// When Remove project took its first press and read "Are you sure?".
     pub(crate) remove_armed: Option<Instant>,
+}
+
+/// How much of the rows shows again when a popover closes that had scrolled them all away.
+const LAST_ROWS: f32 = 96.0;
+
+/// The room under the list's last row for an open popover that reaches below it.
+#[derive(Default)]
+pub(crate) struct FolderCardRoom {
+    room: Cell<Pixels>,
+    /// The popover's height as last drawn, zero before it was.
+    height: Cell<Pixels>,
 }
 
 /// The mark's amber, apart from an offline computer's soft red (0xff9494).
@@ -112,7 +130,7 @@ impl GhostexGpuiApp {
 
     fn close_folder_popover(&mut self, cx: &mut gpui::Context<Self>) {
         if let Some(popover) = self.native_sidebar.folder_popover.take() {
-            self.native_sidebar.folder_popover_closed = Some((popover.group_id, Instant::now()));
+            self.native_sidebar.folder_popover_closed = Some((popover.group_id, MenuClosed::now()));
             cx.notify();
         }
     }
@@ -126,15 +144,88 @@ impl GhostexGpuiApp {
             .native_sidebar
             .folder_popover_closed
             .as_ref()
-            .is_some_and(|(closed, at)| closed == group_id && at.elapsed() < REOPEN_GUARD);
+            .is_some_and(|(closed, at)| closed == group_id && at.by_this_press());
         if just_closed {
             return;
         }
+        self.show_folder_popover(group_id.to_string(), cx);
+    }
+
+    fn show_folder_popover(&mut self, group_id: String, cx: &mut gpui::Context<Self>) {
+        self.native_sidebar.folder_card_room.height.set(px(0.0));
         self.native_sidebar.folder_popover = Some(FolderPopover {
-            group_id: group_id.to_string(),
+            group_id,
             ..FolderPopover::default()
         });
         cx.notify();
+    }
+
+    /// How much the list keeps free below its last row. A closed popover's room stays as far as it
+    /// is in sight and goes as the list is scrolled up: taken away at once, the rows would move
+    /// under the press that closed it.
+    pub(super) fn folder_card_room(&self, content: &NativeSidebarSnapshot) -> Pixels {
+        let sidebar = &self.native_sidebar;
+        let room = &sidebar.folder_card_room.room;
+        let open = sidebar.folder_popover.as_ref().is_some_and(|popover| {
+            let mut groups = content.groups.iter();
+            groups.any(|group| group.group_id == popover.group_id)
+        });
+        if !open && room.get() > px(0.0) {
+            let in_sight = sidebar.scroll.bounds().bottom() - sidebar.opened.end_in_window();
+            // Scrolled so far down the popover that no row is left in sight: the last ones come back.
+            let list = sidebar.scroll.bounds().size.height;
+            let keep = if in_sight > list - px(8.0) {
+                list - px(LAST_ROWS)
+            } else {
+                in_sight
+            };
+            room.set(room.get().min(keep.max(px(0.0))));
+        }
+        room.get()
+    }
+
+    /// The popover was laid out at `card`, its header's top at `header_top`. What changes here
+    /// shows in the next frame, which has to be asked for: a notify while drawing brings none.
+    fn folder_card_drawn(
+        &mut self,
+        card: Bounds<Pixels>,
+        header_top: Pixels,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let sidebar = &mut self.native_sidebar;
+        let list = sidebar.scroll.bounds();
+        if list.size.height <= px(0.0) {
+            return;
+        }
+        let end = card.bottom() + px(MARGIN);
+        let room = (end - sidebar.opened.end_in_window()).max(px(0.0));
+        if (room - sidebar.folder_card_room.room.get()).abs() > px(0.5) {
+            sidebar.folder_card_room.room.set(room);
+            window.request_animation_frame();
+            cx.notify();
+        }
+        let was = sidebar.folder_card_room.height.replace(card.size.height);
+        if card.size.height - was <= px(0.5) {
+            return;
+        }
+        // The mark on a header pinned to the list's top opens it above what shows. One that only
+        // grew stays where the user scrolled it.
+        let by = if was <= px(0.0) && header_top < list.top() {
+            header_top - list.top()
+        } else {
+            px(reveal_distance(
+                list.top().as_f32(),
+                list.bottom().as_f32(),
+                header_top.as_f32(),
+                end.as_f32(),
+                0.0,
+            ))
+        };
+        if by.abs() > px(0.5) {
+            self.glide_native_sidebar_by(by, cx);
+            window.request_animation_frame();
+        }
     }
 
     /// This computer's project `project_id` wears the mark.
@@ -163,11 +254,7 @@ impl GhostexGpuiApp {
     ) -> bool {
         let group_id = ProjectKey::local(project_id).to_sidebar_group_id();
         if !self.folder_popover_open_for(&group_id) {
-            self.native_sidebar.folder_popover = Some(FolderPopover {
-                group_id,
-                ..FolderPopover::default()
-            });
-            cx.notify();
+            self.show_folder_popover(group_id, cx);
         }
         true
     }
@@ -425,7 +512,7 @@ impl GhostexGpuiApp {
         let line = fg.opacity(0.1);
         let card = v_flex()
             .id(format!("native-project-folder-popover-{}", group.group_id))
-            .occlude()
+            .block_mouse_except_scroll()
             .w_full()
             .px(px(6.0 * scale))
             .pt(px(12.0 * scale))
@@ -472,6 +559,7 @@ impl GhostexGpuiApp {
                             ),
                     ),
                     scale,
+                    cx,
                 ),
             );
         }
@@ -666,22 +754,34 @@ impl GhostexGpuiApp {
                     app.folder_popover_remove(&remove_group, cx);
                 })),
             );
-        Some(self.folder_popover_frame(card.child(menu), scale))
+        Some(self.folder_popover_frame(card.child(menu), scale, cx))
     }
 
     /// The popover placed under the header, painted over the rows below it.
-    fn folder_popover_frame(&self, card: gpui::Stateful<gpui::Div>, scale: f32) -> AnyElement {
-        gpui::deferred(
+    fn folder_popover_frame(
+        &self,
+        card: gpui::Stateful<gpui::Div>,
+        scale: f32,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let app = cx.entity();
+        let below_header = px(33.0 * scale);
+        crate::app::element::deferred_in_clip(
             div()
                 .absolute()
-                .top(px(33.0 * scale))
+                .top(below_header)
                 .left(px((super::project_header::PROJECT_HEADER_CHEVRON_INSET
                     + 3.0)
                     * scale))
                 .right(px(0.0))
+                .on_prepaint(move |card, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.folder_card_drawn(card, card.top() - below_header, window, cx)
+                    })
+                })
                 .child(card),
+            15,
         )
-        .with_priority(15)
         .into_any_element()
     }
 }

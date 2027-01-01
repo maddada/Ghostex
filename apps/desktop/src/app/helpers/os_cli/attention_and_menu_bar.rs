@@ -7,8 +7,15 @@ use std::{
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::spawn_reaped::*;
+use crate::app::helpers::project::editor_launch::*;
+#[cfg(any(target_os = "windows", test))]
+use crate::app::helpers::project::open_target_scan::*;
+use crate::app::helpers::sidebar::native_action_types::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GpuiSessionAttentionNotificationCandidate {
@@ -212,6 +219,7 @@ pub(crate) fn gpui_spawn_custom_workspace_editor_command(
             process
         }
     };
+    crate::restore_wayland_display_for_process_command(&mut process);
     for arg in &command.args {
         process.arg(arg);
     }
@@ -229,6 +237,7 @@ pub(crate) fn gpui_spawn_workspace_editor_command(
     project_path: &Path,
 ) -> Result<(), String> {
     let mut command = std::process::Command::new("/usr/bin/env");
+    crate::restore_wayland_display_for_process_command(&mut command);
     command.arg(target.command);
     match target.launch_kind {
         GpuiWorkspaceEditorLaunchKind::DirectPath => {

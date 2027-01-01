@@ -7,7 +7,7 @@
 //!
 //! CDXC:VoiceMode 2026-10-20 DECISION:
 //! User (as the voice agent): "I tried to answer your inline question Q335 using the answer tool, but it returned that nothing was waiting for an answer ... Please adjust ... so the voice agent can submit an answer to them directly." and then "When I tried to answer your open question Q351 by choosing the recommended option (add both hotkeys as proposed), the answer came through as skipped instead of selected ... Please fix the question/answer handling so a chosen option actually registers next time you ask one." get_pending_prompt lists a session's open forms and question pages (the same ones its pink question dot counts), and answer_prompt answers them by each question's ref. A pick registers by option number, letter, label (exact, any case, with or without its detail or "recommended" badge, or a clear prefix) or "recommended". A question named with no usable answer refuses the whole call with its valid choices and sends nothing; a question goes as skipped only when the voice agent says skip, or when it answered another question of the same form and left this one out (like a blank question when the reader presses Send answers). Forms and pages the user did not touch stay open. The result says exactly what was recorded ("Q351: Add both as proposed") so the voice agent can tell the user. This supersedes the first version, which turned any pick it could not read into skipped.
-//! SEE-ALSO: packages/gx-chat-core/src/questions/forms.rs (`answers`, the form's keys), server/src/visual_pages/kit.rs (the page's keys and values), server/src/visual_pages/questions.rs, server/src/session_chat_open_questions.rs.
+//! SEE-ALSO: packages/gx-chat-core/src/questions/forms.rs (`answers`, the form's keys), server/src/visual_pages/kit.rs (the page's keys and values), server/src/visual_pages/questions.rs, server/src/session_chat_open_questions/.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -154,7 +154,7 @@ async fn collect_async(state: &Arc<AppState>, session: &SessionInfo) -> Vec<Aske
         .unwrap_or_default()
 }
 
-fn short(text: &str, max: usize) -> String {
+pub(super) fn short(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_string()
     } else {
@@ -544,6 +544,7 @@ fn page_answers(asked: &Asked, given: &[Option<&Given>]) -> Value {
 
 /// Answers questions of the session's open forms and pages by ref. Each form or page that gets an
 /// answer is sent, its other questions as skipped; the others stay open.
+#[crate::one_copy]
 pub(super) async fn answer(
     state: &Arc<AppState>,
     session: &SessionInfo,
@@ -558,6 +559,7 @@ pub(super) async fn answer(
     .await
 }
 
+#[crate::one_copy]
 async fn answer_from(
     state: &Arc<AppState>,
     session: &SessionInfo,
@@ -849,7 +851,8 @@ pub(crate) async fn autopilot_answer_recommended(
         thread_of: None,
         threads: None,
         computer: None,
-        older_open_questions: 0,
+        for_you: Default::default(),
+        shown: Default::default(),
     };
     // A page that asks nothing but waits to be marked seen (`awaitsSeen`, visual_pages/publish.rs)
     // counts in the session's open questions, yet has no question to answer: Autopilot tried to
@@ -942,7 +945,8 @@ pub(crate) async fn autopilot_answer_with(
         thread_of: None,
         threads: None,
         computer: None,
-        older_open_questions: 0,
+        for_you: Default::default(),
+        shown: Default::default(),
     };
     let config = crate::autopilot::read_config(&state.paths);
     let asked: Vec<Asked> = collect_async(state, &session)

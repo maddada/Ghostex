@@ -1,10 +1,12 @@
 //! CDXC:SessionStatus 2026-11-28 WHY:
 //! Antigravity (agy 1.5.18) starts a sub-agent with its `invoke_subagent` tool and runs it as a conversation of its own. The ACP stream shows only the parent's tool call (plus the child's calls that need an approval, under the parent's session with a `<childId>:` prefix on the call id), so the chat had no roster and nothing to open. agy records the link in plain files beside the parent's step log, which is what this reads (shapes from one recorded run, `server/tests/fixtures/antigravity_subagents/`):
 //!
-//!     ~/.gemini/antigravity-cli/brain/<parent>/.system_generated/subagents/<child>.json
-//!         {"conversationId": "<child>", "subagentDescriptor": {"typeName": "research",
-//!          "role": "File Researcher"}, "state": "SUBAGENT_STATE_ALIVE", "spawnStepIndex": 4, …}
-//!     ~/.gemini/antigravity-cli/brain/<child>/.system_generated/logs/transcript_full.jsonl
+//! ```text
+//! ~/.gemini/antigravity-cli/brain/<parent>/.system_generated/subagents/<child>.json
+//!     {"conversationId": "<child>", "subagentDescriptor": {"typeName": "research",
+//!      "role": "File Researcher"}, "state": "SUBAGENT_STATE_ALIVE", "spawnStepIndex": 4, …}
+//! ~/.gemini/antigravity-cli/brain/<child>/.system_generated/logs/transcript_full.jsonl
+//! ```
 //!
 //! The child's log is the same step log the lead's chat mirrors, so the viewer reads it through the same mirror. `state` stays `ALIVE` after the child's last reply (it can still be messaged) and turns `KILLED` when it is stopped, so whether it is still working comes from its log's last step: a reply with no tool calls is a finished child, anything else is work in flight. A child with no step for ten minutes is a leftover, not work. The roster lists working children and the ones started since the lead's latest prompt, so a finished child stays openable from the menu for the rest of that turn, also after a resume.
 //! SEE-ALSO: server/src/session_chat_fleet_status.rs (read_fleet), server/src/session_chat_subagent.rs (opening a child), server/src/session_chat_antigravity_mirror.rs (the step log and the `agentId:` line on the spawn row), server/src/session_chat_antigravity_swarm.rs (a swarm's workers: their names, tasks and whether they were parked or stopped).
@@ -13,10 +15,13 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use serde_json::Value;
 
+use crate::lru_map::LruMap;
+use crate::read_on::ReadOn;
 use crate::session_chat_agent_fleet::{SessionChatAgentFleet, SessionChatSubAgent};
 use crate::session_chat_antigravity_mirror::{
     antigravity_app_data_dir_for, find_antigravity_transcript, is_safe_antigravity_session_id,
@@ -28,6 +33,8 @@ const MAX_CHILDREN: usize = 64;
 const MAX_DEPTH: usize = 4;
 /// Enough of a log's end to hold its last step (a step is one line).
 const TAIL_BYTES: u64 = 256 * 1024;
+/// Leads whose newest prompt is remembered with the place their log was read to.
+const KEPT_LOGS: usize = 64;
 
 /// One `subagents/<child>.json` record.
 pub(crate) struct AntigravityChild {
@@ -154,6 +161,37 @@ pub(crate) fn antigravity_children(conversation_id: &str) -> anyhow::Result<Vec<
             .then_with(|| a.id.cmp(&b.id))
     });
     Ok(children)
+}
+
+/// The step logs of every conversation `root_id` started, however far down. One that is named and
+/// has no log is an error.
+pub(crate) fn antigravity_helpers(root_id: &str) -> anyhow::Result<Vec<PathBuf>> {
+    let mut found = vec![root_id.to_string()];
+    let mut logs = Vec::new();
+    let mut at = 0;
+    while let Some(parent) = found.get(at).cloned() {
+        at += 1;
+        let mut ids: Vec<String> = match fs::read_dir(subagents_dir(&parent)) {
+            Ok(entries) => entries
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect::<std::io::Result<Vec<_>>>()?
+                .iter()
+                .filter_map(|name| name.to_str()?.strip_suffix(".json").map(str::to_string))
+                .collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error.into()),
+        };
+        let members = crate::session_chat_antigravity_swarm::swarm_members(&records_dir(&parent));
+        ids.extend(members.into_keys().filter(|id| records_dir(id).is_dir()));
+        for id in ids {
+            if !found.contains(&id) {
+                let log = find_antigravity_transcript(&id);
+                logs.push(log.ok_or_else(|| anyhow::anyhow!("a helper agent has no log"))?);
+                found.push(id);
+            }
+        }
+    }
+    Ok(logs)
 }
 
 /// `selector` when it is `root_id`'s child or a child's child (the viewer's Back stack opens
@@ -299,10 +337,17 @@ fn is_final_reply(step: &Value) -> bool {
 
 /// The step index of the lead's latest prompt, so children it started before that are history.
 fn latest_prompt_step(root_id: &str) -> Option<u64> {
+    /// Each lead's log as far as it was read, with the newest prompt in it.
+    static LOGS: LazyLock<Mutex<LruMap<PathBuf, (ReadOn, Option<u64>)>>> =
+        LazyLock::new(|| Mutex::new(LruMap::new(KEPT_LOGS)));
     let path = find_antigravity_transcript(root_id)?;
-    let mut bytes = Vec::new();
-    File::open(path).ok()?.read_to_end(&mut bytes).ok()?;
-    String::from_utf8_lossy(&bytes)
+    let mut logs = LOGS.lock().unwrap_or_else(PoisonError::into_inner);
+    if logs.get(&path).is_none() {
+        logs.insert(path.clone(), Default::default());
+    }
+    let (log, newest) = logs.get_mut(&path)?;
+    let steps = log.lines(&path).ok()?;
+    let prompt = String::from_utf8_lossy(&steps.bytes)
         .lines()
         .rev()
         .filter(|line| line.contains("\"USER_EXPLICIT\""))
@@ -311,7 +356,11 @@ fn latest_prompt_step(root_id: &str) -> Option<u64> {
             (step.get("source").and_then(Value::as_str) == Some("USER_EXPLICIT"))
                 .then(|| step.get("step_index").and_then(Value::as_u64))
                 .flatten()
-        })
+        });
+    if prompt.is_some() || steps.from_start {
+        *newest = prompt;
+    }
+    *newest
 }
 
 /// Where a child stands, read from its step log.

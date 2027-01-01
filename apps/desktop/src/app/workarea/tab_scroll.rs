@@ -1,8 +1,15 @@
 //! The scroll handles that keep each tab strip's active tab in view. Moved verbatim out of
 //! `app/workarea.rs` on 2026-09-20.
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_docks::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
+use crate::app::model::workspace_tree::*;
 use gpui::ScrollHandle;
 
 impl GhostexGpuiApp {

@@ -150,6 +150,41 @@ pub fn plan_space_editor_result(
     }
 }
 
+/// A new Space made in the sidebar's own place (sidebar_view/space_start.rs), with everything ticked
+/// for it: the document and the Space's id. A member leaves the Space it was in, as from the menus.
+/// `None` without a name.
+pub fn plan_space_with_members(
+    document: &SpacesDocument,
+    name: &str,
+    (icon, color): (&str, &str),
+    workspace_id: Option<String>,
+    members: &[(super::space_edits::SpaceMemberKind, String)],
+    now_ms: i64,
+) -> Option<(String, SpacesDocument)> {
+    let name = js_trim(name);
+    if name.is_empty() {
+        return None;
+    }
+    let look = SpaceEditorResult {
+        mode: SpaceEditorMode::Create,
+        space_id: None,
+        name: None,
+        icon: Some(icon.to_string()),
+        color: Some(color.to_string()),
+        member_collection_id: None,
+        member_project_id: None,
+        remote_machine_id: None,
+        workspace_id,
+        logo: None,
+        icon_source: None,
+    };
+    let (space_id, mut next) = create_space(document, name, &look, now_ms);
+    for (kind, member_id) in members {
+        next = super::space_edits::toggle_space_member(&next, &space_id, *kind, member_id);
+    }
+    Some((space_id, next))
+}
+
 /// `deleteSidebarSpace`. `None` for an id the document does not hold, which is the TypeScript's
 /// `if (!(spaceId in state.spaces)) return state`.
 fn delete_space(document: &SpacesDocument, space_id: &str) -> Option<SpacesDocument> {
@@ -192,6 +227,7 @@ fn update_space(
             space_id: space.space_id.clone(),
             workspace_id: space.workspace_id.clone(),
             hidden: space.hidden,
+            muted: space.muted,
             logo: result.logo.clone().unwrap_or_else(|| space.logo.clone()),
             icon_source: result
                 .icon_source
@@ -221,6 +257,21 @@ pub fn plan_space_hidden(
     }
     let mut next = document.clone();
     next.state.spaces.get_mut(space_id)?.hidden = hidden;
+    Some(next)
+}
+
+/// Mute space and Unmute space: the document with the Space's `muted` set, or `None` when the Space
+/// is gone or already so.
+pub fn plan_space_muted(
+    document: &SpacesDocument,
+    space_id: &str,
+    muted: bool,
+) -> Option<SpacesDocument> {
+    if document.state.spaces.get(space_id)?.muted == muted {
+        return None;
+    }
+    let mut next = document.clone();
+    next.state.spaces.get_mut(space_id)?.muted = muted;
     Some(next)
 }
 
@@ -258,6 +309,7 @@ fn create_space(
                     name: &space.name,
                     workspace_id: space.workspace_id.as_deref(),
                     hidden: space.hidden,
+                    muted: space.muted,
                     logo: space.logo.as_deref(),
                     icon_source: space.icon_source.as_deref(),
                 },
@@ -275,6 +327,7 @@ fn create_space(
             name,
             workspace_id: result.workspace_id.as_deref(),
             hidden: false,
+            muted: false,
             logo: result.logo.as_ref().and_then(|logo| logo.as_deref()),
             icon_source: result
                 .icon_source
@@ -300,6 +353,28 @@ mod tests {
         }
         let result = SpaceEditorResult::from_json(&message).expect("a result");
         plan_space_editor_result(document, &result, 0).expect("a document")
+    }
+
+    #[test]
+    fn a_space_made_with_its_projects_takes_them_from_the_space_they_were_in() {
+        use crate::project_docs::SpaceMemberKind::{Collection, Project};
+        let held = SpacesDocument::from_echo_json(&json!({
+            "order": ["work"],
+            "spaces": { "work": { "spaceId": "work", "name": "Work", "icon": "rocket",
+                "color": "#3f8fc7", "memberCollectionIds": [], "memberProjectIds": ["a", "b"] } },
+        }))
+        .expect("the document");
+        let look = ("book", "#3aa675");
+        let members = [(Project, "b".to_string()), (Collection, "g".to_string())];
+        let (id, next) =
+            plan_space_with_members(&held, " Client ", look, None, &members, 7).expect("a Space");
+        assert_eq!(next.state.order, ["work".to_string(), id.clone()]);
+        let made = &next.state.spaces[&id];
+        assert_eq!((made.name.as_str(), made.icon.as_str()), ("Client", "book"));
+        assert_eq!(made.member_project_ids, ["b"]);
+        assert_eq!(made.member_collection_ids, ["g"]);
+        assert_eq!(next.state.spaces["work"].member_project_ids, ["a"]);
+        assert!(plan_space_with_members(&held, "  ", look, None, &members, 7).is_none());
     }
 
     #[test]

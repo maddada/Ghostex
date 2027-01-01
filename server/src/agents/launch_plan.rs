@@ -16,7 +16,13 @@ pub(crate) fn check_requested_account(
     project: &Value,
     params: &Map<String, Value>,
 ) -> Result<(), DomainStateError> {
-    let Some(wanted) = read_text(params, "account") else {
+    let mut runtime = params
+        .get("runtimeSettings")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let named = crate::accounts::named_by::take_named(params, &mut runtime);
+    let Some(wanted) = read_text(params, "account").or(named) else {
         return Ok(());
     };
     let global_agents_project = project_with_global_agent_list(db, project);
@@ -131,10 +137,25 @@ pub(crate) fn create_agent_session_params_for_project(
         configured_command,
         &mut runtime_settings,
     )?;
+    // An agent's `runtimeSettings.accountId` is read as `account`; of two, `account` counts.
+    let named = crate::accounts::named_by::take_named(params, &mut runtime_settings);
+    let mut account_wanted = read_text(params, "account").or(named);
     // A Claude cloud session runs Ghostex's cloud client, not a local agent: its record and account
     // are settled here (server/src/claude_cloud/create.rs); no other create may carry a record.
     if agent_id == crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID {
-        crate::claude_cloud::prepare_cloud_runtime(db, project, &mut runtime_settings)?;
+        if let Some(wanted) = account_wanted.take() {
+            let id = crate::accounts::named_by::for_new_chat(
+                db,
+                project,
+                &runtime_settings,
+                params,
+                ("claude", Some("claude"), None),
+                &wanted,
+                account_user_named(params),
+            )?;
+            runtime_settings.insert("accountId".to_string(), json!(id));
+        }
+        crate::claude_cloud::prepare_cloud_runtime(db, project, params, &mut runtime_settings)?;
     } else {
         crate::claude_cloud::strip_client_record(&mut runtime_settings);
     }
@@ -255,6 +276,17 @@ pub(crate) fn create_agent_session_params_for_project(
     if lead_worker {
         runtime_settings.insert(super::codex_lean::LEAD_WORKER_KEY.to_string(), json!(true));
     }
+    // The models a coordinator's thread may go on with (coordinators/thread_models.rs), the same way.
+    runtime_settings.remove(crate::coordinators::THREAD_MODELS_KEY);
+    if let Some(models) = params
+        .get(crate::coordinators::THREAD_MODELS_KEY)
+        .filter(|models| models.is_object())
+    {
+        runtime_settings.insert(
+            crate::coordinators::THREAD_MODELS_KEY.to_string(),
+            models.clone(),
+        );
+    }
     let thread_marked_handovers =
         params.get("markedHandovers").and_then(Value::as_bool) == Some(true);
     if thread_marked_handovers {
@@ -276,35 +308,31 @@ pub(crate) fn create_agent_session_params_for_project(
     let mut person_picked = read_text_from_map(&runtime_settings, "accountId").is_some()
         && !runtime_settings.contains_key("accountCommand");
     // `coordinator start-thread --account`: the account is checked here, where the agent and its command are known, and stored as the picked account `apply_new_session` honours (or, for a hub, the hub below starts on).
-    let account_named = read_text(params, "account").is_some();
-    if let Some(wanted) = read_text(params, "account") {
+    let account_named = account_wanted.is_some();
+    if let Some(wanted) = account_wanted {
         if agentbox_provider.is_some() {
             return Err(DomainStateError::bad_request(
                 "A session that runs in a box takes no account. Leave out --account.",
             ));
         }
-        let id = crate::accounts::launch::requested_account(
-            db,
-            &agent_id,
-            agent_icon.as_deref(),
-            configured_command.as_deref(),
-            &wanted,
-            account_user_named(params),
-        )?;
         person_picked = account_user_named(params);
-        if !person_picked {
-            crate::accounts::space_pool::refuse_outside(
-                db,
-                project,
-                &runtime_settings,
-                params,
-                &id,
-            )?;
-        }
+        let id = crate::accounts::named_by::for_new_chat(
+            db,
+            project,
+            &runtime_settings,
+            params,
+            (
+                agent_id.as_str(),
+                agent_icon.as_deref(),
+                configured_command.as_deref(),
+            ),
+            &wanted,
+            person_picked,
+        )?;
         runtime_settings.insert("accountId".to_string(), json!(id));
     } else if agentbox_provider.is_none() && !runtime_settings.contains_key("accountId") {
         // New sessions start on a hub (CDXC:AgentProviders 2026-11-19 in accounts/hub/launch.rs),
-        // unless the workspace picks an eligible Claude account or the command chooses its own
+        // unless the workspace picks an eligible account of its own or the command chooses its own
         // login. GBot API chats and Help chats never inherit workspace account pools.
         if let Some(provider) =
             crate::accounts::launch::agent_provider(&agent_id, agent_icon.as_deref())
@@ -575,25 +603,28 @@ pub(crate) fn create_agent_session_params_for_project(
             // says (`gbot_asks_first`).
             let gbot_asks = gbot_asks_first(&runtime_settings, &launch_settings);
             let launch_level = super::permission_level::launch_level(&settings, project);
-            let full_gbot =
-                crate::connectors::full_gbot_terminal(project, &runtime_settings, &launch_settings);
+            let full_gbot = crate::connectors::full_gbot_terminal(
+                project,
+                &runtime_settings,
+                &launch_settings,
+                &agent_config,
+                launch_level,
+            );
+            // Autopilot's supervisor runs without asking whatever its agent's own setting says
+            // (crate::autopilot::starts_without_asking).
+            let forced_mode = supervisor_launch
+                .then(|| "enabled".to_string())
+                .or_else(|| gbot_asks.then(|| GBOT_ASKS_MODE.to_string()));
+            let own_mode = forced_mode
+                .is_none()
+                .then(|| super::permission_level::own_mode(&agent_config, &launch_settings))
+                .flatten();
             let mut plan = build_session_launch_plan_for_workspace(
                 AgentLaunchInput {
-                    // Autopilot's supervisor runs without asking whatever its agent's own
-                    // setting says (crate::autopilot::starts_without_asking).
-                    accept_all_mode: supervisor_launch
-                        .then(|| "enabled".to_string())
-                        .or_else(|| gbot_asks.then(|| GBOT_ASKS_MODE.to_string()))
-                        .or_else(|| {
-                            super::permission_level::mode_or_level(
-                                read_text_from_map(&agent_config, "acceptAllMode")
-                                    .filter(|mode| mode != "inherit")
-                                    .or_else(|| {
-                                        read_text_from_map(&launch_settings, "acceptAllMode")
-                                    }),
-                                launch_level,
-                            )
-                        }),
+                    accept_all_mode: forced_mode.or_else(|| {
+                        super::permission_level::mode_or_level(own_mode.clone(), launch_level)
+                    }),
+                    own_mode,
                     full_gbot,
                     agent_id: agent_id.clone(),
                     command: account_command.or(configured_command),
@@ -607,6 +638,7 @@ pub(crate) fn create_agent_session_params_for_project(
                     ),
                     icon: agent_icon.clone(),
                     extra_folders: super::extra_folders::launch_extra_folders(db, project),
+                    without_notes: supervisor_launch,
                 },
                 coordinator,
                 workspace_note.as_ref(),
@@ -721,6 +753,8 @@ pub(crate) fn create_agent_session_params_for_project(
                     );
                     plan.insert("command".to_string(), Value::String(command));
                 }
+                let launch_cwd =
+                    read_text(params, "cwd").or_else(|| read_text_value(project, "path"));
                 // Claude's idle compaction and cache length from Settings (claude_idle_compaction.rs),
                 // in the same one `--settings` JSON.
                 if let Some(command) = plan
@@ -732,14 +766,19 @@ pub(crate) fn create_agent_session_params_for_project(
                             // Ghostex's skills, slash-only for a Claude Ghostex didn't start,
                             // back on for the model here (agent_skills_session.rs).
                             // and a named effort level's Ultracode switch off
-                            // (claude_launch_ultracode.rs).
+                            // (claude_launch_ultracode.rs), and Claude asks before another model
+                            // carries on after a safety check (model_switch_question.rs).
                             crate::agent_skills_session::with_ghostex_skills_on(
                                 family.as_deref(),
                                 &super::with_claude_launch_ultracode(
                                     family.as_deref(),
-                                    &super::with_claude_compaction_settings(
+                                    &crate::model_switch_question::with_ask_first(
                                         family.as_deref(),
-                                        command,
+                                        &super::with_claude_compaction_settings(
+                                            family.as_deref(),
+                                            command,
+                                        ),
+                                        launch_cwd.as_deref(),
                                     ),
                                 ),
                             ),
@@ -755,8 +794,6 @@ pub(crate) fn create_agent_session_params_for_project(
                 }
                 // The home folder's secret folders, denied through the agent's own settings on
                 // this run (home_secret_folders.rs).
-                let launch_cwd =
-                    read_text(params, "cwd").or_else(|| read_text_value(project, "path"));
                 if let Some(command) = plan
                     .get("command")
                     .and_then(Value::as_str)
@@ -779,7 +816,14 @@ pub(crate) fn create_agent_session_params_for_project(
                                             family.as_deref(),
                                             launch_cwd.as_deref(),
                                             is_gbot_chat(Some(&runtime_settings)),
-                                            command,
+                                            // The agent's own connectors, started when
+                                            // used (connectors/agent/when_used.rs).
+                                            &crate::connectors::with_connectors_when_used(
+                                                family.as_deref(),
+                                                Some(&runtime_settings),
+                                                launch_cwd.as_deref(),
+                                                command,
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -890,15 +934,26 @@ pub(crate) fn create_agent_session_params_for_project(
                             {
                                 // Local GBot chat: read the configured approval directly from
                                 // Ghostex's server-side GBot DB record (never from client params).
-                                Some(match crate::gbots::read_bot(db, bot_id).ok().flatten() {
-                                    Some(bot) => match bot.approval.as_str() {
+                                match crate::gbots::read_bot(db, bot_id).ok().flatten() {
+                                    // It follows the computer, as every other chat does.
+                                    Some(bot) if bot.approval == crate::gbots::FOLLOWS_COMPUTER => {
+                                        crate::acp::approval::resolve_explicit_starting_level_in(
+                                            fam,
+                                            &runtime_settings,
+                                            &agent_config,
+                                            &launch_settings,
+                                            &settings,
+                                            Some(project),
+                                        )
+                                    }
+                                    Some(bot) => Some(match bot.approval.as_str() {
                                         "edits" => crate::acp::AcpApprovalLevel::AutoEdits,
                                         "auto" => crate::acp::AcpApprovalLevel::Auto,
                                         "full" => crate::acp::AcpApprovalLevel::FullAccess,
                                         _ => crate::acp::AcpApprovalLevel::Ask,
-                                    },
-                                    None => crate::acp::AcpApprovalLevel::Ask,
-                                })
+                                    }),
+                                    None => Some(crate::acp::AcpApprovalLevel::Ask),
+                                }
                             } else if let Some(remote_approval) = runtime_settings
                                 .get("gbotHome")
                                 .and_then(|g| g.get("approval"))
@@ -924,7 +979,8 @@ pub(crate) fn create_agent_session_params_for_project(
                             };
                         // A custom agent that runs its own Command (acp/custom_command.rs) takes
                         // no remembered or default model: only a requested one or its command's.
-                        let custom_agent = native_custom_agent(project, &agent_id, fam);
+                        let (custom_agent, custom_agent_asks) =
+                            native_custom_agent(project, &agent_id, fam, &launch_settings);
                         let pin_obj = runtime_settings
                             .get(crate::agent_model_pins::SESSION_PIN_KEY)
                             .and_then(Value::as_object);
@@ -940,7 +996,7 @@ pub(crate) fn create_agent_session_params_for_project(
                             .is_none()
                             .then(|| {
                                 crate::agent_model_pins::resolve_launch_default(
-                                    fam,
+                                    crate::agent_model_pins::default_key(&agent_id, fam),
                                     Some(&settings),
                                 )
                             })
@@ -1033,12 +1089,17 @@ pub(crate) fn create_agent_session_params_for_project(
                                 acp_account_command.as_deref(),
                             );
                         let (append_system_prompt_file, developer_instructions) =
-                            super::acp_launch_note(
-                                fam,
-                                session_is_coordinator(&runtime_settings),
-                                thread_marked_handovers,
-                                workspace_note.as_ref(),
-                            );
+                            if supervisor_launch {
+                                (None, None)
+                            } else {
+                                super::acp_launch_note(
+                                    fam,
+                                    session_is_coordinator(&runtime_settings),
+                                    thread_marked_handovers,
+                                    approval_level,
+                                    workspace_note.as_ref(),
+                                )
+                            };
                         let hermes_profile = (fam == "hermes")
                             .then(|| {
                                 crate::acp::hermes::resolve_hermes_profile_for_launch(
@@ -1099,6 +1160,8 @@ pub(crate) fn create_agent_session_params_for_project(
                                 owner_notice_command.as_deref(),
                             ),
                             custom_agent,
+                            custom_agent_asks,
+                            chat_asks: false,
                         };
                         let acp_cmd = crate::acp::spec::build_acp_host_launch_command_with_profile(
                             fam,
@@ -1302,10 +1365,12 @@ pub(crate) fn project_agent_session_default_title(project: &Value, session: &Val
         Some(&object_field(session, "launchSettings")),
     );
     // A custom agent this project has no copy of is named by its CLI family, never by its raw id.
+    // Neon Hub's own name comes before OpenCode's.
     let name = read_text_from_map(&agent_config, "name").or_else(|| {
-        family
+        agent_id
             .as_deref()
             .and_then(default_agent_session_title_name)
+            .or_else(|| family.as_deref().and_then(default_agent_session_title_name))
             .map(str::to_string)
     });
     create_agent_session_default_title(name.as_deref(), agent_id.as_deref())
@@ -1345,6 +1410,16 @@ fn apply_requested_agent_model(
     let effort = requested_agent_model_option(params, "agentEffort")?;
     if model.is_none() && effort.is_none() {
         return Ok((command, None));
+    }
+    // Its cloud start takes the model (claude_cloud/create.rs); whether one takes an effort is not
+    // known, so that is refused rather than dropped.
+    if agent_id == crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID {
+        return match effort {
+            Some(_) => Err(DomainStateError::bad_request(
+                "A Claude cloud session takes a model, but no effort choice.",
+            )),
+            None => Ok((command, None)),
+        };
     }
     let family = resume_agent_family_id(Some(agent_id.to_string()), agent_config, launch_settings)
         .filter(|family| {
@@ -1450,6 +1525,12 @@ fn apply_requested_agent_model(
                 "An OpenCode model is provider/model, such as openai/gpt-6.1-terra, and its effort one of that model's variants.",
             ));
         }
+        if !ghostex_gx_protocol::agent_presets::agent_offers_model(agent_id, model) {
+            return Err(DomainStateError::bad_request(format!(
+                "Neon Hub runs the models of Neon's AI Gateway, such as {}. Start \"{model}\" on OpenCode instead.",
+                ghostex_gx_protocol::agent_presets::NEON_HUB_DEFAULT_MODEL
+            )));
+        }
         return Ok((command, None));
     }
     if family == "pi"
@@ -1508,7 +1589,10 @@ pub(crate) fn check_requested_agent_model(
             .map(|_| ());
     }
     if let (Some(model), Some(family)) = (model.as_deref(), family.as_deref()) {
-        refuse_model_outside_picker(family, model)?;
+        refuse_model_outside_picker(
+            crate::agent_model_pins::default_key(agent_id, family),
+            model,
+        )?;
     }
     let command = read_text_from_map(&agent_config, "command");
     apply_requested_agent_model(
@@ -1604,8 +1688,8 @@ fn pin_remembered_agent_model(
     runtime_settings: &mut Map<String, Value>,
 ) -> Result<Option<String>, DomainStateError> {
     use crate::agent_model_pins::{
-        pin_family, resolve_launch_default, session_marker, ModelPin, ORIGIN_DEFAULT, ORIGIN_LEARN,
-        ORIGIN_SESSION, SESSION_PIN_KEY,
+        default_key, pin_family, resolve_launch_default, session_marker, ModelPin, ORIGIN_DEFAULT,
+        ORIGIN_LEARN, ORIGIN_SESSION, SESSION_PIN_KEY,
     };
     let Some(family) =
         resume_agent_family_id(Some(agent_id.to_string()), agent_config, launch_settings)
@@ -1653,7 +1737,7 @@ fn pin_remembered_agent_model(
     // start gets as a `/model` line ahead of its first message
     // (`session_chat_opencode::start_model_line`).
     if family == "opencode" {
-        let marker = match resolve_launch_default(family, Some(settings)) {
+        let marker = match resolve_launch_default(default_key(agent_id, family), Some(settings)) {
             Some(pin) => session_marker(ORIGIN_DEFAULT, Some(&pin)),
             None => session_marker(ORIGIN_LEARN, None),
         };
@@ -1808,6 +1892,7 @@ pub(crate) fn default_agent_session_title_name(agent_id: &str) -> Option<&'stati
         "kiro" => Some("Kiro"),
         "fx" => Some("fx"),
         "muse" => Some("Muse Code"),
+        "neon-hub" => Some(ghostex_gx_protocol::agent_presets::NEON_HUB_NAME),
         "omp" => Some("OMP"),
         "openclaude" => Some("OpenClaude"),
         "opencode" => Some("OpenCode"),
@@ -1821,6 +1906,9 @@ pub(crate) fn default_agent_session_title_name(agent_id: &str) -> Option<&'stati
 pub(crate) struct AgentLaunchInput {
     pub(crate) full_gbot: bool,
     pub(crate) accept_all_mode: Option<String>,
+    /// The mode the agent or this launch names itself, unless something above it decides
+    /// (`permission_level::own_mode`).
+    pub(crate) own_mode: Option<String>,
     pub(crate) agent_id: String,
     pub(crate) command: Option<String>,
     pub(crate) delayed_send_deadline_at: Option<String>,
@@ -1829,6 +1917,9 @@ pub(crate) struct AgentLaunchInput {
     pub(crate) icon: Option<String>,
     /// The project's extra folders (extra_folders.rs), behind the agent's own flag.
     pub(crate) extra_folders: Vec<String>,
+    /// Autopilot's supervisor: no Ghostex note, reply format or workspace instructions
+    /// (`with_launch_notes_for_workspace`), which tell a chat how to ask the user.
+    pub(crate) without_notes: bool,
 }
 
 /// Attach the workspace instructions to the launch command when available.
@@ -1841,9 +1932,15 @@ pub(crate) fn build_session_launch_plan_for_workspace(
         .command
         .or_else(|| default_agent_command(&input.agent_id).map(str::to_string))
         .unwrap_or_default();
+    // Only this run's command: the base stays as saved, for resume, fork and account wrapping.
     let command = resolve_session_launch_command_for_workspace(
         &input.agent_id,
-        &base_command,
+        &with_own_mode(
+            &base_command,
+            &input.agent_id,
+            input.icon.as_deref(),
+            input.own_mode.as_deref(),
+        ),
         input.accept_all_mode.as_deref(),
         input.global_accept_all_enabled,
         input.icon.as_deref(),
@@ -1851,6 +1948,7 @@ pub(crate) fn build_session_launch_plan_for_workspace(
         coordinator,
         workspace,
         &input.extra_folders,
+        input.without_notes,
     );
     let mut plan = Map::new();
     plan.insert("agentCommand".to_string(), Value::String(base_command));
@@ -1887,8 +1985,8 @@ pub(crate) fn build_session_launch_plan_for_workspace(
 /// settings of the request or the stored session when they name an `agentCommand`.
 ///
 /// CDXC:Security 2026-11-30 WHY:
-/// Launch settings are not a saved agent's row. A row's `command` is read before `agentCommand` by every reader of this config, while the checks on what a caller may pass read `agentCommand` only (acp/approval.rs `guard_create_session_params`), so a `command` in launch settings is dropped here: a request names its command as `agentCommand`, the one key every gate reads. No client sends `launchSettings.command` (the desktop, the web build, the phone from 11.2.1 on and the CLI send `agentCommand`). Every route passes this function: create, a worktree create, coordinator create and start-thread at launch, and resume, fork and an account switch with the stored settings. The guards also remove the key from a request, so it is not stored.
-/// SEE-ALSO: server/src/acp/approval.rs (`guard_create_session_params`, `guard_update_session_params`, `agent_command_widens_reach`).
+/// Launch settings are not a saved agent's row. A row's `command` is read before `agentCommand` by every reader of this config, while the checks on what a caller may pass read `agentCommand` only (acp/approval/session_params.rs `guard_create_session_params`), so a `command` in launch settings is dropped here: a request names its command as `agentCommand`, the one key every gate reads. No client sends `launchSettings.command` (the desktop, the web build, the phone from 11.2.1 on and the CLI send `agentCommand`). Every route passes this function: create, a worktree create, coordinator create and start-thread at launch, and resume, fork and an account switch with the stored settings. The guards also remove the key from a request, so it is not stored.
+/// SEE-ALSO: server/src/acp/approval/session_params.rs (`guard_create_session_params`, `guard_update_session_params`, `agent_command_widens_reach`).
 pub(crate) fn resolve_project_agent_config(
     project: &Value,
     agent_id: &str,
@@ -1957,9 +2055,52 @@ pub(crate) fn gated_owner_command(
 }
 
 /// The custom agent whose own saved Command a Native launch of `family` runs, copied where the
-/// host reads it (acp/custom_command.rs). Only the saved agent (`customAgents`) is read, never the
-/// request's `launchSettings` (CDXC:AgentProviders 2026-11-30 below).
-pub(crate) fn native_custom_agent(project: &Value, agent_id: &str, family: &str) -> Option<String> {
+/// host reads it (acp/custom_command.rs). With it: whether the chat's own mode is Ask for
+/// everything (`AcpLaunchProfile::custom_agent_asks`).
+pub(crate) fn native_custom_agent(
+    project: &Value,
+    agent_id: &str,
+    family: &str,
+    launch_settings: &Map<String, Value>,
+) -> (Option<String>, bool) {
+    let Some((id, command, agent)) = custom_agent_with_own_command(project, agent_id, family)
+    else {
+        return (None, false);
+    };
+    if let Err(error) = crate::acp::custom_command::sync(&id, &command) {
+        eprintln!("[Native] Could not save the custom agent's command: {error}");
+    }
+    let asks = super::permission_level::native_mode_asks(&agent, launch_settings);
+    (Some(id), asks)
+}
+
+/// The Command the host of a Native chat starts, with every switch typed into it: a custom agent's
+/// own one (acp/custom_command.rs) or a saved ACP command (acp/local_command.rs). The most such a
+/// chat may do: one whose own mode asks loses the switches that skip asking. None when the host
+/// starts the agent's plain program.
+pub(crate) fn native_own_command(project: &Value, agent_id: &str, family: &str) -> Option<String> {
+    if !crate::acp::local_command::is_local_family(family) {
+        return custom_agent_with_own_command(project, agent_id, family)
+            .map(|(_, command, _)| command);
+    }
+    let global_agents_project = project_with_global_agent_list_from_state(project);
+    let project = global_agents_project.as_ref().unwrap_or(project);
+    saved_custom_agent(project, agent_id)
+        .filter(|agent| {
+            read_text_from_map(agent, "icon").is_some_and(|icon| icon.eq_ignore_ascii_case("acp"))
+        })
+        .and_then(|agent| read_text_from_map(agent, "command"))
+        .or_else(|| crate::acp::local_command::find(family).map(|saved| saved.command))
+}
+
+/// The custom agent that runs its own saved Command in Native, with that Command and as it is
+/// saved. Only the saved agent (`customAgents`) is read, never the request's `launchSettings`
+/// (CDXC:AgentProviders 2026-11-30 below).
+fn custom_agent_with_own_command(
+    project: &Value,
+    agent_id: &str,
+    family: &str,
+) -> Option<(String, String, Map<String, Value>)> {
     // A project added after the last agent edit launches from the global list (CDXC:AgentLauncher
     // 2026-10-17 below), so a fork or wake there still finds the agent.
     let global_agents_project = project_with_global_agent_list_from_state(project);
@@ -1972,10 +2113,8 @@ pub(crate) fn native_custom_agent(project: &Value, agent_id: &str, family: &str)
     {
         return None;
     }
-    if let Err(error) = crate::acp::custom_command::sync(&id, &command) {
-        eprintln!("[Native] Could not save the custom agent's command: {error}");
-    }
-    Some(id)
+    let agent = agent.clone();
+    Some((id, command, agent))
 }
 
 /// Copies a saved Settings "Any ACP agent"'s command into the ACP store under its family before
@@ -2078,7 +2217,8 @@ pub(crate) fn command_skips_asking(command: &str) -> bool {
     crate::acp::approval::command_has_accept_all_flag(command)
 }
 
-/// [`resolve_agent_launch_command`] for a session that may be a `coordinator`.
+/// [`resolve_agent_launch_command`] for a session that may be a `coordinator`. `accept_all_mode`
+/// is the launch's own mode here.
 pub(crate) fn resolve_session_launch_command(
     agent_id: &str,
     command: &str,
@@ -2089,7 +2229,7 @@ pub(crate) fn resolve_session_launch_command(
 ) -> String {
     resolve_session_launch_command_for_workspace(
         agent_id,
-        command,
+        &with_own_mode(command, agent_id, icon, accept_all_mode),
         accept_all_mode,
         global_accept_all_enabled,
         icon,
@@ -2097,6 +2237,7 @@ pub(crate) fn resolve_session_launch_command(
         coordinator,
         None,
         &[],
+        false,
     )
 }
 
@@ -2111,7 +2252,11 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     coordinator: bool,
     workspace: Option<&WorkspaceNoteContext>,
     extra_folders: &[String],
+    without_notes: bool,
 ) -> String {
+    // A preset entry (Neon Hub) takes every launch step of the CLI it runs.
+    let agent_id =
+        ghostex_gx_protocol::agent_presets::preset_agent_family(agent_id).unwrap_or(agent_id);
     let is_auto = accept_all_mode == Some("auto");
     let gbot_asks = accept_all_mode == Some(GBOT_ASKS_MODE);
     let enabled = match accept_all_mode {
@@ -2134,7 +2279,11 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     };
     let command = with_codex_no_daemon(agent_id, icon, &command);
     let command = super::extra_folders::with_extra_folders(agent_id, icon, &command, extra_folders);
-    let command = with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace);
+    let command = if without_notes {
+        command
+    } else {
+        with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace)
+    };
     // A coordinator starts without its agent's own question tool or native subagent tools where
     // the agent can turn them off (CDXC:Coordinators 2026-12-03 & 2026-12-09 in
     // coordinators/question_ping.rs). Worker threads keep their subagents.

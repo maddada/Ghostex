@@ -11,9 +11,11 @@
 //! (the GPUI web build too) and apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx, which only
 //! lay out what this gives.
 
+use crate::session::sends;
 use serde_json::{json, Value};
 
 use crate::state::{ChatContext, ChatState};
+use crate::transcript::reference_words::reference_words;
 
 /// What this chat did to the list before gxserver's next frame says so.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -37,13 +39,23 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 /// The pages gxserver says are being built, without those dropped here.
+/// Without the work of a thread whose card waits on the user: that is a row of Pings, and one thing
+/// shows once. It comes back here when the card is answered or dismissed.
 fn pages(state: &ChatState) -> Vec<&Value> {
     let dropped = &state.extras.panels.being_built.dropped;
+    let cards = crate::extras::relayed_approvals::waiting_cards(state);
+    let asks = |page: &Value| {
+        text(page, "kind") == "work"
+            && cards.iter().any(|card| {
+                text(card, "sessionId") == text(&page["builder"], "sessionId")
+                    && text(card, "projectId") == text(&page["builder"], "projectId")
+            })
+    };
     crate::extras::work_source::work_of(state)
         .and_then(|work| work["beingBuilt"].as_array())
         .into_iter()
         .flatten()
-        .filter(|page| !dropped.contains(text(page, "id")))
+        .filter(|page| !dropped.contains(text(page, "id")) && !asks(page))
         .collect()
 }
 
@@ -51,21 +63,17 @@ fn command(op: &str, id: &str) -> Value {
     json!({ "type": "beingBuilt", "op": op, "id": id })
 }
 
-/// "asked 40m ago" / "started 40m ago", "... yesterday", "... just now".
+/// "asked 40m ago" / "started 40m ago", "... just now".
 fn age_words(verb: &str, now_ms: i64, at_ms: i64) -> String {
     match crate::transcript::message_time::age_label(now_ms, at_ms).as_str() {
         "now" => format!("{verb} just now"),
-        "yesterday" => format!("{verb} yesterday"),
         age => format!("{verb} {age} ago"),
     }
 }
 
-/// The short age at a row's title line: "now", "33m", "2h", "1d", "3d".
+/// The short age at a row's title line: "now", "33m", "23h", "3d".
 fn short_age(now_ms: i64, at_ms: i64) -> String {
-    match crate::transcript::message_time::age_label(now_ms, at_ms).as_str() {
-        "yesterday" => "1d".to_string(),
-        age => age.to_string(),
-    }
+    crate::transcript::message_time::age_label(now_ms, at_ms)
 }
 
 /// One page of the list as the renderers draw it.
@@ -161,12 +169,12 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         "tag": if is_work { Value::Null } else { json!("Page") },
         // The row's second line: the worker's latest progress line (gxserver's `now`), or, from a
         // gxserver before `now`, the brief's quoted words for pages.
-        "ask": line,
+        "ask": reference_words(&line),
         "state": if restarted && page_state == "stopped" { "building" } else { page_state },
         "stateLabel": label,
         "stateIcon": icon,
         "stateShown": label != "In progress",
-        // CDXC:Coordinators 2026-12-08 DECISION: User picked A "Light touch" + C "State dot" on "Better Being built cards" and "Being built row icon" (Q5, Q6): "A small dot: green while it works, amber when it waits on you (grey when stopped)", knowing it shows a state on rows that are simply being built; then, for the waiting colour, "Pink like other questions": the #f472b6 (#be185d on light) every question waiting on the user takes, not amber. Supersedes the 2026-12-07 "remove this please" for the dot only: a row still shows no "Being built" words. The dot starts the row in place of its icon, the second line is the worker's progress line (pink while it waits on the user), and the row itself opens the message ("Read message" is no longer a button).
+        // CDXC:Coordinators 2026-12-08 DECISION: User picked A "Light touch" + C "State dot" on "Better Being built cards" and "Being built row icon" (Q5, Q6): "A small dot: green while it works, amber when it waits on you (grey when stopped)", knowing it shows a state on rows that are simply being built; then, for the waiting colour, "Pink like other questions": the #f472b6 (#be185d on light) every question waiting on the user takes, not amber. Supersedes the 2026-12-07 "remove this please" for the dot only: a row still shows no "Being built" words. The dot starts the row in place of its icon, the second line is the worker's progress line (pink while it waits on the user), and the row itself opens the message ("Read message" is no longer a button). On the computer that second line is in the title's tooltip since 2026-12-27, as every Inbox row is one line (row_asks.rs); the phone still draws it.
         "dot": dot,
         "dotLabel": dot_label,
         // A click anywhere on the row: the user's message the page was asked in (null when not found).
@@ -183,6 +191,8 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         },
         "who": who,
         "agent": if by_coordinator { Value::Null } else { builder.get("agent").cloned().unwrap_or(Value::Null) },
+        // CDXC:ClaudeCloud 2026-12-30 DECISION: user picked "icon" for how work with a Claude cloud subworker looks: the same orange cloud a cloud row has, beside the worker's own icon, and no words.
+        "claudeCloud": builder["claudeCloud"] == true,
         "byCoordinator": by_coordinator,
         // `who` and `asked` are the old grey line; phones from before `age` still draw them.
         "asked": asked,
@@ -258,7 +268,7 @@ fn updating_page_entries(
             "itemRef": "",
             "title": format!("Updating \u{b7} {title}"),
             "tag": "Updating",
-            "ask": subtitle,
+            "ask": reference_words(&subtitle),
             "state": "building",
             "stateLabel": "Updating",
             "stateIcon": "loader",
@@ -289,19 +299,21 @@ fn updating_page_entries(
         {
             continue;
         }
+        let known = state
+            .session
+            .resource_index
+            .view()
+            .page_by_id_ignore_ascii_case(&pending.id);
+        if pending.from_page && known.is_none() {
+            continue;
+        }
         seen_lower.insert(lower.clone());
         let trimmed = pending.title.trim().to_ascii_lowercase();
         if !trimmed.is_empty() {
             raw_titles.insert(trimmed);
         }
-        let url = crate::questions::open_questions::page_url(state, &pending.id).or_else(|| {
-            state
-                .session
-                .resource_index
-                .view()
-                .page_by_id_ignore_ascii_case(&pending.id)
-                .and_then(|e| e.url.clone())
-        });
+        let url = crate::questions::open_questions::page_url(state, &pending.id)
+            .or_else(|| known.and_then(|e| e.url.clone()));
         out.push(build_row(
             &pending.id,
             &pending.title,
@@ -520,6 +532,7 @@ pub fn handle(
                 .being_built
                 .mention_sends
                 .insert(request_id);
+            sends::begin_press_message(state, context, request_id, &message);
             state.core.request_publish();
             vec![crate::effect::Effect::SendRpc {
                 request_id,
@@ -596,6 +609,7 @@ pub fn handle(
                 .being_built
                 .restart_sends
                 .insert(request_id, id.clone());
+            sends::begin_press_message(state, context, request_id, &message);
             state.core.request_publish();
             vec![crate::effect::Effect::SendRpc {
                 request_id,

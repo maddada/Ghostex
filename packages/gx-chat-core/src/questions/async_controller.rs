@@ -37,6 +37,20 @@ pub fn pending(
         .collect()
 }
 
+/// The question the strip shows, by key.
+pub fn shown_key(
+    state: &AsyncQuestionsState,
+    messages: &[ChatRow],
+    retired_ids: &[String],
+) -> Option<String> {
+    let mut pending = pending(state, messages, retired_ids);
+    let index = pending
+        .iter()
+        .position(|question| Some(&question.key) == state.active_key.as_ref())
+        .unwrap_or(0);
+    (index < pending.len()).then(|| pending.swap_remove(index).key)
+}
+
 /// Cached [`project`] output and scanned `pending_async_questions`, reused while the composed
 /// message list and async-question inputs hold.
 #[derive(Clone, Debug)]
@@ -260,9 +274,35 @@ pub fn edit(
     }
     let mut draft = state.drafts.get(key).cloned().unwrap_or_default();
     draft.other = text.to_string();
+    answering(state, key);
     let mut drafts = state.drafts.clone();
     drafts.insert(key.to_string(), draft);
     save(state, session_key, drafts)
+}
+
+/// Notes that the user is giving this question's answer here.
+fn answering(state: &mut AsyncQuestionsState, key: &str) {
+    if !state.answering_here.iter().any(|entry| entry == key) {
+        state.answering_here.push(key.to_string());
+    }
+}
+
+/// Takes the typed answer of a question that is past now, and saves the others without it.
+pub fn take_words(
+    state: &mut AsyncQuestionsState,
+    session_key: &str,
+    key: &str,
+) -> (String, Vec<Effect>) {
+    state.answering_here.retain(|entry| entry != key);
+    state.error = None;
+    let mut drafts = state.drafts.clone();
+    let Some(draft) = drafts.remove(key) else {
+        return (String::new(), Vec::new());
+    };
+    (
+        draft.other.trim().to_string(),
+        save(state, session_key, drafts),
+    )
 }
 
 /// Picks one question's option, which replaces any typed answer.
@@ -350,6 +390,7 @@ pub fn submit_succeeded(
     submitted: &crate::questions::drafts::AnswerDrafts,
 ) -> Vec<Effect> {
     state.submitting = false;
+    state.answering_here.retain(|entry| entry != key);
     let retired_value = encode_retired(&state.retired, key);
     if !state.retired.iter().any(|entry| entry == key) {
         state.retired.push(key.to_string());
@@ -377,8 +418,16 @@ pub fn submit_succeeded(
 }
 
 /// The send was refused: the strip shows why and the question stays open.
-pub fn submit_failed(state: &mut AsyncQuestionsState, message: Option<&str>, skip: bool) {
+pub fn submit_failed(
+    state: &mut AsyncQuestionsState,
+    key: &str,
+    message: Option<&str>,
+    skip: bool,
+) {
     state.submitting = false;
+    if !skip {
+        answering(state, key);
+    }
     state.error = Some(
         match message.map(str::trim).filter(|text| !text.is_empty()) {
             Some(message) => message.to_string(),

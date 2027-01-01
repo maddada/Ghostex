@@ -23,10 +23,11 @@ use crate::app::helpers::*;
 use crate::*;
 
 /// The `sidebarCommand` types this file answers.
-pub(crate) const QUICK_ACCESS_COMMAND_ROW_TYPES: [&str; 5] = [
+pub(crate) const QUICK_ACCESS_COMMAND_ROW_TYPES: [&str; 6] = [
     ghostex_gx_core::APP_LIFECYCLE_MESSAGE_TYPE,
     "launchExtension",
     "openAutomationsPage",
+    "openExtensionPlace",
     "openCurrentProjectInFinder",
     "openCurrentProjectInTarget",
 ];
@@ -58,6 +59,12 @@ impl GhostexGpuiApp {
             }
             "openAutomationsPage" => {
                 self.dispatch_native_sidebar_command(json!({ "type": command_type }), cx);
+            }
+            // Also Open in Settings (settings_modal/tabs/extensions/place.rs).
+            "openExtensionPlace" => {
+                if let Some(key) = command.get("key").and_then(Value::as_str) {
+                    self.open_extension_place(key, window, cx);
+                }
             }
             "openCurrentProjectInFinder" => {
                 self.open_active_project_in_finder_from_quick_access(cx)

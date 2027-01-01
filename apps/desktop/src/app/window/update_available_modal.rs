@@ -4,16 +4,24 @@
 //! CDXC:Release 2026-09-15 DECISION:
 //! User: the React app modals are being rebuilt in native GPUI one at a time, and the new gpui modal must be EXACTLY 1 to 1 matching the React one: layout, copy, colors, radii, spacing, fonts, states and keys in both appearances. The release notes are the `.ghostex-chat-markdown` prose the React card renders through react-markdown (headings, two-level bullet lists, inline code chips, bold, quotes, links as plain text, images dropped), so this module carries a small block renderer for exactly that subset instead of a generic markdown engine.
 //! SEE-ALSO: packages/core-ui/update-available-modal.tsx (deleted 2026-10-01) and the `.update-available-modal-*` rules in packages/core-ui/styles.css (deleted 2026-11-06) plus the `.ghostex-chat-markdown` rules in packages/core-ui/styles/chat.css (deleted 2026-11-06) (the React twin and the CSS mirrored below), apps/desktop/src/app/window/native_modal_kit/ (shared chrome and controls), apps/desktop/src/app/update_available_modal_lifecycle.rs (open, close, Windows updater actions), apps/desktop/src/bin/native_modal_demo.rs (standalone preview).
+//!
+//! CDXC:Updates 2026-12-30 DECISION:
+//! User: "i want the update button to show the same notice we see in what's new not the full changelog this is to entice people to upgrade basically". So the window shows the coming version's pictures and short lines (release_notice.rs), with the changelog folded in. The changelog alone, as before, shows for a version with only fixes and without internet.
 use super::native_modal_kit::*;
+use super::release_notice::{PictureLoader, ReleaseNotice, ShowBig};
+use crate::whats_new::News;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, Rgba, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, px, rgb,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, HighlightStyle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Rgba,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, px, rgb,
 };
 use gpui_component::{h_flex, v_flex};
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// `APP_MODAL_HOST_UPDATE_AVAILABLE_WINDOW_WIDTH`: the child window the React dialog opened in.
 pub(crate) const UPDATE_AVAILABLE_MODAL_WIDTH: f32 = 640.0;
@@ -26,6 +34,8 @@ const TITLE_READY: &str = "Ghostex is ready to update";
 const TITLE_AVAILABLE: &str = "A Ghostex update is available";
 const FALLBACK_NOTES: &str = "This update includes improvements and fixes for Ghostex.";
 const PORTABLE_NOTE: &str = "This portable copy will be updated in place and remain portable.";
+/// The line's height in the body: two lines at 13/19.5 in the notes' width.
+const ENDS_SESSIONS_HEIGHT: f32 = 12.0 + 19.5 * 2.0;
 const LATER: &str = "Later";
 const CANCEL: &str = "Cancel";
 const RESTART_AND_UPDATE: &str = "Restart and update";
@@ -103,8 +113,10 @@ pub(crate) enum UpdateAvailableState {
 /// What the dialog asks its host to do. The dialog removes its own window before sending any of these.
 pub(crate) enum UpdateAvailableModalCommand {
     Cancel,
-    Download,
-    Restart,
+    /// With the version the window showed.
+    Download(String),
+    /// With what the window said ends.
+    Restart(EndingSessions),
     OpenDownloadPage,
     /// Run in terminal: the id gxserver resolves to the command (`linuxUpdate.runInTerminal`).
     RunInTerminal(String),
@@ -112,11 +124,39 @@ pub(crate) enum UpdateAvailableModalCommand {
 
 pub(crate) type UpdateAvailableModalHost = Rc<dyn Fn(UpdateAvailableModalCommand, &mut App)>;
 
+/// The terminals and agents that end with the update (app/updates/ends_sessions.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EndingSessions {
+    None,
+    Some(usize),
+    /// They would end, but the list of what runs isn't there.
+    Unknown,
+}
+
+impl EndingSessions {
+    /// Whether more end than a window that showed `shown` said.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn more_than(self, shown: Self) -> bool {
+        match (self, shown) {
+            (Self::None, _) | (_, Self::Unknown) => false,
+            (Self::Some(now), Self::Some(shown)) => now > shown,
+            _ => true,
+        }
+    }
+}
+
+/// Fetches what the update to a version brings; called off the main thread.
+pub(crate) type NewsLoader = Arc<dyn Fn(&str) -> Result<News, String> + Send + Sync>;
+
 pub(crate) struct UpdateAvailableModalConfig {
+    pub(crate) load_news: NewsLoader,
+    pub(crate) load_picture: PictureLoader,
+    pub(crate) show_big: ShowBig,
     pub(crate) version: String,
     pub(crate) state: UpdateAvailableState,
     pub(crate) notes_markdown: String,
     pub(crate) portable: bool,
+    pub(crate) ends_sessions: EndingSessions,
     /// Linux packages: the command that updates this install, shown with Copy command (gxserver's `linuxUpdate.command`).
     pub(crate) linux_command: Option<String>,
     /// Run in terminal's id for that command, when this computer's gxserver offers it.
@@ -345,12 +385,28 @@ fn inlines_to_markdown(inlines: &[Inline]) -> String {
         .collect()
 }
 
+/// What the window's middle shows.
+enum Middle {
+    /// The coming version's words are on their way.
+    Loading,
+    Notice(Entity<ReleaseNotice>),
+    /// The changelog, in `blocks`.
+    Notes,
+}
+
+/// After this long without the coming version's words the window shows the changelog it has.
+const NEWS_TIMEOUT: Duration = Duration::from_secs(6);
+
 pub(crate) struct GpuiUpdateAvailableModalWindow {
+    middle: Middle,
+    /// All of the window's height that isn't the notice's.
+    around: Rc<Cell<f32>>,
     host: UpdateAvailableModalHost,
     palette: ModalPalette,
     version: String,
     state: UpdateAvailableState,
     portable: bool,
+    ends_sessions: EndingSessions,
     linux_command: Option<String>,
     linux_run_in_terminal: Option<String>,
     /// Copy command was pressed: its label says Copied.
@@ -369,20 +425,37 @@ impl GpuiUpdateAvailableModalWindow {
     ) -> Self {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
-        let notes = config.notes_markdown.trim();
-        let blocks = if notes.is_empty() {
-            vec![Block::Paragraph(vec![Inline::Text(
-                FALLBACK_NOTES.to_string(),
-            )])]
-        } else {
-            parse_blocks(notes)
+        let blocks = notes_blocks(&config.notes_markdown);
+        let loading = {
+            let (load, version) = (config.load_news.clone(), config.version.clone());
+            cx.background_spawn(async move { load(&version) })
         };
+        let timeout = cx.background_executor().timer(NEWS_TIMEOUT);
+        let (load_picture, show_big) = (config.load_picture.clone(), config.show_big.clone());
+        cx.spawn(async move |this, cx| {
+            let news = futures::future::select(loading, timeout).await;
+            let _ = this.update(cx, |this, cx| {
+                let news = match news {
+                    futures::future::Either::Left((Ok(news), _)) => news,
+                    futures::future::Either::Left((Err(error), _)) => {
+                        eprintln!("Ghostex update, what it brings: {error}");
+                        News::default()
+                    }
+                    futures::future::Either::Right(_) => News::default(),
+                };
+                this.show_news(news, load_picture, show_big, cx);
+            });
+        })
+        .detach();
         Self {
+            middle: Middle::Loading,
+            around: Rc::new(Cell::new(0.0)),
             host,
             palette: config.palette,
             version: config.version,
             state: config.state,
             portable: config.portable,
+            ends_sessions: config.ends_sessions,
             linux_command: config
                 .linux_command
                 .filter(|_| config.state == UpdateAvailableState::Notify),
@@ -393,6 +466,46 @@ impl GpuiUpdateAvailableModalWindow {
             blocks,
             fit: ModalFit::fixed(),
             focus_handle,
+        }
+    }
+
+    fn show_news(
+        &mut self,
+        news: News,
+        load_picture: PictureLoader,
+        show_big: ShowBig,
+        cx: &mut Context<Self>,
+    ) {
+        self.middle = match news.release {
+            Some(release) => {
+                let (palette, around) = (self.palette, self.around.clone());
+                Middle::Notice(cx.new(|cx| {
+                    ReleaseNotice::new(
+                        release,
+                        news.changelog,
+                        palette,
+                        &load_picture,
+                        around,
+                        show_big,
+                        cx,
+                    )
+                }))
+            }
+            None => {
+                // It has the versions they skipped too, and on a Mac it is all there is.
+                if !news.changelog.is_empty() {
+                    self.blocks = notes_blocks(&news.changelog);
+                }
+                Middle::Notes
+            }
+        };
+        cx.notify();
+    }
+
+    pub(crate) fn notice(&self) -> Option<&Entity<ReleaseNotice>> {
+        match &self.middle {
+            Middle::Notice(notice) => Some(notice),
+            _ => None,
         }
     }
 
@@ -416,8 +529,10 @@ impl GpuiUpdateAvailableModalWindow {
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let command = match self.state {
-            UpdateAvailableState::Ready => UpdateAvailableModalCommand::Restart,
-            UpdateAvailableState::Available => UpdateAvailableModalCommand::Download,
+            UpdateAvailableState::Ready => UpdateAvailableModalCommand::Restart(self.ends_sessions),
+            UpdateAvailableState::Available => {
+                UpdateAvailableModalCommand::Download(self.version.clone())
+            }
             UpdateAvailableState::Notify => UpdateAvailableModalCommand::OpenDownloadPage,
         };
         self.close_window_and_send(command, window, cx);
@@ -451,8 +566,21 @@ impl GpuiUpdateAvailableModalWindow {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key.as_str() == "escape" {
-            self.cancel(window, cx);
+        let by = match event.keystroke.key.as_str() {
+            "escape" => {
+                self.cancel(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            "left" => -1,
+            "right" => 1,
+            _ => return,
+        };
+        if let Some(notice) = self
+            .notice()
+            .filter(|_| !event.keystroke.modifiers.modified())
+        {
+            notice.update(cx, |notice, cx| notice.step(by, cx));
             cx.stop_propagation();
         }
     }
@@ -802,6 +930,10 @@ impl GpuiUpdateAvailableModalWindow {
     fn render_body(&self, window: &Window) -> AnyElement {
         let p = self.palette;
         let portable_height = if self.portable { 12.0 + 19.5 } else { 0.0 };
+        let ends_sessions_height = match self.ends_sessions {
+            EndingSessions::None => 0.0,
+            _ => ENDS_SESSIONS_HEIGHT,
+        };
         let command_height = self.linux_command.as_deref().map_or(0.0, |command| {
             // The body is the window less the shell's side padding, the box less its own.
             let text_width = (f32::from(window.viewport_size().width) - 2.0 * 20.0 - 18.0).max(1.0);
@@ -815,19 +947,34 @@ impl GpuiUpdateAvailableModalWindow {
                 .clamp(1.0, 3.0);
             COMMAND_BLOCK_HEIGHT + 19.5 * hint_lines + 16.0 * lines
         });
-        let notes_height = (f32::from(window.viewport_size().height)
-            - MODAL_FIT_EXTRA_HEIGHT
-            - HEADER_HEIGHT
-            - CARD_PADDING * 2.0
-            - 2.0
-            - portable_height
-            - command_height
-            - GO_BACK_LINE_HEIGHT)
-            .max(0.0);
+        let around = MODAL_FIT_EXTRA_HEIGHT
+            + HEADER_HEIGHT
+            + portable_height
+            + ends_sessions_height
+            + command_height
+            + GO_BACK_LINE_HEIGHT;
+        let height = (f32::from(window.viewport_size().height) - around).max(0.0);
+        self.around.set(around);
+        let middle = match &self.middle {
+            Middle::Notes => self.render_notes((height - CARD_PADDING * 2.0 - 2.0).max(0.0)),
+            Middle::Notice(notice) => div()
+                .w_full()
+                .h(px(height))
+                .child(notice.clone())
+                .into_any_element(),
+            Middle::Loading => div()
+                .w_full()
+                .h(px(height))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(modal_spinner(p.muted))
+                .into_any_element(),
+        };
         v_flex()
             .w_full()
             .gap(px(12.0))
-            .child(self.render_notes(notes_height))
+            .child(middle)
             .when(self.portable, |this| {
                 this.child(
                     div()
@@ -843,6 +990,23 @@ impl GpuiUpdateAvailableModalWindow {
                     .map(|command| self.render_command(command)),
             )
             .child(self.render_go_back_line())
+            .when(self.ends_sessions != EndingSessions::None, |this| {
+                let line = match self.ends_sessions {
+                    EndingSessions::Some(1) => ghostex_i18n::tr("1 terminal or agent is running on this computer. The update ends it. Your chats, projects and settings stay.").to_string(),
+                    EndingSessions::Some(count) => ghostex_i18n::tr_args("{count} terminals and agents are running on this computer. The update ends them. Your chats, projects and settings stay.", &[("count", &count.to_string())]),
+                    _ => ghostex_i18n::tr("Terminals and agents that are running on this computer end with the update. Your chats, projects and settings stay.").to_string(),
+                };
+                // Last, right over the button that does it.
+                this.child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(19.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        // The amber of the share link's notices.
+                        .text_color(gpui::rgb(if p.light { 0xb45309 } else { 0xfbbf24 }))
+                        .child(line),
+                )
+            })
             .into_any_element()
     }
 
@@ -964,12 +1128,21 @@ impl GpuiUpdateAvailableModalWindow {
                 UpdateAvailableState::Notify => OPEN_DOWNLOAD_PAGE,
             },
             None,
-            ModalButtonTone::Neutral,
+            ModalButtonTone::Primary,
             false,
             |this, window, cx| this.confirm(window, cx),
             cx,
         ));
         modal_footer(buttons)
+    }
+}
+
+fn notes_blocks(markdown: &str) -> Vec<Block> {
+    match markdown.trim() {
+        "" => vec![Block::Paragraph(vec![Inline::Text(
+            FALLBACK_NOTES.to_string(),
+        )])],
+        notes => parse_blocks(notes),
     }
 }
 

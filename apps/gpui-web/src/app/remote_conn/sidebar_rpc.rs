@@ -84,11 +84,17 @@ impl GhostexGpuiApp {
 
     /// The desktop's computer marks (`apps/desktop/src/app/gx_store/computer_icons.rs`): drawn
     /// only while more than one computer is in the sidebar, which a page never has.
-    pub(crate) fn sidebar_computer_mark(&self, _session_id: &str) -> Option<(&'static str, &str)> {
+    pub(crate) fn sidebar_computer_mark(
+        &self,
+        _session_id: &str,
+    ) -> Option<(crate::app::window::native_modal_kit::ComputerGlyph, &str)> {
         None
     }
 
-    pub(crate) fn sidebar_machine_icon_asset(&self, _machine_id: &str) -> Option<&'static str> {
+    pub(crate) fn sidebar_machine_icon_asset(
+        &self,
+        _machine_id: &str,
+    ) -> Option<crate::app::window::native_modal_kit::ComputerGlyph> {
         None
     }
 }

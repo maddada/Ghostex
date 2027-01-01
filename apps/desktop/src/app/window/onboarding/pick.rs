@@ -1,5 +1,6 @@
 //! Screen 1, Pick your agents: four big cards, the More agents card under them (every other agent
-//! Ghostex supports, model.rs `more_agents_from_hud_answer`), Next.
+//! Ghostex supports, model.rs `more_agents_from_hud_answer`), how often agents run in a terminal
+//! under a separator line (terminal_row.rs), Next.
 //!
 //! CDXC:Onboarding 2026-12-09 DECISION:
 //! User (onboarding v2 brief): "If the picked agent isn't installed, Next installs it automatically. Show a loading screen that says 'Setting your agents up' while that runs." And, of the Discord report where Codex picked in onboarding never became the default: "After onboarding, the picked agent must be the default, be on, and a chat must open." Next saves the first agent picked as `defaultPromptAgentId` and turns every picked agent on for new chats before anything else (setting_up.rs); Finish remembers the default as the agent new chats start with (app/onboarding_modal_lifecycle.rs). Supersedes CDXC:Onboarding 2026-11-21 (Q4369), which saved whichever installed agent the old Agents step showed. Superseded for failed installs by CDXC:Onboarding 2026-12-15 in setting_up.rs (Q1590: Continue without it, Set up agents later).
@@ -54,12 +55,12 @@ impl GpuiOnboardingWindow {
         self.picked.first().map(String::as_str)
     }
 
-    fn is_picked(&self, agent_id: &str) -> bool {
+    pub(super) fn is_picked(&self, agent_id: &str) -> bool {
         self.picked.iter().any(|picked| picked == agent_id)
     }
 
     /// A card press: picks the agent, or unpicks it when it was picked.
-    fn toggle_pick(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_pick(&mut self, agent_id: &str, cx: &mut Context<Self>) {
         if let Some(index) = self.picked.iter().position(|picked| picked == agent_id) {
             self.picked.remove(index);
         } else {
@@ -141,11 +142,17 @@ impl GpuiOnboardingWindow {
     }
 
     /// The More agents the list shows: an agent Ghostex has no way to install here only once the
-    /// agent check finds it installed (CDXC:Onboarding 2026-12-09 in model.rs).
+    /// agent check finds it installed (CDXC:Onboarding 2026-12-09 in model.rs), and one that only
+    /// runs in a terminal only for those who use agents there (terminal_row.rs).
     fn more_agents_shown(&self) -> Vec<&MoreAgent> {
+        let terminal_shown = self
+            .settings
+            .agents_in_terminal
+            .is_none_or(|answer| answer.shows_agents_in_terminal());
         self.more_agents
             .iter()
             .flatten()
+            .filter(|agent| terminal_shown || !agent.terminal_only)
             .filter(|agent| {
                 agent.can_install != Some(false)
                     || self
@@ -260,7 +267,7 @@ impl GpuiOnboardingWindow {
             .child(
                 ui::subtitle(
                     &p,
-                    "Pick one or more, and star the one new chats start with. You can install more in Settings > Agents at any time.",
+                    "Choose the agents you want to use. New chats start with the one that has the star.",
                 )
                 .mt(px(6.0)),
             )
@@ -274,6 +281,7 @@ impl GpuiOnboardingWindow {
                     .children(grid_rows(cards, 2, 14.0))
                     .children(self.render_more_card(cx)),
             )
+            .child(self.render_terminal_row(cx))
             .child(div().flex_1())
             .children(self.render_background_notice())
             .into_any_element();
@@ -518,7 +526,7 @@ impl GpuiOnboardingWindow {
 }
 
 /// Cards in rows of `columns` equal widths; a short last row keeps the same widths.
-fn grid_rows(cards: Vec<AnyElement>, columns: usize, gap: f32) -> Vec<AnyElement> {
+pub(super) fn grid_rows(cards: Vec<AnyElement>, columns: usize, gap: f32) -> Vec<AnyElement> {
     let mut rows = Vec::new();
     let mut cards = cards.into_iter().peekable();
     while cards.peek().is_some() {

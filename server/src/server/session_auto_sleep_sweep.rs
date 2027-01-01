@@ -180,7 +180,7 @@ fn select_targets(state: &AppState, settings: AutoSleepSettings) -> Vec<(String,
                             now_ms,
                         ) || crate::agents::idle_compaction::session_waiting_for_idle_compaction(
                             &session, now_ms,
-                        )
+                        ) || crate::session_approval::session_agent_waits_on_user(&session)
                     })
         })
         .collect()

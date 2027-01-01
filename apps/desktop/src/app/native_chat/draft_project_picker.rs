@@ -10,9 +10,11 @@
 
 use super::{appearance::ChatAppearance, option_menu, reply_popover, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::menu_press::MenuClosed;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use ghostex_gx_core::unified_sidebar::{
-    ProjectPickerRow, UnifiedChoiceWorktree, UnifiedProjectChoice, add_listed_worktrees,
-    project_picker_row_of, project_picker_rows,
+    ProjectPickerRow, UnifiedChoiceMachine, UnifiedChoiceWorktree, UnifiedProjectChoice,
+    add_listed_worktrees, project_picker_row_of, project_picker_rows,
 };
 use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
@@ -51,9 +53,6 @@ const CARD_RADIUS: f32 = 10.0;
 const WORKTREE_INDENT: f32 = 16.0;
 /// The gap between the card and the chip it opens from.
 const CHIP_GAP: f32 = 6.0;
-/// A press on the chip that closed the open card (it took key status from it) is the chip's own
-/// toggle: its click, a moment later, must not open it again.
-const CHIP_PRESS: Duration = Duration::from_millis(400);
 
 /*
 CDXC:Worktrees 2026-10-31 DECISION:
@@ -69,7 +68,7 @@ window, so the main window no longer routes keys to it.
 #[derive(Default)]
 pub(crate) struct DraftProjectPicker {
     handle: Option<gpui::WindowHandle<Root>>,
-    closed_at: Option<Instant>,
+    closed_at: Option<MenuClosed>,
 }
 
 /// The search card in its window.
@@ -340,12 +339,27 @@ impl NativeChatView {
         target: super::state::PendingDraftTarget,
         cx: &mut Context<Self>,
     ) {
+        // New worktree goes along to any project. A branch or an existing worktree belongs to the
+        // project it was picked in, and stays behind.
+        let new_worktree = self
+            .picked_worktree_mode()
+            .filter(|mode| mode == ghostex_gx_chat_core::menus::draft_worktree::MODE_NEW);
         self.pending_target_tray = None;
         self.pending_target_tray_generation = self.pending_target_tray_generation.wrapping_add(1);
+        self.pending_worktree_mode = new_worktree.clone();
         if target.machine_id == self.config.machine_id
             && target.project_id == self.config.project_id
         {
             self.pending_draft_target = None;
+            // Back at its own project, whose tray may still say another place.
+            if let Some(mode) = new_worktree
+                && self.snapshot["worktreeTray"]["mode"] != mode
+            {
+                self.invoke(
+                    serde_json::json!({ "type": "setDraftWorktree", "mode": mode }),
+                    cx,
+                );
+            }
             cx.notify();
             return;
         }
@@ -357,6 +371,53 @@ impl NativeChatView {
             self.prewarm_pending_target_tray(target_project_id, cx);
         }
         cx.notify();
+    }
+
+    /// Where the user picked that this draft runs, `None` while the bar only shows what the project
+    /// remembers.
+    fn picked_worktree_mode(&self) -> Option<String> {
+        if self.pending_draft_target.is_some() {
+            return self.pending_worktree_mode.clone();
+        }
+        let tray = &self.snapshot["worktreeTray"];
+        (tray["picked"] == true)
+            .then(|| tray["mode"].as_str().map(str::to_string))
+            .flatten()
+            .or_else(|| self.pending_worktree_mode.clone())
+    }
+
+    /// Where this draft runs in `target`, for its first message (gx-chat-core
+    /// menus/draft_worktree_ask.rs): what was picked, else what the bar shows. Empty leaves it to
+    /// the project's own remembered choice.
+    pub(super) fn pending_worktree_choice(
+        &self,
+        target: &super::state::PendingDraftTarget,
+    ) -> Value {
+        let mut choice = serde_json::json!({});
+        if target.is_main_hub {
+            return choice;
+        }
+        let loaded = self
+            .pending_target_tray
+            .as_ref()
+            .filter(|tray| tray.project_id == target.project_id);
+        if let Some(mode) = self.pending_worktree_mode.clone() {
+            choice["mode"] = Value::String(mode);
+        } else if loaded.is_some()
+            && let Some(tray) = self.effective_draft_tray()
+            && tray["mode"] != ghostex_gx_chat_core::menus::draft_worktree::MODE_FOLDER
+        {
+            choice["mode"] = tray["mode"].clone();
+        }
+        if let Some(tray) = loaded {
+            if let Some(branch) = tray.base_branch.clone() {
+                choice["baseBranch"] = Value::String(branch);
+            }
+            if let Some(key) = tray.worktree_key.clone() {
+                choice["worktreeKey"] = Value::String(key);
+            }
+        }
+        choice
     }
 
     /// Quietly fetches `/api/draftWorktree` for a pending target project on the same computer so
@@ -404,7 +465,6 @@ impl NativeChatView {
                 chat.pending_target_tray = Some(super::state::PendingTargetTray {
                     project_id: target_project_id,
                     answer,
-                    mode: None,
                     base_branch: None,
                     worktree_key: None,
                 });
@@ -425,7 +485,23 @@ impl NativeChatView {
         let Some(target) = self.pending_draft_target.clone() else {
             return false;
         };
-        if target.is_main_hub || target.machine_id != self.config.machine_id {
+        if target.is_main_hub {
+            return true;
+        }
+        // Kept apart from the target's tray, which may still be loading or on another computer.
+        use ghostex_gx_chat_core::menus::draft_worktree::{MODE_EXISTING, MODE_NEW};
+        let picked = if action.get("worktreeKey").is_some_and(Value::is_string) {
+            Some(MODE_EXISTING)
+        } else if action.get("baseBranch").is_some_and(Value::is_string) {
+            Some(MODE_NEW)
+        } else {
+            action.get("mode").and_then(Value::as_str)
+        };
+        if let Some(mode) = picked {
+            self.pending_worktree_mode = Some(mode.to_string());
+            cx.notify();
+        }
+        if target.machine_id != self.config.machine_id {
             return true;
         }
         if let Some(folder_branch) = action.get("folderBranch").and_then(Value::as_str) {
@@ -474,8 +550,7 @@ impl NativeChatView {
             return true;
         }
         let mut remember = serde_json::Map::new();
-        if let Some(mode) = action.get("mode").and_then(Value::as_str) {
-            tray.mode = Some(mode.to_string());
+        if let Some(mode) = picked {
             remember.insert("mode".to_string(), serde_json::json!(mode));
         }
         if let Some(branch) = action.get("baseBranch").and_then(Value::as_str) {
@@ -486,29 +561,21 @@ impl NativeChatView {
             tray.worktree_key = Some(key.to_string());
         }
         if !remember.is_empty() && !self.config.session_id.is_empty() {
-            if !remember.contains_key("mode")
-                && let Some(mode) = tray.mode.as_deref()
+            let params = serde_json::json!({
+                "projectId": self.config.project_id,
+                "sessionId": self.config.session_id,
+                "targetProjectId": target.project_id,
+                "remember": Value::Object(remember),
+            });
+            if self.config.machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID
+                || self.config.remote.is_some()
             {
-                remember.insert("mode".to_string(), serde_json::json!(mode));
-            }
-            if remember.contains_key("mode") {
-                let params = serde_json::json!({
-                    "projectId": self.config.project_id,
-                    "sessionId": self.config.session_id,
-                    "targetProjectId": target.project_id,
-                    "remember": Value::Object(remember),
-                });
-                if self.config.machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID
-                    || self.config.remote.is_some()
-                {
-                    let remote = self.config.remote.clone();
-                    cx.background_executor()
-                        .spawn(async move {
-                            let _ =
-                                super::rpc::request(remote, "/api/draftWorktree", &params).await;
-                        })
-                        .detach();
-                }
+                let remote = self.config.remote.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = super::rpc::request(remote, "/api/draftWorktree", &params).await;
+                    })
+                    .detach();
             }
         }
         cx.notify();
@@ -635,15 +702,40 @@ impl NativeChatView {
             return app.read(cx).gx_store_no_project_choice(machine_id);
         }
         let choices = app.read(cx).gx_store_project_choices();
+        // A started chat's list also names the computers that don't have the project, dimmed, so
+        // it says why the chat can't go there.
+        let mut elsewhere: Vec<UnifiedChoiceMachine> = Vec::new();
+        for machine in choices.iter().flat_map(|choice| &choice.machines) {
+            if !elsewhere
+                .iter()
+                .any(|known| known.machine_id == machine.machine_id)
+            {
+                elsewhere.push(UnifiedChoiceMachine {
+                    connected: false,
+                    project_id: String::new(),
+                    worktrees: Vec::new(),
+                    ..machine.clone()
+                });
+            }
+        }
         // A worktree project is its repository's row too (CDXC:Worktrees 2026-12-08).
         let mut choice = choices
             .into_iter()
             .find(|choice| choice.holds(machine_id, project_id))?;
+        elsewhere.retain(|machine| {
+            !choice
+                .machines
+                .iter()
+                .any(|has| has.machine_id == machine.machine_id)
+        });
         choice.selected = choice
             .machines
             .iter()
             .position(|machine| machine.machine_id == machine_id)
             .unwrap_or(choice.selected);
+        if self.where_movable() {
+            choice.machines.extend(elsewhere);
+        }
         Some(choice)
     }
 
@@ -651,18 +743,25 @@ impl NativeChatView {
     /// whether there is another to change to). In normal mode it shows while the project is on
     /// more than one computer or on a remote computer; in "No project" mode it always stays
     /// visible alongside the "No project" pill.
-    pub(super) fn draft_machine_part(&self, cx: &Context<Self>) -> Option<(String, bool, bool)> {
+    pub(super) fn draft_machine_part(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<(String, ComputerGlyph, bool)> {
         let choice = self.draft_choice(cx)?;
         let machine = choice.selected_machine()?.clone();
         let local = machine.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
         if !self.draft_is_no_project(cx) && choice.machines.len() < 2 && local {
             return None;
         }
-        Some((machine.label, local, choice.machines.len() > 1))
+        Some((
+            machine.label,
+            crate::app::gx_chat::session_directory::place_icon(&machine.machine_id),
+            choice.machines.len() > 1,
+        ))
     }
 
     /// A press on a chip while a card is open closes it (also when the press that started this
-    /// click already closed it by taking key status, `CHIP_PRESS`); true when nothing should open.
+    /// click already closed it by taking key status, `MenuClosed`); true when nothing should open.
     pub(super) fn draft_card_toggled_shut(&mut self, cx: &mut Context<Self>) -> bool {
         match self.draft_project_picker.take() {
             Some(DraftProjectPicker {
@@ -677,7 +776,7 @@ impl NativeChatView {
             Some(DraftProjectPicker {
                 closed_at: Some(at),
                 ..
-            }) if at.elapsed() < CHIP_PRESS => true,
+            }) if at.by_this_press() => true,
             _ => false,
         }
     }
@@ -697,6 +796,24 @@ impl NativeChatView {
             return;
         };
         let mut choices = app.read(cx).gx_store_project_choices();
+        // A started chat leaves for a project; it doesn't go back to No project.
+        if self.where_movable() && !machines {
+            choices.retain(|choice| {
+                !choice.machines.iter().any(|machine| {
+                    app.read(cx)
+                        .gx_store_is_no_project_target(&machine.machine_id, &machine.project_id)
+                })
+            });
+        }
+        // Its folder is called "no-project"; the list says what the bar and the sidebar say.
+        for choice in &mut choices {
+            if choice.machines.iter().any(|machine| {
+                app.read(cx)
+                    .gx_store_is_no_project_target(&machine.machine_id, &machine.project_id)
+            }) {
+                choice.label = ghostex_gx_core::NO_PROJECT_NAME.to_owned();
+            }
+        }
         let machines_of = if machines {
             let Some(choice) = self.draft_choice(cx) else {
                 return;
@@ -748,24 +865,19 @@ impl NativeChatView {
         let appearance = ChatAppearance::current(&self.snapshot);
         let width = match &machines_of {
             Some(choice) => card_width(
-                choice.machines.iter().map(|machine| {
-                    (
-                        machine.label.as_str(),
-                        (!machine.connected).then_some("Not connected"),
-                    )
-                }),
+                choice
+                    .machines
+                    .iter()
+                    .map(|machine| (machine.label.as_str(), machine_note(machine))),
                 true,
                 &appearance,
                 window,
             ),
             None => {
                 let projects = card_width(
-                    rows.iter().filter(|row| row.worktree.is_none()).map(|row| {
-                        (
-                            row.choice.label.as_str(),
-                            (!row.choice.has_sessions).then_some("No sessions"),
-                        )
-                    }),
+                    rows.iter()
+                        .filter(|row| row.worktree.is_none())
+                        .map(|row| (row.choice.label.as_str(), project_note(&row.choice))),
                     false,
                     &appearance,
                     window,
@@ -970,6 +1082,7 @@ impl NativeChatView {
                         handle: Some(handle),
                         closed_at: None,
                     });
+                    cx.notify();
                 }
                 Err(error) => {
                     chat.draft_project_picker = None;
@@ -1023,6 +1136,16 @@ impl NativeChatView {
         if self.pending_target_move_in_flight {
             return;
         }
+        // A started chat goes to a project on the computer it is on, when the project is there.
+        let chip = if self.where_movable() && !picked_machine {
+            let (current_machine_id, _) = self.effective_draft_target();
+            row.machines
+                .iter()
+                .position(|machine| machine.machine_id == current_machine_id)
+                .unwrap_or(chip)
+        } else {
+            chip
+        };
         let Some(machine) = row.machines.get(chip) else {
             return;
         };
@@ -1052,6 +1175,10 @@ impl NativeChatView {
             }
             return;
         }
+        if self.where_movable() {
+            self.move_started_chat(row, machine, &machine.project_id, cx);
+            return;
+        }
         let is_main_hub = row.repo_key == "no-project"
             || self
                 .config
@@ -1072,6 +1199,43 @@ impl NativeChatView {
             },
             cx,
         );
+    }
+
+    /// Whether the chat has started and its where pill's lists move it (`wherePill.movable`).
+    fn where_movable(&self) -> bool {
+        self.where_pill()
+            .is_some_and(|pill| pill["movable"] == true)
+    }
+
+    /// A started chat goes to a project, there or on another computer. The core asks what has to
+    /// be asked first (gx-chat-core extras/chat_move.rs).
+    fn move_started_chat(
+        &mut self,
+        row: &UnifiedProjectChoice,
+        machine: &UnifiedChoiceMachine,
+        project_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if project_id.is_empty() {
+            return;
+        }
+        let current = self.effective_draft_target().0.to_string();
+        let from = self
+            .where_pill()
+            .and_then(|pill| pill["machine"]["name"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let command = serde_json::json!({
+            "type": "wherePill",
+            "do": "move",
+            "machineId": machine.machine_id,
+            "projectId": project_id,
+            "project": row.label,
+            "computer": machine.label,
+            "fromComputer": from,
+            "sameComputer": machine.machine_id == current,
+        });
+        self.close_pill_menu(cx);
+        self.invoke(command, cx);
     }
 
     /// A worktree row: the chat moves to the worktree's own project, or, for a worktree that is
@@ -1103,6 +1267,10 @@ impl NativeChatView {
         if machine.machine_id == current_machine_id && worktree.project_id == current_project_id {
             return;
         }
+        if self.where_movable() {
+            self.move_started_chat(row, machine, &worktree.project_id, cx);
+            return;
+        }
         self.set_pending_draft_target(
             super::state::PendingDraftTarget {
                 repo_key: row.repo_key.clone(),
@@ -1114,6 +1282,20 @@ impl NativeChatView {
             cx,
         );
     }
+}
+
+/// Why a computer of the list can't be picked.
+fn machine_note(machine: &UnifiedChoiceMachine) -> Option<&'static str> {
+    if machine.project_id.is_empty() {
+        Some("Project isn't there")
+    } else {
+        (!machine.connected).then_some("Not connected")
+    }
+}
+
+/// After a project's name: which one it is, when another has that name, or that it has no chats.
+fn project_note(choice: &UnifiedProjectChoice) -> Option<&str> {
+    (choice.detail.as_deref()).or((!choice.has_sessions).then_some("No sessions"))
 }
 
 /// What picking a row of the project list does.
@@ -1278,7 +1460,7 @@ impl ProjectPickerCard {
                     .and_then(|picker| picker.handle);
                 chat.draft_project_picker = Some(DraftProjectPicker {
                     handle: None,
-                    closed_at: Some(Instant::now()),
+                    closed_at: Some(MenuClosed::now()),
                 });
                 (handle, chat.main_window)
             }) else {
@@ -1379,15 +1561,8 @@ impl ProjectPickerCard {
                     })
                     .when(on, |row| row.bg(wash))
                     .child(
-                        svg()
-                            .path(if machine.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID {
-                                "titlebar/device-desktop.svg"
-                            } else {
-                                "titlebar/server.svg"
-                            })
-                            .size(px(13.0 * s))
-                            .flex_shrink_0()
-                            .text_color(p.muted),
+                        crate::app::gx_chat::session_directory::place_icon(&machine.machine_id)
+                            .element_in(13.0 * s, s, p.muted, super::fonts::CHAT_MONO),
                     )
                     .child(
                         div()
@@ -1398,13 +1573,13 @@ impl ProjectPickerCard {
                             .whitespace_nowrap()
                             .child(machine.label.clone()),
                     )
-                    .when(!machine.connected, |row| {
+                    .when_some(machine_note(machine), |row, note| {
                         row.child(
                             div()
                                 .flex_shrink_0()
                                 .text_size(px(11.5 * s))
                                 .text_color(p.muted)
-                                .child("Not connected"),
+                                .child(note),
                         )
                     })
                     .when(index == choice.selected, |row| {
@@ -1559,7 +1734,7 @@ impl Render for ProjectPickerCard {
                     ),
                     None => (
                         row.choice.label.clone(),
-                        (!row.choice.has_sessions).then(|| "No sessions".to_owned()),
+                        project_note(&row.choice).map(str::to_owned),
                         row.choice.label.clone(),
                     ),
                 };
@@ -1641,6 +1816,11 @@ impl Render for ProjectPickerCard {
             .border_1()
             .border_color(edge)
             .bg(p.menu_surface())
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(px(CARD_RADIUS * s)),
+                p.menu_surface(),
+                p.light,
+            ))
             .font_family(p.font.clone())
             .text_color(p.foreground)
             .capture_key_down(cx.listener(Self::key))

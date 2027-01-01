@@ -2,12 +2,15 @@
 //! payment) or posts publicly, judged by its words.
 //!
 //! CDXC:Autopilot 2026-11-30 WHY:
-//! The sign-in, payment and posting words were looked for anywhere in a command's text, so `git checkout` was declined as a payment, `rg payment src` and `git commit -m "fix login"` as a sign-in, and any command naming `src/slack.rs` as a public post. A word only counts where it can be the thing done: the program's name, one of its plain words or options (`npm login`, `--otp`), a web address, or free text a program is given to act on (a quoted argument, a heredoc, what is piped into it), where the old text test still applies so nothing that was declined for a real reason passes. It does not count as a file's path, in a comment, or anywhere in a command whose words are only text, patterns, names and files to it (searching, printing, listing, copying, git). A plain word must hold the whole word, so `loginctl` is no sign-in; a phrase of several words may run over plain words that stand in a row (`mycli sign in`). The program is found past the programs that run another and their options' values (`env -u NAME npm login` runs npm); where one of their options is not known, no program is trusted to be one of the quiet ones.
+//! The sign-in, payment and posting words were looked for anywhere in a command's text, so `git checkout` was declined as a payment, `rg payment src` and `git commit -m "fix login"` as a sign-in, and any command naming `src/slack.rs` as a public post. A word only counts where it can be the thing done: the program's name, one of its plain words or options (`npm login`, `--otp`), a web address, or free text a program is given to act on (a quoted argument, a heredoc, what is piped into it), where the old text test still applies so nothing that was declined for a real reason passes; text that only says something, such as a comment or a note, is not that (autopilot_command_prose.rs). It does not count as a file's path, in a comment, or anywhere in a command whose words are only text, patterns, names and files to it (searching, printing, listing, copying, git). A plain word must hold the whole word, so `loginctl` is no sign-in; a phrase of several words may run over plain words that stand in a row (`mycli sign in`). The program is found past the programs that run another and their options' values (`env -u NAME npm login` runs npm); where one of their options is not known, no program is trusted to be one of the quiet ones.
 //!
 //! SEE-ALSO: server/src/server/autopilot_hard_limits/asked.rs (`asked`, which keeps the text test for tools that are not a shell), server/src/server/autopilot_limit_words/reader.rs.
 
-use super::autopilot_hard_limits::{NEVER, POSTS};
-use super::autopilot_limit_words::{assignment, head, program, trusted_place, Command, Word};
+use super::autopilot_command_prose::Said;
+use super::autopilot_hard_limits::{names_person_step, POSTS};
+use super::autopilot_limit_words::{
+    assignment, head, program, reads_programs, trusted_place, Command, Word,
+};
 
 /// What a command's words ask for.
 #[derive(Default)]
@@ -18,7 +21,7 @@ pub(super) struct Asks {
     pub posts: bool,
 }
 
-/// The same words as [`NEVER`], as whole words in a row.
+/// The words of `NEVER` (autopilot_hard_limits/asked.rs), as whole words in a row.
 pub(in crate::server) const PERSON_WORDS: [&[&str]; 15] = [
     &["login"],
     &["signin"],
@@ -96,23 +99,72 @@ const FILE_ENDINGS: [&str; 30] = [
 /// what its own command is given.
 pub(super) fn asks(commands: &[Command]) -> Asks {
     let mut asks = Asks::default();
+    // What Python writes only stays a text while nothing beside it may run the file.
+    let files_stay = commands
+        .iter()
+        .filter(|command| !command.quoted)
+        .all(|command| !may_run_a_file(command));
     for command in commands.iter().filter(|command| !command.quoted) {
         judge(
             &command.words,
             &command.input,
             command.program,
             command.sure,
+            files_stay,
             &mut asks,
         );
     }
     asks
 }
 
+/// Whether a command may run a file that another one beside it wrote (`bash x.sh`, `./x.sh`).
+/// Python whose own code only works on files does not.
+fn may_run_a_file(command: &Command) -> bool {
+    let words = &command.words;
+    let Some(named) = words.get(command.program) else {
+        return false;
+    };
+    if !command.sure || !trusted_place(&named.text) {
+        return true;
+    }
+    let lower = program(&named.text).to_ascii_lowercase();
+    let said = Said::of(Some(&lower), None);
+    let after = &words[command.program + 1..];
+    let own_code: Vec<&str> = after
+        .windows(2)
+        .filter(|pair| runs_code(&pair[0].text))
+        .map(|pair| pair[1].text.as_str())
+        .chain(
+            command
+                .input
+                .iter()
+                .filter(|_| after.iter().any(|word| word.text == "-"))
+                .map(String::as_str),
+        )
+        .collect();
+    let only_files = !own_code.is_empty() && own_code.iter().all(|code| said.only_files(code));
+    reads_programs(&lower) && !only_files
+}
+
+/// An option of an interpreter whose value is the code to run.
+fn runs_code(option: &str) -> bool {
+    matches!(option, "-c" | "-Ic")
+}
+
 /// `at`: where the command's program stands, past the variables set for it and the programs
 /// that run another with their options (autopilot_limit_words/wrappers.rs); `sure`: every word
 /// before it was understood. Where it was not, no program is trusted to be one of the quiet
 /// ones: `env --strange git npm login` may run npm.
-fn judge(words: &[Word], input: &[String], at: usize, sure: bool, asks: &mut Asks) {
+///
+/// `files_stay`: nothing beside it runs a file it may write.
+fn judge(
+    words: &[Word],
+    input: &[String],
+    at: usize,
+    sure: bool,
+    files_stay: bool,
+    asks: &mut Asks,
+) {
     // The plain words of the command in a row, an empty one where a path, an address or free
     // text stands between them: a phrase may run over several words (`mycli sign in`).
     let mut row: Vec<String> = Vec::new();
@@ -145,7 +197,7 @@ fn judge(words: &[Word], input: &[String], at: usize, sure: bool, asks: &mut Ask
                     .unwrap_or(run.len());
                 let run = &run[..end];
                 let head = head(run);
-                judge(run, &[], head.at, head.sure, asks);
+                judge(run, &[], head.at, head.sure, files_stay, asks);
             }
         }
         // An awk program can run a command (`system("…")`, `print | "…"`): its text is judged.
@@ -167,14 +219,30 @@ fn judge(words: &[Word], input: &[String], at: usize, sure: bool, asks: &mut Ask
     row.extend(parts(program(&named.text)));
     let mut script = INTERPRETERS.contains(&name);
     let mut after_option = false;
-    for word in &words[at + 1..] {
+    let known = sure && trusted_place(&named.text);
+    let said = Said::of(
+        known.then_some(name),
+        words.get(at + 1).map(|word| word.text.as_str()),
+    );
+    for (before, word) in words[at..].iter().zip(&words[at + 1..]) {
+        let only_files = files_stay && runs_code(&before.text) && said.only_files(&word.text);
+        if said.says(&before.text, &word.text) || only_files {
+            row.push(String::new());
+            after_option = false;
+            continue;
+        }
         // A file is the script an interpreter runs unless it is an option's value (`-r x.js`).
         let file = shaped(&word.text, script, asks, &mut row);
         script &= !(file && !after_option);
+        // `python3 - page.html` runs what it is piped, and the file is only a name to it.
+        script &= !(word.text == "-" && matches!(name, "python" | "python3"));
         after_option = word.text.starts_with('-') && !word.text.contains('=');
     }
     worded(&row, asks);
-    for text in input {
+    for text in input
+        .iter()
+        .filter(|text| !(files_stay && said.only_files(text)))
+    {
         written(text, asks);
     }
 }
@@ -238,7 +306,7 @@ fn is_file(text: &str) -> bool {
 /// as the text test always did.
 fn written(text: &str, asks: &mut Asks) {
     let text = format!(" {}", text.to_ascii_lowercase());
-    asks.person |= NEVER.iter().any(|word| text.contains(word));
+    asks.person |= names_person_step(&text);
     asks.posts |= POSTS.iter().any(|word| text.contains(word));
 }
 

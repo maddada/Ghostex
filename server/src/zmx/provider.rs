@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, OnceLock},
 };
 
 use serde_json::{json, Map, Value};
@@ -39,12 +40,14 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
     observed: ObservedProviderState,
 ) -> ZmxEndpointResult<Value> {
     let lifecycle = read_lifecycle_params(params)?;
+    crate::server::note_started(&lifecycle.project_id, &lifecycle.session_id);
     let project = repository
         .get_project(&lifecycle.project_id)?
         .ok_or_else(|| {
             DomainStateError::not_found(format!("Project {} does not exist.", lifecycle.project_id))
         })?;
     let existing_session = require_session(repository, &lifecycle)?;
+    refuse_a_moving_coordinator(repository, &lifecycle)?;
     // A coordinator's thread whose worktree was cleaned up never runs in the project's folder.
     if let Some(message) = crate::work_mode::cleaned_thread_wake_refusal(&existing_session) {
         return Err(DomainStateError::bad_request(message).into());
@@ -58,6 +61,11 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
     let cwd = string_field(&existing_session, "cwd").or_else(|| string_field(&project, "path"));
     let (probe, probed_session, zmx, zmx_name) =
         probe_and_cache_session_provider_with_observed_state(repository, &lifecycle, observed)?;
+    if probe.lifecycle_state == "missing" {
+        if let Some(message) = crate::joined_chat::moved_away::wake_refusal(&probed_session) {
+            return Err(DomainStateError::bad_request(message).into());
+        }
+    }
     // The account check reads the row after the move, so a session on a removed or unusable account is
     // refused only when no other account can take it (CDXC:AgentProviders 2026-10-24 in wake_account.rs).
     let probed_session = if probe.lifecycle_state == "missing" {
@@ -204,6 +212,19 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
     Ok(Value::Object(attach))
 }
 
+/// Running or not: a coordinator on its way to another computer has no agent here
+/// (coordinator_move/mod.rs `start_refusal`).
+fn refuse_a_moving_coordinator(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+) -> ZmxEndpointResult<()> {
+    let key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+    match crate::coordinator_move::start_refusal(repository.connection(), &key)? {
+        Some(message) => Err(DomainStateError::bad_request(message).into()),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn wake_requires_session_provider_start(attach: &Value) -> bool {
     attach.get("provider").and_then(Value::as_str) == Some("zmx")
         && attach
@@ -240,6 +261,7 @@ pub(crate) fn start_session_provider_with_observed_state(
     observed: ObservedProviderState,
 ) -> ZmxEndpointResult<(Value, ObservedProviderState)> {
     let lifecycle = read_lifecycle_params(params)?;
+    crate::server::note_started(&lifecycle.project_id, &lifecycle.session_id);
     let project = repository
         .get_project(&lifecycle.project_id)?
         .ok_or_else(|| {
@@ -251,6 +273,7 @@ pub(crate) fn start_session_provider_with_observed_state(
     {
         return Err(DomainStateError::bad_request(message).into());
     }
+    refuse_a_moving_coordinator(repository, &lifecycle)?;
     // Never in a folder that is moving (project_folder_move/registry.rs).
     let session_cwd = require_session(repository, &lifecycle)?
         .get("cwd")
@@ -264,6 +287,11 @@ pub(crate) fn start_session_provider_with_observed_state(
     )?;
     let (probe, probed_session, zmx, zmx_name) =
         probe_and_cache_session_provider_with_observed_state(repository, &lifecycle, observed)?;
+    if probe.lifecycle_state == "missing" {
+        if let Some(message) = crate::joined_chat::moved_away::wake_refusal(&probed_session) {
+            return Err(DomainStateError::bad_request(message).into());
+        }
+    }
     // The account check reads the row after the move, so a session on a removed or unusable account is
     // refused only when no other account can take it (CDXC:AgentProviders 2026-10-24 in wake_account.rs).
     let probed_session = if probe.lifecycle_state == "missing" {
@@ -340,10 +368,11 @@ pub(crate) fn start_session_provider_with_observed_state(
         ));
     }
     let cwd = string_field(&probed_session, "cwd").or_else(|| string_field(&project, "path"));
-    let Some(cwd) = cwd.filter(|path| cwd_exists(path)) else {
-        return Err(ZmxEndpointError::DependencyUnavailable(
-            "Cannot start session provider because the project directory is missing.".to_string(),
-        ));
+    let Some(cwd) = cwd.clone().filter(|path| cwd_exists(path)) else {
+        return Err(ZmxEndpointError::DependencyUnavailable(match cwd {
+            Some(cwd) => format!("It can't start because its folder can't be reached: {cwd}."),
+            None => "It can't start because it has no folder.".to_string(),
+        }));
     };
     // The daemon runs from a copy of the app that outlives updates (zmx/session_host.rs).
     let zmx = super::session_daemon_zmx(zmx);
@@ -357,8 +386,42 @@ pub(crate) fn start_session_provider_with_observed_state(
         &lifecycle.project_id,
         &lifecycle.session_id,
     );
+    crate::agents::forget_failed_draft_switch(&lifecycle.project_id, &lifecycle.session_id);
     let mut launched_acp: Option<(String, Option<crate::acp::AcpApprovalLevel>)> = None;
-    let command = if should_start_with_startup_text {
+    // The start calls this once it is this request's turn: only then is it known whether the session
+    // gets a new token (security/session_tokens.rs).
+    let api_chat = crate::agents::is_gbot_api_chat(
+        probed_session
+            .get("runtimeSettings")
+            .and_then(Value::as_object),
+    ) || startup_text
+        .as_deref()
+        .is_some_and(crate::agents::starts_in_api_chat_sandbox);
+    let session_token_file = |launch_env: &[(&'static str, String)], nothing_runs| {
+        crate::security::session_token_file_for_launch(
+            &lifecycle.project_id,
+            &lifecycle.session_id,
+            launch_env,
+            nothing_runs,
+            api_chat,
+        )
+        .map_err(|error| {
+            ZmxEndpointError::DependencyUnavailable(format!(
+                "Could not write the session's key file: {error}"
+            ))
+        })
+    };
+    // Asked after the token, which it is made from.
+    let channel_secret_file = |nothing_runs| {
+        crate::acp::channel::secret_file_for_launch(
+            &context.auth_token_file,
+            &lifecycle.project_id,
+            &lifecycle.session_id,
+            nothing_runs,
+        )
+    };
+    type StartCommand<'a> = Box<dyn FnOnce(bool) -> ZmxEndpointResult<String> + 'a>;
+    let command: StartCommand<'_> = if should_start_with_startup_text {
         crate::agent_folder_trust::trust_session_folder_before_launch(
             repository,
             &lifecycle.project_id,
@@ -411,14 +474,16 @@ pub(crate) fn start_session_provider_with_observed_state(
             },
         );
         let mut launch_env = coordinator_environment;
-        let session_token = crate::security::session_token_for_launch(
-            &lifecycle.project_id,
-            &lifecycle.session_id,
-            &launch_env,
-        );
-        if crate::session_chat_composer::session_chat_composer_agent_id(&probed_session).as_deref()
-            == Some("codex")
+        if !launch_env
+            .iter()
+            .any(|(key, _)| *key == crate::coordinators::COORDINATOR_ROLE_ENV)
+            && (params.get(crate::coordinators::WORKER_SESSION_PARAM) == Some(&Value::Bool(true))
+                || crate::coordinators::is_worker_session(repository.db, &probed_session))
         {
+            launch_env.push((crate::coordinators::WORKER_SESSION_ENV, "1".to_string()));
+        }
+        let agent = crate::session_chat_composer::session_chat_composer_agent_id(&probed_session);
+        if agent.as_deref() == Some("codex") {
             launch_env.extend(crate::codex_workers::launch_environment(
                 &probed_session,
                 &startup_text,
@@ -431,16 +496,38 @@ pub(crate) fn start_session_provider_with_observed_state(
                 crate::acp::acp_approval_level_from_launch_command(&startup_text),
             )
         });
-        // The host's channel hands it the saved level as soon as it connects, so a chat that
-        // follows the level settings has its saved level brought in line before it starts
-        // (CDXC:NativeApprovals 2026-12-18 in acp/approval.rs `saved_level_counts`).
-        if let Some((_, level)) = launched_acp.as_ref() {
+        // Pre-launch `runtimeSettings` adjustments must commit to SQLite (and refresh
+        // `probed_session` so the post-start update cannot restore stale keys) BEFORE zmx starts:
+        // 1. The host's channel hands it the saved level as soon as it connects, so a chat that
+        //    follows the level settings has its saved level brought in line before it starts
+        //    (CDXC:NativeApprovals 2026-12-18 in acp/approval/level.rs `saved_level_counts`).
+        // 2. A fresh Codex launch that discards an earlier unwritten thread id clears that stale
+        //    id first so the new Codex's hooks are accepted at once instead of rejected as a
+        //    passive identity conflict (CDXC:SessionIdentity 2026-12-27 in agents/resume_plan.rs).
+        let clear_unwritten_codex_identity =
+            crate::agents::codex_launch_discards_unwritten_identity(
+                &project,
+                &probed_session,
+                agent_settings,
+                &startup_text,
+            );
+        if launched_acp.is_some() || clear_unwritten_codex_identity {
             let mut runtime_settings = probed_session
                 .get("runtimeSettings")
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default();
-            if crate::acp::approval::follow_settings_level(&mut runtime_settings, *level) {
+            let mut runtime_changed = false;
+            if let Some((_, level)) = launched_acp.as_ref() {
+                runtime_changed |=
+                    crate::acp::approval::follow_settings_level(&mut runtime_settings, *level);
+            }
+            if clear_unwritten_codex_identity {
+                runtime_changed |= runtime_settings.remove("agentSessionId").is_some();
+                runtime_changed |= runtime_settings.remove("agentSessionPath").is_some();
+                runtime_changed |= runtime_settings.remove("codexRewindProcessId").is_some();
+            }
+            if runtime_changed {
                 let mut update = Map::new();
                 update.insert("projectId".to_string(), json!(lifecycle.project_id));
                 update.insert("sessionId".to_string(), json!(lifecycle.session_id));
@@ -448,24 +535,30 @@ pub(crate) fn start_session_provider_with_observed_state(
                     "runtimeSettings".to_string(),
                     Value::Object(runtime_settings.clone()),
                 );
-                repository.update_session(&update)?;
+                repository.update_session_for_lifecycle(&update)?;
                 if let Some(slot) = probed_session.get_mut("runtimeSettings") {
                     *slot = Value::Object(runtime_settings);
                 }
-            }
-        }
-        if crate::acp::session_is_acp(&probed_session) || launched_acp.is_some() {
-            if let Ok(auth_token) = std::fs::read_to_string(&context.auth_token_file) {
-                if let Some(secret) = crate::acp::channel::channel_secret_for_session(
-                    &auth_token,
-                    &lifecycle.project_id,
-                    &lifecycle.session_id,
-                ) {
-                    launch_env.push((crate::acp::channel::ACP_CHANNEL_SECRET_ENV, secret));
+                if clear_unwritten_codex_identity {
+                    super::invalidate_zmx_process_identity_cache();
                 }
             }
         }
-        build_zmx_run_command(ZmxRunCommandInput {
+        let has_host = crate::acp::session_is_acp(&probed_session) || launched_acp.is_some();
+        let startup_text = if !has_host
+            && agent.as_deref() == Some("claude")
+            && launch_env.iter().any(|(key, _)| {
+                matches!(
+                    *key,
+                    crate::coordinators::COORDINATOR_ROLE_ENV
+                        | crate::coordinators::WORKER_SESSION_ENV
+                )
+            }) {
+            crate::agents::claude_managed_settings::with_terminal_settings(startup_text)
+        } else {
+            startup_text
+        };
+        let mut input = ZmxRunCommandInput {
             cwd,
             global_session_ref: string_field(&probed_session, "globalRef"),
             gxserver_auth_token_file: Some(context.auth_token_file.clone()),
@@ -476,10 +569,24 @@ pub(crate) fn start_session_provider_with_observed_state(
             startup_text,
             zmx_executable_path: zmx.executable_path.clone(),
             coordinator_environment: launch_env,
-            session_token,
+            session_token_file: None,
+        };
+        Box::new(move |nothing_runs| {
+            input.session_token_file =
+                session_token_file(&input.coordinator_environment, nothing_runs)?;
+            if let Some(file) = has_host
+                .then(|| channel_secret_file(nothing_runs))
+                .flatten()
+            {
+                input.coordinator_environment.push((
+                    crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV,
+                    file.to_string_lossy().into_owned(),
+                ));
+            }
+            Ok(build_zmx_run_command(input))
         })
     } else {
-        build_zmx_shell_provider_command(ZmxShellProviderCommandInput {
+        let mut input = ZmxShellProviderCommandInput {
             cwd,
             global_session_ref: string_field(&probed_session, "globalRef"),
             gxserver_auth_token_file: Some(context.auth_token_file.clone()),
@@ -488,16 +595,18 @@ pub(crate) fn start_session_provider_with_observed_state(
             prompt_editor: prompt_editor_mode_from_params(params)?,
             session_name: zmx_name.clone(),
             zmx_executable_path: zmx.executable_path.clone(),
-            session_token: crate::security::session_token_for_launch(
-                &lifecycle.project_id,
-                &lifecycle.session_id,
-                &[],
-            ),
+            session_token_file: None,
+        };
+        Box::new(move |nothing_runs| {
+            input.session_token_file = session_token_file(&[], nothing_runs)?;
+            Ok(build_zmx_shell_provider_command(input))
         })
     };
     let was_stopped_before_start =
         string_field(&probed_session, "lifecycleState").as_deref() == Some("stopped");
-    let start = match run_zmx_start_command(&zmx_name, &zmx.executable_path, command) {
+    // Asked again inside the start gate: it may have been packed since this start began.
+    let still_here = || refuse_a_moving_coordinator(repository, &lifecycle);
+    let start = match run_zmx_start_command(&zmx_name, &zmx.executable_path, still_here, command) {
         Ok(start) => start,
         Err(error) => {
             crate::telemetry::reliability_error_for_session_at(
@@ -634,6 +743,17 @@ pub(crate) fn start_session_provider_with_observed_state(
                 reason,
                 false,
             );
+        } else if !crate::acp::channel::runs_elsewhere(&probed_session)
+            && !crate::agents::session_is_draft(&probed_session)
+        {
+            // The chat waits for a Native agent this start did not bring: watched like one that
+            // never came up, so it ends in the card with Try again, not in Starting for good.
+            crate::acp::startup_error::clear(&lifecycle.project_id, &lifecycle.session_id);
+            crate::acp::startup_error::note_host_launch(
+                &lifecycle.project_id,
+                &lifecycle.session_id,
+                &crate::acp::session_acp_family(&probed_session).unwrap_or_default(),
+            );
         }
     }
     let mut output = json!({
@@ -682,7 +802,10 @@ pub(crate) fn probe_and_cache_session_provider_with_observed_state(
     let zmx = require_zmx()?;
     let zmx_name = provider_zmx_session_name(&session)?;
     let probe = match observed {
-        ObservedProviderState::Unobserved => probe_zmx_session(&zmx_name, &zmx.executable_path),
+        ObservedProviderState::Unobserved => {
+            wait_for_pending_teardown(&zmx_name);
+            probe_zmx_session(&zmx_name, &zmx.executable_path)
+        }
         ObservedProviderState::Exists => observed_provider_probe(&zmx_name, "exists"),
         ObservedProviderState::Missing => observed_provider_probe(&zmx_name, "missing"),
     };
@@ -704,31 +827,248 @@ pub(crate) fn probe_and_cache_session_provider_with_observed_state(
     Ok((probe, updated, zmx, zmx_name))
 }
 
-pub(crate) fn kill_and_cache_session_provider(
+type TeardownBarrier = Arc<(Mutex<bool>, Condvar)>;
+
+fn pending_teardowns() -> &'static Mutex<HashMap<String, Vec<TeardownBarrier>>> {
+    static PENDING_TEARDOWNS: OnceLock<Mutex<HashMap<String, Vec<TeardownBarrier>>>> =
+        OnceLock::new();
+    PENDING_TEARDOWNS.get_or_init(Default::default)
+}
+
+/// RAII guard for an in-flight background provider teardown of `zmx_name`. Always removes only
+/// its own barrier from the per-name queue and notifies every waiter on drop, including on panic
+/// unwind, so an early error in a successor teardown never hides a still-running predecessor.
+pub(crate) struct PendingTeardownGuard {
+    zmx_name: String,
+    barrier: TeardownBarrier,
+}
+
+impl PendingTeardownGuard {
+    /// Whether this guard is still the newest registered teardown for its `zmx_name`.
+    fn is_latest(&self) -> bool {
+        let map = pending_teardowns()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.get(&self.zmx_name)
+            .and_then(|queue| queue.last())
+            .is_some_and(|last| Arc::ptr_eq(last, &self.barrier))
+    }
+}
+
+impl Drop for PendingTeardownGuard {
+    fn drop(&mut self) {
+        {
+            let mut map = pending_teardowns()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(queue) = map.get_mut(&self.zmx_name) {
+                queue.retain(|entry| !Arc::ptr_eq(entry, &self.barrier));
+                if queue.is_empty() {
+                    map.remove(&self.zmx_name);
+                }
+            }
+        }
+        let (lock, cvar) = &*self.barrier;
+        let mut done = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *done = true;
+        cvar.notify_all();
+    }
+}
+
+/// Registers an in-flight background teardown barrier for `zmx_name`. Returns all earlier pending
+/// barriers for the same `zmx_name` so the new teardown chains behind every active predecessor
+/// before running and before releasing its own guard.
+pub(crate) fn begin_background_teardown(
+    zmx_name: &str,
+) -> (PendingTeardownGuard, Vec<TeardownBarrier>) {
+    let barrier: TeardownBarrier = Arc::new((Mutex::new(false), Condvar::new()));
+    let previous = {
+        let mut map = pending_teardowns()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let queue = map.entry(zmx_name.to_string()).or_default();
+        let previous = queue.clone();
+        queue.push(barrier.clone());
+        previous
+    };
+    (
+        PendingTeardownGuard {
+            zmx_name: zmx_name.to_string(),
+            barrier,
+        },
+        previous,
+    )
+}
+
+fn wait_for_barrier(barrier: &TeardownBarrier) {
+    let (lock, cvar) = &**barrier;
+    let mut done = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    while !*done {
+        done = cvar
+            .wait(done)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+}
+
+/// Blocks until any in-flight background teardown for `zmx_name` has finished (including any
+/// chained teardown registered while waiting). Returns immediately when none is pending.
+pub(crate) fn wait_for_pending_teardown(zmx_name: &str) {
+    loop {
+        let barriers = {
+            let map = pending_teardowns()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            map.get(zmx_name).cloned()
+        };
+        let Some(barriers) = barriers else {
+            return;
+        };
+        for barrier in barriers {
+            wait_for_barrier(&barrier);
+        }
+    }
+}
+
+/// Blocks until every currently pending background teardown across all sessions finishes
+/// (used by `/api/control/stopAll` so daemons finish exiting before gxserver stops).
+pub(crate) fn wait_for_all_pending_teardowns() {
+    loop {
+        let barriers: Vec<TeardownBarrier> = {
+            let map = pending_teardowns()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            map.values()
+                .flat_map(|queue| queue.iter().cloned())
+                .collect()
+        };
+        if barriers.is_empty() {
+            return;
+        }
+        for barrier in barriers {
+            wait_for_barrier(&barrier);
+        }
+    }
+}
+
+/// Whether `zmx_name` currently has a background teardown in flight.
+pub(crate) fn has_pending_teardown(zmx_name: &str) -> bool {
+    let map = pending_teardowns()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.get(zmx_name).is_some_and(|queue| !queue.is_empty())
+}
+
+struct BackgroundTeardownContext {
+    project_id: String,
+    session_id: String,
+    lifecycle_state: String,
+    db_path: Option<PathBuf>,
+    server_id: String,
+}
+
+type BackgroundTeardownPayload = (
+    String,
+    String,
+    PendingTeardownGuard,
+    Vec<TeardownBarrier>,
+    Option<BackgroundTeardownContext>,
+);
+
+pub(crate) struct PendingBackgroundKill {
+    zmx_name: String,
+    zmx_executable_path: String,
+    teardown_guard: PendingTeardownGuard,
+    previous_teardown: Vec<TeardownBarrier>,
+    context: Option<BackgroundTeardownContext>,
+}
+
+impl PendingBackgroundKill {
+    /// Launches the background `zmx kill` teardown after its SQLite transaction commits.
+    pub(crate) fn spawn(self) {
+        spawn_background_teardown_with_barrier(
+            self.zmx_name,
+            self.zmx_executable_path,
+            self.teardown_guard,
+            self.previous_teardown,
+            self.context,
+        );
+    }
+}
+
+fn zmx_for_close(repository: &DomainRepository<'_>) -> ZmxEndpointResult<GxserverResolvedTool> {
+    #[cfg(test)]
+    if let Some(zmx) = close_test_zmx::for_database(repository) {
+        return Ok(zmx);
+    }
+    #[cfg(not(test))]
+    let _ = repository;
+    require_zmx()
+}
+
+/// A `zmx` that does nothing, for tests that close sessions where none is bundled. It counts only
+/// for closes in the test's own folder: a test that shares the process keeps its missing zmx.
+#[cfg(test)]
+pub(crate) mod close_test_zmx {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    use super::{DomainRepository, GxserverResolvedTool};
+
+    static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    fn real(path: &Path) -> PathBuf {
+        path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    pub(crate) fn install(folder: &Path) {
+        FOLDERS.lock().expect("folders").push(real(folder));
+    }
+
+    pub(super) fn for_database(repository: &DomainRepository<'_>) -> Option<GxserverResolvedTool> {
+        let database = real(Path::new(repository.connection().path()?));
+        let folders = FOLDERS.lock().expect("folders");
+        folders
+            .iter()
+            .any(|folder| database.starts_with(folder))
+            .then(|| GxserverResolvedTool {
+                executable_path: if cfg!(windows) { "cmd" } else { "/bin/true" }.to_string(),
+                source: "testStub".to_string(),
+                tool: "zmx".to_string(),
+            })
+    }
+}
+
+/// Registers the background teardown barrier, invalidates the zmx identity cache, and commits the
+/// lifecycle update in SQLite (joining the caller's transaction when one is active) without
+/// spawning background teardown threads yet. Callers running multiple closes in one
+/// `presentation_write` transaction call [`PendingBackgroundKill::spawn`] after `tx.commit()`.
+pub(crate) fn prepare_and_write_lifecycle_kill_in_tx(
     repository: &DomainRepository<'_>,
     lifecycle: &LifecycleParams,
     lifecycle_state: &str,
-) -> ZmxEndpointResult<(ProviderKill, Value)> {
+) -> ZmxEndpointResult<(ProviderKill, Value, Option<PendingBackgroundKill>)> {
     let session = require_session(repository, lifecycle)?;
-    let zmx = require_zmx()?;
+    let zmx = zmx_for_close(repository)?;
     let zmx_name = provider_zmx_session_name(&session)?;
-    // CDXC:Drafts 2026-12-11 WHY:
-    // Closing an unprompted draft permanently transitions it to `stopped` and it is never woken
-    // again, so waiting synchronously on `zmx kill` + `stop_orphaned_session_daemons` (540 ms on
-    // macOS, 1.25-2.37 s on Linux) stalled every client (desktop, web, phone, CLI). Commit the
-    // stopped row immediately so the presentation delta broadcasts in ~2 ms and tear down the
-    // draft's zmx daemon in the background. Sleep keeps its synchronous wait so a fast wake
-    // cannot race a dying daemon.
-    if lifecycle_state == "stopped" && crate::agents::session_is_draft(&session) {
+    // CDXC:SessionSleep 2026-12-25 WHY:
+    // Waiting synchronously on `zmx kill --force` + `stop_orphaned_session_daemons`
+    // (`settled_session_daemon_process_id` polling every 50 ms up to 1.5 s + orphan grace) stalled
+    // sleep and close RPCs for 0.55-0.70 s normally (up to 3.7 s under load), whereas draft close
+    // already tore down in the background. Register the per-`zmx_name` teardown barrier and
+    // invalidate the probe cache BEFORE committing SQLite so presentation sync never flips the
+    // dying daemon back to running, and every wake/attach/start/probe path waits on the barrier
+    // until the daemon is fully gone.
+    if matches!(lifecycle_state, "sleeping" | "stopped") {
+        let (teardown_guard, previous_teardown) = begin_background_teardown(&zmx_name);
+        super::invalidate_zmx_process_identity_cache();
         let timestamp = now_iso();
         let provider_state = missing_provider_state_patch(&session, &timestamp)?;
         let mut update = Map::new();
         update.insert("projectId".to_string(), json!(lifecycle.project_id));
         update.insert("sessionId".to_string(), json!(lifecycle.session_id));
-        update.insert("lifecycleState".to_string(), json!("stopped"));
+        update.insert("lifecycleState".to_string(), json!(lifecycle_state));
         update.insert("providerState".to_string(), Value::Object(provider_state));
         let updated = repository.update_session_for_lifecycle(&update)?;
-        crate::agentbox::stop_session_box_in_background(repository, &updated);
         let kill = ProviderKill {
             error: None,
             exit_code: 0,
@@ -737,28 +1077,68 @@ pub(crate) fn kill_and_cache_session_provider(
             stdout: String::new(),
             zmx_name: zmx_name.clone(),
         };
-        spawn_background_draft_kill(zmx_name, zmx.executable_path);
-        return Ok((kill, updated));
+        let is_draft_close =
+            lifecycle_state == "stopped" && crate::agents::session_is_draft(&session);
+        let db_path = (!is_draft_close)
+            .then(|| {
+                repository
+                    .connection()
+                    .path()
+                    .filter(|path| !path.is_empty())
+                    .map(PathBuf::from)
+            })
+            .flatten();
+        let context = (!is_draft_close).then(|| BackgroundTeardownContext {
+            project_id: lifecycle.project_id.clone(),
+            session_id: lifecycle.session_id.clone(),
+            lifecycle_state: lifecycle_state.to_string(),
+            db_path,
+            server_id: repository.server_id.clone(),
+        });
+        let pending = PendingBackgroundKill {
+            zmx_name,
+            zmx_executable_path: zmx.executable_path,
+            teardown_guard,
+            previous_teardown,
+            context,
+        };
+        return Ok((kill, updated, Some(pending)));
     }
-    let mut kill = kill_zmx_session(&zmx_name, &zmx.executable_path);
-    // `zmx kill` cannot reach a daemon that lost its socket and reports success for it, which left
-    // that daemon's agent running behind a closed or sleeping session (GitHub #786 follow-up).
-    #[cfg(unix)]
-    if let Err(message) = stop_orphaned_session_daemons(&zmx_name) {
-        kill.killed = false;
-        kill.error = Some(message.clone());
-        kill.stderr = message;
+    let (kill, updated) =
+        kill_and_cache_session_provider_sync(repository, lifecycle, lifecycle_state)?;
+    Ok((kill, updated, None))
+}
+
+pub(crate) fn kill_and_cache_session_provider(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    lifecycle_state: &str,
+) -> ZmxEndpointResult<(ProviderKill, Value)> {
+    let (kill, updated, pending) =
+        prepare_and_write_lifecycle_kill_in_tx(repository, lifecycle, lifecycle_state)?;
+    // Every close passes here; closing a box session stops its box (agentbox/lifecycle.rs).
+    if lifecycle_state == "stopped" {
+        crate::agentbox::stop_session_box_in_background(repository, &updated);
     }
-    // CDXC:SessionSleep 2026-09-27 WHY:
-    // A daemon that already exited makes `kill` fail (wmx: "cannot find the file specified"), and
-    // keeping the old lifecycle left a dead session "running" that no Close could retire. Only a
-    // probe that finds the session missing turns the failure into the stop it asked for.
-    if !kill.killed
-        && probe_zmx_session(&zmx_name, &zmx.executable_path).lifecycle_state == "missing"
-    {
-        kill.killed = true;
-        kill.error = None;
+    if let Some(pending) = pending {
+        pending.spawn();
     }
+    Ok((kill, updated))
+}
+
+/// Synchronous kill + cache commit for callers that must observe daemon exit before returning
+/// (such as `/api/control/stopAll`, right before gxserver exits).
+pub(crate) fn kill_and_cache_session_provider_sync(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    lifecycle_state: &str,
+) -> ZmxEndpointResult<(ProviderKill, Value)> {
+    let session = require_session(repository, lifecycle)?;
+    let zmx = require_zmx()?;
+    let zmx_name = provider_zmx_session_name(&session)?;
+    wait_for_pending_teardown(&zmx_name);
+    let kill = run_session_provider_kill(&zmx_name, &zmx.executable_path);
+    super::invalidate_zmx_process_identity_cache();
     let timestamp = now_iso();
     let provider_state = if kill.killed {
         missing_provider_state_patch(&session, &timestamp)?
@@ -796,16 +1176,193 @@ pub(crate) fn kill_and_cache_session_provider(
     Ok((kill, updated))
 }
 
-fn spawn_background_draft_kill(zmx_name: String, zmx_executable_path: String) {
-    let _ = std::thread::Builder::new()
-        .name("zmx-close-draft".to_string())
-        .spawn(move || {
-            let _ = kill_zmx_session(&zmx_name, &zmx_executable_path);
-            #[cfg(unix)]
-            {
-                let _ = stop_orphaned_session_daemons(&zmx_name);
-            }
+fn run_session_provider_kill(zmx_name: &str, zmx_executable_path: &str) -> ProviderKill {
+    let mut kill = kill_zmx_session(zmx_name, zmx_executable_path);
+    // `zmx kill` cannot reach a daemon that lost its socket and reports success for it, which left
+    // that daemon's agent running behind a closed or sleeping session (GitHub #786 follow-up).
+    #[cfg(unix)]
+    if let Err(message) = stop_orphaned_session_daemons(zmx_name) {
+        kill.killed = false;
+        kill.error = Some(message.clone());
+        kill.stderr = message;
+    }
+    // CDXC:SessionSleep 2026-09-27 WHY:
+    // A daemon that already exited makes `kill` fail (wmx: "cannot find the file specified"), and
+    // keeping the old lifecycle left a dead session "running" that no Close could retire. Only a
+    // probe that finds the session missing turns the failure into the stop it asked for.
+    if !kill.killed && probe_zmx_session(zmx_name, zmx_executable_path).lifecycle_state == "missing"
+    {
+        kill.killed = true;
+        kill.error = None;
+    }
+    kill
+}
+
+fn run_background_teardown_payload(slot: Arc<Mutex<Option<BackgroundTeardownPayload>>>) {
+    let Some((zmx_name, zmx_executable_path, guard, previous, context)) = slot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take()
+    else {
+        return;
+    };
+    let had_previous = !previous.is_empty();
+    for barrier in previous {
+        wait_for_barrier(&barrier);
+    }
+    let kill = run_session_provider_kill(&zmx_name, &zmx_executable_path);
+    if !kill.killed {
+        if let Some(context) = context {
+            record_background_kill_error(&context, &guard, &kill);
+        }
+    } else if had_previous {
+        if let Some(context) = context {
+            record_background_kill_success(&context, &guard);
+        }
+    }
+    super::invalidate_zmx_process_identity_cache();
+    drop(guard);
+}
+
+fn spawn_background_teardown_with_barrier(
+    zmx_name: String,
+    zmx_executable_path: String,
+    guard: PendingTeardownGuard,
+    previous: Vec<TeardownBarrier>,
+    context: Option<BackgroundTeardownContext>,
+) {
+    let payload: Arc<Mutex<Option<BackgroundTeardownPayload>>> = Arc::new(Mutex::new(Some((
+        zmx_name,
+        zmx_executable_path,
+        guard,
+        previous,
+        context,
+    ))));
+    let bg_payload = payload.clone();
+    if std::thread::Builder::new()
+        .name("zmx-teardown".to_string())
+        .spawn(move || run_background_teardown_payload(bg_payload))
+        .is_err()
+    {
+        run_background_teardown_payload(payload);
+    }
+}
+
+fn record_background_kill_error(
+    context: &BackgroundTeardownContext,
+    guard: &PendingTeardownGuard,
+    kill: &ProviderKill,
+) {
+    let message = kill
+        .error
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| (!kill.stderr.trim().is_empty()).then(|| kill.stderr.clone()))
+        .unwrap_or_else(|| format!("zmx kill command exited {}", kill.exit_code));
+    eprintln!(
+        "[gxserver] background session teardown failed for {}/{} ({}): {}",
+        context.project_id, context.session_id, kill.zmx_name, message
+    );
+    if !guard.is_latest() {
+        return;
+    }
+    let Some(db_path) = context.db_path.as_deref() else {
+        return;
+    };
+    let Ok(mut db) = crate::storage::open_state_db_file(db_path, std::time::Duration::from_secs(2))
+    else {
+        return;
+    };
+    let Ok(transaction) = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+    else {
+        return;
+    };
+    // Re-check ownership after taking the SQLite writer lock so a stale worker never stamps an
+    // error over a newer teardown's commit.
+    if !guard.is_latest() {
+        return;
+    }
+    let repository = DomainRepository::new(&transaction, context.server_id.as_str());
+    let Ok(Some(current)) = repository.get_session(&context.project_id, &context.session_id) else {
+        return;
+    };
+    // Only stamp `killError` while the session still sits in the target lifecycle state inside
+    // this IMMEDIATE transaction, and never rewrite `lifecycleState` so a concurrent `"stopped"`
+    // close or `"running"` wake is never overwritten.
+    if string_field(&current, "lifecycleState").as_deref() != Some(context.lifecycle_state.as_str())
+    {
+        return;
+    }
+    let Ok(provider_state) = failed_kill_provider_state_patch(&current, kill, &now_iso()) else {
+        return;
+    };
+    let mut update = Map::new();
+    update.insert("projectId".to_string(), json!(context.project_id));
+    update.insert("sessionId".to_string(), json!(context.session_id));
+    update.insert("providerState".to_string(), Value::Object(provider_state));
+    if repository.update_session_for_lifecycle(&update).is_ok() {
+        let _ = transaction.commit();
+    }
+}
+
+/// Clears stale `killError`/`probeError` left by an earlier failed teardown in the chain once
+/// this chained teardown succeeds and is still the latest teardown for the session.
+fn record_background_kill_success(
+    context: &BackgroundTeardownContext,
+    guard: &PendingTeardownGuard,
+) {
+    if !guard.is_latest() {
+        return;
+    }
+    let Some(db_path) = context.db_path.as_deref() else {
+        return;
+    };
+    let Ok(mut db) = crate::storage::open_state_db_file(db_path, std::time::Duration::from_secs(2))
+    else {
+        return;
+    };
+    let Ok(transaction) = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+    else {
+        return;
+    };
+    if !guard.is_latest() {
+        return;
+    }
+    let repository = DomainRepository::new(&transaction, context.server_id.as_str());
+    let Ok(Some(current)) = repository.get_session(&context.project_id, &context.session_id) else {
+        return;
+    };
+    if string_field(&current, "lifecycleState").as_deref() != Some(context.lifecycle_state.as_str())
+    {
+        return;
+    }
+    let needs_cleanup = current
+        .get("providerState")
+        .and_then(Value::as_object)
+        .is_none_or(|provider| {
+            provider.get("lifecycleState").and_then(Value::as_str) != Some("missing")
+                || provider.contains_key("killError")
+                || provider.contains_key("probeError")
         });
+    if !needs_cleanup {
+        return;
+    }
+    let Ok(provider_state) = missing_provider_state_patch(&current, &now_iso()) else {
+        return;
+    };
+    let mut update = Map::new();
+    update.insert("projectId".to_string(), json!(context.project_id));
+    update.insert("sessionId".to_string(), json!(context.session_id));
+    update.insert("providerState".to_string(), Value::Object(provider_state));
+    if repository.update_session_for_lifecycle(&update).is_ok() {
+        let _ = transaction.commit();
+    }
+}
+
+fn spawn_background_draft_kill(zmx_name: String, zmx_executable_path: String) {
+    let (guard, previous) = begin_background_teardown(&zmx_name);
+    super::invalidate_zmx_process_identity_cache();
+    spawn_background_teardown_with_barrier(zmx_name, zmx_executable_path, guard, previous, None);
 }
 
 pub(crate) fn apply_wake_session_activity_suppression(
@@ -1112,11 +1669,81 @@ fn probe_zmx_session(session_name: &str, zmx_executable_path: &str) -> ProviderP
     }
 }
 
+#[cfg(not(windows))]
+fn run_direct_zmx_kill(
+    session_name: &str,
+    zmx_executable_path: &str,
+) -> Result<ZmxCommandResult, String> {
+    let is_executable = std::fs::metadata(zmx_executable_path)
+        .ok()
+        .is_some_and(|meta| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
+            }
+            #[cfg(not(unix))]
+            {
+                meta.is_file()
+            }
+        });
+    if !is_executable {
+        return Ok(ZmxCommandResult {
+            exit_code: 127,
+            stderr: String::new(),
+            stdout: "session persistence is set to zmx, but Ghostex bundled zmx was not found."
+                .to_string(),
+            stdout_truncated: false,
+        });
+    }
+    let mut command = std::process::Command::new(zmx_executable_path);
+    command
+        .args(["kill", session_name, "--force"])
+        .env_remove("ZMX_SESSION")
+        .env_remove("ZMX_SESSION_PREFIX");
+    let output = crate::platform::process::run_bounded(
+        command,
+        crate::platform::process::RunLimits {
+            timeout: std::time::Duration::from_millis(ZMX_LIFECYCLE_COMMAND_TIMEOUT_MS),
+            stdin: None,
+            stdout: crate::platform::process::Keep::Head(GXSERVER_ZMX_COMMAND_STDOUT_LIMIT_BYTES),
+            stderr: crate::platform::process::Keep::Head(GXSERVER_ZMX_COMMAND_STDERR_LIMIT_BYTES),
+        },
+    );
+    match output {
+        Ok(output) => Ok(ZmxCommandResult {
+            exit_code: output.status.code().unwrap_or(1),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            stdout: String::from_utf8_lossy(&output.stdout).trim().to_string(),
+            stdout_truncated: false,
+        }),
+        Err(crate::platform::process::Unfinished::TimedOut(timeout)) => Ok(ZmxCommandResult {
+            exit_code: 124,
+            stderr: format!(
+                "zmx lifecycle command timed out after {}ms",
+                timeout.as_millis()
+            ),
+            stdout: String::new(),
+            stdout_truncated: false,
+        }),
+        Err(crate::platform::process::Unfinished::Start(error)) => Err(error.to_string()),
+        Err(crate::platform::process::Unfinished::TooLarge(limit)) => Ok(ZmxCommandResult {
+            exit_code: 125,
+            stderr: format!("zmx kill output exceeded {limit} bytes"),
+            stdout: String::new(),
+            stdout_truncated: true,
+        }),
+    }
+}
+
 pub(crate) fn kill_zmx_session(session_name: &str, zmx_executable_path: &str) -> ProviderKill {
+    #[cfg(windows)]
     let result = run_zmx_probe_script(
         build_zmx_kill_command(session_name, zmx_executable_path),
         ZmxCommandOptions::default(),
     );
+    #[cfg(not(windows))]
+    let result = run_direct_zmx_kill(session_name, zmx_executable_path);
     #[cfg(target_os = "macos")]
     cleanup_macos_zmx_launchd_job(session_name);
     let result = match result {
@@ -1233,17 +1860,19 @@ pub(super) fn process_snapshot_unreadable() -> ZmxEndpointError {
 /// to the existing `zmx list` CLI path on unexpected `read_dir` errors or wire mismatches.
 #[cfg(unix)]
 pub(super) fn read_unix_zmx_session_pids() -> ZmxEndpointResult<HashMap<String, i64>> {
-    match super::unix_client::list_live_sessions() {
-        Ok(sessions) => Ok(sessions),
+    let mut sessions = match super::unix_client::list_live_sessions() {
+        Ok(sessions) => sessions,
         Err(
             super::unix_client::UnixListError::ReadDir
             | super::unix_client::UnixListError::ProtocolMismatch,
-        ) => run_unix_zmx_list_cli_pids(),
+        ) => run_unix_zmx_list_cli_pids()?,
         Err(
             super::unix_client::UnixListError::TimedOut
             | super::unix_client::UnixListError::Incomplete,
-        ) => Err(process_snapshot_unreadable()),
-    }
+        ) => return Err(process_snapshot_unreadable()),
+    };
+    sessions.retain(|name, _| !has_pending_teardown(name));
+    Ok(sessions)
 }
 
 #[cfg(unix)]
@@ -1396,6 +2025,7 @@ pub(super) fn process_snapshot_live_names(stdout: &str) -> Option<HashSet<String
         zmx_list_output
             .lines()
             .filter_map(parse_zmx_list_name)
+            .filter(|name| !has_pending_teardown(name))
             .collect(),
     )
 }
@@ -1406,7 +2036,11 @@ pub fn read_zmx_existing_session_names() -> Result<HashSet<String>, ZmxEndpointE
         let directory = super::session_directory();
         let endpoints = super::wmx_client::list_live_endpoints(Path::new(&directory))
             .map_err(ZmxEndpointError::DependencyUnavailable)?;
-        return Ok(endpoints.into_iter().map(|ep| ep.name).collect());
+        return Ok(endpoints
+            .into_iter()
+            .filter(|ep| !has_pending_teardown(&ep.name))
+            .map(|ep| ep.name)
+            .collect());
     }
     #[cfg(unix)]
     {
@@ -1609,4 +2243,61 @@ fn parse_zmx_list_pid_raw(line: &str) -> Option<i64> {
 
 fn parse_zmx_list_pid(line: &str) -> Option<i64> {
     parse_zmx_list_pid_raw(line).filter(|&pid| pid > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_kill_is_seen_by_the_next_reader_and_outlives_the_next_edit() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(folder.path().to_path_buf()));
+        crate::storage::initialize_gxserver_storage(&paths).unwrap();
+        let open = || crate::storage::open_gxserver_database(&paths).unwrap();
+        open()
+            .execute_batch(
+                "INSERT INTO projects (projectId, name, createdAt, updatedAt) VALUES ('P1', 'One', '1', '1');
+                 INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, runtimeSettingsJson, createdAt, updatedAt)
+                 VALUES ('P1', 'G1', 'agent', 'Chat', 'stopped', '{\"lifecycleState\":\"missing\"}', 'z1', '{}', '1', '1');",
+            )
+            .unwrap();
+        let kill_error = || {
+            let db = open();
+            let session = DomainRepository::new(&db, "S1")
+                .get_session("P1", "G1")
+                .unwrap()
+                .unwrap();
+            session.pointer("/providerState/killError").cloned()
+        };
+        assert_eq!(kill_error(), None);
+
+        let (guard, _) = begin_background_teardown("kill-error-test-z1");
+        let context = BackgroundTeardownContext {
+            project_id: "P1".to_string(),
+            session_id: "G1".to_string(),
+            lifecycle_state: "stopped".to_string(),
+            db_path: Some(PathBuf::from(&paths.state_db_file)),
+            server_id: "S1".to_string(),
+        };
+        let kill = ProviderKill {
+            error: Some("the agent did not stop".to_string()),
+            exit_code: 1,
+            killed: false,
+            stderr: String::new(),
+            stdout: String::new(),
+            zmx_name: "z1".to_string(),
+        };
+        record_background_kill_error(&context, &guard, &kill);
+        assert_eq!(kill_error(), Some(json!("the agent did not stop")));
+
+        let edit = json!({ "projectId": "P1", "sessionId": "G1", "title": "Renamed" });
+        DomainRepository::new(&open(), "S1")
+            .update_session(edit.as_object().unwrap())
+            .unwrap();
+        assert_eq!(kill_error(), Some(json!("the agent did not stop")));
+
+        record_background_kill_success(&context, &guard);
+        assert_eq!(kill_error(), None);
+    }
 }

@@ -8,7 +8,8 @@ use gpui_component::menu::PopupMenu;
 use super::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
 use crate::app::actions::TurnOffGpuiBroadcastMode;
 use crate::app::consts::*;
-use crate::app::helpers::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 
 /// The menu's rows, top to bottom: icon, label, and whether it also stops the automatic turning on.
 const ROWS: [(&str, &str, bool); 2] = [

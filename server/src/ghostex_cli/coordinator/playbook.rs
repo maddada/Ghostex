@@ -1,6 +1,6 @@
 //! `ghostex orchestrator guide`, `playbook` and `set-playbook`: the orchestrator playbook in
 //! effect for a project, the user's playbook overrides, and the edited full copies saved before
-//! overrides. See CDXC:Coordinators 2026-11-07 in server/src/coordinators/playbook.rs.
+//! overrides. See CDXC:Coordinators 2026-11-07 in server/src/coordinators/playbook/.
 
 use serde_json::{json, Value};
 
@@ -22,6 +22,17 @@ fn target_project(
     let base = server_flags(&parsed.flags);
     if let Some(project_id) = flag_text(&parsed.flags, "projectId") {
         return Ok((Some(project_id), base, None));
+    }
+    if flag_text(&parsed.flags, "coordinator").is_some()
+        || flag_text(&parsed.flags, "orchestrator").is_some()
+    {
+        let (row, flags) = super::command::target_coordinator(parsed)?;
+        let project_id = agents::text(&row, "projectId").to_string();
+        return Ok((
+            Some(project_id).filter(|id| !id.is_empty()),
+            flags,
+            Some(row),
+        ));
     }
     let wants_own = parsed.flags.truthy("thisProject");
     if !wants_own && !implicit {
@@ -92,6 +103,10 @@ pub(super) fn guide(parsed: &ParsedArgs) -> CliResult<()> {
     }
     let result = call_gxserver_rpc("/api/readCoordinatorGuide", &params, &flags)?;
     print!("{}", agents::text(&result, "guide"));
+    let shared_ctx = agents::text(&result, "sharedProjectContext");
+    if !shared_ctx.is_empty() {
+        println!("\n{shared_ctx}");
+    }
     Ok(())
 }
 

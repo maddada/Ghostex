@@ -45,6 +45,7 @@ pub(crate) struct ChatHostHandle {
     idle: Arc<AtomicBool>,
     holds_unrecorded_send: Arc<AtomicBool>,
     oversized: Arc<AtomicBool>,
+    taken_sends: Arc<Mutex<Vec<String>>>,
 }
 
 static COMMANDS: OnceLock<Arc<Lanes>> = OnceLock::new();
@@ -265,12 +266,18 @@ impl ChatHostHandle {
         // `key` field and cannot build it, because the machine id is the host's half of the
         // identity; the view's config does not carry it either, so it is added on the way past.
         if let Some(config) = config.as_object_mut() {
-            config.insert("retainedKey".into(), Value::String(key.clone()));
+            config.insert(
+                "retainedKey".into(),
+                Value::String(identity.conversation_key()),
+            );
+            // `StartConfig::answers_owner_asks`: this app answers as its computer's owner.
+            config.insert("answersOwnerAsks".into(), Value::Bool(true));
         }
         let id = NEXT_SINK.fetch_add(1, Ordering::Relaxed);
         let (outputs, receiver) = mpsc::channel();
         let holds_unrecorded_send = Arc::new(AtomicBool::new(false));
         let oversized = Arc::new(AtomicBool::new(false));
+        let taken_sends = Arc::new(Mutex::new(Vec::new()));
         commands.push(
             Lane::App,
             HostCommand::Attach {
@@ -283,8 +290,10 @@ impl ChatHostHandle {
                     last_revision: 0,
                     paused: false,
                     focused: false,
+                    window_covered: false,
                     holds_unrecorded_send: holds_unrecorded_send.clone(),
                     oversized: oversized.clone(),
+                    taken_sends: taken_sends.clone(),
                 },
             },
         );
@@ -308,6 +317,7 @@ impl ChatHostHandle {
                 .clone(),
             holds_unrecorded_send,
             oversized,
+            taken_sends,
         }
     }
 
@@ -320,6 +330,12 @@ impl ChatHostHandle {
     /// Whether the retained chat core's composed transcript passes `MAX_RETAINED_MESSAGES`.
     pub(crate) fn is_oversized(&self) -> bool {
         self.oversized.load(Ordering::Acquire)
+    }
+
+    /// Whether the core has the send named `id`, also while the view is paused.
+    pub(crate) fn has_taken_send(&self, id: &str) -> bool {
+        let taken = self.taken_sends.lock();
+        taken.is_ok_and(|taken| taken.iter().any(|known| known == id))
     }
 
     /// The chat's retention key, which names it as the chat on screen (`read_aloud.rs`).
@@ -355,6 +371,14 @@ impl ChatHostHandle {
         }
     }
 
+    /// Restarts this view's document and waits, `most` at the longest, until it was sent what it
+    /// missed.
+    pub(crate) fn resume_within(&self, most: Duration) {
+        self.set_paused(false);
+        // Behind it in the same queue, so its answer, which is none, says that one is done.
+        let _ = self.query_for_gesture("", Vec::new(), most);
+    }
+
     /// Tells the chat core whether this view is focused in an active window.
     pub(crate) fn set_focused(&self, focused: bool) {
         if let Some(commands) = COMMANDS.get() {
@@ -364,6 +388,20 @@ impl ChatHostHandle {
                     key: self.key.clone(),
                     sink: self.id,
                     focused,
+                },
+            );
+        }
+    }
+
+    /// Tells the chat core whether the window this view is drawn in is minimized or fully covered.
+    pub(crate) fn set_window_covered(&self, covered: bool) {
+        if let Some(commands) = COMMANDS.get() {
+            commands.push(
+                Lane::App,
+                HostCommand::WindowCovered {
+                    key: self.key.clone(),
+                    sink: self.id,
+                    covered,
                 },
             );
         }

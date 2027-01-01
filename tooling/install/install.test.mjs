@@ -100,7 +100,8 @@ describe('install.ps1 safety rules', () => {
   });
 });
 
-describe.skipIf(!hasPwsh)('install.ps1', () => {
+// Every test starts PowerShell, whose first start took 6 seconds on GitHub's runners: over Vitest's 5.
+describe.skipIf(!hasPwsh)('install.ps1', { timeout: 60_000 }, () => {
   it('downloads the release asset, checks it and runs it, then deletes the download', () => {
     const r = run();
     expect(r.status, r.output).toBe(0);

@@ -106,7 +106,7 @@ fn runArgs(alloc_gpa: Allocator, argsIter: anytype) !u8 {
     // FreeType); other backends ignore it.
     var font_lib = try font.Library.init(alloc);
     defer font_lib.deinit();
-    var disco = font.Discover.init(font_lib);
+    var disco = try font.Discover.init(font_lib);
     defer disco.deinit();
     var disco_it = try disco.discover(alloc, .{
         .family = config.family,
@@ -116,7 +116,10 @@ fn runArgs(alloc_gpa: Allocator, argsIter: anytype) !u8 {
         .monospace = config.family == null,
     });
     defer disco_it.deinit();
-    while (try disco_it.next()) |face| {
+    while (try disco_it.next()) |face_| {
+        var face = face_;
+        defer face.deinit();
+
         var buf: [1024]u8 = undefined;
 
         const family_buf = face.familyName(&buf) catch |err| {

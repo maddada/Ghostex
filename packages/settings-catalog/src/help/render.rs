@@ -1,7 +1,7 @@
 //! `settings.md` and `hotkeys.md`: the catalog as Markdown for the Ghostex Help skill and `ghostex guide`.
 
-use super::{CatalogEntry, ValueType, GENERATOR};
-use crate::json::{ToJson, J};
+use super::{CatalogEntry, GENERATOR, ValueType};
+use crate::json::{J, ToJson};
 
 fn format_default(value: Option<&J>) -> String {
     match value {
@@ -141,8 +141,10 @@ pub fn settings_markdown() -> String {
         "How to use this file:".into(),
         String::new(),
         "- Every row is a Settings control. The backtick word is the settings key used by `ghostex settings get|set|reset <key>`.".into(),
-        "- `ghostex settings list --json` prints the same catalog with the current values, so prefer it over reading this file when the app is available.".into(),
-        "- Rows marked `not agent-writable`, `structured value`, or `Settings UI row` must be changed by the user in Settings. Open the right page with `ghostex settings open <key>`.".into(),
+        "- Run `ghostex settings list --writable` to see every key an agent can edit directly, or `ghostex settings list --json` for the full catalog with `agentWritable` flags and current values.".into(),
+        "- Dedicated CLI verbs cover built-in features and extensions (`ghostex features on|off <name>`), themes and colours (`ghostex theme`), hotkeys (`ghostex settings hotkeys`), agents (`ghostex agents default|show|hide`), Spaces (`ghostex spaces`), and Broadcast mode (`ghostex broadcast on|off`).".into(),
+        "- Optional built-in features (like Cloud Boxes, Connectors, Workspaces, Actions, and Beads) are off by default in Settings > Extensions and unlock their Settings page once turned on.".into(),
+        "- Rows marked `not agent-writable`, `structured value`, or `Settings UI row` (unless covered by a dedicated verb above) must be changed by the user in Settings. Open the right page with `ghostex settings open <key>`.".into(),
         "- The desktop app must be running for `set`; it applies the change exactly like a save in the Settings modal.".into(),
         String::new(),
     ];
@@ -195,7 +197,7 @@ pub fn hotkeys_markdown() -> String {
         String::new(),
         "Default bindings are listed for macOS (`cmd`) with the Windows/Linux default where it differs. Users rebind them in Settings > Hotkeys, and agents change them with `ghostex settings hotkeys list`, `ghostex settings hotkeys set <id> <keys>` (`none` unassigns) and `ghostex settings hotkeys reset <id>|--all`; use the Id column below.".into(),
         String::new(),
-        "While a terminal has the keyboard, the Terminal focused binding applies instead (Settings > Hotkeys > Terminal focused, saved under `terminalHotkeys`). Its defaults equal the normal ones on macOS; on Windows and Linux they leave the plain Ctrl keys to the program in the terminal. Until the Terminal focused binding is set, it follows the normal key when the user changed that, and otherwise the Terminal focused default listed below. Both bindings can be changed or cleared on their own, and the same keys may be used in both. \"none\" in the Terminal focused column means the hotkey has no Terminal focused binding; \"terminal only\" in the Default column means it has only that one. Add `--terminal` to `ghostex settings hotkeys list`, `get`, `set` or `reset` for the Terminal focused bindings (Ghostex newer than 10.36.0).".into(),
+        "While a terminal has the keyboard, the Terminal focused binding applies instead (Settings > Hotkeys > Terminal focused, saved under `terminalHotkeys`). Its defaults equal the normal ones on macOS, except Search, which is `cmd+shift+k` there because `cmd+k` clears the terminal; on Windows and Linux they leave the plain Ctrl keys to the program in the terminal. Until the Terminal focused binding is set, it follows the normal key when the user changed that, and otherwise the Terminal focused default listed below. Both bindings can be changed or cleared on their own, and the same keys may be used in both. \"none\" in the Terminal focused column means the hotkey has no Terminal focused binding; \"terminal only\" in the Default column means it has only that one. Add `--terminal` to `ghostex settings hotkeys list`, `get`, `set` or `reset` for the Terminal focused bindings (Ghostex newer than 10.36.0).".into(),
         String::new(),
         "| Action | Default | Windows/Linux | Terminal focused | Terminal focused on Windows/Linux | What it does | Id |".into(),
         "| --- | --- | --- | --- | --- | --- | --- |".into(),

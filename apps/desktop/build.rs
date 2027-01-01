@@ -1,3 +1,4 @@
+use sha2::{Digest as _, Sha256};
 use std::{
     env,
     fmt::Write as _,
@@ -7,11 +8,10 @@ use std::{
     process::Command,
 };
 
-const GHOSTTYKIT_HEADER: &str =
-    "../../.dependencies/ghostty/macos/GhosttyKit.xcframework/macos-arm64_x86_64/Headers/ghostty.h";
-const GHOSTTYKIT_ARCHIVE: &str = "../../.dependencies/ghostty/macos/GhosttyKit.xcframework/macos-arm64_x86_64/ghostty-internal.a";
 const GPUI_MACOS_DEPLOYMENT_TARGET_FLAG: &str = "-mmacosx-version-min=15.0";
 const LIBGHOSTTY_VT_BUILD_SCRIPT: &str = "scripts/build-libghostty-vt.sh";
+const CRASH_CATCHER_BUILD_SCRIPT: &str = "scripts/build-crash-catcher.sh";
+const MACOS_ZIG_SDK_SCRIPT: &str = "scripts/macos-zig-sdk.sh";
 const WINDOWS_APP_ICON_SOURCE: &str = "resources/AppIcon.appiconset/icon_512x512.png";
 const WINDOWS_APP_ICON_SIZES: [u32; 5] = [16, 32, 64, 128, 256];
 
@@ -20,11 +20,12 @@ struct LibGhosttyVtBuild {
     themes_dir: PathBuf,
 }
 
-/// CDXC:Release 2026-10-22 WHY:
-/// The Linux CEF component ships with its debug info stripped (apps/desktop/scripts/build-linux-app.sh), which changes its archive digest. Component tags are immutable and every shipped Linux app verifies the unstripped archive's digest, so the stripped archive gets its own identity: the CEF version plus this suffix, on Linux only (macOS and Windows keep the unsuffixed tag, so their installed runtimes stay valid). The suffix can be dropped with the next CEF update, whose tag has never held an unstripped Linux archive.
-/// SEE-ALSO: apps/desktop/scripts/build-linux-app.sh (LINUX_CEF_COMPONENT_SUFFIX).
-const LINUX_CEF_COMPONENT_SUFFIX: &str = "-stripped";
-
+/// The CEF component's version, `GHOSTEX_CEF_COMPONENT_VERSION`: the CEF build plus the suffix of
+/// cef-distribution.json, which names the build the release scripts package.
+///
+/// CDXC:CefRuntime 2026-12-27 WHY:
+/// Component tags are immutable, and a Ghostex keeps a browser whose version matches its own. The build with the video decoders has the same CEF version as the official one shipped before it, so without a name of its own an updated Ghostex would keep the browser it had, and a Ghostex gone back to would find a browser it never sealed.
+/// SEE-ALSO: scripts/fetch-cef.mjs, scripts/cef-distribution.sh (`ghostex_cef_component_version`), scripts/build-windows-app.ps1.
 fn emit_cef_component_version() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let target = env::var("TARGET").expect("TARGET").replace('-', "_");
@@ -55,9 +56,20 @@ fn emit_cef_component_version() {
             }
         })
         .collect();
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        component_version.push_str(LINUX_CEF_COMPONENT_SUFFIX);
-    }
+    let pin_path = manifest_dir.join("cef-distribution.json");
+    let pin: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&pin_path).expect("read cef-distribution.json"))
+            .expect("cef-distribution.json is JSON");
+    assert_eq!(
+        pin["cefVersion"], raw_version,
+        "cef-distribution.json pins another CEF build than the cef-rs bindings"
+    );
+    component_version.push_str(
+        pin["componentSuffix"]
+            .as_str()
+            .expect("cef-distribution.json has a componentSuffix"),
+    );
+    println!("cargo:rerun-if-changed={}", pin_path.display());
     println!("cargo:rerun-if-changed={}", bindings.display());
     println!("cargo:rustc-env=GHOSTEX_CEF_COMPONENT_VERSION={component_version}");
     // The exact string libcef reports (cef_version_full), checked against a libcef.so found
@@ -192,12 +204,13 @@ cargo builds must produce that static archive from the vendored ghostty tree
 instead of assuming a manually built artifact. The build script owns Zig
 version selection and macOS SDK redirection; this function only runs it with
 an OUT_DIR install prefix and returns the archive path for direct link-arg
-linking, the same mechanism used for the GhosttyKit archive below.
+linking, the same mechanism used for the crash catcher below.
 */
 fn build_libghostty_vt(manifest_dir: &Path) -> LibGhosttyVtBuild {
     let script = manifest_dir.join(LIBGHOSTTY_VT_BUILD_SCRIPT);
     let ghostty_dir = manifest_dir.join("../../.dependencies/ghostty");
     println!("cargo:rerun-if-changed={}", script.display());
+    println!("cargo:rerun-if-changed={MACOS_ZIG_SDK_SCRIPT}");
     emit_libghostty_vt_rerun_hints(&ghostty_dir);
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
@@ -222,6 +235,42 @@ fn build_libghostty_vt(manifest_dir: &Path) -> LibGhosttyVtBuild {
         archive,
         themes_dir: prefix.join("share/ghostty/themes"),
     }
+}
+
+/// The two libraries of the Mac app's crash catcher (src/crash_report/catcher.rs), for the architecture being built.
+fn build_crash_catcher(manifest_dir: &Path) -> [PathBuf; 2] {
+    let script = manifest_dir.join(CRASH_CATCHER_BUILD_SCRIPT);
+    let packages = manifest_dir.join("../../.dependencies/ghostty/pkg");
+    println!("cargo:rerun-if-changed={}", script.display());
+    for package in ["sentry", "breakpad", "apple-sdk"] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            packages.join(package).display()
+        );
+    }
+
+    let prefix = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("crash-catcher");
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").expect("CARGO_CFG_TARGET_ARCH");
+    let status = Command::new(&script)
+        .arg(&prefix)
+        .arg(format!("{arch}-macos.15.0"))
+        .status()
+        .unwrap_or_else(|error| panic!("failed to run {}: {error}", script.display()));
+    assert!(
+        status.success(),
+        "{} failed with {status}",
+        script.display()
+    );
+
+    ["libsentry.a", "libbreakpad.a"].map(|name| {
+        let archive = prefix.join("lib").join(name);
+        assert!(
+            archive.is_file(),
+            "the crash catcher build did not produce {}",
+            archive.display()
+        );
+        archive
+    })
 }
 
 fn emit_libghostty_vt_rerun_hints(ghostty_dir: &Path) {
@@ -449,7 +498,7 @@ fn copy_dir_files(source: &Path, destination: &Path) {
 /*
 CDXC:PlatformSupport 2026-07-04:
 Windows and Linux builds need only libghostty-vt (the GPUI terminal engine);
-the GhosttyKit archive, ObjC shims, and Apple frameworks are macOS-only by
+the crash catcher, ObjC shims, and Apple frameworks are macOS-only by
 design. Zig cross-compiles natively and the vendored ghostty build already
 emits the static lib under both names (`lib/ghostty-vt-static.lib` on
 Windows, avoiding the DLL import-lib collision; `lib/libghostty-vt.a`
@@ -536,6 +585,8 @@ fn build_libghostty_vt_with_zig(
         .arg(format!("-Dversion-string={version}"))
         .arg("-Demit-lib-vt=true")
         .arg("-Demit-xcframework=false")
+        // Off by default for Windows since libghostty-vt 1.1.0; the table below embeds them.
+        .arg("-Demit-themes=true")
         .arg(format!("-Doptimize={optimize}"))
         .arg("--prefix")
         .arg(&prefix_arg)
@@ -1004,6 +1055,100 @@ fn marketing_version() -> (String, bool) {
     (version, false)
 }
 
+/// How many versions' changelogs a build carries, for whoever skipped some.
+const WHATS_NEW_CHANGELOGS: usize = 12;
+/// How many releases with pictures of their own it knows.
+const WHATS_NEW_RELEASES: usize = 12;
+
+/// Writes `whats_new_changelog.md` and `whats_new_releases.json` for src/whats_new/: the newest
+/// versions' parts of CHANGELOG.md, and the newest `whats-new/<version>/whats-new.json` files with
+/// the checksum of each picture beside them.
+fn embed_whats_new(version: &str, stamped: bool) {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let changelog_path = manifest_dir.join("../../CHANGELOG.md");
+    let releases_dir = manifest_dir.join("../../whats-new");
+    println!("cargo:rerun-if-changed={}", releases_dir.display());
+    // Nearly every change adds a line to the changelog, and a new one here recompiles the whole
+    // crate: a build that is no release keeps the text it has until something else runs this.
+    if stamped {
+        println!("cargo:rerun-if-changed={}", changelog_path.display());
+    }
+    let changelog = fs::read_to_string(&changelog_path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", changelog_path.display()))
+        .replace("\r\n", "\n");
+    let own = format!("\n## {version}");
+    let named = changelog
+        .match_indices(&own)
+        .any(|(at, _)| !changelog[at + own.len()..].starts_with(|c: char| c.is_ascii_digit()));
+    // Until its release names it, this version's part is still called Unreleased.
+    let changelog = if named {
+        changelog
+    } else {
+        changelog.replacen("\n## Unreleased", &own, 1)
+    };
+    let mut newest = String::new();
+    for part in changelog
+        .split("\n## ")
+        .skip(1)
+        .filter(|part| part.starts_with(|c: char| c.is_ascii_digit()))
+        .take(WHATS_NEW_CHANGELOGS)
+    {
+        writeln!(newest, "## {}\n", part.trim()).expect("write to String");
+    }
+    write_if_changed(&out_dir.join("whats_new_changelog.md"), newest.as_bytes());
+
+    let mut releases: Vec<(Vec<u64>, serde_json::Value)> = Vec::new();
+    for folder in fs::read_dir(&releases_dir).into_iter().flatten().flatten() {
+        let path = folder.path().join("whats-new.json");
+        let name = folder.file_name().to_string_lossy().into_owned();
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        println!("cargo:rerun-if-changed={}", path.display());
+        let number: Vec<u64> = name
+            .split('.')
+            .map_while(|part| part.parse().ok())
+            .collect();
+        assert!(
+            number.len() == 3,
+            "whats-new/{name} is not named after a version"
+        );
+        let mut release: serde_json::Value = serde_json::from_str(&text)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        release["version"] = name.into();
+        for picture in release["pictures"].as_array_mut().into_iter().flatten() {
+            let file = folder
+                .path()
+                .join(picture["file"].as_str().expect("a picture has a file"));
+            println!("cargo:rerun-if-changed={}", file.display());
+            let bytes =
+                fs::read(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            picture["sha256"] = Sha256::digest(&bytes)
+                .iter()
+                .fold(String::new(), |hex, byte| format!("{hex}{byte:02x}"))
+                .into();
+        }
+        releases.push((number, release));
+    }
+    releases.sort_by(|a, b| b.0.cmp(&a.0));
+    let releases: Vec<_> = releases
+        .into_iter()
+        .take(WHATS_NEW_RELEASES)
+        .map(|(_, release)| release)
+        .collect();
+    write_if_changed(
+        &out_dir.join("whats_new_releases.json"),
+        &serde_json::to_vec(&releases).expect("JSON"),
+    );
+}
+
+fn write_if_changed(path: &Path, bytes: &[u8]) {
+    if fs::read(path).ok().as_deref() != Some(bytes) {
+        fs::write(path, bytes).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    }
+}
+
 /// The terminal font faces, in the order `register_gpui_terminal_engine_fonts`
 /// (src/terminal_gpui_engine.rs) registers them.
 const TERMINAL_FONT_FACES: [&str; 4] = ["Regular", "Bold", "Italic", "BoldItalic"];
@@ -1119,14 +1264,9 @@ fn main() {
         .take(10)
         .collect();
     println!("cargo:rustc-env=GHOSTEX_BUILD_COMMIT={commit}");
-    // CDXC:Build 2026-10-02 WHY:
-    // Cargo treats a rerun-if-changed path that does not exist as always changed, and GhosttyKit.xcframework only exists on macOS. Emitting these hints on Linux and Windows reran this build script on every build and recompiled the whole ghostex-gpui crate even when nothing had changed.
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        println!("cargo:rerun-if-changed={GHOSTTYKIT_HEADER}");
-        println!("cargo:rerun-if-changed={GHOSTTYKIT_ARCHIVE}");
-    }
     emit_cef_component_version();
     compress_terminal_font_faces();
+    embed_whats_new(&version, stamped);
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let manifest_dir =
@@ -1134,13 +1274,27 @@ fn main() {
         let libghostty_vt = cached_libghostty_vt(&manifest_dir, "lib/ghostty-vt-static.lib");
         generate_embedded_ghostty_themes(&libghostty_vt.themes_dir);
         build_windows_app_resource(&manifest_dir, &version);
-        println!("cargo:rustc-link-arg={}", libghostty_vt.archive.display());
+        // CDXC:Build 2026-12-26 WHY: only the programs that parse terminal output get this library. MSVC links the whole Zig object as soon as any program finds one runtime helper in it (memcpy and the like), which put unused terminal code into the browser helper, the launcher and the installer.
+        for bin in [
+            "ghostex-gpui",
+            "ghostty-vt-smoke",
+            "terminal-model-smoke",
+            "terminal-element-demo",
+        ] {
+            println!(
+                "cargo:rustc-link-arg-bin={bin}={}",
+                libghostty_vt.archive.display()
+            );
+        }
         let windows_manifest = manifest_dir
             .join("native")
             .join("windows")
             .join("cef-app.exe.manifest");
         println!("cargo:rerun-if-changed={}", windows_manifest.display());
         println!("cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFEST:EMBED");
+        // Our manifest already says asInvoker. Without this, LLD 19 joins its own copy into
+        // `ms_asmv1:level`, and Windows then refuses to start the helper.
+        println!("cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFESTUAC:NO");
         println!(
             "cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFESTINPUT:{}",
             windows_manifest.display()
@@ -1151,6 +1305,8 @@ fn main() {
             .join("installer.exe.manifest");
         println!("cargo:rerun-if-changed={}", installer_manifest.display());
         println!("cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFEST:EMBED");
+        // As for the helper above: without it an installer linked by LLD 19 doesn't start.
+        println!("cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFESTUAC:NO");
         println!(
             "cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFESTINPUT:{}",
             installer_manifest.display()
@@ -1201,7 +1357,6 @@ fn main() {
     }
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let ghosttykit_archive = manifest_dir.join(GHOSTTYKIT_ARCHIVE);
     let gpui_hooks = manifest_dir.join("native/macos/GpuiCefAppKitHooks.m");
     println!("cargo:rerun-if-changed=native/macos/GpuiWindowCorners.h");
     println!("cargo:rerun-if-changed=native/macos/GpuiKeyboardShortcuts.h");
@@ -1227,6 +1382,8 @@ fn main() {
         "cargo:rerun-if-changed={}",
         gpui_chat_dialog_window.display()
     );
+    let gpui_card_glass = manifest_dir.join("native/macos/GpuiCardGlass.m");
+    println!("cargo:rerun-if-changed={}", gpui_card_glass.display());
 
     println!("cargo:rerun-if-changed={}", gpui_hooks.display());
     println!(
@@ -1318,12 +1475,29 @@ fn main() {
         .file(gpui_ghostex_capture)
         .compile("ghostex_gpui_ghostex_capture");
 
+    let gpui_hey_ghostex_levels = manifest_dir.join("native/macos/GpuiHeyGhostexLevels.m");
+    println!(
+        "cargo:rerun-if-changed={}",
+        gpui_hey_ghostex_levels.display()
+    );
+    gpui_macos_objc_build()
+        .file(gpui_hey_ghostex_levels)
+        .compile("ghostex_gpui_hey_ghostex_levels");
+
     // The floating permission bar beside System Settings (see the file's CDXC:OsIntegration note).
     let gpui_permission_guide = manifest_dir.join("native/macos/GpuiPermissionGuide.m");
     println!("cargo:rerun-if-changed={}", gpui_permission_guide.display());
     gpui_macos_objc_build()
         .file(gpui_permission_guide)
         .compile("ghostex_gpui_permission_guide");
+
+    // Settings > System > Permissions: the microphone prompt and the login item's switch
+    // (app/mac_permissions/).
+    let gpui_mac_permissions = manifest_dir.join("native/macos/GpuiMacPermissions.m");
+    println!("cargo:rerun-if-changed={}", gpui_mac_permissions.display());
+    gpui_macos_objc_build()
+        .file(gpui_mac_permissions)
+        .compile("ghostex_gpui_mac_permissions");
 
     /*
     CDXC:Icons 2026-07-12:
@@ -1450,6 +1624,13 @@ fn main() {
         .file(gpui_remote_screen_web_view)
         .compile("ghostex_gpui_remote_screen_web_view");
 
+    // The clipboard shared with a viewed computer (CDXC:RemoteScreen 2026-12-27 in the .m file).
+    let gpui_local_clipboard = manifest_dir.join("native/macos/GpuiLocalClipboard.m");
+    println!("cargo:rerun-if-changed={}", gpui_local_clipboard.display());
+    gpui_macos_objc_build()
+        .file(gpui_local_clipboard)
+        .compile("ghostex_gpui_local_clipboard");
+
     /*
     CDXC:AppModal 2026-07-04:
     Compile the toast popup chrome shim separately because it only strips AppKit
@@ -1460,31 +1641,21 @@ fn main() {
     gpui_macos_objc_build()
         .file(gpui_app_toast_window_chrome)
         .file(gpui_chat_dialog_window)
+        .file(gpui_card_glass)
         .compile("ghostex_gpui_app_toast_window_chrome");
 
-    /*
-    CDXC:Terminal 2026-06-22-22:29:
-    GPUI now references real GhosttyKit/libghostty runtime and surface symbols from Rust, so macOS builds intentionally link the repo-local static archive plus the system libraries used by the native GhosttyKit embedding path. This build-time path output is allowed, but runtime code must still avoid logging private paths, terminal content, command text, URLs, tokens, or fallback surface state.
-
-    CDXC:Terminal 2026-06-23-03:27:
-    The Ghostty Metal renderer now pulls IOSurface symbols from the static GhosttyKit archive, so local GPUI builds must link IOSurface explicitly instead of relying on transitive framework flags from other crates.
-    */
     let libghostty_vt = build_libghostty_vt(&manifest_dir);
     generate_embedded_ghostty_themes(&libghostty_vt.themes_dir);
     println!("cargo:rustc-link-arg={}", libghostty_vt.archive.display());
 
-    if let Some(ghosttykit_archive_dir) = ghosttykit_archive.parent() {
-        println!(
-            "cargo:rustc-link-search=native={}",
-            ghosttykit_archive_dir.display()
-        );
-        println!("cargo:rustc-link-arg={}", ghosttykit_archive.display());
-        println!("cargo:rustc-link-lib=c++");
-        println!("cargo:rustc-link-lib=z");
+    for library in build_crash_catcher(&manifest_dir) {
+        println!("cargo:rustc-link-arg={}", library.display());
     }
+    // Breakpad is C++.
+    println!("cargo:rustc-link-lib=c++");
     /*
     CDXC:Release 2026-10-23 DECISION:
-    The user chose to stop exporting symbols from the app's executables. The GhosttyKit archive CI builds leaves glslang, SPIRV-Cross and libc++ template instances as visible weak symbols, so the 10.30.0 app exported 17,784 of them: their export trie, names and weak binds cost about 0.8 MB of the DMG, and dyld coalesced every one at launch. Nothing loads symbols from these executables (GPUI's dlsym looks up CoreGraphics functions), so none need exporting.
+    The user chose to stop exporting symbols from the app's executables. The C++ libraries then linked in left their template instances as visible weak symbols, so the 10.30.0 app exported 17,784 of them: their export trie, names and weak binds cost about 0.8 MB of the DMG, and dyld coalesced every one at launch. Nothing loads symbols from these executables (GPUI's dlsym looks up CoreGraphics functions), so none need exporting.
     */
     println!("cargo:rustc-link-arg-bins=-Wl,-no_exported_symbols");
     /*
@@ -1524,6 +1695,7 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=UserNotifications");
     println!("cargo:rustc-link-lib=framework=WebKit");
     println!("cargo:rustc-link-lib=framework=AVFoundation");
+    println!("cargo:rustc-link-lib=framework=ServiceManagement");
     // Dictate's microphone picker lists and picks CoreAudio input devices (GpuiVoiceAudio.m).
     println!("cargo:rustc-link-lib=framework=CoreAudio");
     println!("cargo:rustc-link-lib=framework=AudioToolbox");

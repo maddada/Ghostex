@@ -315,7 +315,7 @@ pub(crate) fn devices_ticket_names() -> Option<Vec<String>> {
 /// (`pruneToBoxTicket`, removal only). Refused unless `home` is the computer the ticket names, so
 /// another computer seeing this box on a shared provider account can't take its devices off. Run
 /// again, it changes nothing.
-pub(crate) fn run_forget_devices(keys: &[String], home: Option<&str>) -> Result<Value, String> {
+pub fn run_forget_devices(keys: &[String], home: Option<&str>) -> Result<Value, String> {
     let mut ticket = state::read_ticket().ok_or_else(|| super::not_in_box_mode().message)?;
     if home.is_none() || ticket.home_machine_id.as_deref() != home {
         return Err(
@@ -342,7 +342,7 @@ pub(crate) fn run_forget_devices(keys: &[String], home: Option<&str>) -> Result<
     Ok(json!({ "removedFromTicket": removed }))
 }
 
-pub(crate) fn run_boot(ticket: &BoxBootTicket) -> Result<BoxBootResult, String> {
+pub fn run_boot(ticket: &BoxBootTicket) -> Result<BoxBootResult, String> {
     if !ghostex_gx_cloud::ids::is_gx_id(&ticket.box_id) {
         return Err(format!("\"{}\" is not a box id.", ticket.box_id));
     }

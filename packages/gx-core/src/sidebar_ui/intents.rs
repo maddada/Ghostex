@@ -104,6 +104,11 @@ pub enum SidebarUiIntent {
     },
     /// Show or hide the projects and collections the user hid.
     ToggleShowHidden,
+    /// Show one hidden project or collection until it is hidden again or Ghostex restarts
+    /// (`SidebarHiddenItems::shown_again`).
+    ShowHiddenItem {
+        id: String,
+    },
     /// Show or hide the projects `sidebarHideProjectsWithoutSessions` leaves out.
     ToggleShowAllProjects,
     HideGroup {

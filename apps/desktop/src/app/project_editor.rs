@@ -11,9 +11,18 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::editor_daemon::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::project_editor_shell::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+#[cfg(target_os = "windows")]
+use crate::prelude::*;
+use crate::shared_settings;
 impl GhostexGpuiApp {
     /// CDXC:Workarea 2026-10-26 WHY:
     /// Keep views loaded wakes a view without the awake cap, so website and extension views stay awake beside the built-ins: an opt-in exception to the cap and to its Auto Sleep Off exemption below, which stay the default (`ProjectEditorAutoSleepPolicySnapshot::keep_views_loaded`).
@@ -82,7 +91,10 @@ impl GhostexGpuiApp {
     /// view does not walk every other one through the sleep path on every click.
     pub(crate) fn release_capped_view_surfaces(&mut self, cx: &mut gpui::Context<Self>) {
         for mode in self.project_editor_shell.lifecycle_modes() {
-            if mode == self.active_mode || self.project_editor_shell.is_mode_awake(mode) {
+            if mode == self.active_mode
+                || self.project_editor_shell.is_mode_awake(mode)
+                || self.flow_keeps_view_awake(mode)
+            {
                 continue;
             }
             let owns_surface = match mode {
@@ -100,7 +112,11 @@ impl GhostexGpuiApp {
                 }
             };
             if owns_surface {
-                self.sleep_titlebar_view(mode, cx);
+                if mode == TitlebarMode::Source {
+                    self.sleep_titlebar_view_keeping_local_code_warm(mode, cx);
+                } else {
+                    self.sleep_titlebar_view(mode, cx);
+                }
             }
         }
     }

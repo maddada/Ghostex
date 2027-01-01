@@ -16,6 +16,7 @@ use std::sync::OnceLock;
 
 use ghostex_settings_catalog::availability::{default_value_on, platform_defaults};
 use ghostex_settings_catalog::help::{api_may_write, catalog, ValueType};
+use ghostex_settings_catalog::{new_chats_open_in, swipe_keys};
 use ghostex_settings_catalog::{Platform, ToJson};
 use serde_json::{json, Map, Value};
 
@@ -38,7 +39,7 @@ const HOTKEYS_KEY: &str = "hotkeys";
 pub const USER_ONLY_CARRIED: &[&str] = &ghostex_settings_catalog::help::VOICE_READ_OUT_SETTINGS;
 
 /// CDXC:SettingsSync 2026-11-14 WHY:
-/// Settings that only make sense on the computer that wrote them stay out of the file, besides the ones settings sync already keeps on each computer (`APPEARANCE_LEFT_OUT`: the glass picture and video, the interface scale and zoom): folders and files on that computer, the microphone and WSL distribution it has, each computer's own sync switches (Settings > Sync says each has its own), automatic folder trust and Never stop for approvals (security choices made on each computer; the API refuses turning them on anyway) and Start boxes from your phone (it copies keys to that computer's paired phones).
+/// Settings that only make sense on the computer that wrote them stay out of the file, besides the ones settings sync already keeps on each computer (`APPEARANCE_LEFT_OUT`: the glass picture and video, the interface scale and zoom): folders and files on that computer, the microphone and WSL distribution it has, whether it listens for "Hey Ghostex" (a microphone must not open on a computer where nobody turned it on), each computer's own sync switches (Settings > Sync says each has its own), automatic folder trust and Never stop for approvals (security choices made on each computer; the API refuses turning them on anyway) and Start boxes from your phone (it copies keys to that computer's paired phones).
 const LEFT_ON_EACH_COMPUTER: &[&str] = &[
     "terminalBackgroundImage",
     "defaultProjectsFolder",
@@ -47,8 +48,12 @@ const LEFT_ON_EACH_COMPUTER: &[&str] = &[
     "globalDocsDirectory",
     "globalWorktreesFolder",
     "noProjectChatsFolder",
+    "agentsFolder",
     "windowsWslDistribution",
     "dictateMicrophone",
+    "heyGhostexEnabled",
+    "heyGhostexShortcutOn",
+    "heyGhostexShortcut",
     "trustProjectFoldersAutomatically",
     "nativeNeverStopApprovals",
     "cloudBoxesPhoneStartEnabled",
@@ -256,6 +261,9 @@ fn value_fits(setting: &TransferSetting, value: &Value) -> bool {
     if !settings_patch_value_allowed(&setting.key, value) {
         return false;
     }
+    if setting.key == new_chats_open_in::SETTING_KEY {
+        return new_chats_open_in::choice(value).is_some();
+    }
     match setting.value_type {
         ValueType::Boolean => value.is_boolean(),
         ValueType::String => value.is_string(),
@@ -321,7 +329,11 @@ pub fn plan_settings_import(
             continue;
         };
         // Shortcuts and the settings whose default differs by system stay with their system.
-        if !same_system && (key == HOTKEYS_KEY || !platform_defaults(key).is_empty()) {
+        if !same_system
+            && (key == HOTKEYS_KEY
+                || swipe_keys::SETTING_KEYS.contains(&key.as_str())
+                || !platform_defaults(key).is_empty())
+        {
             plan.other_system.push(key.clone());
             continue;
         }
@@ -329,8 +341,10 @@ pub fn plan_settings_import(
             plan.wrong_type.push(key.clone());
             continue;
         }
+        // A hand-written file may name New chats open in's choices in words.
+        let value = new_chats_open_in::as_saved(key, value.clone());
         let from = current_value(settings, key);
-        if from.as_ref().is_some_and(|from| same_value(from, value)) {
+        if from.as_ref().is_some_and(|from| same_value(from, &value)) {
             plan.unchanged += 1;
             continue;
         }
@@ -338,7 +352,7 @@ pub fn plan_settings_import(
             key: key.clone(),
             title: setting.title.clone(),
             from,
-            to: value.clone(),
+            to: value,
         });
     }
     // Settings order, so the list reads like the Settings window.
@@ -448,6 +462,8 @@ impl ImportPlan {
 
 /// Setting `key`'s value as the confirm lists it: a choice by its label in Settings.
 pub fn describe_transfer_value(key: &str, value: Option<&Value>) -> String {
+    let value = value.map(|value| new_chats_open_in::named(key, value.clone()));
+    let value = value.as_ref();
     let label = value.and_then(Value::as_str).and_then(|text| {
         transfer_setting(key)?
             .options
@@ -466,5 +482,27 @@ pub fn describe_transfer_value(key: &str, value: Option<&Value>) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Number(number)) => number.to_string(),
         Some(Value::Object(_)) | Some(Value::Array(_)) => "a different set".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A word a hand-written file gives New chats open in is saved in the form 15.0 reads, and
+    /// one that names the view already set is no change for sync to carry.
+    #[test]
+    fn an_imported_view_word_is_saved_as_the_settings_file_holds_it() {
+        let key = new_chats_open_in::SETTING_KEY;
+        let import = |word: &str| {
+            let text = json!({ "format": SETTINGS_EXPORT_FORMAT, "settings": { key: word } });
+            let settings = json!({ key: false }).as_object().cloned().unwrap();
+            plan_settings_import(&text.to_string(), &settings).unwrap()
+        };
+        assert_eq!(import("detailed").patch().get(key), Some(&json!(true)));
+        assert_eq!(import("summary").patch().get(key), Some(&json!("summary")));
+        let normal = import("normal");
+        assert!(normal.changes.is_empty());
+        assert_eq!(normal.unchanged, 1);
     }
 }

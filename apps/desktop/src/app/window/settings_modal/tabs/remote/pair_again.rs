@@ -20,8 +20,9 @@ pub(super) fn pair_again_text(waiting: usize) -> String {
         "1 phone or computer still uses the old pairing and can't connect until you pair it again."
             .to_string()
     } else {
-        format!(
-            "{waiting} phones and computers still use the old pairing and can't connect until you pair them again."
+        ghostex_i18n::tr_args(
+            "{count} phones and computers still use the old pairing and can't connect until you pair them again.",
+            &[("count", &waiting.to_string())],
         )
     }
 }
@@ -40,15 +41,20 @@ pub(super) fn pair_again_line(
     h_flex()
         .w_full()
         .items_center()
+        .justify_end()
+        .flex_wrap()
         .gap(px(12.0))
         .px(px(14.0))
         .py(px(10.0))
         .rounded(px(MODAL_RADIUS_SECTION))
+        .border_1()
+        .border_color(hsla(p.hairline))
         .bg(hsla(p.raised))
         .child(modal_icon(ICON_SHIELD, 18.0, t.foreground))
         .child(
             div()
                 .flex_1()
+                .flex_basis(px(150.0))
                 .min_w_0()
                 .text_size(px(13.0))
                 .line_height(px(19.5))

@@ -65,7 +65,7 @@ impl FontList {
 /// What the closed control reads for the saved `value`.
 fn font_picker_label(value: &str, installed: Option<&[(String, bool)]>) -> String {
     let Some(family) = picked_family(value) else {
-        return DEFAULT_LABEL.to_string();
+        return ghostex_i18n::tr(DEFAULT_LABEL).to_string();
     };
     match installed {
         Some(installed)
@@ -73,7 +73,7 @@ fn font_picker_label(value: &str, installed: Option<&[(String, bool)]>) -> Strin
                 .iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case(family)) =>
         {
-            format!("{family} (not installed)")
+            ghostex_i18n::tr_args("{label} (not installed)", &[("label", &family)])
         }
         _ => family.to_string(),
     }
@@ -235,7 +235,9 @@ pub(crate) fn font_picker_field<V: SettingsPage>(
         None
     };
     let control = h_flex()
-        .flex_shrink_0()
+        .max_w_full()
+        .flex_wrap()
+        .justify_end()
         .gap(px(8.0))
         .items_center()
         .child(div().flex_shrink_0().child(trigger).children(popup))
@@ -341,7 +343,7 @@ fn font_row<V: SettingsPage>(
 ) -> AnyElement {
     let row_highlight = rgba_of(p.foreground, 0.08);
     let (label, hint, face) = match row {
-        FontRow::AppDefault => (DEFAULT_LABEL.to_string(), None, None),
+        FontRow::AppDefault => (ghostex_i18n::tr(DEFAULT_LABEL).to_string(), None, None),
         FontRow::MonospaceDefault => (
             row.value().to_string(),
             Some("Default"),
@@ -350,7 +352,11 @@ fn font_row<V: SettingsPage>(
         FontRow::TerminalConfig => (TERMINAL_CONFIG_LABEL.to_string(), None, None),
         FontRow::NotInstalled(name) => (name.clone(), Some("Not installed"), None),
         FontRow::Custom(name) => (name.clone(), Some("Custom"), None),
-        FontRow::UseTyped(name) => (format!("Use \"{name}\""), Some("Custom"), None),
+        FontRow::UseTyped(name) => (
+            ghostex_i18n::tr_args("Use \"{name}\"", &[("name", &name)]),
+            Some("Custom"),
+            None,
+        ),
         FontRow::Family { name, monospaced } => (
             name.clone(),
             // Every row of the monospace list is one, so only the app font's list says so.
@@ -395,7 +401,7 @@ fn font_row<V: SettingsPage>(
                 .flex_shrink_0()
                 .text_size(px(12.0))
                 .text_color(hsla(p.muted))
-                .child(hint)
+                .child(ghostex_i18n::tr(hint))
         }))
         .child(
             div()

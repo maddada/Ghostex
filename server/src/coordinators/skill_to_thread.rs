@@ -37,6 +37,7 @@ pub(crate) struct TypedSkillRequest {
 }
 
 /// The skill `text` opens with, when it goes to a v2 coordinator that cannot run it.
+#[crate::one_copy]
 pub(crate) async fn typed_skill_request(
     state: &AppState,
     project_id: &str,

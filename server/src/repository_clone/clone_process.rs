@@ -335,13 +335,13 @@ async fn non_interactive_ssh_command(clone_url: &str, cwd: &str) -> Option<Strin
     let configured = match env::var("GIT_SSH_COMMAND") {
         Ok(command) if !command.trim().is_empty() => command,
         _ => {
-            let mut command = Command::new("git");
+            let mut command = Command::from(crate::platform::git_program::git_command(
+                std::path::Path::new(cwd),
+                &["config", "--get", "core.sshCommand"],
+            ));
             command
-                .args(["config", "--get", "core.sshCommand"])
-                .current_dir(cwd)
                 .stdin(std::process::Stdio::null())
                 .kill_on_drop(true);
-            crate::platform::process::NoConsoleWindow::no_console_window(&mut command);
             tokio::time::timeout(Duration::from_secs(5), command.output())
                 .await
                 .ok()

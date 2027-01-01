@@ -156,6 +156,10 @@ fn row_stats(row: &Value, status: &str) -> Vec<RowStat> {
             let label = phase_label(&phase).to_string();
             Some((phase, label))
         }
+        "paused" if row["dismissed"] == true => {
+            Some(("snoozed".to_string(), "Discarded".to_string()))
+        }
+        "paused" if row["snoozed"] == true => Some(("snoozed".to_string(), "Snoozed".to_string())),
         "paused" => {
             let kind = "usageLimit".to_string();
             let label = if row["waitAutoRecover"] == true {
@@ -555,6 +559,7 @@ pub fn open_thread(
     }
     panels.threads_open_request = Some(request_id);
     panels.threads_open_terminal = false;
+    panels.threads_open_visit = Value::Null;
     let mut params = json!({
         "threadProjectId": project_id,
         "threadSessionId": session_id,
@@ -607,6 +612,12 @@ pub fn settle_open(
             if std::mem::take(&mut panels.threads_open_terminal) {
                 params["view"] = json!("terminal");
             }
+            // Where the host scrolls the chat it opens, and the way back (`inbox_sender::visit_of`).
+            if let Value::Object(visit) = panels.threads_open_visit.take() {
+                for (name, value) in visit {
+                    params[name] = value;
+                }
+            }
             Effect::HostAction {
                 action: "openCoordinatorThread".to_string(),
                 params: Box::new(params),
@@ -629,13 +640,18 @@ fn parse_rows(rows: Option<&Value>) -> Vec<(String, CoordinatorThreadRow)> {
         .map(|row| {
             let state = text(row, "state");
             let working = state == "working";
-            let needs_approval = !working && row.get("needsApproval") == Some(&Value::Bool(true));
+            // Snoozed in the Inbox: it stands still like one that waits for its limit, and asks
+            // nothing of the user until then (`row_snooze::quiet_threads`).
+            let snoozed = !working && row["snoozed"] == true;
+            let needs_approval =
+                !working && !snoozed && row.get("needsApproval") == Some(&Value::Bool(true));
             let wait_kind = text(row, "waitKind");
             let wait_needs_user = crate::extras::work_cards::thread_wait_needs_user(row);
             let waiting = !working
+                && !snoozed
                 && (needs_approval
                     || (wait_needs_user && (state == "waiting" || wait_kind == "usageLimit")));
-            let paused_on_limit = !working && !waiting && wait_kind == "usageLimit";
+            let paused = !working && !waiting && (snoozed || wait_kind == "usageLimit");
             let mut parsed = CoordinatorThreadRow {
                 // A thread on another computer keeps that computer in its key: ids are only
                 // unique within one gxserver.
@@ -668,7 +684,7 @@ fn parse_rows(rows: Option<&Value>) -> Vec<(String, CoordinatorThreadRow)> {
                     "approval"
                 } else if waiting {
                     "question"
-                } else if paused_on_limit {
+                } else if paused {
                     "paused"
                 } else {
                     "done"

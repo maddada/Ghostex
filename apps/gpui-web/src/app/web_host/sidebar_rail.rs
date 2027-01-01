@@ -18,18 +18,12 @@ impl GhostexGpuiApp {
             // Devices opens in Settings, a window over the page, never shown as on.
             // Docs opens ghostex.dev/docs in a new tab: a page has no Docs window (CDXC:GhostexDocs
             // 2026-12-18 in server/src/docs_site/mod.rs).
-            "search" | "settings" | "theme" | "remote" | "docs" => state.available = true,
-            "mainHub" => {
-                state.available = true;
+            "search" | "commands" | "settings" | "theme" | "remote" | "docs" => {
+                state.available = true
             }
             "hermes" => {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.bots_enabled);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.bots_mode);
-            }
-            // The GBots space (CDXC:GBots 2026-12-10 in gx-core sidebar_view/gbots.rs).
-            "gbots" => {
-                state.available = snapshot.is_some_and(|snapshot| snapshot.gbots_available);
-                state.showing = snapshot.is_some_and(|snapshot| snapshot.gbots_mode);
             }
             "autopilot" => {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.autopilot_available);
@@ -44,11 +38,23 @@ impl GhostexGpuiApp {
                 state.available =
                     crate::app::native_storage::storage_installed_here(cx) || state.showing;
             }
-            "mediaGen" => {
+            "library" | "mediaGen" => {
                 state.available = true;
-                state.showing = self.media_gen_open;
+                state.showing = self.library_open == Some(key == "mediaGen");
+            }
+            "achievements" => {
+                state.available = true;
+                state.showing = self.achievements_open;
+            }
+            "livePages" => {
+                state.available = true;
+                state.showing = self.live_pages_open;
             }
             _ => {}
+        }
+        // Turned off from ⋯ in the app (app/sidebar_rail/off.rs).
+        if crate::app::sidebar_rail::rail_item_off(key) {
+            state.available = false;
         }
         state
     }
@@ -62,14 +68,11 @@ impl GhostexGpuiApp {
     ) {
         match key {
             "search" => self.dispatch_native_sidebar_ui(
-                json!({"type": "sidebarAction", "action": "sessions"}),
+                json!({"type": "sidebarAction", "action": "search"}),
                 cx,
             ),
-            "mainHub" => self.handle_native_sidebar_action(
-                &crate::app::native_sidebar::actions::NativeSidebarAction {
-                    command: json!({ "type": "chief", "op": "open" }),
-                },
-                window,
+            "commands" => self.dispatch_native_sidebar_ui(
+                json!({"type": "sidebarAction", "action": ghostex_gx_core::COMMANDS_ACTION}),
                 cx,
             ),
             "settings" => {
@@ -78,12 +81,43 @@ impl GhostexGpuiApp {
             "theme" => self.open_web_theme_editor_modal(cx),
             "remote" => self.toggle_remote_from_rail(window, cx),
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
-            "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "storage" => self.web_toggle_storage(cx),
-            "mediaGen" => self.web_toggle_media_gen(cx),
+            "library" | "mediaGen" => self.web_toggle_library(key == "mediaGen", cx),
+            "achievements" => self.web_toggle_achievements(cx),
+            "livePages" => self.web_toggle_live_pages(cx),
             "docs" => crate::app::helpers::gpui_open_external_url("https://ghostex.dev/docs", cx),
             _ => {}
+        }
+    }
+
+    /// The desktop's is in apps/desktop/src/app/sidebar_rail/host.rs.
+    pub(crate) fn open_extension_place(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if key == ghostex_gx_core::sidebar_rail::GBOTS_PLACE {
+            self.show_native_sidebar_gbots(true, cx);
+            return;
+        }
+        match ghostex_gx_core::sidebar_rail::rail_item(key) {
+            Some(item) if self.sidebar_rail_item_state(item.key, cx).showing => {}
+            Some(item)
+                if matches!(
+                    item.key,
+                    "storage" | "library" | "mediaGen" | "achievements" | "livePages" | "hermes"
+                ) =>
+            {
+                self.run_sidebar_rail_item(item.key, None, window, cx)
+            }
+            _ => self.dispatch_gpui_workspace_action_toast(
+                "info",
+                "Not in the browser",
+                "This page opens in the Ghostex desktop app.",
+                cx,
+            ),
         }
     }
 

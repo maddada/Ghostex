@@ -367,7 +367,21 @@ pub(super) fn encode_pi_images(
     Ok(images)
 }
 
-pub(super) fn resolve_pi_launch_session_args(resume_id: Option<&str>) -> (Vec<String>, bool) {
+/// Pi's session flags for this launch, and whether a failed start may be tried again without them.
+/// A fork copies the source and never retries: a start without `--fork` would go on in the source
+/// conversation or open an empty chat that looks like the copy.
+pub(super) fn resolve_pi_launch_session_args(
+    resume_id: Option<&str>,
+    fork: bool,
+) -> (Vec<String>, bool) {
+    let (args, existing) = resume_session_args(resume_id);
+    match args.last().filter(|_| fork) {
+        Some(source) => (vec!["--fork".to_string(), source.clone()], false),
+        None => (args, existing),
+    }
+}
+
+fn resume_session_args(resume_id: Option<&str>) -> (Vec<String>, bool) {
     let Some(raw) = resume_id.map(str::trim).filter(|s| !s.is_empty()) else {
         return (Vec::new(), false);
     };

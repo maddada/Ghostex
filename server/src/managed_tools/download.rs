@@ -113,6 +113,8 @@ pub(crate) fn download(
     if total.is_some_and(|total| total != received) {
         return Err(format!("The download of {label} was cut short. Try again."));
     }
+    file.sync_all()
+        .map_err(|error| format!("Could not flush {}: {error}", destination.display()))?;
     Ok(())
 }
 
@@ -229,6 +231,16 @@ pub(crate) fn make_executable(_path: &Path) -> Result<(), String> {
 pub(crate) fn replace_path(staged: &Path, target: &Path) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    if staged.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+        let opened = if cfg!(windows) {
+            fs::OpenOptions::new().read(true).write(true).open(staged)
+        } else {
+            File::open(staged)
+        };
+        if let Ok(file) = opened {
+            let _ = file.sync_all();
+        }
     }
     let previous = target.with_file_name(format!(
         ".{}.old-{}",

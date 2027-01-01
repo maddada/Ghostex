@@ -5,31 +5,38 @@
 //!
 //! {"islands":true}                    the rail's switch
 //! {"open":"<sidebar session id>"}     what clicking that row opens
+//! {"open_beside":"<the same>"}        what Option- or Alt-clicking it opens
 //! {"page":"http://localhost:8000"}    a page beside what is focused
-//! {"do":"FocusRight"}                 one of the strip's actions, or for whole lanes: LaneNext,
-//!                                     LanePrev, Lane 2, Overview, NewLane, RenameLane (opens the
-//!                                     field), RenameLane <name>, DeleteLane; for the focused
-//!                                     island MoveToLane 2, MoveToNewLane, Ungroup
+//! {"do":"FocusRight"}                 one of the strip's actions, or for whole strips: LaneNext,
+//!                                     LanePrev, Lane 2, Overview
 //! {"key":"cmd-alt-right"}             a key press
 //! {"type":"hello"}                    text into whatever has the keyboard
-//! {"move":{"x":1,"y":2}}  {"click":{"x":1,"y":2,"count":1,"right":false}}
+//! {"move":{"x":1,"y":2}}  {"click":{"x":1,"y":2,"count":1,"right":false,"alt":false}}   "cmd" and
+//!                                     "shift" too, which select rows
+//! {"in_popup":{"click":{"x":1,"y":2}}}   a press or gesture in the popup opened last
+//! {"ask_docs":"how do I ..."}        opens the Docs window and asks there
 //! {"drag":{"x":1,"y":2,"to_x":3,"to_y":4,"ms":400,"hold":false}}   hold: do not let go
 //! {"release":{"x":3,"y":4}}
-//! {"swipe":{"x":900,"y":500,"dx":-400,"dy":0,"ms":180}}   two fingers, without coasting
+//! {"swipe":{"x":900,"y":500,"dx":-400,"dy":0,"ms":180}}   two fingers. "rest": milliseconds they lie
+//!                                     still before they lift, "hold": they do not lift, "coast": the
+//!                                     system's coasting follows, as after a real throw
+//! {"wheel":{"x":900,"y":500,"dx":-1}}   one notch of a mouse wheel
 //! {"pinch":{"x":900,"y":500,"by":-0.6,"ms":250}}   less than 0 zooms out
 //! {"wait":500}                        milliseconds
 //! "state"                             where everything is, and how many frames were drawn
+//! "times"                             when each frame since the last "times" was drawn, in ms
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use ghostex_islands_core::{Action, ContentKind, Destination, DragSource, Rect};
+use ghostex_islands_core::{Action, ContentKind, Rect};
 use gpui::{
     AnyWindowHandle, AsyncApp, Context, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent, TouchPhase,
@@ -39,7 +46,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::chats::shell_id;
-use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::RowFocusOptions;
 
@@ -47,10 +53,15 @@ const STEP: f32 = 8.0;
 
 static LISTENING: AtomicBool = AtomicBool::new(false);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
+static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+static TIMES: Mutex<Vec<f64>> = Mutex::new(Vec::new());
 
 /// The strip was drawn.
 pub(super) fn count_frame() {
     FRAMES.fetch_add(1, Ordering::Relaxed);
+    if let (true, Ok(mut times)) = (LISTENING.load(Ordering::Relaxed), TIMES.lock()) {
+        times.push(START.elapsed().as_secs_f64() * 1000.0);
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -66,6 +77,12 @@ struct Click {
     count: Option<usize>,
     #[serde(default)]
     right: bool,
+    #[serde(default)]
+    alt: bool,
+    #[serde(default)]
+    cmd: bool,
+    #[serde(default)]
+    shift: bool,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +107,22 @@ struct Swipe {
     dy: f32,
     #[serde(default)]
     ms: f32,
+    #[serde(default)]
+    rest: f32,
+    #[serde(default)]
+    hold: bool,
+    #[serde(default)]
+    coast: bool,
+}
+
+#[derive(Deserialize)]
+struct Wheel {
+    x: f32,
+    y: f32,
+    #[serde(default)]
+    dx: f32,
+    #[serde(default)]
+    dy: f32,
 }
 
 #[derive(Deserialize)]
@@ -106,6 +139,7 @@ struct Pinch {
 enum Command {
     Islands(bool),
     Open(String),
+    OpenBeside(String),
     Page(String),
     Do(String),
     Key(String),
@@ -115,9 +149,13 @@ enum Command {
     Drag(Drag),
     Release(At),
     Swipe(Swipe),
+    Wheel(Wheel),
     Pinch(Pinch),
+    InPopup(Box<Command>),
+    AskDocs(String),
     Wait(u64),
     State,
+    Times,
 }
 
 struct Request {
@@ -149,7 +187,7 @@ pub(crate) fn listen(window: &Window, cx: &mut Context<GhostexGpuiApp>) {
     let window = window.window_handle();
     cx.spawn(async move |app, cx| {
         while let Some(request) = requests.next().await {
-            let answer = run(request.command, &app, window, cx).await;
+            let answer = run(&request.command, &app, window, cx).await;
             let answer = answer.unwrap_or_else(|error| json!({ "error": error.to_string() }));
             let _ = request.reply.send(answer);
         }
@@ -215,44 +253,6 @@ fn counted(number: &str) -> Option<usize> {
     number.trim().parse::<usize>().ok()?.checked_sub(1)
 }
 
-impl IslandsStage {
-    /// What the buttons, fields and menus do to whole lanes. `None` for another name.
-    fn do_to_lanes(
-        &mut self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<bool> {
-        let lane = self.scene.lanes.current().map(|lane| lane.id);
-        let island = self.scene.lanes.current().and_then(|lane| lane.focused());
-        let island = island.map(|tile| DragSource::Tile(tile.id));
-        let (word, rest) = name.split_once(' ').unwrap_or((name, ""));
-        let to = match word {
-            "NewLane" => {
-                self.new_lane(window, cx);
-                return Some(true);
-            }
-            "RenameLane" if rest.is_empty() => {
-                self.name_lane(lane?, window, cx);
-                return Some(self.naming.is_some());
-            }
-            "RenameLane" => {
-                self.end_naming(false, cx);
-                return Some(self.rename_lane(lane?, rest, cx));
-            }
-            "DeleteLane" => return Some(self.delete_lane(lane?, cx)),
-            "MoveToLane" => {
-                let lanes = &self.scene.lanes;
-                Destination::Lane(lanes.list()[..lanes.made()].get(counted(rest)?)?.id)
-            }
-            "MoveToNewLane" => Destination::NewLane,
-            "Ungroup" => Destination::Ungrouped,
-            _ => return None,
-        };
-        Some(self.move_to(island?, to, window, cx))
-    }
-}
-
 fn moved(at: At, pressed: bool) -> PlatformInput {
     PlatformInput::MouseMove(MouseMoveEvent {
         position: point(px(at.x), px(at.y)),
@@ -261,23 +261,38 @@ fn moved(at: At, pressed: bool) -> PlatformInput {
     })
 }
 
-fn down(at: At, button: MouseButton, click_count: usize) -> PlatformInput {
+fn down(at: At, button: MouseButton, click_count: usize, alt: bool) -> PlatformInput {
     PlatformInput::MouseDown(MouseDownEvent {
         button,
         position: point(px(at.x), px(at.y)),
-        modifiers: Modifiers::default(),
+        modifiers: Modifiers {
+            alt,
+            ..Default::default()
+        },
         click_count,
         first_mouse: false,
     })
 }
 
-fn up(at: At, button: MouseButton, click_count: usize) -> PlatformInput {
+fn up(at: At, button: MouseButton, click_count: usize, alt: bool) -> PlatformInput {
     PlatformInput::MouseUp(MouseUpEvent {
         button,
         position: point(px(at.x), px(at.y)),
-        modifiers: Modifiers::default(),
+        modifiers: Modifiers {
+            alt,
+            ..Default::default()
+        },
         click_count,
     })
+}
+
+fn holding(mut event: PlatformInput, held: Modifiers) -> PlatformInput {
+    match &mut event {
+        PlatformInput::MouseDown(event) => event.modifiers = held,
+        PlatformInput::MouseUp(event) => event.modifiers = held,
+        _ => {}
+    }
+    event
 }
 
 fn scrolled(at: At, dx: f32, dy: f32, touch_phase: TouchPhase) -> PlatformInput {
@@ -303,7 +318,21 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
     let steps = |ms: f32| (ms / STEP).round().max(4.0) as usize;
     match *command {
         Command::Move(at) => vec![(0.0, moved(at, false))],
-        Command::Click(Click { x, y, count, right }) => {
+        Command::Click(Click {
+            x,
+            y,
+            count,
+            right,
+            alt,
+            cmd,
+            shift,
+        }) => {
+            let held = Modifiers {
+                alt,
+                platform: cmd,
+                shift,
+                ..Modifiers::default()
+            };
             let at = At { x, y };
             let button = if right {
                 MouseButton::Right
@@ -312,8 +341,8 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
             };
             let mut events = vec![(0.0, moved(at, false))];
             for n in 1..=count.unwrap_or(1) {
-                events.push((30.0, down(at, button, n)));
-                events.push((30.0, up(at, button, n)));
+                events.push((30.0, holding(down(at, button, n, alt), held)));
+                events.push((30.0, holding(up(at, button, n, alt), held)));
             }
             events
         }
@@ -329,7 +358,7 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
             let n = steps(drag.ms.max(120.0));
             let mut events = vec![
                 (0.0, moved(from, false)),
-                (30.0, down(from, MouseButton::Left, 1)),
+                (30.0, down(from, MouseButton::Left, 1, false)),
             ];
             for i in 1..=n {
                 let t = i as f32 / n as f32;
@@ -340,24 +369,50 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
                 events.push((STEP, moved(at, true)));
             }
             if !drag.hold {
-                events.push((250.0, up(to, MouseButton::Left, 1)));
+                events.push((250.0, up(to, MouseButton::Left, 1, false)));
             }
             events
         }
-        Command::Release(at) => vec![(0.0, up(at, MouseButton::Left, 1))],
-        Command::Swipe(Swipe { x, y, dx, dy, ms }) => {
+        Command::Release(at) => vec![(0.0, up(at, MouseButton::Left, 1, false))],
+        Command::Swipe(Swipe {
+            x,
+            y,
+            dx,
+            dy,
+            ms,
+            rest,
+            hold,
+            coast,
+        }) => {
             let at = At { x, y };
             let n = steps(ms.max(60.0));
             let mut events = vec![
                 (0.0, moved(at, false)),
                 (0.0, scrolled(at, 0.0, 0.0, TouchPhase::Started)),
             ];
+            let (mut dx, mut dy) = (dx / n as f32, dy / n as f32);
             for _ in 0..n {
-                let (dx, dy) = (dx / n as f32, dy / n as f32);
                 events.push((STEP, scrolled(at, dx, dy, TouchPhase::Moved)));
             }
-            events.push((STEP, scrolled(at, 0.0, 0.0, TouchPhase::Ended)));
+            if hold {
+                return events;
+            }
+            events.push((STEP + rest, scrolled(at, 0.0, 0.0, TouchPhase::Ended)));
+            while coast && dx.hypot(dy) > 0.1 {
+                (dx, dy) = (dx * 0.975, dy * 0.975);
+                events.push((STEP, scrolled(at, dx, dy, TouchPhase::Moved)));
+            }
             events
+        }
+        Command::Wheel(Wheel { x, y, dx, dy }) => {
+            let at = At { x, y };
+            let lines = |sideways| crate::terminal_wheel::lines_per_notch(sideways);
+            let turned = PlatformInput::Scroll(ScrollEvent {
+                position: point(px(x), px(y)),
+                delta: ScrollDelta::Lines(point(dx * lines(true), dy * lines(false))),
+                ..Default::default()
+            });
+            vec![(0.0, moved(at, false)), (0.0, turned)]
         }
         Command::Pinch(Pinch { x, y, by, ms }) => {
             let at = At { x, y };
@@ -375,19 +430,21 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
 }
 
 async fn run(
-    command: Command,
+    command: &Command,
     app: &WeakEntity<GhostexGpuiApp>,
     window: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) -> anyhow::Result<Value> {
     let did = json!({ "ok": true });
-    match &command {
+    match command {
         Command::Islands(on) => {
             app.update(cx, |app, cx| app.set_islands_on(*on, cx))?;
             Ok(did)
         }
-        Command::Open(row) => {
+        Command::Open(row) | Command::OpenBeside(row) => {
+            let beside = matches!(command, Command::OpenBeside(_));
             let known = app.update(cx, |app, cx| {
+                app.note_row_click(row, beside);
                 app.gx_store_focus_session_row(row, RowFocusOptions::default(), cx)
             })?;
             Ok(json!({ "ok": known }))
@@ -403,14 +460,8 @@ async fn run(
         }
         Command::Do(name) => {
             let stage = app.update(cx, |app, cx| app.islands_stage(cx))?;
-            let done = window.update(cx, |_, window, cx| {
-                stage.update(cx, |stage, cx| match action(name) {
-                    Some(action) => Some(stage.act(action, cx)),
-                    None => stage.do_to_lanes(name, window, cx),
-                })
-            })?;
-            let done =
-                done.ok_or_else(|| anyhow::anyhow!("no such action, or nothing to do it to"))?;
+            let action = action(name).ok_or_else(|| anyhow::anyhow!("no such action"))?;
+            let done = stage.update(cx, |stage, cx| stage.act(action, cx));
             Ok(json!({ "ok": done }))
         }
         Command::Key(key) => {
@@ -433,10 +484,31 @@ async fn run(
             }
             Ok(did)
         }
+        Command::InPopup(command) => {
+            let popup = app.update(cx, |app, _| {
+                app.session_popups.iter().last().map(|popup| popup.window)
+            })?;
+            let popup = popup.ok_or_else(|| anyhow::anyhow!("no popup is open"))?;
+            Box::pin(run(command, app, popup, cx)).await
+        }
+        Command::AskDocs(question) => {
+            app.update(cx, |app, cx| app.open_docs_window(None, None, cx))?;
+            pause(800.0, cx).await;
+            app.update(cx, |app, cx| {
+                app.ask_ghostex_ai_from_docs(question.clone(), cx)
+            })?;
+            Ok(did)
+        }
         Command::Wait(ms) => {
             pause(*ms as f32, cx).await;
             Ok(did)
         }
+        Command::Times => Ok(json!(
+            TIMES
+                .lock()
+                .map(|mut times| std::mem::take(&mut *times))
+                .unwrap_or_default()
+        )),
         Command::State => app.update(cx, |app, cx| app.islands_state(cx)),
         gesture => {
             // By the clock, so a gesture lasts its time however busy the app is.
@@ -470,6 +542,23 @@ impl GhostexGpuiApp {
             "offered": self.islands_offered(),
             "frames": FRAMES.load(Ordering::Relaxed),
         });
+        let popups = self.session_popups.iter().map(|popup| {
+            let tabs = popup.keys_in_order().into_iter().map(|key| {
+                let shell = self.session_popup_shell_session(&key);
+                json!({
+                    "session": key.to_sidebar_session_id(),
+                    "on_show": popup.visible_keys().contains(&key),
+                    "drawn": shell.is_some_and(|shell| match self.is_island_shell_session(shell) {
+                        true => self.render_popped_out(shell, cx).is_some(),
+                        false => true,
+                    }),
+                    "of_flow": shell.is_some_and(|shell| self.is_island_shell_session(shell)),
+                    "in_step": self.popped_out_in_step(&key),
+                })
+            });
+            json!({ "pinned": popup.pinned, "tabs": tabs.collect::<Vec<_>>() })
+        });
+        state["popups"] = popups.collect();
         let Some(stage) = self.islands.stage.as_ref().map(|stage| stage.read(cx)) else {
             return state;
         };
@@ -534,8 +623,7 @@ impl GhostexGpuiApp {
         state["open"] = json!(lanes.contents().count());
         state["overview"] = json!(frame.overview);
         state["inbox"] = json!(self.islands_inbox().is_some());
-        state["naming"] = json!(stage.naming.as_ref().map(|naming| naming.lane.0));
-        state["new_lane"] = json!(frame.new_lane.map(place));
+        state["fullPage"] = json!(self.islands_full_page().map(|page| page.slug()));
         state["lanes"] = rows.collect();
         state["islands"] = islands.collect();
         state["gaps"] = gaps.into_iter().map(|(_, gap)| place(gap)).collect();

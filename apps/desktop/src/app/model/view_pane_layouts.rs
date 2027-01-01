@@ -1,4 +1,6 @@
-use crate::*;
+use crate::app::model::json_helpers::*;
+use crate::app::model::titlebar_mode::*;
+use crate::shared_settings;
 
 /// CDXC:Workarea 2026-09-21 DECISION:
 /// User: the bottom panel needs to be separate from the state of the side panel whether shown or hidden; its state (minimized, open, closed) is related to the project.

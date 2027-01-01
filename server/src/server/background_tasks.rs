@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::repository::session_marks::session_marks;
 
 struct TitleSyncCandidate {
     project_id: String,
@@ -288,7 +289,7 @@ pub(crate) fn spawn_agent_metadata_title_sync_task(
             let pass_state = sync_state.clone();
             let pass_revisions = revisions.clone();
             let pass_cache = candidate_cache.clone();
-            let next_interval = tokio::task::spawn_blocking(move || {
+            let next_interval = crate::server::blocking_background(move || {
                 run_agent_metadata_title_sync_pass(&pass_state, &pass_revisions, &pass_cache)
                     .unwrap_or(AGENT_METADATA_TITLE_SYNC_IDLE_INTERVAL)
             })
@@ -485,7 +486,7 @@ pub(crate) fn spawn_session_chat_follower_sync_task(
     tokio::spawn(async move {
         loop {
             let pass_state = sync_state.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            let _ = crate::server::blocking_background(move || {
                 sync_session_chat_followers_for_all_sessions(&pass_state, "periodic-follower-sync")
             })
             .await;
@@ -525,7 +526,7 @@ pub(crate) fn spawn_session_lifecycle_sweep_task(
     tokio::spawn(async move {
         loop {
             let pass_state = sweep_state.clone();
-            let pass_result = tokio::task::spawn_blocking(move || {
+            let pass_result = crate::server::blocking_background(move || {
                 if let Err(error) = run_session_lifecycle_sweep_once(&pass_state) {
                     log_session_lifecycle_sweep_failure(&pass_state, &error.message);
                 }
@@ -536,6 +537,7 @@ pub(crate) fn spawn_session_lifecycle_sweep_task(
                 {
                     log_session_lifecycle_sweep_failure(&pass_state, &error.message);
                 }
+                crate::visual_pages::return_forgotten_change_requests(&pass_state);
                 /*
                 CDXC:Drafts 2026-10-23 WHY:
                 Draft recovery pruning (closed and deleted sessions, 20 checkpoints per draft;
@@ -549,8 +551,8 @@ pub(crate) fn spawn_session_lifecycle_sweep_task(
                 }
             })
             .await;
-            if pass_result.is_err() {
-                log_session_lifecycle_sweep_failure(&sweep_state, "sweep task join failed");
+            if pass_result.is_none() {
+                log_session_lifecycle_sweep_failure(&sweep_state, "sweep task panicked");
             }
 
             tokio::select! {
@@ -868,9 +870,13 @@ pub(crate) fn run_session_git_status_refresh_once(
 
     // The cwd set is already limited to what may be probed, so the gate is open for it.
     let changed: HashSet<String> =
-        session_git_status::refresh_session_git_status_cache_with_targets(&targets, true)
-            .into_iter()
-            .collect();
+        session_git_status::refresh_session_git_status_cache_with_targets(
+            &targets,
+            true,
+            sidebar_v2_selected,
+        )
+        .into_iter()
+        .collect();
     if changed.is_empty() {
         return Ok(());
     }
@@ -899,19 +905,16 @@ CHANGED, which for real repositories is approximately never.
 */
 /// Project IDs that currently have at least one live (`running`) or pinned session, so their
 /// family roots get probed first under the 24-per-pass budget instead of alphabetical order.
-/// Written as a `UNION` so SQLite uses `idx_sessions_lifecycle_updated` and
-/// `idx_sessions_presentation_kept` instead of scanning the full `sessions` table.
 fn priority_project_ids(db: &rusqlite::Connection) -> HashSet<String> {
-    db.prepare(
-        "SELECT projectId FROM sessions WHERE lifecycleState = 'running' \
-         UNION \
-         SELECT projectId FROM sessions WHERE isPinned = 1",
-    )
-    .and_then(|mut stmt| {
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        Ok(rows.filter_map(Result::ok).collect())
-    })
-    .unwrap_or_default()
+    session_marks(db)
+        .map(|sessions| {
+            sessions
+                .iter()
+                .filter(|session| session.in_use)
+                .map(|session| session.project_id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Builds deduplicated published project probe paths with live/pinned projects first (each bucket
@@ -1445,39 +1448,25 @@ fn finish_worktree_branch_rename(
 /// still makes the whole decision on each one.
 ///
 /// CDXC:Worktrees 2026-10-23 WHY:
-/// The pass hydrated every session row each minute (over ten thousand on a long-lived registry, six JSON columns each) to find the few that carry a worktree marker. SQLite now picks the marked rows and only those are read in full. The blank test on `renamedAt` runs here with Rust's `trim`, the one `read_worktree_session_marker` applies, because SQLite's `trim` only strips spaces.
+/// The pass hydrated every session row each minute (over ten thousand on a long-lived registry, six JSON columns each) to find the few that carry a worktree marker. `session_marks` knows the marked rows and only those are read in full.
 fn worktree_branch_rename_candidates(
     repository: &DomainRepository<'_>,
 ) -> std::result::Result<Vec<(String, String)>, DomainStateError> {
-    let mut statement = repository
-        .db
-        .prepare_cached(
-            "SELECT projectId, sessionId,
-                    CASE WHEN json_type(runtimeSettingsJson, '$.worktreeSession.renamedAt') = 'text'
-                         THEN json_extract(runtimeSettingsJson, '$.worktreeSession.renamedAt') END
-             FROM sessions
-             WHERE json_type(runtimeSettingsJson, '$.worktreeSession') = 'object'
-             ORDER BY updatedAt DESC, projectId ASC, sessionId ASC",
-        )
-        .map_err(crate::domain::sql_error)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })
-        .map_err(crate::domain::sql_error)?;
-    let mut candidates = Vec::new();
-    for row in rows {
-        let (project_id, session_id, renamed_at) = row.map_err(crate::domain::sql_error)?;
-        if renamed_at.is_some_and(|renamed_at| !renamed_at.trim().is_empty()) {
-            continue;
-        }
-        candidates.push((project_id, session_id));
-    }
-    Ok(candidates)
+    let sessions = session_marks(repository.db).map_err(crate::domain::sql_error)?;
+    let mut unnamed: Vec<_> = sessions
+        .iter()
+        .filter(|session| session.unnamed_worktree)
+        .collect();
+    unnamed.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.project_id.cmp(&b.project_id))
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
+    Ok(unnamed
+        .into_iter()
+        .map(|session| (session.project_id.clone(), session.session_id.clone()))
+        .collect())
 }
 
 pub(crate) fn log_worktree_branch_rename_failure(state: &Arc<AppState>, message: &str) {

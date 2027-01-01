@@ -98,7 +98,7 @@ fn a_row_that_left_stops_waiting_then_says_it_is_unconfirmed_with_no_more_timers
     let delivery = state.pending.sends[0].startup_delivery.clone().unwrap();
     assert_eq!(
         delivery.wait_reason.as_deref(),
-        Some("This left the queue, but the conversation doesn't show it.")
+        Some("This message left the queue but hasn’t appeared in the chat. Check Terminal view before sending it again.")
     );
     assert!(
         !state.core.timers.is_armed(TIMER_LEFT_QUEUE),
@@ -194,7 +194,7 @@ fn removing_a_held_row_takes_it_out_of_the_queue_and_reopens_the_form() {
         .or_default()
         .sent = Some(json!({"q": "5 Oct"}));
     let request = removing_a_held_row(&mut state);
-    assert_eq!(delivery_state(&state), ["queued"], "until gxserver has it");
+    assert!(state.pending.sends.is_empty(), "on the press");
     let answered = settle_queue_mutation(
         &mut state,
         request,
@@ -344,6 +344,7 @@ fn a_form_echo_that_names_no_row_is_left_alone() {
             state: "reconnecting".into(),
             error_message: None,
             wait_reason: None,
+            slow_start: None,
         }),
         text: ANSWERS.into(),
         ..PendingSend::default()

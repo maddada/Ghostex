@@ -21,11 +21,19 @@ pub mod launch;
 mod omp_identity_tests;
 pub mod probe_cache;
 mod process_context;
+pub(crate) use process_context::{process_context, working_folder_gone};
 pub mod process_identity;
+#[cfg(unix)]
+mod process_owner;
 #[cfg(target_os = "macos")]
 pub(crate) mod process_table_macos;
 mod prompt_line_clear;
+mod shell_prompt;
+#[cfg(windows)]
+mod shell_prompt_windows;
 pub(crate) use prompt_line_clear::session_line_clear_input;
+#[cfg(windows)]
+pub use shell_prompt_windows::{run_console_at_prompt_child, CONSOLE_AT_PROMPT_COMMAND};
 pub mod provider;
 mod read_text_suggestion;
 pub mod screen_capture;
@@ -52,13 +60,9 @@ pub(crate) use lost_folder_access::{
 pub(crate) use session_tree::linux_acp_host_pid;
 #[cfg(unix)]
 pub(crate) use session_tree::{all_process_ids, process_tree_rows_below, process_tree_rows_limit};
-pub(crate) use session_tree::{read_zmx_session_tree, SessionTree};
+pub(crate) use session_tree::{read_zmx_session_tree, SessionProcess, SessionTree};
 mod session_host;
-#[cfg(target_os = "macos")]
-pub(crate) use session_host::unregister_session_host_for_zmx;
-pub(crate) use session_host::{
-    remove_unused_session_hosts, session_daemon_zmx, watch_session_host_registrations,
-};
+pub(crate) use session_host::{remove_unused_session_hosts, session_daemon_zmx};
 #[cfg(unix)]
 mod stranded_daemons;
 #[cfg(test)]
@@ -69,7 +73,9 @@ pub mod wire_cycle;
 mod zsh_startup;
 
 pub use endpoint::*;
-pub(crate) use env::*;
+pub use env::*;
+#[cfg(unix)]
+pub(crate) use foreground_job::command_program;
 pub(crate) use foreground_job::{
     zmx_session_agent_front, zmx_session_runs_foreground_command, AgentFront,
 };
@@ -79,9 +85,14 @@ pub use probe_cache::*;
 pub(crate) use process_identity::*;
 pub use provider::*;
 pub(crate) use screen_capture::*;
+#[cfg(not(windows))]
+pub use scripts::zmx_provider_prompt_editor_setup_shell_command;
 pub(crate) use scripts::*;
 pub(crate) use session_glue::*;
+pub(crate) use shell_prompt::{
+    zmx_session_is_at_prompt, zmx_session_takes_command, TERMINAL_BUSY_CODE,
+};
 #[cfg(unix)]
-pub(crate) use stranded_daemons::end_stranded_zmx_session_daemons;
+pub(crate) use stranded_daemons::{end_stranded_zmx_session_daemons, on_present_volume};
 pub use types::*;
 pub(crate) use wire_cycle::*;

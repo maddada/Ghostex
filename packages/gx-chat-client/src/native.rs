@@ -558,7 +558,7 @@ impl Link {
         for (key, follower) in &self.followers {
             if send(
                 socket,
-                wire::subscribe_message(key, follower.limit, follower.position.clone(), remote),
+                wire::subscribe_message(key, follower.limit, follower.position.clone(), true),
             )
             .is_err()
             {
@@ -599,14 +599,14 @@ impl Link {
                         None => {
                             self.followers
                                 .insert(key.clone(), FollowerState::new(limit));
-                            send(socket, wire::subscribe_message(&key, limit, None, remote))
+                            send(socket, wire::subscribe_message(&key, limit, None, true))
                         }
                     },
                     Command::Refresh(key) => match self.followers.get_mut(&key) {
                         Some(follower) => {
                             follower.position = None;
                             let limit = follower.limit;
-                            send(socket, wire::subscribe_message(&key, limit, None, remote))
+                            send(socket, wire::subscribe_message(&key, limit, None, true))
                         }
                         None => continue,
                     },

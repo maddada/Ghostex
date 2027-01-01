@@ -13,7 +13,7 @@ pub(crate) enum Path {
     Gh,
     /// An app in the workspace's Composio.
     Composio,
-    /// Slack: each agent's own Slack connector, or Composio (decision 4).
+    /// Slack: signed in on the workspace's Claude accounts (claude_slack/), or Composio.
     Slack,
     /// Any other remote MCP server, by its address.
     Custom,
@@ -45,8 +45,8 @@ pub(crate) struct KnownService {
 
 /// The Connect dialog's list, in the order it shows them; "Custom MCP server" is last.
 ///
-/// CDXC:Connectors 2026-12-11 DECISION:
-/// User (Connectors Hub, Q1099), on Slack: "we just tell the user to connect their codex/antigravity/claude to their company using the slack connector from there. composio could also be a good option that's shared among many tools in case the user is able to install it on that slack workspace (if they are admin or can ask admin to accept for example and if they dont want to configure the slack connector multiple times)". So Slack has no Ghostex Slack app and no server sign-in here: the dialog explains the agents' own Slack connectors and offers Composio. (Slack's own MCP server only lets Marketplace or company-made apps sign in, and has no open registration.)
+/// CDXC:Connectors 2026-12-28 DECISION:
+/// User (Q3273), on Slack: "Try it, then build it into Ghostex", so Slack's page signs the workspace's Claude accounts in to Slack (claude_slack/). This replaces the 2026-12-11 choice (Q1099) that Ghostex only explains the agents' own Slack connectors. Composio stays beside it, as chosen then: "a good option that's shared among many tools in case the user is able to install it on that slack workspace". Ghostex still has no Slack app of its own.
 ///
 /// CDXC:Connectors 2026-12-11 WHY:
 /// GitHub's remote server needs an app each host registers with GitHub (no open sign-in), and Ghostex already signs the workspace's gh in for every agent, so GitHub goes there. Figma lets only the apps in its catalog sign in, so it goes to Composio, as do services with no official server (Gmail, Google Calendar, Google Drive, Discord, Telegram). Checked on 2026-12-11 against each service's MCP docs.
@@ -123,7 +123,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Slack,
         url: None,
         composio_app: Some("slack"),
-        why: "Connect Slack in each agent's own settings, or once through Composio if your Slack admin approves it.",
+        why: "Sign in your Claude accounts, or use Composio for every agent.",
     },
     KnownService {
         id: "figma",
@@ -187,7 +187,8 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Custom,
         url: None,
         composio_app: None,
-        why: "Any remote MCP server, by its address. Ghostex signs in in your browser when it asks.",
+        why:
+            "Any remote MCP server, by its address. Ghostex signs in in your browser when it asks.",
     },
 ];
 

@@ -24,6 +24,9 @@ use gpui::div;
 use gpui::prelude::FluentBuilder as _;
 use gpui::px;
 
+/// Narrower than this the open list and two islands do not fit side by side.
+const FLOW_DOCKED_SIDEBAR_MIN_WINDOW: f32 = 960.0;
+
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
@@ -64,7 +67,10 @@ impl GhostexGpuiApp {
                             this.set_sidebar_divider_hovering(*hovered, cx);
                         }))
                         .on_mouse_move(cx.listener(|this, _event: &MouseMoveEvent, _window, cx| {
-                            this.set_sidebar_divider_hovering(true, cx);
+                            // A row dragged over the edge never hovers it, so nothing would end that.
+                            if !cx.has_active_drag() {
+                                this.set_sidebar_divider_hovering(true, cx);
+                            }
                         }))
                         .on_mouse_down(
                             MouseButton::Left,
@@ -201,11 +207,12 @@ impl GhostexGpuiApp {
         window.prevent_default();
         cx.stop_propagation();
 
-        let max_width = current_sidebar_max_width(window, self.active_mode);
+        let max_width = self.sidebar_max_width(window);
         let delta = event.position.x.as_f32() - drag.start_x;
         let next_width = clamp_sidebar_width(drag.start_width + delta, max_width);
         if (next_width - self.sidebar_width).abs() >= 0.5 {
             self.sidebar_width = next_width;
+            self.choose_sidebar_width(next_width);
             cx.notify();
         }
     }
@@ -233,18 +240,52 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn reset_sidebar_width(&mut self, window: &Window) {
-        let max_width = current_sidebar_max_width(window, self.active_mode);
-        let reset_width = read_sidebar_default_width_setting().unwrap_or(SIDEBAR_RESET_WIDTH);
-        self.sidebar_width = clamp_sidebar_width(reset_width, max_width);
+        let reset_width = match self.gx_air_on() {
+            true => crate::app::gx_air::SIDEBAR_WIDTH,
+            false => read_sidebar_default_width_setting().unwrap_or(SIDEBAR_RESET_WIDTH),
+        };
+        self.choose_sidebar_width(reset_width);
+        self.sidebar_width = clamp_sidebar_width(reset_width, self.sidebar_max_width(window));
         self.cancel_sidebar_divider_interaction_state();
         self.persist_sidebar_width_if_lead_window();
+    }
+
+    /// The width the user wants, whatever this window has room for.
+    pub(crate) fn sidebar_wanted_width(&self) -> f32 {
+        match self.gx_air_on() {
+            true => self.gx_air.sidebar_width,
+            false => self.sidebar_chosen_width,
+        }
+    }
+
+    fn choose_sidebar_width(&mut self, width: f32) {
+        match self.gx_air_on() {
+            true => self.gx_air.sidebar_width = width,
+            false => self.sidebar_chosen_width = width,
+        }
+    }
+
+    /// The widest the sidebar may be drawn in this window now. In Flow the views are islands that
+    /// scroll, so none of them takes its minimum from the sidebar.
+    pub(crate) fn sidebar_max_width(&self, window: &Window) -> f32 {
+        let mode = if self.islands_on() {
+            TitlebarMode::Agents
+        } else {
+            self.active_mode
+        };
+        current_sidebar_max_width(window, mode, self.sidebar_rail_width())
     }
 
     /// The saved width is the one the next launch opens with, which is the lead window's; a New
     /// Window keeps its own width to itself (app/workspace_windows/).
     fn persist_sidebar_width_if_lead_window(&self) {
+        // Gx Air's is in the window's own layout, and Gx Max keeps its own.
+        if self.gx_air_on() {
+            self.persist_shell_layout_state();
+            return;
+        }
         if self.is_lead_window() {
-            persist_sidebar_width_setting(self.sidebar_width);
+            persist_sidebar_width_setting(self.sidebar_chosen_width);
         }
     }
 
@@ -264,7 +305,8 @@ impl GhostexGpuiApp {
     /// that lays out or draws from the sidebar reads this; saving and the per-view layouts read
     /// `sidebar_collapsed`, the user's own setting.
     pub(crate) fn sidebar_layout_collapsed(&self) -> bool {
-        self.sidebar_collapsed || self.sidebar_hidden_for_narrow_window
+        // Gx Air's always shows, and leaves Gx Max's own setting alone.
+        !self.gx_air_on() && (self.sidebar_collapsed || self.sidebar_hidden_for_narrow_window)
     }
 
     /// CDXC:Workarea 2026-12-10 DECISION:
@@ -276,10 +318,16 @@ impl GhostexGpuiApp {
     ) {
         let view_beside_agents =
             self.view_panel_open() && !self.view_panel_maximized() && !self.side_panel_popped_out();
-        let hidden = view_beside_agents
-            && !docked_sidebar_fits_beside_open_view(window.bounds().size.width.as_f32());
+        let width = window.bounds().size.width.as_f32();
+        let hidden = if self.islands_on() {
+            // Beside the column the list opens over the islands where it would leave them no room.
+            width < FLOW_DOCKED_SIDEBAR_MIN_WINDOW && self.sidebar_closes_to_column()
+        } else {
+            view_beside_agents && !docked_sidebar_fits_beside_open_view(width)
+        };
         if hidden != self.sidebar_hidden_for_narrow_window {
             self.sidebar_hidden_for_narrow_window = hidden;
+            self.gx_store_update_narrow_column(&Default::default(), cx);
             self.panel_motion.sidebar.reset();
             self.cancel_sidebar_divider_interaction_state();
             // Wakes the floating reveal's parked sweep, which now has (or no longer has) an edge to watch.
@@ -300,6 +348,7 @@ impl GhostexGpuiApp {
             .is_some_and(|panel| panel.content.sidebar);
         if sidebar_out {
             self.close_floating_reveal(cx);
+            self.sidebar_closed_by_toggle();
             return;
         }
         self.floating_reveal.want.sidebar = true;
@@ -311,7 +360,18 @@ impl GhostexGpuiApp {
         CDXC:Sidebar 2026-06-26-10:04:
         GPUI Cmd+B and the shared `toggleSidebarCollapsed` action collapse only shell chrome state. Preserve `sidebar_width` and cancel divider interaction state so expanding restores the user's resized sidebar without writing a zero-width setting or leaving stale hover/drag chrome active.
         */
+        if self.gx_air_on() {
+            return;
+        }
         self.sidebar_collapsed = gpui_next_sidebar_collapsed_state(self.sidebar_collapsed);
+        if self.sidebar_collapsed && self.sidebar_rail_hovered() {
+            self.hold_sidebar_rail_reveal();
+        }
+        match self.sidebar_collapsed {
+            true => self.sidebar_closed_by_toggle(),
+            false => self.sidebar_shown_by_toggle(),
+        }
+        self.gx_store_update_narrow_column(&Default::default(), cx);
         self.cancel_sidebar_divider_interaction_state();
         self.update_sidebar_cef_surface_visibility(cx);
         self.persist_shell_layout_state();

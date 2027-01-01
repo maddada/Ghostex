@@ -2,7 +2,7 @@
 //! question it (or a Q-tag link) asks for, and the brief highlight on the form or page card it lands
 //! on. Which questions are
 //! unanswered, which one a click goes to and the row it sits in are the chat core's
-//! (`openQuestions`, packages/gx-chat-core/src/questions/open_questions.rs); this scrolls and draws.
+//! (`openQuestions`, packages/gx-chat-core/src/questions/open_questions/); this scrolls and draws.
 //!
 //! CDXC:SessionChat 2026-10-14 SEE-ALSO:
 //! The phone draws the same pill and highlight in apps/mobile/app/src/chat/native/transcript/Transcript.tsx and OpenQuestions.tsx; the rules are packages/gx-chat-core/src/transcript/open_questions.rs. Change them together.
@@ -98,6 +98,13 @@ impl NativeChatView {
             _ => {}
         }
         self.settle_question_row();
+        if let Some((_, landed)) = self.landed_row {
+            if landed.elapsed() >= flash_duration() {
+                self.landed_row = None;
+            } else {
+                window.request_animation_frame();
+            }
+        }
         if let Some(flash) = &self.question_flash {
             if flash.started.elapsed() >= flash_duration() {
                 self.question_flash = None;
@@ -169,6 +176,33 @@ impl NativeChatView {
         }
         let tops = self.settle_tops()?;
         Some(top_marker(move |top| tops.row.set(Some(top))))
+    }
+
+    /// The mark on the row a jump from the Inbox landed on: full strength, then fading out over its
+    /// last third, as a question's.
+    pub(super) fn landed_row_mark(&self, index: usize, p: &ChatAppearance) -> Option<AnyElement> {
+        let (row, landed) = self.landed_row?;
+        if row != index {
+            return None;
+        }
+        let progress = landed.elapsed().as_secs_f32() / flash_duration().as_secs_f32().max(0.001);
+        let strength = ((1.0 - progress) * 3.0).clamp(0.0, 1.0);
+        let (_, border, _) = question_tone(p.light);
+        let s = p.scale;
+        // Painted, not hit-tested: a plain div with no id takes no input.
+        Some(
+            div()
+                .absolute()
+                .top(px(-6.0 * s))
+                .left(px(-10.0 * s))
+                .right(px(-10.0 * s))
+                .bottom(px(-2.0 * s))
+                .rounded(px(12.0 * s))
+                .border_2()
+                .border_color(border.opacity(strength))
+                .bg(border.opacity(0.08 * strength))
+                .into_any_element(),
+        )
     }
 
     /// The same marker at the top of the form question a Q-tag jump named.

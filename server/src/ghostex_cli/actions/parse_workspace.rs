@@ -446,6 +446,9 @@ pub(super) fn parse_clone_repository(rest: &[String], flags: &Flags) -> Value {
         "destinationPath",
         flag_json(flags, "destinationPath").or_else(|| rest_string(rest, 1)),
     );
+    if let Some(value) = flags.0.get("newFolder") {
+        map.insert("newFolder".to_string(), Value::Bool(parse_boolean(value)));
+    }
     set_or_remove(
         &mut map,
         "remoteUrl",

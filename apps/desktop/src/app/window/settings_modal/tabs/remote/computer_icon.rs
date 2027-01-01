@@ -28,7 +28,7 @@ pub(crate) struct ComputerIcons {
     /// The drawing each computer wears unpicked (its system's logo), by machine id.
     defaults: HashMap<String, String>,
     /// The saved computers connected now, whose icon can be changed from here.
-    connected: HashSet<String>,
+    pub(super) connected: HashSet<String>,
     /// The short name picked for each computer, by machine id; `None` when it reads the default
     /// (CDXC:RemoteMachines 2026-12-05 in gx-core computer_short_names.rs).
     short_names: HashMap<String, Option<String>>,
@@ -42,9 +42,16 @@ pub(crate) struct ComputerIcons {
     dropdown: DropdownState,
     dropdown_machine: Option<String>,
     subscriptions: Vec<Subscription>,
+    pub(super) letters: super::computer_letters::ComputerLetters,
 }
 
 impl ComputerIcons {
+    /// Whether what a computer keeps of its look can be changed now: this one's always, a saved
+    /// one's while it is connected.
+    pub(super) fn can_change(&self, machine_id: &str) -> bool {
+        machine_id == ghostex_gx_core::LOCAL_MACHINE_ID || self.connected.contains(machine_id)
+    }
+
     /// The icon the app last said was picked for that computer.
     pub(super) fn picked(&self, machine_id: &str) -> Option<&str> {
         self.picked.get(machine_id)?.as_deref()
@@ -116,6 +123,7 @@ impl RemoteTab {
                 .unwrap_or_default();
             icons.default_short_names = text_map("defaultShortNames");
         }
+        icons.letters.receive(message);
         icons.connected = message
             .get("connected")
             .and_then(Value::as_array)
@@ -280,14 +288,14 @@ pub(super) fn computer_short_name_field(
 }
 
 /// The drawing a computer wears unpicked until the app says its system.
-const UNKNOWN_DEFAULT_ASSET: &str = "titlebar/device-desktop.svg";
+const UNKNOWN_DEFAULT_ASSET: &str = "titlebar/computers/device-desktop.svg";
 
 /// One entry of the icon dropdown: `None` goes back to the system's logo.
 type IconEntry = Option<&'static ghostex_gx_core::computer_icons::ComputerIcon>;
 
 /// Whether an icon is one of the systems' logos (the dropdown's first grid).
 fn is_system_logo(icon: &ghostex_gx_core::computer_icons::ComputerIcon) -> bool {
-    icon.asset.starts_with("titlebar/brand-")
+    icon.asset.starts_with("titlebar/computers/brand-")
 }
 
 /// The dropdown's entries the filter keeps, in the order they are drawn: the system logo row,
@@ -295,20 +303,21 @@ fn is_system_logo(icon: &ghostex_gx_core::computer_icons::ComputerIcon) -> bool 
 fn icon_entries(query: &str) -> Vec<IconEntry> {
     let query = query.trim().to_lowercase();
     let keeps = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+    let named = |label: &str| keeps(label) || keeps(ghostex_i18n::tr(label));
     let mut entries: Vec<IconEntry> = Vec::new();
-    if keeps("Use the system logo default") {
+    if keeps("Use the system logo default") || named("Use the system logo") {
         entries.push(None);
     }
     let icons = ghostex_gx_core::computer_icons::COMPUTER_ICONS.iter();
     entries.extend(
         icons
             .clone()
-            .filter(|icon| is_system_logo(icon) && keeps(icon.label))
+            .filter(|icon| is_system_logo(icon) && named(icon.label))
             .map(Some),
     );
     entries.extend(
         icons
-            .filter(|icon| !is_system_logo(icon) && keeps(icon.label))
+            .filter(|icon| !is_system_logo(icon) && named(icon.label))
             .map(Some),
     );
     entries
@@ -409,8 +418,9 @@ pub(super) fn computer_icon_picker(
         .iter()
         .find(|icon| icon.asset == default_asset)
         .map_or("System logo", |icon| icon.label);
+    let default_label = ghostex_i18n::tr(default_label);
     let (asset, label, is_default) = match picked_icon {
-        Some(icon) => (icon.asset, icon.label, false),
+        Some(icon) => (icon.asset, ghostex_i18n::tr(icon.label), false),
         None => (default_asset, default_label, true),
     };
     let p = t.p.nested_dialog();
@@ -464,7 +474,11 @@ pub(super) fn computer_icon_picker(
                 .text_color(hsla(t.foreground))
                 .child(label)
                 .when(is_default, |line| {
-                    line.child(div().text_color(hsla(t.muted)).child("(default)"))
+                    line.child(
+                        div()
+                            .text_color(hsla(t.muted))
+                            .child(ghostex_i18n::tr("(default)")),
+                    )
                 }),
         )
         .child(
@@ -589,7 +603,7 @@ fn icon_menu(
             .line_height(px(16.0))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(hsla(muted))
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
             .into_any_element()
     };
     let mut children: Vec<AnyElement> = Vec::new();
@@ -622,7 +636,7 @@ fn icon_menu(
                                 .flex_1()
                                 .min_w_0()
                                 .text_color(hsla(ink))
-                                .child("Use the system logo"),
+                                .child(ghostex_i18n::tr("Use the system logo")),
                         )
                         .child(
                             div()

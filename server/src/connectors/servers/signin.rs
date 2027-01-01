@@ -17,7 +17,7 @@ use super::super::composio::http::{agent, read_json, send};
 use super::super::composio::mcp_client::{self, McpError};
 use super::super::composio::oauth::{self, BearerChallenge, ClientInfo, Discovery, OAuthError};
 use super::catalog;
-use super::connections::{self, lock, Connection, AUTH_LOCK};
+use super::connections::{self, lock, Connection, STORE_LOCK};
 
 /// Ghostex's client metadata document. Its content, to publish at this address:
 /// `{"client_id":"https://ghostex.dev/oauth/mcp-client.json","client_name":"Ghostex","client_uri":"https://ghostex.dev","logo_uri":"https://ghostex.dev/favicon.png","redirect_uris":["http://127.0.0.1:58744/connectors/servers/oauth","http://localhost:58744/connectors/servers/oauth"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none","application_type":"native"}`
@@ -155,7 +155,7 @@ pub(super) fn resolve_target(target: &str) -> Result<NewConnection, String> {
             known.name
         )),
         (catalog::Path::Slack, _) => Err(
-            "Slack connects through each agent's own Slack connector (Claude, Codex, Antigravity), or once for every agent through Composio: run `ghostex connectors connect slack` if your Slack admin approves Composio."
+            "Slack connects on the user's Claude accounts, in Settings > Connectors > Connect app > Slack, or once for every agent through Composio: run `ghostex connectors connect slack` if the Slack admin approves Composio."
                 .to_string(),
         ),
         _ => Err(format!(
@@ -187,7 +187,7 @@ pub(super) fn add(
 ) -> Result<(Connection, Option<String>), String> {
     let new = resolve_target(target)?;
     let connection = {
-        let _guard = lock(&AUTH_LOCK);
+        let _guard = lock(&STORE_LOCK);
         let mut stored = connections::load(paths, workspace);
         let mut connection = Connection {
             id: new_id(),
@@ -259,7 +259,7 @@ pub(super) fn sign_in(
 /// Forgets a connection, its sign-in and the rules named after its tools.
 pub(super) fn remove(paths: &GxserverPaths, workspace: &str, id: &str) -> Option<Connection> {
     let removed = {
-        let _guard = lock(&AUTH_LOCK);
+        let _guard = lock(&STORE_LOCK);
         let mut stored = connections::load(paths, workspace);
         let index = stored
             .connections
@@ -267,9 +267,9 @@ pub(super) fn remove(paths: &GxserverPaths, workspace: &str, id: &str) -> Option
             .position(|connection| connection.id == id)?;
         let removed = stored.connections.remove(index);
         let _ = connections::save(paths, workspace, &stored);
+        connections::forget_live(paths, id);
         removed
     };
-    connections::forget_live(paths, id);
     super::super::agent::forget_rules_with_prefix(paths, workspace, &format!("mcp:{id}."));
     connections::notify_changed(workspace);
     Some(removed)
@@ -413,7 +413,8 @@ pub(super) fn connect(
     redirect_uri: Option<&str>,
     failed_token: Option<&str>,
 ) -> Result<Connected, String> {
-    let _guard = lock(&AUTH_LOCK);
+    let conn_lock = connections::auth_lock(id);
+    let _guard = lock(&conn_lock);
     let mut connection = connections::get(paths, workspace, id)
         .ok_or_else(|| "This connection was removed.".to_string())?;
     let renewed_elsewhere = failed_token.is_some_and(|failed| {
@@ -450,9 +451,17 @@ pub(super) fn connect(
             .map(|tokens| tokens.access_token.clone());
         match mcp_client::initialize(&who, &connection.url, token.as_deref(), oauth::CLIENT_NAME) {
             Ok(session) => {
-                if token.is_none() && !connection.open {
-                    connection.open = true;
-                    save(paths, workspace, &connection)?;
+                // Re-check under `STORE_LOCK` so a concurrent `remove()` cannot have its wiped
+                // live session repopulated after `mcp_client::initialize` finishes.
+                let _store_guard = lock(&STORE_LOCK);
+                let mut stored = connections::load(paths, workspace);
+                let Some(current) = stored.connections.iter_mut().find(|entry| entry.id == id)
+                else {
+                    return Err("This connection was removed.".to_string());
+                };
+                if token.is_none() && !current.open {
+                    current.open = true;
+                    connections::save(paths, workspace, &stored)?;
                 }
                 connections::with_live(paths, id, |live| live.session = Some(session));
                 return Ok(Connected::Yes);
@@ -473,6 +482,17 @@ pub(super) fn connect(
                 let Some(redirect_uri) = redirect_uri else {
                     if let Some(message) = unavailable {
                         return Err(format!("Couldn't renew the {who} sign-in: {message}"));
+                    }
+                    // Refused, and nothing to renew it with: this sign-in is over, and lists
+                    // and the chat's Sign in row should say so.
+                    let over = connection
+                        .auth
+                        .tokens
+                        .as_ref()
+                        .is_some_and(|tokens| tokens.refresh_token.is_none());
+                    if over {
+                        connection.auth.tokens = None;
+                        save(paths, workspace, &connection)?;
                     }
                     return Err(not_signed_in(&connection));
                 };
@@ -529,7 +549,8 @@ pub(super) fn finish(
     issuer: Option<&str>,
 ) -> Result<(), String> {
     {
-        let _guard = lock(&AUTH_LOCK);
+        let conn_lock = connections::auth_lock(id);
+        let _guard = lock(&conn_lock);
         let mut connection = connections::get(paths, workspace, id)
             .ok_or_else(|| "This connection was removed.".to_string())?;
         let who = connection.display_name();
@@ -582,7 +603,8 @@ pub(super) fn finish(
 
 /// The user declined: forget the sign-in in progress when `state` is its own.
 pub(super) fn cancel_pending(paths: &GxserverPaths, workspace: &str, id: &str, state: &str) {
-    let _guard = lock(&AUTH_LOCK);
+    let conn_lock = connections::auth_lock(id);
+    let _guard = lock(&conn_lock);
     if let Some(mut connection) = connections::get(paths, workspace, id) {
         if state_matches(&connection, state) {
             connection.auth.verifier = None;

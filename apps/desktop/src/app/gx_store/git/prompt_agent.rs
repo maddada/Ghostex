@@ -18,10 +18,9 @@ use ghostex_gx_core::git_menu::DEFAULT_PROMPT_AGENT_ID;
 use serde_json::{Map, Value, json};
 
 use super::calls::{self, Remote};
-use super::export_transcript::HandoffCoordinator;
 use super::scope::GitScope;
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::GxRpcError;
+use crate::app::gx_store::{AskedFrom, GxRpcError};
 
 /// A configured agent from the sidebar HUD.
 #[derive(Clone, Debug, Default)]
@@ -37,18 +36,6 @@ impl HudAgent {
             .as_deref()
             .is_some_and(|command| !command.trim().is_empty())
     }
-
-    /// The coordinator agent family (`COORDINATOR_AGENT_FAMILIES`) this agent runs as: by its icon,
-    /// its id, or the executable its command runs; `""` for any other agent, which can run a
-    /// coordinator too since the user's Q2980 decision (it gets no family's model defaults).
-    pub(crate) fn coordinator_family(&self) -> Option<&'static str> {
-        ghostex_gx_core::coordinator_launcher_family(
-            &self.agent_id,
-            self.icon.as_deref(),
-            self.command.as_deref(),
-        )
-        .or(Some(""))
-    }
 }
 
 /// What a started agent is for.
@@ -58,14 +45,6 @@ pub(crate) struct PromptAgentLaunch {
     /// The title the session is renamed to once its provider runs (local), or created with
     /// (remote), when it is not the agent's default.
     pub(crate) title: Option<String>,
-    /// A staged composer draft instead of a prompt (Handoff / Export's follow-up conversation).
-    pub(crate) first_user_input_draft: Option<String>,
-    pub(crate) agent_model: Option<String>,
-    pub(crate) agent_effort: Option<String>,
-    pub(crate) open_in_chat: bool,
-    pub(crate) coordinator: Option<HandoffCoordinator>,
-    /// What the failure says when gxserver creates no session.
-    pub(crate) missing_session_message: Option<&'static str>,
 }
 
 /// `gpuiWorkspaceTerminalTitleCommandForAgent`.
@@ -145,7 +124,6 @@ impl GhostexGpuiApp {
     pub(crate) fn git_first_prompt_title_runtime_settings(
         &self,
         first_user_message: Option<&str>,
-        first_user_input_draft: Option<&str>,
     ) -> Value {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let object = settings.object();
@@ -176,34 +154,27 @@ impl GhostexGpuiApp {
         {
             runtime.insert("firstUserMessage".into(), json!(prompt));
         }
-        // CDXC:TranscriptExport 2026-08-20: a draft travels byte for byte; the trailing space of
-        // `@<path> ` closes the file mention, so it is not trimmed.
-        if let Some(draft) = first_user_input_draft.filter(|text| !text.is_empty()) {
-            runtime.insert("firstUserInputDraft".into(), json!(draft));
-        }
         Value::Object(runtime)
     }
 
     /// Creates `agent`'s session in `scope`'s project, starts it with the launch's prompt, and
-    /// selects it. The task answers the created session, or the failure the caller toasts.
+    /// selects it for a user who is still where they `asked`. The task answers the created session,
+    /// or the failure the caller toasts.
     pub(crate) fn git_start_prompt_agent(
         &mut self,
         scope: &GitScope,
         agent: HudAgent,
         launch: PromptAgentLaunch,
+        asked: AskedFrom,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<Result<SessionKey, String>> {
         let has_prompt = !launch.prompt.trim().is_empty();
-        let is_coordinator = launch.coordinator.is_some();
         let rename_title = if scope.is_remote() {
             None
         } else {
             launch.title.clone()
         };
         let mut params = Map::new();
-        if let Some(effort) = &launch.agent_effort {
-            params.insert("agentEffort".into(), json!(effort));
-        }
         let launch_agent_id = match scope.is_remote() {
             true => ghostex_gx_core::remote_launch_agent_id(
                 self.gx_store
@@ -215,14 +186,9 @@ impl GhostexGpuiApp {
             false => agent.agent_id.clone(),
         };
         params.insert("agentId".into(), json!(launch_agent_id));
-        if let Some(model) = &launch.agent_model {
-            params.insert("agentModel".into(), json!(model));
-        }
         // CDXC:Drafts 2026-09-23 WHY: an initial prompt is still unsent until the durable startup
         // queue delivers it, so the new session is a draft while its input box starts.
-        // A coordinator is never a draft (gx_store/create/coordinator.rs): `/ghostex-coordinator`
-        // is kept on create (waiting for Start), and a draft could switch agents before its first prompt.
-        if !is_coordinator && (has_prompt || launch.first_user_input_draft.is_some()) {
+        if has_prompt {
             params.insert("draft".into(), json!(true));
         }
         params.insert("projectId".into(), json!(scope.project_id()));
@@ -232,27 +198,7 @@ impl GhostexGpuiApp {
             true => None,
             false => Some(launch.prompt.as_str()),
         };
-        let mut runtime_settings = self.git_first_prompt_title_runtime_settings(
-            first_message,
-            launch.first_user_input_draft.as_deref(),
-        );
-        if let Some(coordinator) = &launch.coordinator {
-            let mut fields = json!({
-                "goal": coordinator.goal,
-                "instructions": coordinator.instructions,
-            });
-            if let Some(first_request) = &coordinator.first_request {
-                fields["firstRequest"] = json!(first_request);
-            }
-            // Its first message waits in the agent's box for Start, so the model and effort can
-            // be changed first (CDXC:Coordinators 2026-11-18 in server/src/session_chat_first_message.rs).
-            fields["holdFirstMessage"] = json!(true);
-            params.insert("coordinator".into(), fields);
-            if launch.title.is_none() {
-                params.insert("title".into(), json!("Coordinator"));
-                runtime_settings["titleSource"] = json!("placeholder");
-            }
-        }
+        let runtime_settings = self.git_first_prompt_title_runtime_settings(first_message);
         params.insert("runtimeSettings".into(), runtime_settings);
         params.insert("surface".into(), json!("workspace"));
         if scope.is_remote() {
@@ -275,11 +221,7 @@ impl GhostexGpuiApp {
         let key = scope.key.clone();
         let rename_command = rename_title
             .map(|title| format!("/{} {title}", title_command_for_agent(&agent.agent_id)));
-        let open_in_chat = launch.open_in_chat;
         let prompt = launch.prompt;
-        let missing_session = launch
-            .missing_session_message
-            .unwrap_or("Could not create an agent session in the worktree.");
         cx.spawn(async move |this, cx| {
             let created = calls::call(
                 remote.clone(),
@@ -289,19 +231,14 @@ impl GhostexGpuiApp {
             )
             .await
             .map_err(|error| error.message)?;
-            let open_in_chat =
-                open_in_chat || ghostex_gx_core::created_session_is_native_chat(&created);
-            let role_error = created
-                .get("coordinatorRoleError")
-                .and_then(Value::as_str)
-                .map(str::to_string);
+            let open_in_chat = ghostex_gx_core::created_session_is_native_chat(&created);
             let session_id = created
                 .pointer("/session/sessionId")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|id| !id.is_empty())
                 .map(str::to_string)
-                .ok_or_else(|| missing_session.to_string())?;
+                .ok_or_else(|| "Could not create an agent session in the worktree.".to_string())?;
             let project_id = created
                 .pointer("/session/projectId")
                 .and_then(Value::as_str)
@@ -316,48 +253,19 @@ impl GhostexGpuiApp {
             if key.machine.is_local() {
                 let focused = session.clone();
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(message) = role_error.as_deref() {
-                        this.git_toast(
-                            ghostex_gx_core::git_menu::GitToastLevel::Warning,
-                            "Coordinator's skill not set up",
-                            super::toasts::ToastOptions::described(message),
-                            cx,
-                        );
-                    }
-                    this.git_select_created_session(&focused, open_in_chat, cx);
+                    this.git_select_created_session(&asked, &focused, open_in_chat, cx);
                 });
-                // A promptless local create (Handoff / Export's follow-up) leaves the provider to
-                // the attach, as the old runtime did. A coordinator starts here for its queued
-                // `/ghostex-coordinator` prompt, and a page has no attach.
-                if !prompt.trim().is_empty()
-                    || rename_command.is_some()
-                    || is_coordinator
-                    || cfg!(ghostex_web)
-                {
+                // A promptless local create leaves the provider to the attach, as the old runtime
+                // did; a page has no attach.
+                if !prompt.trim().is_empty() || rename_command.is_some() || cfg!(ghostex_web) {
                     start_and_send(remote, &session, rename_command, &prompt)
                         .await
                         .map_err(|error| error.message)?;
                 }
             } else {
-                // CDXC:Drafts 2026-12-22 WHY: GitHub #2073: a chat that opens with only a staged first message (Handoff / Export) is opened before its agent starts, as a local one is; the attach starts it. Started first, a Terminal-based agent had the message typed into the terminal behind the chat before the chat could ask for it, so the chat opened empty.
-                let attach_starts_it = open_in_chat
-                    && prompt.trim().is_empty()
-                    && !is_coordinator
-                    && !cfg!(ghostex_web);
-                let started = match attach_starts_it {
-                    true => Ok(()),
-                    false => start_and_send(remote, &session, None, &prompt).await,
-                };
+                let started = start_and_send(remote, &session, None, &prompt).await;
                 let focused = session.clone();
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(message) = role_error.as_deref() {
-                        this.git_toast(
-                            ghostex_gx_core::git_menu::GitToastLevel::Warning,
-                            "Coordinator's skill not set up",
-                            super::toasts::ToastOptions::described(message),
-                            cx,
-                        );
-                    }
                     if started.is_err() {
                         this.git_toast(
                             ghostex_gx_core::git_menu::GitToastLevel::Warning,
@@ -368,7 +276,7 @@ impl GhostexGpuiApp {
                             cx,
                         );
                     }
-                    this.git_select_created_session(&focused, open_in_chat, cx);
+                    this.git_select_created_session(&asked, &focused, open_in_chat, cx);
                 });
             }
             Ok(session)
@@ -378,33 +286,17 @@ impl GhostexGpuiApp {
     /// Selects a session a workflow just created, the way a fork selects its new session.
     fn git_select_created_session(
         &mut self,
+        asked: &AskedFrom,
         session: &SessionKey,
         open_in_chat: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        match session.machine.remote_id() {
-            // A create's own open: the attach counts as the create's and the store's focus holds
-            // the new session until its row arrives (create/focus_created.rs).
-            None => self.gx_store_focus_created_session(
-                &session.project_id,
-                &session.session_id,
-                false,
-                Some(match open_in_chat {
-                    true => "chat",
-                    false => "terminal",
-                }),
-                cx,
-            ),
-            Some(_) => {
-                // The same open a remote row's click performs, through the same entry point.
-                let payload = ghostex_gx_core::open_created_remote_session_terminal(
-                    &session.to_sidebar_session_id(),
-                    false,
-                    open_in_chat.then_some("chat"),
-                );
-                self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
-            }
-        }
+        let view = match (open_in_chat, session.machine.is_local()) {
+            (true, _) => Some("chat"),
+            (false, true) => Some("terminal"),
+            (false, false) => None,
+        };
+        self.gx_store_open_created_session(asked, session, false, view, cx);
     }
 }
 

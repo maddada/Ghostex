@@ -126,6 +126,45 @@ static SYNC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static BACKFILL_RUNNING: AtomicBool = AtomicBool::new(false);
 static BG_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 static FORCE_NEXT_SYNC: AtomicBool = AtomicBool::new(false);
+static V2_MIGRATION_ATTEMPTED: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> =
+    OnceLock::new();
+
+fn v2_migration_attempted() -> &'static Mutex<std::collections::HashSet<PathBuf>> {
+    V2_MIGRATION_ATTEMPTED.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
+
+/// Runs the non-destructive v1 -> v2 Find index migration once per store root in the background
+/// while searches continue to be answered immediately (~1ms) from the existing v1 store.
+fn spawn_v2_migration(store_root: PathBuf) {
+    {
+        let Ok(mut attempted) = v2_migration_attempted().lock() else {
+            return;
+        };
+        if !attempted.insert(store_root.clone()) {
+            return;
+        }
+    }
+    let _ = std::thread::Builder::new()
+        .name("ghostex-find-v2-migrate".to_string())
+        .spawn(move || {
+            if !SearchStore::migrate_v1_to_v2(&store_root) {
+                return;
+            }
+            if let Ok(mut guard) = cache().lock() {
+                if let Some(cached) = guard.as_mut() {
+                    if cached.store_root == store_root && cached.store.needs_v2_migration() {
+                        if let Some(v2_store) = SearchStore::open(&store_root) {
+                            cached.store = v2_store;
+                            cached.epoch = cached.epoch.saturating_add(1);
+                            cached.facets_cache.clear();
+                            cached.total_cache.clear();
+                        }
+                    }
+                }
+            }
+            SearchStore::remove_legacy_v1_files(&store_root);
+        });
+}
 
 fn cache() -> &'static Mutex<Option<CachedStore>> {
     CACHE.get_or_init(|| Mutex::new(None))
@@ -223,8 +262,14 @@ fn spawn_answer_backfill(home: PathBuf, cache_root: PathBuf, scope: SessionScope
             let Some(mut store) = SearchStore::open(&cache_root) else {
                 return;
             };
-            store.set_scope(scope);
+            store.set_scope(scope.clone());
             loop {
+                if store.needs_v2_migration() && SearchStore::has_v2(&cache_root) {
+                    if let Some(mut v2) = SearchStore::open(&cache_root) {
+                        v2.set_scope(scope.clone());
+                        store = v2;
+                    }
+                }
                 let stats =
                     store.sync_answer_sources_budgeted(&home, 50, Duration::from_millis(400));
                 if stats.remaining_files == 0 || stats.files_indexed == 0 {
@@ -323,6 +368,9 @@ fn sync_store(
         code: "internalError",
         message: "Could not open the rebuildable search index database.".to_string(),
     })?;
+    if store.needs_v2_migration() {
+        spawn_v2_migration(store_root.clone());
+    }
     store.set_scope(scope.clone());
     let built = SearchIndex::build_scoped(
         &home,
@@ -421,6 +469,7 @@ fn with_store_policy<T>(
             // and serve right away while catching up in the background.
             if let Some(store) = SearchStore::open(&store_root) {
                 if store.has_any_items() {
+                    let needs_migration = store.needs_v2_migration();
                     let prev_epoch = guard.as_ref().map(|prev| prev.epoch).unwrap_or(0);
                     let mut favorites = FavoriteSet::new();
                     favorites.load(&favorites_path);
@@ -442,6 +491,9 @@ fn with_store_policy<T>(
                     let cached = guard.as_mut().expect("installed above");
                     let outcome = action(cached, sync_when_stale);
                     drop(guard);
+                    if needs_migration {
+                        spawn_v2_migration(store_root.clone());
+                    }
                     if sync_when_stale {
                         spawn_background_sync(paths.clone());
                     }
@@ -565,9 +617,10 @@ fn run_nudge_worker() {
             }
             continue;
         }
-        let needs_open = cached_store
-            .as_ref()
-            .is_none_or(|(root, _)| *root != job.cache_root);
+        let needs_open = cached_store.as_ref().is_none_or(|(root, store)| {
+            *root != job.cache_root
+                || (store.needs_v2_migration() && SearchStore::has_v2(&job.cache_root))
+        });
         if needs_open {
             cached_store = SearchStore::open(&job.cache_root).map(|s| (job.cache_root.clone(), s));
         }

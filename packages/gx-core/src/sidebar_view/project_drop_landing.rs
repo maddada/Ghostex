@@ -9,7 +9,7 @@
 //! drew a line. The line now comes from the same writes the drop performs.
 //!
 //! SEE-ALSO: packages/gx-core/src/sidebar_drag/project_move.rs (the writes),
-//! apps/desktop/src/app/native_sidebar/drag.rs (the line).
+//! apps/desktop/src/app/native_sidebar/drop_lines.rs (the line).
 
 use std::collections::{BTreeMap, BTreeSet};
 

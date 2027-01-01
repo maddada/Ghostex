@@ -113,7 +113,7 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
         let detail = if address {
             format!("Sign in on the {agent} sign-in page. Its last page won't load: copy that page's address from the address bar and paste it here, and {goes_out}.")
         } else if touch {
-            format!("Open the sign-in page on this phone and sign in. Paste the code its last page shows, and {goes_out}.")
+            format!("Open the {agent} sign-in page on this phone and sign in. Paste the code its last page shows, and {goes_out}.")
         } else if always_code {
             let browser = if remote {
                 "your browser"
@@ -128,6 +128,14 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
                 "the browser on this computer"
             };
             format!("Finish signing in to {agent} in {browser}. If its last page shows a code, paste it here, and {goes_out}.")
+        };
+        // The computer's own login keeps whichever account is picked, as gxserver's own words say
+        // (server/src/session_chat_agent_sign_in.rs `word_card`).
+        let detail = match computer.as_deref() {
+            Some(computer) => {
+                format!("{detail} The account you pick is the one {agent} uses on {computer}.")
+            }
+            None => detail,
         };
         object.insert("detail".to_string(), Value::from(detail));
         object.insert("title".to_string(), Value::from("Finish signing in"));
@@ -216,6 +224,24 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
             }
         }
     }
+}
+
+/// Sign in on the card of an agent Ghostex can't sign in itself
+/// (server/src/session_chat_agent_sign_in.rs `ACTION_OPEN_TERMINAL`).
+const ACTION_OPEN_TERMINAL: &str = "agentSignInOpenTerminal";
+
+/// The command `answer` asks to run in a terminal when it is that Sign in: the host opens the
+/// terminal in front of the person, as it does for Run in terminal on a code block, instead of
+/// gxserver making one they would have to find.
+pub fn terminal_command(state: &ChatState, answer: &Value) -> Option<String> {
+    if answer["kind"] != "restartAgent" || answer["actionId"] != ACTION_OPEN_TERMINAL {
+        return None;
+    }
+    state.session.terminal_notice.as_ref()?["signIn"]["command"]
+        .as_str()
+        .map(str::trim)
+        .filter(|command| !command.is_empty())
+        .map(str::to_string)
 }
 
 /// Says on Sign in's (and Try again's) answer that it was pressed on another device than the

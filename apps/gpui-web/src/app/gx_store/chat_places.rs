@@ -1,0 +1,1 @@
+../../../../desktop/src/app/gx_store/chat_places.rs

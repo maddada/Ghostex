@@ -29,9 +29,6 @@ pub struct SidebarView {
     /// Every machine tab, this computer first, with the counts its badge draws.
     pub machines: Vec<MachineTabView>,
     pub spaces_enabled: bool,
-    /// When the Active projects list next changes with the clock alone (a project's 8 hours run
-    /// out, `active_projects.rs`); `None` while nothing ends that way.
-    pub active_projects_until_ms: Option<u64>,
     pub spaces: Vec<SpaceView>,
     /// The list is a Space's whose tile shows its first project's icon, so its project headers
     /// draw no icons (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
@@ -45,9 +42,7 @@ pub struct SidebarView {
     pub autopilot_available: bool,
     /// The list shows only the Autopilot rows (`SidebarMode::Autopilot`).
     pub autopilot_mode: bool,
-    /// GBots are on and some computer has one, so the rail draws the GBots button (gbots.rs).
-    pub gbots_available: bool,
-    /// The list shows only the GBots, the rail's GBots space (`SidebarMode::Gbots`).
+    /// The list shows only the GBots: All GBots (`SidebarMode::Gbots`).
     pub gbots_mode: bool,
     /// How the Autopilot rows count, for the Autopilot button's dot.
     pub autopilot_counts: MachineSummary,
@@ -90,6 +85,11 @@ pub struct SidebarView {
     /// Every group of the one list in its order, drawn or not (`merged_order.rs`); empty unless
     /// the list merges every computer's projects. A project drag there is computed against it.
     pub merged_project_rows: Vec<super::merged_order::MergedProjectRow>,
+    /// What Active projects reads of every computer's store, for the Unified sidebar, which has only
+    /// the views (`active_projects.rs`). Empty while Active projects is off.
+    pub active_facts: Arc<super::active_projects::ActiveFacts>,
+    /// When a row that waits outside the list is back at the latest (presentation_store/waiting_rows.rs).
+    pub rows_wait_until_ms: Option<u64>,
 }
 
 /// One copy of a merged project: another computer's, or a second clone here
@@ -192,6 +192,14 @@ impl MachineSummary {
             None => {}
         }
     }
+
+    /// Counts a row, and what the Ghostex AI of the other computers wants, which has no row of its own.
+    pub(crate) fn count_row(&mut self, session: &SessionView) {
+        self.count(session.counted_tile_status());
+        for status in session.row.elsewhere() {
+            self.count(Some(*status));
+        }
+    }
 }
 
 /// The one count a session falls in on a Space or computer tile, the most urgent first: what blocks
@@ -207,7 +215,7 @@ impl MachineSummary {
 /// shell dot. Each session counts once, under its most urgent state, so the hover counts add up to
 /// the sessions behind the dot. This supersedes the overlapping stack of 2026-10-20 on these tiles
 /// only; a folded coordinator row and the chat's pills keep their stacks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TileStatus {
     Approval,
     Failed,
@@ -286,16 +294,47 @@ pub struct GroupView {
     /// One of this project's session groups holds the focused session, so the project draws as
     /// active while it is collapsed and hides them.
     pub holds_active_session_group: bool,
+    /// The project's coordinator while it is the only chat the unfolded project would list, which a
+    /// click on the header then opens (`assemble.rs` `mark_only_coordinators`).
+    pub only_coordinator: Option<String>,
+    /// Unfolding the project would show nothing but its `only_coordinator`, so it stays folded and
+    /// its chevron is dimmed.
+    pub nothing_to_unfold: bool,
+}
+
+impl GroupView {
+    /// Whether the list draws the group folded. `core.collapsed` stays what the user left it at, so
+    /// the project is as they had it once it holds a second chat.
+    pub fn is_folded(&self) -> bool {
+        self.core.collapsed || self.nothing_to_unfold
+    }
+
+    /// Whether the group folds and unfolds, so Collapse All and Expand Previous can act on it.
+    ///
+    /// CDXC:Sidebar 2026-12-30 WHY:
+    /// Ghostex AI's group is in every list and never folds. Counted, it read as open for ever: with
+    /// every project folded by hand the button still said Collapse All and never opened them, and a
+    /// Space holding only Ghostex AI had a lit button that did nothing. The menu's cache asks this
+    /// too (gx_store/sidebar_snapshot.rs), or it would keep a row with the old icon.
+    pub fn can_fold(&self) -> bool {
+        let is_home = (self.core.project_context.as_ref()).is_some_and(|project| project.is_home);
+        !self.nothing_to_unfold && !is_home
+    }
 }
 
 /// The facts a Space decides a group's visibility from (`space_claims_project`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpaceProject {
     pub project_id: String,
     /// A worktree's parent project, whose Space the worktree follows.
     pub parent_project_id: Option<String>,
     /// The project's collection, which a grouped project takes its Space from.
     pub collection_id: Option<String>,
+    /// Home has it, whatever Space's file says it is a member (`home_space.rs`).
+    pub at_home: bool,
+    /// The Space a chat's own line was taken to, or Other, whatever the project's is
+    /// (`placed_chats.rs`).
+    pub moved_to: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,7 +359,9 @@ pub struct GroupCore {
     /// The machine this group belongs to; absent for this computer's groups.
     pub remote_machine: Option<RemoteMachineView>,
     /// The machine's stream is down while its rows are still held, so the group draws faded and
-    /// its terminal rows are not interactive. Never set for this computer's groups.
+    /// its terminal rows are not interactive. Never set for this computer's groups. A project of
+    /// several machines is only while none of them is live; a row says it of its own machine
+    /// (`SessionRow::is_out_of_reach`).
     pub is_stale: bool,
     /// The machines that have this project, for a project the one-list sidebar merged from more
     /// than one machine or took from another machine (`merged.rs`); empty for a project only this
@@ -333,7 +374,30 @@ pub struct GroupCore {
     /// The worktree projects whose sessions this project lists as its own, while Worktree
     /// sessions show in their project is on (`worktree_fold.rs`): the header's Delete Worktree
     /// submenu lists them, and a folded row's menus act on its worktree's project.
-    pub folded_worktrees: Vec<FoldedWorktree>,
+    /// Shared behind an `Arc` so session-only updates to a parent project with hundreds of folded
+    /// worktrees never re-clone every worktree's `ProjectContextView` and icon strings.
+    pub folded_worktrees: Arc<Vec<FoldedWorktree>>,
+    /// The group is a chat on a line of its own (`lanes.rs`).
+    pub lane: Option<LaneView>,
+    /// The one most urgent dot of all its chats, also of those a tag filter leaves out
+    /// (`narrow_column.rs`).
+    pub all: FoldedStatus,
+}
+
+/// What a lane's header draws, where a project's has its icon and its folder's facts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaneView {
+    /// The chat the header stands for, which is not among the group's rows.
+    ///
+    /// CDXC:Islands 2026-12-23 DECISION: User (Q11): a lane's row is its coordinator, so clicking the lane opens the coordinator and it is not listed again among the lane's chats.
+    pub lead: Option<SessionView>,
+    /// The lead's dots; folded, the one most urgent dot of all the lane's chats.
+    pub status: FoldedStatus,
+    /// Something typed and not sent is in the lead, or in one of the chats and the lane is folded.
+    pub draft: bool,
+    /// The user is in one of its chats and the lane is folded.
+    pub holds_focus: bool,
+    pub plan: super::lanes::LanePlan,
 }
 
 /// A worktree project drawn inside its parent project's group (`GroupCore::folded_worktrees`).
@@ -413,8 +477,12 @@ pub struct GroupActionTarget {
 pub struct ProjectContextView {
     pub project_id: String,
     pub path: String,
-    pub icon_data_url: Option<String>,
-    pub discovered_icon_data_url: Option<String>,
+    pub icon_data_url: Option<Arc<str>>,
+    /// The letter or icon chosen for it, which its row draws in place of that picture.
+    pub icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
+    /// The colour chosen for its ghost in Gx Air, which nothing of Gx Max draws.
+    pub ghost_color: Option<String>,
+    pub discovered_icon_data_url: Option<Arc<str>>,
     pub diff_stats: ProjectDiffStats,
     pub worktree: Option<WorktreeView>,
     /// The names of the repos the project's folder covers when it covers several (a folder of
@@ -448,6 +516,10 @@ pub struct ProjectContextView {
     /// Autopilot covers this project (`PresentationProject::autopilot`); `None` hides the menu's
     /// Advanced > Autopilot row.
     pub autopilot: Option<bool>,
+    /// The project is muted by itself (`PresentationProject::muted`).
+    pub muted: bool,
+    /// The project is quiet because its Space is muted.
+    pub muted_by_space: bool,
     /// Issues Workflow's Linear parts are on (a Linear key applies), so a project whose tracker is
     /// Linear offers Create Linear ticket and Link to offers Linear issues and projects.
     pub work_linear: bool,
@@ -495,6 +567,8 @@ pub struct GroupSummary {
     pub question_count: usize,
     /// Rows waiting for approval (the red dot); counted here only, not as questions or attention.
     pub approval_count: usize,
+    /// Rows of a muted project that wait on the user (`SessionRow::waits_muted`).
+    pub muted_waiting: usize,
     pub awake_count: usize,
     /// Rows of any kind whose session is running (not asleep, closed or errored).
     pub running_count: usize,
@@ -521,6 +595,7 @@ impl GroupSummary {
 pub struct SectionView {
     pub id: SectionId,
     pub collapsed: bool,
+    /// The rows that stand on their own (`own_row_count`); its status counts have their own rule.
     pub count: usize,
     pub contains_active_session: bool,
     pub working_count: usize,
@@ -555,7 +630,7 @@ pub enum MachineFold {
     },
     /// One of the other computers' rows under a [`MachineFold::Lead`].
     /// While the lead is folded, `SessionView::nesting.folded` is also `true` so `sections.rs`
-    /// hides it while keeping it in section and group counts.
+    /// hides it while keeping it in the section and group status counts.
     Child {
         /// The lead's fold key, for revealing a folded child row.
         fold_key: String,
@@ -581,6 +656,45 @@ pub struct SessionView {
     /// coordinator closed, or in a worktree project listed on its own): the coordinator's title, which the row's thread
     /// mark names (`sidebar_view/threads.rs` `threads_drawn_apart`). `None` on every other row.
     pub thread_of: Option<String>,
+    /// A coordinator (or Ghostex AI) with a worker under it, at any depth and wherever it is drawn,
+    /// that works: Spaces, computer tabs and folded headers count the row as working then.
+    pub crew_working: bool,
+}
+
+impl SessionView {
+    /// The tile count this row adds: [`SessionRow::counted_tile_status`], or working while only a
+    /// worker under it works.
+    ///
+    /// CDXC:Coordinators 2026-12-28 DECISION:
+    /// User, on issue #3128 (a coordinator had handed out the work and waited, so its row showed the working dot and its Space showed none): one working dot per coordinator on Spaces, computer tabs and folded projects. A coordinator counts as working while any thread under it works, once however many do; its workers still count nothing themselves. What needs the user keeps coming first: red and pink win over it.
+    /// User, on the page that showed it with blue first too (2026-12-30): "when coordinator finishes it's own turn and it has workers working then no need for blue dot on it's space or session blue on coordinator only when it's turn finished AND all it's workers become not working after finishing their work", "ALWAYS no blue on coordinator except as i said above". So its finished turn waits (`SessionRow::hold_finished_turn`) and shows once no worker under it works.
+    /// SEE-ALSO: machines.rs `machine_tab_summary` (the same count for the computers whose list is not built), apps/mobile/app/src/contract/grouping.ts (the phone's twin).
+    pub fn counted_tile_status(&self) -> Option<TileStatus> {
+        with_crew(self.row.counted_tile_status(), self.crew_working)
+    }
+
+    /// Whether a header counts this row as working: its own turn, or a worker under it while the row
+    /// itself wants nothing of the user (`counted_tile_status`).
+    pub fn counted_working(&self) -> bool {
+        self.row.counted_working() || self.works_through_crew()
+    }
+
+    /// Whether a header counts this row's grey dot, which its working one replaces.
+    pub fn counted_background_work(&self) -> bool {
+        self.row.counted_background_work() && !self.works_through_crew()
+    }
+
+    fn works_through_crew(&self) -> bool {
+        self.crew_working && self.row.counted_needs_you().is_none()
+    }
+}
+
+/// `own`, or working in place of nothing and of the grey dot while a worker under the row works.
+pub(crate) fn with_crew(own: Option<TileStatus>, crew_working: bool) -> Option<TileStatus> {
+    match own {
+        None | Some(TileStatus::BackgroundWork) if crew_working => Some(TileStatus::Working),
+        own => own,
+    }
 }
 
 /// A coordinator's tree in the list: its open threads drawn right under it, indented.
@@ -620,6 +734,8 @@ pub struct RowNesting {
     /// On a coordinator row: how many of its older threads are finished (`is_finished_thread`);
     /// when they all are, its older-threads row reads "N finished threads".
     pub finished_threads: u16,
+    /// Every one of its older threads is a subworker, so that row says subworkers.
+    pub older_are_subworkers: bool,
     /// On a coordinator row: its threads whose merged-PR Clean up / Keep offer its banner answers
     /// for all of them at once (server/src/server/work_cleanup_threads.rs).
     pub cleanup_offers: u16,
@@ -662,6 +778,27 @@ pub struct RowNesting {
     pub team_status: FoldedStatus,
 }
 
+impl RowNesting {
+    /// Nothing is drawn above the row that it belongs to, so it is one of the sessions a number in
+    /// the sidebar names (`own_rows.rs`).
+    pub fn is_own_row(&self) -> bool {
+        self.depth == 0
+    }
+
+    /// Draws the row `levels` higher: the rows above it that made those levels are gone.
+    pub(super) fn lift(&mut self, levels: u8) {
+        if levels == 0 {
+            return;
+        }
+        // Level 0 has no line.
+        let up = |lines: u8| (lines >> levels) & !1;
+        self.depth = self.depth.saturating_sub(levels);
+        self.passing_lines = up(self.passing_lines);
+        self.lines_below = up(self.lines_below);
+        self.last_child &= self.depth > 0;
+    }
+}
+
 /// Which status dots a folded coordinator's stack draws, counted as the computer tabs count them
 /// (`group_summary`): a row with a pending question, or a thread waiting on the user, is pink, not
 /// blue.
@@ -678,6 +815,9 @@ pub struct FoldedStatus {
 
 impl FoldedStatus {
     pub(crate) fn add(&mut self, row: &SessionRow) {
+        if row.muted {
+            return;
+        }
         // A thread that is not moving, or failed, is the same red: it needs someone to look (a
         // failed card's own status is that red too, `UnifiedStatus::Failed`).
         if row.awaiting_approval
@@ -701,6 +841,42 @@ impl FoldedStatus {
             self.attention = false;
         }
         self.background_work |= row.shows_background_work();
+        for status in row.elsewhere() {
+            match status {
+                TileStatus::Approval | TileStatus::Failed => self.approval = true,
+                TileStatus::Question => self.question = true,
+                _ => self.attention = true,
+            }
+        }
+    }
+
+    /// The one dot of both.
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self {
+            working: self.working || other.working,
+            attention: self.attention || other.attention,
+            background_work: self.background_work || other.background_work,
+            question: self.question || other.question,
+            approval: self.approval || other.approval,
+        }
+        .most_urgent()
+    }
+
+    /// One dot at most: what waits for the user first, then what runs.
+    pub(crate) fn most_urgent(self) -> Self {
+        let mut one = Self::default();
+        if self.approval {
+            one.approval = true;
+        } else if self.question {
+            one.question = true;
+        } else if self.attention {
+            one.attention = true;
+        } else if self.working {
+            one.working = true;
+        } else {
+            one.background_work = self.background_work;
+        }
+        one
     }
 
     /// Whether the stack draws any dot.
@@ -718,6 +894,10 @@ pub struct ThreadTally {
     pub working: u16,
     /// Sessions under the coordinator, at any depth, stuck on an approval only the user can grant.
     pub approval: u16,
+    /// A worker directly under it waits on something only the user can fix (`worker_needs_you`).
+    pub needs_you: bool,
+    /// A worker under it, at any depth, works (`worker_is_working`).
+    pub crew_working: bool,
 }
 
 /// What a coordinator row's badge shows.
@@ -794,8 +974,16 @@ impl SessionRow {
     ///
     /// CDXC:LeadLinks 2026-11-22 DECISION:
     /// User: a lead session "can be collapsed/expanded in the sidebar, exactly like a coordinator's threads collapse (same control, same remembered state behaviour)", and "its child-count indicator uses exactly the coordinator's icon and style"; "The link icon is reserved for links (PRs, issues, Linear tickets), never for linked sessions." A lead folds from the coordinator's chevron, starts folded on each launch like a coordinator, and shows the crew badge with the coordinator's tones; its row keeps its agent's logo, and it still lists every linked session (no "N older threads" row). This supersedes the 2026-11-20 link-icon badge and always-open tree.
+    ///
+    /// Ghostex AI folds none (CDXC:Chief 2026-12-28 in chief.rs `one_ghostex_ai_row`).
     pub fn folds_threads(&self) -> bool {
-        self.is_coordinator || self.is_lead
+        !self.is_chief && (self.is_coordinator || self.is_lead)
+    }
+
+    /// Whether the row only reports to `coordinator_parent`, which neither started it nor owns it: it
+    /// stands with its own project wherever that one is put (`thread_fold.rs`, `placed_chats.rs`).
+    pub(crate) fn is_only_linked(&self) -> bool {
+        self.lead_linked && !self.is_subworker
     }
 
     /// A coordinator's own thread (not a session linked to a lead): it always shows under its
@@ -811,15 +999,32 @@ impl SessionRow {
     /// shows as the red dot instead.
     ///
     /// CDXC:Coordinators 2026-12-07 DECISION:
-    /// User, of a coordinator's worker rows: "pls show yellow (working) dot for the workers that are running here in the sidebar". A worker row now draws the yellow working dot while its thread works (`worker_is_working`), and only that dot: its idle, done, white, grey, red and pink dots stay hidden. This replaces the "worker rows draw no dot" part (QA "none") of the 2026-12-04 decision; the rest of it stands. That decision: User: "the status dots of the worker threads don't matter and shouldn't be ever surfaced to the user in the sidebar". On the dots page they picked: while a worker waits on something only the user can fix (an approval, a sign-in that stopped working, every account out of usage: what still notifies, `needs_user_only`) its coordinator's row draws the red dot (QB); computer tabs, Spaces and folded headers stop counting workers (QC), working ones included; the phone does the same (QD, apps/mobile/app src/contract/coordinatorTree.ts and grouping.ts), though it does not draw a worker's yellow working dot yet. It replaces the 2026-10-24 folded stack and the 2026-11-15 team dots (issue #618, Q3275) on coordinators; a lead's linked sessions are not workers and keep their stack. The red approval dot (CDXC:SessionStatus 2026-10-27) stays on every row that is not a worker. On the built page (2026-12-05, Q477) they dropped the coordinator's red dot while its red crew badge shows, since the badge already says a thread waits for approval; the dot stays for the other waits (sign-in, used-up accounts), which leave the badge orange or neutral. Of a coordinator idle for 56 minutes with a thread working, which drew no dot or a white one (2026-12-05): "this one should also show yellow dot not white one when it has workers working". So a coordinator's row draws the yellow working dot while it or any worker under it (any depth) works (`crew_working_dot`): it beats the coordinator's own idle, grey, white and done dots, while the red dot (its own, or a worker waiting on the user alone) and its own pink question still win, and a red crew badge keeps the row's own dot.
+    /// User, of a coordinator's worker rows: "pls show yellow (working) dot for the workers that are running here in the sidebar". A worker row now draws the yellow working dot while its thread works (`worker_is_working`), and only that dot: its idle, done, white, grey, red and pink dots stay hidden. This replaces the "worker rows draw no dot" part (QA "none") of the 2026-12-04 decision; the rest of it stands. That decision: User: "the status dots of the worker threads don't matter and shouldn't be ever surfaced to the user in the sidebar". On the dots page they picked: while a worker waits on something only the user can fix (an approval, a sign-in that stopped working, every account out of usage: what still notifies, `needs_user_only`) its coordinator's row draws the red dot (QB); computer tabs, Spaces and folded headers stop counting workers (QC), working ones included (since 2026-12-28 their coordinator counts as working instead, `SessionView::counted_tile_status`); the phone does the same (QD, apps/mobile/app src/contract/coordinatorTree.ts and grouping.ts), though it does not draw a worker's yellow working dot yet. It replaces the 2026-10-24 folded stack and the 2026-11-15 team dots (issue #618, Q3275) on coordinators; a lead's linked sessions are not workers and keep their stack. The red approval dot (CDXC:SessionStatus 2026-10-27) stays on every row that is not a worker. On the built page (2026-12-05, Q477) they dropped the coordinator's red dot while its red crew badge shows, since the badge already says a thread waits for approval; the dot stays for the other waits (sign-in, used-up accounts), which leave the badge orange or neutral. Of a coordinator idle for 56 minutes with a thread working, which drew no dot or a white one (2026-12-05): "this one should also show yellow dot not white one when it has workers working". So a coordinator's row draws the yellow working dot while it or any worker under it (any depth) works (`crew_working_dot`): it beats the coordinator's own idle, grey, white and done dots, while the red dot (its own, or a worker waiting on the user alone) and its own pink question still win, and a red crew badge keeps the row's own dot.
     pub fn is_worker(&self) -> bool {
         self.stays_under_coordinator()
+    }
+
+    /// The user started it themselves: not a coordinator's thread on any computer, and not a session
+    /// that an agent opened. Lists the user picks a chat from show only these.
+    ///
+    /// CDXC:Coordinators 2026-12-05 DECISION: User (Q575): "we need to make sure that workers aren't shown in "closed sessions" list or when searching for a session they need to be fully ignored since they aren't launched by the user themselves". On 2026-12-26: "Only top-level coordinators and sessions". So a coordinator is the user's own unless it stands under another one. `started_by_coordinator` says nothing about it: a handover starts the new top-level coordinator that way.
+    /// SEE-ALSO: server/src/coordinators/user_lists.rs (`ThreadSessions`, the same rule for the lists gxserver makes).
+    pub fn is_users_own(&self) -> bool {
+        !self.is_borrowed_thread()
+            && !self.stays_under_coordinator()
+            && (self.is_coordinator || !(self.started_by_coordinator || self.is_subworker))
     }
 
     /// A worker that counts as working for its coordinator's yellow dot (`crew_working_dot`): its
     /// thread is working, as on the crew badge, or its agent is busy.
     pub(crate) fn worker_is_working(&self) -> bool {
-        self.thread_state.as_deref() == Some("working") || self.activity == "working"
+        !self.muted
+            && (self.thread_state.as_deref() == Some("working") || self.activity == "working")
+    }
+
+    /// A worker that waits on something only the user can fix, for its coordinator's red dot.
+    pub(crate) fn worker_needs_you(&self) -> bool {
+        !self.muted && self.needs_user_only
     }
 
     /// The dots a coordinator row draws in place of its own while a worker under it works
@@ -842,21 +1047,50 @@ impl SessionRow {
         })
     }
 
+    /// Whether a worker under this row can make it count as working (`SessionView::crew_working`):
+    /// a row that folds threads, or Ghostex AI, and no worker itself. An Autopilot supervisor never
+    /// shows working (CDXC:Autopilot 2026-11-26).
+    pub(crate) fn counts_its_crew(&self) -> bool {
+        (self.folds_threads() || self.is_chief)
+            && !self.is_worker()
+            && !self.muted
+            && !self.is_autopilot_supervisor
+    }
+
+    /// Leaves out the blue of the row's finished turn, on the row and in every count, while a worker
+    /// under it works (CDXC:Coordinators 2026-12-28 at `SessionView::counted_tile_status`). A turn
+    /// that stopped to ask the user something keeps its mark, unless a question or an approval
+    /// draws its own dot, which the blue would only stand behind.
+    pub(crate) fn hold_finished_turn(&mut self) {
+        if self.has_unseen_finished_turn() {
+            self.activity = "idle".to_string();
+            self.finished_turn_held = true;
+        }
+    }
+
+    pub(crate) fn has_unseen_finished_turn(&self) -> bool {
+        self.activity == "attention"
+            && (!self.attention_needs_input || self.has_question() || self.awaiting_approval)
+    }
+
     /// Whether the row draws its own status dot: every row but a worker's (`is_worker`), which
     /// draws only the yellow working dot (`shows_worker_working_dot`).
     pub fn shows_status_dot(&self) -> bool {
-        !self.is_worker()
+        !self.muted && !self.is_worker()
     }
 
     /// Whether a worker's row draws the yellow working dot: while its thread works, as on its
     /// coordinator's crew badge (CDXC:Coordinators 2026-12-07 in `is_worker`).
     pub fn shows_worker_working_dot(&self) -> bool {
-        self.is_worker() && self.worker_is_working()
+        !self.muted && self.is_worker() && self.worker_is_working()
     }
 
     /// The header count this row adds (section, project, Space and computer headers): its own
     /// `needs_you`, but a worker only its red dot while it waits on the user alone.
     pub fn counted_needs_you(&self) -> Option<NeedsYou> {
+        if self.muted {
+            return None;
+        }
         if self.is_worker() {
             return self.needs_user_only.then_some(NeedsYou::Approval);
         }
@@ -866,6 +1100,9 @@ impl SessionRow {
     /// The tile count this row adds (Space and computer tiles): its own `tile_status`, but a
     /// worker only its red one while it waits on the user alone.
     pub fn counted_tile_status(&self) -> Option<TileStatus> {
+        if self.muted {
+            return None;
+        }
         if self.is_worker() {
             return self.needs_user_only.then(|| {
                 if self.awaiting_approval {
@@ -878,14 +1115,52 @@ impl SessionRow {
         self.tile_status()
     }
 
+    /// [`Self::ghostex_ai_elsewhere`], which a muted row leaves out like its own dot.
+    pub fn elsewhere(&self) -> &[TileStatus] {
+        if self.muted {
+            &[]
+        } else {
+            &self.ghostex_ai_elsewhere
+        }
+    }
+
+    /// The dot the row draws in place of its own: what the Ghostex AI of another computer wants,
+    /// while that is more urgent than anything this row draws by itself. `team` is what its workers
+    /// need (`RowNesting::team_status`), whose red dot is not in the row's own status.
+    pub fn elsewhere_dot(&self, team: FoldedStatus) -> Option<TileStatus> {
+        let most = *self.elsewhere().first()?;
+        let team = if team.approval {
+            Some(TileStatus::Approval)
+        } else if team.question {
+            Some(TileStatus::Question)
+        } else {
+            team.attention.then_some(TileStatus::Attention)
+        };
+        self.tile_status()
+            .into_iter()
+            .chain(team)
+            .all(|own| most < own)
+            .then_some(most)
+    }
+
     /// Whether a header counts this row as working; never a worker.
     pub fn counted_working(&self) -> bool {
-        !self.is_worker() && self.activity == "working"
+        !self.muted && !self.is_worker() && self.activity == "working"
     }
 
     /// Whether a header counts this row's grey dot; never a worker's.
     pub fn counted_background_work(&self) -> bool {
-        !self.is_worker() && self.shows_background_work()
+        !self.muted && !self.is_worker() && self.shows_background_work()
+    }
+
+    /// A muted row that waits on the user, which no dot says.
+    pub fn waits_muted(&self) -> bool {
+        self.muted
+            && !self.is_worker()
+            && (self.awaiting_approval
+                || self.has_question()
+                || self.has_failed()
+                || (self.activity == "attention" && self.attention_needs_input))
     }
 
     pub fn has_question(&self) -> bool {
@@ -1002,9 +1277,15 @@ pub struct SessionRow {
     /// gxserver's `attention.kind == "needsInput"`: the attention waits on the user (e.g. a
     /// terminal bell or prompt) rather than being a finished turn.
     pub attention_needs_input: bool,
+    /// The user has not seen its finished turn, which no dot says while a worker under it works
+    /// (`hold_finished_turn`): what leaves sessions with news alone leaves this one alone too.
+    pub finished_turn_held: bool,
     /// A background shell or monitor is still running after the agent's turn; drawn as a grey dot
     /// when the row is otherwise idle.
     pub has_background_work: bool,
+    /// A coordinator's chat has news the user has not seen; a quiet blue ring on the row alone, when
+    /// nothing else is there (server/src/coordinators/unseen_news.rs). No header counts it.
+    pub has_unseen_news: bool,
     /// The model change the user picked failed and the messages behind it are held; drawn as a red
     /// dot ahead of every other status.
     pub model_selection_failed: bool,
@@ -1018,6 +1299,9 @@ pub struct SessionRow {
     /// only the user can grant; drawn as the red approval dot ahead of every other status
     /// (CDXC:SessionStatus 2026-10-27 in server/src/session_approval.rs).
     pub awaiting_approval: bool,
+    /// gxserver's `waitSnoozed`: its agent is paused on something the user snoozed. The row's dots
+    /// are quiet already; what may sleep a session asks this too.
+    pub wait_snoozed: bool,
     /// gxserver's `stuckSince`: working with no output for long enough to count as stuck; drawn as
     /// the red dot until it moves again (CDXC:Coordinators 2026-11-05 in
     /// server/src/coordinators/stall.rs).
@@ -1040,6 +1324,8 @@ pub struct SessionRow {
     pub agent_icon: Option<String>,
     /// `terminal`, `browser`, or whatever else a newer daemon publishes.
     pub session_kind: Option<String>,
+    /// A terminal with no agent in it (`ordering.rs` `section_of`).
+    pub is_plain_terminal: bool,
     /// The sidebar's own lifecycle vocabulary: `running`, `sleeping`, `error`, `done`.
     pub lifecycle_state: String,
     /// A Native chat (gxserver's `nonCliMode`). Ghostex stops its idle agent by itself
@@ -1052,15 +1338,26 @@ pub struct SessionRow {
     /// A computer's Chief of Staff (gxserver's `isChief`): pinned first in its group, ahead of
     /// every other pinned row (ordering.rs `sort_pinned`).
     pub is_chief: bool,
+    /// A chat Ghostex AI had before its current one, listed in Earlier Chats while it sleeps.
+    pub is_earlier_chief: bool,
     /// A session in an Autopilot supervisor system project (`autopilotSupervisorProject`), listed
     /// under Main Hub's Autopilot section (`SectionId::Autopilot`).
     pub is_autopilot_supervisor: bool,
+    /// Its project is muted (`PresentationProject::muted`): the row draws no dot and no header,
+    /// Space or computer counts it. What sleeps or closes a chat reads its real state, never this.
+    pub muted: bool,
     /// The one Ghostex AI or Autopilot supervisor row of its computer that reads the computer's
     /// name and draws its icon (chief.rs `name_home_chief_rows`).
     pub named_by_computer: bool,
-    /// A GBot chat Chief of Staff opened (gxserver's `gbotsChat.openedBy`): its row carries a small
-    /// "Chief" tag under the bot (apps/desktop/src/app/native_sidebar/gbots_rows.rs).
+    /// A chat of a GBot (`gbotsChat`): its row wears its agent's logo, not a coordinator's crown
+    /// (apps/desktop/src/app/native_sidebar/icons.rs).
+    pub is_gbots_chat: bool,
+    /// A GBot chat Ghostex AI opened (gxserver's `gbotsChat.openedBy`): its row wears Ghostex AI's
+    /// flower and its tooltip says so.
     pub opened_by_chief: bool,
+    /// A GBot chat the user opened, not Ghostex AI, a routine or another bot: only these can stand
+    /// in for a main chat no computer marked.
+    pub gbots_opened_by_user: bool,
     /// Its GBot's main chat (`gbotsChat.main`), the one the bot's row opens (gbots.rs).
     pub gbots_main: bool,
     /// What its GBot said last in it (`gbotsChat.lastMessage`): the text and, when known, when.
@@ -1076,6 +1373,8 @@ pub struct SessionRow {
     pub effective_tag: Option<String>,
     pub tag_presentation: Option<TagPresentation>,
     pub last_interaction_at: Option<String>,
+    /// When the user last wrote to it (gxserver's `lastUserMessageAt`).
+    pub last_user_message_at: Option<String>,
     pub session_note: Option<String>,
     pub favicon_data_url: Option<String>,
     pub has_composer_draft: bool,
@@ -1089,6 +1388,8 @@ pub struct SessionRow {
     pub rename_failed_title: Option<String>,
     /// When that rename was given up on; a new value is a failure the title shakes for.
     pub rename_failed_at: Option<String>,
+    /// What is being done to it right now, in place of its time.
+    pub work_in_progress: Option<crate::RowWork>,
     /// Inputs of the time-based values), which the renderer formats against its own clock.
     pub timing: SessionTiming,
     /// The session facts only the row's menus and its Copy Details text read.
@@ -1099,6 +1400,11 @@ pub struct SessionRow {
     /// `isMainCoordinator`): its row shows the quiet "Main" tag, and its menu offers no
     /// "Make main coordinator".
     pub is_main_coordinator: bool,
+    /// The main coordinator its own computer picked, also when the project it is drawn in has its
+    /// one main coordinator elsewhere: for a list that draws each computer's projects apart.
+    pub is_computers_main: bool,
+    /// What this coordinator said last (`lastMessage`), and when if known; Gx Air's sidebar shows it.
+    pub last_message: Option<(String, Option<i64>)>,
     /// The coordinator this session is a thread of: on the same machine, or (for a thread a
     /// coordinator started on another computer) the coordinator's machine. A session linked to a
     /// lead (`lead_linked`) carries its lead here, so it nests the same way.
@@ -1106,15 +1412,21 @@ pub struct SessionRow {
     /// gxserver `startedByCoordinator`: a coordinator started it as a thread, also one on another
     /// computer (which leaves `coordinator_parent` empty on this computer's own row).
     pub started_by_coordinator: bool,
+    /// It stays when its coordinator moves to another computer (gxserver `staysOnThisComputer`).
+    pub stays_on_this_computer: bool,
     /// The session leads others through lead links (gxserver `isLead`, server/src/agents/lead_links):
     /// its linked sessions nest under it, folding and counted like a coordinator's threads
     /// (`folds_threads`).
     pub is_lead: bool,
-    /// How many sessions are linked to this lead.
-    pub lead_link_count: u16,
     /// `coordinator_parent` is a lead, not a coordinator: the row is an ordinary session (no Mark
     /// Thread Done) whose menu offers Unlink from its lead.
     pub lead_linked: bool,
+    /// An agent in another session opened it (gxserver `isSubworker`): `coordinator_parent` is that
+    /// session, and it leaves its opener's list once finished (threads.rs `is_finished_thread`).
+    /// Under a coordinator it is a worker (`is_worker`), else an ordinary row (`lead_linked`).
+    ///
+    /// CDXC:SubworkerSessions 2026-12-24 SEE-ALSO: the user's decision in server/src/agents/subworker_links/mod.rs; apps/mobile/app/src/contract/coordinatorTree.ts (the phone's twin).
+    pub is_subworker: bool,
     /// A thread's state: `waiting`, `working`, `finished`, `sleeping`, `closed` or `done`.
     pub thread_state: Option<String>,
     /// A coordinator's threads on other computers, which the list nests under it from those
@@ -1133,6 +1445,13 @@ pub struct SessionRow {
     /// The project a coordinator's thread runs in, when the list draws it under a coordinator of
     /// another project (`thread_fold.rs`): the row's project line.
     pub thread_project: Option<String>,
+    /// Whether the session's computer is out of reach, on a row whose group may say otherwise: a
+    /// project on several computers (`merged.rs`), a row the user put in another project's group
+    /// (`placed_chats.rs`). `None` when the group's `is_stale` says it.
+    pub is_out_of_reach: Option<bool>,
+    /// On Ghostex AI's one row: what the Ghostex AI of each other computer wants, the most urgent
+    /// first (chief.rs `one_ghostex_ai_row`).
+    pub ghostex_ai_elsewhere: Vec<TileStatus>,
     /// The worktree the session runs in, when its parent project's group lists it
     /// (`worktree_fold.rs`); `None` everywhere else, a worktree's own group included.
     pub worktree: Option<RowWorktree>,
@@ -1149,9 +1468,6 @@ pub struct SessionRow {
     /// Every PR, GitHub issue and Linear ticket the session is linked to, in every project
     /// (server/src/session_links/); `None` when it has none and nothing to suggest.
     pub links: Option<super::links::SessionLinks>,
-    /// Present when this session is a fork of another conversation (gxserver's
-    /// `forkedFromSessionId`), used to offer Bring Back to Parent in its session menu (Q5394).
-    pub forked_from_session_id: Option<String>,
 }
 
 /// What a row's context menu, hover actions and Copy Details need beyond what it draws.
@@ -1184,6 +1500,8 @@ pub struct SessionMenuFacts {
     /// A remote row publishes whether its machine can do these; a local daemon row always can.
     pub can_schedule_delayed_send: bool,
     pub can_toggle_close_after_done: bool,
+    /// Its main session's Side chats pill lists it; the session lists do not.
+    pub is_side_chat: bool,
 }
 
 /// The daemon's or the host's Delayed Send, as the row shows it.
@@ -1211,6 +1529,9 @@ pub struct SessionTiming {
     /// `created_ms` standing in when absent.
     pub sidebar_order_at_ms: Option<i64>,
     pub last_interaction_ms: Option<i64>,
+    /// When its attention began, or the newest activity of a side chat that waits; `None` while
+    /// neither is known. What Active projects counts a wait from (`active_projects.rs`).
+    pub waiting_since_ms: Option<i64>,
     pub working_started_ms: Option<i64>,
     pub snoozed_until_ms: Option<i64>,
     pub quota_resets_at_ms: Option<i64>,
@@ -1227,6 +1548,13 @@ impl SessionRow {
             (&self.key, &self.coordinator_parent),
             (Some(key), Some(parent)) if key.machine != parent.machine
         )
+    }
+
+    /// When the user last wrote to it, in milliseconds.
+    pub fn user_wrote_ms(&self) -> Option<i64> {
+        self.last_user_message_at
+            .as_deref()
+            .and_then(super::text::parse_iso_ms)
     }
 
     /// The compact countdown a row draws instead of its relative time, at the host's clock.
@@ -1290,6 +1618,10 @@ pub struct SpaceView {
     pub approval_count: usize,
     /// Rows with the red failed dot, not waiting for approval ([`TileStatus::Failed`]).
     pub failed_count: usize,
+    /// Every project in it is muted: no dots, and a crossed bell.
+    pub muted: bool,
+    /// How many of a muted Space's chats wait on the user, said only on its hover card.
+    pub muted_waiting: usize,
     /// A hidden Space, in the row only while Show hidden is on, and drawn dimmed there.
     pub hidden: bool,
     /// For a Space of another workspace this window shows too (Settings > Workspaces > Show
@@ -1395,6 +1727,8 @@ mod tests {
                 total,
                 working,
                 approval,
+                needs_you: false,
+                crew_working: working > 0,
             },
             ..RowNesting::default()
         }

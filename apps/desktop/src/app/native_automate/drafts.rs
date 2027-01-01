@@ -6,7 +6,8 @@ use super::model::{
     AutomationDefinition, AutomationExecutionMode, AutomationReportTo, AutomationReportToOptions,
     AutomationSchedule,
 };
-use chrono::{DateTime, Datelike as _, Local, NaiveDateTime, TimeZone as _, Timelike as _, Utc};
+use crate::app::helpers::clock;
+use chrono::{DateTime, Datelike as _, Local, TimeZone as _, Timelike as _, Utc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SchedulePreset {
@@ -254,7 +255,7 @@ impl AutomationDraft {
             run_at: String::new(),
             schedule_mode: ScheduleMode::Repeat,
             schedule_preset: SchedulePreset::Every15m,
-            schedule_time: "09:00".to_string(),
+            schedule_time: clock::shown("09:00"),
             setup_command: String::new(),
             timer_amount: "30".to_string(),
             timer_unit: TimerUnit::Minutes,
@@ -354,10 +355,10 @@ impl AutomationDraft {
                 draft.schedule_mode = ScheduleMode::Date;
             }
             AutomationSchedule::Weekly { days, time, .. } => {
-                draft.schedule_time = time.clone();
+                draft.schedule_time = clock::shown(time);
                 draft.weekly_day = days.first().copied().unwrap_or(1).min(6) as usize;
             }
-            AutomationSchedule::Daily { time, .. } => draft.schedule_time = time.clone(),
+            AutomationSchedule::Daily { time, .. } => draft.schedule_time = clock::shown(time),
             AutomationSchedule::Cron { expression, .. } => {
                 draft.cron_expression = expression.clone();
             }
@@ -582,10 +583,7 @@ pub(crate) fn describe_schedule(schedule: &AutomationSchedule) -> String {
         AutomationSchedule::Once { run_at } => format!(
             "Once on {}",
             parse_iso(run_at)
-                .map(|at| at
-                    .with_timezone(&Local)
-                    .format("%-m/%-d/%Y, %-I:%M:%S %p")
-                    .to_string())
+                .map(|at| clock::moment(&at.with_timezone(&Local), "%-m/%-d/%Y, {time}"))
                 .unwrap_or_else(|| "Invalid Date".to_string())
         ),
         AutomationSchedule::Interval { every_ms } => {
@@ -612,16 +610,17 @@ pub(crate) fn describe_schedule(schedule: &AutomationSchedule) -> String {
                 }
             }
         }
-        AutomationSchedule::Daily { time, .. } => format!("Daily at {time}"),
+        AutomationSchedule::Daily { time, .. } => format!("Daily at {}", clock::shown(time)),
         AutomationSchedule::Weekly { days, time, .. } if is_weekdays(days) => {
-            format!("Weekdays at {time}")
+            format!("Weekdays at {}", clock::shown(time))
         }
         AutomationSchedule::Weekly { days, time, .. } => format!(
-            "Weekly {} at {time}",
+            "Weekly {} at {}",
             WEEKDAYS
                 .get(days.first().copied().unwrap_or(0) as usize)
                 .copied()
-                .unwrap_or("Weekly")
+                .unwrap_or("Weekly"),
+            clock::shown(time)
         ),
         AutomationSchedule::Cron { expression, .. } => expression.clone(),
         AutomationSchedule::Event {
@@ -732,40 +731,28 @@ fn iso_string(at: DateTime<Utc>) -> String {
 /// `toDatetimeLocalValue`, written with a space instead of the `T` a browser picker hides.
 fn iso_to_local_input(value: &str) -> String {
     parse_iso(value)
-        .map(|at| {
-            at.with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(|at| clock::moment(&at.with_timezone(&Local), "%Y-%m-%d {time}"))
         .unwrap_or_default()
 }
 
-/// `datetimeLocalToIso`: accepts `YYYY-MM-DD HH:MM` or the `T` form, seconds optional.
+/// `datetimeLocalToIso`: accepts `YYYY-MM-DD HH:MM` or the `T` form, seconds optional, and
+/// `YYYY-MM-DD 1:30 PM`.
 pub(crate) fn local_input_to_iso(value: &str) -> Option<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let naive = [
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%dT%H:%M",
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%dT%H:%M:%S",
-    ]
-    .into_iter()
-    .find_map(|format| NaiveDateTime::parse_from_str(trimmed, format).ok())?;
+    let naive = clock::parse_date_and_time(trimmed)?;
     Local
         .from_local_datetime(&naive)
         .earliest()
         .map(|at| iso_string(at.with_timezone(&Utc)))
 }
 
-/// A `HH:MM` wall time (`TIME_PATTERN`), padded when typed as `9:05`.
+/// The `HH:MM` wall time a schedule is saved with, from what was typed: `9:05`, `13:30` or `1:30 PM`.
 fn valid_time(value: &str) -> Option<String> {
-    let (hour, minute) = value.trim().split_once(':')?;
-    let hour: u32 = hour.trim().parse().ok()?;
-    let minute: u32 = minute.trim().parse().ok()?;
-    (hour <= 23 && minute <= 59).then(|| format!("{hour:02}:{minute:02}"))
+    // machine-time: gxserver reads it.
+    ghostex_i18n::clock::parse(value).map(|(hour, minute)| format!("{hour:02}:{minute:02}"))
 }
 
 /// The IANA name `Intl.DateTimeFormat().resolvedOptions().timeZone` reports, read from the

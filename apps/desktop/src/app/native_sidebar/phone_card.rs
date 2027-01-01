@@ -2,13 +2,15 @@
 //! a time, in this order.
 //!
 //! 1. **Update Ghostex on your phone**: a phone that connected runs an app too old for current
-//!    over-the-air updates (iPhone or Android before 12.5.0). Get the update opens the App Store
-//!    (iPhone) or the Android download; Dismiss keeps quiet about that version.
+//!    over-the-air updates (`updates_reach_since`), whichever of the user's phones it is. Get the
+//!    update opens the App Store (iPhone) or the Android download; Dismiss keeps quiet about that
+//!    version.
 //! 2. **Follow this on your phone**: an agent needed the user while they were in another app, and
 //!    no phone is paired. Connect a Phone opens the Connect a Phone window; Not now hides it. After
 //!    two answers it never comes back on this computer.
-//! 3. **Connect a Phone**: a slim entry while no phone is paired, so pairing is never only a ☰
-//!    menu row or Settings > Devices. Its × hides it for good (the ☰ menu keeps its row).
+//!
+//! Connect phone itself is in the last row of the Getting started card while no phone is paired
+//! (getting_started/), so pairing is never only a ☰ menu row or Settings > Devices.
 //!
 //! CDXC:RemotePairing 2026-12-06 DECISION:
 //! User (approved Q5 `phone_pairing_push`): bring Connect a Phone back somewhere visible while no
@@ -16,7 +18,12 @@
 //! tell the owner of a phone app that can no longer get over-the-air updates to update it from the
 //! store. The cards are drawn inside the sidebar (never a window of their own) and follow the card
 //! wording rule. The star card (github_star.rs) shares the spot: the update and away cards come
-//! before it, the slim entry after it, so only one card shows.
+//! before it, so only one card shows.
+//!
+//! CDXC:RemotePairing 2026-12-24 DECISION:
+//! User (Q2573, "Every phone that can't get fixes"): the update card follows the oldest app that
+//! still gets fixes, and an old phone is not hidden by a newer one. Supersedes the fixed 12.5.0 of
+//! 2026-12-06, which stayed behind when later releases changed what an update can reach.
 //!
 //! The answers are per computer: one small file in Ghostex's state folder. The web build reads
 //! nothing of this computer and never shows them.
@@ -31,24 +38,41 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-/// Phone apps before this version run an over-the-air runtime main no longer publishes to.
-const CURRENT_RUNTIME_SINCE: (u64, u64, u64) = (12, 5, 0);
+/// The first iPhone and Android app that current over-the-air updates reach: the release whose apps
+/// have the runtime main publishes to. The release after one with a new phone runtime moves it (the
+/// release skill, "Move the phone update card").
+const IPHONE_UPDATES_SINCE: (u64, u64, u64) = (14, 1, 0);
+const ANDROID_UPDATES_SINCE: (u64, u64, u64) = (14, 1, 0);
+
+fn updates_reach_since(os: &str) -> (u64, u64, u64) {
+    if os == "ios" {
+        IPHONE_UPDATES_SINCE
+    } else {
+        ANDROID_UPDATES_SINCE
+    }
+}
 /// How many times the "Follow this on your phone" card may be answered on one computer.
 const AWAY_CARD_LIMIT: u32 = 2;
 /// How long the card trusts its last `/api/pairedDevices` answer.
 const PAIRED_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How long a failed ask (gxserver still starting) waits before the next one.
+#[cfg(not(ghostex_web))]
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct PhoneCardAnswers {
-    /// The × on the Connect a Phone entry.
+    /// The × beside Connect phone.
     connect_hidden: bool,
     /// How many times the away card was answered (Connect a Phone or Not now).
     away_shown: u32,
-    /// Per phone OS, the app version whose update card was dismissed.
+    /// Per phone OS, the app versions whose update card was dismissed.
+    update_dismissed_versions: BTreeMap<String, BTreeSet<String>>,
+    /// What Ghostex up to 14.1.0 saved: only the last version dismissed per phone OS.
     update_dismissed: BTreeMap<String, String>,
 }
 
@@ -64,13 +88,13 @@ struct CardState {
     away_pending: bool,
 }
 
+/// Shared by every window, so whatever changes it redraws them all (`refresh_windows`).
 static STATE: Mutex<Option<CardState>> = Mutex::new(None);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PhoneCard {
     Update { os: String, version: String },
     Away,
-    Connect,
 }
 
 fn with_state<R>(change: impl FnOnce(&mut CardState) -> R) -> R {
@@ -170,8 +194,12 @@ fn pick_card(paired: &Value, answers: &PhoneCardAnswers, away_pending: bool) -> 
         .find_map(|app| {
             let os = app["os"].as_str()?;
             let version = app["appVersion"].as_str()?;
-            let old = parse_version(version)? < CURRENT_RUNTIME_SINCE;
-            let dismissed = answers.update_dismissed.get(os).map(String::as_str) == Some(version);
+            let old = parse_version(version)? < updates_reach_since(os);
+            let dismissed = answers.update_dismissed.get(os).map(String::as_str) == Some(version)
+                || answers
+                    .update_dismissed_versions
+                    .get(os)
+                    .is_some_and(|versions| versions.contains(version));
             (old && !dismissed).then(|| PhoneCard::Update {
                 os: os.to_string(),
                 version: version.to_string(),
@@ -180,16 +208,14 @@ fn pick_card(paired: &Value, answers: &PhoneCardAnswers, away_pending: bool) -> 
     if outdated.is_some() {
         return outdated;
     }
-    let has_phone = paired["devices"]
+    (!has_phone(paired) && away_pending && answers.away_shown < AWAY_CARD_LIMIT)
+        .then_some(PhoneCard::Away)
+}
+
+fn has_phone(paired: &Value) -> bool {
+    paired["devices"]
         .as_array()
-        .is_some_and(|devices| devices.iter().any(is_phone));
-    if has_phone {
-        return None;
-    }
-    if away_pending && answers.away_shown < AWAY_CARD_LIMIT {
-        return Some(PhoneCard::Away);
-    }
-    (!answers.connect_hidden).then_some(PhoneCard::Connect)
+        .is_some_and(|devices| devices.iter().any(is_phone))
 }
 
 /// An agent session went into attention: while Ghostex was not in front, the away card may show
@@ -217,7 +243,7 @@ fn open_store(os: &str) {
     let url = if os == "ios" {
         crate::app::window::connect_device_modal::GHOSTEX_IPHONE_INSTALL_URL
     } else {
-        crate::app::window::connect_device_modal::GHOSTEX_ANDROID_INSTALL_URL
+        crate::app::window::connect_device_modal::GHOSTEX_ANDROID_APK_URL
     };
     if let Err(error) = gpui_open_external_http_url(url) {
         log::warn!("Could not open {url}: {error}");
@@ -234,20 +260,25 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        match self.current_phone_card(cx)? {
-            PhoneCard::Connect => None,
-            card => Some(self.phone_card(card, appearance, cx)),
-        }
+        let card = self.current_phone_card(cx)?;
+        Some(self.phone_card(card, appearance, cx))
     }
 
-    /// The slim Connect a Phone entry, while no phone is paired: after the star card.
-    pub(crate) fn render_native_sidebar_connect_phone_entry(
-        &self,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> Option<AnyElement> {
-        (self.current_phone_card(cx)? == PhoneCard::Connect)
-            .then(|| self.connect_phone_entry(appearance, cx))
+    /// Whether [`Self::render_native_sidebar_phone_notice`] has a card to show.
+    pub(super) fn phone_notice_due(&self, cx: &mut gpui::Context<Self>) -> bool {
+        self.current_phone_card(cx).is_some()
+    }
+
+    /// Whether Connect phone has its place at the sidebar's bottom (getting_started/): no phone is
+    /// paired yet, as far as this computer knows.
+    pub(super) fn native_sidebar_offers_phone(&self, cx: &mut gpui::Context<Self>) -> bool {
+        let _ = self.current_phone_card(cx);
+        with_state(|state| {
+            state
+                .paired
+                .as_ref()
+                .is_some_and(|paired| !has_phone(paired))
+        })
     }
 
     fn current_phone_card(&self, cx: &mut gpui::Context<Self>) -> Option<PhoneCard> {
@@ -271,16 +302,36 @@ impl GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     fn ask_paired_devices(&self, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let result =
-                crate::app::gx_store::gx_rpc(None, "/api/pairedDevices", serde_json::json!({}))
-                    .await;
-            with_state(|state| {
-                state.asking = false;
-                if let Ok(paired) = result {
-                    state.paired = Some(paired);
+            // A failed ask is asked again from here: a still window draws nothing that would.
+            let paired = loop {
+                let asked =
+                    crate::app::gx_store::gx_rpc(None, "/api/pairedDevices", serde_json::json!({}));
+                if let Ok(paired) = asked.await {
+                    break paired;
                 }
+                cx.background_executor().timer(RETRY_AFTER).await;
+                if this.upgrade().is_none() {
+                    // Another window may ask instead.
+                    with_state(|state| state.asking = false);
+                    return;
+                }
+            };
+            // The same card as before redraws nothing.
+            let changed = with_state(|state| {
+                state.asking = false;
+                let answers = state.answers.clone().flatten();
+                let card =
+                    |paired: &Value| pick_card(paired, answers.as_ref()?, state.away_pending);
+                let changed = state.paired.as_ref().and_then(card) != card(&paired)
+                    || state.paired.as_ref().map(has_phone) != Some(has_phone(&paired));
+                state.paired = Some(paired);
+                // The answer may have taken several asks.
+                state.asked_at = Some(std::time::Instant::now());
+                changed
             });
-            let _ = this.update(cx, |_, cx| cx.notify());
+            if changed {
+                let _ = this.update(cx, |_, cx| cx.refresh_windows());
+            }
         })
         .detach();
     }
@@ -289,7 +340,7 @@ impl GhostexGpuiApp {
     fn ask_paired_devices(&self, _cx: &mut gpui::Context<Self>) {}
 
     /// Opens the Connect a Phone window, the way the ☰ menu's row does.
-    fn open_connect_phone(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn open_connect_phone(&mut self, cx: &mut gpui::Context<Self>) {
         self.dispatch_native_sidebar_ui(
             serde_json::json!({ "type": "sidebarAction", "action": "remoteSetup" }),
             cx,
@@ -302,8 +353,6 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let scale = appearance.scale;
-        let insets = self.native_sidebar_side_insets(scale);
         let (title, detail, primary_label, secondary_label) = match &card {
             PhoneCard::Update { os, .. } if os == "ios" => (
                 "Update Ghostex on your iPhone",
@@ -330,8 +379,67 @@ impl GhostexGpuiApp {
         };
         let primary_card = card.clone();
         let secondary_card = card;
+        self.native_sidebar_card(
+            "native-sidebar-phone-card",
+            icon,
+            title,
+            detail,
+            [
+                super::github_star::card_button(
+                    "native-sidebar-phone-card-open",
+                    primary_label,
+                    primary_icon,
+                    true,
+                    appearance,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    cx.stop_propagation();
+                    match &primary_card {
+                        PhoneCard::Update { os, version } => {
+                            open_store(os);
+                            dismiss_update(os, version);
+                        }
+                        _ => {
+                            finish_away();
+                            app.open_connect_phone(cx);
+                        }
+                    }
+                    cx.refresh_windows();
+                })),
+                super::github_star::card_button(
+                    "native-sidebar-phone-card-dismiss",
+                    secondary_label,
+                    None,
+                    false,
+                    appearance,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    match &secondary_card {
+                        PhoneCard::Update { os, version } => dismiss_update(os, version),
+                        _ => finish_away(),
+                    }
+                    cx.refresh_windows();
+                })),
+            ],
+            appearance,
+        )
+    }
+
+    /// A card docked at the sidebar's bottom: an icon and title, one or two sentences, two buttons.
+    pub(super) fn native_sidebar_card(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        title: impl Into<gpui::SharedString>,
+        detail: impl Into<gpui::SharedString>,
+        buttons: [gpui::Stateful<gpui::Div>; 2],
+        appearance: &SidebarAppearance,
+    ) -> AnyElement {
+        let scale = appearance.scale;
+        let insets = self.native_sidebar_side_insets(scale);
         v_flex()
-            .id("native-sidebar-phone-card")
+            .id(id)
             .flex_shrink_0()
             .ml(px(insets.left))
             .mr(px(insets.right))
@@ -348,17 +456,22 @@ impl GhostexGpuiApp {
             .text_size(px(12.0 * scale))
             .child(
                 h_flex()
+                    .items_start()
                     .gap(px(7.0 * scale))
-                    .child(titlebar_svg_icon(icon, 13.0 * scale, appearance.foreground))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .pt(px(3.0 * scale))
+                            .child(titlebar_svg_icon(icon, 13.0 * scale, appearance.foreground)),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
                             .text_size(px(12.5 * scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(appearance.foreground)
-                            .child(title),
+                            .child(title.into()),
                     ),
             )
             .child(
@@ -366,7 +479,7 @@ impl GhostexGpuiApp {
                     .mt(px(3.0 * scale))
                     .pl(px(20.0 * scale))
                     .text_color(appearance.muted)
-                    .child(detail),
+                    .child(detail.into()),
             )
             .child(
                 h_flex()
@@ -374,101 +487,35 @@ impl GhostexGpuiApp {
                     .pl(px(20.0 * scale))
                     .gap(px(6.0 * scale))
                     .flex_wrap()
-                    .child(
-                        super::github_star::card_button(
-                            "native-sidebar-phone-card-open",
-                            primary_label,
-                            primary_icon,
-                            true,
-                            appearance,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            cx.stop_propagation();
-                            match &primary_card {
-                                PhoneCard::Update { os, version } => {
-                                    open_store(os);
-                                    dismiss_update(os, version);
-                                }
-                                _ => {
-                                    finish_away();
-                                    app.open_connect_phone(cx);
-                                }
-                            }
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        super::github_star::card_button(
-                            "native-sidebar-phone-card-dismiss",
-                            secondary_label,
-                            None,
-                            false,
-                            appearance,
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.stop_propagation();
-                            match &secondary_card {
-                                PhoneCard::Update { os, version } => dismiss_update(os, version),
-                                _ => finish_away(),
-                            }
-                            cx.notify();
-                        })),
-                    ),
+                    .children(buttons),
             )
             .into_any_element()
     }
+}
 
-    fn connect_phone_entry(
-        &self,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let scale = appearance.scale;
-        self.native_sidebar_bottom_bar_row(
-            "native-sidebar-connect-phone",
-            "modals/settings/device-mobile.svg",
-            "Connect a Phone",
-            4.0,
-            true,
-            appearance,
-        )
-        .on_click(cx.listener(|app, _, _, cx| {
-            cx.stop_propagation();
-            app.open_connect_phone(cx);
-        }))
-        .child(
-            div()
-                .id("native-sidebar-connect-phone-hide")
-                .size(px(20.0 * scale))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-                .cursor_pointer()
-                .hover(|button| button.bg(appearance.hover))
-                .tooltip(|window, cx| {
-                    crate::app::screenshot_mode::tooltip("Hide (still in the ☰ menu)")
-                        .build(window, cx)
-                })
-                .on_click(cx.listener(|_, _, _, cx| {
-                    cx.stop_propagation();
-                    change_answers(|answers| answers.connect_hidden = true);
-                    cx.notify();
-                }))
-                .child(titlebar_svg_icon(
-                    "titlebar/x.svg",
-                    11.0 * scale,
-                    appearance.muted,
-                )),
-        )
-        .into_any_element()
-    }
+/// Connect phone was hidden once the Getting started steps were gone, or on the bar before them.
+pub(super) fn connect_hidden() -> bool {
+    with_state(|state| {
+        state
+            .answers
+            .get_or_insert_with(read_answers)
+            .as_ref()
+            .is_none_or(|answers| answers.connect_hidden)
+    })
+}
+
+pub(super) fn hide_connect() {
+    change_answers(|answers| answers.connect_hidden = true);
 }
 
 fn dismiss_update(os: &str, version: &str) {
     let (os, version) = (os.to_string(), version.to_string());
     change_answers(move |answers| {
-        answers.update_dismissed.insert(os, version);
+        answers
+            .update_dismissed_versions
+            .entry(os)
+            .or_default()
+            .insert(version);
     });
 }
 

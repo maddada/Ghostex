@@ -5,7 +5,7 @@ use super::super::super::fields::{settings_note_row, settings_section};
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
 use super::data::{flag, list, text};
-use super::look::{agent_icon, agent_label, app_icon, cell, has_way, nav_row, view_header};
+use super::look::{agent_icon, agent_label, app_icon, brings, cell, has_way, nav_row, view_header};
 use super::view::View;
 use gpui::{AnyElement, Context, Div, SharedString};
 
@@ -25,7 +25,13 @@ impl ConnectorsTab {
                 .map(|agent| (workspace, agent))
         });
         let Some((workspace, agent)) = found else {
-            let header = view_header(p, agent_icon("", 30.0, p), "Agent", "", cx);
+            let header = view_header(
+                p,
+                agent_icon("", 30.0, p),
+                ghostex_i18n::tr("Agent"),
+                "",
+                cx,
+            );
             if let Some(section) = settings_section(
                 p,
                 "",
@@ -49,7 +55,7 @@ impl ConnectorsTab {
         let subtitle = if account.is_empty() {
             reach.to_string()
         } else {
-            format!("{account} · {reach}")
+            format!("{account} · {}", ghostex_i18n::tr(reach))
         };
         let header = view_header(
             p,
@@ -61,7 +67,7 @@ impl ConnectorsTab {
         let rows = list(&workspace, "rows");
         let own: Vec<AnyElement> = rows
             .iter()
-            .filter(|row| has_way(cell(row, &agent), "claudeAi"))
+            .filter(|row| brings(cell(row, &agent)))
             .map(|row| {
                 let service = text(row, "service");
                 let (target, pick) = (workspace_id.to_string(), service.clone());
@@ -70,7 +76,9 @@ impl ConnectorsTab {
                     SharedString::from(format!("connectors-agent-app-{service}")),
                     Some(app_icon(&service, 18.0, p)),
                     text(row, "name"),
-                    Some(if flag(row, "inHub") {
+                    Some(if !has_way(cell(row, &agent), "claudeAi") {
+                        "Signed in for this workspace".to_string()
+                    } else if flag(row, "inHub") {
                         "On claude.ai · also shared by Ghostex".to_string()
                     } else {
                         "On claude.ai".to_string()
@@ -105,8 +113,9 @@ impl ConnectorsTab {
             p,
             "In its own settings",
             (!settings_path.is_empty()).then(|| {
-                crate::app::screenshot_mode::masked_string(format!(
-                    "From {settings_path}. Ghostex never edits it."
+                crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_args(
+                    "From {path}. Ghostex never edits it.",
+                    &[("path", &settings_path)],
                 ))
                 .into()
             }),

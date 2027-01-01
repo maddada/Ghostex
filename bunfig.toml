@@ -1,0 +1,4 @@
+# A new package version waits 10 days, as tooling/check-package-age.mjs asks. Versions already in the
+# lockfile still install.
+[install]
+minimumReleaseAge = 864000

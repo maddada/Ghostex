@@ -16,8 +16,8 @@ use crate::transcript::noise::{
 use crate::transcript::side_question::fold_side_questions;
 use crate::transcript::tool_fold::fold_tool_messages;
 use crate::transcript::turns::{
-    completed_work_render_items, final_assistant_message_ids, summary_mode_turns,
-    wakes_settled_agent, CompletedWorkTurn, RenderItem, SummaryModeTurn,
+    completed_work_render_items, final_assistant_message_ids, prompt_turns, wakes_settled_agent,
+    CompletedWorkTurn, PromptTurn, RenderItem,
 };
 
 pub fn normalize_chat_transcript(messages: &[ChatRow]) -> Vec<ChatRow> {
@@ -28,9 +28,10 @@ pub fn normalize_chat_transcript(messages: &[ChatRow]) -> Vec<ChatRow> {
         &normalize_local_command_messages(&ordered),
     ));
     let with_images = normalize_image_transcript_messages(&with_commands);
-    crate::transcript::compaction::hide_automatic_commands(fold_compaction_pairs(
+    let folded = crate::transcript::compaction::hide_automatic_commands(fold_compaction_pairs(
         &fold_model_effort_pairs(&drop_hidden_messages(&with_images)),
-    ))
+    ));
+    crate::transcript::sounds::lift_sounds(folded)
 }
 
 /// A row that woke the agent after its reply opens a new turn, so it is not transparent: the tool
@@ -109,11 +110,11 @@ pub fn completed_chat_work(turn: &CompletedWorkTurn, deferred: Option<&[ChatRow]
         }
         None => turn.work.clone(),
     };
-    // A thread's Live page leaves the fold (`partition_completed_work`), so the calls around it
+    // What a thread sent to the Inbox leaves the fold (`partition_completed_work`), so the calls around it
     // are one card there.
     fold_messages(
         &join_late_results(normalize_chat_transcript(&rows)),
-        &crate::transcript::published_pages::is_published_page_row,
+        &crate::transcript::step_lines::is_placed_row,
     )
 }
 
@@ -152,7 +153,7 @@ pub struct TranscriptProjection {
     pub rendered: Vec<ChatRow>,
     pub items: Vec<RenderItem>,
     pub final_ids: Vec<String>,
-    pub summary_turns: Vec<SummaryModeTurn>,
+    pub prompt_turns: Vec<PromptTurn>,
     /// Rows that keep their place in the turns but draw nothing (`hide_redone_forms`).
     pub hidden_rows: Vec<String>,
     /// The ids of the rows of the response still running, from its start
@@ -162,22 +163,24 @@ pub struct TranscriptProjection {
     pub live_ids: Vec<String>,
     /// The user rows that reached the agent mid-response (`turns::mid_response_rows`).
     pub mid_response: std::collections::HashSet<String>,
+    /// The failed calls Ghostex tried again, each one line (`api_error_tries.rs`).
+    pub tries: Vec<crate::transcript::api_error_tries::Tries>,
 }
 
 /// The one pass every renderer starts from.
 ///
 /// `interacted_message_ids` is the inline-diff opt-out React passed; the native projection always
 /// hands it an empty list, exactly as the TypeScript default did. `grouped` is Agent work Reduced
-/// or Quiet outside the Summary view (`completed_work_render_items`); in a `coordinator`'s chat the
-/// prompts Ghostex typed open no Summary turn (`internal_wake.rs`).
+/// or Quiet (`completed_work_render_items`). The prompts Ghostex typed open no turn on the
+/// minimap (`internal_wake.rs`).
 pub fn project_chat_transcript(
     messages: &[ChatRow],
     working: bool,
     interacted_message_ids: &[String],
     live_side_question: Option<&str>,
     grouped: bool,
-    coordinator: bool,
 ) -> TranscriptProjection {
+    let open = crate::transcript::api_errors::open_failure(messages).map(|row| row.id.as_str());
     let mut normalized = normalize_chat_transcript(messages);
     let hidden_rows = crate::transcript::question_forms::hide_redone_forms(&mut normalized);
     if let Some(question) = live_side_question {
@@ -189,23 +192,24 @@ pub fn project_chat_transcript(
         working,
         interacted_message_ids,
         grouped,
-        coordinator,
+        open,
     )
 }
 
 /// [`project_chat_transcript`] for one stretch of the list after a settled prefix
 /// (`transcript/settled.rs`), which the prefix's redone forms are stripped from as well. Hands back
 /// the forms this stretch itself redoes beside its projection: those strip the prefix too, so the
-/// caller can only use the stretch alone when there are none.
+/// caller can only use the stretch alone when there are none. `open` is the whole list's failed call
+/// the error card stands for (`api_errors::open_failure`).
 pub(crate) fn project_chat_segment(
     messages: &[ChatRow],
     working: bool,
     prior_redone: &[(String, String)],
     grouped: bool,
-    coordinator: bool,
+    open: Option<&str>,
 ) -> (TranscriptProjection, Vec<(String, String)>) {
     let (projection, own, _) =
-        project_chat_segment_with(messages, working, prior_redone, None, grouped, coordinator);
+        project_chat_segment_with(messages, working, prior_redone, None, grouped, open);
     (projection, own)
 }
 
@@ -217,7 +221,7 @@ pub(crate) fn project_chat_segment_with(
     prior_redone: &[(String, String)],
     live_side_question: Option<&str>,
     grouped: bool,
-    coordinator: bool,
+    open: Option<&str>,
 ) -> (TranscriptProjection, Vec<(String, String)>, bool) {
     use crate::transcript::question_forms::{redone_forms, strip_redone_forms};
     let mut normalized = normalize_chat_transcript(messages);
@@ -230,7 +234,7 @@ pub(crate) fn project_chat_segment_with(
         crate::transcript::side_question::hide_newest_side_question(&mut normalized, question)
     });
     (
-        project_normalized(normalized, hidden_rows, working, &[], grouped, coordinator),
+        project_normalized(normalized, hidden_rows, working, &[], grouped, open),
         own,
         hid,
     )
@@ -242,8 +246,9 @@ fn project_normalized(
     working: bool,
     interacted_message_ids: &[String],
     grouped: bool,
-    coordinator: bool,
+    open: Option<&str>,
 ) -> TranscriptProjection {
+    let (normalized, tries) = crate::transcript::api_error_tries::fold_tries(normalized, open);
     // Read before the late results move: a message that landed mid-response has the time of the
     // result right before it.
     let mid_response = crate::transcript::turns::mid_response_rows(&normalized);
@@ -270,11 +275,12 @@ fn project_normalized(
     TranscriptProjection {
         live_ids,
         items,
-        summary_turns: summary_mode_turns(&rendered, &final_ids, working, coordinator),
+        prompt_turns: prompt_turns(&rendered, &final_ids, working),
         final_ids,
         normalized,
         rendered,
         hidden_rows,
         mid_response,
+        tries,
     }
 }

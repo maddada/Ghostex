@@ -142,9 +142,18 @@ pub struct FrameSlot {
     shown: AtomicBool,
     /// A frame larger than Chromium's 1x1 placeholder came (`drew_page`).
     drew: AtomicBool,
+    /// The latest GPU frame could not be drawn, so the page shows an old picture or none
+    /// (`note_lost_frame`).
+    lost: AtomicBool,
+    /// Unpremultiply Chromium's premultiplied BGRA pixels on CPU paints so GPUI's straight-alpha
+    /// polychrome sprite shader composites translucent pages without double-darkening.
+    unpremultiply_cpu: AtomicBool,
 }
 
 impl FrameSlot {
+    pub fn set_unpremultiply_cpu(&self, enabled: bool) {
+        self.unpremultiply_cpu.store(enabled, Ordering::Release);
+    }
     fn state(&self) -> std::sync::MutexGuard<'_, SlotState> {
         self.state
             .lock()
@@ -201,6 +210,18 @@ impl FrameSlot {
         self.drew.load(Ordering::Acquire)
     }
 
+    /// A frame came that could not be kept (`gpu_frames/`). Wakes the element, whose blank page
+    /// check (app/element/blank_page.rs) looks whether the page gets over it.
+    pub(super) fn note_lost_frame(&self) {
+        self.lost.store(true, Ordering::Release);
+        self.wake();
+    }
+
+    /// The page has no picture, or none of what it shows now.
+    pub fn picture_missing(&self) -> bool {
+        !self.drew_page() || self.lost.load(Ordering::Acquire)
+    }
+
     /// Changes with every frame pushed.
     pub fn generation(&self) -> u64 {
         self.pushed.load(Ordering::Relaxed)
@@ -211,6 +232,7 @@ impl FrameSlot {
         self.pushed.fetch_add(1, Ordering::Relaxed);
         let (width, height) = frame.size();
         self.note_drawn(width, height);
+        self.lost.store(false, Ordering::Release);
         {
             let mut state = self.state();
             state.gpu = Some(frame);
@@ -221,13 +243,57 @@ impl FrameSlot {
     }
 
     /// Where a `<select>` popup is drawn over the view, in frame pixels; `None` when it closed.
-    /// The GPU path reads it to place the popup's own frame (`popup_rect`).
+    /// The GPU path reads it to place the popup's own frame (`popup_rect`). When closing, releases
+    /// retained CPU popup/composited buffers and GPU popup textures immediately instead of waiting
+    /// for the next view paint.
     pub fn set_popup(&self, popup: Option<Rect>) {
-        let mut state = self.state();
-        if popup.is_none() {
-            state.popup_pixels = None;
+        let closing = popup.is_none();
+        let (had_popup, dropped_popup_pixels, dropped_composited) = {
+            let mut guard = self.state();
+            let state = &mut *guard;
+            if closing {
+                let prev_popup = state.popup.take();
+                let popup_pixels = state.popup_pixels.take();
+                let had = prev_popup.is_some() || popup_pixels.is_some();
+                let mut old_composited = None;
+                let restored_size = if let (Some(view_only), Some(frame)) =
+                    (state.view_only.as_ref(), state.cpu.as_mut())
+                    && !Arc::ptr_eq(&frame.bgra, view_only)
+                    && view_only.len() == frame.width as usize * frame.height as usize * 4
+                {
+                    old_composited = Some(std::mem::replace(&mut frame.bgra, view_only.clone()));
+                    Some((frame.width, frame.height))
+                } else {
+                    None
+                };
+                if let Some((width, height)) = restored_size {
+                    if let Some(rect) = prev_popup
+                        .as_ref()
+                        .and_then(|rect| FrameRect::clipped(rect, width, height))
+                    {
+                        state.note_dirty(rect);
+                    } else {
+                        state.whole = true;
+                        state.dirty.clear();
+                    }
+                    if !state.latest_is_gpu {
+                        state.fresh = true;
+                    }
+                }
+                (had, popup_pixels, old_composited)
+            } else {
+                state.popup = popup;
+                (false, None, None)
+            }
+        };
+        drop(dropped_popup_pixels);
+        drop(dropped_composited);
+        if closing {
+            super::gpu_frames::clear_popup(self);
+            if had_popup {
+                self.wake();
+            }
         }
-        state.popup = popup;
     }
 
     pub fn popup_rect(&self) -> Option<Rect> {
@@ -243,21 +309,31 @@ impl FrameSlot {
         width: u32,
         height: u32,
     ) {
-        self.pushed.fetch_add(1, Ordering::Relaxed);
         if type_ == PaintElementType::VIEW {
+            self.pushed.fetch_add(1, Ordering::Relaxed);
             self.note_drawn(width, height);
         }
-        {
+        let unpremultiply = self.unpremultiply_cpu.load(Ordering::Acquire);
+        let should_wake = {
             let mut state = self.state();
             if type_ == PaintElementType::VIEW {
-                state.paint_view(dirty_rects, buffer, width, height);
+                state.paint_view(dirty_rects, buffer, width, height, unpremultiply);
+                state.latest_is_gpu = false;
+                state.fresh = true;
+                true
+            } else if state.popup.is_some() {
+                self.pushed.fetch_add(1, Ordering::Relaxed);
+                state.paint_popup(buffer, width, height, unpremultiply);
+                state.latest_is_gpu = false;
+                state.fresh = true;
+                true
             } else {
-                state.paint_popup(buffer, width, height);
+                false
             }
-            state.latest_is_gpu = false;
-            state.fresh = true;
+        };
+        if should_wake {
+            self.wake();
         }
-        self.wake();
     }
 
     /// The frame to draw, when one came since the last take; `whole` asks for the whole CPU frame
@@ -302,10 +378,62 @@ impl FrameSlot {
         }
     }
 
+    /// Whether this slot (or `gpu_frames`) currently retains a CPU/GPU frame or popup buffer.
+    pub fn has_retained_frame(&self) -> bool {
+        let has_slot = {
+            let state = self.state();
+            state.cpu.is_some()
+                || state.view_only.is_some()
+                || state.gpu.is_some()
+                || state.popup_pixels.is_some()
+                || state.popup.is_some()
+        };
+        has_slot || super::gpu_frames::has_entry(self)
+    }
+
+    /// Releases retained CPU and GPU frame buffers while keeping the slot live for future paints
+    /// (used when a hidden windowless page exceeds the idle eviction timeout). Preserves `drew`,
+    /// `shown`, `lost`, and `latest_is_gpu` so `blank_page.rs` never mistakes a normal
+    /// post-eviction repaint for a broken GPU page. Clears `woken` while holding the state lock so
+    /// subsequent late frames or post-show repaints are never dropped.
+    /// Returns true if any CPU/GPU frame or popup buffer was released.
+    pub fn evict(&self) -> bool {
+        let (had_frame, cpu, view_only, gpu, popup_pixels) = {
+            let mut state = self.state();
+            let had = state.cpu.is_some()
+                || state.view_only.is_some()
+                || state.gpu.is_some()
+                || state.popup_pixels.is_some()
+                || state.popup.is_some();
+            let cpu = state.cpu.take();
+            let view_only = state.view_only.take();
+            let gpu = state.gpu.take();
+            let popup_pixels = state.popup_pixels.take();
+            state.popup = None;
+            state.dirty.clear();
+            state.whole = true;
+            state.fresh = false;
+            self.woken.store(false, Ordering::Release);
+            (had, cpu, view_only, gpu, popup_pixels)
+        };
+        drop(cpu);
+        drop(view_only);
+        drop(gpu);
+        drop(popup_pixels);
+        let evicted_gpu = super::gpu_frames::evict(self);
+        had_frame || evicted_gpu
+    }
+
     /// Forgets every frame (the page went off screen for good, or is closing).
     pub fn clear(&self) {
-        let mut state = self.state();
-        *state = SlotState::default();
+        let old = {
+            let mut state = self.state();
+            let old = std::mem::take(&mut *state);
+            self.woken.store(false, Ordering::Release);
+            old
+        };
+        drop(old);
+        super::gpu_frames::evict(self);
     }
 }
 
@@ -325,7 +453,14 @@ impl SlotState {
         }
     }
 
-    fn paint_view(&mut self, dirty_rects: Option<&[Rect]>, buffer: &[u8], width: u32, height: u32) {
+    fn paint_view(
+        &mut self,
+        dirty_rects: Option<&[Rect]>,
+        buffer: &[u8],
+        width: u32,
+        height: u32,
+        unpremultiply: bool,
+    ) {
         let len = width as usize * height as usize * 4;
         let same_size = self
             .cpu
@@ -349,11 +484,17 @@ impl SlotState {
             let target = Arc::make_mut(view_only);
             for rect in &rects {
                 copy_rect(target, width, buffer, width, *rect, (rect.x, rect.y));
+                if unpremultiply {
+                    unpremultiply_bgra_rect(target, width, *rect);
+                }
             }
         } else {
             let target = Arc::make_mut(view_only);
             target.clear();
             target.extend_from_slice(&buffer[..len]);
+            if unpremultiply {
+                unpremultiply_bgra_slice(target);
+            }
             self.whole = true;
             self.dirty.clear();
         }
@@ -392,12 +533,19 @@ impl SlotState {
         self.composite_popup();
     }
 
-    fn paint_popup(&mut self, buffer: &[u8], width: u32, height: u32) {
+    fn paint_popup(&mut self, buffer: &[u8], width: u32, height: u32, unpremultiply: bool) {
+        if self.popup.is_none() {
+            return;
+        }
         let len = width as usize * height as usize * 4;
         if buffer.len() < len {
             return;
         }
-        self.popup_pixels = Some((width, height, buffer[..len].to_vec()));
+        let mut pixels = buffer[..len].to_vec();
+        if unpremultiply {
+            unpremultiply_bgra_slice(&mut pixels);
+        }
+        self.popup_pixels = Some((width, height, pixels));
         self.composite_popup();
     }
 
@@ -487,6 +635,60 @@ pub fn set_accelerated_paint_hook(hook: AcceleratedPaintHook) {
     let _ = ACCELERATED_PAINT_HOOK.set(hook);
 }
 
+/// Converts premultiplied BGRA pixels inside `rect` to straight alpha in place.
+///
+/// CDXC:Extensions 2026-12-30 WHY:
+/// Chromium's offscreen renderer emits premultiplied BGRA (`c * a`), whereas GPUI's polychrome
+/// sprite shaders (`gpui_wgpu` `fs_poly_sprite`, `gpui_windows` `polychrome_sprite_fragment`,
+/// `gpui_apple` `polychrome_sprite_fragment`) expect straight alpha and multiply RGB by alpha
+/// again when blending. Without unpremultiplying transparent pages, translucent cards over the
+/// app wallpaper darkened (`a^2` instead of `a`). Opaque (`255`) and clear (`0`) pixels skip
+/// division completely.
+fn unpremultiply_bgra_rect(pixels: &mut [u8], stride_pixels: u32, rect: FrameRect) {
+    let row_bytes = rect.width as usize * 4;
+    for row in 0..rect.height as usize {
+        let offset = ((rect.y as usize + row) * stride_pixels as usize + rect.x as usize) * 4;
+        let Some(slice) = pixels.get_mut(offset..offset + row_bytes) else {
+            return;
+        };
+        unpremultiply_bgra_slice(slice);
+    }
+}
+
+fn unpremultiply_bgra_slice(pixels: &mut [u8]) {
+    for px in pixels.chunks_exact_mut(4) {
+        let a = px[3];
+        if a != 0 && a != 255 {
+            let a32 = a as u32;
+            let half = a32 / 2;
+            px[0] = (((px[0] as u32) * 255 + half) / a32).min(255) as u8;
+            px[1] = (((px[1] as u32) * 255 + half) / a32).min(255) as u8;
+            px[2] = (((px[2] as u32) * 255 + half) / a32).min(255) as u8;
+        }
+    }
+}
+
 pub(crate) fn accelerated_paint_hook() -> Option<AcceleratedPaintHook> {
     ACCELERATED_PAINT_HOOK.get().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unpremultiply_bgra_restores_translucent_white_and_preserves_opaque_and_clear() {
+        // rgba(255, 255, 255, 31/255) premultiplied -> [31, 31, 31, 31]
+        let mut pixels = vec![
+            31, 31, 31, 31, // translucent white card (#ffffff1f)
+            0, 0, 0, 0, // fully transparent
+            10, 20, 30, 255, // fully opaque
+            64, 32, 16, 128, // half alpha -> ~128, 64, 32
+        ];
+        unpremultiply_bgra_slice(&mut pixels);
+        assert_eq!(&pixels[0..4], &[255, 255, 255, 31]);
+        assert_eq!(&pixels[4..8], &[0, 0, 0, 0]);
+        assert_eq!(&pixels[8..12], &[10, 20, 30, 255]);
+        assert_eq!(&pixels[12..16], &[128, 64, 32, 128]);
+    }
 }

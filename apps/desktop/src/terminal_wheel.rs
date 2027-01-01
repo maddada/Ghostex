@@ -20,6 +20,30 @@ const NEUTRAL_DISCRETE_MULTIPLIER: f32 = 3.0;
 #[cfg(target_os = "windows")]
 const WHEEL_PAGESCROLL: u32 = u32::MAX;
 
+/// How many of `ScrollDelta::Lines`'s lines one notch of a mouse wheel is. A wheel with finer steps
+/// sends a notch in parts. 0 on macOS, which speeds a wheel up and slows it down itself: there every
+/// event counts.
+pub(crate) fn lines_per_notch(sideways: bool) -> f32 {
+    #[cfg(target_os = "windows")]
+    {
+        let (lines, chars) = windows::system_wheel_settings();
+        let lines = if sideways { chars } else { lines };
+        lines.max(1) as f32
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = sideways;
+        if cfg!(ghostex_web) {
+            1.0
+        } else if cfg!(target_os = "macos") {
+            0.0
+        } else {
+            // gpui_linux's SCROLL_LINES.
+            3.0
+        }
+    }
+}
+
 /// A wheel event in ghostty's terms.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WheelScroll {

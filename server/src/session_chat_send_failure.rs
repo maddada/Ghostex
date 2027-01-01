@@ -33,7 +33,7 @@ pub(crate) const SEND_FAILURE_KEY: &str = "sessionChatSendFailure";
 pub(crate) const HELD_ON_CLOSED_SESSION_KEY: &str = "sessionChatHeldOnClosedSession";
 /// What the dot's tooltip says about a row held on a closed session.
 pub(crate) const HELD_ON_CLOSED_SESSION_REASON: &str =
-    "A message is waiting for this session to be opened again.";
+    "Open this chat again to send a waiting message.";
 
 /// A held row shows its reason after this long (`WAIT_REASON_SHOWN_AFTER_MS`); the dot follows.
 const HELD_ON_CLOSED_DOT_AFTER: Duration = Duration::from_secs(60);
@@ -310,13 +310,15 @@ pub(crate) fn session_send_failure(session: &Value) -> Option<SendFailure> {
 /// What the sidebar's red dot says: the failed send, or the row held on a closed session.
 pub(crate) fn session_send_failure_dot(session: &Value) -> Option<String> {
     session_send_failure(session)
-        .map(|failure| failure.reason)
+        .map(|failure| {
+            ghostex_gx_chat_core::composer::delivery_words::not_sent_words(&failure.reason).sentence
+        })
         .or_else(|| {
             session
                 .pointer(&format!("/runtimeSettings/{HELD_ON_CLOSED_SESSION_KEY}"))
                 .and_then(Value::as_str)
                 .filter(|reason| !reason.is_empty())
-                .map(str::to_string)
+                .map(|_| HELD_ON_CLOSED_SESSION_REASON.to_string())
         })
 }
 
@@ -508,7 +510,7 @@ async fn record_failed_row(state: &AppState, row: FailedRow) {
         &crate::resume_lookup::home_dir(),
     )
     .await;
-    let next = if running {
+    let next = if offers_retry(running, &row.reason) {
         SendFailureNext::RetryOrFix
     } else if never_had_a_conversation(&session) {
         SendFailureNext::StartAgain
@@ -542,6 +544,13 @@ async fn record_failed_row(state: &AppState, row: FailedRow) {
     }
     notify_once(state, &row.project_id, &row.session_id, &session, &failure);
     publish(state, &row.project_id, &row.session_id);
+}
+
+/// Whether the card leads with Retry. A message a Native agent accepted and never recorded
+/// (session_chat_native_watch.rs) always does: nothing is wrong with the agent that a restart would
+/// fix, and right after a crash it may not be running again yet when the row is made.
+fn offers_retry(running: bool, reason: &str) -> bool {
+    running || reason == crate::session_chat_native_watch::NOT_RECORDED
 }
 
 /// Whether the session's agent never named a conversation (no id and no transcript path), as when
@@ -636,7 +645,7 @@ fn notify_once(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|title| !title.is_empty())
-        .unwrap_or("Session")
+        .unwrap_or("Chat")
         .to_string();
     let inserted = insert_notification_feed_row(
         &db,
@@ -646,7 +655,10 @@ fn notify_once(
             kind: NOTIFICATION_FEED_KIND_SEND_FAILED,
             title,
             subtitle,
-            body: bounded_notification_body(&format!("Message not sent. {}", failure.reason)),
+            body: bounded_notification_body(
+                &ghostex_gx_chat_core::composer::delivery_words::not_sent_words(&failure.reason)
+                    .sentence,
+            ),
             agent_name: notification_agent_icon(session),
             attention_event_id: None,
         },
@@ -663,6 +675,65 @@ fn publish(state: &AppState, project_id: &str, session_id: &str) {
     crate::session_chat_options::session_chat_terminal_notice_publisher(
         state, project_id, session_id,
     )();
+}
+
+/// Clears the session's send-failure card, red dot and notification when any of `prompt_ids`
+/// matches the active failure record, or when the active failure record came from a queued prompt
+/// (non-empty `prompt_id`) and no `failed` row remains in the session's queue.
+///
+/// Leaves direct-send failures with an empty `prompt_id` untouched when an unrelated queue row is
+/// removed or retried.
+pub(crate) fn clear_send_failure_for_prompt(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) {
+    let prompt_ids = [prompt_id.to_string()];
+    if let Ok(db) = open_gxserver_database(&state.paths) {
+        clear_send_failure_for_prompts_with_db(state, &db, project_id, session_id, &prompt_ids);
+    }
+}
+
+/// Same as [`clear_send_failure_for_prompt`], batched for multiple prompt IDs on a caller's DB
+/// connection.
+pub(crate) fn clear_send_failure_for_prompts_with_db(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    prompt_ids: &[String],
+) {
+    if prompt_ids.is_empty() {
+        return;
+    }
+    let active_prompt_id = registry()
+        .lock()
+        .ok()
+        .and_then(|registry| {
+            registry
+                .cards
+                .get(&card_key(project_id, session_id))
+                .map(|failure| failure.prompt_id.clone())
+        })
+        .or_else(|| {
+            DomainRepository::new(db, state.metadata.server_id.as_str())
+                .get_session(project_id, session_id)
+                .ok()
+                .flatten()
+                .and_then(|session| session_send_failure(&session))
+                .map(|failure| failure.prompt_id)
+        });
+    let Some(active_prompt_id) = active_prompt_id else {
+        return;
+    };
+    if active_prompt_id.is_empty() {
+        return;
+    }
+    let matches = prompt_ids.iter().any(|id| id == &active_prompt_id);
+    if matches || !crate::session_chat_queue::has_failed_prompts_in(db, project_id, session_id) {
+        clear_send_failure(state, project_id, session_id);
+    }
 }
 
 /// The user dealt with it, or it stopped being true: the card, the dot and the bell's row go.
@@ -786,16 +857,14 @@ fn settle_held_on_closed(state: &AppState) {
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     for ((project_id, session_id), prompt_id, due) in held {
-        let lifecycle = repository
-            .get_session(&project_id, &session_id)
+        let session = repository
+            .get_shared_session(&project_id, &session_id)
             .ok()
-            .flatten()
-            .and_then(|session| {
-                session
-                    .get("lifecycleState")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
+            .flatten();
+        let lifecycle = session
+            .as_deref()
+            .and_then(|session| session.get("lifecycleState"))
+            .and_then(Value::as_str);
         let snapshot = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
             &db,
             &project_id,
@@ -803,7 +872,7 @@ fn settle_held_on_closed(state: &AppState) {
         );
         let resolved = is_resolved_coordinator_thread(&db, &project_id, &session_id);
         let waiting = !resolved
-            && lifecycle.as_deref().is_some_and(|state| state != "running")
+            && lifecycle.is_some_and(|state| state != "running")
             && snapshot
                 .queue
                 .iter()
@@ -816,7 +885,15 @@ fn settle_held_on_closed(state: &AppState) {
                     .remove(&(project_id.clone(), session_id.clone()));
             }
             publisher.publish_marker(&project_id, &session_id, HELD_ON_CLOSED_SESSION_KEY, None);
-        } else if due {
+        } else if due
+            // This runs every second, and a write that finds the mark there still makes every
+            // other writer wait for its turn.
+            && !session.is_some_and(|session| {
+                session["runtimeSettings"]
+                    .get(HELD_ON_CLOSED_SESSION_KEY)
+                    .is_some()
+            })
+        {
             publisher.publish_marker(
                 &project_id,
                 &session_id,
@@ -876,6 +953,7 @@ async fn retire_rows_the_transcript_recorded(state: &AppState) {
 /// Whether the agent's transcript records the text of the queue row `prompt_id` since the row was
 /// made: the message reached the agent, whatever its row says. `only_failed` asks it of a row
 /// that says it failed alone (a row still waiting its turn has not been typed).
+#[crate::one_copy]
 async fn transcript_recorded_row(
     state: &AppState,
     project_id: &str,
@@ -930,6 +1008,7 @@ async fn transcript_recorded_row(
 /// message (`retire_rows_the_transcript_recorded`), but that pass runs on a clock, and a Retry
 /// pressed before it typed the message a second time. Every Retry (the row's own, the card's, and
 /// Send now on a failed row) asks the transcript first.
+#[crate::one_copy]
 pub(crate) async fn retire_instead_of_retry(
     state: &AppState,
     project_id: &str,
@@ -943,6 +1022,8 @@ pub(crate) async fn retire_instead_of_retry(
     params.insert("projectId".to_string(), json!(project_id));
     params.insert("sessionId".to_string(), json!(session_id));
     params.insert("promptId".to_string(), json!(prompt_id));
+    // The agent has it: queued suggestions are not brought back (suggestion_queue.rs).
+    params.insert("delivered".to_string(), json!(true));
     let _ = crate::session_chat_queue::handle_session_chat_queue_endpoint(
         &state.paths,
         state.metadata.server_id.as_str(),
@@ -1021,6 +1102,61 @@ pub(crate) async fn answer_card_action(
         &session_id,
         &failure.prompt_id,
     ))
+}
+
+/// Try again on the card of an agent that did not start has started it again: the message that
+/// failed with that start waits for the new one, the way its own Retry would have it.
+pub(crate) async fn resend_after_start(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    resend_matching_failure(state, project_id, session_id, |failure| {
+        failure.next == SendFailureNext::StartAgain
+    })
+    .await
+}
+
+pub(crate) fn should_resend_after_account_switch(failure: &SendFailure, was_removed: bool) -> bool {
+    failure.reason.contains("was removed from Ghostex")
+        || (was_removed && failure.next == SendFailureNext::StartAgain)
+}
+
+/// After a user switches a chat off a removed account (or onto this computer's login), retry a
+/// failed message whose reason was that removed account (or a startup failure while on the removed
+/// account), checking the transcript first so nothing is ever sent twice.
+pub(crate) async fn resend_after_account_switch(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    was_removed: bool,
+) -> Result<(), DomainStateError> {
+    resend_matching_failure(state, project_id, session_id, |failure| {
+        should_resend_after_account_switch(failure, was_removed)
+    })
+    .await
+}
+
+async fn resend_matching_failure(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    matches: impl Fn(&SendFailure) -> bool,
+) -> Result<(), DomainStateError> {
+    let prompt_id = registry().lock().ok().and_then(|registry| {
+        registry
+            .cards
+            .get(&card_key(project_id, session_id))
+            .filter(|failure| matches(failure))
+            .map(|failure| failure.prompt_id.clone())
+    });
+    let Some(prompt_id) = prompt_id else {
+        return Ok(());
+    };
+    if retire_instead_of_retry(state, project_id, session_id, &prompt_id).await {
+        return Ok(());
+    }
+    retry_row(state, project_id, session_id, &prompt_id)
 }
 
 fn retry_row(
@@ -1144,6 +1280,13 @@ mod tests {
     }
 
     #[test]
+    fn a_message_the_agent_never_recorded_always_offers_retry() {
+        let lost = crate::session_chat_native_watch::NOT_RECORDED;
+        assert!(offers_retry(false, lost) && offers_retry(true, lost));
+        assert!(!offers_retry(false, "The agent is not running."));
+    }
+
+    #[test]
     fn the_card_carries_the_logged_reason_and_keeps_its_time() {
         let notice = send_failed_notice(&failure(SendFailureNext::RetryOrFix));
         assert_eq!(notice.title, "Message not sent");
@@ -1206,7 +1349,7 @@ mod tests {
         );
         assert_eq!(
             session_send_failure_dot(&session).as_deref(),
-            Some(failure(SendFailureNext::Fix).reason.as_str())
+            Some("The agent was busy and couldn't take your message. Try again.")
         );
     }
 

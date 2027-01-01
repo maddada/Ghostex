@@ -2,6 +2,7 @@
 //!
 //! CDXC:ScreenshotMode 2026-12-16 WHY: the titlebar popups (Start, Git, Open in, Browser, Help, Updates, Extensions) draw their rows with these builders, not through `GpuiContextMenu`, and the rows show command previews (`API_KEY=…`, `ssh user@host`), branch names and home paths. Every row label, preview and value is masked here, so a new popup row cannot skip Broadcast mode; the row's action keeps the real value.
 
+use ghostex_gx_core::menu_letters::MenuLetter;
 use gpui::{
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div, img,
     prelude::FluentBuilder as _, px, rgb,
@@ -13,9 +14,15 @@ use gpui_component::{
     v_flex,
 };
 
-use super::*;
+use crate::app::actions::*;
+use crate::app::consts::*;
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::titlebar_panels::*;
+use crate::app::native_sidebar::project_status::commit_lines;
 use crate::app::screenshot_mode::masked_string;
-use crate::*;
 
 pub(crate) fn titlebar_popup_standard_menu_row(
     icon_path: &'static str,
@@ -201,20 +208,12 @@ pub(crate) fn titlebar_popup_git_changes_menu_row(
     titlebar_popup_git_status_menu_row(
         TITLEBAR_ICON_CODE,
         "Changes".to_string(),
-        h_flex()
-            .gap(px(6.0))
-            .flex_shrink_0()
-            .text_size(px(12.0))
-            .child(
-                div()
-                    .text_color(titlebar_popup_git_additions_color())
-                    .child(format!("+{additions}")),
-            )
-            .child(
-                div()
-                    .text_color(titlebar_popup_git_deletions_color())
-                    .child(format!("\u{2212}{deletions}")),
-            ),
+        commit_lines(additions, deletions, 12.0, |lines| lines.to_string()).unwrap_or_else(|| {
+            div()
+                .text_size(px(12.0))
+                .text_color(titlebar_popup_git_section_label_color())
+                .child(ghostex_i18n::tr("None"))
+        }),
         false,
     )
 }
@@ -320,7 +319,11 @@ pub(crate) fn titlebar_popup_git_value_text(value: String, disabled: bool) -> im
         .child(masked_string(value))
 }
 
-pub(crate) fn titlebar_popup_git_action_menu_row(row: GpuiTitlebarGitMenuRow) -> impl IntoElement {
+pub(crate) fn titlebar_popup_git_action_menu_row(
+    row: GpuiTitlebarGitMenuRow,
+    letter: Option<MenuLetter>,
+) -> impl IntoElement {
+    let letter = letter.filter(|_| !row.disabled);
     let icon_path = titlebar_git_action_icon_path(row.action);
     let icon_color = if row.disabled {
         titlebar_popup_git_disabled_icon_color()
@@ -361,6 +364,10 @@ pub(crate) fn titlebar_popup_git_action_menu_row(row: GpuiTitlebarGitMenuRow) ->
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .child(masked_string(row.label)),
+        )
+        .children(
+            menu_row_key(letter, None)
+                .map(|key| menu_key_cell(key, titlebar_popup_menu_foreground(), 1.0)),
         )
 }
 

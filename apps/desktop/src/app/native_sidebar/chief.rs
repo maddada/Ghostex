@@ -6,7 +6,8 @@
 //! CDXC:Chief 2026-11-08 DECISION:
 //! User (Q1734, Q1735, Q1740, Q1743, Q1747): "own row but under spaces bar please (stays static while switching space)", with the Ghostex flower; "ask which agent on first open"; the menu's Close is "Disable Extension", which turns the extension off (hides the row, stops the agent, keeps its chat and memory); with computers combined "this computer's row plus a count", whose "+N" unfolds the other computers' Chief rows the way a coordinator's threads fold.
 //! CDXC:Chief 2026-11-08 DECISION:
-//! User (Q1911, Q1910, Q1991, Q1993): the row is now the header of the home project (gx-core `home_headers`, drawn by project_header.rs in the project header's place): its click opens Chief's chat, its chevron folds the home's sessions, its menu is Chief's items over the project's own (Move to Space included). With computers combined the homes are one list under this one header, each other computer's chat with its chip (Q1993, gx-core merged.rs). Resting on the row opens its card beside the sidebar (Q1991, window/main_hub_card.rs). The row under the Spaces bar stays only for a computer with no home project (an older gxserver) and in the Unified sidebar. New Chat and Change Agent ask first (window/chief_new_chat_modal.rs).
+//! User (Q1911, Q1910, Q1991, Q1993): the row is now the header of the home project (gx-core `home_headers`, drawn by project_header.rs in the project header's place): its click opens Chief's chat, its chevron folds the home's sessions, its menu is Chief's items over the project's own (Move to Space included). With computers combined the homes are one list under this one header, each other computer's chat with its chip (Q1993, gx-core merged.rs). Resting on the row opens its card beside the sidebar (Q1991, window/main_hub_card.rs). The row under the Spaces bar stays only for a computer with no home project (an older gxserver) and in the Unified sidebar. New Chat asks first (window/chief_new_chat_modal.rs); Change Agent keeps the chat (`change_native_sidebar_chief_agent`).
+//! Since 2026-12-28 (Q3448 B, the DECISION at `one_ghostex_ai_row` in gx-core chief.rs) the home project has no header: its one session row stands there, drawn like any chat with the flower (rows.rs, sessions.rs), and the other computers' Ghostex AI open from the pill above the chat box (native_chat/where_pill.rs).
 //! SEE-ALSO: packages/gx-core/src/sidebar_view/chief.rs (which rows), server/src/chief/ (the session and `/api/chief`).
 
 use gpui::AppContext as _;
@@ -16,7 +17,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::ElementExt as _;
-use gpui_component::tooltip::ManagedTooltipExt as _;
 use serde_json::{Value, json};
 
 use super::actions::NativeSidebarAction;
@@ -60,6 +60,7 @@ pub(crate) fn native_home(
         machine_label: view.machine_label.clone(),
         machine_short_label: view.machine_short_label.clone(),
         chief: view.chief.as_ref().map(native_chief),
+        elsewhere_dot: view.elsewhere_dot,
     }
 }
 
@@ -118,7 +119,16 @@ impl GhostexGpuiApp {
                     .iter()
                     .any(|homed| homed == machine_id)
         };
-        if homed(snapshot.selected_machine_id.as_str()) {
+        // Without a home project it stands where the home would (gx-core home_space.rs).
+        let on_all_spaces =
+            snapshot.hud["settings"]["chiefShowOnAllSpaces"].as_bool() == Some(true);
+        let elsewhere = !unified
+            && !on_all_spaces
+            && snapshot
+                .spaces
+                .iter()
+                .any(|space| space.selected && space.id != ghostex_gx_core::HOME_SPACE_ID);
+        if homed(snapshot.selected_machine_id.as_str()) || elsewhere {
             return None;
         }
         let scale = appearance.scale;
@@ -187,6 +197,7 @@ impl GhostexGpuiApp {
                     .w(px(20.0 * scale))
                     .on_click(cx.listener(|app, _, _, cx| {
                         cx.stop_propagation();
+                        app.note_native_sidebar_opening(false);
                         app.native_sidebar.chief_others_expanded =
                             !app.native_sidebar.chief_others_expanded;
                         cx.notify();
@@ -362,7 +373,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The "Start here" row at the top of a home group whose computer has no Chief of Staff yet:
+    /// The "Ask anything" row at the top of a home group whose computer has no Chief of Staff yet:
     /// a click starts it on the default agent (an older computer asks which agent), then its real
     /// row takes this place.
     pub(crate) fn render_native_sidebar_chief_placeholder(
@@ -381,19 +392,7 @@ impl GhostexGpuiApp {
         }
         let scale = appearance.scale;
         let command = chief_command("open", &home.machine_id);
-        // CDXC:Chief 2026-11-27 DECISION: User (Q5287 B): under the Ghostex AI header each computer's
-        // row reads the computer's name, this one before its first open too. Its short name
-        // (CDXC:RemoteMachines 2026-12-05 in gx-core computer_short_names.rs), the full name on hover.
-        let label = home.machine_short_label.clone();
-        let tooltip = format!(
-            "{} on {}",
-            super::chief_row_view::CHIEF_NAME,
-            home.machine_label
-        );
-        let tooltip_span = self.native_sidebar_tooltip_span(scale);
-        let machine_icon = self
-            .sidebar_machine_icon_asset(&home.machine_id)
-            .unwrap_or("titlebar/device-desktop.svg");
+        let menu_machine = home.machine_id.clone();
         Some(
             gpui_component::h_flex()
                 .id(format!(
@@ -402,20 +401,19 @@ impl GhostexGpuiApp {
                 ))
                 .role(gpui::Role::Button)
                 .aria_label(format!(
-                    "{} on {label}: start here",
-                    super::chief_row_view::CHIEF_NAME
+                    "{}: ask anything",
+                    super::chief_row_view::HOME_LABEL
                 ))
-                .h(px(34.0 * scale))
+                .h(px(30.0 * scale))
                 .mx(px(3.0 * scale))
-                .pl(px(8.0 * scale))
-                .pr(px(8.0 * scale))
-                .gap(px(8.0 * scale))
+                .pl(px(4.0 * scale))
+                .pr(px(6.0 * scale))
+                .gap(px(10.0 * scale))
                 .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                 .cursor_pointer()
                 .hover(|row| row.bg(appearance.session_hover))
-                .child(titlebar_svg_icon(
-                    machine_icon,
-                    13.0 * scale,
+                .child(super::chief_row_view::flower(
+                    16.0 * scale,
                     appearance.muted,
                 ))
                 .child(
@@ -428,27 +426,18 @@ impl GhostexGpuiApp {
                         .min_w_0()
                         .truncate()
                         .font_weight(gpui::FontWeight::LIGHT)
-                        .child(label.clone())
-                        .managed_discrete_tooltip_with_placement(
-                            tooltip_span.placement(),
-                            appearance.tooltip_delay,
-                            move |window, cx| {
-                                super::tooltips::sidebar_tooltip(
-                                    tooltip.clone(),
-                                    tooltip_span,
-                                    scale,
-                                    window,
-                                    cx,
-                                )
-                            },
-                        ),
+                        .child(super::chief_row_view::HOME_LABEL),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
                         .text_size(px(12.0 * scale))
                         .text_color(appearance.muted)
-                        .child(ghostex_i18n::tr("Start here")),
+                        .child(ghostex_i18n::tr("Ask anything")),
+                )
+                .children(
+                    home.elsewhere_dot
+                        .map(|status| super::status::elsewhere_indicator(status, scale)),
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     cx.stop_propagation();
@@ -460,8 +449,23 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let items = app.native_sidebar_chief_menu(Some(&menu_machine), cx);
+                        Self::show_native_sidebar_context_menu(
+                            &items,
+                            app.native_sidebar.chief_row_bounds.get(),
+                            event.position,
+                            scale,
+                            window,
+                            cx,
+                        );
+                    }),
+                )
                 .map(|row| {
-                    // Main Hub's placeholder row sits in the list, under its project header (rows.rs).
+                    // The placeholder sits in the list, in the row's place (rows.rs).
                     self.sidebar_focus_stop(
                         row,
                         "chief:pick-agent",
@@ -474,20 +478,29 @@ impl GhostexGpuiApp {
         )
     }
 
-    /// Main Hub's own items over the home project's menu: only Start Chief of Staff, before its
-    /// first open.
-    ///
-    /// CDXC:Chief 2026-11-08 DECISION:
-    /// User: "Please don't make Main Hub a thread AND a project header ... Let's just always pin 1 thread to the top of Main Hub called Chief of Staff, and we can have general sessions there too". Main Hub's header is only the home project's: a click folds it, and its card stays. Chief of Staff is a session row pinned first under it whose own menu has New Chat, Change Agent and its editors (`with_native_sidebar_chief_rows`, chief_agents.rs); before the first open a "Pick an agent" row stands in its place (rows.rs). Supersedes the header that opened Chief's chat.
-    ///
-    /// CDXC:Chief 2026-12-14 DECISION:
-    /// User (Q1557, picked "A. Ghostex AI only"): the Ghostex AI menu has only what fits it. Show on All Spaces stays a Settings Power User Flag only, Ask Before New Chat is gone (always on), the folders agents can't read stay in Settings only, and New GBot… left ("gbot is really not related to ask ghostex ai"). The project rows it keeps are gx-core's `home_project_menu`. Supersedes the 2026-11-08 menu with Main Hub's settings on top.
-    pub(crate) fn native_sidebar_home_menu(&self, machine_id: &str) -> Value {
-        let mut items = Vec::new();
-        if self.native_sidebar_chief_of(machine_id).is_none() {
-            items.push(json!({ "label": format!("Start {}", super::chief_row_view::CHIEF_NAME), "icon": "plus", "command": chief_command("open", machine_id) }));
-        }
-        json!(items)
+    /// Ghostex AI's row with the card that explains it, beside the sidebar while the pointer rests on
+    /// it, and the place its pick-an-agent menu and Earlier Chats hang from.
+    pub(super) fn with_main_hub_card(
+        &self,
+        group_id: &str,
+        row: gpui::Div,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let bounds = self.native_sidebar.chief_row_bounds.clone();
+        let key = group_id.to_string();
+        div()
+            .id(format!("native-sidebar-ghostex-ai-{group_id}"))
+            .w_full()
+            .flex_shrink_0()
+            .on_prepaint(super::menus::record_menu_owner(&bounds))
+            .on_prepaint(self.main_hub_card_row_probe(&key))
+            .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                let top = bounds.get().map(|bounds| bounds.top().as_f32());
+                app.hover_main_hub_row(key.clone(), top, *hovered, cx);
+            }))
+            .on_any_mouse_down(cx.listener(|app, _, _, cx| app.dismiss_main_hub_card(cx)))
+            .child(row)
+            .into_any_element()
     }
 
     /// The row's right-click menu, for `machine_id`'s Chief (the selected computer's when `None`).
@@ -500,8 +513,12 @@ impl GhostexGpuiApp {
         let machine = machine_id
             .map(str::to_string)
             .unwrap_or_else(|| self.native_sidebar_selected_machine());
-        let has_chief = self.native_sidebar_chief_of(&machine).is_some();
+        let chief = self.native_sidebar_chief_of(&machine);
+        let has_chief = chief.is_some();
         self.load_native_sidebar_chief_agents(&machine, cx);
+        if let Some(chief) = chief {
+            self.gx_store_prefetch_coordinator_details_for_row(&chief.sidebar_session_id, cx);
+        }
         Value::Array(self.native_sidebar_chief_menu_rows(&machine, has_chief))
     }
 
@@ -518,7 +535,41 @@ impl GhostexGpuiApp {
         items.push(json!({ "label": "Earlier Chats…", "icon": "history", "command": chief_command("earlier", machine) }));
         items.push(json!({ "label": "Goal & Instructions…", "icon": "target", "disabled": !has_chief, "command": chief_command("goal", machine) }));
         items.push(json!({ "label": "Memory…", "icon": "brain", "disabled": !has_chief, "command": chief_command("memory", machine) }));
+        items.extend(self.native_sidebar_chief_mute_row(machine));
         items
+    }
+
+    /// Mute or Unmute of the project Ghostex AI's chats are in, which the Inbox can mute too.
+    fn native_sidebar_chief_mute_row(&self, machine: &str) -> Option<Value> {
+        let machine = match machine {
+            ghostex_gx_core::LOCAL_MACHINE_ID => ghostex_gx_core::MachineId::Local,
+            remote => ghostex_gx_core::MachineId::Remote(remote.to_string()),
+        };
+        let loaded = self.gx_store.core.presentation().loaded(&machine)?;
+        let mutes = machine.is_local()
+            || (loaded.capabilities.as_ref()).is_some_and(|capabilities| capabilities.mutes);
+        let home = loaded.projects().iter().find(|project| project.is_home)?;
+        // One muted with its Space is unmuted there.
+        if !mutes || home.muted_by_space {
+            return None;
+        }
+        let group = ghostex_gx_core::ProjectKey {
+            machine,
+            project_id: home.project_id.clone(),
+        };
+        let (label, icon) = match home.muted {
+            true => ("Unmute", "bell"),
+            false => ("Mute", "bell-off"),
+        };
+        Some(json!({
+            "label": label,
+            "icon": icon,
+            "command": {
+                "type": "setProjectMuted",
+                "groupId": group.to_sidebar_group_id(),
+                "muted": !home.muted,
+            },
+        }))
     }
 
     /// Runs `{ type: "chief", op, machineId?, ... }` from Chief's row, its home header and their
@@ -550,13 +601,28 @@ impl GhostexGpuiApp {
                     self.focus_native_sidebar_chief(id, cx);
                 }
             }
+            // A closed one comes back as a new session (`/api/restorePreviousSession`).
+            "restoreEarlier" => {
+                let id = command.get("sidebarSessionId").and_then(Value::as_str);
+                if let Some(key) =
+                    id.and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id)
+                {
+                    let history_id = ghostex_gx_core::session_history_id(&key);
+                    #[cfg(not(ghostex_web))]
+                    self.restore_previous_session_from_history(history_id, cx);
+                    #[cfg(ghostex_web)]
+                    self.web_restore_previous_session_from_history(history_id, None, None, cx);
+                }
+            }
             op @ ("pickAgent" | "setAgent" | "newChat") => {
                 let op = if op == "pickAgent" { "open" } else { op };
                 let mut params = json!({ "op": op });
                 if let Some(agent_id) = command.get("agentId").and_then(Value::as_str) {
                     params["agentId"] = json!(agent_id);
                 }
-                if op != "open" {
+                if op == "setAgent" {
+                    self.change_native_sidebar_chief_agent(machine, params, cx);
+                } else if op != "open" {
                     self.ask_before_native_sidebar_chief_new_chat(machine, params, cx);
                 } else {
                     self.change_native_sidebar_chief(&machine, params, cx);
@@ -579,18 +645,22 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The machine tab the sidebar shows (`local` with the computers combined).
-    fn native_sidebar_selected_machine(&self) -> String {
+    /// The computer whose Ghostex AI the sidebar's one row is, else the machine tab it shows
+    /// (`local` with the computers combined).
+    pub(crate) fn native_sidebar_selected_machine(&self) -> String {
         self.native_sidebar
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.selected_machine_id.clone())
+            .map(|snapshot| match snapshot.home_headers.first() {
+                Some(home) => home.machine_id.clone(),
+                None => snapshot.selected_machine_id.clone(),
+            })
             .filter(|machine| !machine.is_empty())
             .unwrap_or_else(|| ghostex_gx_core::LOCAL_MACHINE_ID.to_string())
     }
 
     /// `machine_id`'s Chief.
-    fn native_sidebar_chief_of(&self, machine_id: &str) -> Option<NativeSidebarChief> {
+    pub(crate) fn native_sidebar_chief_of(&self, machine_id: &str) -> Option<NativeSidebarChief> {
         let snapshot = self.native_sidebar.snapshot.as_ref()?;
         snapshot
             .chiefs
@@ -607,7 +677,7 @@ impl GhostexGpuiApp {
 
     /// Where `/api/chief` goes: `None` for this computer, the tunnel of a remote one. `Err` when
     /// that computer is not connected.
-    pub(super) fn native_sidebar_chief_target(
+    pub(crate) fn native_sidebar_chief_target(
         &self,
         machine_id: &str,
     ) -> Result<Option<crate::app::model::GpuiRemoteGxserverRequestTarget>, ()> {
@@ -638,8 +708,65 @@ impl GhostexGpuiApp {
         .to_sidebar_session_id()
     }
 
-    /// New Chat and Change Agent always ask first (CDXC:Chief 2026-12-14 in
-    /// window/chief_new_chat_modal.rs).
+    /// Change Agent: the same chat goes on with the picked agent, and Ghostex asks first only while
+    /// its agent is working (CDXC:SessionChat 2026-12-24 in server/src/joined_chat/role.rs). A
+    /// computer whose Ghostex is older, or an agent with no chat view, takes a new chat, which
+    /// asks first.
+    pub(super) fn change_native_sidebar_chief_agent(
+        &mut self,
+        machine: String,
+        mut params: Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let in_place = self
+            .native_sidebar
+            .chief_agents
+            .get(&machine)
+            .is_some_and(|known| known.in_place);
+        if in_place {
+            params["stopWorking"] = json!(false);
+            self.change_native_sidebar_chief(&machine, params, cx);
+        } else {
+            self.ask_before_native_sidebar_chief_new_chat(machine, params, cx);
+        }
+    }
+
+    /// The question a refused Change Agent turns into. Whether it asked one.
+    fn ask_after_native_sidebar_chief_refusal(
+        &mut self,
+        machine: &str,
+        mut params: Value,
+        code: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        match code {
+            Some("agentWorking") if params["stopWorking"] == false => {
+                params["stopWorking"] = json!(true);
+                let machine = machine.to_string();
+                let label = super::chief_row_view::CHIEF_NAME;
+                self.gx_store_confirm_in_app(
+                    ghostex_gx_core::CloseConfirmation {
+                        title: format!("{label} is still working"),
+                        message: "Changing its agent stops it. Anything it was in the middle of stays unfinished."
+                            .to_string(),
+                        confirm_label: "Stop and switch".to_string(),
+                    },
+                    Box::new(move |app, cx| app.change_native_sidebar_chief(&machine, params, cx)),
+                    cx,
+                );
+                true
+            }
+            Some("agentNeedsNewChat") => {
+                params["newChat"] = json!(true);
+                self.ask_before_native_sidebar_chief_new_chat(machine.to_string(), params, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// New Chat always asks first (CDXC:Chief 2026-12-14 in window/chief_new_chat_modal.rs), and so
+    /// does a Change Agent that takes a new chat.
     pub(super) fn ask_before_native_sidebar_chief_new_chat(
         &mut self,
         machine: String,
@@ -700,7 +827,7 @@ impl GhostexGpuiApp {
         match self.native_sidebar_chief_target(machine_id) {
             Ok(target) => Some(target),
             Err(()) => {
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "That computer is not connected",
                     "",
@@ -717,6 +844,7 @@ impl GhostexGpuiApp {
         sidebar_session_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.note_row_click(sidebar_session_id, false);
         self.dispatch_native_sidebar_ui(
             json!({ "type": "selectSession", "sessionId": sidebar_session_id, "mode": "focus" }),
             cx,
@@ -747,7 +875,7 @@ impl GhostexGpuiApp {
                 let status = match status {
                     Ok(status) => status,
                     Err(error) => {
-                        app.dispatch_gpui_app_modal_toast(
+                        app.dispatch_gpui_sidebar_toast(
                             "warning",
                             "Ghostex AI isn't available",
                             &error.message,
@@ -792,7 +920,7 @@ impl GhostexGpuiApp {
                         }),
                 );
                 if items.len() == 1 {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "No agent can run Ghostex AI",
                         "Set up Claude, Codex or another coordinator agent in Settings > Agents first.",
@@ -825,9 +953,81 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Earlier Chats: reads Ghostex AI's earlier chats from `/api/chief` status and lists them under
-    /// its row, newest first; a click opens one (waking it). The last row opens Main Hub's History,
-    /// where closed chats are.
+    /// Earlier Chats' rows from what is known now: every connected computer's past Ghostex AI
+    /// chats in one list, newest first, each with its computer's name while there is more than one
+    /// (the user's decision is in server/src/chief/session.rs `past_chats`).
+    fn chief_earlier_menu_items(&self, machine: &str) -> Vec<Value> {
+        let computers = self.chief_computers(machine);
+        let several = computers.len() > 1;
+        let mut chats: Vec<_> = computers
+            .iter()
+            .filter_map(|(id, label)| {
+                let known = self.native_sidebar.chief_agents.get(id)?;
+                let chats = known.earlier_chats.as_deref()?;
+                Some(chats.iter().map(move |chat| (id, label, chat)))
+            })
+            .flatten()
+            .collect();
+        chats.sort_by(|a, b| b.2.last_active_at.cmp(&a.2.last_active_at));
+        let mut items = vec![json!({ "label": "Earlier chats", "disabled": true })];
+        if chats.is_empty() {
+            items.push(json!({ "label": "No earlier chats yet", "disabled": true }));
+        }
+        items.extend(chats.into_iter().map(|(id, label, chat)| {
+            let mut row = json!({
+                "label": chat.title,
+                "icon": "message-circle",
+                "command": {
+                    "type": "chief",
+                    "op": if chat.closed { "restoreEarlier" } else { "focusOther" },
+                    "sidebarSessionId":
+                        Self::native_sidebar_chief_row_id(id, &chat.project_id, &chat.session_id),
+                    "machineId": id,
+                },
+            });
+            if several {
+                row["detail"] = json!(label);
+                row["twoLineRow"] = json!(true);
+            }
+            row
+        }));
+        let history_group = self.native_sidebar.snapshot.as_ref().and_then(|snapshot| {
+            let mut homes = snapshot.home_headers.iter();
+            homes.find(|home| home.machine_id == machine)
+        });
+        if let Some(home) = history_group {
+            items.push(json!({ "separator": true }));
+            items.push(json!({
+                "label": "History",
+                "icon": "history",
+                "command": { "type": "projectAction", "action": "history", "groupId": home.group_id },
+            }));
+        }
+        items
+    }
+
+    /// `machine`, then the other connected computers, each with its name: whose past chats Earlier
+    /// Chats lists.
+    fn chief_computers(&self, machine: &str) -> Vec<(String, String)> {
+        let mut computers: Vec<(String, String)> =
+            crate::app::gx_chat::session_directory::ghostex_ai_computers()
+                .into_iter()
+                .filter(|computer| !computer.offline)
+                .map(|computer| (computer.machine_id, computer.name))
+                .collect();
+        // `machine` leads, and is alone while no other computer has a Ghostex AI.
+        if computers.len() < 2 {
+            computers.clear();
+        }
+        match computers.iter().position(|(id, _)| id == machine) {
+            Some(at) => computers[..=at].rotate_right(1),
+            None => computers.insert(0, (machine.to_string(), String::new())),
+        }
+        computers
+    }
+
+    /// Earlier Chats: shows what is known from `/api/chief` status right away (read when the menu
+    /// opened), and quietly fills in what each computer answers.
     ///
     /// CDXC:Chief 2026-11-22 WHY: the earlier chats New Chat keeps (server/src/chief/session.rs
     /// `earlier_chats`) were listed nowhere of their own, so the user could not find them among
@@ -841,79 +1041,90 @@ impl GhostexGpuiApp {
         let Some(target) = self.chief_target_or_toast(machine_id, cx) else {
             return;
         };
-        let machine = machine_id.to_string();
-        let owner = self.native_sidebar.chief_row_bounds.clone();
-        let history_group = self.native_sidebar.snapshot.as_ref().and_then(|snapshot| {
-            snapshot
-                .home_headers
-                .iter()
-                .find(|home| home.machine_id == machine)
-                .map(|home| home.group_id.clone())
+        let trigger = format!("chief-earlier:{machine_id}");
+        let known = self.native_sidebar.chief_agents.get(machine_id);
+        if known.is_some_and(|known| known.earlier_chats.is_some()) {
+            self.open_native_sidebar_chief_earlier(machine_id, &trigger, window, cx);
+        }
+        // A computer that isn't connected keeps what it said last.
+        let others = self.chief_computers(machine_id);
+        let others = others.into_iter().skip(1).filter_map(|(id, _)| {
+            let target = self.native_sidebar_chief_target(&id).ok()?;
+            Some((id, target))
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let status =
-                crate::app::gx_store::gx_rpc(target, "/api/chief", json!({ "op": "status" })).await;
-            let _ = this.update_in(cx, |app, window, cx| {
-                let status = match status {
-                    Ok(status) => status,
-                    Err(error) => {
-                        app.dispatch_gpui_app_modal_toast(
-                            "warning",
-                            "Earlier chats didn't load",
-                            &error.message,
-                            cx,
-                        );
+        let asked: Vec<_> = std::iter::once((machine_id.to_string(), target))
+            .chain(others)
+            .collect();
+        for (asked, target) in asked {
+            let (machine, trigger) = (machine_id.to_string(), trigger.clone());
+            cx.spawn_in(window, async move |this, cx| {
+                let status =
+                    crate::app::gx_store::gx_rpc(target, "/api/chief", json!({ "op": "status" }))
+                        .await;
+                let _ = this.update_in(cx, |app, window, cx| {
+                    let own = asked == machine;
+                    let opened = app.native_sidebar.chief_agents.get(&machine);
+                    let opened = opened.is_some_and(|known| known.earlier_chats.is_some());
+                    match status {
+                        Ok(status) => app.remember_native_sidebar_chief_status(&asked, &status),
+                        Err(error) => {
+                            if own && !opened {
+                                app.dispatch_gpui_sidebar_toast(
+                                    "warning",
+                                    "Earlier chats didn't load",
+                                    &error.message,
+                                    cx,
+                                );
+                            }
+                            return;
+                        }
+                    }
+                    if own && !opened {
+                        app.open_native_sidebar_chief_earlier(&machine, &trigger, window, cx);
                         return;
                     }
-                };
-                let chats = status["earlierChats"].as_array().cloned().unwrap_or_default();
-                let mut items = vec![json!({ "label": "Earlier chats", "disabled": true })];
-                if chats.is_empty() {
-                    items.push(json!({ "label": "No earlier chats yet", "disabled": true }));
-                }
-                items.extend(chats.iter().filter_map(|chat| {
-                    let row_id = Self::native_sidebar_chief_row_id(
-                        &machine,
-                        chat["projectId"].as_str()?,
-                        chat["sessionId"].as_str()?,
-                    );
-                    Some(json!({
-                        "label": chat["title"].as_str().unwrap_or(super::chief_row_view::CHIEF_LABEL),
-                        "icon": "message-circle",
-                        "command": { "type": "chief", "op": "focusOther", "sidebarSessionId": row_id, "machineId": machine },
-                    }))
-                }));
-                if let Some(group_id) = history_group.as_ref() {
-                    items.push(json!({ "separator": true }));
-                    items.push(json!({
-                        "label": "History",
-                        "icon": "history",
-                        "command": { "type": "projectAction", "action": "history", "groupId": group_id },
-                    }));
-                }
-                let position = owner
-                    .get()
-                    .map(|bounds| bounds.bottom_left())
-                    .unwrap_or_default();
-                let scale = app
-                    .native_sidebar
-                    .snapshot
-                    .as_ref()
-                    .map(|snapshot| SidebarAppearance::from_hud(&snapshot.hud, window).scale)
-                    .unwrap_or(1.0);
-                Self::show_native_sidebar_menu_hung(
-                    &json!(items),
-                    owner.get(),
-                    None,
-                    Some(("chief-earlier".to_owned(), None)),
-                    position,
-                    scale,
-                    window,
-                    cx,
-                );
-            });
-        })
-        .detach();
+                    let items = app.chief_earlier_menu_items(&machine);
+                    if let Some(panel) = app
+                        .native_sidebar
+                        .menu
+                        .as_mut()
+                        .filter(|menu| menu.opened_by(&trigger))
+                        .and_then(|menu| menu.panels.first_mut())
+                        && panel.items != items
+                    {
+                        panel.replace_items(items);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn open_native_sidebar_chief_earlier(
+        &mut self,
+        machine: &str,
+        trigger: &str,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let owner = self.native_sidebar.chief_row_bounds.get();
+        let scale = self
+            .native_sidebar
+            .snapshot
+            .as_ref()
+            .map(|snapshot| SidebarAppearance::from_hud(&snapshot.hud, window).scale)
+            .unwrap_or(1.0);
+        Self::show_native_sidebar_menu_hung(
+            &json!(self.chief_earlier_menu_items(machine)),
+            owner,
+            None,
+            Some((trigger.to_string(), None)),
+            owner.map(|bounds| bounds.bottom_left()).unwrap_or_default(),
+            scale,
+            window,
+            cx,
+        );
     }
 
     /// Opens Ask Ghostex AI with the theme-design request Settings > Themes' AI card sends; gxserver
@@ -939,7 +1150,9 @@ impl GhostexGpuiApp {
             #[cfg(not(ghostex_web))]
             {
                 let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
-                if matches!(op, "newChat" | "setAgent" | "open") {
+                // Change Agent on the open chat makes no new one.
+                let same_chat = params.get("stopWorking").is_some() && params["newChat"] != true;
+                if matches!(op, "newChat" | "setAgent" | "open") && !same_chat {
                     let project_key = self
                         .native_sidebar
                         .snapshot
@@ -953,6 +1166,13 @@ impl GhostexGpuiApp {
                                     ghostex_gx_core::ProjectKey::parse_sidebar_group_id(
                                         &home.group_id,
                                     )
+                                })
+                                // The one row can be another computer's than its group.
+                                .filter(|key| {
+                                    key.machine
+                                        .remote_id()
+                                        .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID)
+                                        == machine
                                 })
                         })
                         .or_else(|| {
@@ -1008,8 +1228,16 @@ impl GhostexGpuiApp {
         } else {
             "Ghostex AI didn't start"
         };
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
-            let answer = crate::app::gx_store::gx_rpc(target, "/api/chief", params).await;
+            // A chat that changes its agent answers once the new one is up.
+            let answer = crate::app::gx_store::gx_rpc_with_timeout(
+                target,
+                "/api/chief",
+                params.clone(),
+                std::time::Duration::from_secs(90),
+            )
+            .await;
             let _ = this.update(cx, |app, cx| match answer {
                 Ok(result) => {
                     let chief = &result["chief"];
@@ -1024,7 +1252,7 @@ impl GhostexGpuiApp {
                         chief["projectId"].as_str().zip(chief["sessionId"].as_str())
                     else {
                         if let Some(group_id) = staged_group_id.as_deref() {
-                            app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                            app.cancel_agent_launch_placeholder_for_group(None, Some(group_id), cx);
                         }
                         return;
                     };
@@ -1037,20 +1265,22 @@ impl GhostexGpuiApp {
                     let created = matches!(result["status"].as_str(), Some("created" | "replaced"));
                     if !created {
                         if let Some(group_id) = staged_group_id.as_deref() {
-                            app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                            app.cancel_agent_launch_placeholder_for_group(None, Some(group_id), cx);
                         }
                         let row_id =
                             Self::native_sidebar_chief_row_id(&machine, project_id, session_id);
                         app.focus_native_sidebar_chief(&row_id, cx);
                     } else if machine.is_empty() || machine == ghostex_gx_core::LOCAL_MACHINE_ID {
                         if app.discard_created_session_if_placeholder_closed_by_user(
-                            None, project_id, session_id, cx,
+                            None, project_id, session_id, None, cx,
                         ) {
                             return;
                         }
-                        app.gx_store_focus_created_session(
-                            project_id,
-                            session_id,
+                        let session = ghostex_gx_core::SessionKey::local(project_id, session_id);
+                        app.claim_agent_launch_placeholder(&session, None, cx);
+                        app.gx_store_open_created_session(
+                            &asked,
+                            &session,
                             false,
                             Some("chat"),
                             cx,
@@ -1060,34 +1290,39 @@ impl GhostexGpuiApp {
                             Some(&machine),
                             project_id,
                             session_id,
+                            None,
                             cx,
                         ) {
                             return;
                         }
-                        app.adopt_remote_agent_launch_placeholder(
-                            &machine, project_id, session_id, cx,
-                        );
                         let session = ghostex_gx_core::SessionKey::remote(
                             machine.clone(),
                             project_id.to_string(),
                             session_id.to_string(),
                         );
-                        let payload = ghostex_gx_core::open_remote_session_terminal(
-                            &session.to_sidebar_session_id(),
+                        app.claim_agent_launch_placeholder(&session, None, cx);
+                        app.gx_store_open_created_session(
+                            &asked,
+                            &session,
                             false,
                             Some("chat"),
-                        );
-                        app.receive_sidebar_native_project_path_action_payload(
-                            &payload.to_string(),
                             cx,
                         );
                     }
                 }
                 Err(error) => {
                     if let Some(group_id) = staged_group_id.as_deref() {
-                        app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                        app.cancel_agent_launch_placeholder_for_group(None, Some(group_id), cx);
                     }
-                    app.dispatch_gpui_app_modal_toast("warning", failed, &error.message, cx);
+                    if app.ask_after_native_sidebar_chief_refusal(
+                        &machine,
+                        params,
+                        error.code.as_deref(),
+                        cx,
+                    ) {
+                        return;
+                    }
+                    app.dispatch_gpui_sidebar_toast("warning", failed, &error.message, cx);
                 }
             });
         })

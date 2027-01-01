@@ -7,12 +7,19 @@ use super::model::NativeSidebarGroup;
 use crate::GhostexGpuiApp;
 
 /// The sections a drop can move a session into.
-const DROP_SECTIONS: [&str; 3] = ["pinned", "sessions", "parked"];
+const DROP_SECTIONS: [&str; 4] = ["pinned", "sessions", "terminals", "parked"];
 
 /// A row in one of these can be dragged to another section. Drafts and Working are worked out
 /// from the row (an unsent draft, a working agent), so a drop never targets them and a drag from
 /// them to Sessions changes nothing.
-const SOURCE_SECTIONS: [&str; 5] = ["pinned", "drafts", "working", "sessions", "parked"];
+const SOURCE_SECTIONS: [&str; 6] = [
+    "pinned",
+    "drafts",
+    "working",
+    "sessions",
+    "terminals",
+    "parked",
+];
 
 fn section_of<'a>(group: &'a NativeSidebarGroup, session_id: &str) -> Option<&'a str> {
     group
@@ -42,7 +49,7 @@ impl GhostexGpuiApp {
         group_id: Option<&str>,
         position: &str,
     ) -> Option<Value> {
-        let snapshot = self.native_sidebar.snapshot.as_ref()?;
+        let snapshot = self.native_sidebar.listed()?;
         let group = snapshot.groups.iter().find(|group| {
             group
                 .sessions
@@ -51,7 +58,9 @@ impl GhostexGpuiApp {
         })?;
         // Another machine's group moves its rows between sections too: the pin and park calls go
         // to that machine (CDXC:Sidebar 2026-11-13 in sessions.rs).
-        if group.is_stale {
+        let mut rows = group.sessions.iter();
+        let row = rows.find(|session| session.session_id == session_id)?;
+        if group.is_out_of_reach(row) {
             return None;
         }
         let from = section_of(group, session_id)?;
@@ -91,9 +100,12 @@ impl GhostexGpuiApp {
             .drop_command
             .as_ref()
             .is_some_and(|command| {
-                command["type"] == "moveSessionToSection"
+                (command["type"] == "moveSessionToSection"
+                    || command["type"] == super::selection_drag::SELECTION_COMMAND)
                     && command["landing"]["groupId"] == group_id
-                    && command["landing"]["section"] == section
+                    && command["landing"]["section"]
+                        .as_str()
+                        .is_some_and(|lands| lands == section)
             })
     }
 

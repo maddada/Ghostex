@@ -5,7 +5,13 @@
 //! Alloy-style CEF has no notification display, so a site the user allowed to notify (claude.ai, after its "Enable notifications") still showed nothing. Each Browser tab's pages get a small script that keeps the page's own Notification API and also hands every notification shown while permission is granted to the app over the page bridge (cef/shell/page_bridge.rs), which posts it with Ghostex's own notification path; clicking it brings the page back.
 //! SEE-ALSO: cef/shell/site_permissions.rs (the Allow or Block that grants the permission).
 
-use crate::*;
+use crate::BrowserRuntimeOwner;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::prelude::*;
+use crate::support_logs;
 use serde_json::Value;
 
 /// What a notification click carries: this prefix, then its tab's `notification_target`
@@ -82,7 +88,10 @@ impl GhostexGpuiApp {
                 };
                 // Annotate's Send shares this page's bridge (app/page_annotations.rs).
                 if message["type"] == "annotate" {
-                    let _ = this.update(cx, |this, cx| this.receive_page_annotation(&message, cx));
+                    let _ = this.update(cx, |this, cx| {
+                        let page = this.noted_website(target, cx);
+                        this.receive_page_annotation(&message, page, cx)
+                    });
                     continue;
                 }
                 if message["type"] != "notification" {
@@ -102,6 +111,10 @@ impl GhostexGpuiApp {
                     serde_json::json!({ "allowed": allowed }),
                 );
                 if !allowed {
+                    continue;
+                }
+                let muted = this.update(cx, |this, _| this.browser_tab_is_muted(target));
+                if muted.unwrap_or(false) {
                     continue;
                 }
                 let mut candidate = page_notification_candidate(title, body, &url, target);
@@ -140,6 +153,21 @@ impl GhostexGpuiApp {
             }
         })
         .detach();
+    }
+
+    /// Whether the tab is open in a muted project (server/src/inbox_list/mutes.rs).
+    fn browser_tab_is_muted(&self, target: uuid::Uuid) -> bool {
+        let project = match self.browser_tab_of_notification(target) {
+            Some((_, BrowserRuntimeOwner::Live)) => self.browser_tabs_project_id.clone(),
+            Some((_, BrowserRuntimeOwner::Parked(project_id))) => Some(project_id),
+            None => None,
+        };
+        project
+            .and_then(|id| ghostex_gx_core::ProjectKey::parse_workspace_project_id(&id))
+            .is_some_and(|project| {
+                (self.gx_store.core.presentation().machine(&project.machine))
+                    .is_some_and(|machine| machine.project_is_muted(&project.project_id))
+            })
     }
 
     /// A page notification's click (`BROWSER_PAGE_NOTIFICATION_PREFIX`): the tab whose page posted

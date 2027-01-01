@@ -299,10 +299,43 @@ pub(crate) fn account_switch_resume_command(
                 }
             }
         }
+        // Every Grok account shares its conversations, so the one it wrote opens on any of them. One
+        // nobody has typed into starts fresh, as Claude's and Codex's do.
+        "grok" => {
+            let reference = get_exact_agent_session_reference("grok", &input).filter(|id| {
+                !crate::session_chat_paths::is_safe_grok_session_id(id)
+                    || crate::session_chat_paths::find_grok_chat_history(id).is_some()
+            });
+            if input.acp_mode {
+                crate::acp::spec::build_acp_host_launch_command_with_profile(
+                    "grok",
+                    Some(command),
+                    reference.as_deref(),
+                    input.acp_approval_level,
+                    &[],
+                    input.acp_model.as_deref(),
+                    input.acp_effort.as_deref(),
+                    false,
+                    input.acp_read_only,
+                    &input.acp_profile,
+                )
+            } else {
+                match reference {
+                    Some(id) => format!("{command} -r {}", quote_shell_double_arg(&id)),
+                    None => command.to_string(),
+                }
+            }
+        }
         _ => return None,
     };
-    // A raw shell write must be one input line, including custom command arguments.
-    (!resume.chars().any(char::is_control)).then_some(resume)
+    // A raw shell write must be one input line, including custom command arguments. Grok Build takes
+    // Ghostex's note only as text with line breaks (`--rules`, marked_handovers.rs), so in the
+    // terminal its command goes through a file instead (`accounts::restart::typed_resume_command`).
+    let from_file = !input.acp_mode && input.agent_id.as_deref() == Some("grok");
+    resume
+        .chars()
+        .all(|c| !c.is_control() || (from_file && c == '\n'))
+        .then_some(resume)
 }
 
 /// CDXC:AgentProviders 2026-10-04 WHY:
@@ -322,6 +355,7 @@ fn build_claude_fresh_invocation(agent_command: &str, shell_reference: &str) -> 
 
 /// CDXC:SessionIdentity 2026-10-17 WHY:
 /// Codex shows a thread id from launch but writes its rollout only once the first prompt arrives (codex-cli 0.163.0), so waking or switching the account of a Codex session nobody had typed into resumed a thread Codex never saved: it printed "No saved session found", Ghostex added "Unable to restore Codex session", the pane fell back to the shell and the message that woke it was lost. Such a session starts Codex fresh (Codex takes no thread id at launch); its hooks then report the new thread id. A stored rollout path that exists, or a rollout found in any Codex home, still resumes, also once Codex has compressed it to `.jsonl.zst` (Codex decompresses it on resume).
+/// SEE-ALSO: server/src/zmx/provider.rs (`codex_launch_discards_unwritten_identity` clears the stale unwritten thread id before launching fresh so hooks for the new thread are not rejected as passive identity conflicts).
 fn codex_rollout_written(input: &AgentResumeInput, id: &str) -> bool {
     if input.acp_mode {
         return crate::session_chat_paths::resolve_session_chat_transcript_path(
@@ -373,6 +407,43 @@ pub(crate) fn agent_conversation_written(
     }
 }
 
+/// CDXC:SessionIdentity 2026-12-27 WHY:
+/// When a Codex chat that was never prompted sleeps or moves, wake starts Codex fresh (without
+/// `--resume`), so Codex creates a new thread UUID. If SQLite still holds the earlier unwritten
+/// `agentSessionId`, every passive hook from the new Codex (`SessionStart`, `UserPromptSubmit`,
+/// `Stop`) is rejected with `passive-agent-session-id-replacement`, and the chat follower skips
+/// live-process probing because `agent_session_id` is still set — delaying the first answer by up
+/// to a minute until an unrelated list/snapshot scan repairs it. Returning `true` here tells
+/// `zmx/provider.rs` to clear that unwritten identity right before spawning the fresh Codex.
+pub(crate) fn codex_launch_discards_unwritten_identity(
+    project: &Value,
+    session: &Value,
+    settings: &Map<String, Value>,
+    startup_text: &str,
+) -> bool {
+    let input = to_agent_resume_input(project, session, settings);
+    if input.agent_id.as_deref() != Some("codex") || input.codex_saved_history {
+        return false;
+    }
+    if input.agent_session_id.is_none() && input.agent_session_path.is_none() {
+        return false;
+    }
+    if let Some(exact) = get_codex_session_reference(&input) {
+        return is_uuid(&exact)
+            && !startup_text.contains(&exact)
+            && !codex_rollout_written(&input, &exact);
+    }
+    input
+        .agent_session_path
+        .as_deref()
+        .map(crate::resume_lookup::expand_home)
+        .is_some_and(|path| {
+            let mut compressed = path.clone().into_os_string();
+            compressed.push(".zst");
+            !path.is_file() && !std::path::Path::new(&compressed).is_file()
+        })
+}
+
 /// When Start fresh last set this Claude session's conversations aside (seconds since the epoch,
 /// the hook store's clock): the pane's hook records from before it are never resumed again.
 pub(crate) const CLAUDE_CONVERSATIONS_SET_ASIDE_AT: &str = "claudeConversationsSetAsideAt";
@@ -420,6 +491,16 @@ pub(crate) fn to_agent_resume_input(
     settings: &Map<String, Value>,
 ) -> AgentResumeInput {
     resume_input_for(project, session, settings, ResumeTarget::SameSession)
+}
+
+/// The permission level this session's Native host would start in, whatever it runs as now.
+/// `None` is the agent's own default.
+pub(crate) fn native_starting_level(
+    project: &Value,
+    session: &Value,
+    settings: &Map<String, Value>,
+) -> Option<crate::acp::AcpApprovalLevel> {
+    to_agent_resume_input(project, session, settings).acp_approval_level
 }
 
 fn resume_input_for(
@@ -539,50 +620,71 @@ fn resume_input_for(
     let extra_folders = super::extra_folders::launch_extra_folders_opening_db(project);
     let launch_level = super::permission_level::launch_level(settings, project);
     let full_gbot = matches!(target, ResumeTarget::SameSession)
-        && crate::connectors::full_gbot_terminal(project, &runtime_settings, &launch_settings);
+        && crate::connectors::full_gbot_terminal(
+            project,
+            &runtime_settings,
+            &launch_settings,
+            &agent_config,
+            launch_level,
+        );
+    // CDXC:Permissions 2026-12-30 WHY:
+    // Ask picked for one chat holds when it wakes in Terminal too, as it does in Native, so it lasts through sleep, a restart and a switch. Any other saved level doesn't count here: the chat follows its agent, project and computer, which may have become stricter since.
+    let chat_asks = crate::acp::approval::chat_names_ask(session);
     let runtime_command = agent_id
         .as_ref()
         .and_then(|agent_id| {
             base_command.as_ref().map(|command| {
-                resolve_session_launch_command_for_workspace(
+                // A Claude the user restarted in Bypass from the Mode menu keeps starting in
+                // it (CDXC:SessionChat 2026-11-14 in session_chat_mode_restart.rs).
+                let forced_mode = ((agent_id == "claude"
+                    && crate::session_chat_mode_restart::starts_in_bypass(&runtime_settings))
+                    // Autopilot's supervisor, by gxserver's own record of it.
+                    || crate::autopilot::starts_without_asking(session))
+                .then(|| "enabled".to_string())
+                // A GBot below Full wakes asking first, as it starts (launch_plan.rs).
+                .or_else(|| {
+                    super::launch_plan::gbot_asks_first(&runtime_settings, &launch_settings)
+                        .then(|| super::launch_plan::GBOT_ASKS_MODE.to_string())
+                });
+                let asks = chat_asks && forced_mode.is_none();
+                let own_mode = if asks {
+                    Some("disabled".to_string())
+                } else {
+                    forced_mode
+                        .is_none()
+                        .then(|| super::permission_level::own_mode(&agent_config, &launch_settings))
+                        .flatten()
+                };
+                let icon = read_text_from_map(&agent_config, "icon")
+                    .or_else(|| read_text_from_map(&launch_settings, "icon"));
+                let command = resolve_session_launch_command_for_workspace(
                     agent_id,
-                    command,
-                    // A Claude the user restarted in Bypass from the Mode menu keeps starting in
-                    // it (CDXC:SessionChat 2026-11-14 in session_chat_mode_restart.rs).
-                    ((agent_id == "claude"
-                        && crate::session_chat_mode_restart::starts_in_bypass(&runtime_settings))
-                        // Autopilot's supervisor, by gxserver's own record of it.
-                        || crate::autopilot::starts_without_asking(session))
-                    .then(|| "enabled".to_string())
-                    // A GBot below Full wakes asking first, as it starts (launch_plan.rs).
-                    .or_else(|| {
-                        super::launch_plan::gbot_asks_first(&runtime_settings, &launch_settings)
-                            .then(|| super::launch_plan::GBOT_ASKS_MODE.to_string())
-                    })
-                    .or_else(|| {
-                        super::permission_level::mode_or_level(
-                            read_text_from_map(&agent_config, "acceptAllMode")
-                                .filter(|mode| mode != "inherit")
-                                .or_else(|| read_text_from_map(&launch_settings, "acceptAllMode")),
-                            launch_level,
-                        )
-                    })
-                    .as_deref(),
-                    super::permission_level::accept_all_fallback(launch_level),
-                    read_text_from_map(&agent_config, "icon")
-                        .or_else(|| read_text_from_map(&launch_settings, "icon"))
+                    &super::with_own_mode(command, agent_id, icon.as_deref(), own_mode.as_deref()),
+                    forced_mode
+                        .or_else(|| {
+                            super::permission_level::mode_or_level(own_mode.clone(), launch_level)
+                        })
                         .as_deref(),
+                    super::permission_level::accept_all_fallback(launch_level),
+                    icon.as_deref(),
                     full_gbot,
                     session_is_coordinator(&runtime_settings),
                     workspace_note.as_ref(),
                     &extra_folders,
-                )
+                    crate::autopilot::never_asks(session),
+                );
+                if asks {
+                    super::with_chats_ask(command, agent_id, icon.as_deref())
+                } else {
+                    command
+                }
             })
         })
         .or_else(|| base_command.clone());
     // A side chat wakes with the permissions it started with, its main session's (CDXC:SideChats
-    // 2026-12-14 in server/src/side_chats/launch.rs).
+    // 2026-12-14 in server/src/side_chats/launch.rs), unless it was set to Ask since.
     let side_chat_start_command = crate::side_chats::parent_of(session)
+        .filter(|_| !chat_asks)
         .and_then(|_| session.pointer("/launchSettings/agentLaunchPlan/command"))
         .and_then(Value::as_str)
         .map(str::to_string);
@@ -613,12 +715,29 @@ fn resume_input_for(
         let command = super::with_claude_bypass_consent(agent_id.as_deref(), &command);
         // Claude's idle compaction and cache length from Settings (claude_idle_compaction.rs).
         let command = super::with_claude_compaction_settings(agent_id.as_deref(), &command);
+        // Claude asks before another model carries on after a safety check (model_switch_question.rs).
+        let command = crate::model_switch_question::with_ask_first(
+            agent_id.as_deref(),
+            &command,
+            read_text_value(session, "cwd")
+                .or_else(|| read_text_value(project, "path"))
+                .as_deref(),
+        );
         // A named effort level starts with Claude's Ultracode switch off (claude_launch_ultracode.rs).
         let command = super::with_claude_launch_ultracode(agent_id.as_deref(), &command);
         // Ghostex's skills, slash-only for a Claude Ghostex didn't start, back on for the model
         // here (agent_skills_session.rs).
         let command =
             crate::agent_skills_session::with_ghostex_skills_on(agent_id.as_deref(), &command);
+        // The agent's own connectors, started when used (connectors/agent/when_used.rs).
+        let command = crate::connectors::with_connectors_when_used(
+            agent_id.as_deref(),
+            session.get("runtimeSettings").and_then(Value::as_object),
+            read_text_value(session, "cwd")
+                .or_else(|| read_text_value(project, "path"))
+                .as_deref(),
+            &command,
+        );
         // The home folder's secret folders (home_secret_folders.rs), a GBot's screen tools when
         // it may not use them (gbot_computer_use.rs), and a coordinator's Codex thread lean while
         // Lean Codex workers is on (codex_lean.rs).
@@ -669,7 +788,7 @@ fn resume_input_for(
             agent_session_path,
             runtime_settings
                 .get(CLAUDE_CONVERSATIONS_SET_ASIDE_AT)
-                .and_then(Value::as_f64),
+                .and_then(claude_identity::set_aside_seconds),
         )
     } else {
         (agent_session_id, agent_session_path)
@@ -730,12 +849,18 @@ fn resume_input_for(
                 .and_then(Value::as_bool)
                 == Some(true)
                 || super::is_lean_worker(Some(&runtime_settings));
-            let (append_system_prompt_file, developer_instructions) = super::acp_launch_note(
-                fam,
-                session_is_coordinator(&runtime_settings),
-                thread_marked_handovers,
-                workspace_note.as_ref(),
-            );
+            let (append_system_prompt_file, developer_instructions) =
+                if crate::autopilot::never_asks(session) {
+                    (None, None)
+                } else {
+                    super::acp_launch_note(
+                        fam,
+                        session_is_coordinator(&runtime_settings),
+                        thread_marked_handovers,
+                        acp_approval_level,
+                        workspace_note.as_ref(),
+                    )
+                };
             let session_pin = read_text_value(session, "projectId")
                 .or_else(|| read_text_value(project, "projectId"))
                 .zip(read_text_value(session, "sessionId"))
@@ -760,14 +885,21 @@ fn resume_input_for(
                 .unwrap_or((None, None));
             // A custom agent that runs its own Command wakes on it, with no remembered or
             // default model (acp/custom_command.rs).
-            let custom_agent = super::launch_plan::native_custom_agent(
+            let (custom_agent, custom_agent_asks) = super::launch_plan::native_custom_agent(
                 project,
                 configured_agent_id.as_deref().unwrap_or(""),
                 fam,
+                &launch_settings,
             );
             let default_pin = custom_agent
                 .is_none()
-                .then(|| crate::agent_model_pins::resolve_launch_default(fam, Some(settings)))
+                .then(|| {
+                    let key = crate::agent_model_pins::default_key(
+                        configured_agent_id.as_deref().unwrap_or_default(),
+                        fam,
+                    );
+                    crate::agent_model_pins::resolve_launch_default(key, Some(settings))
+                })
                 .flatten();
             let non_placeholder = |value: Option<String>| {
                 value.filter(|v| {
@@ -855,6 +987,8 @@ fn resume_input_for(
                         &runtime_settings,
                     ),
                     custom_agent,
+                    custom_agent_asks,
+                    chat_asks: false,
                 },
                 acp_model,
                 acp_effort,
@@ -946,7 +1080,8 @@ fn with_codex_moved_cwd(family: Option<&str>, session: &Value, command: String) 
 /// saved command was launched with: a `/model` typed in its terminal, or a chat pick on a session
 /// whose account command a pick never rewrote, otherwise came back on the launch model. With
 /// nothing remembered, a command that names a model keeps it, and one that names none starts on
-/// the agent's default (CDXC:AgentProviders 2026-10-07).
+/// the agent's default (CDXC:AgentProviders 2026-10-07). A Hermes conversation brings its own model
+/// back, so its `--resume` drops these flags again (`without_hermes_route_options`).
 fn with_resume_model_pin(
     family: Option<&str>,
     project: &Value,
@@ -1136,7 +1271,8 @@ pub(crate) fn build_agent_resume_command(
             } else {
                 exact_reference.map(|reference| {
                     format!(
-                        "{agent_command} --resume {}",
+                        "{} --resume {}",
+                        without_hermes_route_options(agent_command),
                         quote_shell_double_arg(&reference)
                     )
                 })
@@ -1579,7 +1715,7 @@ pub(crate) fn build_agent_resume_fallback_command(input: &AgentResumeInput) -> O
 }
 
 /// The CLI-family agent id resume planning keys off. A built-in id passes
-/// through; a `custom-…` configuration id resolves to the family its icon
+/// through; Neon Hub is OpenCode; a `custom-…` configuration id resolves to the family its icon
 /// declares (custom config icon first, then the session's launch icon), using
 /// the same icon-to-id mapping as accept-all resolution. An unresolvable id is
 /// returned unchanged so it still fails `restorable_agent_id` explicitly.
@@ -1589,6 +1725,9 @@ pub(crate) fn resume_agent_family_id(
     launch_settings: &Map<String, Value>,
 ) -> Option<String> {
     let configured = agent_id?;
+    if let Some(family) = ghostex_gx_protocol::agent_presets::preset_agent_family(&configured) {
+        return Some(family.to_string());
+    }
     if !is_custom_agent_id(&configured) {
         return Some(configured);
     }
@@ -1831,6 +1970,28 @@ fn get_omp_session_reference(input: &AgentResumeInput) -> Option<String> {
         }
     }
     Some(id.to_string())
+}
+
+#[cfg(test)]
+mod account_switch_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_grok_in_the_terminal_switches_with_line_breaks_in_its_command() {
+        let project = json!({"path": "/tmp/p", "customAgents": [], "launchSettings": {}});
+        let resume = |agent: &str, note: &str| {
+            let session = json!({"agentId": agent, "runtimeSettings": {
+                "agentCommand": format!("{agent} --rules '{note}'"),
+                "agentSessionId": "3b3ced0c-fc12-49be-a39d-ddbeef9feabd",
+            }});
+            account_switch_resume_command(&project, &session, &normalize_agent_settings(None))
+        };
+        assert!(resume("grok", "one\ntwo").is_some_and(|command| command.contains("'one\ntwo'")));
+        assert_eq!(resume("grok", "one\rtwo"), None);
+        assert_eq!(resume("claude", "one\ntwo"), None);
+        assert!(resume("claude", "one two").is_some());
+    }
 }
 
 #[cfg(test)]
@@ -2318,8 +2479,8 @@ pub(crate) fn get_uuid_from_text(value: &str) -> Option<String> {
     let text = value.as_bytes();
     for start in 0..text.len().saturating_sub(35) {
         let end = start + 36;
-        let candidate = &value[start..end];
-        if is_uuid(candidate) {
+        // `None` where a character of the text (a title in an error line) spans either end.
+        if let Some(candidate) = value.get(start..end).filter(|text| is_uuid(text)) {
             return Some(candidate.to_ascii_lowercase());
         }
     }
@@ -2341,5 +2502,105 @@ mod model_follow_resume_tests {
             with_resume_model_pin(Some("claude"), &json!({}), &session, command.clone(), false),
             command
         );
+    }
+}
+
+#[cfg(test)]
+mod codex_unwritten_identity_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn clears_unwritten_codex_id_on_fresh_wake() {
+        let project = json!({ "projectId": "P1", "path": "/tmp" });
+        let stale_uuid = "11111111-1111-4111-8111-111111111111";
+        let session = json!({
+            "projectId": "P1",
+            "sessionId": "S1",
+            "agentId": "codex",
+            "runtimeSettings": {
+                "agentSessionId": stale_uuid,
+                "agentSessionPath": "/tmp/nonexistent-ghostex-codex-rollout.jsonl"
+            }
+        });
+        assert!(codex_launch_discards_unwritten_identity(
+            &project,
+            &session,
+            &Map::new(),
+            "ghostex acp-host --family codex"
+        ));
+    }
+
+    #[test]
+    fn keeps_codex_id_when_launch_command_resumes_it() {
+        let project = json!({ "projectId": "P1", "path": "/tmp" });
+        let stale_uuid = "11111111-1111-4111-8111-111111111111";
+        let session = json!({
+            "projectId": "P1",
+            "sessionId": "S1",
+            "agentId": "codex",
+            "runtimeSettings": {
+                "agentSessionId": stale_uuid
+            }
+        });
+        assert!(!codex_launch_discards_unwritten_identity(
+            &project,
+            &session,
+            &Map::new(),
+            &format!("ghostex acp-host --family codex --resume {stale_uuid}")
+        ));
+    }
+
+    #[test]
+    fn keeps_codex_id_when_saved_history_is_recorded() {
+        let project = json!({ "projectId": "P1", "path": "/tmp" });
+        let stale_uuid = "11111111-1111-4111-8111-111111111111";
+        let session = json!({
+            "projectId": "P1",
+            "sessionId": "S1",
+            "agentId": "codex",
+            "runtimeSettings": {
+                "agentSessionId": stale_uuid,
+                "firstUserMessage": "hello"
+            }
+        });
+        assert!(!codex_launch_discards_unwritten_identity(
+            &project,
+            &session,
+            &Map::new(),
+            "ghostex acp-host --family codex"
+        ));
+    }
+
+    #[test]
+    fn keeps_codex_id_when_rollout_file_exists() {
+        let project = json!({ "projectId": "P1", "path": "/tmp" });
+        let stale_uuid = "11111111-1111-4111-8111-111111111111";
+        let dir =
+            std::env::temp_dir().join(format!("ghostex-codex-rollout-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create test rollout dir");
+        let rollout_path = dir.join(format!("rollout-2026-12-27T12-00-00-{stale_uuid}.jsonl"));
+        std::fs::write(
+            &rollout_path,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{stale_uuid}\"}}}}\n"),
+        )
+        .expect("write test rollout");
+        let session = json!({
+            "projectId": "P1",
+            "sessionId": "S1",
+            "agentId": "codex",
+            "runtimeSettings": {
+                "agentSessionId": stale_uuid,
+                "agentSessionPath": rollout_path.to_string_lossy()
+            }
+        });
+        let discards = codex_launch_discards_unwritten_identity(
+            &project,
+            &session,
+            &Map::new(),
+            "ghostex acp-host --family codex",
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!discards);
     }
 }

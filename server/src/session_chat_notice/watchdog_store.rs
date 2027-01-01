@@ -288,6 +288,7 @@ pub fn resolve_session_chat_terminal_notice(
     }
     let screen = screen.filter(visible);
     let failed_send = crate::session_chat_send_failure::send_failure_card(project_id, session_id);
+    let removed_card = crate::accounts::removed_account::card(project_id, session_id);
     // A failed send is the card unless the agent's screen says something only it can answer (a
     // sign-in, a usage limit, a dialog), which comes first; the message keeps its reason on its own
     // row meanwhile. An agent that exited is what the failed send's card already says, with the
@@ -295,21 +296,47 @@ pub fn resolve_session_chat_terminal_notice(
     let screen_says_more = screen.as_ref().is_some_and(|notice| {
         notice.kind != SESSION_CHAT_NOTICE_AGENT_EXITED && !notice.start_failed()
     });
-    match failed_send.filter(|_| !screen_says_more) {
+    // When the chat's saved account was removed from Ghostex, offer "Use this computer's login"
+    // ahead of a stale `accountUnavailable` send failure (which Retry cannot fix) while still
+    // letting an active approval/dialog/sign-in screen speak first.
+    let failed_send_for_removed = removed_card.is_some()
+        && failed_send.as_ref().is_some_and(|card| {
+            card.detail
+                .as_deref()
+                .is_some_and(|d| d.contains("was removed from Ghostex"))
+        });
+    match failed_send.filter(|_| !screen_says_more && !failed_send_for_removed) {
         Some(card) => Some(card),
         None => merge_session_chat_terminal_notices(
             session_chat_watchdog_notice(project_id, session_id).filter(visible),
             screen,
         ),
     }
+    // A chat whose saved account was removed from Ghostex (accounts/removed_account.rs).
+    .or_else(|| removed_card.filter(visible))
     // A chat of a Space that waits for an account to start on (accounts/space_hold.rs).
     .or_else(|| crate::accounts::space_hold::card(project_id, session_id))
+    // A coordinator's thread whose limit is no longer on its screen (accounts/next_model.rs).
+    .or_else(|| crate::accounts::next_model::card(project_id, session_id).filter(visible))
     // A chat that moved to another account and did not carry on
     // (CDXC:AgentProviders 2026-12-23 in server/src/accounts/carry_on.rs).
     .or_else(|| crate::accounts::carry_on::card(project_id, session_id).filter(visible))
     // A coordinator whose threads a restart cut off, when nothing else needs the card
     // (CDXC:Coordinators 2026-11-14 in server/src/coordinators/stopped_by_restart.rs).
     .or_else(|| crate::coordinators::stopped_threads_card(project_id, session_id).filter(visible))
+    // A chat that could not go to its project (no_project/after_turn.rs).
+    .or_else(|| crate::no_project::stayed_card(project_id, session_id).filter(visible))
+    // A detached Native rewind that failed after the request returned in-progress
+    // (server/src/session_chat_rewind_native.rs).
+    .or_else(|| {
+        crate::session_chat_rewind::native::late_failure_notice(project_id, session_id)
+            .filter(visible)
+    })
+    // A chat that runs on its account's long-lasting token because the sign-in ended
+    // (server/src/accounts/long_token/night_cover.rs).
+    .or_else(|| {
+        crate::accounts::long_token::night_cover::card(project_id, session_id).filter(visible)
+    })
     // The early warning before the account a coordinator runs on runs out
     // (CDXC:AgentProviders 2026-11-27 in server/src/accounts/usage_warning.rs).
     .or_else(|| crate::accounts::usage_warning::card(project_id, session_id).filter(visible))

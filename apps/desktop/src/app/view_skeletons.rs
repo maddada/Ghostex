@@ -1,6 +1,11 @@
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::indicator_animation::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
 use gpui::{
     AnyElement, Div, ElementId, Hsla, IntoElement, ParentElement as _, Styled as _, div, px,
     relative,
@@ -60,6 +65,7 @@ impl GhostexGpuiApp {
 
     /// The skeleton for a workarea view, on that view's own background.
     pub(crate) fn render_view_skeleton(&self, mode: TitlebarMode) -> AnyElement {
+        self.note_view_page_drawn(false);
         let light = CHROME_LIGHT_APPEARANCE.load(std::sync::atomic::Ordering::Relaxed);
         let background: Hsla = if mode == TitlebarMode::Source {
             source_view_background_color()

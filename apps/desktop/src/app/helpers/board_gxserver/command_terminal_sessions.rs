@@ -12,8 +12,17 @@ use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::model::command_terminal_attach::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::prelude::*;
 
 pub(crate) fn gpui_create_command_terminal_gxserver_session(
     input: &GpuiCommandTerminalCreateInput,
@@ -184,12 +193,12 @@ pub(crate) fn gpui_update_command_terminal_gxserver_session_surface(
 /// (`GhostexGpuiApp::gx_store_local_snapshot_value`), searched before gxserver is asked.
 pub(crate) fn gpui_prepare_command_terminal_attach_plan(
     input: GpuiCommandTerminalCreateInput,
-    closing_sessions: HashSet<GpuiLocalWorkspaceSessionKey>,
+    taken_sessions: HashSet<GpuiLocalWorkspaceSessionKey>,
     live_snapshot: Option<serde_json::Value>,
 ) -> Result<GpuiCommandTerminalAttachPlan, String> {
     let reusable_key = gpui_reusable_command_terminal_gxserver_session_key(
         &input,
-        &closing_sessions,
+        &taken_sessions,
         live_snapshot.as_ref(),
     )?;
     // CDXC:CommandPane 2026-09-13 WHY:
@@ -257,7 +266,7 @@ pub(crate) fn gpui_type_at_new_shell_prompt(
 
 pub(crate) fn gpui_reusable_command_terminal_gxserver_session_key(
     input: &GpuiCommandTerminalCreateInput,
-    closing_sessions: &HashSet<GpuiLocalWorkspaceSessionKey>,
+    taken_sessions: &HashSet<GpuiLocalWorkspaceSessionKey>,
     live_snapshot: Option<&serde_json::Value>,
 ) -> Result<Option<GpuiLocalWorkspaceSessionKey>, String> {
     let Some(command_id) = input.command_id.as_deref() else {
@@ -297,7 +306,7 @@ pub(crate) fn gpui_reusable_command_terminal_gxserver_session_key(
                 project_id: input.project_id.clone(),
                 session_id: session_id.to_string(),
             };
-            (gpui_remote_sidebar_session_id_allowed(session_id) && !closing_sessions.contains(&key))
+            (gpui_remote_sidebar_session_id_allowed(session_id) && !taken_sessions.contains(&key))
                 .then_some(key)
         })
     };

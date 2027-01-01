@@ -355,6 +355,13 @@ pub(crate) fn hook_question_ping(
     };
     let project_id = read_text(params, "projectId")?.to_string();
     let session_id = read_text(params, "sessionId")?.to_string();
+    // Autopilot's supervisor asks nobody in its own chat (`autopilot::never_asks`).
+    if crate::autopilot::is_supervisor_project_id(&project_id) {
+        for field in ["toolName", "toolInput", "sessionChatPrompt"] {
+            params.remove(field);
+        }
+        return Some(crate::autopilot::NOBODY_READS_THIS_CHAT.to_string());
+    }
     if !is_coordinator(db, &project_id, &session_id) {
         return None;
     }
@@ -426,7 +433,8 @@ pub(crate) fn observe_question_card(state: &AppState, result: &Value) {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
     };
-    if !is_coordinator(&db, project_id, session_id) {
+    let supervisor = crate::autopilot::never_asks(session);
+    if !supervisor && !is_coordinator(&db, project_id, session_id) {
         return;
     }
     let key = call_key(project_id, session_id, &questions);
@@ -436,7 +444,14 @@ pub(crate) fn observe_question_card(state: &AppState, result: &Value) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    let (text, tags) = file_questions(state, &db, project_id, session_id, &questions);
+    let (text, tags) = if supervisor {
+        (
+            crate::autopilot::NOBODY_READS_THIS_CHAT.to_string(),
+            Vec::new(),
+        )
+    } else {
+        file_questions(state, &db, project_id, session_id, &questions)
+    };
     remember(key.clone(), &text, SEEN_FOR);
     log(
         state,
@@ -596,7 +611,7 @@ pub(crate) fn hook_subagent_refusal(
 /// - Codex: `--disable multi_agent` / `--disable multi_agent_v2` for each feature listed by the
 ///   installed `codex features list` (only features not already disabled in `command`).
 /// A Native Chat's `ghostex acp-host` command takes no agent flags; its host turns the same tools
-/// and features off itself (`acp/driver_claude.rs`, `acp/driver_codex.rs`, `acp/spec.rs`).
+/// and features off itself (`acp/driver_claude/`, `acp/driver_codex/`, `acp/spec.rs`).
 /// Every other command, agent, worker thread, and ordinary session is left as it is.
 ///
 /// CDXC:Coordinators 2026-12-03 WHY: B of the question-ping fix above. Codex has no flag that

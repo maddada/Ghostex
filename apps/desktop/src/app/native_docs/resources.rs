@@ -3,15 +3,20 @@
 
 use std::sync::Arc;
 
+use crate::app::core::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::manage_docs_chat_files::*;
 use crate::app::helpers::manage_docs_resources::{ManageDocsResourceRoot, ManageDocsResourceScope};
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::source_code_server::*;
 
 impl GhostexGpuiApp {
     /// The current project's Docs resource scope: the project root and mounted Docs folders for a
     /// local project, the project's gxserver for a remote one. `None` without a project.
     pub(crate) fn manage_docs_resource_scope(&self) -> Option<ManageDocsResourceScope> {
-        let snapshot = self.latest_sidebar_project_snapshot.as_ref()?;
+        let snapshot = self.view_project_snapshot()?;
         // The Files view opens any project file, so its pages and media load from the whole
         // project, as the file bridge's project scope reads it.
         let project_scope = true;

@@ -1,0 +1,8 @@
+# Ghostex's answer box, on the share relay's name: add this handle block inside the existing
+# share.ghostex.dev site (server/share-relay/deploy/Caddyfile), above its reverse_proxy line.
+	handle /answers/* {
+		request_body {
+			max_size 1100KB
+		}
+		reverse_proxy 127.0.0.1:58820
+	}

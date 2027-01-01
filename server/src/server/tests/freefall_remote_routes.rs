@@ -16,6 +16,13 @@ fn fixture() -> (tempfile::TempDir, Arc<AppState>) {
     (temp, test_app_state(paths))
 }
 
+/// The live Freefall state belongs to the process, not to one `AppState` (a computer runs one
+/// gxserver), so the tests that report it take turns. Hold the guard for the whole test.
+async fn live_state_turn() -> tokio::sync::MutexGuard<'static, ()> {
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    TURN.lock().await
+}
+
 fn enable_freefall(state: &AppState) {
     write_settings(
         state,
@@ -98,6 +105,7 @@ async fn call(
 
 #[tokio::test]
 async fn paired_phone_can_drive_freefall_but_cannot_spoof_local_state_and_agents_are_refused() {
+    let _turn = live_state_turn().await;
     let (_temp, state) = fixture();
     write_settings(&state, r#"{"remoteScreenEnabled":true}"#);
     let phone_token = pair_phone(&state);
@@ -292,6 +300,7 @@ async fn paired_phone_can_drive_freefall_but_cannot_spoof_local_state_and_agents
 
 #[tokio::test]
 async fn unapproved_phones_cannot_drive_freefall_or_approve_confirmations() {
+    let _turn = live_state_turn().await;
     let (_temp, state) = fixture();
     enable_freefall(&state);
     let phone_token = pair_phone_with_id(&state, "phone-later", 'v');

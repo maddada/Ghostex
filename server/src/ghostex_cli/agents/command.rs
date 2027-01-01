@@ -11,7 +11,7 @@ pub(crate) const AGENTS_GUIDE_MD: &str = include_str!("guide.md");
 /// `ghostex agents guide leads`: lead links, read only when the user says "use ghostex leads command".
 ///
 /// CDXC:LeadLinks 2026-12-16 DECISION:
-/// Maintainer on GitHub #1697: "I will make it necessary to say 'use ghostex leads command' because most people are just using coordinators and I don't want the agent to be confused between coordinator and 'lead' when it works with worker agents." So the guide, `agents --help`, `agents link --help` and `ghostex agents guide` all say lead links are used only when the user writes those words; any other request for sessions that report back goes to a coordinator or the agent's own subagents. Lead links are still taught only here and in `ghostex agents link --help`, never in the always-read `ghostex agent-guide` or the `ghostex` skill (the 2026-11-20 decision, "agents shouldn't have unneeded info/context about this"). Supersedes the 2026-11-20 rule that any request for sessions to report back was enough.
+/// Maintainer on GitHub #1697: "I will make it necessary to say 'use ghostex leads command' because most people are just using coordinators and I don't want the agent to be confused between coordinator and 'lead' when it works with worker agents." So the guide, `agents --help`, `agents link --help` and `ghostex agents guide` all say lead links are used only when the user writes those words; any other request for sessions that report back goes to a coordinator or the agent's own subagents. Lead links are still taught only here and in `ghostex agents link --help`, never in the always-read `ghostex agent-guide` or the `ghostex` skill (the 2026-11-20 decision, "agents shouldn't have unneeded info/context about this"). Supersedes the 2026-11-20 rule that any request for sessions to report back was enough. The one exception is a project whose user turned on Enable leads for this project (CDXC:LeadLinks 2026-12-29 in agents/lead_links/project_switch.rs).
 pub(crate) const AGENTS_GUIDE_LEADS_MD: &str = include_str!("guide_leads.md");
 
 fn focused_help(command: &str) {
@@ -42,18 +42,31 @@ const SHORT_HELP: &str = "ghostex agents: create, message and manage agent sessi
   whoami | types | list [--all]
   create <agent-id> --title <title> --task <text>|--body-file <path>
   send <ref> <text>|--body-file <path> [--interrupt|--queue|--with-next]
-  switch-account <ref> --account <n> | reload <ref> | close <ref>
+  switch-account <ref> --account <n>|--computer-login | reload <ref> | close <ref>
   wait-reply <ref> | held | unhold <ref> | role | link | unlink | links
+  default <agent> --model <model> [--effort <effort>] | show <agent> | hide <agent>
   <verb> --help shows its usage; --help --all shows the full reference.
   ghostex agents guide explains the habits.";
 
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
     if args.first().map(String::as_str) == Some("guide") {
+        crate::ghostex_cli::computers::refuse_other_computer(&args[1..], "ghostex agents guide")?;
         match args.get(1).map(String::as_str) {
             Some("leads") => print!("{AGENTS_GUIDE_LEADS_MD}"),
             _ => print!("{AGENTS_GUIDE_MD}"),
         }
         return Ok(());
+    }
+    if let Some(verb @ ("default" | "show" | "hide")) = args.first().map(String::as_str) {
+        if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+            focused_help(verb);
+            return Ok(());
+        }
+        crate::ghostex_cli::computers::refuse_other_computer(
+            &args[1..],
+            &format!("ghostex agents {verb}"),
+        )?;
+        return crate::ghostex_cli::agent_controls::agents(verb, &args[1..]);
     }
     let args = arguments::parse(args)?;
     if args.help {
@@ -207,11 +220,15 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                 print_json(&result);
             } else {
                 let account = &result["account"];
-                let target = format!(
-                    "account {} ({})",
-                    identity::text(account, "number"),
-                    identity::text(account, "email")
-                );
+                let target = if account["useOwnLogin"] == true {
+                    "this computer's login".to_string()
+                } else {
+                    format!(
+                        "account {} ({})",
+                        identity::text(account, "number"),
+                        identity::text(account, "email")
+                    )
+                };
                 let reference = identity::text(&result["session"], "globalRef");
                 // The agent would not exit to its shell, so the switch restarted the session like
                 // Full Reload (accounts/restart.rs).

@@ -7,6 +7,9 @@ use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
 
 use super::Transport;
 use crate::GhostexGpuiApp;
+use crate::app::native_sidebar::device_checks::{
+    mesh_asked::ON_THE_CARD, mesh_phones, phone_check,
+};
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel};
 
 // CDXC:Security 2026-12-21 WHY: #2006. A request can arrive before the connection or
@@ -57,8 +60,46 @@ enum Decided {
 /// What a card's decision did: the unlock card let this app in with its old owner key.
 const UNLOCKED: bool = true;
 
+/*
+CDXC:RemotePairing 2026-12-25 DECISION:
+User, connecting two Macs from the phone: "I didn't see approval on the PC. Maybe it appeared on the PC and then went away right away because I approved on my phone with the fingerprint". A request the phone is answering (`phoneAnswersUntilMs`, server/src/remote_access/pairing_code.rs) shows no card while it does; unanswered, its card comes after that and stays.
+*/
+/// The longest a card waits for the phone, whatever the other computer's clock says.
+const LONGEST_PHONE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The cards held back for the phone now, by card id.
+fn held_for_phone() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static HELD: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// How long `request`'s card waits for the phone; `None` to show it now.
+fn phone_answers_for(request: &ApprovalRequest, now_ms: u64) -> Option<std::time::Duration> {
+    let left = request.phone_answers_until_ms?.checked_sub(now_ms)?;
+    (left > 0).then(|| std::time::Duration::from_millis(left).min(LONGEST_PHONE_WAIT))
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
 /// The notice's title: what the person is asked to approve.
 fn approval_title(request: &ApprovalRequest) -> &'static str {
+    if request.action == SensitiveAction::RaiseCloudLimit {
+        return match request.target.as_deref() {
+            Some(ghostex_gx_protocol::approval::CLOUD_BOX_WITHOUT_PRICE) => "Start a cloud box?",
+            _ => "Raise the cloud box limit?",
+        };
+    }
+    if request.action == SensitiveAction::UseCloudBoxes {
+        return "Use a box for this project?";
+    }
+    if request.action == SensitiveAction::OutsideAppMessage {
+        return "Send this app's message?";
+    }
     if request.action != SensitiveAction::PairingApproveDevice {
         return "Approval needed";
     }
@@ -85,6 +126,28 @@ impl GhostexGpuiApp {
             return;
         };
         let id = card_id(machine_id.as_deref(), &request.id);
+        if change != "requested" {
+            self.owner_security_end_phone_ask(&request.id, cx);
+            held_for_phone().remove(&id);
+            if change == "expired" && machine_id.is_none() {
+                self.connect_device_request_ended(&request.id, cx);
+            }
+        } else if let Some(wait) = phone_answers_for(&request, now_ms()) {
+            self.owner_security_hold_for_phone(machine_id, request, wait, cx);
+            return;
+        }
+        if machine_id.is_none() && change == "requested" {
+            if mesh_phones::has_to_read(&request) {
+                self.owner_security_read_other_computers(request, cx);
+                return;
+            }
+            if let Some(named) = mesh_phones::already_approved(&request) {
+                self.owner_security_let_phone_in(request, named, cx);
+                return;
+            }
+        } else if change != "approved" {
+            mesh_phones::forget(&request.id);
+        }
         let remote_owner_ask =
             machine_id.is_some() && request.action == SensitiveAction::AddApproverKey;
         if !remote_owner_ask && change == "requested" {
@@ -104,7 +167,9 @@ impl GhostexGpuiApp {
                     .as_deref()
                     .and_then(|machine| self.gpui_remote_gxserver_request_target(machine))
                 {
-                    super::note_owner_key_approved(&Transport::Remote(target));
+                    super::note_owner_key_approved(&Transport::Remote(target.clone()));
+                    #[cfg(not(ghostex_web))]
+                    self.finish_joins_once_let_in(target, cx);
                     // Its requests that were notices ("Approve on …") can be approved here now.
                     self.owner_security_show_pending_requests(machine_id.clone(), cx);
                 }
@@ -158,6 +223,74 @@ impl GhostexGpuiApp {
             return;
         }
         self.owner_security_show_card(machine_id, request, cx);
+    }
+
+    /// Shows `request`'s card once `wait` has passed, unless it was answered meanwhile. From then
+    /// on it stays like any other card, until it is answered or expires.
+    fn owner_security_hold_for_phone(
+        &mut self,
+        machine_id: Option<String>,
+        mut request: ApprovalRequest,
+        wait: std::time::Duration,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let id = card_id(machine_id.as_deref(), &request.id);
+        if !held_for_phone().insert(id.clone()) {
+            return;
+        }
+        request.phone_answers_until_ms = None;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                if held_for_phone().remove(&id) {
+                    this.owner_security_on_approval_change(
+                        machine_id,
+                        "requested",
+                        Some(request),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A phone's pairing card also names the other computers it can use then: shows it once those
+    /// are known.
+    fn owner_security_read_other_computers(
+        &mut self,
+        request: ApprovalRequest,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            if mesh_phones::read(cx.background_executor(), &request).await {
+                let _ = this.update(cx, |this, cx| {
+                    this.owner_security_on_approval_change(None, "requested", Some(request), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The phone whose pairing was approved here just now asks for the computers `named` on that
+    /// card, so the same Approve stands for this. When that doesn't work, it gets its own card.
+    fn owner_security_let_phone_in(
+        &mut self,
+        request: ApprovalRequest,
+        named: Vec<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let asked = self.asked_mesh_change(&request, None, None).named(named);
+        cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            if let Err(error) = asked.approve(&executor).await {
+                log::info!("a phone that was just paired is asked about again: {error}");
+                let _ = this.update(cx, |this, cx| {
+                    this.owner_security_show_card_again(None, Transport::Local, request, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     /// Takes down this computer's notice for request `request_id` (the Connect a phone window shows
@@ -308,6 +441,8 @@ impl GhostexGpuiApp {
                     })
                     .collect();
                 for id in stale {
+                    let ended = id.strip_prefix(&prefix).unwrap_or_default();
+                    this.owner_security_end_phone_ask(ended, cx);
                     this.remove_gpui_app_toast(&id, cx);
                 }
                 for request in requests {
@@ -354,6 +489,11 @@ impl GhostexGpuiApp {
         request: ApprovalRequest,
         cx: &mut gpui::Context<Self>,
     ) {
+        // It stands in the Inbox of its chat, and nothing waits for the answer
+        // (server/src/autopilot/held.rs).
+        if request.action == SensitiveAction::AutopilotHeldStep {
+            return;
+        }
         let Some(machine) = machine_id.clone() else {
             self.owner_security_show_approvable_card(None, request, cx);
             return;
@@ -608,12 +748,109 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// The card of a phone that asks to use all computers waits until this app and the phone have
+    /// the same PIN.
+    fn owner_security_show_phone_ask(
+        &mut self,
+        machine_id: Option<String>,
+        request: ApprovalRequest,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let target = match machine_id.as_deref() {
+            None => None,
+            Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {
+                Some(target) => Some(target),
+                None => return,
+            },
+        };
+        let in_front = cx.active_window().is_some();
+        cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            let machine = machine_id.as_deref();
+            let shows = phone_check::with_pin(&executor, target, machine, in_front, &request).await;
+            let shown = matches!(shows, phone_check::Shows::Card(_));
+            let _ = this.update(cx, |this, cx| match shows {
+                phone_check::Shows::Card(request) => {
+                    this.owner_security_show_approvable_card(machine_id, request, cx);
+                }
+                phone_check::Shows::Notice(why) => {
+                    this.owner_security_say_about_phone(machine_id.as_deref(), &request, why, cx);
+                }
+                phone_check::Shows::Nothing => {}
+            });
+            if shown {
+                // It goes in time even if that computer never says that the ask ran out.
+                executor.timer(phone_check::left(&request.id)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.owner_security_end_phone_ask(&request.id, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The phone's ask `request_id` ended: its card goes at once, whichever entry of that computer
+    /// it came through, so the next one never moves up into its place.
+    fn owner_security_end_phone_ask(&mut self, request_id: &str, cx: &mut gpui::Context<Self>) {
+        if !phone_check::end(request_id) {
+            return;
+        }
+        let cards: Vec<String> = self
+            .app_notices
+            .queue
+            .iter()
+            .chain(self.app_toasts.iter())
+            .map(|toast| toast.id.clone())
+            .filter(|id| id.starts_with("security-approval-") && id.ends_with(request_id))
+            .collect();
+        for card in cards {
+            self.remove_gpui_app_toast(&card, cx);
+        }
+    }
+
+    /// Why a phone's ask has no card in this app. It goes when the ask ends.
+    fn owner_security_say_about_phone(
+        &mut self,
+        machine_id: Option<&str>,
+        request: &ApprovalRequest,
+        why: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let phone = request
+            .mesh_change
+            .as_ref()
+            .map(|asked| ghostex_gx_protocol::plain_ask::one_line(&asked.phone))
+            .unwrap_or_default();
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                id: card_id(machine_id, &request.id),
+                level: GpuiAppToastLevel::Info,
+                title: ghostex_i18n::tr_args(
+                    "{phone} asks to use all your computers",
+                    &[("phone", &phone)],
+                ),
+                description: Some(why),
+                copy_text: None,
+                action: None,
+                loading: false,
+                persistent: true,
+                duration_ms: 0,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
     fn owner_security_show_approvable_card(
         &mut self,
         machine_id: Option<String>,
         request: ApprovalRequest,
         cx: &mut gpui::Context<Self>,
     ) {
+        if phone_check::needs_pin(&request) {
+            self.owner_security_show_phone_ask(machine_id, request, cx);
+            return;
+        }
         let id = card_id(machine_id.as_deref(), &request.id);
         // The notice modal draws the request's own words with who asked and on which computer
         // (app/notice_modal_host.rs `notice_item`); the description is that line for any other
@@ -671,6 +908,46 @@ impl GhostexGpuiApp {
         machine_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.owner_security_decision_on_card(request, deny, machine_id, cx)
+            .detach();
+    }
+
+    /// The same, done once that computer has answered: true when it took the answer, which else
+    /// said why. The card's other way to say yes is picked in the request's `decided_choice`.
+    pub(crate) fn owner_security_decision(
+        &mut self,
+        request: &ApprovalRequest,
+        deny: bool,
+        machine_id: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Task<bool> {
+        // An Inbox row has the words of the gxserver that lists it, so it can't stand for a change
+        // of the user's computers: the ask's own card comes up, worded by this app.
+        if !deny && request.action == SensitiveAction::MeshChange {
+            let id = card_id(machine_id, &request.id);
+            if phone_check::waits(request) {
+                let why = ghostex_i18n::tr("Open Ghostex on the phone to go on.").to_owned();
+                self.owner_security_say_about_phone(machine_id, request, why, cx);
+            } else {
+                self.app_notice_bring_back(&id, cx);
+                let machine_id = machine_id.map(str::to_owned);
+                self.owner_security_show_card(machine_id, request.clone(), cx);
+            }
+            return gpui::Task::ready(false);
+        }
+        self.owner_security_decision_on_card(request, deny, machine_id, cx)
+    }
+
+    fn owner_security_decision_on_card(
+        &mut self,
+        request: &ApprovalRequest,
+        deny: bool,
+        machine_id: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Task<bool> {
+        if deny {
+            self.owner_security_end_phone_ask(&request.id, cx);
+        }
         let transport = match machine_id {
             None => Transport::Local,
             Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {
@@ -682,12 +959,13 @@ impl GhostexGpuiApp {
                         "Connect to that computer again, then approve.",
                         cx,
                     );
-                    return;
+                    return gpui::Task::ready(false);
                 }
             },
         };
         let request = request.clone();
         let card = card_id(machine_id, &request.id);
+        let request_id = request.id.clone();
         let computer = machine_id.map(|machine| {
             crate::app::helpers::gpui_remote_machine_name_from_settings(machine)
                 .unwrap_or_else(|| machine.to_string())
@@ -715,39 +993,75 @@ impl GhostexGpuiApp {
         } else {
             Vec::new()
         };
-        let decided = cx.background_executor().spawn(async move {
-            // The unlock card ("Let this Mac in on …?"): a click after a lost answer finds its
-            // request approved, and the key already in there; it still finishes (third review,
-            // finding 1), so it skips the "no longer waiting" check.
-            if !deny && super::asks_for_this_app(&request) {
-                return super::unlock_with_old_key(&transport, &request)
-                    .map(|()| UNLOCKED)
-                    .map_err(Decided::Failed);
-            }
-            match super::card_request(&transport, &request.id) {
-                super::CardRequest::Waiting => {}
-                super::CardRequest::Moved(newer) => return Err(Decided::Moved(newer)),
-                super::CardRequest::Gone(why) => return Err(Decided::Gone(why)),
-            }
-            if deny {
-                super::deny_request(&transport, &request.id)
-            } else {
-                super::approve_request(&transport, &request).map(|()| {
-                    // One approval links both ways where this app owns the asking computer too.
-                    super::server_link_back::approve_link_back_too_in_background(
-                        transport.clone(),
-                        request.clone(),
-                        link_back_candidates,
-                    );
-                })
-            }
-            .map(|()| !UNLOCKED)
-            .map_err(Decided::Failed)
-        });
+        // Its notices say what to do before approving, so the card comes back while it waits.
+        let again = (!deny && request.action == SensitiveAction::MeshChange)
+            .then(|| (transport.clone(), request.clone()));
+        // A phone's ask to change the mesh: this app signs the change itself.
+        let decided = if !deny && request.action == SensitiveAction::MeshChange {
+            let machine = match &transport {
+                Transport::Local => None,
+                Transport::Remote(target) => Some(target.clone()),
+            };
+            let presence = super::plain::this_computer_requires_presence()
+                || super::plain::asks_presence_first(&transport);
+            let prompt = presence.then(|| super::plain::prompt_reason(&transport, &request));
+            let change = self.asked_mesh_change(&request, machine, prompt);
+            let executor = cx.background_executor().clone();
+            let waits = executor.spawn(async move { super::card_request(&transport, &request.id) });
+            cx.spawn(async move |_, _| {
+                match waits.await {
+                    super::CardRequest::Waiting => {}
+                    super::CardRequest::Moved(newer) => return Err(Decided::Moved(newer)),
+                    super::CardRequest::Gone(why) => return Err(Decided::Gone(why)),
+                }
+                let done = change.approve(&executor).await;
+                done.map(|()| !UNLOCKED).map_err(Decided::Failed)
+            })
+        } else {
+            let pressed = std::time::Instant::now();
+            cx.background_executor().spawn(async move {
+                // The unlock card ("Let this Mac in on …?"): a click after a lost answer finds its
+                // request approved, and the key already in there; it still finishes (third review,
+                // finding 1), so it skips the "no longer waiting" check.
+                if !deny && super::asks_for_this_app(&request) {
+                    return super::unlock_with_old_key(&transport, &request)
+                        .map(|()| UNLOCKED)
+                        .map_err(Decided::Failed);
+                }
+                match super::card_request(&transport, &request.id) {
+                    super::CardRequest::Waiting => {}
+                    super::CardRequest::Moved(newer) => return Err(Decided::Moved(newer)),
+                    super::CardRequest::Gone(why) => return Err(Decided::Gone(why)),
+                }
+                if deny && request.action.is_made_on_approval() {
+                    // Only the owner's click answers these, a no included: right after a restart
+                    // the app isn't signed in as the owner yet, so its token file would be refused.
+                    super::door_call(&transport, || super::deny_request(&transport, &request.id))
+                } else if deny {
+                    super::deny_request(&transport, &request.id)
+                } else {
+                    super::approve_request(&transport, &request, pressed).map(|()| {
+                        // One approval links both ways where this app owns the asking computer too.
+                        super::server_link_back::approve_link_back_too_in_background(
+                            transport.clone(),
+                            request.clone(),
+                            link_back_candidates,
+                        );
+                    })
+                }
+                .map(|()| !UNLOCKED)
+                .map_err(Decided::Failed)
+            })
+        };
         let machine_id = machine_id.map(str::to_string);
         cx.spawn(async move |this, cx| {
             let outcome = decided.await;
+            let taken = outcome.is_ok();
             let _ = this.update(cx, |this, cx| {
+                // Its event may never come, and an open ask holds back the next one.
+                if !matches!(outcome, Err(Decided::Failed(_))) {
+                    this.owner_security_end_phone_ask(&request_id, cx);
+                }
                 // The unlock card's request may have been asked again: this card goes now.
                 if matches!(outcome, Ok(UNLOCKED)) {
                     this.remove_gpui_app_toast(&card, cx);
@@ -758,7 +1072,7 @@ impl GhostexGpuiApp {
                     this.renew_connected_computers(true, cx);
                 }
                 if let Err(Decided::Moved(newer)) = outcome {
-                    // The newer request's words may differ (a phone's new three words): its card
+                    // The newer request's words may differ (a phone's new PIN): its card
                     // shows to be read and approved, never approved for the user.
                     this.remove_gpui_app_toast(&card, cx);
                     this.owner_security_show_card(machine_id.clone(), newer, cx);
@@ -771,6 +1085,8 @@ impl GhostexGpuiApp {
                 } else if let Err(Decided::Gone(why)) = outcome {
                     this.remove_gpui_app_toast(&card, cx);
                     this.dispatch_gpui_workspace_action_toast("info", "No longer waiting", &why, cx);
+                } else if matches!(&outcome, Err(Decided::Failed(error)) if error == ON_THE_CARD) {
+                    this.main_card_due(cx);
                 } else if let Err(Decided::Failed(error)) = outcome {
                     // Another owner there: name both computers and the card that lets this app in.
                     let error = match computer.as_deref() {
@@ -789,8 +1105,32 @@ impl GhostexGpuiApp {
                         &error,
                         cx,
                     );
+                    if let Some((transport, request)) = again {
+                        this.owner_security_show_card_again(machine_id, transport, request, cx);
+                    }
                 }
             });
+            taken
+        })
+    }
+
+    fn owner_security_show_card_again(
+        &mut self,
+        machine_id: Option<String>,
+        transport: Transport,
+        request: ApprovalRequest,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let id = request.id.clone();
+        let waits = cx
+            .background_executor()
+            .spawn(async move { super::card_request(&transport, &id) });
+        cx.spawn(async move |this, cx| {
+            if matches!(waits.await, super::CardRequest::Waiting) {
+                let _ = this.update(cx, |this, cx| {
+                    this.owner_security_show_card(machine_id, request, cx);
+                });
+            }
         })
         .detach();
     }

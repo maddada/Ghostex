@@ -1,9 +1,11 @@
 //! Shell-layout persistence and the project-scoped availability read the rest of this
 //! directory starts from. Moved verbatim out of `app/workarea.rs` on 2026-09-20.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::focus_state::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::workspace_shell_state::*;
 
 impl GhostexGpuiApp {
     /// Marks the shell layout dirty; one task saves it at most once a second while it is (gx_store/layout_persist.rs).
@@ -25,8 +27,6 @@ impl GhostexGpuiApp {
         self.gx_store_flush_sidebar_ui_write();
         // Unified sidebar folds/filters are written on a debounce off the UI thread.
         crate::app::gx_store::unified_sidebar::flush_unified_sidebar_write();
-        // So are the folds of Ghostex Flow's lanes (gx_store/flow_sidebar.rs).
-        self.gx_store_flush_flow_sidebar();
         // The workspace session groups document is the fourth key and is written the same way: a
         // rename or a move whose write lost a lock race is still owed, and its debounced push has
         // not gone out either (gx_store/workspace_groups.rs).
@@ -35,9 +35,9 @@ impl GhostexGpuiApp {
         // reason; the Spaces document has no stored key at all and answers at once
         // (gx_store/project_docs.rs).
         self.gx_store_flush_project_docs();
-        // The last-seen copy of every remote machine is written on a two-second debounce, so the
-        // rows of the last seconds of a session are still only in memory, and this app must be the
-        // later writer of a key the sidebar page still writes too (gx_store/remote_last_seen.rs).
+        // The last-seen copy of every remote machine is throttled to once a minute in steady
+        // state, so rows updated since the last write are still only in memory until this
+        // synchronous quit flush persists them (gx_store/remote_last_seen.rs).
         self.gx_store_flush_last_seen_writes();
         // This computer's own copy, which the next launch's first frame is drawn from
         // (gx_store/local_last_seen.rs).

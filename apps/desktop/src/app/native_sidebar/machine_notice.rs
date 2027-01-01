@@ -99,7 +99,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         #[cfg(not(ghostex_web))]
-        if crate::app::gx_store::linked::server(&notice.machine_id).is_some() {
+        if crate::app::gx_store::linked::link_only(&notice.machine_id).is_some() {
             // CDXC:RemoteMachines 2026-12-21 DECISION: Keep link notices out of the sidebar
             // (Q2138). Native chat shows connection errors. There is no SSH target to retry.
             return div().into_any_element();
@@ -168,7 +168,7 @@ impl GhostexGpuiApp {
                             .text_size(px(12.5 * scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(appearance.foreground)
-                            .child(crate::app::screenshot_mode::masked_string(notice.title.clone())),
+                            .child(crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&notice.title))),
                     )
                     .child(
                         h_flex()
@@ -191,7 +191,7 @@ impl GhostexGpuiApp {
                             })),
                     ),
             )
-            .when_some(notice.detail.clone(), |card, detail| {
+            .when_some(notice.detail.as_deref().map(ghostex_i18n::tr_sent), |card, detail| {
                 card.child(
                     // One line: the whole reason is the first thing in the machine's sheet, which
                     // Details opens (User, Q2020: "title and one line, Details opens the sheet").
@@ -327,7 +327,9 @@ impl GhostexGpuiApp {
                     })
                     .child(mark)
                     .child(div().min_w_0().truncate().child(
-                        crate::app::screenshot_mode::masked_string(notice.title.clone()),
+                        crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(
+                            &notice.title,
+                        )),
                     )),
             )
             .into_any_element()

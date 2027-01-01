@@ -4,10 +4,11 @@ use crate::ghostex_cli::{
     rpc::{self, CliError, CliResult},
     sessions,
 };
+use ghostex_agent_tools::session_token::{self, Held};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-pub(crate) fn text<'a>(session: &'a Value, key: &str) -> &'a str {
+pub fn text<'a>(session: &'a Value, key: &str) -> &'a str {
     session
         .get(key)
         .and_then(Value::as_str)
@@ -15,11 +16,11 @@ pub(crate) fn text<'a>(session: &'a Value, key: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-pub(crate) fn is_agent(session: &Value) -> bool {
+pub fn is_agent(session: &Value) -> bool {
     !text(session, "agentId").is_empty()
 }
 
-pub(crate) fn inventory_flags(flags: &Flags, reference: &str) -> CliResult<Flags> {
+pub fn inventory_flags(flags: &Flags, reference: &str) -> CliResult<Flags> {
     let mut flags = flags.clone();
     if rpc::is_gxserver_global_session_ref(reference) {
         let target = rpc::resolve_gxserver_server_target(&flags, &json!({"globalRef": reference}))?;
@@ -46,13 +47,13 @@ pub(crate) fn inventory_flags(flags: &Flags, reference: &str) -> CliResult<Flags
 ///
 /// CDXC:Coordinators 2026-10-06 WHY:
 /// Empryo 3.9.0-beta's shell tool runs commands without any GHOSTEX_* or ZMX_* variable (probed 2026-10-06: `env` printed none of them), so an Empryo coordinator or thread running `ghostex coordinator status` or `ghostex agents send` had no identity. With none of the variables set, the caller is read from the process tree the way Empryo's hooks find their session: the `zmx run` daemon above the `empryo` process names it. Anything else still fails rather than guessing.
-pub(crate) fn caller() -> CliResult<Value> {
+pub fn caller() -> CliResult<Value> {
     agent_from(lookup_caller()?)
 }
 
 /// Like [`caller`], using `no_session_hint` when no session environment is present while
 /// preserving gxserver connection/timeout and ambiguous-session errors intact.
-pub(crate) fn caller_with_no_session_hint(no_session_hint: &str) -> CliResult<Value> {
+pub fn caller_with_no_session_hint(no_session_hint: &str) -> CliResult<Value> {
     match lookup_caller()? {
         CallerLookup::NoSession => Err(CliError::Other(no_session_hint.to_string())),
         other => agent_from(other),
@@ -62,7 +63,7 @@ pub(crate) fn caller_with_no_session_hint(no_session_hint: &str) -> CliResult<Va
 fn agent_from(lookup: CallerLookup) -> CliResult<Value> {
     match lookup {
         CallerLookup::Agent(caller) => Ok(caller),
-        CallerLookup::NoSession => Err(CliError::Other("Cannot identify the caller. Run inside a Ghostex agent session with GHOSTEX_SESSION_TOKEN set (an inherited variable like ZMX_SESSION alone is not proof of that session).".into())),
+        CallerLookup::NoSession => Err(CliError::Other("Cannot identify the caller. Run inside a Ghostex agent session with GHOSTEX_SESSION_TOKEN_FILE set (an inherited variable like ZMX_SESSION alone is not proof of that session).".into())),
         CallerLookup::NotOneAgent { key, reference } | CallerLookup::PlainSession { key, reference } => Err(CliError::Other(format!("Cannot identify one agent session from {key}={reference}. Run ghostex sessions --json to inspect the session; identity was not guessed."))),
     }
 }
@@ -71,7 +72,7 @@ fn agent_from(lookup: CallerLookup) -> CliResult<Value> {
 /// User's report: Grok Bot runs `ghostex` on the Mac through its desktop app, in a plain shell outside any Ghostex session, and `ghostex agents send <ref> "<text>"` failed with "Cannot identify the caller", so the bot could not pass the user's answers on. The coordinator: a send from outside any session, with the token file (the user's own terminal), goes as the user, the same as the user typing into that chat; who may send otherwise is unchanged (gxserver checks the caller as before). Only "no session at all" counts as the user: a session variable that names no single agent session still fails rather than guessing.
 /// CDXC:GrokBot 2026-11-19 DECISION (security review of 38bfa3647): "can't tell who I am" is never "I am the user": an agent that lost its session variables would otherwise speak as the user, its "W7 Q12: …" lines counting as the user's answers and a `/` or `!` body running as a command. Sending as the user takes `--as-user`, refused when a session variable, a session token or a Ghostex session pane above the command is present; without it the old "Cannot identify the caller" error stands.
 /// Who a send is from.
-pub(crate) enum Sender {
+pub enum Sender {
     /// The calling agent session (its sender block goes with the message).
     Agent(Value),
     /// The user, from their own terminal (`terminal`) or Grok Bot on this computer (`grokBot`).
@@ -79,12 +80,11 @@ pub(crate) enum Sender {
 }
 
 /// The sender of an `agents send`: the calling agent session, or the user when `as_user`.
-pub(crate) fn sender(as_user: bool) -> CliResult<Sender> {
+pub fn sender(as_user: bool) -> CliResult<Sender> {
     if !as_user {
         let lookup = lookup_caller()?;
         // Only where `--as-user` would be accepted (the checks below).
-        let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
-            .is_ok_and(|value| !value.trim().is_empty());
+        let holds_session_token = session_token::named_by().is_some();
         if matches!(lookup, CallerLookup::NoSession) && !holds_session_token {
             let ancestry = crate::agent_hooks::caller_ancestry();
             if !ancestry.in_session_pane {
@@ -106,9 +106,9 @@ pub(crate) fn sender(as_user: bool) -> CliResult<Sender> {
         ))
     };
     if let Some(key) = SESSION_VARIABLES
-        .iter()
-        .chain([crate::security::SESSION_TOKEN_ENV].iter())
+        .into_iter()
         .find(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()))
+        .or_else(session_token::named_by)
     {
         return Err(refuse(format!("{key} is set")));
     }
@@ -141,7 +141,7 @@ const SESSION_VARIABLES: [&str; 4] = [
 ];
 
 /// Who runs a raw verb (the raw verbs' sender block).
-pub(crate) enum RawCaller {
+pub enum RawCaller {
     /// An agent session: its block goes with the message.
     Agent(Value),
     /// A plain (non-agent) Ghostex terminal pane, named by its variable: the user, as before.
@@ -153,7 +153,7 @@ pub(crate) enum RawCaller {
 
 /// The raw verbs' caller. A variable that names no session, or several, is an error, never "the
 /// user"; one that names a single plain terminal pane is the person at it.
-pub(crate) fn raw_caller() -> CliResult<RawCaller> {
+pub fn raw_caller() -> CliResult<RawCaller> {
     match lookup_caller()? {
         CallerLookup::Agent(caller) => Ok(RawCaller::Agent(caller)),
         CallerLookup::PlainSession { .. } => Ok(RawCaller::PlainPane),
@@ -164,7 +164,7 @@ pub(crate) fn raw_caller() -> CliResult<RawCaller> {
 
 /// The calling agent session, or `None` when the command does not run inside one (a person's own
 /// terminal, a plain shell pane, the phone over SSH).
-pub(crate) fn agent_caller() -> CliResult<Option<Value>> {
+pub fn agent_caller() -> CliResult<Option<Value>> {
     Ok(match lookup_caller()? {
         CallerLookup::Agent(caller) => Some(caller),
         CallerLookup::NoSession
@@ -189,28 +189,21 @@ enum CallerLookup {
     Agent(Value),
 }
 
-/// Whether this process holds a `gxs_` session token in `GHOSTEX_SESSION_TOKEN` (directly, or
-/// adopted from its owning pane's agent/acp-host by `adopt_ancestor_session_for_cli`).
-pub(crate) fn has_session_token() -> bool {
-    std::env::var(crate::security::SESSION_TOKEN_ENV).is_ok_and(|token| {
-        token
-            .trim()
-            .starts_with(crate::security::SESSION_TOKEN_PREFIX)
-    })
-}
-
 fn lookup_caller() -> CliResult<CallerLookup> {
     // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
     // A process started from an agent pane with `open` or `launchctl` keeps inherited session
     // variables (such as `ZMX_SESSION` after `GHOSTEX_*` was removed) for its whole life, long
     // after leaving the pane. Trusting those variables without proof let an unrelated app send
     // messages signed as that agent session. Every real Ghostex session holds its `gxs_` token
-    // in `GHOSTEX_SESSION_TOKEN` (directly, or adopted from its owning pane's agent/acp-host by
+    // through `GHOSTEX_SESSION_TOKEN_FILE` (directly, or adopted from its owning pane's agent/acp-host by
     // `adopt_ancestor_session_for_cli`). Without a session token, the CLI has no proof it is any
     // session and returns `NoSession` (outbound.rs still refuses under a session pane so an agent
     // that dropped its token cannot speak as the user).
-    if !has_session_token() {
-        return Ok(CallerLookup::NoSession);
+    match session_token::held() {
+        Held::Token { .. } => {}
+        Held::None => return Ok(CallerLookup::NoSession),
+        // "No session" may be the user, whose message to another computer never meets gxserver here.
+        Held::Ended => return Err(rpc::ended_session()),
     }
     let from_environment = || {
         SESSION_VARIABLES.into_iter().find_map(|key| {
@@ -221,7 +214,7 @@ fn lookup_caller() -> CliResult<CallerLookup> {
         })
     };
     let env_hint = from_environment();
-    // `GHOSTEX_SESSION_TOKEN` is always issued and verified by this computer's local gxserver.
+    // A session token is always issued and verified by this computer's local gxserver.
     let mut flags = Flags::default();
     flags.insert_text("server", "local");
     // A reference that names the session's project and id reads that one row as a fast path
@@ -264,7 +257,7 @@ fn lookup_caller() -> CliResult<CallerLookup> {
                     .collect();
             }
             (
-                crate::security::SESSION_TOKEN_ENV,
+                crate::security::SESSION_TOKEN_FILE_ENV,
                 format!("{proven_project_id}:{proven_session_id}"),
                 matched,
             )
@@ -315,7 +308,11 @@ fn live_session_rows_with_caller(
 ) -> CliResult<(Vec<Value>, Option<(String, String)>)> {
     let deadline = Instant::now() + CALLER_LIVE_WAIT;
     loop {
-        match sessions::fetch_live_gxserver_session_list_with_caller(flags, only) {
+        match sessions::fetch_live_gxserver_session_list_with_caller(
+            flags,
+            sessions::ListParts::Sessions,
+            only,
+        ) {
             Ok((result, caller_session)) => {
                 let rows = result
                     .get("sessions")
@@ -343,7 +340,7 @@ fn live_session_rows_with_caller(
     }
 }
 
-pub(crate) fn resolve_names(rows: &mut [Value], flags: &Flags) {
+pub fn resolve_names(rows: &mut [Value], flags: &Flags) {
     if let Ok(hud) = rpc::call_gxserver_rpc("/api/readSidebarHud", &json!({}), flags) {
         if let Some(agents) = hud["agents"].as_array() {
             for row in rows.iter_mut() {
@@ -388,7 +385,7 @@ fn name_bot_sessions(rows: &mut [Value], flags: &Flags) {
     }
 }
 
-pub(crate) fn summary(row: &Value) -> Value {
+pub fn summary(row: &Value) -> Value {
     let mut result = serde_json::Map::new();
     for key in [
         "globalRef",
@@ -437,7 +434,7 @@ fn header_value(row: &Value, key: &str) -> String {
 /// CDXC:Cli 2026-10-05 DECISION:
 /// User: a body that starts with `/` or `!` (after leading whitespace) keeps the block FIRST, as before, so the receiving agent never runs the body's first line as a slash or shell command.
 /// SEE-ALSO: packages/gx-chat-core/src/transcript/agent_message.rs parses the block in both positions (and the old dashed one) into the chat's message card; server/src/coordinators/brief.rs `agent_message` writes the same block.
-pub(crate) fn message(sender: &Value, body: &str) -> String {
+pub fn message(sender: &Value, body: &str) -> String {
     let sender = summary(sender);
     let block = format!("Message from another agent\nAgent: {}\nSession: {}\nSession ID: {}\nAgent ID: {}\nAgent Session ID: {}\nReply to: {}",
         header_value(&sender, "agentName"), header_value(&sender, "title"), header_value(&sender, "sessionId"),

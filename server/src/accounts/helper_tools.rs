@@ -3,6 +3,7 @@
 //! client (desktop, web, a remote computer's Settings) gets the same answer.
 
 use super::{claude_swap_build, claude_swap_switch, helpers, model::Provider};
+use crate::managed_tools::probe_cache::{ProbeOutcome, ProgramProbeCache};
 use crate::{domain::DomainStateError, managed_tools, server::AppState};
 use serde_json::{json, Map, Value};
 use std::{
@@ -10,7 +11,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -202,6 +203,7 @@ fn install_method(home: &Path, provider: Provider, executable: &Path) -> Install
             }
             InstallMethod::Unknown
         }
+        Provider::Grok => InstallMethod::Unknown,
         Provider::Codex => {
             if let Some(dir) = script_install_dir(&resolved) {
                 return InstallMethod::Script {
@@ -334,6 +336,7 @@ fn pip_install_python(cswap: &Path) -> Option<PathBuf> {
 /// User, of Install's description showing "1.0.0.post1+ghostex", uv and `curl -fsSL … | sh`: plain words for non-technical users, "no version strings or shell commands in the main UI", then the shared Install button's tooltip "plain words too (no versions, uv or curl)". The plan says where it comes from, that it's checked and that no password is needed; the commands stay in the job's output (Copy details).
 fn install_plan(home: &Path, provider: Provider) -> (String, Option<String>) {
     match provider {
+        Provider::Grok => (String::new(), Some(NO_HELPER.into())),
         Provider::Claude if claude_swap_build::pinned().is_some() => (
             "Downloads Claude Swap from GitHub, checks that it arrived intact and sets it up for you. No password needed.".to_string(),
             managed_tools::platform::arch()
@@ -371,26 +374,19 @@ fn install_plan(home: &Path, provider: Provider) -> (String, Option<String>) {
 /// The first Codex Swap that can add an account without its email (`xswap add --login --any-account`).
 pub(crate) const CODEX_SWAP_ANY_ACCOUNT_VERSION: &str = "0.3.6";
 
-static VERSIONS: Mutex<Option<HashMap<PathBuf, (std::time::SystemTime, Option<String>)>>> =
-    Mutex::new(None);
+static VERSIONS: LazyLock<ProgramProbeCache<PathBuf, String>> =
+    LazyLock::new(ProgramProbeCache::new);
 
-/// The installed helper's version, read again only when its executable changed on disk (the
-/// accounts list asks on every read).
+/// The installed helper's version, read again when its executable changed on disk or after a
+/// failed/timed-out probe's retry pause (the accounts list asks on every read).
 pub(crate) fn installed_helper_version(home: &Path, provider: Provider) -> Option<String> {
     let executable = helpers::executable(home, provider.helper())?;
-    let modified = std::fs::metadata(&executable)
-        .and_then(|m| m.modified())
-        .ok()?;
-    let mut cache = VERSIONS.lock().unwrap_or_else(|e| e.into_inner());
-    let cache = cache.get_or_insert_with(HashMap::new);
-    if let Some((at, version)) = cache.get(&executable) {
-        if *at == modified {
-            return version.clone();
-        }
-    }
-    let version = installed_version(&executable);
-    cache.insert(executable, (modified, version.clone()));
-    version
+    VERSIONS
+        .get_or_probe_file(&executable, || match installed_version(&executable) {
+            Some(version) => ProbeOutcome::Good(version),
+            None => ProbeOutcome::Failed(None),
+        })
+        .value
 }
 
 /// Codex Swap is installed but too old to add an account without asking for its email.
@@ -444,6 +440,7 @@ fn latest_version(provider: Provider, fresh: bool) -> Result<String, String> {
         ))
         .ok()
         .and_then(|tag| managed_tools::tools::version_in(&tag)),
+        Provider::Grok => None,
     }
     .ok_or_else(|| {
         "Couldn't reach the release server. Check your connection and try again.".to_string()
@@ -536,6 +533,9 @@ fn tool_view(home: &Path, provider: Provider, fresh: bool) -> Value {
     })
 }
 
+/// Grok's accounts are folders of Grok Build itself (grok_homes.rs), with no tool to install.
+const NO_HELPER: &str = "Grok accounts need no extra tool.";
+
 fn response(home: &Path, fresh: bool) -> Value {
     let tools: Vec<Value> = std::thread::scope(|scope| {
         let tasks: Vec<_> = [Provider::Claude, Provider::Codex]
@@ -557,7 +557,7 @@ fn response(home: &Path, fresh: bool) -> Value {
             .filter_map(|task| task.ok()?.join().ok())
             .collect()
     });
-    json!({"accounts":[],"helpers":[],"defaults":{"claude":{},"codex":{}},"defaultAccounts":{},"newSessionAccounts":{},"helperTools":tools})
+    json!({"accounts":[],"helpers":[],"defaults":{"claude":{},"codex":{},"grok":{}},"defaultAccounts":{},"newSessionAccounts":{},"helperTools":tools})
 }
 
 /// CDXC:AgentProviders 2026-09-28 DECISION:
@@ -582,6 +582,9 @@ pub(crate) fn dispatch(
             let provider: Provider =
                 serde_json::from_value(params.get("provider").cloned().unwrap_or_default())
                     .map_err(|_| DomainStateError::bad_request("Choose Claude or Codex."))?;
+            if provider == Provider::Grok {
+                return Err(DomainStateError::bad_request(NO_HELPER));
+            }
             let action = params
                 .get("action")
                 .and_then(Value::as_str)
@@ -598,6 +601,7 @@ pub(crate) fn dispatch(
                         return Err(DomainStateError::bad_request(reason));
                     }
                     match provider {
+                        Provider::Grok => return Err(DomainStateError::bad_request(NO_HELPER)),
                         Provider::Claude if claude_swap_build::pinned().is_some() => {
                             Work::Wanted(WheelInstaller::Uv(None), Action::Install)
                         }

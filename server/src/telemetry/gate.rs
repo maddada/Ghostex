@@ -369,9 +369,19 @@ onboarding as soon as ANY of the following is true:
 1. This process already observed `onboarding.step` `"completed"` or `"skipped"`.
 2. `gpui-first-run-onboarding-state.json` records `firstLaunchSetupComplete: true`
    (or legacy `windowsFirstLaunchSetupComplete: true`).
-3. `state.db` already contains at least one user-visible presentation project
-   (the exact same test desktop's `setup_in_progress` uses).
-4. `state.db` already holds a prior `lastHeartbeatAt` in `analytics.state.v1`.
+3. `state.db` already holds a prior `lastHeartbeatAt` or `lastWeeklyCountAt` in
+   `analytics.state.v1`.
+4. No setup is under way and `state.db` contains at least one user-visible
+   project the user has, not one Ghostex made.
+
+CDXC:Telemetry 2026-12-20 DECISION:
+User picked "Hold analytics until setup ends" (Q8 `hold`). Since 12.5.0 gxserver
+makes the No project project at its first start, which counted as a project and
+lifted the hold before setup opened, and setup itself adds projects (an imported
+chat's, Main Hub). So No project never counts, and no project counts while setup
+is under way: its saved step (`setupProgress`, which brings setup back at the
+next launch) or, where that file is out of reach (gxserver in WSL), a `started`
+seen by this process.
 */
 pub fn is_onboarding_held(paths: &GxserverPaths) -> bool {
     is_onboarding_held_with_released(paths, ONBOARDING_RELEASED.load(Ordering::SeqCst))
@@ -384,7 +394,8 @@ pub(super) fn is_onboarding_held_with_released(
     if released_in_memory {
         return false;
     }
-    if onboarding_state_file_complete(paths) {
+    let setup = read_setup_state(paths);
+    if setup.complete {
         return false;
     }
     if !paths.state_db_file.is_file() {
@@ -398,39 +409,62 @@ pub(super) fn is_onboarding_held_with_released(
         // not leak; the next flush cycle re-checks.
         return true;
     };
-    if db_has_presentation_projects(&db) {
-        return false;
-    }
     if super::state::read_last_heartbeat_at(&db).is_some()
         || super::state::read_last_weekly_count_at(&db).is_some()
     {
         return false;
     }
-    true
+    if setup.in_progress || super::onboarding::started_in_this_process() {
+        return true;
+    }
+    !db_has_user_projects(paths, &db)
 }
 
-fn onboarding_state_file_complete(paths: &GxserverPaths) -> bool {
+/// What the desktop's first-run state file says about setup.
+#[derive(Default)]
+struct SetupState {
+    complete: bool,
+    in_progress: bool,
+}
+
+fn read_setup_state(paths: &GxserverPaths) -> SetupState {
     let path = paths.app_state_dir.join(ONBOARDING_STATE_FILE_NAME);
-    std::fs::read_to_string(path)
+    let Some(state) = std::fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|state| {
-            state
-                .get("firstLaunchSetupComplete")
-                .or_else(|| state.get("windowsFirstLaunchSetupComplete"))
-                .and_then(Value::as_bool)
-        })
-        .unwrap_or(false)
+    else {
+        return SetupState::default();
+    };
+    SetupState {
+        complete: state
+            .get("firstLaunchSetupComplete")
+            .or_else(|| state.get("windowsFirstLaunchSetupComplete"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        in_progress: state
+            .get("setupProgress")
+            .is_some_and(|progress| !progress.is_null()),
+    }
 }
 
-fn db_has_presentation_projects(db: &rusqlite::Connection) -> bool {
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM projects
-            WHERE COALESCE(isRecentProject, 0) <> 1
-              AND COALESCE(visibility, 'visible') <> 'hidden'
-              AND (systemKind IS NULL OR systemKind <> 'remoteAttachCarrier'))",
-        [],
-        |row| row.get::<_, bool>(0),
-    )
-    .unwrap_or(false)
+/// Whether the install has a user-visible project besides No project, which gxserver makes itself.
+fn db_has_user_projects(paths: &GxserverPaths, db: &rusqlite::Connection) -> bool {
+    let visible_project_paths = || -> rusqlite::Result<Vec<Option<String>>> {
+        db.prepare(
+            "SELECT path FROM projects
+                WHERE COALESCE(isRecentProject, 0) <> 1
+                  AND COALESCE(visibility, 'visible') <> 'hidden'
+                  AND (systemKind IS NULL OR systemKind <> 'remoteAttachCarrier')",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect()
+    };
+    visible_project_paths()
+        .unwrap_or_default()
+        .iter()
+        .any(|path| {
+            !path
+                .as_deref()
+                .is_some_and(|path| crate::no_project::is_no_project_path(paths, path))
+        })
 }

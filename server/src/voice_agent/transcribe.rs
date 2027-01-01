@@ -82,7 +82,23 @@ pub(super) fn compress_soon(paths: &crate::paths::GxserverPaths, id: &str) {
 /// The transcription may have started with the recording's last piece (`transcribe` in
 /// `/api/saveDictationRecording`); a client asking for the text then gets that one's answer, text or
 /// failure, instead of a second transcription.
+#[crate::one_copy]
 pub(super) async fn transcribe(state: &AppState, id: &str) -> Result<Recording, String> {
+    transcribe_as(state, id, None).await
+}
+
+/// [`transcribe`] with Hex, whatever Dictate's engine is: Hey Ghostex promises that what it hears
+/// stays on this computer.
+pub(super) async fn transcribe_here(state: &AppState, id: &str) -> Result<Recording, String> {
+    transcribe_as(state, id, Some(Engine::Hex)).await
+}
+
+#[crate::one_copy]
+async fn transcribe_as(
+    state: &AppState,
+    id: &str,
+    engine: Option<Engine>,
+) -> Result<Recording, String> {
     let turn = running(id);
     let _turn = match turn.try_lock() {
         Ok(turn) => turn,
@@ -96,12 +112,17 @@ pub(super) async fn transcribe(state: &AppState, id: &str) -> Result<Recording, 
             turn
         }
     };
-    let answer = transcribe_in_turn(state, id).await;
+    let answer = transcribe_in_turn(state, id, engine).await;
     compress_soon(&state.paths, id);
     answer
 }
 
-async fn transcribe_in_turn(state: &AppState, id: &str) -> Result<Recording, String> {
+#[crate::one_copy]
+async fn transcribe_in_turn(
+    state: &AppState,
+    id: &str,
+    engine: Option<Engine>,
+) -> Result<Recording, String> {
     let paths = state.paths.clone();
     let recording = recordings::read(&paths, id)
         .ok_or_else(|| "That recording no longer exists.".to_string())?;
@@ -134,12 +155,13 @@ async fn transcribe_in_turn(state: &AppState, id: &str) -> Result<Recording, Str
         .map_err(|error| error.to_string())??
     };
     hex_waiting::forget(id);
-    let settings = {
+    let mut settings = {
         let paths = paths.clone();
         tokio::task::spawn_blocking(move || dictate::current_settings(&paths))
             .await
             .map_err(|error| error.to_string())?
     };
+    settings.engine = engine.unwrap_or(settings.engine);
     let words = dictate::hint_words();
     let engine_used =
         json!({"engine": settings.engine.id(), "label": dictate::engine_label(&settings)});
@@ -177,6 +199,10 @@ async fn transcribe_in_turn(state: &AppState, id: &str) -> Result<Recording, Str
         }
     };
     let text = raw.trim().to_string();
+    // Hey Ghostex asks for Hex by name: a wake word is not a message.
+    if engine.is_none() && !text.is_empty() {
+        crate::achievements::note(state, "out-loud");
+    }
     save(&paths, id, generation, move |recording| {
         recording.status = Status::Transcribed;
         recording.text = Some(text);
@@ -230,6 +256,7 @@ fn wanted_language(recording: &Recording, settings: &DictateSettings) -> Option<
         .or_else(|| recording.language.clone())
 }
 
+#[crate::one_copy]
 async fn call_once(
     paths: &crate::paths::GxserverPaths,
     recording: &Recording,

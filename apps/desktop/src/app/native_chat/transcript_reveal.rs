@@ -8,6 +8,8 @@ The one exception is the user's 2026-10-08 decision (CDXC:SessionChat in package
 */
 
 use super::{appearance::ChatAppearance, state::NativeChatView};
+use ghostex_gx_chat_core::TranscriptItem;
+use ghostex_gx_chat_core::session::constants::PENDING_ID_PREFIX;
 use ghostex_gx_chat_core::transcript::chat_look::UserStyle;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -147,9 +149,11 @@ impl NativeChatView {
 
     /// The transcript region, fading in when it replaces a hold that was on screen.
     pub(super) fn reveal_transcript(&mut self, region: Div, window: &mut Window) -> AnyElement {
+        let opens_with_own_message = opens_with_own_message(&self.items);
         let reveal = &mut self.transcript_reveal;
         if let Some(hold_since) = reveal.hold_since.take() {
-            reveal.fade_started = (hold_since.elapsed() >= FADE_AFTER_HOLD
+            reveal.fade_started = (!opens_with_own_message
+                && hold_since.elapsed() >= FADE_AFTER_HOLD
                 && !crate::app::helpers::gpui_macos_reduce_motion_enabled())
             .then(Instant::now);
         }
@@ -167,6 +171,19 @@ impl NativeChatView {
         let opacity = gpui::ease_in_out(progress);
         super::row_motion::fixed_opacity_scope(opacity, region.opacity(opacity).into_any_element())
     }
+}
+
+/// All there is to show is the message the user just sent, on its way to the agent.
+///
+/// CDXC:Worktrees 2026-12-26 WHY: a new chat that moved into a worktree opens with the message the
+/// user was looking at in the chat it left (gx-chat-core `unsend::hand_over`). Faded in, it blinked.
+fn opens_with_own_message(items: &[TranscriptItem]) -> bool {
+    let [item] = items else {
+        return false;
+    };
+    super::pagination::row_ids(item)
+        .iter()
+        .any(|id| id.starts_with(PENDING_ID_PREFIX))
 }
 
 /// The shared skeleton look for the chat's other loading skeletons (the Session details panel's

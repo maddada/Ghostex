@@ -7,10 +7,10 @@
 //!
 //! CDXC:Icons 2026-06-16-07:48 SEE-ALSO: action glyphs take the surrounding foreground colour, never a per-action colour (packages/core-ui/command-icon-picker.tsx (deleted 2026-10-01)).
 use super::super::super::native_modal_kit::*;
-use super::super::super::space_editor_modal::SPACE_EDITOR_ICONS;
+use super::super::super::space_editor_modal::{SPACE_EDITOR_ICONS, words_score};
 use super::super::palette::SettingsPalette;
 use super::searchable_list::{
-    SearchableList, SearchableListKey, SearchablePopoverSpec, filter_by_score, searchable_popover,
+    SearchableList, SearchableListKey, SearchablePopoverSpec, filter_scored, searchable_popover,
     searchable_row,
 };
 use gpui::prelude::FluentBuilder as _;
@@ -153,6 +153,7 @@ pub(crate) enum NoIconMark {
 /// (a Browser profile without an icon wears its number).
 #[derive(Clone)]
 pub(crate) struct NoIconChoice {
+    /// Words of ours, in English.
     pub(crate) label: SharedString,
     pub(crate) mark: NoIconMark,
 }
@@ -229,20 +230,22 @@ pub(crate) fn command_icon_dropdown<V: 'static>(
         .map(|_| None)
         .chain((0..SPACE_EDITOR_ICONS.len()).map(Some))
         .collect();
-    let labels: Vec<String> = choices
+    let labels: Vec<SharedString> = choices
         .iter()
         .map(|choice| match choice {
-            Some(index) => SPACE_EDITOR_ICONS[*index].label.to_string(),
+            Some(index) => SPACE_EDITOR_ICONS[*index].label.into(),
             None => none
                 .as_ref()
-                .map(|none| none.label.to_string())
+                .map(|none| none.label.clone())
                 .unwrap_or_default(),
         })
         .collect();
-    let results: Vec<Option<usize>> = filter_by_score(&labels, &query)
-        .into_iter()
-        .map(|position| choices[position])
-        .collect();
+    let results: Vec<Option<usize>> = filter_scored(labels.len(), &query, |index, query| {
+        words_score(&labels[index], query)
+    })
+    .into_iter()
+    .map(|position| choices[position])
+    .collect();
     let selected_choice: Option<usize> = match (selected, &none) {
         (None, Some(_)) => None,
         (selected, _) => Some(icon_index(selected.unwrap_or_default())),
@@ -260,10 +263,10 @@ pub(crate) fn command_icon_dropdown<V: 'static>(
     };
     let choice_label = |choice: Option<usize>| -> SharedString {
         match choice {
-            Some(index) => SPACE_EDITOR_ICONS[index].label.into(),
+            Some(index) => SPACE_EDITOR_ICONS[index].shown().into(),
             None => none
                 .as_ref()
-                .map(|none| none.label.clone())
+                .map(|none| tr_text(none.label.clone()))
                 .unwrap_or_default(),
         }
     };

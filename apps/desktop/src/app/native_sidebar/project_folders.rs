@@ -18,7 +18,7 @@ use gpui::{
     AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{ElementExt as _, h_flex};
 use serde_json::{Value, json};
 
 use super::appearance::SidebarAppearance;
@@ -51,13 +51,14 @@ impl NativeProjectFolders {
     pub(crate) fn from_project(
         group_id: &str,
         project: &ghostex_gx_core::ProjectContextView,
+        computer: Option<&str>,
     ) -> Option<Arc<Self>> {
         if project.extra_folders.is_empty() {
             return None;
         }
         let menu = |folder: Option<&str>| {
             ghostex_gx_core::menu_to_json(&ghostex_gx_core::project_folder_menu(
-                group_id, project, folder,
+                group_id, project, folder, computer,
             ))
         };
         let mut folders = vec![NativeProjectFolder {
@@ -124,8 +125,6 @@ impl GhostexGpuiApp {
                 .gap(px(3.0 * scale))
                 .items_center()
                 .rounded(px(9.0 * scale))
-                .border_1()
-                .border_color(muted.opacity(0.35))
                 .cursor_pointer()
                 .role(gpui::Role::Button)
                 .aria_label(gpui::SharedString::from(tooltip))
@@ -193,6 +192,7 @@ impl GhostexGpuiApp {
                 FOLDER_ICON
             };
             let path = folder.path.clone();
+            let owner = super::menus::MenuOwner::default();
             let note = if folder.main {
                 Some("main")
             } else if folder.missing {
@@ -201,6 +201,7 @@ impl GhostexGpuiApp {
                 None
             };
             h_flex()
+                .on_prepaint(super::menus::record_menu_owner(&owner))
                 .id(format!("native-project-folder-{}-{index}", group.group_id))
                 .w_full()
                 .min_w_0()
@@ -237,7 +238,7 @@ impl GhostexGpuiApp {
                     cx.stop_propagation();
                     Self::show_native_sidebar_context_menu(
                         &menu,
-                        None,
+                        owner.get(),
                         event.position,
                         scale,
                         window,

@@ -92,6 +92,11 @@ pub(crate) fn switchable_session_agents(
     let Some(current_agent_id) = read_text_value(session, "agentId") else {
         return Vec::new();
     };
+    // Neon Hub is OpenCode on another provider, not another account of it: moved to the OpenCode
+    // row the conversation would keep the gateway's model under OpenCode's name.
+    if ghostex_gx_protocol::agent_presets::is_neon_hub(&current_agent_id) {
+        return Vec::new();
+    }
     let Some(family) = session_agent_family_id(project, session) else {
         return Vec::new();
     };
@@ -216,7 +221,11 @@ pub(crate) fn switch_session_agent(
     // It takes the in-place switch every other agent change of such a session takes
     // (agents/no_conversation.rs), and says so (`inPlace`), so the client skips its Full Reload;
     // a client from before this still reloads, which wakes the switched agent fresh.
-    if session_has_no_conversation(db, &session) {
+    if crate::accounts::apart::has_no_conversation(
+        db,
+        &crate::accounts::store::read(db)?,
+        &session,
+    )? {
         let context = zmx_context.ok_or_else(|| {
             AgentEndpointError::DependencyUnavailable(
                 "Cannot switch the account without gxserver zmx context.".to_string(),
@@ -236,6 +245,9 @@ pub(crate) fn switch_session_agent(
                 "{agent_id} is not an account this session can switch to. Only agents that run the same CLI as this session are compatible."
             ))
         })?;
+    // A chat stays on an account kept apart here too.
+    let registry = crate::accounts::store::read(db)?;
+    crate::accounts::apart::refuse_move(db, &registry, &session, None)?;
     let settings = read_agent_settings(db)?;
 
     let mut runtime_settings = object_field(&session, "runtimeSettings");

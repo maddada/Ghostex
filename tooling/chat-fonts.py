@@ -19,4 +19,10 @@ for source, italic in [('normal', False), ('italic', True)]:
         for name_id, value in names.items():
             font['name'].setName(value, name_id, 3, 1, 0x409)
             font['name'].setName(value, name_id, 1, 0, 0)
+        # The variable font names its default optical size "14pt". DirectWrite adds that to the
+        # family ("DM Sans 14pt"), so chat on Windows never found "DM Sans"; flag 2 marks the value
+        # as one that is left out of names.
+        for value in font['STAT'].table.AxisValueArray.AxisValue:
+            if font['STAT'].table.DesignAxisRecord.Axis[value.AxisIndex].AxisTag == 'opsz':
+                value.Flags |= 2
         font.save(output / f'{weight}{"-italic" if italic else ""}.ttf')

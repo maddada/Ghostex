@@ -82,8 +82,9 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
 }
 
 /// A phone summary row's state by the phone banner's rules (`live_activity::content::candidate_for`):
-/// a question, an approval or any attention that is not a finish waits for you; a finish is done;
-/// idle sessions are left out.
+/// a question, an approval or any attention that is not a finish waits for you; a finish is done,
+/// also one whose last message needs you, which only the banner's `status` calls waiting; idle sessions are
+/// left out.
 fn tray_state_of(
     activity: &str,
     attention_kind: &str,
@@ -314,12 +315,13 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     let now = chrono::Utc::now().timestamp_millis();
     // Every project and live session row, read every 2.5 s while the tray is up: off the async
     // workers (`blocking_section`), which it held for about 175 ms each time.
+    let tray_state = state.clone();
     let (
         (mut here, mut here_masked),
         (mut computers, mut working_elsewhere, mut needs_you_elsewhere, mut computers_masked),
         start_at_login,
-    ) = crate::server::blocking_section(|| -> Result<_, String> {
-        let (here, here_masked) = here_grouped(state, now, false)?;
+    ) = crate::server::blocking_section(move || -> Result<_, String> {
+        let (here, here_masked) = here_grouped(&tray_state, now, false)?;
         let broadcast_for_computers = here_masked || super::broadcast::broadcast_on();
         let (computers, working_elsewhere, needs_you_elsewhere) =
             connected_computers(broadcast_for_computers);
@@ -331,7 +333,7 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
                 needs_you_elsewhere,
                 broadcast_for_computers,
             ),
-            crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server,
+            crate::computer_startup::ComputerStartupSettings::read(&tray_state.paths).start_server,
         ))
     })
     .await?;
@@ -340,12 +342,13 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     // or update check can never return unmasked local or remote titles alongside `broadcastMode: true`.
     let broadcast_mode = super::broadcast::broadcast_on();
     if broadcast_mode && (!here_masked || !computers_masked) {
+        let refresh_state = state.clone();
         let (refreshed_here, (refreshed_computers, w, n)) =
-            crate::server::blocking_section(|| -> Result<_, String> {
+            crate::server::blocking_section(move || -> Result<_, String> {
                 let refreshed_here = if here_masked {
                     None
                 } else {
-                    Some(here_grouped(state, now, true)?)
+                    Some(here_grouped(&refresh_state, now, true)?)
                 };
                 let refreshed_computers = connected_computers(true);
                 Ok((refreshed_here, refreshed_computers))
@@ -387,6 +390,60 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     }))
 }
 
+/// Leaves the subworkers out; one waiting for an approval shows as the coordinator above it (or the
+/// session that opened it) needing you.
+///
+/// CDXC:SubworkerSessions 2026-12-24 SEE-ALSO: the user's decision in agents/subworker_links/mod.rs.
+fn fold_subworker_rows(db: &rusqlite::Connection, sessions: &[Value], rows: &mut Vec<Value>) {
+    use crate::agents::subworker_links::{
+        coordinator_above, list_subworker_links, remote_opener_of,
+    };
+    let key_of = |row: &Value| {
+        (
+            text(row, "projectId").to_string(),
+            text(row, "sessionId").to_string(),
+        )
+    };
+    let links = list_subworker_links(db);
+    let elsewhere: Vec<_> = sessions
+        .iter()
+        .filter(|session| remote_opener_of(session).is_some())
+        .map(key_of)
+        .collect();
+    if links.is_empty() && elsewhere.is_empty() {
+        return;
+    }
+    let mut waiting = Vec::new();
+    for link in &links {
+        let waits = if link.is_remote() {
+            crate::coordinators::remote_subworker_waits(&(
+                link.server_id.clone(),
+                link.project_id.clone(),
+                link.session_id.clone(),
+            )) && link.state == "waiting"
+        } else {
+            rows.iter()
+                .any(|row| row["awaitingApproval"] == true && key_of(row) == link.key())
+        };
+        if waits {
+            let opener = link.opener_key();
+            waiting.push(coordinator_above(db, &opener).unwrap_or(opener));
+        }
+    }
+    rows.retain(|row| {
+        let key = key_of(row);
+        !elsewhere.contains(&key)
+            && !links
+                .iter()
+                .any(|link| !link.is_remote() && link.key() == key)
+    });
+    for row in rows {
+        if waiting.contains(&key_of(row)) {
+            row["awaitingApproval"] = json!(true);
+        }
+    }
+}
+
 /// This computer's sessions grouped for the menu, from `HERE_CACHE` while no tray-relevant event
 /// was broadcast. Returns `(grouped, masked)` indicating whether Broadcast masking was applied.
 fn here_grouped(
@@ -417,7 +474,10 @@ fn here_grouped(
             .map_err(|error| error.message)?;
         let rows = repository
             .with_project_metadata(|projects| {
-                crate::live_activity::runtime::rows_only_of(projects, &sessions, now)
+                let mut rows =
+                    crate::live_activity::runtime::rows_only_of(projects, &sessions, now);
+                fold_subworker_rows(&db, &sessions, &mut rows);
+                rows
             })
             .map_err(|error| error.message)?;
         // Recheck Broadcast mode after the database read so enabling it mid-read still registers

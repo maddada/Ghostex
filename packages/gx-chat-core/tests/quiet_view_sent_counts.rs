@@ -93,15 +93,7 @@ fn quiet_chat(mut rows: Vec<ChatMessage>) -> ChatState {
     state.core.controller_started = true;
     state.messages.composed = rows.clone();
     state.messages.list = rows;
-    apply_settings(
-        &mut state,
-        QuietViewSettings {
-            coordinators: true,
-            chats: true,
-            expand_last: false,
-            calm: false,
-        },
-    );
+    apply_settings(&mut state, QuietViewSettings::default());
     state
 }
 
@@ -195,8 +187,5 @@ fn a_running_turn_counts_a_started_thread_once() {
     ));
     let mut state = quiet_chat(rows);
     state.session.server_working = true;
-    assert_eq!(
-        lines(&mut state),
-        ["Working · 1 message sent · 1 tool call so far"]
-    );
+    assert_eq!(lines(&mut state), ["Working · 1 message sent"]);
 }

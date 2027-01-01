@@ -1,10 +1,9 @@
 //! The Resources pill's list (chat_pills.rs draws the pill; a click opens it, a second click or
 //! Escape closes it, and the ? pill never opens it): every question form, page and chart in the
-//! chat, under the All / Html / Q&A / Charts filter (a small dropdown on the header's line), in
-//! folding sections (Unanswered, For later, Answered and Withdrawn for questions, then Pages and
-//! Charts), each row jumping to its card. The sections, their rows and their order are the core's
+//! chat, under the All / Html / Q&A / Charts filter (a small dropdown on the header's line) and a search field, in
+//! two folding sections (Unanswered, then Earlier for everything else), each row jumping to its card. The sections, their rows and their order are the core's
 //! (`openQuestions.sections`,
-//! packages/gx-chat-core/src/questions/open_questions.rs, where the user's decision lives); this
+//! packages/gx-chat-core/src/questions/open_questions/, where the user's decision lives); this
 //! folds its sections and draws it in the pills' menu window
 //! (`option_menu/pill_menu.rs`), in the Links card's section look (native_sidebar/links_list.rs).
 //!
@@ -15,9 +14,11 @@ use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text}
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontFeatures, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
+    AnyElement, AppContext as _, Context, Entity, FontFeatures, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px, svg,
 };
+use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -66,7 +67,7 @@ fn row_age(row: &Value, now_ms: i64) -> String {
     }
 }
 
-/// The button a row offers: "For later" on a form or page still waiting, "Back to open" on one
+/// The button a row offers: "For later" on a form or page still waiting, "Not for later" on one
 /// put off. It sends the action the question cards' own button sends (`questionForLater`), so
 /// the cards and the list agree. `status` is the row's (gx-chat-core `QuestionListRow::status`);
 /// other rows (answered, withdrawn, pages and charts that ask nothing) offer none.
@@ -75,12 +76,12 @@ fn later_action(status: &str, kind: &str, id: &str) -> Option<(&'static str, Val
         return None;
     }
     match status {
-        "waiting" => Some((
+        "waiting" | "unread" | "opened" => Some((
             "For later",
             json!({"type": "questionForLater", "id": id, "later": true}),
         )),
         "later" => Some((
-            "Back to open",
+            super::page_card::NOT_FOR_LATER,
             json!({"type": "questionForLater", "id": id, "later": false}),
         )),
         _ => None,
@@ -130,11 +131,46 @@ pub(super) struct QuestionList {
     scroll: gpui::ScrollHandle,
     /// Redraws the open list every 30 s so the ages on its rows keep up (dropped with the list).
     tick: Option<gpui::Task<()>>,
+    /// The search field, made in the menu's own window when the list opens, and that window.
+    search: Option<(Entity<InputState>, gpui::WindowId, gpui::Subscription)>,
+    /// The query the list was last drawn for: a new one starts from the top.
+    shown_query: std::cell::RefCell<String>,
+    /// The tallest the rows were since the list opened, unscaled: searching keeps that height, so
+    /// the field stays where it is while the results shrink under it.
+    held: std::cell::Cell<f32>,
+    /// Every listed row and how far down it starts (unscaled), and the scale, as last drawn.
+    rows_at: std::cell::RefCell<Vec<(String, f32)>>,
+    scale: std::cell::Cell<f32>,
+    /// What was open in the list when it closed, until it is drawn again.
+    left: std::cell::RefCell<Option<LeftAt>>,
+    /// The row marked "Last opened" as the reader last saw it or clicked it.
+    opened_seen: std::cell::RefCell<Option<String>>,
     /// The filter dropdown's trigger, in screen space, which its pick list opens below.
     filter_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
 }
 
+/// The place a closed list goes back to: the first row in view and how far it was scrolled past, so
+/// rows that arrive on top meanwhile don't move the ones being read. No row at the very top, where
+/// a list opened again shows what is new.
+struct LeftAt {
+    row: Option<(String, f32)>,
+}
+
+/// The search field above the rows, and the gap under it.
+const SEARCH_HEIGHT: f32 = 30.0;
+const SEARCH_SPACE: f32 = SEARCH_HEIGHT + 6.0;
+
 impl QuestionList {
+    /// The rows' height to draw for rows `height` tall (`held`).
+    fn held_height(&self, open: &Value, height: f32) -> f32 {
+        if text(open, "query").trim().is_empty() {
+            self.held.set(height);
+            height
+        } else {
+            height.max(self.held.get())
+        }
+    }
+
     fn folded(&self, section: &str) -> bool {
         folded_by_default(section) ^ self.toggled.contains(section)
     }
@@ -155,11 +191,12 @@ pub(super) fn questions_menu_height(open: &Value, list: &QuestionList) -> Option
     }
     let sections = open["sections"].as_array().cloned().unwrap_or_default();
     if sections.is_empty() {
-        // The picked filter has nothing: one line says so.
+        // The picked filter or the search has nothing: one line says so.
         return Some(
             super::chat_pills::MENU_HEADER_HEIGHT
                 + super::chat_pills::MENU_SECTION_GAP
-                + ROW_HEIGHT,
+                + SEARCH_SPACE
+                + list.held_height(open, ROW_HEIGHT),
         );
     }
     // Each group's own "Show more" row sits under its rows while the core cut some, and a folded
@@ -191,7 +228,8 @@ pub(super) fn questions_menu_height(open: &Value, list: &QuestionList) -> Option
     Some(
         super::chat_pills::MENU_HEADER_HEIGHT
             + super::chat_pills::MENU_SECTION_GAP
-            + rows.min(LIST_MAX),
+            + SEARCH_SPACE
+            + list.held_height(open, rows.min(LIST_MAX)),
     )
 }
 
@@ -230,6 +268,44 @@ enum QuestionListEntry {
     },
 }
 
+/// The search field's look: History's (sent_history.rs).
+fn question_search_field(input: &Entity<InputState>, p: &ChatAppearance) -> gpui::Div {
+    let s = p.scale;
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .h(px(SEARCH_HEIGHT * s))
+        .flex()
+        .items_center()
+        .gap(px(6.0 * s))
+        .rounded(px(8.0 * s))
+        .border_1()
+        .border_color(p.input_border)
+        .bg(p.composer_background)
+        .px(px(10.0 * s))
+        .child(
+            svg()
+                .path("titlebar/search.svg")
+                .size(px(14.0 * s))
+                .flex_shrink_0()
+                .text_color(p.muted),
+        )
+        .child(
+            div().flex_1().min_w_0().child(
+                Input::new(input)
+                    .appearance(false)
+                    .bordered(false)
+                    .focus_bordered(false)
+                    .w_full()
+                    .p_0()
+                    .text_size(px(13.0 * s))
+                    .text_color(p.primary)
+                    .placeholder_color(p.muted.opacity(0.6))
+                    .caret_color(p.foreground),
+            ),
+        )
+}
+
 impl NativeChatView {
     /// While the list is open, redraws it every 30 s: the ages on its rows are worded from the
     /// clock, not from a document change.
@@ -247,10 +323,136 @@ impl NativeChatView {
     /// The list went away: its refresh stops.
     pub(super) fn questions_menu_closed(&mut self, cx: &mut Context<Self>) {
         self.question_list.tick = None;
+        self.question_list.search = None;
+        self.question_list.held.set(0.0);
         self.question_list.auto_more.set(false);
         self.question_list.auto_asked_at.set(None);
-        // Reopening starts again from one page (the core's `questionListReset`).
-        self.invoke(json!({"type": "questionListReset"}), cx);
+        // CDXC:SessionChat 2027-01-01 WHY: a list that only kept its place opened in the middle of
+        // the older rows, and "why do i see these sorted the wrong way" (2026-12-24) was rows 25 to
+        // 30 with the newer ones above, out of sight. So it started at the top until the user asked
+        // for the place back (the DECISION on gx-chat-core's `reset_pages`): now the last opened row
+        // is marked and the header offers Newest while newer rows are out of sight.
+        let scale = self.question_list.scale.get().max(0.1);
+        let past = -f32::from(self.question_list.scroll.offset().y) / scale;
+        let row = (past > 1.0)
+            .then(|| {
+                let rows = self.question_list.rows_at.borrow();
+                rows.iter()
+                    .rfind(|(_, top)| *top <= past)
+                    .or_else(|| rows.first())
+                    .map(|(id, top)| (id.clone(), past - top))
+            })
+            .flatten();
+        *self.question_list.left.borrow_mut() = Some(LeftAt { row });
+        cx.notify();
+    }
+
+    /// Puts a list opened again where it was left, or to the row last opened when a page's
+    /// Previous or Next moved on since (`stepPage`).
+    fn restore_question_list_place(&self, last_opened: Option<&str>, height: f32, s: f32) {
+        let list = &self.question_list;
+        let moved_on = last_opened != list.opened_seen.borrow().as_deref();
+        *list.opened_seen.borrow_mut() = last_opened.map(str::to_string);
+        let Some(left) = list.left.borrow_mut().take() else {
+            return;
+        };
+        let rows = list.rows_at.borrow();
+        let top_of = |id: &str| rows.iter().find(|(row, _)| row == id).map(|(_, top)| *top);
+        let mut past = left
+            .row
+            .and_then(|(id, over)| Some(top_of(&id)? + over))
+            .unwrap_or(0.0);
+        let shown = height.min(LIST_MAX);
+        if moved_on
+            && let Some(top) = last_opened.and_then(top_of)
+            && (top < past || top + ROW_HEIGHT > past + shown)
+        {
+            past = top - (shown - ROW_HEIGHT) / 2.0;
+        }
+        let past = past.clamp(0.0, (height - shown).max(0.0));
+        list.scroll.set_offset(gpui::point(px(0.0), px(-past * s)));
+    }
+
+    /// Back to the newest rows, in the header while the list is scrolled away from them.
+    fn question_newest_button(&self, p: &ChatAppearance, cx: &Context<Self>) -> Option<AnyElement> {
+        let s = p.scale;
+        if self.question_list.scroll.offset().y > px(-ROW_HEIGHT * s) {
+            return None;
+        }
+        Some(
+            div()
+                .id("chat-questions-newest")
+                .role(gpui::Role::Button)
+                .aria_label("Go to the newest")
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(4.0 * s))
+                .h(px(24.0 * s))
+                .px(px(6.0 * s))
+                .rounded(px(5.0 * s))
+                .text_size(px(13.0 * s))
+                .text_color(p.card_muted)
+                .chat_cursor_pointer()
+                .hover(|style| {
+                    style
+                        .bg(p.foreground.opacity(0.06))
+                        .text_color(p.foreground)
+                })
+                .child(
+                    svg()
+                        .path("titlebar/arrow-up.svg")
+                        .size(px(13.0 * s))
+                        .text_color(p.card_muted),
+                )
+                .child("Newest")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.question_list
+                        .scroll
+                        .set_offset(gpui::point(px(0.0), px(0.0)));
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// Empties the search field, at its right end while something is typed.
+    fn question_search_clear(
+        &self,
+        input: &Entity<InputState>,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let input = input.clone();
+        div()
+            .id("chat-questions-search-clear")
+            .role(gpui::Role::Button)
+            .aria_label("Clear search")
+            .flex_shrink_0()
+            .size(px(BUTTON_SIZE * s))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0 * s))
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.1)))
+            .child(
+                svg()
+                    .path("titlebar/x.svg")
+                    .size(px(13.0 * s))
+                    .text_color(p.card_muted),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                input.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                    state.focus(window, cx);
+                });
+                this.invoke(json!({"type": "questionListSearch", "text": ""}), cx);
+            }))
+            .into_any_element()
     }
 
     fn toggle_question_section(&mut self, section: String, cx: &mut Context<Self>) {
@@ -261,7 +463,7 @@ impl NativeChatView {
     }
 
     /// Where a form or page stands in the list (`unanswered`, `later`, or its group's id): the
-    /// question cards read it to offer For later or Back to unanswered.
+    /// question cards read it to offer For later or Not for later.
     pub(super) fn question_section_of(&self, id: &str) -> Option<String> {
         self.snapshot["openQuestions"]["sections"]
             .as_array()?
@@ -275,7 +477,8 @@ impl NativeChatView {
             })
             .find(|(_, row)| row["id"] == id)
             .map(|(section, row)| match text(row, "status").as_str() {
-                "waiting" => "unanswered".to_string(),
+                // A page that asks nothing is put off For later from its card too.
+                "waiting" | "unread" | "opened" => "unanswered".to_string(),
                 "later" => "later".to_string(),
                 "canceled" => "canceled".to_string(),
                 "seen" => "seen".to_string(),
@@ -386,10 +589,45 @@ impl NativeChatView {
         }
     }
 
+    /// The search field, made once in the menu's own window, with the caret in it.
+    fn question_search_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let here = window.window_handle().window_id();
+        if let Some((input, made_in, _)) = &self.question_list.search {
+            if *made_in == here {
+                return input.clone();
+            }
+        }
+        let query = text(&self.snapshot["openQuestions"], "query");
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).placeholder("Search");
+            state.set_value(query, window, cx);
+            state
+        });
+        // Words kept from last time come back selected, so typing starts a new search.
+        #[cfg(not(ghostex_web))]
+        crate::app::native_docs::actions::focus_and_select_all(&input, window);
+        #[cfg(ghostex_web)]
+        input.update(cx, |state, cx| state.focus(window, cx));
+        let subscription =
+            cx.subscribe_in(&input, window, |chat, input, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let query = input.read(cx).value().to_string();
+                    chat.invoke(json!({"type": "questionListSearch", "text": query}), cx);
+                }
+            });
+        self.question_list.search = Some((input.clone(), here, subscription));
+        input
+    }
+
     /// The list, drawn in the menu's window with this view's listeners.
     pub(super) fn questions_menu_body(
-        &self,
+        &mut self,
         p: &ChatAppearance,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let snapshot = std::sync::Arc::clone(&self.snapshot);
@@ -398,7 +636,14 @@ impl NativeChatView {
             return None;
         }
         let s = p.scale;
-        let trigger = self.question_list_filter_trigger(open, p, cx);
+        let input = self.question_search_input(window, cx);
+        let trigger = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .children(self.question_newest_button(p, cx))
+            .child(self.question_list_filter_trigger(open, p, cx))
+            .into_any_element();
         let header = super::chat_pills::pill_menu_header(
             "titlebar/question-mark.svg",
             "Chat Resources",
@@ -406,10 +651,15 @@ impl NativeChatView {
             Some(trigger),
             p,
         );
-        // A new filter starts again from the top and from one page.
+        // A new filter or search starts again from the top and from one page.
         let filter = text(open, "filter");
-        if *self.question_list.auto_filter.borrow() != filter {
+        let query = text(open, "query");
+        let searching = !query.trim().is_empty();
+        if *self.question_list.auto_filter.borrow() != filter
+            || *self.question_list.shown_query.borrow() != query
+        {
             *self.question_list.auto_filter.borrow_mut() = filter;
+            *self.question_list.shown_query.borrow_mut() = query;
             self.question_list.auto_more.set(false);
             self.question_list.auto_asked_at.set(None);
             self.question_list
@@ -424,6 +674,7 @@ impl NativeChatView {
         let mut tops: Vec<f32> = Vec::new();
         let mut heights: Vec<f32> = Vec::new();
         let mut y = 0.0f32;
+        let mut rows_at: Vec<(String, f32)> = Vec::new();
         if let Some(sections) = sections {
             for (section_idx, section) in sections.iter().enumerate() {
                 let folded = self.question_list.section_folded(section);
@@ -440,6 +691,7 @@ impl NativeChatView {
                 if !folded {
                     let row_count = section["rows"].as_array().map_or(0, Vec::len);
                     for row_idx in 0..row_count {
+                        rows_at.push((text(&section["rows"][row_idx], "id"), y));
                         entries.push(QuestionListEntry::Row {
                             section_idx,
                             row_idx,
@@ -462,6 +714,10 @@ impl NativeChatView {
                 }
             }
         }
+        *self.question_list.rows_at.borrow_mut() = rows_at;
+        self.question_list.scale.set(s);
+        self.restore_question_list_place(open["lastOpened"].as_str(), y, s);
+        let clear = searching.then(|| self.question_search_clear(&input, p, cx));
         let mut list = div()
             .id("chat-questions-list")
             .flex()
@@ -479,7 +735,11 @@ impl NativeChatView {
                     .px(px(4.0 * s))
                     .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
-                    .child("Nothing of this kind in this chat yet."),
+                    .child(if searching {
+                        "Nothing matches."
+                    } else {
+                        "Nothing of this kind in this chat yet."
+                    }),
             );
         } else {
             let chat = cx.weak_entity();
@@ -604,7 +864,15 @@ impl NativeChatView {
                     "chat-questions",
                     "Chat Resources",
                     header,
-                    Some(list.into_any_element()),
+                    Some(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px((SEARCH_SPACE - SEARCH_HEIGHT) * s))
+                            .child(question_search_field(&input, p).children(clear))
+                            .child(list)
+                            .into_any_element(),
+                    ),
                     None,
                     p,
                 ))
@@ -761,6 +1029,7 @@ impl NativeChatView {
         id: &str,
         status: &str,
         starred: bool,
+        last_opened: bool,
         age: &str,
         buttons: Vec<(&'static str, Value, &'static str)>,
         group: SharedString,
@@ -784,6 +1053,18 @@ impl NativeChatView {
             .gap(px(8.0 * s))
             .min_w(px(slot * s))
             .h_full()
+            .when(last_opened, |this| {
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(13.0 * s))
+                        .text_color(p.card_muted)
+                        .when(hide_for_buttons, |this| {
+                            this.group_hover(group.clone(), |style| style.opacity(0.0))
+                        })
+                        .child("Last opened"),
+                )
+            })
             .when_some(status_label(status), |this, label| {
                 this.child(
                     div()
@@ -855,6 +1136,7 @@ impl NativeChatView {
         let kind = text(row, "kind");
         let status = text(row, "status");
         let starred = row["starred"] == true;
+        let last_opened = self.snapshot["openQuestions"]["lastOpened"] == row["id"];
         let mut buttons: Vec<(&'static str, Value, &'static str)> = Vec::new();
         // A page stars from its row (gx-chat-core questions/later.rs `starred_page_ids`).
         if kind == "page" {
@@ -887,7 +1169,6 @@ impl NativeChatView {
         let tooltip = row_tooltip(row);
         let thread = text(row, "thread");
         let jump = id.clone();
-        let opens_in_modal = matches!(kind.as_str(), "form" | "chart");
         div()
             .id(SharedString::from(format!("chat-questions-row:{id}")))
             .group(group.clone())
@@ -905,6 +1186,7 @@ impl NativeChatView {
             .rounded(px(5.0 * s))
             .text_size(px(13.0 * s))
             .chat_cursor_pointer()
+            .when(last_opened, |row| row.bg(p.foreground.opacity(0.08)))
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
             .tooltip(move |window, cx| {
                 crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
@@ -924,7 +1206,7 @@ impl NativeChatView {
                     .text_color(title_color)
                     .child(title),
             )
-            // A page a thread posted names the thread (a coordinator's Thread pages group).
+            // A page a thread posted names the thread.
             .when(!thread.is_empty(), |this| {
                 this.child(
                     div()
@@ -936,17 +1218,26 @@ impl NativeChatView {
                         .child(thread),
                 )
             })
-            .child(self.row_trailing(&id, &status, starred, &age, buttons, group, p, cx))
+            .child(self.row_trailing(
+                &id,
+                &status,
+                starred,
+                last_opened,
+                &age,
+                buttons,
+                group,
+                p,
+                cx,
+            ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                // A form or chart opens in the floating modal and the chat stays where it is; a
-                // page opens as it always did.
-                let action = if opens_in_modal {
-                    json!({"type": "openResource", "id": jump})
-                } else {
-                    json!({"type": "jumpToQuestion", "id": jump})
-                };
-                this.invoke(action, cx);
+                // Both open it where it is; the core marks it as the list's last opened one, and
+                // gives a page its Previous and Next (`open_from_list`).
+                *this.question_list.opened_seen.borrow_mut() = Some(jump.clone());
+                this.invoke(
+                    json!({"type": "jumpToQuestion", "id": jump, "list": true}),
+                    cx,
+                );
                 this.close_pill_menu(cx);
             }))
             .into_any_element()
@@ -971,7 +1262,7 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_pages_tooltip_names_its_worker() {
+    fn a_threads_page_tooltip_names_its_thread() {
         let row =
             json!({"title": "Layout notes", "thread": "Fix the sidebar", "timeTitle": "1:57 AM"});
         assert_eq!(
@@ -992,7 +1283,7 @@ mod tests {
         assert_eq!(row_age(&row, 1_000_000 + 30_000), "now");
         assert_eq!(row_age(&row, 1_000_000 + 4 * 60_000), "4m");
         assert_eq!(row_age(&row, 1_000_000 + 2 * 3_600_000), "2h");
-        assert_eq!(row_age(&row, 1_000_000 + 30 * 3_600_000), "yesterday");
+        assert_eq!(row_age(&row, 1_000_000 + 30 * 3_600_000), "1d");
         assert_eq!(row_age(&row, 1_000_000 + 3 * 86_400_000), "3d");
         let unstamped = json!({"age": "5m"});
         assert_eq!(row_age(&unstamped, 9_999_999_999), "5m");
@@ -1008,7 +1299,7 @@ mod tests {
             json!({"type": "questionForLater", "id": "f1", "later": true})
         );
         let (label, action) = later_action("later", "page", "p1").unwrap();
-        assert_eq!(label, "Back to open");
+        assert_eq!(label, "Not for later");
         assert_eq!(
             action,
             json!({"type": "questionForLater", "id": "p1", "later": false})
@@ -1047,7 +1338,7 @@ mod tests {
     fn a_groups_show_more_row_counts_in_its_height_only_while_it_is_open() {
         let whole = json!({"id": "pages", "title": "Pages", "rows": [{"id": "a"}], "count": 30, "remaining": 0});
         let cut = json!({"id": "pages", "title": "Pages", "rows": [{"id": "a"}], "count": 30, "remaining": 29});
-        let other = json!({"id": "threads", "title": "Worker pages", "rows": [{"id": "w"}], "count": 1, "remaining": 0});
+        let other = json!({"id": "unanswered", "title": "Unanswered", "rows": [{"id": "w"}], "count": 1, "remaining": 0});
         let mut list = QuestionList::default();
         let plain = json!({"total": 31, "sections": [whole, other.clone()]});
         let with_more = json!({"total": 31, "sections": [cut.clone(), other]});
@@ -1069,8 +1360,23 @@ mod tests {
             capped,
             super::super::chat_pills::MENU_HEADER_HEIGHT
                 + super::super::chat_pills::MENU_SECTION_GAP
+                + SEARCH_SPACE
                 + LIST_MAX
         );
+        // Searching keeps the height the list had, so the field does not move while typing.
+        let mut found = other_rows(1);
+        found["query"] = json!("release");
+        assert_eq!(questions_menu_height(&found, &list).unwrap(), capped);
+        let mut nothing = json!({"total": 90, "sections": []});
+        nothing["query"] = json!("zzz");
+        assert_eq!(questions_menu_height(&nothing, &list).unwrap(), capped);
+        // Cleared: the list's own height again.
+        assert!(questions_menu_height(&other_rows(1), &list).unwrap() < capped);
+    }
+
+    fn other_rows(count: usize) -> Value {
+        let rows: Vec<Value> = (0..count).map(|i| json!({"id": i})).collect();
+        json!({"total": 90, "sections": [{"id": "answered", "rows": rows, "count": count, "remaining": 0}]})
     }
 
     #[test]

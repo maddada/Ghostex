@@ -41,6 +41,7 @@ fn label(session: &Value) -> &'static str {
 /// `kind` through the session's channel when it is open and has `capability`. `None` (logged as
 /// a fallback for `action`) when the screen path is still safe: no channel, a command this
 /// extension cannot run, or one nobody picked up.
+#[crate::one_copy]
 async fn request(
     target: &SessionChatSendTarget,
     action: &str,
@@ -78,6 +79,32 @@ async fn request(
         }
         other => Some(other),
     }
+}
+
+/// The text in Pi's or OMP's input box, left where it is. `None` for another agent, and when only
+/// the screen can tell.
+pub(crate) async fn input_box_text(
+    target: &SessionChatSendTarget,
+) -> Option<Result<String, String>> {
+    if !is_pi_family(&target.session) {
+        return None;
+    }
+    let read = request(
+        target,
+        "readInputBox",
+        "editor",
+        "editor",
+        json!({ "action": "read" }),
+        Duration::from_secs(5),
+    )
+    .await?;
+    Some(read.map_err(|error| error.to_string()).and_then(|answer| {
+        answer
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "The input box came back without its text.".to_string())
+    }))
 }
 
 /// Terminal to Chat: the text in Pi's input box moves into the chat, read and cleared through
@@ -201,6 +228,7 @@ pub(crate) async fn place_editor_draft(
 /// every `ctx.ui.select` / `input` / `confirm`, chat_channel_source.rs `watchDialogs`), so no
 /// arrow keys are aligned against the screen. `None` sends it to the key plan: no channel, no
 /// dialog open, or a multi-choice answer (OMP's multi-select dialog keeps its own ticks).
+#[crate::one_copy]
 pub(crate) async fn answer_questions(
     target: &SessionChatSendTarget,
     questions: &[crate::session_chat::SessionChatQuestion],
@@ -230,6 +258,10 @@ pub(crate) async fn answer_questions(
             .and_then(|index| question.options.get(*index))
             .map(|option| option.label.clone());
         match (option, other) {
+            // One value: a picked label joins the words, typed as the question's own answer.
+            (Some(label), Some(text)) if question.allow_custom != Some(false) => {
+                answers.push(json!({ "text": crate::session_chat_send::one_value(&label, text) }))
+            }
             (Some(label), _) => answers.push(json!({ "label": label })),
             (None, Some(text)) => answers.push(json!({ "text": text })),
             // An unanswered question ends the agent's question loop, as Esc does.

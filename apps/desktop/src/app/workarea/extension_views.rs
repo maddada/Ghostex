@@ -2,9 +2,15 @@
 //! placeholder it shows while that server starts, and the bridge events its page sends.
 //! Moved verbatim out of `app/workarea.rs` on 2026-09-20.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::extensions::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::cef;
+use crate::prelude::*;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -36,9 +42,18 @@ fn set_extension_view_runtime_state(id: ExtensionId, state: ExtensionViewRuntime
     }
 }
 
+/// A pane opens this extension anew, so a server that could not start is tried once more.
+pub(crate) fn forget_failed_extension_start(id: ExtensionId) {
+    if let Ok(mut states) = extension_view_runtime_states().lock()
+        && matches!(states.get(&id), Some(ExtensionViewRuntimeState::Failed(_)))
+    {
+        states.remove(&id);
+    }
+}
+
 impl GhostexGpuiApp {
     /// CDXC:Extensions 2026-12-10 WHY:
-    /// Each extension view's server address was kept for the life of the app, so once gxserver stopped that server (reinstall, update, switched off and on) the view's tab kept loading the dead address and said "refused to connect" until the app restarted. After every read of the installed extensions, an address is forgotten when its extension is gone, off, or has no running server, and a view on screen starts its server again and loads the new address. A failed start is forgotten only when the extension is gone or off, so a server that cannot start is not retried in a loop.
+    /// Each extension view's server address was kept for the life of the app, so once gxserver stopped that server (reinstall, update, switched off and on) the view's tab kept loading the dead address and said "refused to connect" until the app restarted. After every read of the installed extensions, an address is forgotten when its extension is gone, off, or has no server running at it, and a view on screen starts its server again and loads the new address. A failed start is forgotten only when the extension is gone or off, so a server that cannot start is not retried in a loop.
     pub(crate) fn forget_stopped_extension_view_runtimes(&mut self, cx: &mut gpui::Context<Self>) {
         let mut forgotten = Vec::new();
         if let Ok(mut states) = extension_view_runtime_states().lock() {
@@ -49,9 +64,9 @@ impl GhostexGpuiApp {
                     .get(id.as_str())
                     .filter(|extension| extension.enabled);
                 let keep = match state {
-                    ExtensionViewRuntimeState::Ready(_) => {
-                        extension.is_some_and(|extension| extension.runtime_url.is_some())
-                    }
+                    ExtensionViewRuntimeState::Ready(url) => extension.is_some_and(|extension| {
+                        extension.runtime_url.as_deref() == Some(url.value.as_str())
+                    }),
                     ExtensionViewRuntimeState::Failed(_) => extension.is_some(),
                     ExtensionViewRuntimeState::Starting => true,
                 };
@@ -79,6 +94,7 @@ impl GhostexGpuiApp {
         if !on_screen.is_empty() {
             self.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
         }
+        self.island_view_pages_due(cx);
     }
 
     pub(crate) fn installed_extension_view(
@@ -95,6 +111,19 @@ impl GhostexGpuiApp {
             })
     }
 
+    /// The address of the page a pane of Ghostex Flow still shows of an extension that is off now.
+    /// Turning it off stopped its server, so the page can't be loaded again.
+    pub(crate) fn page_of_extension_turned_off(
+        &self,
+        id: ExtensionId,
+    ) -> Option<&ProjectWorkareaRealRuntimeUrl> {
+        let slot = ProjectWorkareaCefSurfaceSlotKey::Extension(id);
+        let page = self.project_workarea_runtime_cef_surfaces.get(&slot)?;
+        let installed = self.extensions_snapshot.installed.get(id.as_str())?;
+        let off = self.in_own_pane(TitlebarMode::Extension(id)) && !installed.enabled;
+        off.then_some(&page.runtime_url)
+    }
+
     pub(crate) fn extension_view_runtime_url(
         &self,
         id: ExtensionId,
@@ -104,13 +133,16 @@ impl GhostexGpuiApp {
             return self.canvas_page_url();
         }
         if let Some(custom_view) = gpui_custom_view(id) {
-            if !custom_view.enabled {
+            if !custom_view.enabled && !self.in_own_pane(TitlebarMode::Extension(id)) {
                 return None;
             }
             if custom_view.definition.get("source").is_some() {
                 return self.custom_project_view_url(id);
             }
             return ProjectWorkareaRealRuntimeUrl::from_authorized_runtime_url(custom_view.url);
+        }
+        if let Some(url) = self.page_of_extension_turned_off(id) {
+            return Some(url.clone());
         }
         let extension = self.installed_extension_view(id)?;
         let presentation = gpui_extension_view_presentation(id)?;
@@ -167,6 +199,18 @@ impl GhostexGpuiApp {
             title,
             message,
             actions: Vec::new(),
+        }
+    }
+
+    /// A pane of Ghostex Flow shows this extension, and its server was not asked for yet. One that
+    /// could not start is left alone, for this is asked again and again.
+    pub(crate) fn start_extension_of_pane(
+        &mut self,
+        id: ExtensionId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if gpui_custom_view(id).is_none() && extension_view_runtime_state(id).is_none() {
+            self.ensure_extension_view_runtime_for_current_context(id, cx);
         }
     }
 
@@ -262,7 +306,7 @@ impl GhostexGpuiApp {
             };
             set_extension_view_runtime_state(id, next_state);
             let _ = this.update(cx, |this, cx| {
-                this.refresh_extensions_in_background(cx);
+                this.extensions_changed(cx);
                 this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
                 cx.notify();
             });
@@ -274,6 +318,7 @@ impl GhostexGpuiApp {
     pub(crate) fn extension_view_bridge_event_handler(
         &self,
         slot_key: ProjectWorkareaCefSurfaceSlotKey,
+        loaded: std::sync::Arc<std::sync::atomic::AtomicBool>,
         cx: &mut gpui::Context<Self>,
     ) -> cef::ExtensionBridgeEventHandler {
         let app = cx.entity().downgrade();
@@ -281,6 +326,7 @@ impl GhostexGpuiApp {
         let foreground = cx.foreground_executor().clone();
         Rc::new(move |event: cef::ExtensionBridgeEvent| {
             let app = app.clone();
+            let loaded = loaded.clone();
             let mut async_cx = async_cx.clone();
             let foreground = foreground.clone();
             foreground
@@ -290,18 +336,18 @@ impl GhostexGpuiApp {
                         let response_app = cx.entity().downgrade();
                         let response_async_cx = cx.to_async();
                         let response_foreground = cx.foreground_executor().clone();
+                        let page = loaded.clone();
                         let responder: GpuiExtensionBridgeResponder = Rc::new(move |payload| {
                             let response_app = response_app.clone();
                             let mut response_async_cx = response_async_cx.clone();
+                            let page = page.clone();
                             response_foreground
                                 .spawn(async move {
                                     let _ = response_app.update_in(
                                         &mut response_async_cx,
                                         |this, _window, cx| {
-                                            let Some(surface) = this
-                                                .project_workarea_runtime_cef_surfaces
-                                                .get(&slot_key)
-                                                .map(|owned| owned.surface.clone())
+                                            let Some((_, surface)) =
+                                                this.extension_page(slot_key, &page)
                                             else {
                                                 return;
                                             };
@@ -316,14 +362,19 @@ impl GhostexGpuiApp {
                         let close_app = cx.entity().downgrade();
                         let close_async_cx = cx.to_async();
                         let close_foreground = cx.foreground_executor().clone();
+                        let page = loaded.clone();
                         let close_handler: GpuiExtensionCloseHandler = Rc::new(move || {
                             let close_app = close_app.clone();
                             let mut close_async_cx = close_async_cx.clone();
+                            let page = page.clone();
                             close_foreground
                                 .spawn(async move {
                                     let _ = close_app.update_in(
                                         &mut close_async_cx,
                                         |this, window, cx| {
+                                            if this.close_extension_page(slot_key, &page, cx) {
+                                                return;
+                                            }
                                             if this.set_active_mode(
                                                 TitlebarMode::Agents,
                                                 window,
@@ -336,13 +387,15 @@ impl GhostexGpuiApp {
                                 })
                                 .detach();
                         });
-                        this.handle_extension_bridge_event(
-                            event,
-                            this.extension_surface_context(GpuiExtensionPlacement::View),
-                            responder,
-                            Some(close_handler),
-                            cx,
-                        );
+                        this.for_extension_page(slot_key, &loaded, |this| {
+                            this.handle_extension_bridge_event(
+                                event,
+                                this.extension_view_context(),
+                                responder,
+                                Some(close_handler),
+                                cx,
+                            );
+                        });
                     });
                 })
                 .detach();

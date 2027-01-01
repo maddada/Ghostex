@@ -1,0 +1,5 @@
+# Link the C runtime statically on Windows, like every Ghostex binary (apps/desktop/.cargo/config.toml):
+# a clean Windows install has no Visual C++ redistributable, so a DLL importing VCRUNTIME140.dll would
+# fail to load and those languages would stay plain. `cc` follows the flag and compiles the grammars /MT.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

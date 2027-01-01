@@ -57,6 +57,7 @@ gpui::actions!(
         FocusWorkspaceUp,
         FocusWorkspaceDown,
         AboutGhostexGpui,
+        WhatsNewGpui,
         CheckForGhostexGpuiUpdates,
         HideGhostexGpui,
         HideGhostexGpuiOthers,
@@ -363,6 +364,29 @@ pub(crate) struct SleepBrowserTabInPane {
     pub(crate) tab_id: u64,
 }
 
+/// Duplicate Tab on a browser tab's right-click menu (browser_closed_tabs.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct DuplicateBrowserTab {
+    pub(crate) pane_id: u64,
+    pub(crate) tab_id: u64,
+}
+
+/// Reopen Tab there; the tab is the one the menu is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct ReopenClosedBrowserTab {
+    pub(crate) pane_id: u64,
+    pub(crate) tab_id: u64,
+}
+
+/// Mute Tab and Unmute Tab on a browser tab's right-click menu (browser_tab_sound.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct ToggleBrowserTabMuted {
+    pub(crate) tab_id: u64,
+}
+
 /// Pop Out on a browser tab's right-click menu (side_panel_window/tab_window.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]
@@ -621,7 +645,7 @@ pub(crate) struct CreateBrowserProfile {
     pub(crate) pane_id: u64,
 }
 
-/// A Profile menu's Modify… row: Settings > Browser Profiles (app/browser_profile_settings.rs).
+/// A Profile menu's Modify… row: Settings > Browser > Browser Profiles (app/browser_profile_settings.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct ModifyBrowserProfiles;

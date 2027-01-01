@@ -13,7 +13,8 @@ use gpui::{
 use super::page_bar::PageWish;
 use super::page_pane::PagePane;
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::model::TitlebarMode;
 use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastLevel};
@@ -61,7 +62,23 @@ impl PagePane {
             return true;
         };
         let page = page.read(cx);
-        let view = page.browser().offscreen_view();
+        if crate::cef::gpu_pages_paused() {
+            let was_missing = self.first_picture.missing();
+            self.first_picture.waited = 0;
+            if was_missing {
+                cx.notify();
+            }
+            return true;
+        }
+        let Some(browser) = page.browser() else {
+            let was_missing = self.first_picture.missing();
+            self.first_picture.waited = 0;
+            if was_missing {
+                cx.notify();
+            }
+            return true;
+        };
+        let view = browser.offscreen_view();
         let was_missing = self.first_picture.missing();
         if view.frames().drew_page() {
             self.first_picture.waited = 0;
@@ -85,7 +102,7 @@ impl PagePane {
     }
 
     pub(super) fn render_missing_picture(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.first_picture.missing() {
+        if !self.first_picture.missing() || crate::cef::gpu_pages_paused() {
             return None;
         }
         let ink = chrome_ink();
@@ -153,7 +170,7 @@ impl GhostexGpuiApp {
             level: GpuiAppToastLevel::Warning,
             title: "Opened in Ghostex Classic".to_string(),
             description: Some(
-                "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow (beta) at the top of the rail.".to_string(),
+                "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow on the rail.".to_string(),
             ),
             copy_text: None,
             action: None,

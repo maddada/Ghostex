@@ -4,10 +4,12 @@
 //! when this release seals a newer version than the one on disk (an app update left the old one).
 use serde_json::{Map, Value, json};
 
-use crate::app::helpers::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::remote_conn::app_update::{
-    remote_app_update, remote_app_update_machine_ids, remote_app_update_view,
+    UpdateQuestion, remote_app_update, remote_app_update_machine_ids, remote_app_update_view,
 };
+use crate::prelude::*;
 use crate::{GhostexGpuiApp, SourceCodeServerRuntimeLaunchState, TitlebarMode};
 
 /// This app's release version, which a server-only machine's gxserver is compared with.
@@ -155,14 +157,52 @@ impl GhostexGpuiApp {
                     // A Linux package: its command and release page (server/src/app_update/linux_install.rs).
                     item.insert("note".into(), json!(text(status, "unsupportedReason")));
                     item.insert("linuxUpdate".into(), status["linuxUpdate"].clone());
+                } else if available
+                    && status["phase"] == "ready"
+                    && status["autoUpdate"] == true
+                {
+                    let ends_sessions = text(status, "platform").as_deref() == Some("windows");
+                    item.insert(
+                        "note".into(),
+                        json!(if ends_sessions {
+                            "Downloaded; waits until you're away. Idle agents end."
+                        } else {
+                            "Downloaded; waits until you're away. Agents keep running."
+                        }),
+                    );
+                } else if available && status["autoUpdate"] == true {
+                    let ends_sessions = text(status, "platform").as_deref() == Some("windows");
+                    item.insert(
+                        "note".into(),
+                        json!(if ends_sessions {
+                            "Auto-update waits until you're away; idle agents end."
+                        } else {
+                            "Auto-update waits until you're away; agents keep running."
+                        }),
+                    );
                 } else if available {
                     item.insert(
                         "note".into(),
-                        json!("Restarts Ghostex there; its agents keep running."),
+                        // Its gxserver's own system: in WSL the sessions run inside Linux
+                        // (ends_sessions.rs).
+                        json!(match text(status, "platform").as_deref() {
+                            Some("windows") => {
+                                "Restarts Ghostex there; its running terminals and agents end."
+                            }
+                            _ => "Restarts Ghostex there; its agents keep running.",
+                        }),
                     );
                 }
                 let supported = status["supported"] == true;
+                item.insert(
+                    "endsSessions".into(),
+                    json!(text(status, "platform").as_deref() == Some("windows")),
+                );
                 item.insert("state".into(), json!(state));
+                item.insert(
+                    "question".into(),
+                    json!(update.question.map(UpdateQuestion::wire)),
+                );
                 item.insert("canUpdate".into(), json!(supported && available && !busy));
                 item.insert("canAuto".into(), json!(supported));
                 item.insert("auto".into(), json!(status["autoUpdate"] == true));

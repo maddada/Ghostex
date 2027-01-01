@@ -21,6 +21,7 @@ mod hooks;
 mod instructions;
 mod model;
 mod read;
+mod rules_file_cut;
 mod skill_actions;
 mod skills;
 mod switches;

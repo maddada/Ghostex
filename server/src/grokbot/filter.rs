@@ -60,6 +60,13 @@ pub(crate) fn sends(paths: &crate::paths::GxserverPaths) -> Sends {
     sends_in(crate::session_lifecycle::read_sidebar_settings(paths).as_ref())
 }
 
+/// Whether the note's sender (`serverId:projectId:sessionId`) is in a project the user muted here:
+/// nothing of a muted project is sent anywhere (inbox_list/mutes.rs).
+pub(crate) fn sender_is_muted(reference: Option<&str>) -> bool {
+    (reference.and_then(|reference| reference.split(':').nth(1)))
+        .is_some_and(|project| crate::inbox_list::mute_of(project, None) != (false, false))
+}
+
 /// What `notify` tells an agent whose note stays in Ghostex.
 pub(crate) fn kept_message(kind: &str, sends: Sends) -> String {
     let goes = match sends {

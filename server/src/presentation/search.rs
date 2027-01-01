@@ -253,7 +253,11 @@ pub(crate) fn is_previous_session_history_candidate(session: &Value) -> bool {
     if string_field(session, "surface").as_deref() != Some("workspace") {
         return false;
     }
-    if is_active(session) {
+    if crate::session_delete::is_deleted_session(session) {
+        return false;
+    }
+    // A chat that went to another computer is there, not here (joined_chat/computer.rs).
+    if is_active(session) || crate::joined_chat::computer::moved_away(session) {
         return false;
     }
     if session.get("isPinned").and_then(Value::as_bool) == Some(true)
@@ -492,7 +496,7 @@ pub(crate) fn push_owned_field(
     }
 }
 
-fn search_projects_by_id(projects: &[Value]) -> HashMap<Option<&str>, &Value> {
+pub(crate) fn search_projects_by_id(projects: &[Value]) -> HashMap<Option<&str>, &Value> {
     let mut by_id = HashMap::with_capacity(projects.len());
     for project in projects {
         by_id

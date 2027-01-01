@@ -27,7 +27,18 @@ impl GhostexGpuiApp {
         source_pane_id: WorkspacePaneId,
         session_id: TerminalSessionId,
     ) -> WorkspacePaneId {
-        let focused_pane_id = self.agents_workspace.focused_pane;
+        let beside = self
+            .workspace_terminal_session_key(session_id)
+            .is_some_and(|session| self.take_open_beside(&session));
+        let front = self.front_pane();
+        let focused_pane_id = front.0;
+        if beside && source_pane_id == focused_pane_id {
+            self.split_beside_front(source_pane_id, session_id, front);
+            return self
+                .agents_workspace
+                .pane_id_for_session(session_id)
+                .unwrap_or(source_pane_id);
+        }
         if source_pane_id == focused_pane_id
             || self.agents_workspace.find_leaf(focused_pane_id).is_none()
         {
@@ -40,6 +51,9 @@ impl GhostexGpuiApp {
             && self.agents_workspace.active_session_in_pane(source_pane_id) == Some(session_id);
         if on_screen {
             return source_pane_id;
+        }
+        if beside && self.split_beside_front(source_pane_id, session_id, front) {
+            return self.agents_workspace.focused_pane;
         }
         if self
             .agents_workspace

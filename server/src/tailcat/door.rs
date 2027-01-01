@@ -34,7 +34,7 @@ impl Admission {
         match lane {
             TailcatLane::Public => Some(&mut self.knocked_public),
             TailcatLane::Relay => Some(&mut self.knocked_relay),
-            TailcatLane::Door => None,
+            TailcatLane::Door | TailcatLane::Group | TailcatLane::GroupBackup => None,
         }
     }
 
@@ -304,15 +304,25 @@ impl TailcatRuntime {
     /// approval starts both again with the new key, and the answer the new device reads a moment
     /// later must name them: they are the only addresses it is given.
     pub fn wait_for_main_addresses(&self, timeout: Duration) {
+        self.wait_for_lanes(&[TailcatLane::Public, TailcatLane::Relay], timeout);
+    }
+
+    /// Waits up to `timeout` for the public helper to publish its address after waking from
+    /// unpaired standby. Pairing-code callers (`remotePairingCode`, `this_computer_code`) only
+    /// need the public text address alongside the door, so a down or blocked relay lane must not
+    /// stall them.
+    pub fn wait_for_public_address(&self, timeout: Duration) {
+        self.wait_for_lanes(&[TailcatLane::Public], timeout);
+    }
+
+    fn wait_for_lanes(&self, lanes: &[TailcatLane], timeout: Duration) {
         let deadline = Instant::now() + timeout;
         loop {
             let starting = self.inner.lock().ok().is_some_and(|mut inner| {
-                [TailcatLane::Public, TailcatLane::Relay]
-                    .into_iter()
-                    .any(|lane| {
-                        let state = inner.lane(lane);
-                        state.spec.is_some() && state.token.is_none()
-                    })
+                lanes.iter().any(|&lane| {
+                    let state = inner.lane(lane);
+                    state.spec.is_some() && state.token.is_none()
+                })
             });
             if !starting || Instant::now() >= deadline {
                 return;

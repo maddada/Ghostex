@@ -1,8 +1,8 @@
-//! The embedded GhosttyKit boundary the composited terminal still uses on macOS: the FFI function
-//! table and Ghostty config loading (fonts, colors, metrics, keybind-free settings).
+//! Ghostex's terminal config on macOS, in Ghostty's syntax: fonts, colours, cell sizes and the other
+//! settings the composited terminal takes from it.
 
-pub(crate) mod function_table;
+pub(crate) mod config_file;
 pub(crate) mod runtime_config;
 
-pub(crate) use function_table::*;
+pub(crate) use config_file::*;
 pub(crate) use runtime_config::*;

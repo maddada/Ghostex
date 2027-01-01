@@ -22,6 +22,7 @@ apps/desktop/src/app/gx_store/notifications/.
 
 pub(crate) mod computer_load_banners;
 pub(crate) mod coordinator_ask_banners;
+pub(crate) mod page_answer_banners;
 pub(crate) mod reset_banners;
 
 use std::cell::Cell;
@@ -262,7 +263,7 @@ pub(crate) struct GpuiNotificationFeedItem {
     /// The icon the sidebar draws for the row's computer, after the row's title; `None` with only
     /// this computer. The app fills it as it hands the feed to the panel
     /// (`notification_feed_for_panel`), since the marks live in its store.
-    pub(crate) computer_icon: Option<&'static str>,
+    pub(crate) computer_icon: Option<crate::app::window::native_modal_kit::ComputerGlyph>,
     pub(crate) id: String,
     pub(crate) project_id: String,
     pub(crate) session_id: String,
@@ -283,6 +284,10 @@ pub(crate) struct GpuiNotificationFeedItem {
     pub(crate) created_at: String,
     pub(crate) created_at_epoch_secs: Option<i64>,
     pub(crate) read: bool,
+    /// An account runs low or is at its limit (gxserver's `limit`): the card is headed "Limit".
+    limit: bool,
+    /// It stops the user's work (gx-core `blocks_work`); see [`Self::waits`].
+    pub(crate) blocks: bool,
     /// Whether the bell panel has already shown this row (badge cleared), even while still unread.
     pub(crate) seen: bool,
     pub(crate) awaiting_approval: bool,
@@ -335,6 +340,8 @@ impl GpuiNotificationFeedItem {
                 .filter(|id| !id.is_empty())
                 .map(str::to_string),
             read: value.get("read")?.as_bool()?,
+            limit: value["limit"] == true,
+            blocks: ghostex_gx_core::blocks_work(value),
             seen: value
                 .get("seen")
                 .and_then(serde_json::Value::as_bool)
@@ -359,6 +366,22 @@ impl GpuiNotificationFeedItem {
         })
     }
 
+    /// The card's heading. A limit warning isn't a failure, though its kind on the wire is `failed`:
+    /// older apps drop a kind they don't know.
+    pub(crate) fn label(&self) -> &'static str {
+        if self.limit {
+            "Limit"
+        } else {
+            self.kind.label()
+        }
+    }
+
+    /// Whether the row is drawn as unread and counts in the bell's number. An unread row that
+    /// blocks nothing (a finished chat) looks read; the jump key still reaches it.
+    pub(crate) fn waits(&self) -> bool {
+        !self.read && self.blocks
+    }
+
     /// Unique across computers: a row id is unique only on the daemon that wrote it.
     pub(crate) fn key(&self) -> String {
         match self.machine.remote_id() {
@@ -376,7 +399,7 @@ pub(crate) struct GpuiNotificationFeedState {
     pub(crate) unread_count: usize,
     pub(crate) local_unread_count: usize,
     pub(crate) remote_unread_count: usize,
-    /// Unread rows not yet seen in the bell panel: drives the bell's badge count.
+    /// Unread rows that block something and weren't seen in the bell panel yet: drives the bell's badge count.
     pub(crate) unseen_count: usize,
     pub(crate) local_unseen_count: usize,
     pub(crate) remote_unseen_count: usize,
@@ -385,6 +408,9 @@ pub(crate) struct GpuiNotificationFeedState {
     pub(crate) items: Vec<GpuiNotificationFeedItem>,
     /// "<Computer> is offline. …" while a remote computer's rows are hidden.
     pub(crate) offline_notice: Option<String>,
+    /// Shared pages with answers the user has not seen, the latest first
+    /// (native_sidebar/page_answers_notice.rs).
+    pub(crate) page_answers: Vec<ghostex_gx_core::PageAnswerNotice>,
 }
 
 impl Default for GpuiNotificationFeedState {
@@ -400,6 +426,7 @@ impl Default for GpuiNotificationFeedState {
             next_unread_machine: ghostex_gx_core::MachineId::Local,
             items: Vec::new(),
             offline_notice: None,
+            page_answers: Vec::new(),
         }
     }
 }
@@ -416,7 +443,7 @@ impl GpuiNotificationFeedState {
         let count_unseen = |local: bool| {
             self.items
                 .iter()
-                .filter(|item| item.machine.is_local() == local && !item.read && !item.seen)
+                .filter(|item| item.machine.is_local() == local && item.waits() && !item.seen)
                 .count()
         };
         self.local_unread_count = count_unread(true);
@@ -486,13 +513,21 @@ impl GpuiNotificationFeedState {
             .get("items")?
             .as_array()?
             .iter()
+            // A muted project's rows are sent, already read, but the bell leaves them out
+            // (CDXC:Mute in server/src/notification_feed/store.rs).
+            .filter(|item| item["muted"] != true)
             .map(GpuiNotificationFeedItem::from_bridge_value)
             .collect::<Option<Vec<_>>>()?;
         let unseen_count = message
             .get("unseenCount")
             .and_then(serde_json::Value::as_u64)
             .map(|value| value as usize)
-            .unwrap_or_else(|| items.iter().filter(|item| !item.read && !item.seen).count());
+            .unwrap_or_else(|| {
+                items
+                    .iter()
+                    .filter(|item| item.waits() && !item.seen)
+                    .count()
+            });
         let local_unseen_count = message
             .get("localUnseenCount")
             .and_then(serde_json::Value::as_u64)
@@ -500,7 +535,7 @@ impl GpuiNotificationFeedState {
             .unwrap_or_else(|| {
                 items
                     .iter()
-                    .filter(|item| item.machine.is_local() && !item.read && !item.seen)
+                    .filter(|item| item.machine.is_local() && item.waits() && !item.seen)
                     .count()
             });
         let remote_unseen_count = message
@@ -510,7 +545,7 @@ impl GpuiNotificationFeedState {
             .unwrap_or_else(|| {
                 items
                     .iter()
-                    .filter(|item| !item.machine.is_local() && !item.read && !item.seen)
+                    .filter(|item| !item.machine.is_local() && item.waits() && !item.seen)
                     .count()
             });
         let next_unread_id = match message.get("nextUnreadId") {
@@ -537,6 +572,7 @@ impl GpuiNotificationFeedState {
                 .get("offlineNotice")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string),
+            page_answers: ghostex_gx_core::page_answer_notices(message),
         })
     }
 }
@@ -754,6 +790,10 @@ impl GhostexGpuiApp {
         for (machine, id, kind) in seen_rows {
             self.gx_store_mark_notification_item_seen(&machine, id, kind);
         }
+        // Before the equality return: a computer whose first feed is empty changes nothing here, but
+        // it has been read, so its next question is a new one.
+        self.deliver_coordinator_ask_banners(&state, cx);
+        self.deliver_page_answer_banners(&state, cx);
         if self.notification_feed_state == state {
             if notifications_open && !unseen_machines.is_empty() {
                 self.gx_store_mark_machines_notifications_seen(unseen_machines, cx);
@@ -764,7 +804,6 @@ impl GhostexGpuiApp {
         self.apply_app_icon_badge();
         self.deliver_reset_expiry_banners(&state, cx);
         self.deliver_computer_load_banners(&state, cx);
-        self.deliver_coordinator_ask_banners(&state, cx);
         let in_window = self.in_window_popup_view();
         if notifications_open && (in_window.is_some() || self.titlebar_popup_window.is_some()) {
             let state = self.notification_feed_for_panel(state);
@@ -800,13 +839,30 @@ impl GhostexGpuiApp {
     }
 
     /// The feed as the panel draws it: each row carries its computer's icon, the one its sidebar
-    /// row ends with (`notification_computer_icon`).
+    /// row ends with (`notification_computer_icon`), and a coordinator's row the coordinator icon.
     pub(crate) fn notification_feed_for_panel(
         &self,
         mut feed: GpuiNotificationFeedState,
     ) -> GpuiNotificationFeedState {
         for item in &mut feed.items {
             item.computer_icon = self.notification_computer_icon(&item.machine);
+            let key = ghostex_gx_core::SessionKey {
+                machine: item.machine.clone(),
+                project_id: item.project_id.clone(),
+                session_id: item.session_id.clone(),
+            };
+            let coordinator =
+                self.gx_store
+                    .core
+                    .presentation()
+                    .session(&key)
+                    .is_some_and(|session| {
+                        session.coordinator_role.as_deref() == Some("coordinator")
+                            && !session.is_chief
+                    });
+            if coordinator {
+                item.agent_name = Some(crate::app::helpers::COORDINATOR_AGENT_ICON.to_string());
+            }
         }
         feed
     }
@@ -844,6 +900,17 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.toggle_gpui_titlebar_notifications_popup_at(None, window, cx);
+    }
+
+    /// Opens the Notifications dropdown, or leaves it open.
+    pub(crate) fn show_gpui_notifications_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Notifications) {
+            self.toggle_gpui_titlebar_notifications_popup(window, cx);
+        }
     }
 
     /// Toggles the Notifications dropdown hanging from `anchor` (a clicked bell's own bounds, the
@@ -896,7 +963,7 @@ impl GhostexGpuiApp {
             self.notification_feed_state
                 .items
                 .iter()
-                .filter(|item| !item.read && !item.seen)
+                .filter(|item| item.waits() && !item.seen)
         };
         let badge_color = if unseen().any(|item| item.awaiting_approval) {
             crate::app::native_sidebar::status::APPROVAL_COLOR

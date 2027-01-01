@@ -60,7 +60,11 @@ impl NativeChatView {
             })
             .child(self.with_loading_pictures(
                 id,
-                self.prompt_body(id, message, body.clone(), &text_look, p, cx),
+                self.pressed_words(
+                    message,
+                    self.prompt_body(id, message, body.clone(), &text_look, p, cx),
+                    p,
+                ),
                 !body.trim().is_empty(),
                 p,
             ))
@@ -77,8 +81,8 @@ impl NativeChatView {
             UserStyle::Default => {
                 // The bubble's indicator hangs off its right edge, level with its last line, at the
                 // same 6px gap the right-aligned bubble keeps on its left.
-                let indicator = indicator.map(|(icon, slots)| {
-                    let offset = 31.0 + 26.0 * slots.saturating_sub(1) as f32;
+                let indicator = indicator.map(|(icon, width)| {
+                    let offset = 7.0 + width;
                     div()
                         .absolute()
                         .bottom(px(11.0 * s))
@@ -123,6 +127,8 @@ impl NativeChatView {
                     .items_start()
                     .gap(px(4.0 * s))
                     .child(frame)
+                    .children(self.sound_players(message, false, p, cx))
+                    .children(self.media_file_cards(message, false, p, cx))
                     // "Image is being uploaded" while it waits for its picture, on its own side.
                     .children(self.attaching_line(id, false, p))
                     .children(self.held_notes_line(id, message, false, p, cx))

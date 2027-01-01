@@ -32,7 +32,7 @@ pub(super) fn envelope(mut frame: Frame, requests: Vec<HostRequest>) -> DrainedF
     let items_splice = frame.items_splice.take();
     let subagent_splice = frame.subagent_splice.take();
     DrainedFrame {
-        envelope: serde_json::to_value(&frame).unwrap_or(Value::Null),
+        envelope: frame.to_json(),
         items_splice,
         subagent_splice,
     }

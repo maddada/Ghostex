@@ -8,7 +8,8 @@ use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::composer::links::{classify_link_href, file_position_from_href, LinkTarget};
-use crate::composer::queue::{is_queue_row_busy, move_queue_row};
+use crate::composer::queue::{is_queue_row_busy, move_queue_row, queue_drop_place, queue_row_kind};
+use crate::composer::queue_press::{self, QueueMutation, QueuePress};
 use crate::composer::reference_pills::{composer_references, ReferenceKind};
 use crate::composer::references::{insert_path_references, remove_reference};
 use crate::composer::submission::{restore_undelivered_text, SubmissionMode};
@@ -25,7 +26,7 @@ use crate::wire::ChatRpcMethod;
 
 /// Handles one action family d owns.
 pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
-    // A row still waiting for gxserver's answer has no id gxserver knows.
+    // A row still waiting for gxserver's answer has no id gxserver knows, and its buttons work.
     if matches!(
         action.kind,
         ActionKind::RetryQueue
@@ -38,6 +39,13 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         .flatten()
         .filter_map(Value::as_str)
         .any(|id| id.starts_with(crate::composer::document::QUEUEING_PROMPT_ID_PREFIX))
+    {
+        return crate::composer::queue_early::press(state, action, context)
+            .unwrap_or_else(|| crate::extras::suggestion_queue::press(state, action, context));
+    }
+    // Its row and its popup both have these buttons, and the first press decides.
+    if matches!(action.kind, ActionKind::RemoveQueue | ActionKind::SendQueue)
+        && queue_press::leaves(state, string_param(action, "promptId"))
     {
         return Vec::new();
     }
@@ -126,6 +134,9 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::RefreshComposerChrome => refresh_chrome(state, action),
         ActionKind::Stash => stash(state, action),
         ActionKind::RestoreReturned => restore_returned(state, action),
+        ActionKind::BoxAnswersPlaced => {
+            crate::questions::box_answers::placed(state, action, context)
+        }
         ActionKind::ApplyReturned => apply_returned(action),
         ActionKind::RestoreSubmission => {
             let content =
@@ -193,6 +204,10 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::EditUnsent => {
             crate::composer::delivery::edit_unsent(state, string_param(action, "promptId"))
         }
+        ActionKind::ToggleDeliveryDetails => {
+            crate::composer::delivery_card::toggle_details(state, string_param(action, "promptId"));
+            Vec::new()
+        }
         ActionKind::RetryQueue
             if crate::composer::delivery::is_unsent(string_param(action, "promptId")) =>
         {
@@ -205,24 +220,35 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         }
         ActionKind::RetryQueue => {
             crate::composer::delivery_card::note_retry(state, string_param(action, "promptId"));
-            queue_rpc(
+            let prompt_id = string_param(action, "promptId");
+            let effects = queue_rpc(
                 state,
                 ChatRpcMethod::UpdateSessionChatQueuedPrompt,
-                json!({ "promptId": string_param(action, "promptId"), "retry": true }),
+                json!({ "promptId": prompt_id, "retry": true }),
                 state.composer.transport.update_queued_prompt,
                 None,
-            )
+            );
+            show_press(state, effects, |_| queue_press::retry(prompt_id))
         }
-        ActionKind::PauseQueue => queue_rpc(
-            state,
-            ChatRpcMethod::UpdateSessionChatQueuedPrompt,
-            json!({
-                "promptId": string_param(action, "promptId"),
-                "paused": action.param("paused").and_then(Value::as_bool) == Some(true),
-            }),
-            state.composer.transport.update_queued_prompt,
-            None,
-        ),
+        ActionKind::PauseQueue
+            if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
+        {
+            let paused = action.param("paused").and_then(Value::as_bool) == Some(true);
+            let row = string_param(action, "promptId");
+            crate::composer::unsend::pause(state, context, row, paused)
+        }
+        ActionKind::PauseQueue => {
+            let prompt_id = string_param(action, "promptId");
+            let paused = action.param("paused").and_then(Value::as_bool) == Some(true);
+            let effects = queue_rpc(
+                state,
+                ChatRpcMethod::UpdateSessionChatQueuedPrompt,
+                json!({ "promptId": prompt_id, "paused": paused }),
+                state.composer.transport.update_queued_prompt,
+                None,
+            );
+            show_press(state, effects, |_| queue_press::pause(prompt_id, paused))
+        }
         // Removing a failed message also closes the notice that stood for it, which its card
         // replaced, so the notice cannot come back once the message is gone (and gxserver drops
         // the sidebar's dot and the notification with it).
@@ -235,6 +261,11 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             crate::composer::unsend::send_uncopied(state, context)
         }
         ActionKind::SendWaitingNow => crate::composer::unsend::send_now(
+            state,
+            context,
+            action.param("messageId").and_then(Value::as_str),
+        ),
+        ActionKind::QueueWaiting => crate::composer::unsend::queue(
             state,
             context,
             action.param("messageId").and_then(Value::as_str),
@@ -276,13 +307,19 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 Some(string_param(action, "promptId")),
             )
         }
-        ActionKind::SendQueue => queue_rpc(
-            state,
-            ChatRpcMethod::SendSessionChatQueuedPrompt,
-            json!({ "promptId": string_param(action, "promptId") }),
-            state.composer.transport.send_queued_prompt,
-            None,
-        ),
+        ActionKind::SendQueue => {
+            let prompt_id = string_param(action, "promptId");
+            let effects = queue_rpc(
+                state,
+                ChatRpcMethod::SendSessionChatQueuedPrompt,
+                json!({ "promptId": prompt_id }),
+                state.composer.transport.send_queued_prompt,
+                None,
+            );
+            show_press(state, effects, |state| {
+                queue_press::send_now(state, context, prompt_id)
+            })
+        }
         ActionKind::ReorderQueue => reorder_queue(
             state,
             action
@@ -343,6 +380,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             context,
             string_param(action, "messageId"),
             action.param("timestamp").and_then(Value::as_i64),
+            action.param("mark") == Some(&Value::Bool(true)),
         ),
         ActionKind::SendKey => {
             crate::composer::send::send_key(
@@ -684,6 +722,13 @@ fn submit(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> 
         return Vec::new();
     }
     state.composer.submissions_received += 1;
+    if crate::composer::page_box::is_page_box(state) {
+        let version = draft_version(action);
+        return crate::composer::page_box::submit(state, context, action, version, named);
+    }
+    if action.kind == ActionKind::Send {
+        crate::menus::draft_worktree_ask::take(state, action);
+    }
     // A message from a chat box that offers Unsend waits first (unsend.rs).
     if let Some(effects) =
         crate::composer::unsend::intercept(state, context, action, named.as_deref())
@@ -727,15 +772,49 @@ pub(super) fn submit_now(
     }
     // A new chat whose worktree tray says a worktree: its first message moves it there.
     if action.kind == ActionKind::Send {
-        if let Some(effects) =
-            crate::menus::draft_worktree::intercept_send(state, text_param(action), &image_paths)
-        {
+        if let Some(effects) = crate::menus::draft_worktree::intercept_send(
+            state,
+            context,
+            text_param(action),
+            &image_paths,
+        ) {
+            let mut effects = effects;
+            crate::menus::draft_worktree_along::name_version(&mut effects, draft_version(action));
             return effects;
         }
     }
     let interrupt = action.param("interrupt") == Some(&Value::Bool(true));
+    let start_paused =
+        action.kind == ActionKind::Queue && action.param("paused") == Some(&Value::Bool(true));
+    if start_paused && !state.session.queue_paused {
+        state
+            .core
+            .fail("Update Ghostex on this computer to stash messages.", None);
+        return vec![crate::composer::send::submission_failed(
+            SubmissionMode::Queue,
+            text_param(action),
+        )];
+    }
+    // A side chat message never reaches the main agent, and Resume or Send now on a stashed one
+    // would take it there, so its words stay in the chat box. A picture still on its way may stand
+    // before them, and the send reads the message without it.
+    let (words, _) = crate::composer::upload_tokens::strip_upload_tokens(text_param(action));
+    if start_paused && crate::composer::side_chat::starts_side_chat(state, &words) {
+        return vec![
+            Effect::Toast {
+                level: "warning".to_string(),
+                message: SIDE_CHAT_NOT_STASHED.to_string(),
+            },
+            crate::composer::send::submission_failed(SubmissionMode::Queue, text_param(action)),
+        ];
+    }
     let mode = match action.kind {
-        ActionKind::Queue => SubmissionMode::Queue,
+        ActionKind::Queue if start_paused => SubmissionMode::Queue,
+        ActionKind::Queue if !crate::questions::model_switch::is_open(state) => {
+            SubmissionMode::Queue
+        }
+        // Paused while it waited out its Unsend: it goes to the queue, never to the agent.
+        _ if crate::composer::queue_early::holds(state, named.as_deref()) => SubmissionMode::Queue,
         ActionKind::Compact => SubmissionMode::Compact,
         _ if !interrupt
             && action.param("sendNow") != Some(&Value::Bool(true))
@@ -749,7 +828,7 @@ pub(super) fn submit_now(
         }
         _ => SubmissionMode::Send,
     };
-    let effects = crate::composer::send::begin_named(
+    let effects = crate::composer::send::begin_with_pause(
         state,
         context,
         mode,
@@ -762,6 +841,7 @@ pub(super) fn submit_now(
             .and_then(Value::as_u64)
             .map(|caret| caret as usize),
         named,
+        start_paused,
     );
     // The first message has left the box: the worktree tray goes now, not when the agent
     // gets it (CDXC:Worktrees 2026-11-02 in menus/draft_worktree.rs). A send refused on
@@ -1165,6 +1245,12 @@ fn insert_attachments(action: &UserAction) -> Vec<Effect> {
     }]
 }
 
+const SIDE_CHAT_NOT_STASHED: &str = "Side chats can't be stashed. Send the message instead.";
+
+/// The chat box takes the text back, but the row's pictures are the queue's own copies.
+pub(super) const PICTURES_NOT_EDITED: &str =
+    "A message with pictures cannot be edited while it waits. Delete it and send it again.";
+
 fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let prompt_id = string_param(action, "promptId");
     // Remove on a message that was not sent (`composer/delivery.rs`), or Edit as the phone sends
@@ -1187,16 +1273,28 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         .iter()
         .flatten()
         .any(|row| row.get("id").and_then(Value::as_str) == Some(prompt_id));
-    if row_left
-        && state
-            .pending
-            .sends
-            .iter()
-            .any(|entry| entry.queued_prompt_id.as_deref() == Some(prompt_id))
-    {
+    let left_words = row_left
+        .then(|| {
+            state
+                .pending
+                .sends
+                .iter()
+                .find(|entry| entry.queued_prompt_id.as_deref() == Some(prompt_id))
+                .map(|entry| entry.text.clone())
+        })
+        .flatten();
+    if let Some(words) = left_words {
         crate::session::sends::drop_queued_send(state, prompt_id);
         state.core.request_publish();
-        return Vec::new();
+        // Edit on a message the chat never showed (`composer/delivery_card.rs`).
+        return if action.param("edit") == Some(&Value::Bool(true)) {
+            vec![crate::composer::send::submission_failed(
+                crate::composer::submission::SubmissionMode::Queue,
+                &crate::extras::reply_cards::for_editing(state, words),
+            )]
+        } else {
+            Vec::new()
+        };
     }
     let document = crate::composer::document::queue(state);
     let mut edit = None;
@@ -1222,25 +1320,28 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         let Some((row_state, row_text)) = row else {
             return Vec::new();
         };
-        if !document.capabilities.can_edit || is_queue_row_busy(&row_state) {
+        // One edit at a time: the one under way holds the only copy of its message.
+        if !document.capabilities.can_edit
+            || is_queue_row_busy(&row_state)
+            || crate::composer::queue_early::editing(state)
+        {
             return Vec::new();
         }
-        // The composer takes the text back, but the row's pictures are the queue's own copies,
-        // which the removal deletes.
-        let carries_images = state.session.queue_prompts.as_deref().is_some_and(|queue| {
-            queue.iter().any(|row| {
-                row.get("id").and_then(Value::as_str) == Some(prompt_id)
-                    && row
-                        .get("imagePaths")
-                        .and_then(Value::as_array)
-                        .is_some_and(|paths| !paths.is_empty())
-            })
-        });
+        // On an older gxserver that deletes queued image copies on remove, Editing a row carrying
+        // `imagePaths` would lose the pictures. Newer gxservers (`queue_paused`) copy them into
+        // `i/returned/<promptId>` and return their paths so `queue_edit::advance` restores them.
+        let carries_images = !state.session.queue_paused
+            && state.session.queue_prompts.as_deref().is_some_and(|queue| {
+                queue.iter().any(|row| {
+                    row.get("id").and_then(Value::as_str) == Some(prompt_id)
+                        && row
+                            .get("imagePaths")
+                            .and_then(Value::as_array)
+                            .is_some_and(|paths| !paths.is_empty())
+                })
+            });
         if carries_images {
-            state.core.fail(
-                "A message with pictures cannot be edited while it waits. Delete it and send it again.",
-                None,
-            );
+            state.core.fail(PICTURES_NOT_EDITED, None);
             return Vec::new();
         }
         edit = Some(row_text);
@@ -1249,7 +1350,8 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let effects = queue_rpc(
         state,
         ChatRpcMethod::RemoveSessionChatQueuedPrompt,
-        json!({ "promptId": prompt_id }),
+        // Queued suggestions that are edited go on in the chat box, not back to the Inbox.
+        json!({ "promptId": prompt_id, "edit": edit.is_some() }),
         state.composer.transport.remove_queued_prompt,
         Some(prompt_id.clone()),
     );
@@ -1257,8 +1359,45 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         Effect::SendRpc { request_id, .. } => Some(*request_id),
         _ => None,
     });
-    if let (Some(original), Some(request_id)) = (edit, sent) {
-        crate::composer::queue_edit::begin(state, request_id, original);
+    match (edit, sent) {
+        // Edit's row leaves with the answer that brings its words.
+        (Some(original), Some(request_id)) => {
+            crate::composer::queue_edit::begin(state, request_id, original);
+            show_press(state, effects, |_| queue_press::take_back(&prompt_id))
+        }
+        _ => show_press(state, effects, |state| {
+            queue_press::delete(state, &prompt_id)
+        }),
+    }
+}
+
+/// Takes a waiting message out of the queue, gone here at once and in every snapshot from before
+/// gxserver's answer.
+pub(crate) fn delete_waiting(state: &mut ChatState, prompt_id: &str) -> Vec<Effect> {
+    let effects = queue_rpc(
+        state,
+        ChatRpcMethod::RemoveSessionChatQueuedPrompt,
+        json!({ "promptId": prompt_id, "edit": false }),
+        state.composer.transport.remove_queued_prompt,
+        Some(prompt_id.to_string()),
+    );
+    show_press(state, effects, |state| {
+        queue_press::delete(state, prompt_id)
+    })
+}
+
+/// Draws a press on a waiting message at once, when its call went out.
+fn show_press(
+    state: &mut ChatState,
+    effects: Vec<Effect>,
+    press: impl FnOnce(&mut ChatState) -> QueuePress,
+) -> Vec<Effect> {
+    if !effects.is_empty() {
+        let press = press(state);
+        if let Some(mutation) = state.composer.queue_mutations.last_mut() {
+            mutation.press = Some(press);
+        }
+        queue_press::show(state);
     }
     effects
 }
@@ -1269,14 +1408,23 @@ fn reorder_queue(state: &mut ChatState, visible: Vec<String>) -> Vec<Effect> {
         state.core.fail("This session cannot queue prompts.", None);
         return Vec::new();
     }
+    let known = (*state.session.queue_prompts).clone();
+    if state.session.server_queue_prompts.is_none() {
+        // What the answers of other presses are drawn onto meanwhile.
+        state.session.server_queue_prompts = known;
+    }
     let order = reorder_optimistically(state, &visible);
-    queue_rpc(
+    let effects = queue_rpc(
         state,
         ChatRpcMethod::ReorderSessionChatQueue,
         json!({ "promptIds": order }),
         state.composer.transport.reorder_queue,
         None,
-    )
+    );
+    if let Some(mutation) = state.composer.queue_mutations.last_mut() {
+        mutation.press = Some(queue_press::reorder(order));
+    }
+    effects
 }
 
 fn move_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
@@ -1291,9 +1439,17 @@ fn move_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     if is_queue_row_busy(&prompts[from].state) {
         return Vec::new();
     }
+    let kinds: Vec<_> = (prompts.iter())
+        .map(|prompt| queue_row_kind(&prompt.id, prompt.paused.value() == Some(&true)))
+        .collect();
+    let to = queue_drop_place(&kinds, from, to);
+    if to == from {
+        return Vec::new();
+    }
     let order: Vec<String> = move_queue_row(&prompts, from as isize, to as isize)
         .into_iter()
         .map(|prompt| prompt.id)
+        .filter(|id| !id.starts_with(crate::composer::document::QUEUEING_PROMPT_ID_PREFIX))
         .collect();
     reorder_queue(state, order)
 }
@@ -1316,7 +1472,11 @@ fn queue_rpc(
         return Vec::new();
     }
     let request_id = state.core.allocate_request_id();
-    state.composer.queue_mutation = Some((request_id, removed));
+    state.composer.queue_mutations.push(QueueMutation {
+        request_id,
+        removed,
+        press: None,
+    });
     vec![Effect::SendRpc {
         request_id,
         method,

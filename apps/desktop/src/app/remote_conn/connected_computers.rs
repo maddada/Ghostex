@@ -145,7 +145,7 @@ pub(crate) fn gpui_remote_machine_for_server_id(server_id: &str) -> Option<Strin
         .map(|(machine_id, _)| machine_id.clone())
 }
 
-/// The Agent access switch of a machine in Settings > Devices > Saved computers (on unless the
+/// The Agent access switch of a machine in Settings > Devices (on unless the
 /// user turned it off).
 pub(crate) fn gpui_remote_machine_agent_access(remote_machine_id: &str) -> bool {
     shared_settings::shared_sidebar_settings_snapshot()
@@ -379,7 +379,7 @@ impl GhostexGpuiApp {
                 !std::mem::replace(&mut machine.shared_server_id_noted, true)
             });
             if first {
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     &format!("Agents can't reach {name}"),
                     &format!(
@@ -439,7 +439,11 @@ impl GhostexGpuiApp {
         let removed = !gpui_settings_object_has_remote_machine_id(
             shared_settings::shared_sidebar_settings_snapshot().object(),
             remote_machine_id,
-        );
+        ) && crate::app::owner_security::re_added::another_saved_with(
+            &server_id,
+            remote_machine_id,
+        )
+        .is_none();
         spawn_unregister_connected_computer(server_id, removed);
     }
 
@@ -752,7 +756,15 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
                 reverse_port = Some(reverse.remote_port);
                 outcome.opened_reverse = Some(reverse);
             }
-            None => outcome.reverse_failed = true,
+            None => {
+                // If an earlier way-back tunnel pointed at a previous local gxserver peer_port
+                // (e.g. after a local gxserver restart), drop that stale ssh child even when
+                // opening the replacement failed.
+                if job.reverse.is_some() {
+                    outcome.close_reverse = true;
+                }
+                outcome.reverse_failed = true;
+            }
         }
     }
     /*

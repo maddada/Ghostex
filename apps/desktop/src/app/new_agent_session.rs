@@ -3,6 +3,7 @@
 //! SEE-ALSO: packages/settings-catalog/src/hotkey_definitions.rs, apps/desktop/src/app/hotkeys.rs.
 use super::native_chat::state::NativeChatView;
 use crate::*;
+use ghostex_gx_core::{AgentChoicePlace, starts_by_itself};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -16,14 +17,19 @@ struct LaunchableAgent {
 
 /// The agent a new session starts on when none was picked: the HUD's `defaultAgentId` while it is
 /// offered, else the first offered agent whose CLI is not missing (`cliMissing`). `None` leaves
-/// the HUD order, whose first row the launch then refuses with its Install notice.
+/// the HUD order, whose first row the launch then refuses with its Install notice. Claude (cloud)
+/// counts only where it may start by itself (`starts_by_itself` in gx-core's agent_choice.rs).
 /// SEE-ALSO: `MenuHost::fallback_agent` in packages/gx-core/src/sidebar_menu/host.rs (the same
 /// rule for the sidebar's header button, and why).
 fn fallback_launcher_agent_id(
     hud_agents: &[Value],
     default_agent_id: Option<&str>,
+    place: &AgentChoicePlace,
 ) -> Option<String> {
-    let offered = |agent: &&Value| launchable_agent_from_hud(agent).is_some();
+    let offered = |agent: &&Value| {
+        launchable_agent_from_hud(agent)
+            .is_some_and(|agent| starts_by_itself(&agent.agent_id, place))
+    };
     default_agent_id
         .filter(|default| {
             hud_agents
@@ -37,6 +43,7 @@ fn fallback_launcher_agent_id(
                 .iter()
                 .filter(offered)
                 .find(|agent| agent["cliMissing"].as_bool() != Some(true))
+                .or_else(|| hud_agents.iter().find(offered))
                 .and_then(|agent| agent["agentId"].as_str())
                 .map(str::to_string)
         })
@@ -146,13 +153,12 @@ impl GhostexGpuiApp {
                     .and_then(|hud| hud.agents.as_array().cloned())
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, _cx| {
                 this.new_thread_picker_agents_refresh_in_flight = false;
                 let Some(agents) = agents else {
                     return;
                 };
                 this.new_thread_picker_agents = Some(agents);
-                this.push_gpui_export_transcript_modal_agents(cx);
             });
         })
         .detach();
@@ -197,11 +203,11 @@ impl GhostexGpuiApp {
     }
 
     /// New session (sidebar button, Cmd+N): immediately creates a draft in the open session's
-    /// project (or Main Hub when there is none), selects it under Drafts, and opens its empty chat
+    /// project (with none open: the one project the sidebar is filtered to, else Main Hub), selects it under Drafts, and opens its empty chat
     /// with no picker.
     pub(crate) fn start_new_agent_session(&mut self, cx: &mut gpui::Context<Self>) {
         if self.islands_on() {
-            self.gx_store_start_flow_chat_beside_open(cx);
+            self.gx_store_start_flow_chat(cx);
             return;
         }
         let target_group_id = self.gx_store_new_session_default_group_id();
@@ -215,16 +221,25 @@ impl GhostexGpuiApp {
         group_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.islands_on() {
+            let group = group_id.clone();
+            let start = |this: &mut Self, cx: &mut gpui::Context<Self>| {
+                this.start_new_agent_session_target(Some(group_id), cx)
+            };
+            self.islands_start_chat(&group, start, cx);
+            return;
+        }
         self.start_new_agent_session_target(Some(group_id), cx);
     }
 
-    fn start_new_agent_session_target(
+    /// Whether it still has to find out where agents can run, and starts the agent then.
+    pub(crate) fn start_new_agent_session_target(
         &mut self,
         target_group_id: Option<String>,
         cx: &mut gpui::Context<Self>,
-    ) {
+    ) -> bool {
         let Some(agent) = self.last_used_agent_for_group(target_group_id.as_deref()) else {
-            return;
+            return false;
         };
         match self.new_agent_session_box_default(&agent, target_group_id.as_deref(), cx) {
             // No status has been answered yet (just after start): decide once the read finishes.
@@ -235,8 +250,12 @@ impl GhostexGpuiApp {
                     },
                     cx,
                 );
+                true
             }
-            default => self.start_new_agent_session_at(agent, target_group_id, default, cx),
+            default => {
+                self.start_new_agent_session_at(agent, target_group_id, default, cx);
+                false
+            }
         }
     }
 
@@ -261,7 +280,7 @@ impl GhostexGpuiApp {
                 "{} can't run in a box, so it started on this computer",
                 agent.name
             );
-            self.dispatch_gpui_workspace_action_toast("info", &title, "", cx);
+            self.dispatch_gpui_sidebar_toast("info", &title, "", cx);
             return None;
         }
         Some(default)
@@ -284,7 +303,7 @@ impl GhostexGpuiApp {
                     "{} isn't ready, so it started on this computer",
                     ghostex_gx_core::agentbox_location_label(default)
                 );
-                self.dispatch_gpui_workspace_action_toast("info", &title, "", cx);
+                self.dispatch_gpui_sidebar_toast("info", &title, "", cx);
             }
             ready
         });
@@ -305,7 +324,18 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        self.launch_agent_in_group(agent.agent_id, target_group_id, None, run_location, cx);
+        let place = self.gx_store_agent_choice_place(target_group_id.as_deref());
+        let stands_in = self
+            .gx_store_agent_choices()
+            .stands_in(&agent.agent_id, &place);
+        self.launch_agent_in_group(
+            agent.agent_id,
+            target_group_id,
+            None,
+            run_location,
+            stands_in,
+            cx,
+        );
     }
 
     /// Every `runSidebarAgent` launch calls this as it stores the launcher keys
@@ -325,21 +355,23 @@ impl GhostexGpuiApp {
         &self,
         hud_agents: &[serde_json::Value],
     ) -> Option<String> {
-        self.project_agent_id_for_group(hud_agents, None)
+        self.project_agent_id_at(hud_agents, &self.gx_store_agent_choice_place(None))
     }
 
-    /// The remembered agent for `group_id` (falling back to the active project when `None`),
-    /// among `hud_agents`.
-    fn project_agent_id_for_group(
+    /// The remembered agent for `place`, among `hud_agents`.
+    fn project_agent_id_at(
         &self,
         hud_agents: &[serde_json::Value],
-        group_id: Option<&str>,
+        place: &AgentChoicePlace,
     ) -> Option<String> {
-        let place = self.gx_store_agent_choice_place(group_id);
         self.gx_store_agent_choices()
-            .candidates(&place)
+            .candidates(place)
             .into_iter()
-            .chain(self.sidebar_primary_agent_launcher_id.as_deref())
+            .chain(
+                self.sidebar_primary_agent_launcher_id
+                    .as_deref()
+                    .filter(|agent_id| starts_by_itself(agent_id, place)),
+            )
             .find(|agent_id| {
                 hud_agents
                     .iter()
@@ -349,22 +381,25 @@ impl GhostexGpuiApp {
     }
 
     fn last_used_agent_for_group(&self, group_id: Option<&str>) -> Option<LaunchableAgent> {
+        let place = self.gx_store_agent_choice_place(group_id);
         // A project on another computer starts one of that computer's agents (GitHub #1839,
         // `MenuHost::for_group` in gx-core).
         let remote_machine_id = group_id
             .and_then(ghostex_gx_core::ProjectKey::parse_sidebar_group_id)
             .and_then(|project| project.machine.remote_id().map(str::to_string));
-        if let Some(machine_id) = remote_machine_id {
-            let hud = self.gx_store_remote_sidebar_hud(&machine_id)?;
-            let hud_agents = hud["agents"].as_array()?;
-            let primary = self
-                .project_agent_id_for_group(hud_agents, group_id)
-                .or_else(|| fallback_launcher_agent_id(hud_agents, hud["defaultAgentId"].as_str()));
+        let there = remote_machine_id.as_deref();
+        let there = there.and_then(|machine_id| self.gx_store_remote_sidebar_hud(machine_id));
+        if let Some((hud, hud_agents)) =
+            there.and_then(|hud| Some((hud, hud["agents"].as_array()?)))
+        {
+            let primary = self.project_agent_id_at(hud_agents, &place).or_else(|| {
+                fallback_launcher_agent_id(hud_agents, hud["defaultAgentId"].as_str(), &place)
+            });
             return order_launcher_agents(hud_agents, primary.as_deref())
                 .into_iter()
                 .next();
         }
-        let hud_agents = self
+        let mut hud_agents = self
             .new_thread_picker_agents
             .clone()
             .or_else(|| {
@@ -377,6 +412,14 @@ impl GhostexGpuiApp {
                 self.gx_store_launch_hud()
                     .and_then(|hud| hud["agents"].as_array().cloned())
             })?;
+        // Nobody knows the agents of a computer that isn't connected. One that both have is asked
+        // for then, so that the start says what is wrong and Try again starts it.
+        if remote_machine_id.is_some() {
+            hud_agents.retain(|agent| {
+                let id = agent["agentId"].as_str();
+                id.is_some_and(|id| !id.starts_with("custom-"))
+            });
+        }
         let default_agent_id = self
             .gx_store
             .runtime_facts
@@ -384,9 +427,9 @@ impl GhostexGpuiApp {
             .and_then(|hud| hud.get("defaultAgentId"))
             .and_then(Value::as_str)
             .map(str::to_string);
-        let primary = self
-            .project_agent_id_for_group(&hud_agents, group_id)
-            .or_else(|| fallback_launcher_agent_id(&hud_agents, default_agent_id.as_deref()));
+        let primary = self.project_agent_id_at(&hud_agents, &place).or_else(|| {
+            fallback_launcher_agent_id(&hud_agents, default_agent_id.as_deref(), &place)
+        });
         order_launcher_agents(&hud_agents, primary.as_deref())
             .into_iter()
             .next()
@@ -400,12 +443,17 @@ impl GhostexGpuiApp {
         group_id: Option<String>,
         account_id: Option<String>,
         run_location: Option<String>,
+        stands_in: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         let mut message = json!({
             "agentId": agent_id,
             "type": "runSidebarAgent",
         });
+        // Not remembered as a pick (`AgentChoices::stands_in`).
+        if stands_in {
+            message["standsIn"] = json!(true);
+        }
         if let Some(account_id) = account_id {
             message["accountId"] = json!(account_id);
         }
@@ -469,7 +517,9 @@ impl GhostexGpuiApp {
             return false;
         }
         let Some(chat) = self.untouched_agent_chats.iter().find(|chat| {
-            target_project_id == Some(chat.project_id.as_str()) && chat.agent_id == agent_id
+            target_project_id == Some(chat.project_id.as_str())
+                && chat.agent_id == agent_id
+                && !self.did_not_start_in_tab(chat.shell_session_id)
         }) else {
             return false;
         };

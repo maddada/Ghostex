@@ -219,7 +219,11 @@ impl GhostexGpuiApp {
             Some(unified) => unified_rendered_rows(unified, &self.gx_store.unified_sidebar.saved),
             None => rendered_rows(&snapshot),
         };
-        let current = self.gx_store_focused_sidebar_row_id(&snapshot);
+        // From the row that opens in a moment, or a second press would only pick it again.
+        let current = match self.row_waiting_for_its_computer() {
+            Some(row_id) => Some(row_id.to_string()),
+            None => self.gx_store_focused_sidebar_row_id(&snapshot),
+        };
         let Some(target) = adjacent_row(&rows, current.as_deref(), reverse, skip_sleeping) else {
             return;
         };
@@ -303,6 +307,7 @@ impl GhostexGpuiApp {
             session_id: row_id.to_string(),
             // Only reveal requests of the sidebar snapshot are numbered.
             request_id: 0,
+            follows: false,
         });
         self.gx_store_note_walk_reveal(row_id);
     }

@@ -16,8 +16,9 @@ use gpui::px;
 use gpui::svg;
 use gpui_component::h_flex;
 
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::session_chat_model_picker::note_terminal_model_pill;
-use crate::*;
 
 /// The pill's label before the session's chat view has read the model in use.
 const LOADING_LABEL: &str = "Model";

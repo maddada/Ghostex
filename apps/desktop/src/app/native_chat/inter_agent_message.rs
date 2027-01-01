@@ -661,9 +661,7 @@ impl NativeChatView {
             .map(|card| super::session_card::marks(card, p))
             .unwrap_or_default()
             .iter()
-            .map(|mark| match mark {
-                super::session_card::PillMark::Icon { size, .. } => gap + f32::from(*size),
-            })
+            .map(|mark| gap + mark.width())
             .sum();
         logo + trail
     }
@@ -717,12 +715,7 @@ impl NativeChatView {
         // the right.
         let gap = 4.0 * s;
         let lead = if shows_logo { 12.0 * s + gap } else { 0.0 };
-        let trail: f32 = marks
-            .iter()
-            .map(|mark| match mark {
-                super::session_card::PillMark::Icon { size, .. } => gap + f32::from(*size),
-            })
-            .sum();
+        let trail: f32 = marks.iter().map(|mark| gap + mark.width()).sum();
         div()
             .id(SharedString::from(key.to_string()))
             .relative()
@@ -851,7 +844,7 @@ impl NativeChatView {
         match workspace_tab_agent_icon_path(&agent) {
             // The sidebar's coordinator crown and colours (`coordinator_icon` in native_sidebar/threads.rs).
             _ if card["coordinator"] == true => icon(
-                "titlebar/coordinator-crown-points.svg",
+                ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
                 mark,
                 if p.light {
                     rgb(0x000000).into()
@@ -940,7 +933,7 @@ impl NativeChatView {
                     id: format!("{key}:delivery").into(),
                     role: gpui::Role::Status,
                     lead: None,
-                    status: failure.into(),
+                    status: ghostex_i18n::tr_sent(&failure).into(),
                     color: p.muted,
                     actions,
                     end,

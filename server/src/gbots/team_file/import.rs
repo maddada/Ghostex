@@ -5,9 +5,9 @@
 //! whole import.
 //!
 //! CDXC:GBots 2026-11-09 DECISION:
-//! A team file carries no agent or approval level, so an imported GBot gets what a new GBot gets: the agent picked for the import (your first Claude Code or Codex by default, else the first agent turned on) and that agent's default approval level (session.rs `default_approval`: Codex GBots start at Full access, the others at Ask). Every imported routine arrives paused and only runs once you resume it.
+//! A team file carries no agent or approval level, so an imported GBot gets what a new GBot gets: the agent picked for the import (your first Claude Code or Codex by default, else the first agent turned on) and this computer's permission level, which every new GBot follows (level.rs). Every imported routine arrives paused and only runs once you resume it.
 //! CDXC:GBots 2026-11-09 WHY:
-//! Importing is yours alone (your computer, phone or terminal, which ask for your approval first, like adding one GBot): a team file is text from outside, and the GBots it adds may be answered for and directed by Chief of Staff, so Chief of Staff and other agents may read a file's preview but not import it. Undo is refused once an imported GBot was changed since, so it never throws a later change away; remove that GBot first, or the others one by one.
+//! Importing is yours alone (your computer, phone or terminal): a team file is text from outside, and the GBots it adds may be answered for and directed by Chief of Staff, so Chief of Staff and other agents may read a file's preview but not import it. Undo is refused once an imported GBot was changed since, so it never throws a later change away; remove that GBot first, or the others one by one.
 
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -19,7 +19,7 @@ use crate::gbots::changes::Change;
 use crate::gbots::departments::{self, list_departments, read_department, Department};
 use crate::gbots::folder::{bot_folder, MEMORY_FILE};
 use crate::gbots::memory::{
-    commit_memory, read_memory_file, redact, topic_path, within_budget, FileChange,
+    commit_memory, read_memory_to_change, redact, topic_path, within_budget, FileChange,
     MEMORY_MAX_BYTES, MEMORY_MAX_LINES,
 };
 use crate::gbots::record::{list_bots, new_id, read_bot, Bot, NAME_MAX_CHARS};
@@ -75,7 +75,6 @@ pub(crate) struct Plan {
     pub bot_names: Vec<(String, String)>,
     pub department_names: Vec<(String, String)>,
     pub agent_id: Option<String>,
-    pub approval: String,
     pub notes: Vec<String>,
 }
 
@@ -178,17 +177,11 @@ pub(crate) fn plan(
             "No agent is turned on here. Turn one on in Settings > Agents first.".to_string(),
         );
     }
-    let approval = agent_id
-        .as_deref()
-        .map(|agent_id| crate::gbots::session::default_approval(&rows, agent_id))
-        .unwrap_or("ask")
-        .to_string();
     Ok(Plan {
         read,
         bot_names,
         department_names,
         agent_id,
-        approval,
         notes,
     })
 }
@@ -289,10 +282,7 @@ pub(crate) fn preview_value(plan: &Plan) -> Value {
             ));
         }
     }
-    let approval_sentence = match plan.approval.as_str() {
-        "full" => "They run on Codex at Full permissions, as every new Codex GBot does; change that in GBot Settings.",
-        _ => "They ask before they act (approval Ask), as every new GBot does; change that in GBot Settings.",
-    };
+    let approval_sentence = "They follow this computer's permission level (Settings > Agent Permissions), as every new GBot does; change that in GBot Settings.";
     json!({
         "kind": file.kind.as_str(),
         "name": file.name,
@@ -309,7 +299,7 @@ pub(crate) fn preview_value(plan: &Plan) -> Value {
         "notes": plan.notes,
         "warnings": warnings,
         "agentId": plan.agent_id,
-        "approval": plan.approval,
+        "approval": crate::gbots::level::FOLLOW,
         "approvalSentence": approval_sentence,
         "routinesArrivePaused": true,
         "canImport": plan.read.problems.is_empty() && file.kind == Kind::Team,
@@ -332,7 +322,7 @@ pub(crate) fn write_starter_notes(
     let folder = bot_folder(&state.paths, &bot.bot_id);
     let mut changes = Vec::new();
     if !notes.memory.trim().is_empty() {
-        let before = read_memory_file(&folder, MEMORY_FILE);
+        let before = read_memory_to_change(&folder, MEMORY_FILE)?;
         let (clean, _) = redact(notes.memory.trim());
         let joined = format!(
             "{}\n{}\n",
@@ -354,7 +344,7 @@ pub(crate) fn write_starter_notes(
             clean
         };
         let path = topic_path(stem);
-        let before = read_memory_file(&folder, &path);
+        let before = read_memory_to_change(&folder, &path)?;
         changes.push(FileChange::replaced(
             &path,
             before,
@@ -585,7 +575,7 @@ pub(crate) fn import(
         "routinesPaused": true,
         "skipped": skipped,
         "notes": plan.notes,
-        "approval": plan.approval,
+        "approval": crate::gbots::level::FOLLOW,
     }))
 }
 

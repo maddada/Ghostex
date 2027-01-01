@@ -3,7 +3,8 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::workspace_tree::*;
 
 pub(crate) fn collect_browser_leaf_ids(node: &BrowserNode, pane_ids: &mut Vec<BrowserPaneId>) {
     match node {

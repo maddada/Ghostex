@@ -1,22 +1,25 @@
+pub(crate) mod child_output;
 #[cfg(windows)]
 pub(crate) mod desktop_session;
 #[cfg(windows)]
 mod desktop_shell;
+pub(crate) mod disk_space;
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod folder_watch;
 #[cfg(target_os = "macos")]
 mod folder_watch_macos;
 #[cfg(any(windows, target_os = "macos"))]
 mod folder_watch_shared;
-pub(crate) mod git_program;
+pub mod git_program;
+pub(crate) mod kept_file;
 #[cfg(windows)]
 pub(crate) mod launch_context;
 #[cfg(target_os = "linux")]
-pub(crate) mod linux_desktop_env;
+pub mod linux_desktop_env;
 pub(crate) mod live_path;
 pub(crate) mod opened_path;
 pub(crate) mod owner_only;
-pub(crate) mod process;
+pub mod process;
 #[cfg(windows)]
 pub(crate) mod process_files;
 pub(crate) mod process_start;
@@ -25,3 +28,5 @@ pub mod shell;
 #[cfg(windows)]
 pub(crate) mod standard_user;
 pub(crate) mod symlinks;
+#[cfg(windows)]
+pub(crate) mod windows_app_dirs;

@@ -11,7 +11,7 @@ use crate::ghostex_cli::args::parse_args;
 use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_gxserver_server_target, CliError, CliResult,
 };
-use crate::visual_pages::EXPORT_VISUAL_PAGE_ENDPOINT;
+use crate::visual_pages::{EXPORT_VISUAL_PAGE_ENDPOINT, MAX_FILM_BYTES};
 
 const USAGE: &str =
     "ghostex visual export <file.html|page id|page URL> [--out <file.html>] [--json]";
@@ -22,8 +22,10 @@ pub fn export_command(args: &[String]) -> CliResult<()> {
         return Err(CliError::Other(format!("export needs a page: {USAGE}")));
     };
     let params = match page_id(&page) {
-        Some(id) => json!({ "pageId": id }),
-        None => json!({ "file": absolute(&page).to_string_lossy() }),
+        Some(id) => json!({ "pageId": id, "filmBytes": MAX_FILM_BYTES }),
+        None => {
+            json!({ "file": absolute(&page).to_string_lossy(), "filmBytes": MAX_FILM_BYTES })
+        }
     };
     let target = resolve_gxserver_server_target(&parsed.flags, &params)?;
     let result =
@@ -35,6 +37,7 @@ pub fn export_command(args: &[String]) -> CliResult<()> {
             "gxserver did not return the exported page. Update Ghostex and try again.".to_string(),
         ));
     }
+    let left_out = result["filmsLeftOut"].as_u64().unwrap_or(0);
     let out = parsed
         .flags
         .string_value("out")
@@ -50,6 +53,7 @@ pub fn export_command(args: &[String]) -> CliResult<()> {
                 "pageId": text("pageId"),
                 "title": text("title"),
                 "path": out.to_string_lossy(),
+                "filmsLeftOut": left_out,
             })
         );
     } else {
@@ -58,6 +62,9 @@ pub fn export_command(args: &[String]) -> CliResult<()> {
             text("title"),
             out.display()
         );
+        if left_out > 0 {
+            println!("{left_out} of its videos did not go in the file (too big, or no longer on the computer). The page says so in their place.");
+        }
     }
     Ok(())
 }

@@ -280,13 +280,13 @@ impl NativeChatView {
             .filter(|send| send.rows.is_some())
     }
 
-    /// How many rows the transcript list holds: the transcript's rows and the messages just sent
-    /// that the core has not drawn yet (`sync_sent_rows`).
+    /// How many rows the transcript list holds: the transcript's rows, the messages just sent
+    /// that the core has not drawn yet (`sync_sent_rows`) and the status row (status_row.rs).
     ///
     /// CDXC:SessionChat 2026-11-07 WHY:
     /// Rows are drawn inside the list's own layout, which holds the list's state borrowed, so a row asking the list itself (`ListState::item_count` and the like) panicked with "RefCell already mutably borrowed" and left every chat empty. Code that runs while rows draw takes the count from here.
     pub(super) fn transcript_list_rows(&self) -> usize {
-        self.items.len() + self.sent_rows_listed
+        self.items.len() + self.sent_rows_listed + usize::from(self.status_row)
     }
 
     /// Keeps the transcript list holding one row per message just sent, after the transcript's
@@ -356,18 +356,35 @@ impl NativeChatView {
     /// record): the core draws the message then, whether or not it ever lists the send as taken.
     /// Without that, a core that never listed it left this row spinning beside the core's copy.
     pub(super) fn note_send_progress(&mut self) {
+        if let Some(watch) = self.send_watch.as_mut() {
+            watch.heard_since = true;
+        }
+        self.forget_taken_sends();
+    }
+
+    /// A chat that left the strip is paused and gets no frame, so it asks the host for the sends
+    /// the core has. Until then `send_watch` keeps the view (islands/finishing.rs).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn note_sends_taken_while_paused(&mut self) {
+        if self.document_paused {
+            self.forget_taken_sends();
+        }
+    }
+
+    fn forget_taken_sends(&mut self) {
         let session = self.session_key();
         let Some(watch) = self.send_watch.as_mut() else {
             return;
         };
-        watch.heard_since = true;
         if watch.session != session {
             return;
         }
+        let paused_runtime = self.runtime.as_ref().filter(|_| self.document_paused);
         let taken = self.snapshot["sendsTaken"].as_array();
         let items = &self.items;
         watch.sends.retain(|send| {
             let has = taken.is_some_and(|taken| taken.iter().any(|id| id == send.id.as_str()))
+                || paused_runtime.is_some_and(|runtime| runtime.has_taken_send(&send.id))
                 || send.shown.as_ref().is_some_and(|(key, before)| {
                     ghostex_gx_chat_core::composer::delivery::rows_reading_as(items, key)
                         > *before
@@ -404,7 +421,9 @@ impl NativeChatView {
         else {
             return;
         };
-        let same_session = watch.session == session;
+        // A new chat on its way to another project: sent again here, the message would reach the
+        // agent of the project it leaves. The new chat gets it (`rebind_moved_session`).
+        let same_session = watch.session == session && !self.pending_target_move_in_flight;
         crate::support_logs::append_always(
             crate::support_logs::GpuiSupportLog::SessionChat,
             "sessionChat.sendSlow",

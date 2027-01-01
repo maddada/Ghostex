@@ -3,13 +3,14 @@
 //! and the draft move itself.
 
 use ghostex_gx_core::unified_sidebar::{
-    ActiveProject, ProjectChoiceInput, UnifiedChoiceMachineInput, UnifiedFilter,
-    UnifiedNewSessionTarget, UnifiedProjectChoice, repo_identity, unified_new_session_target,
-    unified_project_choices, widen_filter_for_new_session,
+    ProjectChoiceInput, UnifiedChoiceMachineInput, UnifiedNewSessionTarget, UnifiedProjectChoice,
+    filtered_new_session_target, repo_identity, unified_project_choices,
+    widen_filter_for_new_session,
 };
 use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey};
 use serde_json::{Value, json};
 
+use super::draft_send_move::DraftSendMove;
 use crate::GhostexGpuiApp;
 use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
 
@@ -71,8 +72,9 @@ pub(in crate::app) fn with_moved_draft_text(
 impl GhostexGpuiApp {
     /// The project a one-click New session (button or Cmd+N) lands in: the open session's project
     /// when there is one (ignoring Quick Automations and hidden system projects drawn under Main
-    /// Hub), else this computer's No project ([`no_project_row`]), else the active project or the
-    /// first non-hidden local project.
+    /// Hub), else, with no chat open, the one project the sidebar is filtered to
+    /// (`filtered_new_session_project`), else this computer's No project ([`no_project_row`]), else
+    /// the active project or the first non-hidden local project.
     pub(crate) fn gx_store_new_session_default_group_id(&self) -> Option<String> {
         self.new_session_group(false)
     }
@@ -82,25 +84,35 @@ impl GhostexGpuiApp {
         self.new_session_group(true)
     }
 
+    /// Whether a project is Ghostex's own, so that nothing the user starts lands in it unasked.
+    pub(super) fn gx_store_is_system_project(&self, project: &ProjectKey) -> bool {
+        let presentation = self.gx_store.core.presentation();
+        project.project_id == ghostex_gx_core::QUICK_AUTOMATIONS_PROJECT_ID
+            || presentation
+                .loaded(&project.machine)
+                .and_then(|loaded| loaded.project(&project.project_id))
+                .is_some_and(|row| {
+                    row.is_help_home
+                        || row.gbots_project
+                        || row.gbots_bot.is_some()
+                        || row.autopilot_supervisor_project
+                })
+    }
+
     fn new_session_group(&self, local_only: bool) -> Option<String> {
         let presentation = self.gx_store.core.presentation();
-        let is_hidden_system_project = |project: &ProjectKey| {
-            project.project_id == ghostex_gx_core::QUICK_AUTOMATIONS_PROJECT_ID
-                || presentation
-                    .loaded(&project.machine)
-                    .and_then(|loaded| loaded.project(&project.project_id))
-                    .is_some_and(|row| {
-                        row.is_help_home
-                            || row.gbots_project
-                            || row.gbots_bot.is_some()
-                            || row.autopilot_supervisor_project
-                    })
-        };
-        if let Some(session) = self.gx_store.core.focus().focused_session.as_ref() {
+        let is_hidden_system_project =
+            |project: &ProjectKey| self.gx_store_is_system_project(project);
+        if let Some(session) = self.gx_store.session_in_front() {
             let project = session.project_key();
             if (!local_only || project.machine.is_local()) && !is_hidden_system_project(&project) {
                 return Some(project.to_sidebar_group_id());
             }
+        } else if !local_only
+            && let Some(project) = self.filtered_new_session_project()
+            && !is_hidden_system_project(&project)
+        {
+            return Some(project.to_sidebar_group_id());
         }
         if let Some(local) = presentation.loaded(&MachineId::Local) {
             if let Some(home) = no_project_row(local.projects()) {
@@ -145,7 +157,7 @@ impl GhostexGpuiApp {
                 ));
             }
         }
-        let hidden = &inputs.ui.hidden_items.group_ids;
+        let hidden = &inputs.ui.hidden_items;
         let machine_inputs: Vec<UnifiedChoiceMachineInput> = machines
             .into_iter()
             .filter_map(|(machine, label, connected)| {
@@ -168,7 +180,7 @@ impl GhostexGpuiApp {
                     .iter()
                     .filter(|project| {
                         inputs.ui.show_hidden
-                            || !hidden.contains(
+                            || !hidden.hides_group(
                                 &ProjectKey {
                                     machine: machine.clone(),
                                     project_id: project.project_id.clone(),
@@ -249,46 +261,24 @@ impl GhostexGpuiApp {
         )
     }
 
-    /// Where the New thread picker starts (CDXC:Sidebar 2026-11-03 in gx-core
-    /// unified_sidebar/choices.rs): the Unified filter's one repository while the Unified sidebar
-    /// is on, else the open project on its machine, else the list's first project.
-    pub(crate) fn gx_store_new_session_start(
-        &mut self,
-        choices: &[UnifiedProjectChoice],
-    ) -> Option<UnifiedNewSessionTarget> {
-        self.gx_store.unified_sidebar.ensure_saved_read();
+    /// The project New session starts in while no chat is open and the Unified sidebar's filter
+    /// shows one project (gx-core `filtered_new_session_target`).
+    fn filtered_new_session_project(&self) -> Option<ProjectKey> {
         let unified = self
             .gx_store
             .sidebar_list
             .last_inputs
             .settings
             .unified_sidebar;
-        let filter = if unified {
-            self.gx_store.unified_sidebar.filter.clone()
-        } else {
-            UnifiedFilter::default()
-        };
-        let active = self.gx_store.core.focus().active_project.clone();
-        let active_repo = active
-            .as_ref()
-            .and_then(|project| self.gx_store_repo_key_of(&project.machine, &project.project_id));
-        let machine_id = active.as_ref().map(|project| {
-            project
-                .machine
-                .remote_id()
-                .unwrap_or(LOCAL_MACHINE_ID)
-                .to_string()
-        });
-        let active = active
-            .as_ref()
-            .zip(active_repo.as_deref())
-            .zip(machine_id.as_deref())
-            .map(|((project, repo_key), machine_id)| ActiveProject {
-                repo_key,
-                machine_id,
-                project_id: &project.project_id,
-            });
-        unified_new_session_target(&filter, choices, active)
+        if !unified {
+            return None;
+        }
+        let filter = &self.gx_store.unified_sidebar.filter;
+        if filter.repos.is_empty() {
+            return None;
+        }
+        let target = filtered_new_session_target(filter, &self.gx_store_project_choices())?;
+        ProjectKey::parse_sidebar_group_id(&group_id_of(&target.machine_id, &target.project_id))
     }
 
     /// A session started from the New thread picker (or the tray's move): its machine is where the
@@ -377,12 +367,19 @@ impl GhostexGpuiApp {
             .unified_sidebar
             .carry_coordinator_draft
             .set(true);
-        self.gx_store_create_toast(
-            "info",
-            "Coordinator",
-            Some("Pick a model and effort, then click Send to start this coordinator."),
-            cx,
-        );
+        // Gx Air's message box has no model to pick.
+        #[cfg(not(ghostex_web))]
+        let hint = !self.gx_air_on();
+        #[cfg(ghostex_web)]
+        let hint = true;
+        if hint {
+            self.gx_store_create_toast(
+                "info",
+                "Coordinator",
+                Some("Pick a model and effort, then click Send to start this coordinator."),
+                cx,
+            );
+        }
         match group_id {
             Some(group_id) => self.start_new_agent_session_in_group(group_id, cx),
             None => self.start_new_agent_session(cx),
@@ -425,6 +422,9 @@ impl GhostexGpuiApp {
             "action": "agent",
         });
         if let Some(agent_id) = primary_id {
+            if menu_host.agent_choices.stands_in(&agent_id, &place) {
+                command["standsIn"] = json!(true);
+            }
             command["agentId"] = json!(agent_id);
         }
         self.dispatch_native_sidebar_ui(command, cx);
@@ -661,6 +661,7 @@ impl GhostexGpuiApp {
         if let Some(effort) = draft.agent_effort.as_deref() {
             params["agentEffort"] = json!(effort);
         }
+        let asked = self.gx_store_asked_from().in_its_place();
         let agent_id = agent_id.to_string();
         let machine_id = machine_id.to_string();
         let target_project_id = project_id.to_string();
@@ -678,9 +679,9 @@ impl GhostexGpuiApp {
                             .get("sessionId")
                             .and_then(Value::as_str)
                             .unwrap_or(&draft.from_session_id);
-                        this.gx_store_focus_created_session(
-                            moved_project_id,
-                            moved_session_id,
+                        this.gx_store_open_created_session(
+                            &asked,
+                            &ghostex_gx_core::SessionKey::local(moved_project_id, moved_session_id),
                             true,
                             Some(&preferred_interface),
                             cx,
@@ -737,13 +738,11 @@ impl GhostexGpuiApp {
                             moved_project_id,
                             moved_session_id,
                         );
-                        let payload = ghostex_gx_core::open_created_remote_session_terminal(
-                            &session.to_sidebar_session_id(),
+                        this.gx_store_open_created_session(
+                            &asked,
+                            &session,
                             true,
                             (preferred_interface == "chat").then_some("chat"),
-                        );
-                        this.receive_sidebar_native_project_path_action_payload(
-                            &payload.to_string(),
                             cx,
                         );
                     }
@@ -785,12 +784,22 @@ impl GhostexGpuiApp {
         project_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        // A stand-in isn't remembered on the other computer either (`AgentChoices::stands_in`).
+        let from = group_id_of(&draft.from_machine_id, &draft.from_project_id);
+        let from = self.gx_store_agent_choice_place(Some(&from));
+        let stands_in = self
+            .gx_store_menu_host()
+            .agent_choices
+            .stands_in(agent_id, &from);
         self.gx_store.unified_sidebar.pending_draft_move = Some(draft);
-        let message = json!({
+        let mut message = json!({
             "type": "runSidebarAgent",
             "agentId": agent_id,
             "groupId": group_id_of(machine_id, project_id),
         });
+        if stands_in {
+            message["standsIn"] = json!(true);
+        }
         self.stage_agent_launch_placeholder(&message, cx);
         self.dispatch_gpui_sidebar_host_message(message, cx);
     }
@@ -845,127 +854,44 @@ impl GhostexGpuiApp {
             });
         }
         let machine_id = send.target.machine_id.clone();
-        if machine_id == LOCAL_MACHINE_ID {
-            cx.spawn(async move |this, cx| {
-                let result = super::rpc::gx_rpc(None, "/api/moveDraftSession", params).await;
-                let _ = this.update(cx, |this, cx| match result {
-                    Ok(response) => {
-                        let moved_project_id = response
-                            .get("projectId")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&send.target.project_id)
-                            .to_string();
-                        let moved_session_id = response
-                            .get("sessionId")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&send.from_session_id)
-                            .to_string();
-                        this.gx_store_remember_new_session_keep_space(
-                            &send.target.repo_key,
-                            &machine_id,
-                        );
-                        this.follow_moved_draft_chat(
-                            view,
-                            send,
-                            machine_id,
-                            moved_project_id,
-                            moved_session_id,
+        let moving = self.gx_store_move_draft_for_send(&send, params, cx);
+        cx.spawn(async move |this, cx| {
+            let moved = moving.await;
+            let _ = this.update(cx, |this, cx| match moved {
+                DraftSendMove::Moved {
+                    project_id,
+                    session_id,
+                } => {
+                    this.gx_store_remember_new_session_keep_space(
+                        &send.target.repo_key,
+                        &machine_id,
+                    );
+                    this.follow_moved_draft_chat(
+                        view, send, machine_id, project_id, session_id, cx,
+                    );
+                }
+                DraftSendMove::Unsupported => {
+                    this.gx_store_commit_pending_draft_send_via_create(view, send, cx);
+                }
+                DraftSendMove::NotMoved(reason) => {
+                    view.update(cx, |chat, cx| {
+                        chat.restore_failed_pending_send(
+                            &send.send_request_id,
+                            &send.original_draft,
+                            send.starting_coordinator,
                             cx,
                         );
-                    }
-                    Err(error)
-                        if is_move_draft_unsupported_error(
-                            error.code.as_deref(),
-                            &error.message,
-                        ) =>
-                    {
-                        this.gx_store_commit_pending_draft_send_via_create(view, send, cx);
-                    }
-                    Err(error) => {
-                        view.update(cx, |chat, cx| {
-                            chat.restore_failed_pending_send(
-                                &send.send_request_id,
-                                &send.original_draft,
-                                send.starting_coordinator,
-                                cx,
-                            );
-                        });
-                        this.gx_store_create_toast(
-                            "warning",
-                            "Could not move draft",
-                            Some(&error.message),
-                            cx,
-                        );
-                    }
-                });
-            })
-            .detach();
-        } else {
-            let task = self.start_gpui_remote_sidebar_rpc(
-                &machine_id,
-                "/api/moveDraftSession",
-                Some(params),
-                std::time::Duration::from_secs(15),
-                GpuiRemoteSidebarRpcMode::Awaited,
-                cx,
-            );
-            cx.spawn(async move |this, cx| {
-                let result = task.await;
-                let _ = this.update(cx, |this, cx| match result {
-                    Ok(response) => {
-                        let moved_project_id = response
-                            .get("projectId")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&send.target.project_id)
-                            .to_string();
-                        let moved_session_id = response
-                            .get("sessionId")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&send.from_session_id)
-                            .to_string();
-                        this.gx_store_remember_new_session_keep_space(
-                            &send.target.repo_key,
-                            &machine_id,
-                        );
-                        this.follow_moved_draft_chat(
-                            view,
-                            send,
-                            machine_id,
-                            moved_project_id,
-                            moved_session_id,
-                            cx,
-                        );
-                    }
-                    Err(error)
-                        if is_move_draft_unsupported_error(
-                            None,
-                            &crate::app::remote_conn::sidebar_rpc::gpui_remote_sidebar_rpc_failure_reason(
-                                &error,
-                                "",
-                            ),
-                        ) =>
-                    {
-                        this.gx_store_commit_pending_draft_send_via_create(view, send, cx);
-                    }
-                    Err(error) => {
-                        let reason = crate::app::remote_conn::sidebar_rpc::gpui_remote_sidebar_rpc_failure_reason(
-                            &error,
-                            "Could not move the draft to that project.",
-                        );
-                        view.update(cx, |chat, cx| {
-                            chat.restore_failed_pending_send(
-                                &send.send_request_id,
-                                &send.original_draft,
-                                send.starting_coordinator,
-                                cx,
-                            );
-                        });
-                        this.gx_store_create_toast("warning", "Could not move draft", Some(&reason), cx);
-                    }
-                });
-            })
-            .detach();
-        }
+                    });
+                    this.gx_store_create_toast(
+                        "warning",
+                        "Could not move draft",
+                        Some(&reason),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
     }
 
     /// Cross-computer (or older-gxserver) path for committing a pending draft send: creates the
@@ -1258,7 +1184,7 @@ impl GhostexGpuiApp {
 /// CDXC:Drafts 2026-12-21 WHY: Only a missing method means the server predates moves.
 /// A conflict, missing project or interrupted response must not create a second draft
 /// and send on its default model (#2001). The phone's draftProjectChoices.ts matches.
-fn is_move_draft_unsupported_error(code: Option<&str>, message: &str) -> bool {
+pub(super) fn is_move_draft_unsupported_error(code: Option<&str>, message: &str) -> bool {
     matches!(
         code,
         Some("unsupportedOperation" | "unknownEndpoint" | "unsupportedClient")

@@ -52,6 +52,7 @@ impl NativeChatView {
         let count = prompt["questions"].as_array().map(Vec::len).unwrap_or(0);
         let question = &prompt["questions"][index];
         let draft = self.snapshot["questionCard"]["drafts"][index].clone();
+        let permission = self.snapshot["questionCard"]["permission"] == true;
         let header = text(question, "header");
         let collapse_key = format!("question:{}", prompt);
         let collapsed = self.collapsed.contains(&collapse_key);
@@ -79,14 +80,27 @@ impl NativeChatView {
             .overflow_y_scroll()
             // Clear of the thumb, which sits over the list's right edge.
             .when(has_previews, |options| options.pr(px(12.0 * s)));
+        let numbers_answer = self.number_keys_answer(window, cx);
+        // A multi-select note is sent beside the picks, so they stay visible while it is typed.
+        let shows_picks = multiple || text(&draft, "other").trim().is_empty();
+        // A permission's answer has its own red, which the moving piece does not.
+        let list = (!multiple && !permission)
+            .then(|| format!("question:{}", prompt_hash(&collapse_key, index)));
+        if let Some(list) = &list {
+            let picked = draft["indices"][0].as_u64().map(|at| at as usize);
+            self.answer_pieces.borrow_mut().observe(
+                list,
+                picked.filter(|_| shows_picks),
+                crate::app::helpers::gpui_macos_reduce_motion_enabled(),
+            );
+        }
         for (option_index, option) in question["options"]
             .as_array()
             .into_iter()
             .flatten()
             .enumerate()
         {
-            // A multi-select note is sent beside the picks, so they stay visible while it is typed.
-            let selected = (multiple || text(&draft, "other").trim().is_empty())
+            let selected = shows_picks
                 && draft["indices"].as_array().is_some_and(|indices| {
                     indices
                         .iter()
@@ -101,10 +115,13 @@ impl NativeChatView {
                     picked: selected,
                     multiple,
                     key: (option_index < 9).then(|| (option_index + 1).to_string()),
+                    key_hidden: !numbers_answer,
                     recommended: false,
+                    starred_list: false,
+                    slides: list.clone().map(|list| (list, option_index)),
                     enabled: !busy,
-                    answered: false,
                     stepped: false,
+                    permission,
                     action: json!({"type":"questionOption","index":option_index}),
                 },
                 p,
@@ -122,6 +139,9 @@ impl NativeChatView {
                     p,
                 ));
             }
+        }
+        if let Some(list) = &list {
+            options = options.children(self.answer_pieces.borrow().moving(list, p));
         }
         let question_scroll = self
             .nested_scrolls
@@ -378,8 +398,17 @@ impl NativeChatView {
         let head = press_head(
             question_ask_head(
                 CHECKLIST_GLYPH,
-                QuestionBadge::Asking,
-                "Needs your answer".to_string(),
+                if permission {
+                    QuestionBadge::Permission
+                } else {
+                    QuestionBadge::Asking
+                },
+                if permission {
+                    "Needs your approval"
+                } else {
+                    "Needs your answer"
+                }
+                .to_string(),
                 detail,
                 trailing,
                 p,

@@ -17,7 +17,7 @@ use crate::app::titlebar::account_usage::{
     GpuiAccountUsageMeter, GpuiAccountUsageMeterHost, GpuiAccountUsageMeterRoute,
 };
 
-/// The narrowest a meter reads at: a logo, two letters and "100%".
+/// The narrowest a meter reads at: a logo and "100%", with room for the reset arrow.
 /// The strip fits as many of these per row as the current sidebar width allows.
 const SIDEBAR_USAGE_METER_MIN_WIDTH: f32 = 66.0;
 
@@ -60,7 +60,7 @@ const SIDEBAR_USAGE_FROSTED_PADDING: f32 = 4.0;
 /// dark, glass on and off, by reusing the usage section's colour token rather than copying a value.
 /// The usage strip's three fills moved here from the strip's body, and the button
 /// (native_sidebar/new_session_row.rs) draws with them, its hover and pressed fills being the
-/// cards' hover and open steps.
+/// cards' hover and open steps. Since 2026-12-28 it has no fill at rest (top_rows.rs).
 pub(super) struct UsageCardFills {
     pub(super) rest: gpui::Hsla,
     pub(super) hover: gpui::Hsla,
@@ -95,7 +95,7 @@ impl GhostexGpuiApp {
     /// User: hovering the account usage button at the bottom of the sidebar shows the accounts floating over the bottom of the list, without pushing the content or the scroll area, at exactly the place they take when pinned; clicking the button pins the strip there above the Commands row as before. The button keeps its bar-chart icon by default and only turns into a pin while hovered: an outline pin while unpinned (the Tabler pin, the exact outline twin of the filled pin, not the old `pin.svg` shape the user rejected), a filled pin while pinned. The near-limit dot the button carried is gone. This supersedes the 2026-09-20 rule that the chart button was a plain show/hide toggle: a click still pins and unpins, and a hover now peeks.
     ///
     /// CDXC:Sidebar 2026-09-20 DECISION:
-    /// User: each meter is a card with its own background, the cards fill their column so the rows line up. Since 2026-12-23 (Q2389 A) a card's logo and letters sit on its left edge and its numbers on its right, instead of the whole content being centred. The strip also sits lower, with more room between the session list and the first row of cards.
+    /// User: each meter is a card with its own background, the cards fill their column so the rows line up. Since 2026-12-23 (Q2389 A) a card's logo sits on its left edge and its numbers on its right, instead of the whole content being centred. The strip also sits lower, with more room between the session list and the first row of cards.
     ///
     /// CDXC:Sidebar 2026-09-20 WHY:
     /// The strip itself takes no click any more. A press on a meter still opens that account's usage popup, and the strip's padding and its leftover columns are inert, so the only ways in and out are the handle and the strip's right-click menu (`render_native_sidebar_bottom`).
@@ -497,26 +497,49 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        // The lanes Flow suggests merging, in Ghostex Flow (flow/merge_card.rs).
+        // CDXC:Sidebar 2026-12-27 DECISION: User, picking "One hint at a time": the sidebar shows
+        // one card, never three. The most important one that applies shows: the update's notice
+        // about agents in the terminal (agents_in_terminal_card.rs), the question about Unsend after
+        // a message (unsend_card.rs), a phone's update or away card, else the star request
+        // (github_star.rs). The card that suggests Spaces, over the list (space_start/card.rs), and
+        // then the import card of an empty list (import_card.rs) wait for the first three and go
+        // before the star. While one shows, Getting started folds
+        // to its one line (getting_started/card.rs).
+        let notice = self
+            .render_native_sidebar_agents_in_terminal_card(appearance, cx)
+            .or_else(|| self.render_native_sidebar_unsend_card(appearance, cx))
+            .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
+            .or_else(|| {
+                #[cfg(not(ghostex_web))]
+                if self.space_start_shown(cx) {
+                    return None;
+                }
+                if super::import_card::showing() {
+                    return None;
+                }
+                self.render_native_sidebar_star_request(appearance, cx)
+            });
+        // Someone answered a shared page, until that is clicked, closed or seen
+        // (page_answers_notice.rs). The web page has no notification feed to read it from.
         #[cfg(not(ghostex_web))]
-        let merges = self.render_flow_merge_card(appearance, cx);
+        let page_answers = self.render_native_sidebar_page_answers(appearance, window, cx);
         #[cfg(ghostex_web)]
-        let merges: Option<AnyElement> = None;
+        let page_answers: Option<AnyElement> = None;
+        // Classic's way to Flow (check_out_flow.rs). A page in a browser has no Flow.
+        #[cfg(not(ghostex_web))]
+        let check_out_flow = self.render_native_sidebar_check_out_flow(appearance, cx);
+        #[cfg(ghostex_web)]
+        let check_out_flow: Option<AnyElement> = None;
         v_flex()
             .relative()
             .w_full()
             .flex_shrink_0()
-            // One card above the meters: the lanes that belong together, else a phone's update or
-            // away card, else the star request (github_star.rs), else the slim Connect a Phone
-            // entry (phone_card.rs).
-            .children(
-                merges
-                    .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
-                    .or_else(|| self.render_native_sidebar_star_request(appearance, cx))
-                    .or_else(|| self.render_native_sidebar_connect_phone_entry(appearance, cx)),
-            )
-            // Report a bug or send feedback, until its × hides it (feedback_bar.rs).
-            .children(self.render_native_sidebar_feedback_bar(appearance, cx))
+            .children(page_answers)
+            // A new badge, for a few seconds (achievement_notice.rs).
+            .children(self.render_native_sidebar_achievement_notice(appearance, cx))
+            // The steps, Connect phone and Feedback or Bug (getting_started/).
+            .children(self.render_native_sidebar_getting_started(notice, appearance, window, cx))
+            .children(check_out_flow)
             // A computer short of memory or disk, one row each (bottom_rows.rs).
             .children(self.render_native_sidebar_computer_load_rows(appearance, cx))
             .children(self.render_native_sidebar_usage(appearance, pinned_meters, window, cx))

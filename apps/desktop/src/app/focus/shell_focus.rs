@@ -10,10 +10,28 @@ use gpui::Focusable as _;
 use gpui::Window;
 
 use crate::app::consts::*;
+use crate::app::core::*;
 use crate::app::ffi::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::keyboard_router::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::main_menus::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_tree::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::hotkeys_and_palette::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::runtime_state::*;
+use crate::app::model::shell_focus_state::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::cef;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
     pub(crate) fn set_shell_focus(&mut self, focus: ShellFocusTarget) {
@@ -264,7 +282,18 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let focus_handle = surface.read(cx).focus_handle.clone();
+        /*
+        CDXC:FocusRouting 2026-12-24 WHY:
+        A transition is delivered a turn after AppKit made it. The click on a Live page's "Ask for
+        changes" makes the page first responder and opens the chat box under it, which takes the
+        keyboard at once; the click's own transition then arrived last and moved GPUI's focus back
+        to the page, so typing went nowhere. Only a page that still has the keyboard gets it.
+        */
+        let surface = surface.read(cx);
+        if !surface.owns_native_focus() {
+            return;
+        }
+        let focus_handle = surface.focus_handle.clone();
         if !focus_handle.is_focused(window) {
             focus_handle.focus(window, cx);
         }
@@ -493,6 +522,12 @@ impl GhostexGpuiApp {
         }
         if self.shell_focus != focus {
             self.command_pane_auto_minimize.idle_since = None;
+            self.shell_focus_since = std::time::Instant::now();
+            // The user moved on while a dialog that leaves this window usable is open: the command
+            // tab it was asked for no longer had the keyboard last.
+            if focus != ShellFocusTarget::CommandPane {
+                self.app_modal_command_return_focus_target = None;
+            }
         }
         self.shell_focus = focus;
         if let Some(focus) = valid_non_command_shell_focus_with_browser_tabs(

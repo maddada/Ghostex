@@ -194,6 +194,13 @@ fn resolve_attach_metadata(
         )
     })?;
     let repository = DomainRepository::new(&db, &state.server_id);
+    crate::new_chat_openers::note(
+        &db,
+        &repository,
+        &project_id,
+        &session_id,
+        crate::new_chat_openers::TERMINAL,
+    );
     let agent_settings = read_agent_settings(&db).map_err(|error| {
         (
             "providerNotRunning",
@@ -594,6 +601,7 @@ fn spawn_terminal_thread<T: Send + 'static>(
     Ok(done_rx)
 }
 
+#[crate::one_copy]
 async fn cleanup_terminal(
     mut killer: Box<dyn ChildKiller + Send + Sync>,
     mut child: Box<dyn Child + Send + Sync>,

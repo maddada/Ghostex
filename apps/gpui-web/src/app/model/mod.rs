@@ -41,13 +41,6 @@ pub(crate) struct GpuiRemoteGxserverRequestTarget {
     pub(crate) token: String,
 }
 
-impl GpuiRemoteGxserverRequestTarget {
-    /// The desktop reads this from the daemon's health answer; no page target exists to ask.
-    pub(crate) fn stages_coordinator_handoff_draft(&self) -> bool {
-        false
-    }
-}
-
 /// Only the identity counter of the desktop's chat page state, which the chat view uses for draft ids.
 pub(crate) struct SessionChatPageState;
 
@@ -57,6 +50,12 @@ impl SessionChatPageState {
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 }
+/// Which way a divider splits (the drag strips of `render/resize_rail.rs`).
+#[allow(dead_code)]
+pub(crate) mod workspace_split {
+    include!(concat!(env!("OUT_DIR"), "/workspace_split.rs"));
+}
+pub(crate) use workspace_split::*;
 #[allow(dead_code, unused_imports)]
 pub(crate) mod hotkeys_and_palette {
     use crate::*;
@@ -80,6 +79,7 @@ mod canvas {
 /// The desktop's project website providers are read from settings and installed extensions; the browser build offers no views, so no mode is ever a website.
 pub(crate) struct WebsiteProvider {
     pub(crate) id: String,
+    pub(crate) description: String,
 }
 
 impl WebsiteProvider {
@@ -92,6 +92,27 @@ impl TitlebarMode {
     pub(crate) fn website_provider(self) -> Option<&'static WebsiteProvider> {
         None
     }
+}
+
+/// What the view picker reads of the desktop's installed extensions; the page has none.
+#[derive(Default)]
+pub(crate) struct WebExtensionsSnapshot {
+    pub(crate) installed: std::collections::HashMap<String, WebInstalledExtension>,
+}
+
+pub(crate) struct WebInstalledExtension {
+    pub(crate) enabled: bool,
+    pub(crate) description: String,
+    pub(crate) icon_image: std::sync::Arc<gpui::Image>,
+}
+
+/// The part of the desktop's shell focus the page tells apart: the side panel's picker, whose
+/// one-letter shortcuts are live, and everything else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ShellFocusTarget {
+    #[default]
+    Page,
+    ProjectEditorSurface(TitlebarMode),
 }
 
 /// The desktop's project id newtype, and the one field of its project snapshot the shared create files read (the active project, for a browser open). The page fills it from the store's focus.

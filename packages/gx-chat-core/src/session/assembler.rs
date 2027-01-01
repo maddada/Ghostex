@@ -89,6 +89,12 @@ fn non_text_block_digest(message: &ChatMessage) -> String {
                     .unwrap_or_default();
                 parts.push(format!("image:{value}"));
             }
+            ChatBlock::SoundRef {
+                path,
+                state,
+                failure,
+                ..
+            } => parts.push(format!("sound:{path:?}:{state:?}:{failure:?}")),
             ChatBlock::Text { .. } | ChatBlock::Unknown => {}
         }
     }

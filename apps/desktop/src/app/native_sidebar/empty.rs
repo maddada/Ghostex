@@ -3,7 +3,7 @@ use crate::{GhostexGpuiApp, app::helpers::*};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, px, relative, rgb,
+    StatefulInteractiveElement, Styled, div, px, relative,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
@@ -63,7 +63,7 @@ impl GhostexGpuiApp {
             .role(gpui::Role::Button)
             .aria_label(aria)
             .ml(px(18.0 * scale))
-            .mr(px(5.0 * scale))
+            .mr(px(8.0 * scale))
             .mt(px(4.0 * scale))
             .h(px(28.0 * scale))
             .px(px(6.0 * scale))
@@ -84,11 +84,8 @@ impl GhostexGpuiApp {
             ))
             .child(div().min_w_0().truncate().child(label))
             .when(!row.showing, |el| {
-                el.child(crate::app::element::count_badge(
-                    row.empty_projects.to_string(),
-                    appearance.foreground,
-                    scale,
-                ))
+                // Plain, like a section heading's count (CDXC:Sessions 2026-12-28 in decorations.rs).
+                el.child(row.empty_projects.to_string())
             })
             .on_click(cx.listener(|app, _, _, cx| {
                 cx.stop_propagation();

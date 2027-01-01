@@ -91,7 +91,7 @@ pub(crate) fn worth_compacting(repository: &DomainRepository<'_>, session: &Valu
 }
 
 /// "312K" for 312,400 tokens.
-pub(crate) fn short_tokens(tokens: u64) -> String {
+pub fn short_tokens(tokens: u64) -> String {
     if tokens >= 1_000_000 {
         format!("{:.1}M", tokens as f64 / 1_000_000.0)
     } else {
@@ -123,6 +123,7 @@ pub(crate) async fn send_like_coordinator(
     send_text(state, project_id, session_id, text, None).await
 }
 
+#[crate::one_copy]
 async fn send_text(
     state: &crate::server::AppState,
     project_id: &str,
@@ -174,8 +175,8 @@ async fn send_text(
 /// says whether it used the 1-hour cache (`ephemeral_1h_input_tokens`) or the 5-minute one
 /// (`ephemeral_5m_input_tokens`), and with no write to read it counts as 1 hour (a subscription's
 /// cache, so a worker is not compacted early); Codex's cached prefix lasts at least 30 minutes on
-/// GPT-5.6 and later (matching OpenAI's documented default minimum and the Codex compact-then-send
-/// hint in packages/gx-chat-core/src/composer/compact_hint.rs). Other agents' cache life is not
+/// GPT-5.6 and later (matching OpenAI's documented default minimum and the chat's
+/// Compact before sending card, packages/gx-chat-core/src/composer/compact_prompt.rs). Other agents' cache life is not
 /// known, so they are never compacted for this.
 /// SEE-ALSO: server/src/session_chat_send/send_reopen.rs (where the send is held),
 /// server/src/ghostex_cli/agents/delivery.rs (what the CLI prints).
@@ -219,7 +220,7 @@ impl WorkerCompaction {
 }
 
 /// The session's prompt cache life, when Ghostex knows it for its agent.
-fn cache_life_ms(repository: &DomainRepository<'_>, session: &Value) -> Option<i64> {
+pub(crate) fn cache_life_ms(repository: &DomainRepository<'_>, session: &Value) -> Option<i64> {
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(session)
         .or_else(|| crate::session_chat_follower::session_chat_display_agent_for_session(session));
     match crate::session_chat_options::session_chat_option_agent(agent.as_deref())? {
@@ -251,14 +252,27 @@ pub(crate) fn has_one_hour_cache(repository: &DomainRepository<'_>, session: &Va
 /// cache, 5 minutes when it wrote to the 5-minute one.
 fn claude_last_cache_life_ms(path: &std::path::Path) -> Option<i64> {
     use std::io::{Read, Seek, SeekFrom};
+    type CacheLifeCache = crate::lru_map::LruMap<
+        std::path::PathBuf,
+        (crate::session_chat::TranscriptFileVersion, Option<i64>),
+    >;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<CacheLifeCache>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(crate::lru_map::LruMap::new(512)));
+    let version = crate::session_chat::read_transcript_file_version(path).ok()?;
+    if let Ok(mut cache) = cache.lock() {
+        if let Some((cached_version, life)) = cache.get(path) {
+            if *cached_version == version {
+                return *life;
+            }
+        }
+    }
     let mut file = std::fs::File::open(path).ok()?;
     let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(
-        length.saturating_sub(TRANSCRIPT_TAIL_BYTES),
-    ))
-    .ok()?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail).ok()?;
+    let start = length.saturating_sub(TRANSCRIPT_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = Vec::with_capacity((length - start) as usize);
+    file.take(length - start).read_to_end(&mut tail).ok()?;
     let tail = String::from_utf8_lossy(&tail);
     const NEEDLE: &str = "\"cache_creation\":";
     let mut rest: &str = &tail;
@@ -277,11 +291,21 @@ fn claude_last_cache_life_ms(path: &std::path::Path) -> Option<i64> {
             }
         }
     }
+    if crate::session_chat::read_transcript_file_version(path)
+        .ok()
+        .as_ref()
+        == Some(&version)
+        && length == version.size
+    {
+        if let Ok(mut cache) = cache.lock() {
+            cache.insert(path.to_path_buf(), (version, last));
+        }
+    }
     last
 }
 
 /// When the session's agent last stopped working, while it is idle now.
-fn idle_since_ms(session: &Value) -> Option<i64> {
+pub(crate) fn idle_since_ms(session: &Value) -> Option<i64> {
     let activity = session.pointer("/runtimeSettings/agentActivity")?;
     if activity["activity"] == "working" {
         return None;

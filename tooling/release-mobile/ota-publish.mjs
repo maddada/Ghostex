@@ -23,7 +23,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { manifestAssetKey, unreachableAssetKeys } from './ota-release-lib.mjs';
+import { appConfigProblem, manifestAssetKey, targetPlatform, unreachableAssetKeys } from './ota-release-lib.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SERVER = (process.env.GHOSTEX_OTA_SERVER || 'https://ota.ghostex.dev').replace(/\/+$/, '');
@@ -132,8 +132,8 @@ function ghostexDetails(info) {
   };
 }
 
-/** One platform folder from ota-export.sh: export/ (expo export), expo-config.json, ota.json. */
-function buildUpdate(platformDir) {
+/** One target folder from ota-export.sh (`android`, `android-play`, `ios`): export/ (expo export), expo-config.json, ota.json. */
+function buildUpdate(platformDir, target) {
   const info = JSON.parse(readFileSync(path.join(platformDir, 'ota.json'), 'utf8'));
   const exportDir = path.join(platformDir, 'export');
   const metadata = JSON.parse(readFileSync(path.join(exportDir, 'metadata.json'), 'utf8'));
@@ -143,6 +143,8 @@ function buildUpdate(platformDir) {
   if (expoConfig.version !== info.version) {
     fail(`${platformDir}: the app config says ${expoConfig.version}, the export says ${info.version}`);
   }
+  const configProblem = appConfigProblem(target, expoConfig);
+  if (configProblem !== null) fail(configProblem);
 
   const uploads = [];
   const entry = (relative, ext, launch) => {
@@ -252,10 +254,10 @@ async function uploadLanguageFiles(bundleDir, options) {
 async function publish(options) {
   const bundleDir = options.positional[0];
   if (!bundleDir) fail('publish needs the bundle folder ota-export.sh wrote');
-  const platforms = readdirSync(bundleDir, { withFileTypes: true })
+  const targets = readdirSync(bundleDir, { withFileTypes: true })
     .filter((item) => item.isDirectory() && existsSync(path.join(bundleDir, item.name, 'ota.json')))
     .map((item) => item.name);
-  if (platforms.length === 0) fail(`${bundleDir} holds no platform folder with an ota.json`);
+  if (targets.length === 0) fail(`${bundleDir} holds no platform folder with an ota.json`);
 
   await uploadLanguageFiles(bundleDir, options);
 
@@ -270,13 +272,14 @@ async function publish(options) {
     console.log(`${item.name}: ${uploaded ? 'uploaded' : 'already on the server'} (${item.hex})`);
   }
 
-  for (const platform of platforms) {
-    const { info, manifest, uploads } = buildUpdate(path.join(bundleDir, platform));
-    if (info.platform !== platform) fail(`${platform}/ota.json is for ${info.platform}`);
+  for (const target of targets) {
+    const platform = targetPlatform(target);
+    const { info, manifest, uploads } = buildUpdate(path.join(bundleDir, target), target);
+    if (info.platform !== platform) fail(`${target}/ota.json is for ${info.platform}`);
     const body = JSON.stringify(manifest);
     const signature = sign(body, certificatePath(bundleDir));
     console.log(
-      `${platform}: Ghostex ${info.version}, runtime ${info.runtimeVersion}, ${uploads.length} files, update ${manifest.id}`
+      `${target}: Ghostex ${info.version}, runtime ${info.runtimeVersion}, ${uploads.length} files, update ${manifest.id}`
     );
     for (const upload of uploads) {
       if (options.dryRun) continue;

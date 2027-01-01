@@ -25,6 +25,11 @@ use crate::server::AppState;
 
 pub(crate) use http::{handle_storage_http, STORAGE_ENDPOINTS};
 
+/// Whether the disk scanner is installed here.
+pub(crate) fn installed() -> bool {
+    install::installed().is_some()
+}
+
 /// Whether "Warn when low on space" is on, which the computer-load notice
 /// (server/src/computer_load/notice.rs) follows for its disk part too.
 pub(crate) fn low_space_warning_on(state: &AppState) -> bool {

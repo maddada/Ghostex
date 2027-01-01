@@ -6,6 +6,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
+use crate::server::after_approval::{note_answer, AfterApproval, Subject};
 use crate::server::{AppState, RoutedResponse};
 
 use super::{
@@ -13,6 +14,7 @@ use super::{
     questions::{page_questions, stored_page_questions},
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{page_exists, store_composed_answers, store_outside_answers, StoreAnswersError},
+    take_back::Again,
 };
 
 pub(crate) const VISUAL_PAGE_ANSWERS_SUFFIX: &str = "/answers";
@@ -23,6 +25,17 @@ pub(crate) const VISUAL_PAGE_ANSWERS_SUFFIX: &str = "/answers";
 /// 1 MiB is about 19 hours of nonstop dictation or 36 hours of typing into one page, so no reader reaches it, while a runaway page still cannot grow a record without end. The 64 KiB it replaced was reached by a page of long notes: the draft stopped saving and Send was refused (CDXC:SessionChat 2026-12-05 DECISION in theme.rs).
 pub(crate) const ANSWERS_BODY_MAX_BYTES: usize = 1024 * 1024;
 
+/// What the reader is told when the page still holds unsent words in Ask for changes
+/// (`changeUnsent`, change_send.rs).
+///
+/// CDXC:LivePages 2026-12-30 WHY:
+/// Issue #3505: undoing "Ask for changes" on an earlier version moves those words onto its
+/// replacement's `changeUnsent`, and sending regular answers from an already-open tab of the
+/// replacement (or from another device) answered the page and silently erased `changeUnsent`.
+/// Answering is refused with 422 (never 409, which apps treat as "already answered elsewhere")
+/// until the reader sends or explicitly discards those words.
+const UNSENT_CHANGE_REFUSAL: &str =
+    "You have unsent words in Ask for changes. Send or discard them before answering.";
 /// What the reader is told when the message their answers make is longer than a send can type
 /// into the agent.
 pub(super) const ANSWERS_TOO_LONG: &str =
@@ -76,6 +89,7 @@ pub(crate) async fn submit_http(
 
 /// In-process page answer submit with a known caller (`Autopilot`, `AutopilotSupervisor`,
 /// `VoiceAgent`, `FlowPageSeen`).
+#[crate::one_copy]
 pub(crate) async fn submit_from(
     state: Arc<AppState>,
     path: String,
@@ -85,6 +99,24 @@ pub(crate) async fn submit_from(
     submit_inner(state, path, None, body, Some(origin)).await
 }
 
+/// The same Send once more, from the start: the page it was to be handed on to is no longer untouched.
+fn submit_again(
+    state: Arc<AppState>,
+    path: String,
+    headers: Option<axum::http::HeaderMap>,
+    body: axum::body::Bytes,
+    explicit_origin: Option<crate::answer_sender_log::AnswerOrigin>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::server::RoutedResponse> + Send>> {
+    Box::pin(submit_inner(
+        state,
+        path,
+        headers,
+        Body::from(body),
+        explicit_origin,
+    ))
+}
+
+#[crate::one_copy]
 async fn submit_inner(
     state: Arc<AppState>,
     path: String,
@@ -118,10 +150,21 @@ async fn submit_inner(
             return reply(status, result);
         }
     }
-    let (answers, body_meta) = match body {
+    let (answers, body_meta, taken, open, send_id) = match body {
         Ok(Value::Object(mut body)) if body.contains_key("answers") => {
-            let meta = body.remove("meta");
-            (body.remove("answers").unwrap_or(Value::Null), meta)
+            let (meta, taken) = (body.remove("meta"), body.remove("taken"));
+            // The questions that wait for their Live page (cards.rs `send_but`).
+            let open: Vec<String> = body
+                .remove("open")
+                .and_then(|open| serde_json::from_value(open).ok())
+                .unwrap_or_default();
+            (
+                body.remove("answers").unwrap_or(Value::Null),
+                meta,
+                taken,
+                open,
+                body.remove("sendId"),
+            )
         }
         _ => {
             return reply(
@@ -130,12 +173,24 @@ async fn submit_inner(
             )
         }
     };
-    let origin = explicit_origin.unwrap_or_else(|| {
+    let origin = explicit_origin.clone().unwrap_or_else(|| {
         let empty = axum::http::HeaderMap::new();
         let headers = headers.as_ref().unwrap_or(&empty);
         crate::answer_sender_log::AnswerOrigin::from_page_http(headers, body_meta.as_ref())
     });
     let state_dir = state.paths.root_dir.clone();
+    // The page may have been replaced while the reader was answering it. Autopilot reads the newest
+    // version itself. A Send that leaves cards open stays on its page: that one knows its other
+    // tries (cards.rs `SEND_IDS`).
+    let sent_from = id;
+    let id = if origin.is_autopilot() || !open.is_empty() {
+        sent_from.clone()
+    } else {
+        let (state_dir, id) = (state_dir.clone(), sent_from.clone());
+        tokio::task::spawn_blocking(move || super::draft_carry::page_to_answer(&state_dir, &id))
+            .await
+            .unwrap_or_else(|_| sent_from.clone())
+    };
     // The message the agent will get is built once, from the record as it is when the answers are
     // stored (a card another device sent on its own a moment ago is left out of it, cards.rs), and
     // measured before anything is written. A seen-only acknowledgement on a page with no questions
@@ -144,38 +199,91 @@ async fn submit_inner(
         let (state_dir, id, answers) = (state_dir.clone(), id.clone(), answers.clone());
         tokio::task::spawn_blocking(move || {
             let questions = stored_page_questions(&state_dir, &id).unwrap_or_default();
-            let seen_only = questions.is_empty() && is_seen_only_answers(&answers);
-            (questions, seen_only)
+            // A page whose answer was taken back always tells its agent what changed.
+            let taken_back = super::take_back::is_taken_back(&state_dir, &id);
+            let seen_only = questions.is_empty() && !taken_back && is_seen_only_answers(&answers);
+            (questions, seen_only, taken_back)
         })
         .await
     };
-    let Ok((questions, seen_only)) = prepared else {
+    let Ok((questions, seen_only, taken_back)) = prepared else {
         return reply(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"ok": false, "error": "The answers could not be saved."}),
         );
     };
+    // The user is changing this answer: no agent answers in between.
+    if taken_back && origin.is_autopilot() {
+        return reply(
+            StatusCode::CONFLICT,
+            json!({"ok": false, "error": "The user took their answer back to change it."}),
+        );
+    }
+    if !open.is_empty() {
+        let sent = super::cards::submit_but(
+            &state,
+            &id,
+            &answers,
+            open,
+            send_id.as_ref().and_then(Value::as_str),
+            &questions,
+            taken.as_ref(),
+            &origin,
+        );
+        if let Some(reply) = sent.await {
+            return reply;
+        }
+    }
     let checked = started.elapsed();
     let stored = {
         let state_dir = state_dir.clone();
         let id = id.clone();
+        let sent_from = sent_from.clone();
         let answers = answers.clone();
         let autopilot_by = origin
             .is_autopilot()
             .then(|| origin.autopilot_label().to_string());
         tokio::task::spawn_blocking(move || {
-            store_composed_answers(&state_dir, &id, |record| {
+            let (mut unchanged, mut touched, mut has_unsent_change) = (false, false, false);
+            let compose = |record: &mut Value| {
+                if sent_from != id
+                    && !super::draft_carry::takes_answers_of(&state_dir, &sent_from, &id)
+                {
+                    touched = true;
+                    return None;
+                }
+                if super::change_send::unsent_words(record).is_some() {
+                    has_unsent_change = true;
+                    return None;
+                }
                 if seen_only {
                     return Some((answers, None));
                 }
+                // Words that did not arrive before go along (cards.rs `words_along`).
+                let answers = match answers.as_object() {
+                    Some(given) => {
+                        Value::Object(super::cards::words_along(record, given, &questions))
+                    }
+                    None => answers,
+                };
+                let change = match super::take_back::send_again(record, &answers, &questions) {
+                    Again::First => None,
+                    Again::Unchanged => {
+                        unchanged = true;
+                        return Some((record["answers"].clone(), None));
+                    }
+                    Again::Changed(change) => Some(change),
+                };
                 let title = record["title"].as_str().unwrap_or("Live page").to_string();
-                let rest = super::cards::take_rest(record, &id, &answers, &questions);
-                if rest.is_empty() {
+                let taken = super::taken::Taken::read(taken.as_ref(), record);
+                let mut rest = super::cards::take_rest(record, &id, &answers, &questions);
+                super::cards::keep_sent_words(record, &questions, &mut rest.keep);
+                if rest.is_empty() && change.is_none() {
                     return Some((rest.keep, None));
                 }
                 let keys: Vec<(String, String)> = questions
                     .iter()
-                    .map(|question| (question.key.clone(), question.tag.clone()))
+                    .map(|question| (question.key.clone(), sent_tag(&question.tag)))
                     .collect();
                 let message = match autopilot_by.as_deref() {
                     Some(by) => ghostex_gx_visual::questions::page_answers_message_autopilot(
@@ -185,14 +293,52 @@ async fn submit_inner(
                         &id, &title, &rest.send, &keys,
                     ),
                 };
-                let message = rest.finish(message);
+                let mut message = rest.finish(taken.mark(message, &rest.send, &keys));
+                if let Some(change) = change {
+                    message = change.finish(message);
+                    change.keep_cards(record);
+                }
+                if sent_from != id {
+                    // As a `<ghostex-system>` block, which no app shows as the user's own words
+                    // (take_back.rs `finish`).
+                    message.push_str(&format!(
+                        "\n\n<ghostex-system>\nThese answers were sent from the version of the page that this one replaced ({sent_from}). Both ask the same, so this page is answered: don't ask again. What else you changed on it may not have been seen.\n</ghostex-system>"
+                    ));
+                }
                 if too_long_for_agent(&message) {
                     return None;
                 }
-                Some((rest.keep, Some(Delivery::new(message, true))))
-            })
+                let mut job = Delivery::new(message, true);
+                job.request = super::take_back::request_of(record);
+                Some((rest.keep, Some(job)))
+            };
+            let stored = if sent_from == id {
+                store_composed_answers(&state_dir, &id, compose)
+            } else {
+                super::store::store_handed_on_answers(&state_dir, &id, &sent_from, compose)
+            };
+            // Answered there meanwhile, by Autopilot or on another device.
+            touched |= sent_from != id && matches!(stored, Err(StoreAnswersError::AlreadyAnswered(_)));
+            (stored, unchanged, touched, has_unsent_change)
         })
         .await
+    };
+    let (stored, unchanged) = match stored {
+        Ok((_, _, true, _)) => {
+            return submit_again(state, path, headers, bytes, explicit_origin).await
+        }
+        Ok((_, _, false, true)) => {
+            return reply(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({
+                    "ok": false,
+                    "error": UNSENT_CHANGE_REFUSAL,
+                    "unsentChange": true,
+                }),
+            )
+        }
+        Ok((stored, unchanged, false, false)) => (Ok(stored), unchanged),
+        Err(error) => (Err(error), false),
     };
     let record = match stored {
         Ok(Ok(Some(record))) => record,
@@ -232,7 +378,32 @@ async fn submit_inner(
         }
     };
     let answered_at = record["answeredAt"].clone();
+    // Sent again as it was: nobody is told, and the reader hears that.
+    if unchanged {
+        let _ = tokio::task::spawn_blocking(move || {
+            super::take_back::settled_again(&state, &id, &record);
+        })
+        .await;
+        return reply(
+            StatusCode::OK,
+            json!({"ok": true, "answeredAt": answered_at, "unchanged": true, "queued": false,
+                   "delivered": true, "deliveryPending": false}),
+        );
+    }
     note_answered(&record, &id, seen_only);
+    if sent_from != id {
+        note_answered(&record, &sent_from, seen_only);
+    }
+    // Autopilot answering for the user is not the user replying.
+    if !origin.is_autopilot() {
+        crate::achievements::note(&state, "first-look");
+        if !seen_only {
+            crate::achievements::note(&state, "talking-back");
+            if is_one_word(&answers) {
+                crate::achievements::note(&state, "enough-said");
+            }
+        }
+    }
     {
         let mut details = serde_json::Map::new();
         details.insert("pageId".to_string(), json!(id));
@@ -242,7 +413,7 @@ async fn submit_inner(
         if let Some(session_ref) = record.get("sessionRef").and_then(Value::as_str) {
             details.insert("sessionRef".to_string(), json!(session_ref));
         }
-        if let Some(reply_ref) = record.get("replyToSessionRef").and_then(Value::as_str) {
+        if let Some(reply_ref) = super::store::reply_session_ref(&record) {
             details.insert("replyToSessionRef".to_string(), json!(reply_ref));
         }
         details.insert("seenOnly".to_string(), json!(seen_only));
@@ -283,20 +454,21 @@ async fn submit_inner(
                    "delivered": true, "deliveryPending": false}),
         );
     }
-    let is_owner_live_answer = !origin.is_autopilot();
-    let after_approval_triggered =
-        is_owner_live_answer && start_after_approval(&state, &record, &id).await;
+    let after_approval = if origin.is_autopilot() {
+        AfterApproval::None
+    } else {
+        note_after_approval(&state, &record, &id).await
+    };
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
     delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
-    refresh_after_answers(state, record, answers, id);
+    let handed_from = (sent_from != id).then_some(sent_from);
+    refresh_after_answers_with_source(state, record, answers, id, handed_from);
     // Existing clients use ok/answeredAt to close the page. deliveryPending describes where
     // "delivered" is an acceptance acknowledgement for those clients.
     let mut response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
            "delivered": true, "deliveryPending": true});
-    if after_approval_triggered {
-        response["afterApprovalTriggered"] = json!(true);
-    }
+    after_approval.note_in(&mut response);
     reply(StatusCode::OK, response)
 }
 
@@ -311,45 +483,64 @@ pub(super) fn note_answered(record: &Value, id: &str, seen_only: bool) {
         .map(|dt| dt.timestamp_millis())
         .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     crate::session_chat_resources::note_page_answered_immediately(id, seen_only, at_ms);
-    for key_name in ["sessionRef", "replyToSessionRef"] {
-        if let Some(reference) = record.get(key_name).and_then(Value::as_str) {
-            if let (Some(project), Some(session)) =
-                crate::agent_hooks::probing::parse_global_session_ref(reference)
-            {
-                crate::session_chat_queue::bump_inbox_version(&project, &session);
-            }
+    for reference in [
+        record.get("sessionRef").and_then(Value::as_str),
+        super::store::reply_session_ref(record),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let (Some(project), Some(session)) =
+            crate::agent_hooks::probing::parse_global_session_ref(reference)
+        {
+            crate::session_chat_queue::bump_inbox_version(&project, &session);
         }
     }
 }
 
-/// Runs what waits for the user's approval on this page, now that they answered it themselves.
-/// Returns whether anything did.
-pub(super) async fn start_after_approval(state: &Arc<AppState>, record: &Value, id: &str) -> bool {
+/// Starts what waits for the user's approval on this page when all they sent is a clear yes, and
+/// keeps it waiting where they can see it when they held something back.
+pub(super) async fn note_after_approval(
+    state: &Arc<AppState>,
+    record: &Value,
+    id: &str,
+) -> AfterApproval {
     let (state, record, id) = (state.clone(), record.clone(), id.to_string());
     tokio::task::spawn_blocking(move || {
-        let reference = record["replyToSessionRef"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
+        let reference = super::store::reply_session_ref(&record)
             .or_else(|| record["sessionRef"].as_str())
             .unwrap_or_default();
         if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {
-            return false;
+            return AfterApproval::None;
         }
         let (Some(project), Some(session)) =
             crate::agent_hooks::probing::parse_global_session_ref(reference)
         else {
-            return false;
+            return AfterApproval::None;
         };
         let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
-            return false;
+            return AfterApproval::None;
         };
-        let title = record["title"].as_str().unwrap_or("Live page");
-        crate::server::notify_after_approval_for_session(
-            &state, &db, &project, &session, &id, title,
-        )
+        let questions = stored_page_questions(&state.paths.root_dir, &id).unwrap_or_default();
+        let again = super::take_back::request_of(&record);
+        let subject = Subject {
+            reference: &id,
+            title: record["title"].as_str().unwrap_or("Live page"),
+            again: &again,
+        };
+        // What an earlier yes started is running: the agent hears of the change itself.
+        if super::take_back::replaced_answers(&record).is_some_and(|before| {
+            crate::coordinators::approval_on_page(before, &questions)
+                == crate::coordinators::Approval::Yes
+        }) {
+            return AfterApproval::None;
+        }
+        // The record holds every answer, those of cards sent on their own too (cards.rs).
+        let approval = crate::coordinators::approval_on_page(&record["answers"], &questions);
+        note_answer(&state, &db, &project, &session, subject, approval)
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or(AfterApproval::None)
 }
 
 /// Settles what waited on the answered page and brings its chat's open questions up to date, in
@@ -360,10 +551,26 @@ pub(super) fn refresh_after_answers(
     answers: Value,
     id: String,
 ) {
+    refresh_after_answers_with_source(state, record, answers, id, None);
+}
+
+fn refresh_after_answers_with_source(
+    state: Arc<AppState>,
+    record: Value,
+    answers: Value,
+    id: String,
+    handed_from: Option<String>,
+) {
     tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         note_flow_page_seen(&state, &record, &answers);
         settle_linked_done_statuses(&state, &record, &id);
+        super::card_pages::settle_answered(&state, &id);
+        super::cards::drop_failed_words(&state, &id);
+        if let Some(sent_from) = handed_from.as_deref() {
+            settle_linked_done_statuses(&state, &record, sent_from);
+            super::card_pages::settle_answered(&state, sent_from);
+        }
         delivery::refresh(&state, &record);
         delivery::log_timing(
             &state,
@@ -372,6 +579,29 @@ pub(super) fn refresh_after_answers(
             json!({"pageId": id}),
         );
     });
+}
+
+/// Whether the reader said something on an answered page, more than that they saw it.
+pub(crate) fn has_real_answers(record: &Value) -> bool {
+    record["answers"].is_object() && !is_seen_only_answers(&record["answers"])
+}
+
+/// Whether the whole page was answered with one word, typed or picked.
+fn is_one_word(answers: &Value) -> bool {
+    let given: Vec<&Value> = answers
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| *key != "seen")
+        .map(|(_, value)| value)
+        .filter(|value| match value {
+            Value::Null => false,
+            Value::String(text) => !text.trim().is_empty(),
+            Value::Array(items) => !items.is_empty(),
+            _ => true,
+        })
+        .collect();
+    matches!(given.as_slice(), [Value::String(text)] if text.split_whitespace().count() == 1)
 }
 
 /// Whether `answers` is only a seen/archive acknowledgement with no typed reply, note, or other
@@ -464,9 +694,22 @@ pub(super) fn settle_linked_done_statuses(state: &AppState, record: &Value, id: 
     );
     crate::coordinators::forget_unlinked_coordinator_pages(
         &db,
-        &(project, session),
+        &(project.clone(), session.clone()),
         &[id.to_string()],
     );
+    // Answering or dismissing a page ends any pending Ask for changes on it.
+    if record.get("changeRequest").is_some() {
+        let _ = super::store::update_record(&state.paths.root_dir, id, |rec| {
+            rec.as_object_mut()?.remove("changeRequest")?;
+            Some(())
+        });
+    }
+    super::user_actions::forget_active_change_request(&state.paths.root_dir, id, None);
+    let title = record
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Live page");
+    crate::coordinators::drop_page_update(&db, &(project, session), title);
 }
 
 /// Whether a page's record was published from the coordinator flow page's file (`ghostex
@@ -501,6 +744,7 @@ pub(super) fn note_flow_page_seen(state: &AppState, record: &Value, answers: &Va
 /// (and `flow_page_seen`) through `submit`, silently without sending a chat message (CDXC:SessionChat
 /// 2026-12-06 DECISION). `false` for any other page, or one already answered, which Seen dismisses
 /// quietly via `set_removed` (session_chat_dismissed.rs).
+#[crate::one_copy]
 pub(crate) async fn mark_flow_page_seen(state: &AppState, id: &str) -> bool {
     let record = {
         let state_dir = state.paths.root_dir.clone();
@@ -548,6 +792,7 @@ pub(super) async fn deliver(
     .await
 }
 
+#[crate::one_copy]
 pub(crate) async fn deliver_message(
     state: &Arc<AppState>,
     project_id: String,
@@ -563,42 +808,15 @@ pub(crate) async fn deliver_message(
             "chatAnswersWaitForIdle",
         );
     let error = if wait_for_idle {
-        // The user's own answers, queued until the agent is idle: recorded as theirs like the
-        // send below, so the queued send settles what they answer (security review of #996:
-        // only recorded sends act as the user's words, session_chat_queue_runtime/send.rs
-        // `users_own_words`).
-        if as_user {
-            crate::session_chat_send::sender_mark::note_user_send(
-                &state.paths,
-                &project_id,
-                &session_id,
-                &message,
-            );
-        }
-        let body = json!({"params": {
-            "projectId": project_id,
-            "sessionId": session_id,
-            "text": message,
-            "sendRequestId": send_request_id,
-        }});
-        let queue_state = state.clone();
-        let queued = crate::session_chat_send_requests::send_once(
+        queue_message(
             state,
-            "/api/queueSessionChatPrompt".to_string(),
+            project_id,
+            session_id,
+            message,
             send_request_id,
-            &body,
-            move |_, endpoint, request_id, body| async move {
-                crate::session_chat_queue_runtime::handle_session_chat_queue_http(
-                    &queue_state,
-                    endpoint,
-                    request_id,
-                    &body,
-                )
-                .await
-            },
+            as_user,
         )
-        .await;
-        send_error(queued).await
+        .await
     } else {
         // The user's own answers on a page: they settle the asks they name.
         if as_user {
@@ -627,6 +845,56 @@ pub(crate) async fn deliver_message(
     (error, wait_for_idle)
 }
 
+/// Puts a message into the chat's queue, which the agent gets once it is idle. Returns the error
+/// that kept it out, if any.
+#[crate::one_copy]
+pub(super) async fn queue_message(
+    state: &Arc<AppState>,
+    project_id: String,
+    session_id: String,
+    message: String,
+    send_request_id: String,
+    as_user: bool,
+) -> Option<String> {
+    // The user's own answers, queued until the agent is idle: recorded as theirs like the
+    // send below, so the queued send settles what they answer (security review of #996:
+    // only recorded sends act as the user's words, session_chat_queue_runtime/send.rs
+    // `users_own_words`).
+    if as_user {
+        crate::session_chat_send::sender_mark::note_user_send(
+            &state.paths,
+            &project_id,
+            &session_id,
+            &message,
+        );
+    }
+    let body = json!({"params": {
+        "projectId": project_id,
+        "sessionId": session_id,
+        "text": message,
+        "sendRequestId": send_request_id,
+    }});
+    let queue_state = state.clone();
+    let queued = crate::session_chat_send_requests::send_once(
+        state,
+        "/api/queueSessionChatPrompt".to_string(),
+        send_request_id,
+        &body,
+        move |_, endpoint, request_id, body| async move {
+            crate::session_chat_queue_runtime::handle_session_chat_queue_http(
+                &queue_state,
+                endpoint,
+                request_id,
+                &body,
+            )
+            .await
+        },
+    )
+    .await;
+    send_error(queued).await
+}
+
+#[crate::one_copy]
 async fn send_error(response: RoutedResponse) -> Option<String> {
     if response.response.status().is_success() {
         return None;
@@ -645,6 +913,16 @@ pub(super) fn answers_message(id: &str, title: &str, answers: &Value) -> String 
     ghostex_gx_visual::questions::page_answers_message(id, title, answers)
 }
 
+/// The tag an answers message gives a question: none for one stored with only a placeholder
+/// (`tag="auto"`, question_numbers.rs), which names nothing.
+fn sent_tag(tag: &str) -> String {
+    if super::question_numbers::is_placeholder(tag) {
+        String::new()
+    } else {
+        tag.to_string()
+    }
+}
+
 /// [`answers_message`] with each question's tag, read from the page's `<gx-questions>` markup
 /// (`questions.rs`), so the chat's answers card can show the tags (CDXC:SessionChat 2026-11-13
 /// in packages/gx-visual/src/questions.rs `page_answers_message_tagged`).
@@ -658,7 +936,7 @@ pub(crate) fn tagged_answers_message(
         .map(|(_, questions)| {
             questions
                 .into_iter()
-                .map(|question| (question.key, question.tag))
+                .map(|question| (question.key, sent_tag(&question.tag)))
                 .collect()
         })
         .unwrap_or_default();
@@ -794,7 +1072,7 @@ pub(crate) async fn submit_outside_answers(
     }
     let keys: Vec<(String, String)> = questions
         .into_iter()
-        .map(|question| (question.key, question.tag))
+        .map(|question| (question.key, sent_tag(&question.tag)))
         .collect();
     let message = ghostex_gx_visual::questions::page_answers_message_outside(
         id, &title, &answers, &keys, &name,
@@ -809,15 +1087,25 @@ pub(crate) async fn submit_outside_answers(
     let delivery_id = submission_id.unwrap_or_else(uuid::Uuid::new_v4).to_string();
     let key = delivery_id.clone();
     let outside_keys = crate::answer_sender_log::answer_keys_from_value(&answers);
+    let notice_state = state.clone();
     let stored = tokio::task::spawn_blocking(move || {
-        store_outside_answers(
+        let stored = store_outside_answers(
             &state_dir,
             &id_owned,
             &name_owned,
             &answers,
             &key,
             &Delivery::new(message, false),
-        )
+        );
+        if let Ok((answered_at, new)) = &stored {
+            super::outside_carry::forward_late(&state_dir, &id_owned);
+            let at_ms = chrono::DateTime::parse_from_rfc3339(answered_at)
+                .map_or(0, |at| at.timestamp_millis());
+            if *new && super::answer_notices::note(&state_dir, &id_owned, &name_owned, at_ms) {
+                super::answer_notices::tell(&notice_state);
+            }
+        }
+        stored.map(|(answered_at, _)| answered_at)
     })
     .await
     .map_err(|_| {

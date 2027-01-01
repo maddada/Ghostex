@@ -1164,3 +1164,252 @@ fn each_probe_surface_counts_its_own_abandoned_readers() {
         "draining the counter resets it, so each pass logs only new leaks"
     );
 }
+
+#[test]
+fn single_flight_coalesces_60_concurrent_callers_and_recovers_from_leader_panic() {
+    use std::sync::{Arc, Barrier};
+
+    let flight: Arc<SingleFlight<String, String>> = Arc::new(SingleFlight::default());
+    let executions = Arc::new(AtomicUsize::new(0));
+    let barrier = Arc::new(Barrier::new(60));
+    let key = "same-key".to_string();
+    let handles: Vec<_> = (0..60)
+        .map(|_| {
+            let f = Arc::clone(&flight);
+            let execs = Arc::clone(&executions);
+            let bar = Arc::clone(&barrier);
+            let k = key.clone();
+            std::thread::spawn(move || {
+                bar.wait();
+                f.call(k.clone(), || {
+                    execs.fetch_add(1, Ordering::SeqCst);
+                    // Wait until all 59 other threads have registered as waiters on this slot so
+                    // the assertion never depends on scheduler timing.
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while f.waiter_count(&k) < 59 && Instant::now() < deadline {
+                        std::thread::yield_now();
+                    }
+                    "coalesced-output".to_string()
+                })
+            })
+        })
+        .collect();
+    for h in handles {
+        assert_eq!(h.join().unwrap(), "coalesced-output");
+    }
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+
+    // Panic recovery: if the leader panics, waiters wake up and retry cleanly without deadlocking.
+    let panic_flight: Arc<SingleFlight<String, String>> = Arc::new(SingleFlight::default());
+    let leader_entered = Arc::new(Barrier::new(2));
+    let f1 = Arc::clone(&panic_flight);
+    let b1 = Arc::clone(&leader_entered);
+    let panic_key = "panic-key".to_string();
+    let pk = panic_key.clone();
+    let panicking = std::thread::spawn(move || {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            f1.call(pk.clone(), || {
+                b1.wait();
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while f1.waiter_count(&pk) < 1 && Instant::now() < deadline {
+                    std::thread::yield_now();
+                }
+                panic!("simulated leader failure");
+            })
+        }));
+    });
+    leader_entered.wait();
+    let recovered = panic_flight.call(panic_key, || "recovered".to_string());
+    panicking.join().unwrap();
+    assert_eq!(recovered, "recovered");
+}
+
+#[test]
+fn git_diff_numstat_single_flight_invalidates_immediately_on_file_edit() {
+    use std::sync::{Arc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(dir.path())
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?} failed");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run_git(&["init", "-b", "main"]);
+    let file = dir.path().join("demo.txt");
+    std::fs::write(&file, "line1\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "init"]);
+    let base_sha = run_git(&["rev-parse", "HEAD"]);
+    std::fs::write(&file, "line1\nline2\n").unwrap();
+    let cwd = dir.path().to_string_lossy().into_owned();
+
+    // 16 concurrent callers see identical (+1, 0) output.
+    let barrier = Arc::new(Barrier::new(16));
+    let handles: Vec<_> = (0..16)
+        .map(|_| {
+            let bar = Arc::clone(&barrier);
+            let cwd = cwd.clone();
+            let sha = base_sha.clone();
+            std::thread::spawn(move || {
+                bar.wait();
+                run_git_probe_command(
+                    &cwd,
+                    &[
+                        "diff",
+                        "--numstat",
+                        "-z",
+                        "--ignore-submodules=dirty",
+                        sha.as_str(),
+                        "--",
+                    ],
+                )
+            })
+        })
+        .collect();
+    for h in handles {
+        let out = h.join().unwrap().unwrap();
+        let parsed = parse_git_numstat_z(&out);
+        assert_eq!((parsed.additions, parsed.deletions), (1, 0));
+    }
+
+    // Immediate file edit must invalidate short-TTL coalescing with zero staleness.
+    std::fs::write(&file, "line1\nline2\nline3\nline4\n").unwrap();
+    let fresh = run_git_probe_command(
+        &cwd,
+        &[
+            "diff",
+            "--numstat",
+            "-z",
+            "--ignore-submodules=dirty",
+            base_sha.as_str(),
+            "--",
+        ],
+    )
+    .unwrap();
+    let parsed = parse_git_numstat_z(&fresh);
+    assert_eq!((parsed.additions, parsed.deletions), (3, 0));
+}
+
+/// Changes a file during its first read, as an agent's or the user's edit can.
+struct EditedMeanwhile<'a> {
+    prober: &'a FakeProber,
+    file: std::path::PathBuf,
+}
+
+impl SessionGitStatusProber for EditedMeanwhile<'_> {
+    fn supports_pull_requests(&self) -> bool {
+        false
+    }
+
+    fn probe_git(&self, cwd: &str) -> Option<SessionGitProbe> {
+        if self.prober.git_probes.load(Ordering::SeqCst) == 0 {
+            std::fs::write(&self.file, "changed during the read\n").expect("edit");
+        }
+        self.prober.probe_git(cwd)
+    }
+
+    fn probe_pull_request(&self, _cwd: &str, _branch: &str) -> Option<SessionPullRequest> {
+        None
+    }
+}
+
+#[test]
+fn an_answer_files_changed_under_is_asked_for_again() {
+    if !git_available() {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("repo");
+    create_repository(&root, "main");
+    let cwd = root.to_string_lossy().to_string();
+    let fake = FakeProber::new(false);
+    fake.set_git(&cwd, Some(probe(Some("main"), 1, 0)));
+    let prober = EditedMeanwhile {
+        prober: &fake,
+        file: root.join("base.txt"),
+    };
+    let cache = cache();
+    let reads = [1, 2, 3].map(|minute| {
+        let input = SessionGitRefreshInput {
+            cwd: cwd.clone(),
+            tier: SessionGitPollTier::Idle,
+        };
+        let clock = clock(minute * GIT_STATUS_TTL_MS);
+        run_session_git_status_refresh_pass_for(
+            &cache,
+            &[input],
+            &prober,
+            &clock,
+            true,
+            true,
+            false,
+        );
+        fake.git_probes.load(Ordering::SeqCst)
+    });
+    assert_eq!(reads, [1, 2, 2]);
+}
+
+#[test]
+fn without_a_list_that_draws_lines_a_folder_is_compared_once_its_turn_ended() {
+    if !git_available() {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("repo");
+    create_repository(&root, "main");
+    let cwd = root.to_string_lossy().to_string();
+    let prober = FakeProber::new(false);
+    prober.set_git(&cwd, Some(probe(Some("main"), 1, 0)));
+    let cache = cache();
+    let mut now = 0;
+    // A pass a minute later, and how many comparisons it ran.
+    let mut pass = |tier: SessionGitPollTier| {
+        now += GIT_STATUS_TTL_MS;
+        let before = prober.git_probes.load(Ordering::SeqCst);
+        let input = SessionGitRefreshInput {
+            cwd: cwd.clone(),
+            tier,
+        };
+        run_session_git_status_refresh_pass_for(
+            &cache,
+            &[input],
+            &prober,
+            &clock(now),
+            true,
+            true,
+            false,
+        );
+        prober.git_probes.load(Ordering::SeqCst) - before
+    };
+    use SessionGitPollTier::{Idle, Sleeping, Working};
+
+    assert_eq!(pass(Working), 1, "a folder nothing is known of yet");
+    std::fs::write(root.join("base.txt"), "1\n2\n").expect("an agent's edit");
+    assert_eq!(pass(Working), 0, "an agent at work");
+
+    git(&root, &["checkout", "--quiet", "-b", "feature"]);
+    assert_eq!(pass(Working), 0, "its branch needs no comparison");
+    let status = status_of(&cache, &cwd).expect("status");
+    assert_eq!(status.branch.as_deref(), Some("feature"));
+
+    prober.set_git(&cwd, Some(probe(Some("feature"), 7, 0)));
+    assert_eq!(pass(Idle), 1, "the agent stopped");
+    assert_eq!(status_of(&cache, &cwd).expect("status").additions, 7);
+    assert_eq!(pass(Idle), 0);
+
+    std::fs::write(root.join("base.txt"), "1\n").expect("another edit");
+    assert_eq!(pass(Idle), 0, "nobody looks at the lines");
+    note_turn_ended_for_path(&cwd);
+    assert_eq!(pass(Idle), 1, "a turn ended between two passes");
+    git(&root, &["commit", "--quiet", "-am", "in a terminal"]);
+    assert_eq!(pass(Sleeping), 1, "HEAD moved");
+    assert_eq!(pass(Sleeping), 0);
+}

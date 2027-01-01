@@ -7,14 +7,36 @@
 use gpui::{Hsla, Rgba, hsla};
 
 /// The kinds the scanner names (`ScanNode::category`), in legend order: (id, legend label).
-pub(crate) const LEGEND: [(&str, &str); 6] = [
+pub(crate) const LEGEND: [(&str, &str); 8] = [
     ("code", "Code"),
     ("agentScratch", "Agent work"),
     ("toolchain", "Toolchains"),
     ("cache", "Cache"),
+    ("git", "Git data"),
+    ("synced", "Synced folders"),
     ("media", "Media"),
     ("documents", "Documents"),
 ];
+
+/// The Age view's steps, newest first.
+pub(crate) const AGES: [&str; 5] = [
+    "This week",
+    "This month",
+    "Half a year",
+    "This year",
+    "Older",
+];
+
+/// Which of `AGES` something last changed at `modified_ms` is in.
+pub(crate) fn age_bucket(modified_ms: i64, now_ms: i64) -> usize {
+    match (now_ms - modified_ms).max(0) / 86_400_000 {
+        0..7 => 0,
+        7..30 => 1,
+        30..182 => 2,
+        182..365 => 3,
+        _ => 4,
+    }
+}
 
 /// The hue a category is drawn in and how much colour it carries.
 fn hue(category: Option<&str>) -> (f32, f32) {
@@ -54,11 +76,12 @@ pub(crate) struct MapColors {
     pub(crate) label_dim: Hsla,
     pub(crate) hatch: Hsla,
     pub(crate) hover: Hsla,
-    pub(crate) marked: Hsla,
+    /// The outline of what is selected.
+    pub(crate) picked: Hsla,
 }
 
 impl MapColors {
-    pub(crate) fn new(light: bool, surface: Hsla, ink: Hsla, danger: Hsla) -> Self {
+    pub(crate) fn new(light: bool, surface: Hsla, ink: Hsla) -> Self {
         Self {
             light,
             surface,
@@ -70,7 +93,7 @@ impl MapColors {
                 ink.opacity(0.14)
             },
             hover: ink.opacity(0.6),
-            marked: danger,
+            picked: ink,
         }
     }
 
@@ -96,16 +119,13 @@ impl MapColors {
         }
     }
 
-    /// Age view: newest warm and saturated, oldest grey (this week, month, half-year, year, older).
+    /// Age view: a tile last changed at `modified_ms`.
     pub(crate) fn age_fill(&self, modified_ms: i64, now_ms: i64, depth: u32) -> Hsla {
-        let days = ((now_ms - modified_ms).max(0) / 86_400_000) as u64;
-        let bucket = match days {
-            0..7 => 0,
-            7..30 => 1,
-            30..182 => 2,
-            182..365 => 3,
-            _ => 4,
-        };
+        self.age_bucket_fill(age_bucket(modified_ms, now_ms), depth)
+    }
+
+    /// One of `AGES`: newest warm and saturated, oldest grey.
+    pub(crate) fn age_bucket_fill(&self, bucket: usize, depth: u32) -> Hsla {
         let fade = bucket as f32 / 4.0;
         let step = depth.min(4) as f32;
         let (s, l) = if self.light {
@@ -122,8 +142,8 @@ impl MapColors {
         mix(hsla(0.58, s, l, 1.0), self.surface, 0.1)
     }
 
-    /// A marked tile, or one inside a marked folder: it all goes together.
-    pub(crate) fn marked_fill(&self) -> Hsla {
-        mix(self.surface, self.marked, 0.22)
+    /// A tile filled with `fill` once it, or a folder it is in, is selected.
+    pub(crate) fn picked_fill(&self, fill: Hsla) -> Hsla {
+        mix(fill, self.label, 0.18)
     }
 }

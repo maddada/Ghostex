@@ -18,7 +18,7 @@ use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
 use super::super::folder::{bot_folder, gbots_dir, INSTRUCTION_FILES, PREFERENCES_FILE};
-use super::super::record::{list_bots, read_bot, record_change};
+use super::super::record::{list_bots, read_bot, record_change, Bot};
 
 /// A file bigger than this stays behind (listed in the move's note): one call carries one file.
 pub(super) const FILE_MAX_BYTES: u64 = 24 * 1024 * 1024;
@@ -324,7 +324,9 @@ pub(super) struct Landed {
 }
 
 /// Unpacks a GBot on the main computer. `files` holds each fetched file by `(root, path)`;
-/// `source` is the computer it left. A GBot already here (a move tried again) is kept as it is.
+/// `source` is the computer it left. Tried again, a GBot that landed whole is kept as it is, and
+/// one whose landing stopped halfway gets the rest: the caller then has the other computer delete
+/// its copy, so answering for half a GBot would lose its routines and keys.
 pub(super) fn land(
     state: &AppState,
     db: &Connection,
@@ -345,17 +347,20 @@ pub(super) fn land(
     if !bot_id.starts_with("b_") {
         return Err(DomainStateError::bad_request("The move carried no GBot."));
     }
-    if let Some(bot) = read_bot(db, &bot_id)? {
-        return Ok(Landed {
-            name: bot.name,
-            renamed: false,
-        });
-    }
     let original = bot_row
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or("GBot")
         .to_string();
+    if let Some(bot) = read_bot(db, &bot_id)? {
+        if !landed_whole(db, &bot_id, bundle)? {
+            land_rows(state, db, repository, bot.clone(), bundle, source)?;
+        }
+        return Ok(Landed {
+            renamed: bot.name != original,
+            name: bot.name,
+        });
+    }
     let name = free_name(db, &original)?;
     bot_row.insert("name".into(), json!(name));
     bot_row.insert("projectId".into(), json!(""));
@@ -429,8 +434,41 @@ pub(super) fn land(
         crate::platform::owner_only::restrict_file(&target);
     }
     insert_row(db, "gbots_bots", &bot_row)?;
-    let mut bot = read_bot(db, &bot_id)?
+    let bot = read_bot(db, &bot_id)?
         .ok_or_else(|| DomainStateError::bad_request("The GBot could not be added here."))?;
+    land_rows(state, db, repository, bot, bundle, source)?;
+    Ok(Landed {
+        renamed: name != original,
+        name,
+    })
+}
+
+/// Whether an earlier try landed all of the GBot: `land_rows` journals `botMoved` together with
+/// the rows, and the bundle carries the ones of earlier moves.
+fn landed_whole(db: &Connection, bot_id: &str, bundle: &Value) -> Result<bool, DomainStateError> {
+    let earlier = object_rows(bundle, "changes");
+    let moves = rows(
+        db,
+        "SELECT changeId FROM gbots_changes WHERE subjectId = ?1 AND kind = 'botMoved'",
+        &[bot_id],
+    )?;
+    Ok(moves.iter().any(|here| {
+        !earlier
+            .iter()
+            .any(|change| change.get("changeId") == here.get("changeId"))
+    }))
+}
+
+/// Everything of a GBot after its record and files: its project, then its routines, keys, day
+/// watch, assignments and changes, all of them or none.
+fn land_rows(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    mut bot: Bot,
+    bundle: &Value,
+    source: &str,
+) -> Result<(), DomainStateError> {
     let folder = super::super::folder::create_folder(&state.paths, &bot).map_err(|error| {
         DomainStateError {
             code: "internalError",
@@ -438,11 +476,13 @@ pub(super) fn land(
         }
     })?;
     super::super::presentation::refresh_presented_bots(db);
-    let project = match super::super::project::add_bot_project(state, db, repository, &bot, &folder)
-    {
+    let project = match super::super::project::bot_project(repository, &bot)?.map_or_else(
+        || super::super::project::add_bot_project(state, db, repository, &bot, &folder),
+        Ok,
+    ) {
         Ok(project) => project,
         Err(error) => {
-            let _ = super::super::record::delete_bot(db, &bot_id);
+            let _ = super::super::record::delete_bot(db, &bot.bot_id);
             super::super::presentation::refresh_presented_bots(db);
             return Err(error);
         }
@@ -453,6 +493,7 @@ pub(super) fn land(
         .unwrap_or_default()
         .to_string();
     super::super::record::update_bot(db, &bot)?;
+    let landing = db.unchecked_transaction().map_err(sql)?;
     // Routines keep their ids and schedules; the ones that ran before the move run again here.
     let was_enabled: Vec<String> = bundle["wasEnabled"]
         .as_array()
@@ -494,6 +535,7 @@ pub(super) fn land(
     super::super::departments::sync_leads(db)?;
     let by = format!("computer:{source}");
     record_change(db, "botMoved", &bot.bot_id, None, Some(&bot), &by)?;
+    landing.commit().map_err(sql)?;
     super::super::presentation::refresh_presented_bots(db);
     super::super::brief::refresh_all_instruction_files(&state.paths, db);
     crate::server::schedule_presentation_project_delta(
@@ -502,9 +544,5 @@ pub(super) fn land(
         repository,
         &bot.project_id,
         "projectUpdated",
-    )?;
-    Ok(Landed {
-        renamed: name != original,
-        name,
-    })
+    )
 }

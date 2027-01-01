@@ -82,6 +82,18 @@ fn scan_step_log(path: &Path) -> Option<u64> {
         let Ok(line) = line else {
             continue;
         };
+        // Reset context size at a compaction checkpoint so stale pre-compact token counts are not
+        // reported until the next model step runs (CDXC:Coordinators 2026-12-27 Q1135 RT-2/RT-5).
+        if line.contains("\"CHECKPOINT\"") {
+            if let Ok(step) = serde_json::from_str::<Value>(&line) {
+                if step.get("source").and_then(Value::as_str) == Some("SYSTEM")
+                    && step.get("type").and_then(Value::as_str) == Some("CHECKPOINT")
+                {
+                    newest = None;
+                    continue;
+                }
+            }
+        }
         // Only model steps carry counts; the rest are skipped unparsed.
         if !line.contains("\"input_tokens\"") {
             continue;

@@ -1,7 +1,7 @@
 //! Ghostex Collab in the chat (`collab` in the chat core's document, `extras/collab.rs`): whose
 //! page this is and the guest's note. The owner's "Message from <guest>" and a guest's own
 //! messages waiting for the owner are rows of the dock (gx-chat-core `extras/dock_stack.rs`,
-//! work_cards.rs), and who is typing is a quiet line inside the chat box (box_notes.rs). The
+//! work_cards/), and who is typing is a quiet line inside the chat box (box_notes.rs). The
 //! desktop and the web build (owner and guest pages alike) read it from this file.
 //!
 //! SEE-ALSO: packages/gx-chat-core/src/extras/collab.rs, server/src/server/collab_http.rs.

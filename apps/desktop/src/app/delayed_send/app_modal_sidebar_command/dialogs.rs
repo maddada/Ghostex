@@ -1,7 +1,8 @@
 //! Dialog confirms: remote machines, Add Project, missing project folders, session notes, Spaces, custom session tags, agent hook launch, project removal, worktree, Git commit and transcript export dialogs, pinned prompts, Rename, Delayed Send and Close After Done.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_dialog_command(
@@ -38,10 +39,7 @@ impl GhostexGpuiApp {
             "requestDictateDevices" => {
                 self.answer_dictate_devices(cx);
             }
-            // Settings › Dictation's Install Hex and Open Hex (voice_agent/hex_install.rs).
-            "hexInstallRun" => {
-                self.run_hex_install(cx);
-            }
+            // Settings › Dictation's Open Hex (voice_agent/hex_open.rs).
             "hexOpen" => {
                 self.open_hex_app(cx);
             }
@@ -183,9 +181,7 @@ impl GhostexGpuiApp {
             "revealExportedTranscript" => {
                 self.reveal_gpui_exported_transcript(cx);
             }
-            "cancelExportSessionTranscript"
-            | "startExportedTranscriptConversation"
-            | "runExportSessionTranscript" => {
+            "cancelExportSessionTranscript" | "runExportSessionTranscript" => {
                 self.forward_gpui_export_transcript_modal_command_to_sidebar(
                     command_type,
                     command,

@@ -4,7 +4,7 @@
 //!
 //! CDXC:Coordinators 2026-11-18 DECISION:
 //! User: "we need to paste the message to send to the coordinator and not send it. so the user can pick any agent they want before we start the coordinator". This replaces the 13 Nov auto-send (Q2980) for New Coordinator on the desktop and the phone and for `ghostex coordinator create` (whose `--start` still sends at once); Autopilot's Chief, the voice agent and other callers that pass no `holdFirstMessage` still send it at once. From the design page the user picked: Q3950 A, the message in a card inside the chat box with Show all, Edit and Start; Q3951, a model or effort change from the chat while it waits takes the message out of the agent's box, runs the agent's picker and types it back (`lift_for_model_change`, `put_back`); Q3952, Enter with typed text starts the coordinator with the first message and queues the typed text behind it (`start_before_send`); Q3953, Edit moves the message into the chat box (`edit`). Enter in the terminal starts it too, and the card goes (`watch`).
-//! SEE-ALSO: packages/gx-chat-core/src/composer/first_message.rs (the card and its actions), apps/desktop/src/app/native_chat/first_message_card.rs and apps/mobile/app/src/chat/native/composer/FirstMessageCard.tsx (the two cards), server/src/session_chat_model_selection.rs (`sender`), server/src/server/coordinator_runtime.rs (`start_orchestrator_role`).
+//! SEE-ALSO: packages/gx-chat-core/src/composer/first_message.rs (the card and its actions), apps/desktop/src/app/native_chat/first_message_card.rs and apps/mobile/app/src/chat/native/composer/FirstMessageCard.tsx (the two cards), server/src/session_chat_model_selection.rs (`sender`), server/src/server/coordinator_runtime/start_role.rs (`start_orchestrator_role`).
 //!
 //! WHY: Start does not press Enter on the typed text. It takes the text out of the box and hands it
 //! to the startup send every new coordinator used before (`queue_session_chat_prompt`), so the
@@ -71,6 +71,18 @@ pub struct FirstMessage {
 }
 
 pub fn read(db: &Connection, project_id: &str, session_id: &str) -> Option<FirstMessage> {
+    read_stored(db, project_id, session_id)
+        .ok()
+        .flatten()
+        .map(|message| with_card_words(message, project_id, session_id))
+}
+
+/// The record as the database holds it, without a GBot's words for its card.
+pub(crate) fn read_stored(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<Option<FirstMessage>> {
     db.query_row(
         "SELECT text, state, createdAt, updatedAt FROM session_chat_first_messages WHERE projectId = ?1 AND sessionId = ?2",
         params![project_id, session_id],
@@ -86,17 +98,20 @@ pub fn read(db: &Connection, project_id: &str, session_id: &str) -> Option<First
         },
     )
     .optional()
-    .ok()
-    .flatten()
-    .map(|mut message| {
-        if let Some((title, note)) =
-            crate::gbots::handed_card_words(project_id, session_id, &message.text)
-        {
-            message.title = Some(title.to_string());
-            message.note = Some(note.to_string());
-        }
-        message
-    })
+}
+
+pub(crate) fn with_card_words(
+    mut message: FirstMessage,
+    project_id: &str,
+    session_id: &str,
+) -> FirstMessage {
+    if let Some((title, note)) =
+        crate::gbots::handed_card_words(project_id, session_id, &message.text)
+    {
+        message.title = Some(title.to_string());
+        message.note = Some(note.to_string());
+    }
+    message
 }
 
 fn read_now(state: &AppState, project_id: &str, session_id: &str) -> Option<FirstMessage> {
@@ -613,6 +628,7 @@ enum BoxReading {
     Unreadable,
 }
 
+#[crate::one_copy]
 async fn box_reading(target: &SessionChatSendTarget, text: &str) -> BoxReading {
     let Some(agent) = agent_of(target) else {
         return BoxReading::Unreadable;
@@ -661,6 +677,7 @@ pub(crate) fn box_holds_only(shown: &str, text: &str) -> bool {
 /// Clears the box when it holds the message and nothing else; answers whether it now is free of
 /// it. A box holding anything else is left alone, so text the user typed in the terminal is never
 /// erased.
+#[crate::one_copy]
 async fn lift_out(target: &SessionChatSendTarget, text: &str) -> bool {
     match box_reading(target, text).await {
         BoxReading::HoldsIt => {}
@@ -681,6 +698,7 @@ async fn lift_out(target: &SessionChatSendTarget, text: &str) -> bool {
 }
 
 /// Start: sends the waiting first message. Answers whether there was one.
+#[crate::one_copy]
 pub(crate) async fn start(
     state: &AppState,
     project_id: &str,
@@ -718,6 +736,7 @@ pub(crate) async fn start(
 /// the chat box, a form's answers, `ghostex agents send`) starts the first message, so it goes
 /// behind it; a slash command alone (`/model`, `/effort`) runs with the first message taken out of
 /// the box, and the watch types it back once the command is done. Raw keys (Shift+Tab) pass.
+#[crate::one_copy]
 pub(crate) async fn before_send(
     state: &AppState,
     project_id: &str,

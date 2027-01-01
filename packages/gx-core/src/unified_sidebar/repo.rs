@@ -223,7 +223,7 @@ pub fn origin_keys_of<'a>(
 
 /// The `owner/repo` part of an origin key (the last two segments), which is what two spellings of
 /// one origin share.
-fn owner_repo(key: &str) -> String {
+pub(crate) fn owner_repo(key: &str) -> String {
     let parts: Vec<&str> = key.split('/').filter(|part| !part.is_empty()).collect();
     match parts.as_slice() {
         [.., owner, repo] => format!("{owner}/{repo}"),

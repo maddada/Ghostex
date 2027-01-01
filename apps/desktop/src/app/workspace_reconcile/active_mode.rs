@@ -2,9 +2,13 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::telemetry::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::terminal_input_handling::*;
+use crate::app::model::titlebar_mode::*;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
     pub(crate) fn set_active_mode(
@@ -30,6 +34,9 @@ impl GhostexGpuiApp {
         if !self.titlebar_mode_available(mode) {
             return false;
         }
+        if mode != TitlebarMode::Agents && self.gx_air_keeps_out(cx) {
+            return false;
+        }
         // Claude is never a side panel view: opening it (the Open a view picker, a hotkey, a saved
         // tab) turns Claude on (CDXC:Extensions 2026-10-28 in app/claude_web/takeover.rs).
         if let Some(place) = crate::app::claude_web::WebPlace::from_mode(mode) {
@@ -51,7 +58,9 @@ impl GhostexGpuiApp {
         }
 
         if mode != TitlebarMode::Agents {
-            self.leave_islands_for_todays_window(cx);
+            if self.islands_on() {
+                return self.islands_show_view(mode, cx);
+            }
         }
         let previous_mode = self.active_mode;
         /*

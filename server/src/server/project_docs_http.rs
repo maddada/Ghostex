@@ -26,7 +26,7 @@ pub(super) async fn handle(
                 crate::security::Principal::Owner { .. } | crate::security::Principal::LocalAgent
             ) && caller.is_users_own_caller()
                 && !request.chat_only;
-            browser_link(&state, &request, any_file).await
+            browser_link(&state, &request, any_file, caller.is_users_own_caller()).await
         } else {
             project_docs::browser_link_refused(&request)
         };
@@ -155,11 +155,14 @@ pub(super) async fn handle(
 /// The `browserLink` answer (project_docs/browser_link.rs): the project's folder is read from the
 /// database, and a file outside it is asked of the session's chat the way Files asks (a file that
 /// is itself a link counts only when the chat names its target too), unless `any_file`: the
-/// user's apps on this computer's token, which open any file they are asked to.
+/// user's apps on this computer's token, which open any file they are asked to. With `library`, the
+/// user's own app or phone, a file the Library lists gets a link to that one file, whatever its
+/// kind and whether or not the chat still names it: the list is where they pressed it.
 async fn browser_link(
     state: &Arc<AppState>,
     request: &project_docs::BrowserLinkRequest,
     any_file: bool,
+    library: bool,
 ) -> Value {
     let project_path = {
         let state = state.clone();
@@ -198,12 +201,14 @@ async fn browser_link(
         .unwrap_or_else(|error| Err(error.to_string()))
     };
     let path = request.path.clone();
+    let download = request.download;
     let target = match project_path {
         Ok((project_path, working_directory)) => tokio::task::spawn_blocking(move || {
             let target = project_docs::browser_link_target(
                 &project_path,
                 working_directory.as_deref(),
                 &path,
+                download,
             );
             if let Err(error) = &target {
                 log_file_link_not_opened(&project_path, working_directory.as_deref(), &path, error);
@@ -216,7 +221,7 @@ async fn browser_link(
     };
     let named = match &target {
         Ok(project_docs::BrowserLinkTarget::Outside { .. }) if any_file => true,
-        Ok(project_docs::BrowserLinkTarget::Outside { named, asked, .. })
+        Ok(project_docs::BrowserLinkTarget::Outside { named, target, .. })
             if !request.session_id.is_empty() =>
         {
             let names = |path: String| async move {
@@ -229,18 +234,28 @@ async fn browser_link(
                 )
                 .await
             };
-            names(named.clone()).await && {
-                let path = asked.clone();
-                match tokio::task::spawn_blocking(move || project_docs::linked_target(&path)).await
-                {
-                    Ok(Some(target)) => names(target).await,
-                    Ok(None) => true,
-                    Err(_) => false,
+            names(named.clone()).await
+                && match target {
+                    Some(target) => names(target.clone()).await,
+                    None => true,
                 }
-            }
         }
         _ => false,
     };
+    let in_project = matches!(&target, Ok(project_docs::BrowserLinkTarget::Inside { .. }));
+    let pressed = std::path::PathBuf::from(&request.path);
+    // Of any kind: an archive or a table, which no browser shows, is downloaded.
+    if library && !named && !in_project && pressed.is_absolute() {
+        let paths = state.paths.clone();
+        let link = tokio::task::spawn_blocking(move || {
+            crate::library::listed_file(&paths, &pressed)
+                .map(|file| crate::file_links::browser_file_link_path(&file))
+        })
+        .await;
+        if let Ok(Some(link)) = link {
+            return project_docs::one_file_link_answer(request, link);
+        }
+    }
     project_docs::browser_link_answer(request, target, named)
 }
 
@@ -281,12 +296,15 @@ fn log_file_link_not_opened(
 /// other file (it opens as it is), or `{error}` when the page could not be made.
 fn open_page_file(state: &AppState, file: &str) -> Value {
     match crate::visual_pages::page_for_file(&state.paths.root_dir, std::path::Path::new(file)) {
-        Ok(Some(page)) => json!({
-            "id": page.id,
-            "path": format!("{}{}", crate::visual_pages::VISUAL_PAGE_ROUTE_PREFIX, page.id),
-            "title": page.title,
-            "answerable": page.answerable,
-        }),
+        Ok(Some(page)) => {
+            crate::visual_pages::number_stored_page(state, &page.id);
+            json!({
+                "id": page.id,
+                "path": format!("{}{}", crate::visual_pages::VISUAL_PAGE_ROUTE_PREFIX, page.id),
+                "title": page.title,
+                "answerable": page.answerable,
+            })
+        }
         Ok(None) => Value::Null,
         Err(error) => json!({ "error": error }),
     }

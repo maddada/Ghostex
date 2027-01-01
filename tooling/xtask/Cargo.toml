@@ -8,6 +8,8 @@ edition = "2021"
 publish = false
 
 [dependencies]
+# Deterministic pure-Rust gzip for `build-mobile-chat-wasm` (no external `gzip` binary needed).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # `help-generate` renders the Ghostex Help files from the Settings catalog crate.
 ghostex-settings-catalog = { path = "../../packages/settings-catalog" }
 serde_json = "1"

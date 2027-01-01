@@ -6,10 +6,10 @@
 //! States: `remote` (the Remote story), `remote-easy-connect` (Easy Connect expanded),
 //! `remote-computer` (its Connect a computer tab), `remote-qr` (the Show QR dialog),
 //! `remote-paired-confirm` (a paired device's Remove confirmation), `remote-ssh-off`
-//! (RemoteSshAccessOff, Easy Connect expanded), `remote-ssh-link` (SSH off on the Tailscale tab,
-//! its "turn it on in Current machine" link just followed), `remote-ssh-popover` (SSH off with the Windows
+//! (RemoteSshAccessOff, Easy Connect expanded), `remote-ssh-link` (SSH off on the Tailscale page,
+//! its "turn it on" link just followed), `remote-ssh-popover` (SSH off with the Windows
 //! instructions open), `remote-ec-off` (RemoteEasyConnectOff, expanded), `remote-ec-off-waiting` (Easy Connect
-//! off, nothing paired yet, a phone that signs in over SSH waiting with its three words),
+//! off, nothing paired yet, a phone that signs in over SSH waiting with its PIN),
 //! `remote-tailscale`,
 //! `remote-tailscale-manual` (Tailscale expanded, typed values shown), `remote-tailscale-qr`
 //! (Tailscale's code in the Show QR dialog), `remote-machines` (the Remote machines tab),
@@ -27,15 +27,20 @@
 //! with the switch off), `remote-screen-mic-install` / `remote-screen-mic-ready`
 //! / `remote-screen-mic-update` / `remote-screen-mic-reinstall` / `remote-screen-mic-linux` /
 //! `remote-screen-mic-windows` (each virtual microphone driver state in one command),
+//! `remote-screen-part-waiting` / `-downloading` / `-installing` / `-failed` / `-failed-off` (the part that shares
+//! the screen, still to come),
 //! and `remote-screen-machine` (the connected machine's dialog with Open screen),
 //! `remote-screen-mac` / `remote-screen-mac-control` (a Mac where GhostexScreen has neither
 //! permission / only Screen Recording) and `remote-screen-machine-permission` (the dialog of a Mac
-//! that still needs Accessibility). The page reads the other
+//! that still needs Accessibility). `GHOSTEX_NATIVE_MODAL_DEMO_PAGE=<page id>` draws any of them on one
+//! Devices page and `GHOSTEX_NATIVE_MODAL_DEMO_QUERY=<words>` as a search finds it. The page reads the other
 //! states from `preview_state` (settings_modal/tabs/remote/mod.rs `apply_preview_state`).
-//! Since the 2026-11-10 redesign (no tabs) the page draws the same states without picking a tab:
-//! `remote-this-computer`, `remote-ssh-off` and `remote-ssh-popover` open This computer, the
-//! Tailscale states open Tailscale, `remote-advanced` opens Advanced; `remote-easy-connect`,
-//! `remote-computer` and `remote-qr` draw the plain page.
+//! Each state opens the page that has it (`page_of`): the lists, the windows and the switch of
+//! this computer's screen on Your devices, Easy Connect, Tailscale, SSH and the Power User Flags on
+//! Ways to connect, and a shared screen's settings on Remote screen. `remote-this-computer` opens
+//! this computer's window. The app draws the map and the computers itself (device_checks.rs), so
+//! here Your devices shows the saved computers as the browser does.
+use ghostex_gx_protocol::pairing::is_phone_platform;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 
@@ -53,6 +58,8 @@ struct RemoteFixture {
     screen: Value,
     /// `/api/remoteScreenMicStatus` (tabs/remote/remote_screen_mic.rs).
     mic_status: Value,
+    /// `/api/outsideApps` (tabs/remote/outside_apps.rs).
+    apps: Value,
 }
 
 thread_local! {
@@ -220,10 +227,20 @@ fn fixture_for(state: &str) -> RemoteFixture {
         _ if platform == "macos" => json!({ "screenRecording": true, "accessibility": true }),
         _ => Value::Null,
     };
+    let part = state
+        .strip_prefix("remote-screen-part-")
+        .map(|phase| phase.trim_end_matches("-off"));
+    let helper_download = part.map(|phase| match phase {
+        "downloading" => json!({ "phase": phase, "percent": 42, "sizeBytes": 4_504_860 }),
+        "failed" => json!({ "phase": phase, "reason": "offline" }),
+        _ => json!({ "phase": phase }),
+    });
     RemoteFixture {
+        apps: outside_apps(state),
         screen: json!({
-            "enabled": state != "remote-screen-off",
-            "helperInstalled": true,
+            "enabled": !is_screen_off(state),
+            "helperInstalled": part.is_none(),
+            "helperDownload": helper_download,
             "running": state == "remote-screen",
             "locked": false,
             "viewerDeviceId": "dev-1",
@@ -267,7 +284,7 @@ fn fixture_for(state: &str) -> RemoteFixture {
             "tailscale": {
                 "account": "madda@github",
                 "installed": true,
-                "ip": "100.77.81.4",
+                "ip": "100.64.0.10",
                 "magicDnsName": "laptop.tail1a2b.ts.net",
                 "running": true,
                 "sshEnabled": false,
@@ -279,6 +296,7 @@ fn fixture_for(state: &str) -> RemoteFixture {
                 "id": "pd_story",
                 "name": "Gregg's iPhone",
                 "platform": "ios",
+                "pin": "T8R3YE",
                 "words": ["teapot", "rabbit", "sparrow"],
                 "approvalId": "apr_story",
                 "requestedAtMs": 0,
@@ -313,8 +331,52 @@ fn fixture_for(state: &str) -> RemoteFixture {
     }
 }
 
+/// The apps that may use Ghostex: `remote-apps`, `-none`, `-off`, `-lost`, `-own`, `-change`,
+/// `-remove`, `-visitors`.
+fn outside_apps(state: &str) -> Value {
+    let now = chrono::Utc::now().timestamp_millis();
+    if state.starts_with("remote-apps-wizard-") {
+        return json!({ "on": false, "way": "tunnel", "apps": [], "visitors": [], "projects": [] });
+    }
+    let apps = json!([
+        { "id": "claude", "name": "Claude", "kind": "claude", "level": "send", "projects": ["shop", "docs"], "computers": [{ "id": "S2", "name": "Mini", "projects": ["api"] }], "enabled": true, "signedIn": true, "lastUsedAtMs": now - 120_000 },
+        { "id": "grok", "name": "Grok Bot", "kind": "grok-bot", "level": "look", "projects": "all", "enabled": true, "signedIn": true, "lastUsedAtMs": now - 7_200_000 },
+        { "id": "own", "name": "Home assistant", "kind": "other", "level": "start", "projects": ["shop"], "enabled": false, "signedIn": false, "lastUsedAtMs": null },
+    ]);
+    json!({
+        "on": state != "remote-apps-off" && state != "remote-apps-none",
+        "way": if state == "remote-apps-own" { "own" } else { "tunnel" },
+        "ownAddress": "https://studio.example.ts.net",
+        "funnelOff": (state == "remote-apps-own").then_some("tailscale funnel --https=443 off"),
+        "addressLost": state == "remote-apps-lost",
+        "apps": if state == "remote-apps-none" { json!([]) } else { apps },
+        "fromNewer": [],
+        // Also the answer to "computers".
+        "computers": [
+            { "id": "S2", "name": "Mini", "projects": [
+                { "id": "api", "name": "Shop API" },
+                { "id": "notes", "name": "Notes" },
+            ] },
+        ],
+        "visitors": if state == "remote-apps-visitors" {
+            json!([{ "computerId": "S3", "computer": "Studio", "appId": "poke", "name": "Poke", "kind": "poke", "level": "look", "stopped": false, "lastUsedAtMs": now - 300_000 }])
+        } else {
+            json!([])
+        },
+        "projects": [
+            { "id": "shop", "name": "Shop" },
+            { "id": "docs", "name": "Docs" },
+            { "id": "site", "name": "Website" },
+        ],
+    })
+}
+
 fn is_remote_state(state: &str) -> bool {
     state == "remote" || state.starts_with("remote-")
+}
+
+fn is_screen_off(state: &str) -> bool {
+    matches!(state, "remote-screen-off" | "remote-screen-part-failed-off")
 }
 
 pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
@@ -324,10 +386,7 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     FIXTURE.with(|fixture| *fixture.borrow_mut() = Some(fixture_for(state)));
     STATE.with(|stored| *stored.borrow_mut() = state.to_string());
     if state.starts_with("remote-screen") {
-        settings.insert(
-            "remoteScreenEnabled".into(),
-            json!(state != "remote-screen-off"),
-        );
+        settings.insert("remoteScreenEnabled".into(), json!(!is_screen_off(state)));
         if state == "remote-screen" || state.starts_with("remote-screen-mic-") {
             settings.insert("remoteScreenMic".into(), json!(true));
         }
@@ -336,8 +395,8 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
         settings.insert(
             "remoteMachines".into(),
             json!([
-                { "id": "story-windows", "name": "Windows", "sshHost": "100.105.82.19", "sshPasswordSaved": true, "sshUser": "madda" },
-                { "id": "story-macbook", "name": "Macbook", "shortName": "MC", "sshHost": "100.77.81.4", "sshPasswordSaved": true, "sshUser": "madda" },
+                { "id": "story-windows", "name": "Windows", "sshHost": "100.64.0.11", "sshPasswordSaved": true, "sshUser": "madda" },
+                { "id": "story-macbook", "name": "Macbook", "shortName": "MC", "sshHost": "100.64.0.10", "sshPasswordSaved": true, "sshUser": "madda" },
                 { "id": "story-repro", "name": "SSH repro test 2", "shortName": "R2", "sshHost": "localhost", "sshUser": "madda" },
                 { "id": "story-kubuntu", "name": "Kubuntu VM", "sshHost": "172.22.23.53", "sshUser": "madda", "disabled": true }
             ]),
@@ -357,10 +416,35 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
         settings.insert(
             "remoteMachines".into(),
             json!([
-                { "id": "story-remote", "name": "Remote", "sshHost": "100.105.82.19", "sshPasswordSaved": true, "sshUser": "madda" },
+                { "id": "story-remote", "name": "Remote", "sshHost": "100.64.0.11", "sshPasswordSaved": true, "sshUser": "madda" },
                 { "id": "story-studio", "name": "Studio", "sshHost": "studio.local", "sshPasswordSaved": true, "sshUser": "madda" }
             ]),
         );
+    }
+}
+
+/// The Devices page a state is on.
+fn page_of(state: &str) -> &'static str {
+    match state {
+        "remote-easy-connect"
+        | "remote-ec-off"
+        | "remote-qr"
+        | "remote-advanced"
+        | "remote-no-server"
+        | "remote-deeplink-ec" => "easyConnect",
+        state if state.starts_with("remote-tailscale") || state.starts_with("remote-ssh-") => {
+            "easyConnect"
+        }
+        "remote-deeplink-tailscale" => "easyConnect",
+        state
+            if state.starts_with("remote-screen")
+                && !state.starts_with("remote-screen-machine")
+                && !is_screen_off(state) =>
+        {
+            "remoteScreen"
+        }
+        state if state.starts_with("remote-apps") => "outsideApps",
+        _ => "remote",
     }
 }
 
@@ -368,7 +452,13 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
     if !is_remote_state(state) {
         return None;
     }
-    let mut message = json!({ "initialTab": "remote" });
+    // Another Devices page by its id, or what a search finds.
+    let page =
+        std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_PAGE").unwrap_or_else(|_| page_of(state).into());
+    let mut message = json!({ "initialTab": page });
+    if let Ok(query) = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_QUERY") {
+        message["initialSearchQuery"] = json!(query);
+    }
     // Only the deep-link states go through the open message; the others are page states the
     // page reads from `preview_state`, so they match the stories' clicks (no scroll).
     match state {
@@ -436,6 +526,7 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                 Ok(json!({ "status": fixture.easy_connect }))
             }
             "/api/remoteAccessStatus" => Ok(fixture.access.clone()),
+            "/api/outsideApps" => Ok(fixture.apps.clone()),
             "/api/remoteScreenStatus" => Ok(fixture.screen.clone()),
             "/api/remoteScreenMicStatus" => Ok(fixture.mic_status.clone()),
             ep @ ("/api/remoteScreenMicInstall" | "/api/remoteScreenMicReload") => {
@@ -492,7 +583,7 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                     "v": 1,
                     "name": computer,
                     "host": "laptop.tail1a2b.ts.net",
-                    "ip": "100.77.81.4",
+                    "ip": "100.64.0.10",
                     "port": 22,
                     "user": user,
                 });
@@ -519,6 +610,31 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
             "/api/pairedDevices" => {
                 Ok(json!({ "devices": fixture.devices, "pending": fixture.pending }))
             }
+            // As server/src/remote_access/devices_shape.rs counts them.
+            "/api/readDevicesShape" => {
+                let platforms = fixture.devices.iter().map(|d| d["platform"].as_str());
+                let phones = platforms.flatten().filter(|p| is_phone_platform(p)).count();
+                let given = &fixture.screen["permissions"];
+                let missing = ["screenRecording", "accessibility"].map(|p| given[p] == false);
+                let mac = fixture.mic_status["platform"] == "macos";
+                Ok(json!({
+                    "phones": phones,
+                    "computersLetIn": fixture.devices.len() - phones,
+                    "links": 1,
+                    "fallsBack": 0,
+                    "helperMissing": usize::from(fixture.easy_connect["binaryFound"] == false),
+                    "sshOff": usize::from(fixture.access["ssh"]["enabled"] == false),
+                    "screenAllowed": fixture.screen["approvedDevices"].as_array().map(Vec::len),
+                    "screenPermissionsMissing": missing.iter().filter(|off| **off).count(),
+                    "microphoneInstalled":
+                        usize::from(mac && fixture.mic_status["driverInstalled"] == true),
+                }))
+            }
+            "/api/serverLinks" => Ok(json!({
+                "links": [
+                    { "serverId": "story-link", "name": "Windows Desk", "state": "linked", "outgoing": true, "incoming": true, "agentAccess": true },
+                ],
+            })),
             // Three pairings from before 11.0.1 still wait (tabs/remote/pair_again.rs), or a real
             // gxserver's answer saved to GHOSTEX_NATIVE_MODAL_DEMO_NOTICE.
             "/api/securityUpgradeNotice" => Ok(crate::security_upgrade_demo::saved_notice()
@@ -555,7 +671,19 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                 };
                 Ok(json!({ "check": check, "entries": entries }))
             }
-            other => Err(format!("Story gxserver has no handler for {other}.")),
+            // Settings > Agent Permissions: what agents changed here, and a GBot with its own level.
+            "/api/agentControls" if params["op"] == "changes" => Ok(json!({ "changes": [
+                { "id": 2, "title": "Theme", "detail": "Light to Dark", "who": "Fix login bug", "atMs": 1794268800000_i64, "undoneAtMs": null, "undoneBy": null, "canUndo": true },
+                { "id": 1, "title": "Terminal font size", "detail": "13 to 14", "who": "Release checks", "atMs": 1794261600000_i64, "undoneAtMs": 1794265200000_i64, "undoneBy": "You", "canUndo": false },
+            ] })),
+            "/api/gbots" if params["op"] == "list" => Ok(json!({ "bots": [
+                { "botId": "bot-demo", "name": "Researcher", "agentId": "claude", "projectId": "", "approval": "ask", "followsLevel": false, "followedLevel": "ask-risky", "followedLevelLabel": "Ask for risky things" },
+            ] })),
+            other => {
+                // In the log too: a film of a page that only got this proves nothing about it.
+                eprintln!("no made-up answer: {other}");
+                Err(format!("Story gxserver has no handler for {other}."))
+            }
         }
     })
 }
@@ -583,10 +711,10 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
             "type": "computerIcons",
             "picked": picked,
             "defaultAssets": {
-                "local": "titlebar/brand-apple.svg",
-                "remote-1": "titlebar/brand-arch.svg",
+                "local": "titlebar/computers/brand-apple.svg",
+                "remote-1": "titlebar/computers/brand-arch.svg",
             },
-            "localDefaultAsset": "titlebar/brand-apple.svg",
+            "localDefaultAsset": "titlebar/computers/brand-apple.svg",
             "connected": ["remote-1"],
         })];
     }

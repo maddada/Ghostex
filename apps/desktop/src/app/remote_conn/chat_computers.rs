@@ -9,8 +9,13 @@ use std::time::Duration;
 use ghostex_gx_chat_core::session::computer::SessionComputer;
 use serde_json::Value;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::tunnel_liveness::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::shared_settings;
 
 /// How long the check a chat asks for waits for the machine's gxserver to answer.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(4);
@@ -77,10 +82,15 @@ impl GhostexGpuiApp {
                 .get(&machine_id)
                 .is_some_and(|computer| computer.offline);
             let trying = ghostex_gx_core::machine_state_is_busy(state);
-            let offline = check.silent || (!connected && (!trying || was_offline));
+            // Its own connection is down and its link answers: the chats go over that one, which
+            // says itself when it stops (gx_store/linked.rs).
+            let over_link = crate::app::gx_store::linked::server(&machine_id).map(str::to_owned);
+            let offline =
+                over_link.is_none() && (check.silent || (!connected && (!trying || was_offline)));
             // A link that failed on sign-in, pairing or install is not a network problem: the
             // card leaves out "check Tailscale or your VPN" for it.
-            let setup_problem = !check.silent
+            let setup_problem = over_link.is_none()
+                && !check.silent
                 && matches!(
                     state,
                     "authFailed"
@@ -93,31 +103,42 @@ impl GhostexGpuiApp {
                         | "unsupported"
                         | "unsupportedRemotePlatform"
                 );
-            let last_seen_ms = if connected && !check.silent {
+            let last_seen_ms = if over_link.is_some() || (connected && !check.silent) {
                 None
             } else {
-                crate::app::gx_store::remote_last_connected_ms(&machine_id).map(|at| at as f64)
+                crate::app::gx_store::remote_last_contact_ms(&machine_id).map(|at| at as f64)
             };
             computers.insert(
                 machine_id.clone(),
                 SessionComputer {
-                    name: gpui_remote_machine_name_from_settings(&machine_id)
+                    // As its sidebar tab shows it, so two computers of one name are told apart here too.
+                    name: self
+                        .coordinator_remote_computer_name(&ghostex_gx_core::MachineId::Remote(
+                            machine_id.clone(),
+                        ))
+                        .or_else(|| gpui_remote_machine_name_from_settings(&machine_id))
                         .unwrap_or_else(|| machine_id.clone()),
                     remote: true,
-                    session_only: false,
+                    session_only: over_link.is_some(),
                     offline,
                     setup_problem,
                     last_seen_ms,
                     server_id:
                         crate::app::remote_conn::connected_computers::gpui_remote_machine_server_id(
                             &machine_id,
-                        ),
+                        )
+                        .or(over_link),
                     machine_id: Some(machine_id.clone()),
                     answered_at_ms: check.answered_at_ms,
                 },
             );
         }
         for (id, name, allowed) in self.linked_computers() {
+            let offline = !allowed
+                || !self
+                    .remote_machine_connect_states
+                    .get(id)
+                    .is_some_and(|s| s == "connected");
             computers.insert(
                 id.into(),
                 SessionComputer {
@@ -126,11 +147,11 @@ impl GhostexGpuiApp {
                     remote: true,
                     machine_id: Some(id.into()),
                     server_id: crate::app::gx_store::linked::server(id).map(str::to_owned),
-                    offline: !allowed
-                        || !self
-                            .remote_machine_connect_states
-                            .get(id)
-                            .is_some_and(|s| s == "connected"),
+                    offline,
+                    last_seen_ms: offline
+                        .then(|| crate::app::gx_store::remote_last_contact_ms(id))
+                        .flatten()
+                        .map(|at| at as f64),
                     answered_at_ms: checks().get(id).and_then(|c| c.answered_at_ms),
                     setup_problem: !allowed,
                     ..Default::default()
@@ -148,7 +169,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let started = std::time::Instant::now();
-        let target = self.gpui_remote_gxserver_request_target(&machine_id);
+        let target = self.gpui_remote_gxserver_chat_target(&machine_id);
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let answered = background
@@ -175,6 +196,9 @@ impl GhostexGpuiApp {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if answered {
+                    this.note_remote_contact(&machine_id, cx);
+                }
                 {
                     let mut checks = checks();
                     let check = checks.entry(machine_id.clone()).or_default();

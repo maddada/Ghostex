@@ -344,3 +344,54 @@ fn deepseek_harness_titles_carry_no_status() {
     }
     assert!(title_classify::titles_carry_no_status(Some("dsh")));
 }
+
+/// One hook event of `agent`, on top of `previous`.
+fn report(agent: &str, event: &str, activity: &str, previous: &Value) -> Value {
+    transition(json!({
+        "activity": activity,
+        "agentId": agent,
+        "eventName": event,
+        "nowMs": 1781199788000_i64,
+        "previous": previous,
+    }))
+}
+
+#[test]
+fn a_permission_question_without_a_card_stays_a_wait_after_the_user_looked() {
+    let working = json!({ "activity": "working", "workingSource": "explicit" });
+    for (agent, event) in [
+        ("rovodev", "on_tool_permission"),
+        ("hermes-agent", "pre_approval_request"),
+        ("claude", "Notification"),
+    ] {
+        let asked = report(agent, event, "attention", &working);
+        assert!(activity_waits_on_user(Some(&asked)), "{agent} {asked}");
+        let seen = transition(json!({
+            "agentId": agent,
+            "event": "acknowledge",
+            "nowMs": 1781199789000_i64,
+            "previous": asked,
+        }));
+        assert_eq!(seen.get("activity"), Some(&json!("idle")), "{agent}");
+        assert!(activity_waits_on_user(Some(&seen)), "{agent} {seen}");
+        for (event, activity) in [("on_complete", "idle"), ("PostToolUse", "working")] {
+            let next = report(agent, event, activity, &seen);
+            assert!(!activity_waits_on_user(Some(&next)), "{agent} {event}");
+        }
+    }
+}
+
+#[test]
+fn a_finished_turn_is_not_a_wait_on_the_user() {
+    let working = json!({ "activity": "working", "workingSource": "explicit" });
+    // Mastra's finished turn carries no turn-complete source, like a bell.
+    for (agent, event) in [("claude", "Stop"), ("mastra", "AgentEnd")] {
+        let finished = report(agent, event, "attention", &working);
+        assert_eq!(
+            finished.get("activity"),
+            Some(&json!("attention")),
+            "{agent}"
+        );
+        assert!(!activity_waits_on_user(Some(&finished)), "{agent}");
+    }
+}

@@ -32,6 +32,8 @@ impl Render for TablePreviewWindow {
             );
         }
         let link_chat = self.chat.downgrade();
+        let machine = &self.chat.read(cx).config.machine_id;
+        let computer = (machine != crate::app::gx_chat::LOCAL_MACHINE_ID).then(|| machine.clone());
         let close_chat = self.chat.downgrade();
         // A selection in the table Broadcast mode masks copies its real text, mapped inside the
         // table's own source (Cmd+C reaches this window, not the chat's).
@@ -41,6 +43,7 @@ impl Render for TablePreviewWindow {
             real,
             &p,
             &self.scroll,
+            computer,
             move |href, external, cx| {
                 let _ = link_chat.update(cx, |chat, cx| {
                     chat.invoke(
@@ -108,6 +111,7 @@ pub(crate) fn table_preview_content(
     real: Option<String>,
     p: &ChatAppearance,
     scroll: &gpui::ScrollHandle,
+    computer: Option<String>,
     open_link: impl Fn(&str, bool, &mut gpui::App) + Send + Sync + 'static,
     close: impl Fn(&mut gpui::App) + 'static,
 ) -> [AnyElement; 2] {
@@ -139,7 +143,7 @@ pub(crate) fn table_preview_content(
         }
     });
     let menu_href = real_href.clone();
-    let menu = crate::app::link_menu::text_view_link_menu();
+    let menu = crate::app::link_menu::text_view_link_menu(computer);
     let table = TextView::markdown("chat-table-preview", source.clone())
         .min_w_0()
         .max_w(gpui::relative(1.0))

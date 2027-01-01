@@ -30,9 +30,14 @@ use crate::wire::RpcOutcome;
 /// same inputs always produce the same ids and a late answer to a retired read cannot reach
 /// another family.
 pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
-    // Catch up's held answers allocate ids of their own, so they go before the ones below.
+    // Catch up's held answers and Dismiss all allocate ids of their own, so they go before the ones
+    // below.
     let mut effects = match event {
-        Event::Tick => crate::extras::inbox_catch_up::held::tick(state, context),
+        Event::Tick => {
+            let mut sent = crate::extras::inbox_catch_up::held::tick(state, context);
+            sent.extend(crate::extras::inbox_dismiss_all::tick(state, context));
+            sent
+        }
         Event::RpcSettled {
             request_id,
             outcome,
@@ -50,6 +55,8 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         allocated
     }));
     state.core.next_request_id = allocated;
+    effects.extend(crate::extras::suggestion_queue::run_presses(state, context));
+    crate::extras::inbox_catch_up::elsewhere::follow(state, context);
     effects
 }
 
@@ -69,6 +76,11 @@ fn settle_with_ids(
                 RpcOutcome::Ok { result } => Ok(result),
                 RpcOutcome::Err { message, .. } => Err(message.clone()),
             };
+            crate::session::sends::settle_press_message(
+                state,
+                *request_id,
+                answer.as_ref().map(|result| *result).map_err(|_| ()),
+            );
             if let Some(more) = crate::extras::session_details::settle::settle_rpc(
                 state,
                 *request_id,
@@ -112,18 +124,12 @@ fn settle_with_ids(
                 crate::transcript::page_labels::settle_rpc(state, *request_id, answer.clone())
             {
                 effects.extend(more);
-            } else if let Some(more) = crate::extras::coordinator_board::wait_out_answer(
+            } else if let Some(more) = crate::extras::inbox_actions::settle_rpc(
                 state,
                 *request_id,
                 outcome.as_ref(),
                 context,
-            ) {
-                effects.extend(more);
-            } else if let Some(more) = crate::extras::coordinator_board::settle_answer(
-                state,
-                *request_id,
-                answer.clone(),
-                next_request_id(),
+                &mut next_request_id,
             ) {
                 effects.extend(more);
             } else if let Some(more) =
@@ -158,20 +164,14 @@ fn settle_with_ids(
             {
                 effects.extend(more);
             } else if let Some(more) =
-                crate::extras::inbox_pings::settle(state, *request_id, answer.clone())
-            {
-                effects.extend(more);
-            } else if let Some(more) =
                 crate::extras::work_source::settle_topic(state, *request_id, answer.clone())
-            {
-                effects.extend(more);
-            } else if let Some(more) =
-                crate::extras::coordinator_board::settle_change(state, *request_id, answer.clone())
             {
                 effects.extend(more);
             } else if let Some(more) =
                 crate::extras::needs_you_command::settle_rpc(state, *request_id, answer.clone())
             {
+                effects.extend(more);
+            } else if let Some(more) = crate::extras::connect_card::settle_rpc(state, *request_id) {
                 effects.extend(more);
             } else if coordinator_threads::settle_read(
                 &mut state.extras.panels,
@@ -197,7 +197,6 @@ fn settle_with_ids(
             } else if crate::extras::secret_requests::settle(state, *request_id, answer.clone()) {
             } else if crate::extras::composer_cards::settle_rpc(state, *request_id, answer.clone())
             {
-            } else if crate::extras::relayed_approvals::settle(state, *request_id, answer.clone()) {
             } else if let Some(more) =
                 settle_terminal_tail_rpc(state, *request_id, answer, context.now_ms)
             {
@@ -338,7 +337,7 @@ fn settle_with_ids(
 
 /// Prunes settled optimistic Inbox overlays once gxserver's own state confirms them (and only when
 /// `server_inbox_version` is active so no strictly older frame can arrive after pruning).
-fn reconcile_inbox_optimistic(state: &mut ChatState) {
+pub(super) fn reconcile_inbox_optimistic(state: &mut ChatState) {
     crate::extras::inbox_pings::reconcile(state);
     if state.session.server_inbox_version.is_none() {
         return;
@@ -425,6 +424,8 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
         }
     }
 
+    super::suggestion_rating::settle(state);
+
     // 3. Reconcile `work_snoozed` once RPC finished and server confirms this specific operation
     // (never letting an old wire `snoozedUntil` confirm a newer snooze after an intervening
     // unsnooze).
@@ -505,8 +506,8 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
         .extras
         .panels
         .pending_page_updates
-        .keys()
-        .filter(|lower| {
+        .iter()
+        .filter(|(lower, _)| {
             !state
                 .extras
                 .panels
@@ -520,13 +521,14 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
                     )
                 })
         })
-        .filter(|lower| {
+        .filter(|(lower, update)| {
             index_view.updating_page(lower).is_some()
-                || index_view
-                    .page_by_id_ignore_ascii_case(lower)
-                    .is_some_and(|e| e.status != "waiting")
+                || (!update.in_flight
+                    && index_view
+                        .page_by_id_ignore_ascii_case(lower)
+                        .is_some_and(|e| e.status != "waiting"))
         })
-        .cloned()
+        .map(|(lower, _)| lower.clone())
         .collect();
     for lower in confirmed_updates {
         state.extras.panels.pending_page_updates.remove(&lower);
@@ -610,8 +612,12 @@ pub fn settle_search(state: &mut ChatState, context: &ChatContext) -> Vec<Effect
     } else {
         Vec::new()
     };
-    // A closed Quiet View line's rows are out of sight (`transcript/quiet_view.rs`).
+    // So are the Summary view's shut replies (`transcript/reply_folds.rs`) and a closed Quiet View
+    // line's rows (`transcript/quiet_view.rs`).
     if state.extras.search.open {
+        let approvals = crate::extras::relayed_approvals::project(state, context);
+        state.extras.search.folds.replies =
+            crate::transcript::reply_folds::document(state, context, &approvals, &mut None);
         for rows in
             crate::transcript::quiet_view::closed_rows(state, context, &state.extras.search.folds)
         {

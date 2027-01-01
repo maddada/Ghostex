@@ -7,9 +7,12 @@
 //! (`apps/mobile/app/src/chat/rust/sessionDirectory.ts`).
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use ghostex_gx_chat_core::KnownSession;
-use ghostex_gx_core::{MachineId, MachineTabInput, PresentationStore};
+use ghostex_gx_core::{MachineId, MachineTabInput, PresentationStore, SessionKey, TileStatus};
+use web_time::Instant;
 
 /// The published list, its revision, and what it was built from.
 #[derive(Default)]
@@ -25,22 +28,35 @@ struct Published {
     /// Each machine's gxserver id, by that id: which machine a session pill's computer icon is
     /// read for (`computer_icon`).
     machines_by_server: std::collections::HashMap<String, String>,
+    /// The computers that have a Ghostex AI, by machine id, what each one's does and whether the
+    /// computer is offline ([`ghostex_ai_computers`]).
+    ghostex_ai: Vec<(String, Option<TileStatus>, bool)>,
+    /// `ghostex_ai` moved since [`take_ghostex_ai_moved`] was last asked.
+    ghostex_ai_moved: bool,
     /// Each machine's daemon revision, row count, name, whether it is connected and its gxserver id
     /// when the list was built, so a pump that moved none of them builds nothing. The id is part of
     /// it: a stream names the gxserver after a read of the cache did, at the same revision, and the
     /// home computer and the rows' refs must follow it then.
     built_from: Vec<(MachineId, i64, usize, String, bool, String)>,
+    built_at: Option<Instant>,
 }
 
-/// Each computer's icon drawing, by machine id, as the sidebar draws it (`gx_store_computer_marks`,
-/// gx-core computer_icons.rs); empty with only this computer, and in the web build.
-static COMPUTER_ICONS: Mutex<Option<std::collections::HashMap<String, &'static str>>> =
-    Mutex::new(None);
+/// How long a change that names no session anew waits, so that several share one rebuild.
+///
+/// CDXC:SessionChat 2026-12-28 WHY:
+/// The list was built anew for every state change of any session, all of them each time (3,000 sessions: a sixth of what one change cost the UI thread, which dropped frames while the user dragged a row). The chats take those fields every two seconds at most (`LIVE_DIRECTORY_EVERY` in world.rs); a session's name, and one that comes or goes, still goes out at once.
+const LIVE_FIELDS_WAIT: Duration = Duration::from_secs(1);
+
+/// Each computer's icon and full name, by machine id, as the sidebar draws them
+/// (`gx_store_computer_marks`, gx-core computer_icons.rs); empty with only this computer, and in
+/// the web build.
+type ComputerIcons = std::collections::HashMap<String, (ComputerGlyph, String)>;
+static COMPUTER_ICONS: Mutex<Option<ComputerIcons>> = Mutex::new(None);
 
 /// Keeps every computer's icon drawing for the session pills, from the sidebar's marks. The web
 /// build has no computer marks and never calls it.
 #[cfg_attr(ghostex_web, allow(dead_code))]
-pub(crate) fn set_computer_icons(icons: std::collections::HashMap<String, &'static str>) {
+pub(crate) fn set_computer_icons(icons: ComputerIcons) {
     *COMPUTER_ICONS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(icons);
@@ -65,17 +81,16 @@ pub(crate) fn mark_this_computer() -> bool {
 /// This computer's icon drawing (picked for it, else its system's), once its gxserver answered
 /// (`note_computer_icon` in gx_store/computer_icons.rs). Kept apart from [`COMPUTER_ICONS`], which
 /// is empty while this is the only computer.
-static THIS_COMPUTER_ICON: Mutex<Option<&'static str>> = Mutex::new(None);
+static THIS_COMPUTER_ICON: Mutex<Option<ComputerGlyph>> = Mutex::new(None);
 
-#[cfg_attr(ghostex_web, allow(dead_code))]
-pub(crate) fn set_this_computer_icon(icon: &'static str) {
+pub(crate) fn set_this_computer_icon(icon: ComputerGlyph) {
     *THIS_COMPUTER_ICON
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(icon);
 }
 
 /// This computer's icon drawing, `None` until its gxserver answered.
-pub(crate) fn this_computer_icon() -> Option<&'static str> {
+pub(crate) fn this_computer_icon() -> Option<ComputerGlyph> {
     *THIS_COMPUTER_ICON
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -86,37 +101,125 @@ pub(crate) fn this_computer_icon() -> Option<&'static str> {
 ///
 /// CDXC:SessionChat 2026-11-14 DECISION:
 /// User, of a "Message to" card's pill for a session on their Linux computer: "i believe we agreed to show the logo of the machine here? it's not showing pls fix". A session pill for a session on another computer ends with that computer's own icon, the one the sidebar's rows and computer tile draw for it (picked in Settings > Devices, else its kind's or its system's), not one plain computer icon for every computer. A computer the sidebar has no mark for keeps the plain computer icon.
-pub(crate) fn computer_icon(server_id: &str) -> &'static str {
-    const PLAIN: &str = "titlebar/device-desktop.svg";
-    let machine = PUBLISHED
+pub(crate) fn computer_icon(server_id: &str) -> ComputerGlyph {
+    server_machine(server_id)
+        .and_then(|machine| listed_computer(&machine))
+        .map_or(ComputerGlyph::PLAIN, |(icon, _)| icon)
+}
+
+/// Which machine that gxserver runs on: the one connected now, else the saved one that last said
+/// so, so a worker on a computer that is away keeps its icon.
+fn server_machine(server_id: &str) -> Option<String> {
+    if server_id.is_empty() {
+        return None;
+    }
+    let connected = PUBLISHED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
         .and_then(|published| published.machines_by_server.get(server_id).cloned());
-    let Some(machine) = machine else {
-        return PLAIN;
-    };
+    #[cfg(not(ghostex_web))]
+    let connected = connected.or_else(|| crate::app::gx_store::saved_machine_of_server(server_id));
+    connected
+}
+
+/// The icon and full name of a computer in the sidebar, while it lists more than one.
+fn listed_computer(machine_id: &str) -> Option<(ComputerGlyph, String)> {
     COMPUTER_ICONS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
-        .and_then(|icons| icons.get(&machine).copied())
-        .unwrap_or(PLAIN)
+        .and_then(|icons| icons.get(machine_id).cloned())
+}
+
+/// The icon and full name of the computer a Workers row runs on, while there is more than one:
+/// `server_id` names it, and is empty for the computer the coordinator's own chat runs on
+/// (`machine_id`). `None` with a single computer.
+///
+/// CDXC:Coordinators 2026-12-24 DECISION:
+/// User, of a Workers list where only the worker on another computer had an icon: "weird we dont show the machine icon for each of these". Every row shows the icon of the computer it runs on, the coordinator's own included, while more than one computer is in the sidebar.
+pub(crate) fn worker_computer(
+    server_id: &str,
+    machine_id: &str,
+) -> Option<(ComputerGlyph, String)> {
+    if server_id.is_empty() {
+        listed_computer(machine_id)
+    } else {
+        server_machine(server_id).and_then(|machine| listed_computer(&machine))
+    }
+}
+
+/// A computer that has a Ghostex AI.
+#[derive(Clone, Debug)]
+pub(crate) struct GhostexAiComputer {
+    pub(crate) machine_id: String,
+    pub(crate) name: String,
+    /// What it does (gx-core `ghostex_ai_activity`).
+    pub(crate) activity: Option<TileStatus>,
+    /// Its computer is not connected, so its Ghostex AI can't be opened now.
+    pub(crate) offline: bool,
+}
+
+impl GhostexAiComputer {
+    /// What it wants the user for, never its work (gx-core `ghostex_ai_status`).
+    pub(crate) fn status(&self) -> Option<TileStatus> {
+        self.activity
+            .filter(|status| *status != TileStatus::Working)
+    }
+}
+
+/// Whether what [`ghostex_ai_computers`] reads moved since this was last asked: the pills that draw
+/// it are drawn again (`gx_store_publish_session_directory`).
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn take_ghostex_ai_moved() -> bool {
+    PUBLISHED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_mut()
+        .is_some_and(|published| std::mem::take(&mut published.ghostex_ai_moved))
+}
+
+/// The computers that have a Ghostex AI, offline ones included: what the where pill of a Ghostex AI
+/// chat switches between (native_chat/where_pill.rs). Empty with a single one.
+pub(crate) fn ghostex_ai_computers() -> Vec<GhostexAiComputer> {
+    let machines = PUBLISHED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .map(|published| published.ghostex_ai.clone())
+        .unwrap_or_default();
+    let named: Vec<GhostexAiComputer> = machines
+        .into_iter()
+        .filter_map(|(machine_id, activity, offline)| {
+            listed_computer(&machine_id).map(|(_, name)| GhostexAiComputer {
+                machine_id,
+                name,
+                activity,
+                offline,
+            })
+        })
+        .collect();
+    if named.len() > 1 { named } else { Vec::new() }
 }
 
 /// The icon of the computer a chat on `machine_id` runs on (this computer's for
 /// [`ghostex_gx_core::LOCAL_MACHINE_ID`]), the one its computer tab draws, else the plain computer.
-pub(crate) fn machine_icon(machine_id: &str) -> &'static str {
-    const PLAIN: &str = "titlebar/device-desktop.svg";
+pub(crate) fn machine_icon(machine_id: &str) -> ComputerGlyph {
     if machine_id == ghostex_gx_core::LOCAL_MACHINE_ID {
-        return this_computer_icon().unwrap_or(PLAIN);
+        return this_computer_icon().unwrap_or(ComputerGlyph::PLAIN);
     }
-    COMPUTER_ICONS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_ref()
-        .and_then(|icons| icons.get(machine_id).copied())
-        .unwrap_or(PLAIN)
+    listed_computer(machine_id).map_or(ComputerGlyph::PLAIN, |(icon, _)| icon)
+}
+
+/// [`machine_icon`], with a server for another computer whose icon is not known, so it never reads
+/// as this one.
+pub(crate) fn place_icon(machine_id: &str) -> ComputerGlyph {
+    let icon = machine_icon(machine_id);
+    if icon == ComputerGlyph::PLAIN && machine_id != ghostex_gx_core::LOCAL_MACHINE_ID {
+        ComputerGlyph::bare("titlebar/computers/server.svg")
+    } else {
+        icon
+    }
 }
 
 /// The id the computer tabs and marks key a machine by.
@@ -171,8 +274,14 @@ fn machine_label(machine: &MachineId, tabs: &[MachineTabInput]) -> String {
 
 /// Rebuilds the list from the store when a machine's rows moved, for the chat host to pick up.
 /// `tabs` names each machine for the composer's `+` picker, which offers sessions on the other
-/// connected computers (`session_mentions.rs` in gx-chat-core).
-pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
+/// connected computers (`session_mentions.rs` in gx-chat-core). `changed` are the sessions that
+/// moved since the last call, `None` where the host can't say. Returns how long to wait before
+/// calling again, when what moved can wait for more (`LIVE_FIELDS_WAIT`).
+pub(crate) fn publish(
+    store: &PresentationStore,
+    tabs: &[MachineTabInput],
+    changed: Option<&[SessionKey]>,
+) -> Option<Duration> {
     let mut published = PUBLISHED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -180,6 +289,7 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
     if current.revision > 0 {
         let mut iter = current.built_from.iter();
         let mut unchanged = true;
+        let mut only_rows = true;
         for (machine, _) in store.machines() {
             let Some(loaded) = store.loaded(machine) else {
                 continue;
@@ -187,23 +297,35 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
             let Some((prev_machine, prev_rev, prev_count, prev_label, prev_shown, prev_server)) =
                 iter.next()
             else {
-                unchanged = false;
+                only_rows = false;
                 break;
             };
             if prev_machine != machine
-                || *prev_rev != loaded.revision
                 || *prev_count != loaded.session_count()
                 || prev_label.as_str() != machine_label_str(machine, tabs)
                 || *prev_shown
                     != ghostex_gx_core::unified_sidebar::unified_shows_machine(store, machine)
                 || prev_server.as_str() != loaded.server_id.as_str()
             {
-                unchanged = false;
+                only_rows = false;
                 break;
             }
+            unchanged &= *prev_rev == loaded.revision;
         }
-        if unchanged && iter.next().is_none() {
-            return;
+        only_rows &= iter.next().is_none();
+        if only_rows && unchanged {
+            return None;
+        }
+        let waits = current
+            .built_at
+            .and_then(|at| LIVE_FIELDS_WAIT.checked_sub(at.elapsed()));
+        if let Some(waits) = waits.filter(|_| only_rows)
+            && let Some(changed) = changed
+            && changed
+                .iter()
+                .all(|key| named_as_before(store, tabs, &current.sessions, key))
+        {
+            return Some(waits);
         }
     }
     drop(published);
@@ -223,8 +345,9 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
         .collect();
     let mut sessions = Vec::new();
     let mut machines_by_server = std::collections::HashMap::new();
-    for (machine, _) in store.machines() {
-        let Some(loaded) = store.loaded(machine) else {
+    let mut ghostex_ai = Vec::new();
+    for (machine, entry) in store.machines() {
+        let Some(loaded) = entry.loaded() else {
             continue;
         };
         if !loaded.server_id.is_empty() {
@@ -236,60 +359,31 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
         // The Unified sidebar's test: a computer whose rows are a kept copy, or whose stream is
         // down, shows no cards, and the `+` picker offers none of its sessions.
         let offline = !ghostex_gx_core::unified_sidebar::unified_shows_machine(store, machine);
-        for session in loaded.server_sessions() {
-            sessions.push(KnownSession {
-                global_ref: if loaded.server_id.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "{}:{}:{}",
-                        loaded.server_id, session.project_id, session.session_id
-                    )
-                },
-                project_id: session.project_id.clone(),
-                session_id: session.session_id.clone(),
-                title: row_title(session),
-                agent_id: session.agent_id.clone().unwrap_or_default(),
-                agent_name: session.agent_name.clone().unwrap_or_default(),
-                // The same test as the sidebar's crown (`is_coordinator` in gx-core's rows).
-                coordinator: session.coordinator_role.as_deref() == Some("coordinator"),
-                main_coordinator: session.is_main_coordinator,
-                // The phone's `isCoordinatorWorker`: started or linked by a coordinator, and no
-                // coordinator itself (gx-chat-core `extras::agent_message_bubbles`).
-                coordinator_worker: session.coordinator_role.as_deref() != Some("coordinator")
-                    && (session.started_by_coordinator
-                        || session
-                            .coordinator_session_id
-                            .as_deref()
-                            .is_some_and(|id| !id.trim().is_empty())),
-                // The composer's `+` picker shows each session's state, newest first.
-                activity: session.activity.as_str().to_string(),
-                // A released Native chat reads like any idle chat (CDXC:SessionSleep 2026-11-27 in gx-core selectors.rs).
-                lifecycle_state: if session.non_cli_mode
-                    && session.lifecycle_state == ghostex_gx_protocol::LifecycleState::Sleeping
-                {
-                    "running".to_string()
-                } else {
-                    session.lifecycle_state.as_str().to_string()
-                },
-                active_at: session
-                    .meaningful_activity_at
-                    .clone()
-                    .or_else(|| session.last_active_at.clone())
-                    .unwrap_or_default(),
-                computer: computer.clone(),
-                project_name: loaded
-                    .project(&session.project_id)
-                    .map(|project| project.title.trim().to_string())
-                    .unwrap_or_default(),
+        let listed_twice = machine.remote_id().is_some_and(|id| {
+            tabs.iter()
+                .any(|tab| tab.machine_id == id && tab.this_computer)
+        });
+        if !listed_twice && loaded.projects().iter().any(|project| project.is_home) {
+            ghostex_ai.push((
+                machine_key(machine).to_string(),
+                ghostex_gx_core::ghostex_ai_activity(store, machine).filter(|_| !offline),
                 offline,
-            });
+            ));
         }
+        sessions.extend(loaded.server_sessions().map(|session| {
+            let main = entry.is_main_coordinator(session);
+            known_session(loaded, session, main, &computer, offline)
+        }));
     }
     let mut published = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
     let current = published.get_or_insert_with(Published::default);
     current.built_from = built_from;
+    current.built_at = Some(Instant::now());
     current.machines_by_server = machines_by_server;
+    if current.ghostex_ai != ghostex_ai {
+        current.ghostex_ai = ghostex_ai;
+        current.ghostex_ai_moved = true;
+    }
     current.home_server = store
         .loaded(&MachineId::Local)
         .map(|loaded| loaded.server_id.clone())
@@ -300,6 +394,93 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
         }
         current.sessions = Arc::new(sessions);
         current.revision += 1;
+    }
+    None
+}
+
+/// Whether the published list names this session the way the store does now.
+fn named_as_before(
+    store: &PresentationStore,
+    tabs: &[MachineTabInput],
+    published: &[KnownSession],
+    key: &SessionKey,
+) -> bool {
+    let Some(loaded) = store.loaded(&key.machine) else {
+        return false;
+    };
+    let Some(session) = loaded.server_session(&key.project_id, &key.session_id) else {
+        return false;
+    };
+    let main = store
+        .machine(&key.machine)
+        .is_some_and(|entry| entry.is_main_coordinator(session));
+    let now = known_session(
+        loaded,
+        session,
+        main,
+        machine_label_str(&key.machine, tabs),
+        false,
+    );
+    published.iter().any(|before| {
+        before.session_id == now.session_id
+            && before.global_ref == now.global_ref
+            && KnownSession::same_names(std::slice::from_ref(before), std::slice::from_ref(&now))
+    })
+}
+
+fn known_session(
+    loaded: &ghostex_gx_core::LoadedPresentation,
+    session: &ghostex_gx_core::protocol::PresentationSession,
+    main_coordinator: bool,
+    computer: &str,
+    offline: bool,
+) -> KnownSession {
+    KnownSession {
+        global_ref: if loaded.server_id.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "{}:{}:{}",
+                loaded.server_id, session.project_id, session.session_id
+            )
+        },
+        project_id: session.project_id.clone(),
+        session_id: session.session_id.clone(),
+        title: row_title(session),
+        agent_id: session.agent_id.clone().unwrap_or_default(),
+        agent_name: session.agent_name.clone().unwrap_or_default(),
+        // The same test as the sidebar's crown (`is_coordinator` in gx-core's rows).
+        coordinator: session.coordinator_role.as_deref() == Some("coordinator"),
+        main_coordinator,
+        // The phone's `isCoordinatorWorker`: started or linked by a coordinator, and no
+        // coordinator itself (gx-chat-core `extras::agent_message_bubbles`).
+        coordinator_worker: session.coordinator_role.as_deref() != Some("coordinator")
+            && (session.started_by_coordinator
+                || session
+                    .coordinator_session_id
+                    .as_deref()
+                    .is_some_and(|id| !id.trim().is_empty())),
+        // The composer's `+` picker shows each session's state, newest first.
+        activity: session.activity.as_str().to_string(),
+        // A released Native chat reads like any idle chat (CDXC:SessionSleep 2026-11-27 in gx-core selectors.rs).
+        lifecycle_state: if session.non_cli_mode
+            && session.lifecycle_state == ghostex_gx_protocol::LifecycleState::Sleeping
+        {
+            "running".to_string()
+        } else {
+            session.lifecycle_state.as_str().to_string()
+        },
+        active_at: session
+            .meaningful_activity_at
+            .clone()
+            .or_else(|| session.last_active_at.clone())
+            .unwrap_or_default(),
+        computer: computer.to_string(),
+        project_name: loaded
+            .project(&session.project_id)
+            .map(|project| project.title.trim().to_string())
+            .unwrap_or_default(),
+        offline,
     }
 }
 

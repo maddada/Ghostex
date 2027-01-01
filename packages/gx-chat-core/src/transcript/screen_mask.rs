@@ -120,6 +120,9 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         loading_earlier,
         final_ids,
         answered_pages,
+        page_answered_at,
+        page_sent_at,
+        page_answer,
         answers_below,
         withdrawn_pages,
         page_open_questions,
@@ -138,6 +141,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         composer_placeholder,
         composer_next_message,
         draft_kept_on_device,
+        hands_off: _,
         send_will_queue: _,
         send_blocked_reason,
         send_hold_reason,
@@ -154,7 +158,6 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         pending_attachments,
         incoming_draft,
         saved_draft_pill,
-        compact_hint,
         compact_before_send,
         clear_armed,
         native_switch,
@@ -168,6 +171,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         side_chat,
         ghostex_skills,
         question_card,
+        safety_stop,
         async_questions,
         question_forms,
         resource_modal,
@@ -217,12 +221,16 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         relayed_approvals,
         approval_in_dock,
         inbox_reply_in_chat,
+        answers_go_in_chat,
+        answers_in_box,
         agent_message_bubbles,
         work_cards,
         work_ask_tags,
         work_dock,
+        inbox_past,
         work_asks_settled,
         question_states,
+        reply_cards,
         background_tasks_panel,
         chat_pills,
         view_chips,
@@ -248,6 +256,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         chat_look,
         reply_sender,
         quiet_view,
+        reply_folds,
         summary_mode,
         view_level,
         collapse_page_cards,
@@ -285,6 +294,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         pending_attachments,
         notice_visible,
         inbox_reply_in_chat,
+        answers_go_in_chat,
         agent_message_bubbles,
         rewind_available,
         rewind_enabled,
@@ -301,12 +311,17 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
     );
     // Ids and page lists the renderers match on.
     let _ = (
+        reply_folds,
+        answers_in_box,
         retired_async_question_ids,
         agent,
         agent_session_id,
         session_agent_id,
         final_ids,
         answered_pages,
+        page_answered_at,
+        page_sent_at,
+        page_answer,
         answers_below,
         page_open_questions,
         later_questions,
@@ -435,7 +450,6 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
     );
     part(kept, "suggestions", &[], suggestions, &mut twins);
     part(kept, "savedDraftPill", &[], saved_draft_pill, &mut twins);
-    part(kept, "compactHint", &[], compact_hint, &mut twins);
     part(
         kept,
         "compactBeforeSend",
@@ -470,6 +484,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
     );
     part(kept, "ghostexSkills", &["name"], ghostex_skills, &mut twins);
     part(kept, "questionCard", &["drafts"], question_card, &mut twins);
+    part(kept, "safetyStop", &[], safety_stop, &mut twins);
     part(
         kept,
         "asyncQuestions",
@@ -627,7 +642,9 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         work_dock,
         &mut twins,
     );
+    part(kept, "inboxPast", &["word"], inbox_past, &mut twins);
     part(kept, "questionStates", &[], question_states, &mut twins);
+    part(kept, "replyCards", &[], reply_cards, &mut twins);
     part(
         kept,
         "backgroundTasksPanel",
@@ -928,7 +945,10 @@ fn holds_objects(entry: &Value) -> bool {
 fn is_action_payload(name: &str, entry: &Value) -> bool {
     match name {
         "action" | "payload" => entry.is_object(),
-        "command" => entry.get("type").is_some_and(Value::is_string),
+        // An approval card's `approvalWhy` names its presses (questions/approval_why.rs).
+        "command" | "stopCommand" | "confirmCommand" | "cancelCommand" | "settingsCommand" => {
+            entry.get("type").is_some_and(Value::is_string)
+        }
         _ => false,
     }
 }
@@ -1176,9 +1196,13 @@ fn spans_outside(text: &str, kept: impl Fn(&str) -> Vec<Range<usize>>) -> Vec<Ma
 /// anything else as chat.
 fn mask_field_text(command: bool, text: &str) -> Cow<'_, str> {
     if command {
-        mask_command_text(text)
-    } else {
-        mask_chat_text(text)
+        return mask_command_text(text);
+    }
+    // A waiting message draws gxserver's sentence in many places (its row, its bubble's card, an
+    // answered question), and no known value holds the name of an account that is gone.
+    match crate::questions::removed_account::unnamed_sentence(text) {
+        Some(unnamed) => Cow::Owned(mask_chat_text(&unnamed).into_owned()),
+        None => mask_chat_text(text),
     }
 }
 

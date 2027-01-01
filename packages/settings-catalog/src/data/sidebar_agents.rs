@@ -324,4 +324,11 @@ pub const DEFAULT_SIDEBAR_AGENTS: J = J::Arr(&[
         ("icon", J::Str("dsh")),
         ("name", J::Str("DeepSeek Harness")),
     ]),
+    J::Obj(&[
+        ("agentId", J::Str("neon-hub")),
+        ("command", J::Str("opencode")),
+        ("hiddenByDefault", J::Bool(true)),
+        ("icon", J::Str("neon")),
+        ("name", J::Str("Neon Hub")),
+    ]),
 ]);

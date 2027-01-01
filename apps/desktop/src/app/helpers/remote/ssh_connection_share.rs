@@ -13,8 +13,17 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::app::helpers::os_cli::process_and_constants::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::ssh_exec::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::types::*;
+use crate::prelude::*;
 
 /// ssh binds `<ControlPath>.<16 random characters>` before renaming it into place, and a Unix
 /// socket path holds 104 bytes on macOS (108 on Linux) including its terminator.
@@ -353,8 +362,9 @@ pub(crate) fn gpui_remote_ssh_reuse_control_socket(
         .then(|| gpui_remote_ssh_config_control_path(result.stdout.as_str()))
         .flatten()
     else {
-        return Err(format!(
-            "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect."
+        return Err(ghostex_i18n::tr_args(
+            "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect. Or turn off \"Reuse an existing SSH connection\" in Settings > Devices (open this computer, then Power User Flags).",
+            &[("target", target.as_str())],
         ));
     };
     match gpui_remote_ssh_control_socket_problem(socket.as_path(), unsafe { libc::geteuid() }) {

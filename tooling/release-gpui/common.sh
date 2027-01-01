@@ -54,16 +54,19 @@ release_gpui_sha256() {
 	fi
 }
 
+# CDXC:Release 2026-12-26 WHY: enforce per-download size ceilings on every platform
+# from tooling/release-gpui/size-budgets.json instead of the stale 300 MiB macOS-only DMG check.
+# The 2 MB per-release growth check runs at publish time (assemble.mjs, amend-existing.mjs)
+# once the previous stable release's sizes are compared.
+release_gpui_assert_size_budget() {
+	local file="$1"
+	local script_dir
+	script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+	node "$script_dir/size-guard.mjs" check-file "$file"
+}
+
 release_gpui_assert_dmg_budget() {
-	local dmg="$1"
-	local budget_bytes=$((300 * 1024 * 1024))
-	local size_bytes
-	size_bytes="$(stat -f '%z' "$dmg")"
-	if ((size_bytes > budget_bytes)); then
-		echo "Release DMG exceeds the 300 MiB bundle budget: $size_bytes bytes ($dmg)" >&2
-		exit 1
-	fi
-	printf 'Release DMG size: %.1f MiB / 300.0 MiB budget\n' "$(awk -v bytes="$size_bytes" 'BEGIN { print bytes / 1048576 }')"
+	release_gpui_assert_size_budget "$1"
 }
 
 # CDXC:Release 2026-08-13:
@@ -190,8 +193,11 @@ release_gpui_linux_rpm_arch() {
 # and ghostex://. Unregister the app before detaching, while its path still resolves. Best effort.
 release_gpui_forget_mounted_app() {
 	local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-	[[ -x "$lsregister" && -d "$1/Ghostex.app" ]] || return 0
-	"$lsregister" -u "$1/Ghostex.app" >/dev/null 2>&1 || true
+	[[ -x "$lsregister" ]] || return 0
+	local app
+	for app in "$1/Ghostex.app" "$1/Install Ghostex.app"; do
+		[[ ! -d "$app" ]] || "$lsregister" -u "$app" >/dev/null 2>&1 || true
+	done
 }
 
 release_gpui_require_command() {

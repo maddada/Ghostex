@@ -1,6 +1,14 @@
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::add_project_dialog::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::model::app_modal_kind::*;
+use crate::prelude::*;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
     pub(crate) fn open_gpui_remote_gxserver_install_modal(
@@ -276,23 +284,16 @@ impl GhostexGpuiApp {
                         Some(machine_id) => gpui_remote_scoped_project_id(machine_id, &project_id),
                         None => project_id,
                     };
-                    // CDXC:TranscriptExport 2026-10-25 WHY: a project added for a handoff
-                    // gets the handed-off session; activating it would also start its default one.
-                    if !this.git_export_add_project_waiting() {
-                        match &new_project {
-                            Some(choice) => {
-                                this.gx_store_activate_new_project(
-                                    &scoped_project_id,
-                                    choice.start.clone(),
-                                    cx,
-                                );
-                            }
-                            None => {
-                                this.dispatch_gpui_menu_bar_project_activation(
-                                    &scoped_project_id,
-                                    cx,
-                                );
-                            }
+                    match &new_project {
+                        Some(choice) => {
+                            this.gx_store_activate_new_project(
+                                &scoped_project_id,
+                                choice.start.clone(),
+                                cx,
+                            );
+                        }
+                        None => {
+                            this.dispatch_gpui_menu_bar_project_activation(&scoped_project_id, cx);
                         }
                     }
                 }

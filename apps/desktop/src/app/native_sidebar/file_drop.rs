@@ -206,11 +206,16 @@ impl GhostexGpuiApp {
                 .or_default()
                 .extend(paths)
         });
-        let ready = self
+        // In Ghostex Flow the chat is in its strip, whatever tab Classic has of it.
+        let tabs = self
             .native_chat_views
-            .iter()
-            .filter(|(_, view)| view.read(cx).composer_ready)
-            .map(|(session_id, _)| *session_id)
+            .values()
+            .filter(|_| !self.islands_on());
+        let ready = tabs
+            .chain(self.island_chat_views())
+            .map(|view| view.read(cx))
+            .filter(|view| view.composer_ready)
+            .map(|view| view.config.shell_session_id)
             .find(|session_id| {
                 self.workspace_terminal_session_key(*session_id)
                     .is_some_and(|key| key.to_sidebar_session_id() == sidebar_session_id)
@@ -236,10 +241,8 @@ impl GhostexGpuiApp {
             return;
         };
         let Some(view) = self
-            .native_chat_views
-            .get(&session_id)
+            .native_chat_view_for_shell_session(session_id)
             .filter(|view| view.read(cx).composer_ready)
-            .cloned()
         else {
             return;
         };

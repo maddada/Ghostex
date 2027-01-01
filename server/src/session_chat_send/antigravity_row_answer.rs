@@ -73,6 +73,7 @@ pub(crate) fn antigravity_row_pick_on_screen(
 /// (`ANTIGRAVITY_APPROVAL_UNREAD` also answers a pick that arrives while the screen cannot be
 /// read: it used to be answered "The picker on screen no longer offers that option.", which was
 /// not the reason.)
+#[crate::one_copy]
 pub(crate) async fn answer_antigravity_row(
     target: &SessionChatSendTarget,
     pick: AntigravityRowPick,

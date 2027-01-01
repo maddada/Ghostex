@@ -19,18 +19,18 @@
 //!   click), so a Cmd+Z that waited for no text field to have focus would almost never arrive. The
 //!   root takes Undo in its capture phase instead (render/root.rs): while the notice shows and
 //!   nothing has been typed since the action, Cmd+Z undoes the list action; once a key is typed
-//!   (`sidebar_undo_note_key`), or after the 5 seconds, Cmd+Z is the text field's own Undo again,
+//!   (`sidebar_undo_note_key`), or once the notice's time is over, Cmd+Z is the text field's own Undo again,
 //!   so it never undoes something the user no longer sees or eats an edit they just made.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use ghostex_gx_core::{SidebarUndoStep, plan_sidebar_undo, sidebar_undo_title};
+use ghostex_gx_core::{SessionKey, SidebarUndoStep, plan_sidebar_undo, sidebar_undo_title};
 use serde_json::{Value, json};
 
 use crate::app::window::toast::{
-    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast,
+    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast, UndoClock,
 };
 
 /// How long the notice and Cmd+Z stay.
@@ -45,8 +45,11 @@ struct PendingUndo {
     steps: Vec<SidebarUndoStep>,
     /// A change to Ghostex Flow's lanes, which gxserver takes back (gx_store/flow_lanes.rs).
     lanes: Option<String>,
+    /// Its notice has words of its own, so no later action joins it.
+    alone: bool,
     last_at: Instant,
-    shown_at: Option<Instant>,
+    /// The notice's time, which is Cmd+Z's too; none is left before it shows.
+    clock: UndoClock,
     /// A key was typed since the action: Cmd+Z belongs to the text again.
     typed: bool,
 }
@@ -97,9 +100,10 @@ impl crate::GhostexGpuiApp {
         let row = step.sidebar_session_id.clone();
         let Some((id, title)) = STATE.with(|state| {
             let mut state = state.borrow_mut();
-            let merges = state.pending.as_ref().is_some_and(|pending| {
-                pending.lanes.is_none() && pending.last_at.elapsed() < MERGE_WINDOW
-            });
+            let merges = state
+                .pending
+                .as_ref()
+                .is_some_and(|pending| !pending.alone && pending.last_at.elapsed() < MERGE_WINDOW);
             if !merges {
                 state.next_id += 1;
                 let id = state.next_id;
@@ -107,8 +111,9 @@ impl crate::GhostexGpuiApp {
                     id,
                     steps: Vec::new(),
                     lanes: None,
+                    alone: false,
                     last_at: Instant::now(),
-                    shown_at: None,
+                    clock: UndoClock::default(),
                     typed: false,
                 });
             }
@@ -117,20 +122,94 @@ impl crate::GhostexGpuiApp {
             pending.last_at = Instant::now();
             // A tag on its own shows nothing until the Park or Snooze it rides with arrives.
             let title = sidebar_undo_title(&pending.steps)?;
-            pending.shown_at = Some(Instant::now());
             Some((pending.id, title))
         }) else {
             return;
         };
-        self.show_sidebar_undo(id, title, Some(row), cx);
+        self.show_sidebar_undo(id, title, None, Some(row), cx);
     }
 
-    /// The notice for a change to Ghostex Flow's lanes: `text` says what changed, `change` is what
-    /// gxserver knows it by.
-    pub(crate) fn lanes_undo_record(
+    /// Takes the "Closed" notice back when that Close did not happen. A notice that stands for more
+    /// than this one session keeps the rest.
+    pub(crate) fn sidebar_undo_drop_close(
         &mut self,
-        change: String,
+        session: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let left = STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            let pending = state.pending.as_mut()?;
+            let steps = pending.steps.len();
+            pending
+                .steps
+                .retain(|step| step.reopen.as_ref() != Some(session));
+            if pending.steps.len() == steps {
+                return None;
+            }
+            // Only a notice still on screen gets its words again.
+            let shown = !pending.clock.left().is_zero();
+            let title = sidebar_undo_title(&pending.steps).filter(|_| shown);
+            let row = pending.steps.last().map(|s| s.sidebar_session_id.clone());
+            let id = pending.id;
+            if pending.steps.is_empty() {
+                state.pending = None;
+            }
+            Some((id, title, row))
+        });
+        match left {
+            Some((id, Some(title), row)) => self.show_sidebar_undo(id, title, None, row, cx),
+            Some((_, None, _)) => self.remove_gpui_app_toast(TOAST_ID, cx),
+            None => {}
+        }
+    }
+
+    /// The notice for one drop, or a change to Ghostex Flow's lanes: `text` says what changed,
+    /// `stays` which chats could not go, and `lanes` is what gxserver knows a change of places by.
+    pub(crate) fn selection_undo_record(
+        &mut self,
+        steps: Vec<SidebarUndoStep>,
+        lanes: Option<String>,
         text: String,
+        stays: Option<String>,
+        row: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.record_one_undo(steps, lanes, text, stays, row, cx);
+    }
+
+    /// Runs actions that have one Undo together, recorded by the caller.
+    pub(crate) fn without_sidebar_undo(&mut self, run: impl FnOnce(&mut Self)) {
+        let before = STATE.with(|state| std::mem::replace(&mut state.borrow_mut().replaying, true));
+        run(self);
+        STATE.with(|state| state.borrow_mut().replaying = before);
+    }
+
+    /// The notice for a chat that went to another project (move_to_project.rs): `back` is the
+    /// message that takes it back, and `row` its row there.
+    pub(crate) fn moved_chat_undo_record(
+        &mut self,
+        back: Value,
+        text: String,
+        row: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let step = SidebarUndoStep {
+            sidebar_session_id: row.clone(),
+            title: String::new(),
+            verb: None,
+            reverse: vec![back],
+            reopen: None,
+        };
+        self.record_one_undo(vec![step], None, text, None, Some(row), cx);
+    }
+
+    /// One action with a notice of its own words.
+    fn record_one_undo(
+        &mut self,
+        steps: Vec<SidebarUndoStep>,
+        lanes: Option<String>,
+        text: String,
+        stays: Option<String>,
         row: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -140,45 +219,51 @@ impl crate::GhostexGpuiApp {
             let id = state.next_id;
             state.pending = Some(PendingUndo {
                 id,
-                steps: Vec::new(),
-                lanes: Some(change),
+                steps,
+                lanes,
+                alone: true,
                 last_at: Instant::now(),
-                shown_at: Some(Instant::now()),
+                clock: UndoClock::default(),
                 typed: false,
             });
             id
         });
-        self.show_sidebar_undo(id, text, row, cx);
+        self.show_sidebar_undo(id, text, stays, row, cx);
     }
 
-    /// `row` is the sidebar row the notice sits beside.
+    /// Shows the sidebar Undo toast above the bottom of the sidebar (or beside the rail when the
+    /// sidebar is hidden; CDXC:AppModal 2026-12-30 DECISION, Q3862 A).
     fn show_sidebar_undo(
         &mut self,
         id: u64,
         title: String,
-        row: Option<String>,
+        description: Option<String>,
+        _row: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let clock = STATE.with(|state| {
+            let state = state.borrow();
+            let pending = state.pending.as_ref().filter(|pending| pending.id == id);
+            pending.map(|pending| pending.clock.clone())
+        });
+        let clock = clock.unwrap_or_default();
         let app = cx.weak_entity();
         let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx: &mut gpui::App| {
             let _ = app.update(cx, |app, cx| app.run_sidebar_undo(Some(id), cx));
         });
-        match row {
-            Some(row) => self.app_toast_rows.insert(TOAST_ID.to_string(), row),
-            None => self.app_toast_rows.remove(TOAST_ID),
-        };
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 id: TOAST_ID.to_string(),
                 level: GpuiAppToastLevel::Success,
                 title,
-                description: None,
+                description,
                 copy_text: None,
                 action: Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
                     chat: gpui::WeakEntity::new_invalid(),
                     command: json!({ "sidebarUndo": id }),
                     label: None,
                     run: Some(run),
+                    clock,
                 }))),
                 loading: false,
                 persistent: false,
@@ -196,6 +281,7 @@ impl crate::GhostexGpuiApp {
         if modifiers.platform || modifiers.control {
             return;
         }
+        super::delete_chat::note_typed();
         STATE.with(|state| {
             if let Some(pending) = state.borrow_mut().pending.as_mut() {
                 pending.typed = true;
@@ -210,16 +296,24 @@ impl crate::GhostexGpuiApp {
         id: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        // Cmd+Z takes back what came last, a deleted chat (delete_chat.rs) or a list action.
+        if id.is_none()
+            && let Some(deleted_at) = super::delete_chat::undo_shown_at()
+            && STATE.with(|state| {
+                let state = state.borrow();
+                let listed = (state.pending.as_ref())
+                    .filter(|pending| !pending.typed && !pending.clock.left().is_zero());
+                listed.is_none_or(|pending| pending.last_at < deleted_at)
+            })
+        {
+            self.undo_deleted_chats(cx);
+            return true;
+        }
         let pending = STATE.with(|state| {
             let mut state = state.borrow_mut();
             let live = state.pending.as_ref().is_some_and(|pending| {
                 id.map_or_else(
-                    || {
-                        !pending.typed
-                            && pending.shown_at.is_some_and(|at| {
-                                at.elapsed() < Duration::from_millis(UNDO_SHOWN_MS)
-                            })
-                    },
+                    || !pending.typed && !pending.clock.left().is_zero(),
                     |id| pending.id == id,
                 )
             });
@@ -232,7 +326,7 @@ impl crate::GhostexGpuiApp {
             return false;
         };
         if let Some(change) = &pending.lanes {
-            self.gx_store_undo_flow_change(Some(change), cx);
+            self.gx_store_undo_chat_place(change, cx);
         }
         STATE.with(|state| state.borrow_mut().replaying = true);
         for step in pending.steps.iter().rev() {

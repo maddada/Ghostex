@@ -2,7 +2,7 @@
 //!
 //! CDXC:Security 2026-11-30 WHY:
 //! A Native chat's approval card in the session row (`agentActivity.sessionChatPrompt`) is a copy: the request itself waits in the chat's host, and an answer reaches it by `toolUseId`. The copy is written through routes other sessions can also reach, so a decision that read it could approve a request it never saw (Autopilot approved a `git push origin main` whose stored card said `ls`). Approval decisions read the request the agent is waiting on: Autopilot's rules judge the host's own request, and an answer that names the card it showed is checked against that request.
-//! SEE-ALSO: server/src/acp/host.rs (`report_activity_with_error`, which stores the copy), server/src/server/autopilot_answers.rs (`decide_prompt`), server/src/session_chat_send/answer_http.rs (`verify_answer_targets_shown_prompt`).
+//! SEE-ALSO: server/src/acp/host/endpoint.rs (`report_activity_with_error`, which stores the copy), server/src/server/autopilot_answers.rs (`decide_prompt`), server/src/session_chat_send/answer_http.rs (`verify_answer_targets_shown_prompt`).
 
 use serde_json::{json, Value};
 
@@ -19,9 +19,22 @@ pub(crate) enum HostRequest {
 /// BLOCKING (up to the channel's pickup timeout). The request this chat's Native host answers
 /// first, as a card built the way its activity report stores it.
 pub(crate) fn host_front_request(project_id: &str, session_id: &str) -> HostRequest {
-    let Some(state) = super::channel::channel_state(project_id, session_id) else {
-        return HostRequest::NoAnswer;
+    host_front_request_and_plan(project_id, session_id).0
+}
+
+/// BLOCKING. [`host_front_request`], and whether that chat is in Plan, from the same answer.
+pub(crate) fn host_front_request_and_plan(
+    project_id: &str,
+    session_id: &str,
+) -> (HostRequest, bool) {
+    let Some(state) = super::channel::channel_state_fresh(project_id, session_id) else {
+        return (HostRequest::NoAnswer, false);
     };
+    let in_plan = super::is_plan(state.get("nativeMode").and_then(Value::as_str));
+    (front_request_of(&state), in_plan)
+}
+
+fn front_request_of(state: &Value) -> HostRequest {
     match state
         .get("pendingPermission")
         .filter(|request| !request.is_null())
@@ -81,7 +94,7 @@ pub(crate) fn decision_prompt_setting(
 /// The host's `pendingPermission` (its `to_ghostex_prompt`) as a stored card: an approval is the
 /// tool and summary it reports, derived as `/api/ingestAgentHookEvent` derives them; a question
 /// is its questions.
-fn prompt_from_host_request(request: &Value) -> Option<SessionChatInteractivePrompt> {
+pub(super) fn prompt_from_host_request(request: &Value) -> Option<SessionChatInteractivePrompt> {
     let text = |key: &str| {
         request
             .get(key)

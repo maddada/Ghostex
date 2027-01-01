@@ -47,7 +47,7 @@ export function collabComponentIdentity(platform) {
   return {
     componentVersion,
     downloadTag: `collab-${componentVersion}`,
-    archiveName: platform ? `collab-${componentVersion}-${platform}.tar.gz` : undefined,
+    archiveName: platform ? `collab-${componentVersion}-${platform}.tar.xz` : undefined,
     artifactName: platform ? `collab-component-${platform}` : undefined,
   };
 }

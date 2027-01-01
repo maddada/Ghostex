@@ -51,6 +51,8 @@ pub(crate) struct WorktreeSessionCreateRequest {
     /// agent this create starts before `start-thread` links it (coordinators/launch_env.rs). Used
     /// for that start only, never stored.
     coordinator_thread_of: Option<String>,
+    /// Worktree sessions start before the route records their subworker link.
+    launch_as_subworker: bool,
     /// Optional standing role line persisted before the agent starts so Native Codex and hooks
     /// receive it on turn 1 (`agents/standing_role.rs`).
     standing_role: Option<String>,
@@ -62,6 +64,9 @@ pub(crate) struct PreparedWorktreeCheckout {
     /// False when an existing worktree was adopted: rollback must never remove a
     /// checkout this request did not create.
     pub(crate) created: bool,
+    /// Whether this request made `branch` too, so a rollback may delete it. A branch that was there
+    /// before may hold commits nobody pushed.
+    pub(crate) created_branch: bool,
     pub(crate) path: String,
 }
 
@@ -91,13 +96,22 @@ pub(crate) async fn handle_worktree_session_http(
     };
     let result = match endpoint_path.as_str() {
         "/api/createWorktreeSession" => {
-            match crate::acp::approval::guard_create_session_params(
-                &params,
-                caller.is_user_device(),
-                false,
-            ) {
-                Ok(params) => match place_worktree_session_create(state, params) {
-                    Ok(params) => create_worktree_session(state, &params).await,
+            // Read before the request is narrowed to the session's own params.
+            let makes_subworker = crate::agents::subworker_links::create_makes_subworker(&params);
+            match crate::acp::approval::guard_create_from(caller, &params, false) {
+                Ok(params) => match place_worktree_session_create(state, caller, params) {
+                    Ok(params) => {
+                        let opener = makes_subworker.then_some(caller);
+                        let created = create_worktree_session_for(state, &params, opener).await;
+                        if let Some(created) = created.as_ref().ok().filter(|_| makes_subworker) {
+                            note_created_subworker(state, caller, created);
+                        }
+                        // An agent's own worktree is not the user trying one.
+                        if created.is_ok() && caller.is_user_device() {
+                            crate::achievements::note(state, "room-of-its-own");
+                        }
+                        created
+                    }
                     Err(error) => Err(error.into()),
                 },
                 Err(error) => Err(error.into()),
@@ -119,10 +133,47 @@ pub(crate) async fn handle_worktree_session_http(
     }
 }
 
+/// Folds a session an agent opened under that agent's session (agents/subworker_links/).
+fn note_created_subworker(state: &AppState, caller: &crate::security::Principal, created: &Value) {
+    let (Some(project_id), Some(session_id)) =
+        (created["projectId"].as_str(), created["sessionId"].as_str())
+    else {
+        return;
+    };
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    note_subworker(state, &db, &repository, caller, project_id, session_id);
+}
+
+/// Records the subworker `caller` opened, when it opens subworkers, and republishes both rows.
+pub(crate) fn note_subworker(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    caller: &crate::security::Principal,
+    project_id: &str,
+    session_id: &str,
+) {
+    use crate::agents::subworker_links::{add_subworker_link, opener_for};
+    let Some(opener) = opener_for(db, repository, caller) else {
+        return;
+    };
+    let subworker = (project_id.to_string(), session_id.to_string());
+    if add_subworker_link(db, "", &subworker, &opener, "").unwrap_or(false) {
+        for (project_id, session_id) in [&subworker, &opener] {
+            let _ =
+                schedule_presentation_session_delta(state, db, repository, project_id, session_id);
+        }
+    }
+}
+
 /// `--path <folder>` added as a project, then the GBot-project rule (gbots/project.rs), before the
 /// checkout.
 fn place_worktree_session_create(
     state: &AppState,
+    caller: &crate::security::Principal,
     mut params: Map<String, Value>,
 ) -> std::result::Result<Map<String, Value>, DomainStateError> {
     let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -130,26 +181,52 @@ fn place_worktree_session_create(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    crate::gbots::add_create_project_path(state, &db, &repository, &mut params)?;
+    crate::claude_cloud::refuse_worktree_subworker(&db, &repository, caller, &params)?;
+    crate::gbots::add_create_project_path(state, &db, &repository, caller, &mut params)?;
     if let Some(project) = repository.get_project(&read_project_id(&params)?)? {
         crate::gbots::refuse_bot_project_create(&project, &params)?;
+        // Before the checkout: a session folder takes its parent's mark (`mark_like_parent`).
+        crate::agents::worker_folders::note_create(
+            state,
+            &db,
+            &repository,
+            caller,
+            &params,
+            &project,
+        )?;
     }
     Ok(params)
 }
 
+#[crate::one_copy]
 pub(crate) async fn create_worktree_session(
     state: &AppState,
     params: &Map<String, Value>,
 ) -> std::result::Result<Value, ProjectWorktreeOperationError> {
+    create_worktree_session_for(state, params, None).await
+}
+
+async fn create_worktree_session_for(
+    state: &AppState,
+    params: &Map<String, Value>,
+    opener: Option<&crate::security::Principal>,
+) -> std::result::Result<Value, ProjectWorktreeOperationError> {
     let context = resolve_project_worktree_operation_context(state, params)?;
-    let request = normalize_worktree_session_create_request(params)?;
+    let mut request = normalize_worktree_session_create_request(params)?;
+    request.launch_as_subworker = opener.is_some_and(|caller| {
+        let Ok(db) = open_gxserver_database(&state.paths) else {
+            return false;
+        };
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        crate::agents::subworker_links::opener_for(&db, &repository, caller).is_some()
+    });
     // An existing worktree runs no setup, so it needs no yes.
     if request.existing_worktree_path.is_none() {
         refuse_untrusted_project_file(&context, params)?;
     }
     // A named account is checked against a current usage reading (accounts/launch.rs
     // `requested_account`) before the checkout, so a refused account leaves no worktree behind.
-    if request.agent_session_params.contains_key("account") {
+    if crate::accounts::named_by::names_account(&request.agent_session_params) {
         state.accounts.refresh(&state.paths.home_dir, false);
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
             code: "internalError",
@@ -190,6 +267,7 @@ pub(crate) async fn create_worktree_session(
                 "branch": prepared.branch,
                 "sessionId": session_id,
                 "worktreePath": prepared.path,
+                crate::coordinators::KNOWS_WORKER_WORDS: true,
             });
             if read_only {
                 created["readOnly"] = json!(true);
@@ -310,10 +388,20 @@ pub(crate) fn normalize_worktree_session_create_request(
         crate::agents::codex_lean::LEAD_WORKER_KEY,
         // `start-thread --account <n> --user-named` (accounts/launch.rs `requested_account`).
         "accountUserNamed",
+        crate::accounts::named_by::BY_AGENT,
     ] {
         if params.get(key).and_then(Value::as_bool) == Some(true) {
             agent_session_params.insert(key.to_string(), Value::Bool(true));
         }
+    }
+    if let Some(models) = params
+        .get(crate::coordinators::THREAD_MODELS_KEY)
+        .filter(|models| models.is_object())
+    {
+        agent_session_params.insert(
+            crate::coordinators::THREAD_MODELS_KEY.to_string(),
+            models.clone(),
+        );
     }
     let standing_role = match params.get("standingRole") {
         Some(Value::Null) | None => None,
@@ -357,6 +445,15 @@ pub(crate) fn normalize_worktree_session_create_request(
             crate::coordinators::REMOTE_COORDINATOR_THREAD_OF_PARAM,
             crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY,
         ),
+        // The opener on another computer of a subworker (agents/subworker_links/remote.rs).
+        (
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[0],
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[0],
+        ),
+        (
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[1],
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[1],
+        ),
         // Which computer's agent started it (free_computers/slow.rs), written by the gate that
         // let the create in.
         (
@@ -398,6 +495,7 @@ pub(crate) fn normalize_worktree_session_create_request(
         first_prompt,
         start_from_origin: params.get("startFromOrigin").and_then(Value::as_bool) == Some(true),
         agent_session_params,
+        launch_as_subworker: false,
         coordinator_thread_of: params
             .get(crate::coordinators::COORDINATOR_THREAD_OF_PARAM)
             .and_then(Value::as_str)
@@ -414,6 +512,7 @@ path is never trusted as given: it has to appear in THIS project family's curren
 `git worktree list`, which is the same authority `openProjectWorktree` uses, so a
 renderer cannot point a session at an arbitrary directory.
 */
+#[crate::one_copy]
 pub(crate) async fn prepare_worktree_session_checkout(
     state: &AppState,
     context: &ProjectWorktreeOperationContext,
@@ -446,6 +545,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
         return Ok(PreparedWorktreeCheckout {
             branch,
             created: false,
+            created_branch: false,
             path: requested,
         });
     }
@@ -537,6 +637,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
             &PreparedWorktreeCheckout {
                 branch: branch.clone(),
                 created: true,
+                created_branch: true,
                 path: path.clone(),
             },
         )
@@ -552,6 +653,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
     let prepared = PreparedWorktreeCheckout {
         branch,
         created: true,
+        created_branch: true,
         path,
     };
 
@@ -564,6 +666,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
 
 /// The project's own `worktreeCommand`, run with the new (unregistered) worktree
 /// as cwd. A project without one resolves to a no-op inside the typed operation.
+#[crate::one_copy]
 pub(crate) async fn run_worktree_session_setup_command(
     context: &ProjectWorktreeOperationContext,
     worktree_path: &str,
@@ -685,6 +788,7 @@ independently useful: the checkout may exist without the branch being reachable,
 `git worktree add` may have left a registration behind, and the caller has
 already failed, so a cleanup failure must not replace the real error.
 */
+#[crate::one_copy]
 pub(crate) async fn rollback_worktree_session_checkout(
     context: &ProjectWorktreeOperationContext,
     prepared: &PreparedWorktreeCheckout,
@@ -711,7 +815,7 @@ pub(crate) async fn rollback_worktree_session_checkout(
     let _ =
         run_project_worktree_action(&context.projects, "prune", &context.parent_path, Map::new())
             .await;
-    if worktree_sessions::is_managed_worktree_branch(&prepared.branch) {
+    if prepared.created_branch && worktree_sessions::is_managed_worktree_branch(&prepared.branch) {
         let mut branch_params = Map::new();
         branch_params.insert("branch".to_string(), Value::String(prepared.branch.clone()));
         let _ = run_project_git_action(
@@ -1004,6 +1108,12 @@ pub(crate) fn create_and_start_worktree_session(
             Value::String(reference.clone()),
         );
     }
+    if request.launch_as_subworker {
+        start_params.insert(
+            crate::coordinators::WORKER_SESSION_PARAM.to_string(),
+            json!(true),
+        );
+    }
     if let Err(error) = dispatch_zmx_lifecycle_endpoint(
         &repository,
         "/api/startSessionProvider",
@@ -1183,6 +1293,7 @@ branch gxserver itself minted (`ghostex/<8hex>` or the `ghostex/<slug>` it was
 renamed to). Unlike `deleteWorktreeProject` it does not require the worktree to
 be a registered project, because Sidebar V2 never registers one.
 */
+#[crate::one_copy]
 pub(crate) async fn remove_session_worktree(
     state: &AppState,
     params: &Map<String, Value>,

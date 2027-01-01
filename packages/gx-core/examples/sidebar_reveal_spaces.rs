@@ -118,6 +118,7 @@ fn main() -> ExitCode {
     // Case 2: the second project is in a collection the first Space claims, and that collection is
     // hidden. The project is still drawn, and the section must stay where it is.
     let core = core_with(spaces_by_collection(), &["P2"]);
+    let collection_key = format!("local:{COLLECTION}");
     let mut inputs = base_inputs();
     inputs
         .ui
@@ -128,7 +129,7 @@ fn main() -> ExitCode {
         .ui
         .hidden_items
         .collection_keys
-        .push(format!("local:{COLLECTION}"));
+        .push(collection_key.clone());
     let view = SidebarViewModel::build_from_scratch(&core, &inputs, NOW_MS);
     check(
         "a hidden collection is dropped while its projects are drawn",
@@ -152,8 +153,9 @@ fn main() -> ExitCode {
     );
     check(
         "and its hidden collection is still the one to unhide",
-        plan.as_ref().is_some_and(|plan| plan.show_hidden),
-        format!("{:?}", plan.as_ref().map(|plan| plan.show_hidden)),
+        plan.as_ref()
+            .is_some_and(|plan| !plan.show_hidden && plan.show_again == [collection_key.clone()]),
+        format!("{:?}", plan.as_ref().map(|plan| &plan.show_again)),
     );
 
     seven_spaces(&check);

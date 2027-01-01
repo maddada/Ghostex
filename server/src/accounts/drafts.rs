@@ -44,6 +44,7 @@ pub(crate) fn rebuild_launch(
         "launchSettings": settings,
         "markedHandovers": marked("markedHandovers"),
         agents::codex_lean::COORDINATOR_THREAD_KEY: marked(agents::codex_lean::COORDINATOR_THREAD_KEY),
+        crate::coordinators::THREAD_MODELS_KEY: saved_flag(crate::coordinators::THREAD_MODELS_KEY),
     });
     let fresh = agents::create_agent_session_params_for_project(
         repository.db,
@@ -144,7 +145,7 @@ pub(crate) fn switch_in_live_provider(
         )
     });
     let is_acp = crate::acp::session_is_acp(session) || launched_acp.is_some();
-    let (typed_command, mut cleanup_paths) = if is_acp {
+    let (typed_command, cleanup_paths) = if is_acp {
         let (prepared, guard_files) = super::restart::prepare_non_cli_in_place_launch_command(
             &state.paths,
             &state.auth_token,
@@ -182,17 +183,15 @@ pub(crate) fn switch_in_live_provider(
     };
     let updated = agents::arm_launch_activity_suppression(repository, &session)?;
     crate::session_chat_send::cancel_session_chat_sends(project_id, session_id);
+    let (launch, on_step) = agents::DraftLaunchWatch::new();
     let completion = crate::session_chat_send::enqueue_session_write_sequence_with_completion(
         &updated,
         project_id,
         session_id,
         "draft-account-switch",
         agents::build_draft_agent_switch_steps(&typed_command),
-        None,
+        Some(on_step),
     )?;
-    // Disarm the early-error guard so the script and one-shot secret file self-unlink without
-    // racing `acp-host` startup; daemon startup sweep cleans up any crash leftovers.
-    cleanup_paths.disarm();
-    guard.finish_after(completion);
+    guard.finish_or_restart(&updated, completion, launch, cleanup_paths);
     Ok(())
 }

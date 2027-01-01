@@ -37,10 +37,16 @@ use gpui_component::tooltip::ManagedTooltipPlacement;
 
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::browser_profiles::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_toolbar_and_media::*;
 use crate::app::workspace_browser::browser_sign_ins_label;
-use crate::*;
+use crate::prelude::*;
 
 /// The logo of whose sign-ins a tab uses, in the Profile button's bottom right corner.
 const BROWSER_SIGN_INS_MARK_SIZE: f32 = 10.0;
@@ -203,7 +209,7 @@ impl GhostexGpuiApp {
         } else {
             None
         };
-        // A profile with an icon picked on Settings > Browser Profiles shows it instead of its
+        // A profile with an icon picked on Settings > Browser > Browser Profiles shows it instead of its
         // number, and the tooltip names the profile (CDXC:Browser 2026-12-06 at
         // `BrowserProfileModel`).
         let profile_icon = profile.and_then(|profile| self.browser_profiles.icon_glyph(profile));
@@ -250,7 +256,15 @@ impl GhostexGpuiApp {
             })
             .on_prepaint({
                 let trigger_bounds = trigger_bounds.clone();
-                move |bounds, _, _| trigger_bounds.set(Some(bounds))
+                let outside = matches!(action, BrowserToolbarAction::OpenExternally)
+                    .then(|| self.browser_outside_buttons.clone());
+                move |bounds, window, _| {
+                    trigger_bounds.set(Some(bounds));
+                    if let Some(buttons) = &outside {
+                        let here = gpui::Window::window_handle(window).window_id();
+                        buttons.borrow_mut().insert(pane_id, (here, bounds));
+                    }
+                }
             })
             .when(enabled, |this| {
                 this.hover(|this| {
@@ -354,8 +368,9 @@ impl GhostexGpuiApp {
                         .absolute()
                         .right(px(BROWSER_SIGN_INS_MARK_INSET))
                         .bottom(px(BROWSER_SIGN_INS_MARK_INSET))
+                        // A corner mark too small for the computer's letters; the tooltip names it.
                         .child(titlebar_svg_icon(
-                            mark.asset,
+                            mark.icon.asset,
                             BROWSER_SIGN_INS_MARK_SIZE,
                             titlebar_icon_hover_color(),
                         )),

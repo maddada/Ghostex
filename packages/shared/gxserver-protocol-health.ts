@@ -42,7 +42,7 @@ export type GxserverTailcatStateUpdate =
 /*
 CDXC:RemotePairing 2026-09-03:
 Remote access status (SSH access + Tailscale + this computer's identity) and
-the pairing codes shown in Settings → Remote. The structured pairing payloads
+the pairing codes shown in Settings → Devices. The structured pairing payloads
 come from `/api/remotePairingCode`, never from the raw sidecar token, so the
 QR can carry the user, ports, and the one-time pairing secret.
 */
@@ -185,9 +185,9 @@ export interface GxserverPairDeviceResult {
   computerName: string;
 }
 
-/** `/api/pairingStatus` and `/api/renewDeviceToken`: signed by the device key. */
+/** `/api/pairingStatus`, `/api/cancelPairing` and `/api/renewDeviceToken`: signed by the device key. */
 export interface GxserverSignedDeviceAsk {
-  /** `pendingId` (pairingStatus) or `deviceId` (renewDeviceToken). */
+  /** `pendingId` (pairingStatus, cancelPairing) or `deviceId` (renewDeviceToken). */
   pendingId?: string;
   deviceId?: string;
   timestampMs: number;
@@ -233,6 +233,8 @@ export interface GxserverServerHealthResponse extends GxserverMinimalHealthRespo
   serverId: GxserverServerId;
   startedAt: string;
   tools: readonly GxserverToolCapabilityStatus[];
+  /** Set while no thread is free for blocking work, so chats can't be read or sent. */
+  blockingPoolFullMs?: number;
 }
 
 export type GxserverToolName = 'zmx' | 'bd';

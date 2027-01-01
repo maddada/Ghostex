@@ -3,7 +3,10 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::prelude::*;
+#[cfg(target_os = "windows")]
+use crate::windows_terminal_backend;
 
 /*
 CDXC:Clipboard 2026-06-23-09:59:

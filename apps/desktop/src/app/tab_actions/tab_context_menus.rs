@@ -7,6 +7,8 @@ use gpui::Window;
 use crate::app::actions::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::open_outside::Closed;
+use crate::app::open_outside_notice::OutsideFrom;
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -16,33 +18,75 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if pane_id == crate::app::custom_links::CUSTOM_LINK_PAGE_PANE {
-            self.open_custom_link_page_externally();
+            self.open_custom_link_page_externally(cx);
             return;
         }
         let Some(tab) = self.browser_tabs.active_tab_for_pane(pane_id).cloned() else {
             return;
         };
-        self.open_browser_page_externally(&tab, cx);
+        let typed = self.typed_browser_address(pane_id, cx);
+        self.open_browser_tab_outside(&tab, OutsideFrom::Button, typed, cx);
     }
 
-    pub(crate) fn open_browser_page_externally(
+    /// The address typed in a pane that has no page yet.
+    pub(crate) fn typed_browser_address(
+        &self,
+        pane_id: BrowserPaneId,
+        cx: &gpui::App,
+    ) -> Option<String> {
+        let tab = self.browser_tabs.active_tab_for_pane(pane_id)?;
+        let web = |url: &str| url.starts_with("http://") || url.starts_with("https://");
+        if !tab.has_no_page() {
+            return None;
+        }
+        let input = self.browser_address_inputs.get(&pane_id)?;
+        normalize_address(input.read(cx).value().as_ref()).filter(|url| web(url))
+    }
+
+    /// Opens a tab of today's window in the default browser and closes it here
+    /// (CDXC:Browser 2026-12-27 DECISION in app/open_outside.rs).
+    pub(crate) fn open_browser_tab_outside(
         &mut self,
         tab: &BrowserTab,
+        from: OutsideFrom,
+        typed: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        match self.browser_tab_system_browser_url(&tab.url, tab.remote_machine_id.as_deref()) {
-            Ok(url) => {
-                let _ = gpui_open_external_http_url(&url);
-            }
-            Err(reason) => {
-                self.dispatch_gpui_app_modal_toast(
-                    "info",
-                    "Can't open this page in your browser",
-                    &reason,
-                    cx,
-                );
-            }
+        let (id, address) = (tab.id, tab.url.clone());
+        let mut tab = tab.clone();
+        if let Some(typed) = typed {
+            tab.url = typed;
         }
+        let project = self.browser_tabs_project_id.clone();
+        let page = self.browser_surfaces.get(&id).cloned();
+        let of = project.clone();
+        self.open_browser_page_externally(
+            &tab,
+            of,
+            from,
+            page.as_ref(),
+            cx,
+            move |this, window, cx| {
+                let at = |tabs: &BrowserTabModel| {
+                    tabs.tabs
+                        .iter()
+                        .any(|tab| tab.id == id && tab.url == address)
+                };
+                if this.browser_tabs_project_id == project {
+                    if at(&this.browser_tabs) {
+                        this.close_browser_tab(id, window, cx);
+                    }
+                } else if let Some(project) = &project
+                    && this
+                        .parked_browser_tabs_by_project
+                        .get(project)
+                        .is_some_and(at)
+                {
+                    this.close_parked_browser_tab(project, id, cx);
+                }
+                Closed::Done
+            },
+        );
     }
 
     pub(crate) fn show_browser_tab_context_menu(
@@ -91,6 +135,29 @@ impl GhostexGpuiApp {
                 browser_tab_id: Some(tab_id.0),
             }),
         );
+        menu = menu.menu_with_disabled(
+            ghostex_i18n::tr("Reopen Tab"),
+            !self
+                .browser_closed_tabs
+                .any(self.browser_tabs_project_id.as_deref()),
+            Box::new(ReopenClosedBrowserTab {
+                pane_id: pane_id.0,
+                tab_id: tab_id.0,
+            }),
+        );
+        if self
+            .browser_tabs
+            .tab(tab_id)
+            .is_some_and(|tab| !tab.has_no_page())
+        {
+            menu = menu.menu(
+                ghostex_i18n::tr("Duplicate Tab"),
+                Box::new(DuplicateBrowserTab {
+                    pane_id: pane_id.0,
+                    tab_id: tab_id.0,
+                }),
+            );
+        }
         /*
         CDXC:SidePanel 2026-12-03 DECISION:
         User: "i want ability to pop out just 1 tab of the side panel by right clicking the tab and
@@ -103,6 +170,20 @@ impl GhostexGpuiApp {
             .is_some_and(|tab| tab.state == BrowserTabState::Loaded)
         {
             menu = menu.menu("Pop Out", Box::new(PopOutBrowserTab { tab_id: tab_id.0 }));
+        }
+        if let Some(tab) = self
+            .browser_tabs
+            .tab(tab_id)
+            .filter(|tab| tab.muted || self.browser_surfaces.contains_key(&tab.id))
+        {
+            menu = menu.menu(
+                if tab.muted {
+                    TabSound::Muted.action()
+                } else {
+                    TabSound::Playing.action()
+                },
+                Box::new(ToggleBrowserTabMuted { tab_id: tab_id.0 }),
+            );
         }
         if self.browser_surfaces.contains_key(&tab_id) {
             menu = menu.menu(

@@ -29,7 +29,7 @@ skipped up front and the draft stays in the parked terminal, the documented
 loss-safe failure mode of this endpoint.
 */
 /// Whether the effective agent command transfers control to another user or host.
-fn session_chat_agent_command_is_user_hop(session: &Value) -> bool {
+pub(crate) fn session_chat_agent_command_is_user_hop(session: &Value) -> bool {
     let runtime_settings = session.get("runtimeSettings").and_then(Value::as_object);
     let launch_settings = session.get("launchSettings").and_then(Value::as_object);
     let command = runtime_settings

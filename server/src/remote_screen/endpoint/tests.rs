@@ -451,6 +451,7 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
             file_transfers: false,
             sound: false,
             clipboard_setting: Some(false),
+            shares_clipboard: true,
             mic: false,
             idle_timeout: std::time::Duration::from_secs(90),
             display: None,
@@ -498,6 +499,7 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
             file_transfers: true,
             sound: false,
             clipboard_setting: Some(false),
+            shares_clipboard: true,
             mic: false,
             idle_timeout: std::time::Duration::from_secs(90),
             display: None,
@@ -691,6 +693,40 @@ async fn locked_host_refuses_snapshot_windows_screenshot_input_and_confirms_lock
     .await;
     assert_eq!(st, StatusCode::LOCKED, "{inp}");
     assert_eq!(inp["error"], "remoteScreenLocked");
+
+    // A paired phone is refused like the app above, and another computer's grant as before.
+    for (endpoint, params) in [
+        (REMOTE_SCREEN_SCREENSHOT_ENDPOINT, json!({})),
+        (REMOTE_SCREEN_INPUT_ENDPOINT, json!({ "actions": [] })),
+    ] {
+        let (st, body) = call_endpoint(&state, &phone, endpoint, params.clone()).await;
+        assert_eq!(st, StatusCode::LOCKED, "{body}");
+        let other = Principal::Peer {
+            server_id: "S1".into(),
+            name: "Other".into(),
+            user_acted: None,
+        };
+        let (st, body) = call_endpoint(&state, &other, endpoint, params).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    }
+
+    // This computer's own agents pass the lock, only while they may use the screen.
+    let agent = Principal::Session {
+        project_id: "p1".into(),
+        session_id: "s1".into(),
+        role: crate::security::SessionRole::Agent,
+    };
+    assert!(windows::authorize_screen_caller(&paths, &agent, true, None).is_ok());
+    let shared = windows::authorize_screen_caller(&paths, &Principal::LocalAgent, true, None);
+    assert_eq!(shared.unwrap_err().0, StatusCode::LOCKED);
+    assert!(!access::lock_refuses(&paths, &Principal::LocalAgent));
+    assert!(!access::lock_refuses(&paths, &agent));
+    assert!(access::lock_refuses(&paths, &owner));
+    assert!(access::lock_refuses(&paths, &phone));
+    let off = tempfile::tempdir().unwrap();
+    let off = crate::paths::get_gxserver_paths(Some(off.path().to_owned()));
+    assert!(access::lock_refuses(&off, &Principal::LocalAgent));
+    assert!(access::lock_refuses(&off, &agent));
 
     // 6. Direct /api/remoteScreenLock confirms alreadyLocked without re-triggering OS lock.
     let (st, lock_resp) =

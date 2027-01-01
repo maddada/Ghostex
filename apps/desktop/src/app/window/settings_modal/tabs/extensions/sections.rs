@@ -4,10 +4,10 @@
 //! tabs/extensions/custom-view-cards.tsx (deleted 2026-10-01), sortable by drag).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonVariant, ReorderOptions, SizedButtonSize, SizedButtonVariant, icon, is_long_value,
-    reorder_handle, reorder_options, reorder_order, reorder_row, settings_button,
-    settings_list_item, settings_section, settings_sized_button, settings_square_button,
-    short_version, small_switch_control, tooltip_text,
+    ButtonVariant, ReorderOptions, RoomSide, SizedButtonSize, SizedButtonVariant, icon,
+    is_long_value, reorder_handle, reorder_options, reorder_order, reorder_row, room_for,
+    settings_button, settings_list_item, settings_section, settings_sized_button,
+    settings_square_button, short_version, small_switch_control, tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -24,6 +24,8 @@ use super::data::{
     official_switch_value, official_view_scope_key, scope_projects_and_spaces, titlebar_view_order,
     view_order_items, view_scope, view_scope_description,
 };
+use super::place::{INSTALLED_PLACE_LINE, extension_place, open_button, place_row, view_place};
+use super::still::CardList;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -34,6 +36,9 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 const GHOSTEX_EXTENSIONS_REPO_URL: &str = "https://github.com/maddada/ghostex-extensions";
+
+/// The Settings window's width under which Reinstall is only its icon, so the card's name has room.
+const REINSTALL_LABEL_FROM: f32 = 640.0;
 
 /// `SettingsSection plain` with `descriptionClassName='pb-2'`: the heading (and header actions)
 /// over content laid straight on the page. An empty `title` keeps only the description and actions:
@@ -46,7 +51,7 @@ pub(crate) fn plain_section(
     actions: Option<AnyElement>,
     body: AnyElement,
 ) -> AnyElement {
-    let title: SharedString = title.into();
+    let title = crate::app::window::native_modal_kit::tr_text(title);
     v_flex()
         .w_full()
         .gap(px(12.0))
@@ -126,6 +131,16 @@ impl Render for CustomViewDragView {
             .opacity(0.92)
             .child(self.title.clone())
     }
+}
+
+/// A card's switch with its Open button before it.
+pub(super) fn with_open(open: Option<AnyElement>, control: AnyElement) -> AnyElement {
+    h_flex()
+        .items_center()
+        .gap(px(10.0))
+        .children(open)
+        .child(control)
+        .into_any_element()
 }
 
 impl ExtensionsTab {
@@ -219,6 +234,14 @@ impl ExtensionsTab {
             .cloned();
         let mut groups: Vec<AnyElement> = Vec::new();
         let filter = self.page_filter(cx);
+        if self.page_tab(cx) == super::page_tabs::PageTab::PanelsMenus
+            && !self.store.read(cx).is_searching()
+            && !filter.is_active()
+        {
+            groups.extend(self.rail_off_group(p, cx));
+            let first = groups.is_empty();
+            groups.extend(self.header_pins_group(p, first, cx));
+        }
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md; Q3110, user: "fix all these too but make
         // sure ux makes sense after fix"; supersedes the greyed "Turn on X first" card): a card
         // whose required extension is off (for example, Bot automations without Bots)
@@ -321,7 +344,7 @@ impl ExtensionsTab {
                     "Buttons in the work area header and entries in the sidebar's and the rail's menus.",
                 ),
                 super::page_tabs::PageTab::Experimental => {
-                    ("", "Early features. Each one is off until you turn it on.")
+                    ("", "Early features. Most are off until you turn them on.")
                 }
                 // The tab above names a tab's only section, so it has no title of its own.
                 _ => ("", "Parts of Ghostex you can switch off."),
@@ -384,7 +407,9 @@ impl ExtensionsTab {
             title.clone(),
             enabled,
             blocked.is_some(),
-            blocked.map(|blocked| format!("Turn on {} first", blocked.title).into()),
+            blocked.map(|blocked| {
+                ghostex_i18n::tr_args("Turn on {title} first", &[("title", &blocked.title)]).into()
+            }),
             move |page: &mut Self, next, _window, cx| {
                 let store = page.store.clone();
                 let key = settings_key.clone();
@@ -402,7 +427,7 @@ impl ExtensionsTab {
         // `OFFICIAL_EXTENSION_RUNTIME_IDS`: the Code editor's component can be reinstalled.
         if extension.id == "code" {
             let status = runtime.clone().unwrap_or(Value::Null);
-            actions.push(self.reinstall_button(p, "code", &title, &status, cx));
+            actions.push(self.reinstall_button(p, "code", &title, &status, window, cx));
         }
         if scoped {
             let key = scope_key.clone();
@@ -427,8 +452,13 @@ impl ExtensionsTab {
             .and_then(|runtime| runtime["version"].as_str())
             .filter(|version| is_long_value(version))
         {
-            Some(version) if meta.is_empty() => format!("Version {version}"),
-            Some(version) => format!("{meta} · Version {version}"),
+            Some(version) if meta.is_empty() => {
+                ghostex_i18n::tr_args("Version {version}", &[("version", &version)])
+            }
+            Some(version) => format!(
+                "{meta} · {}",
+                ghostex_i18n::tr_args("Version {version}", &[("version", version)])
+            ),
             None => meta,
         };
         // While it is off, a card others need names them first (their cards hide until it is on).
@@ -439,24 +469,44 @@ impl ExtensionsTab {
             .collect();
         let description = if !enabled && !unlocks.is_empty() {
             format!(
-                "Needed for {}. {}",
-                unlocks.join(" and "),
-                extension.description
+                "{} {}",
+                ghostex_i18n::tr_args(
+                    "Needed for {names}.",
+                    &[(
+                        "names",
+                        &crate::app::window::settings_modal::fields::and_list(&unlocks)
+                    )]
+                ),
+                ghostex_i18n::tr(&extension.description)
             )
         } else {
             extension.description.clone()
         };
+        let place = enabled
+            .then(|| {
+                extension_place(self, &extension.id, cx)
+                    .or_else(|| (extension.placement == "view").then(|| view_place(&extension.id)))
+            })
+            .flatten();
+        // The ⋯ menu's panels say in their description that they open from it.
+        let extra = place
+            .as_ref()
+            .filter(|_| extension.placement != "titlebar-button")
+            .map(|(_, line)| place_row(p, line));
+        let open = place.map(|(message, _)| {
+            open_button(p, format!("official-{}-open", extension.id), message, cx)
+        });
         let card = grid_card(
             p,
             GridCardSpec {
                 id: SharedString::from(format!("official-{}", extension.id)),
                 icon: tabler_tile(p, official_icon(&extension.id), false),
-                control: Some(control.into_any_element()),
+                control: Some(with_open(open, control.into_any_element())),
                 leading: None,
                 title: extension.title.clone().into(),
                 badge: extension.badge.clone().map(Into::into),
                 description: description.into(),
-                extra: None,
+                extra,
                 scope_summary: scoped
                     .then(|| self.describe_scope(&scope_key, cx))
                     .flatten(),
@@ -471,11 +521,9 @@ impl ExtensionsTab {
                 toggle,
             },
         );
-        let wide = if scoped {
-            self.render_scope_editor_for(p, &scope_key, window, cx)
-        } else {
-            None
-        };
+        let wide = scoped
+            .then(|| self.render_scope_editor_for(p, &scope_key, window, cx))
+            .flatten();
         GridCell { card, wide }
     }
 
@@ -486,6 +534,7 @@ impl ExtensionsTab {
         plugin_id: &'static str,
         title: &str,
         runtime: &Value,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let status = runtime["status"].as_str();
@@ -498,10 +547,25 @@ impl ExtensionsTab {
             "Reinstall"
         };
         let reason: SharedString = if busy {
-            format!("{title} is being installed.").into()
+            ghostex_i18n::tr_args("{title} is being installed.", &[("title", &title)]).into()
         } else {
             "This build does not provide a reinstallable remote component.".into()
         };
+        if f32::from(window.viewport_size().width) < REINSTALL_LABEL_FROM {
+            return settings_square_button(
+                p,
+                SharedString::from(format!("official-{plugin_id}-reinstall")),
+                "modals/settings/refresh.svg",
+                None,
+                SizedButtonVariant::Outline,
+                24.0,
+                Some(label.into()),
+                busy || !available,
+                Some(reason),
+                move |page: &mut Self, _window, cx| page.reinstall_plugin(plugin_id, cx),
+                cx,
+            );
+        }
         settings_sized_button(
             p,
             SharedString::from(format!("official-{plugin_id}-reinstall")),
@@ -517,8 +581,8 @@ impl ExtensionsTab {
         )
     }
 
-    /// Extensions Store: the error banner, the loading and error states, and the Installed and
-    /// Available groups.
+    /// Extensions Store: the error banner, and the Installed and Available groups or, until they are
+    /// read, their skeletons (still.rs).
     pub(crate) fn render_store_section(
         &mut self,
         p: &SettingsPalette,
@@ -551,9 +615,11 @@ impl ExtensionsTab {
         let description = h_flex()
             .flex_wrap()
             .items_center()
-            .child("Extensions published to the\u{a0}")
+            .child(ghostex_i18n::tr("Extensions published to the\u{a0}"))
             .child(link)
-            .child("\u{a0}repo. Reviewed and tested by @maddada.")
+            .child(ghostex_i18n::tr(
+                "\u{a0}repo. Reviewed and tested by @maddada.",
+            ))
             .into_any_element();
         let body = self.render_store_list(p, window, cx);
         let from_folder = self.install_from_folder_button(p, cx);
@@ -565,6 +631,7 @@ impl ExtensionsTab {
             let description = div()
                 .child(ghostex_i18n::tr("Extensions you installed, and Collab, which Ghostex downloads when you turn it on."))
                 .into_any_element();
+            let description = self.said_or_unread(p, description, cx);
             return plain_section(p, "", description, Some(from_folder), body);
         }
         let title = if self.store.read(cx).is_searching() {
@@ -572,7 +639,76 @@ impl ExtensionsTab {
         } else {
             ""
         };
+        let description = self.said_or_unread(p, description, cx);
         plain_section(p, title, description, None, body)
+    }
+
+    fn try_again_button(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        settings_sized_button(
+            p,
+            "extensions-try-again",
+            "Try again",
+            Some("modals/settings/refresh.svg"),
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Xs,
+            self.browser.reading_again(),
+            None,
+            |page: &mut Self, _window, cx| page.try_again(cx),
+            cx,
+        )
+    }
+
+    /// What went wrong with something that was pressed here.
+    pub(super) fn render_error(&self, p: &SettingsPalette) -> Option<AnyElement> {
+        let error = self.browser.error.as_ref()?;
+        Some(error_banner(p, error.clone()))
+    }
+
+    /// Why the cards couldn't be read, in one line with Try again beside it; all of it in the
+    /// tooltip. `None` while they could.
+    pub(super) fn render_unread_line(
+        &self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let error = self.browser.read_error()?.clone();
+        let error = SharedString::from(crate::app::screenshot_mode::masked_string(error));
+        let words = div()
+            .id("extensions-unread")
+            .min_w_0()
+            .truncate()
+            .text_color(hsla(p.destructive))
+            .tooltip(tooltip_text(error.clone()))
+            .child(tr_text(error));
+        // Higher than a line of text, but the line doesn't get higher by it.
+        let button = div()
+            .flex_shrink_0()
+            .my(px(-4.0))
+            .child(self.try_again_button(p, cx));
+        let line = h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(px(8.0))
+            .child(words)
+            .child(button);
+        Some(line.into_any_element())
+    }
+
+    /// The grey line `said` that stands above the cards anyway, and in its room why they couldn't
+    /// be read again: that comes late and mustn't move them.
+    pub(super) fn said_or_unread(
+        &self,
+        p: &SettingsPalette,
+        said: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(unread) = self.render_unread_line(p, cx) else {
+            return said;
+        };
+        let said = div().w_full().min_w_0().child(said).into_any_element();
+        room_for(RoomSide::Start, Some(unread), vec![said]).into_any_element()
     }
 
     fn render_store_list(
@@ -582,44 +718,9 @@ impl ExtensionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut children: Vec<AnyElement> = Vec::new();
-        if let Some(error) = self.browser.error.clone() {
-            children.push(error_banner(p, error));
-        }
+        children.extend(self.render_error(p));
         children.extend(self.render_download_failure(p, cx));
-        if self.browser.loading && self.browser.catalog.is_none() {
-            children.push(empty_state(
-                p,
-                "modals/settings/puzzle.svg",
-                "Loading extensions…",
-                "Reading the installed registry and extension catalog.",
-                None,
-            ));
-        } else if let (Some(error), None) =
-            (self.browser.error.clone(), self.browser.catalog.as_ref())
-        {
-            let retry = settings_sized_button(
-                p,
-                "extensions-try-again",
-                "Try again",
-                Some("modals/settings/refresh.svg"),
-                None,
-                SizedButtonVariant::Outline,
-                SizedButtonSize::Sm,
-                false,
-                None,
-                |page: &mut Self, _window, cx| page.load_browser(cx),
-                cx,
-            );
-            children.push(empty_state(
-                p,
-                "modals/settings/puzzle.svg",
-                "Extensions unavailable",
-                error,
-                Some(retry),
-            ));
-        } else {
-            children.push(self.render_store_tab(p, window, cx));
-        }
+        children.push(self.render_store_tab(p, window, cx));
         v_flex()
             .w_full()
             .gap(px(12.0))
@@ -627,7 +728,7 @@ impl ExtensionsTab {
             .into_any_element()
     }
 
-    /// `StoreTab`: Installed, then Available.
+    /// `StoreTab`: Installed, then Available. What isn't read yet has skeletons, and no count.
     fn render_store_tab(
         &mut self,
         p: &SettingsPalette,
@@ -645,15 +746,25 @@ impl ExtensionsTab {
         if !installed_shown {
             installed_matches.clear();
         }
-        if !self.tab_shown(super::page_tabs::PageTab::Community, cx) {
+        let mut store_coming = Vec::new();
+        if self.tab_shown(super::page_tabs::PageTab::Community, cx) {
+            store_coming = self.cards_to_come(p, CardList::Community, None, cx);
+        } else {
             store_matches.clear();
         }
-        let collab = if installed_shown {
-            self.render_collab_group(p, &filter, columns, installed_matches.is_empty(), cx)
-        } else {
-            None
-        };
-        if installed_matches.is_empty() && store_matches.is_empty() && collab.is_none() {
+        let mut installed_coming = Vec::new();
+        let mut collab = None;
+        if installed_shown {
+            installed_coming = self.cards_to_come(p, CardList::Installed, None, cx);
+            let first = installed_matches.is_empty() && installed_coming.is_empty();
+            collab = self.render_collab_group(p, &filter, columns, first, cx);
+        }
+        let nothing_comes = installed_coming.is_empty() && store_coming.is_empty();
+        if installed_matches.is_empty()
+            && store_matches.is_empty()
+            && collab.is_none()
+            && nothing_comes
+        {
             return empty_state(
                 p,
                 super::super::super::fields::icon::SEARCH,
@@ -663,6 +774,10 @@ impl ExtensionsTab {
             );
         }
         let mut groups: Vec<AnyElement> = Vec::new();
+        if !installed_coming.is_empty() {
+            let grid = card_grid(installed_coming, None, columns);
+            groups.push(card_group(p, "Installed", None, true, grid));
+        }
         if !installed_matches.is_empty() {
             let mut cells = Vec::new();
             for index in &installed_matches {
@@ -681,6 +796,11 @@ impl ExtensionsTab {
             ));
         }
         groups.extend(collab);
+        if !store_coming.is_empty() {
+            let first = groups.is_empty();
+            let grid = card_grid(store_coming, None, columns);
+            groups.push(card_group(p, "Available", None, first, grid));
+        }
         if !store_matches.is_empty() {
             let mut cells = Vec::new();
             for index in &store_matches {
@@ -710,7 +830,7 @@ impl ExtensionsTab {
     ) -> AnyElement {
         let id = extension.id();
         let title = extension.title();
-        let pending = self.browser.pending.contains(&id);
+        let pending = self.browser.locked(&id);
         let key = extension_view_scope_key(&id);
         let icon_bytes = self.extension_icon(&id, &extension.icon(), cx);
         let has_source = self.has_transport(cx) && !extension.icon().is_empty();
@@ -758,6 +878,15 @@ impl ExtensionsTab {
             )
         };
         let (control, toggle) = control.into_row_parts();
+        let opens = extension.opens();
+        let open = opens.then(|| {
+            open_button(
+                p,
+                format!("installed-{id}-open"),
+                json!({ "type": "launchExtension", "extensionId": id }),
+                cx,
+            )
+        });
         let editing = self
             .scope_editor
             .as_ref()
@@ -778,20 +907,25 @@ impl ExtensionsTab {
             p,
             GridCardSpec {
                 badge: update_to
-                    .map(|version| SharedString::from(format!("Update to v{version}")))
+                    .map(|version| {
+                        SharedString::from(ghostex_i18n::tr_args(
+                            "Update to v{version}",
+                            &[("version", &version)],
+                        ))
+                    })
                     .or_else(|| is_new.then(|| SharedString::from("New"))),
                 id: SharedString::from(format!("installed-{id}")),
                 icon: extension_icon_tile(p, icon_bytes, has_source, false),
-                control: Some(control.into_any_element()),
+                control: Some(with_open(open, control.into_any_element())),
                 leading: None,
                 title: title.into(),
                 description: extension.description().into(),
-                extra: None,
+                extra: opens.then(|| place_row(p, INSTALLED_PLACE_LINE)),
                 scope_summary: self.describe_scope(&key, cx),
                 meta: [
                     extension.author(),
                     format!("v{}", extension.version()),
-                    extension.placement_label(),
+                    ghostex_i18n::tr(&extension.placement_label()).to_string(),
                 ]
                 .join(" · ")
                 .into(),
@@ -845,7 +979,7 @@ impl ExtensionsTab {
                 if *version == entry.version() {
                     "Up to date".to_string()
                 } else {
-                    format!("Installed v{version}")
+                    ghostex_i18n::tr_args("Installed v{version}", &[("version", &version)])
                 },
             ),
             None => {
@@ -876,7 +1010,10 @@ impl ExtensionsTab {
             }
         };
         let mut meta = vec![entry.author(), format!("v{}", entry.version())];
-        meta.extend(entry.categories().into_iter().take(1));
+        meta.extend(
+            (entry.categories().into_iter().take(1))
+                .map(|category| ghostex_i18n::tr(&category).to_string()),
+        );
         let open_name = name.clone();
         grid_card(
             p,
@@ -1032,7 +1169,10 @@ impl ExtensionsTab {
                 None,
                 SizedButtonVariant::Ghost,
                 24.0,
-                Some(SharedString::from(format!("Delete {name}"))),
+                Some(SharedString::from(ghostex_i18n::tr_args(
+                    "Delete {name}",
+                    &[("name", &name)],
+                ))),
                 false,
                 None,
                 move |page: &mut Self, window, cx| {
@@ -1125,7 +1265,10 @@ impl ExtensionsTab {
                 .justify_center()
                 .rounded(px(MODAL_RADIUS_CONTROL))
                 .hover(move |this| this.bg(hsla(hover)))
-                .tooltip(tooltip_text(format!("Reorder {name}")))
+                .tooltip(tooltip_text(ghostex_i18n::tr_args(
+                    "Reorder {name}",
+                    &[("name", &name)],
+                )))
                 .child(super::super::super::fields::settings_icon(
                     icon::GRIP_VERTICAL,
                     12.0,
@@ -1197,7 +1340,7 @@ fn runtime_meta(runtime: &Value) -> String {
         .as_str()
         .filter(|label| !label.is_empty())
     {
-        parts.push(label.to_string());
+        parts.push(super::super::general::web_runtime::component_status(label).to_string());
     }
     // A build id (the VS Code view's code-server) shows as its version number or not at all; the
     // card's info tooltip has it whole (long_value.rs).

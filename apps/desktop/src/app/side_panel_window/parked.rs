@@ -34,13 +34,15 @@ impl GhostexGpuiApp {
             }
         }
         for (project, runtime) in &self.parked_browser_runtimes_by_project {
+            let tabs = self.parked_browser_tabs_by_project.get(project);
             for (tab_id, surface) in &runtime.surfaces {
+                let crashed = tabs
+                    .and_then(|tabs| tabs.tab(*tab_id))
+                    .is_some_and(|tab| tab.runtime_crash.is_some());
                 // Broadcast mode keeps a covered page hidden (app/broadcast_cover.rs).
-                let visible = shown.contains(&(project.clone(), *tab_id))
-                    && !crate::app::broadcast_cover::browser_tab_covered_in(
-                        self.parked_browser_tabs_by_project.get(project),
-                        *tab_id,
-                    );
+                let visible = !crashed
+                    && shown.contains(&(project.clone(), *tab_id))
+                    && !crate::app::broadcast_cover::browser_tab_covered_in(tabs, *tab_id);
                 surface.update(cx, |surface, _| surface.set_visible(visible));
             }
         }

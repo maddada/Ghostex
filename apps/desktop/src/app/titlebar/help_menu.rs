@@ -12,10 +12,15 @@ use gpui::px;
 use gpui_component::menu::PopupMenu;
 
 use super::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
+use crate::app::actions::*;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// CDXC:Onboarding 2026-09-21 DECISION:
 /// User: Ask Ghostex goes back to opening as an overlay "just like before" the 2026-09-20 revamp made it a view tab; that tab page is gone and must not come back.
@@ -301,12 +306,12 @@ impl GhostexGpuiApp {
     /// User (Q1739): "Ask anything" goes to the head coordinator. While Chief is on and has been opened, a Help row opens Chief's chat instead of a new Help chat, with the sample question staged as an editable draft (the 2026-09-09 rule that a Help row never sends still holds); "Ask anything" opens it with nothing staged. Chief answers from the ghostex-help guide (its playbook says so). With Chief off, or before its first open, the Help chat below is unchanged.
     /// Returns whether Chief took the question.
     fn ask_chief_help_question(&mut self, question: &str, cx: &mut gpui::Context<Self>) -> bool {
-        let Some(chief) = self
-            .native_sidebar
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.chiefs.iter().find(|chief| chief.is_local).cloned())
-        else {
+        // The Ghostex AI the sidebar's one row opens, the main computer's with computers combined.
+        let machine = self.native_sidebar_selected_machine();
+        let Some(chief) = self.native_sidebar_chief_of(&machine) else {
+            return false;
+        };
+        let Ok(target) = self.native_sidebar_chief_target(&machine) else {
             return false;
         };
         let staged = (!question.trim().is_empty()).then(|| {
@@ -336,7 +341,7 @@ impl GhostexGpuiApp {
         self.dispatch_gpui_app_modal_toast("info", title, description, cx);
         cx.spawn(async move |this, cx| {
             if let Some(params) = staged {
-                let _ = crate::app::gx_store::gx_rpc(None, "/api/setSessionChatDraft", params).await;
+                let _ = crate::app::gx_store::gx_rpc(target, "/api/setSessionChatDraft", params).await;
             }
             let _ = this.update(cx, |this, cx| {
                 this.dispatch_native_sidebar_ui(

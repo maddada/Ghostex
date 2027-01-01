@@ -2,7 +2,24 @@
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::*;
+use crate::app::core::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::keyboard_router::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::main_menus::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::native_event_queue::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::project::menu_bar_status::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::focus_and_keyboard::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
 
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
@@ -238,6 +255,13 @@ pub extern "C" fn GhostexGpuiSparkleUpdateDownloadingChanged(downloading: std::f
     queue_gpui_sparkle_update_downloading_changed(downloading == 1);
 }
 
+/// The user's own check found an update; Ghostex's window shows it, not Sparkle's.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn GhostexGpuiSparkleShowUpdateWindow() {
+    queue_gpui_sparkle_show_update_window();
+}
+
 /// The version of the update Sparkle found, for another device asking this computer (app_update_remote_control.rs).
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
@@ -277,12 +301,14 @@ pub extern "C" fn GhostexGpuiSparkleUnattendedUpdateEvent(
         });
     match kind {
         2 => remote::note_remote_install_failed("Ghostex is already up to date."),
-        3 => remote::note_remote_install_failed(
+        3 => remote::note_sparkle_unattended_failed(
             text.filter(|text| !text.trim().is_empty())
                 .unwrap_or_else(|| "The update failed on this computer.".to_string()),
         ),
         4 => remote::note_remote_install_installing(),
         5 => remote::note_remote_install_ended(),
+        6 => remote::note_auto_install_ready(),
+        7 => remote::clear_auto_install_ready(),
         _ => {}
     }
 }

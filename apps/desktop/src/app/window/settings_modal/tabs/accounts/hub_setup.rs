@@ -7,17 +7,18 @@
 //! SEE-ALSO: server/src/ghostex_cli/accounts_hub_setup.rs, apps/desktop/src/app/remote_conn/settings_rpc.rs (`/api/cliproxyHubSetup`).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, settings_icon, settings_sized_button,
+    ComputerDropdownLook, SizedButtonSize, SizedButtonVariant, computer_dropdown, settings_icon,
+    settings_sized_button,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_machine_gxserver_rpc;
+use super::super::machine_picker::{MachineChoice, THIS_COMPUTER};
 use super::editor::DETAIL_INSET;
-use super::list::list_item;
 use super::{AccountsTab, Pane};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Task, div, px,
+    Styled as _, Task, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
@@ -216,9 +217,9 @@ impl AccountsTab {
             return;
         }
         // Another computer: connect this one too, as `ghostex accounts hub setup --computer` does.
-        self.hub_setup.lines.push(format!(
-            "Adding it to the hub list on {}…",
-            crate::host_name::local_computer_name()
+        self.hub_setup.lines.push(ghostex_i18n::tr_args(
+            "Adding it to the hub list on {computer}…",
+            &[("computer", &crate::host_name::local_computer_name())],
         ));
         cx.notify();
         let this = cx.weak_entity();
@@ -230,13 +231,14 @@ impl AccountsTab {
                     match outcome {
                         Ok(()) => {
                             page.hub_setup.connected_here = true;
-                            page.hub_setup.lines.push(format!(
-                                "Added it to the hub list on {}.",
-                                crate::host_name::local_computer_name()
+                            page.hub_setup.lines.push(ghostex_i18n::tr_args(
+                                "Added it to the hub list on {computer}.",
+                                &[("computer", &crate::host_name::local_computer_name())],
                             ));
                         }
-                        Err(error) => page.hub_setup.lines.push(format!(
-                            "The hub is set up, but it wasn't added on this computer: {error}"
+                        Err(error) => page.hub_setup.lines.push(ghostex_i18n::tr_args(
+                            "The hub is set up, but it wasn't added on this computer: {error}",
+                            &[("error", &error)],
                         )),
                     }
                     page.hub_setup.status = SetupStatus::Done;
@@ -346,6 +348,7 @@ impl AccountsTab {
     pub(crate) fn render_hub_setup_pane(
         &mut self,
         p: &SettingsPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let status = self.hub_setup.status.clone();
@@ -397,54 +400,62 @@ impl AccountsTab {
                 true,
             ));
 
-        // The computers, as rows: names can be long, and Settings > Devices can list many.
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (index, (machine_id, name)) in choices.into_iter().enumerate() {
-            let selected = machine_id == target;
-            let detail = if machine_id.is_none() {
-                "This computer"
-            } else {
-                "Connected in Settings > Devices"
-            };
-            let pick_name = name.clone();
-            rows.push(list_item(
+        if choices.len() > 1 {
+            let names: Vec<(Option<String>, String)> = choices.clone();
+            let options = choices
+                .into_iter()
+                .map(|(machine_id, name)| {
+                    MachineChoice {
+                        machine_id,
+                        name,
+                        unavailable: None,
+                    }
+                    .option()
+                })
+                .collect();
+            let picker = computer_dropdown(
                 p,
-                SharedString::from(format!("accounts-hub-setup-target-{index}")),
-                selected,
-                settings_icon("modals/settings/server.svg", 15.0, p.muted).into_any_element(),
-                name.into(),
-                Some(text(p, detail, true)),
-                move |page, cx| {
-                    if page.hub_setup.status == SetupStatus::Running {
+                "accounts-hub-setup-target",
+                options,
+                target.as_deref().unwrap_or(THIS_COMPUTER),
+                ComputerDropdownLook {
+                    disabled: running.into(),
+                    footer: Some("Only connected computers shown".into()),
+                    ..ComputerDropdownLook::fixed(272.0)
+                },
+                move |page: &mut Self, picked, _window, cx| {
+                    let machine_id = (picked != THIS_COMPUTER).then_some(picked);
+                    if page.hub_setup.status == SetupStatus::Running
+                        || page.hub_setup.target == machine_id
+                    {
                         return;
                     }
-                    if page.hub_setup.target != machine_id {
-                        page.hub_setup = HubSetup {
-                            target: machine_id.clone(),
-                            target_name: pick_name.clone(),
-                            ..HubSetup::default()
-                        };
-                    }
+                    let Some((_, name)) = names.iter().find(|(id, _)| *id == machine_id) else {
+                        return;
+                    };
+                    page.hub_setup = HubSetup {
+                        target: machine_id,
+                        target_name: name.clone(),
+                        ..HubSetup::default()
+                    };
                     cx.notify();
                 },
+                window,
                 cx,
-            ));
+            );
+            body = body.child(h_flex().child(picker));
         }
-        body = body.child(
-            v_flex()
-                .id("accounts-hub-setup-targets")
-                .w_full()
-                .p(px(4.0))
-                .rounded(px(MODAL_RADIUS_SECTION))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .children(rows),
-        );
 
         let label = match status {
-            SetupStatus::Running => format!("Setting up on {}…", self.hub_setup.target_name),
+            SetupStatus::Running => ghostex_i18n::tr_args(
+                "Setting up on {computer}…",
+                &[("computer", &self.hub_setup.target_name)],
+            ),
             SetupStatus::Done | SetupStatus::Failed(_) => "Run setup again".to_string(),
-            SetupStatus::Idle => format!("Set up the hub on {}", self.hub_setup.target_name),
+            SetupStatus::Idle => ghostex_i18n::tr_args(
+                "Set up the hub on {computer}",
+                &[("computer", &self.hub_setup.target_name)],
+            ),
         };
         body = body.child(h_flex().child(settings_sized_button(
             p,
@@ -516,32 +527,44 @@ impl AccountsTab {
         let version = field("version");
         let accounts = result["accounts"].as_u64().unwrap_or(0);
         let headline = format!(
-            "{} the hub on {computer}{}",
+            "{}{}",
             if result["adopted"] == true {
-                "Took over"
+                ghostex_i18n::tr_args(
+                    "Took over the hub on {computer}",
+                    &[("computer", &computer)],
+                )
             } else {
-                "Installed"
+                ghostex_i18n::tr_args(
+                    "Installed the hub on {computer}",
+                    &[("computer", &computer)],
+                )
             },
             if version.is_empty() {
                 String::new()
             } else {
                 format!(" (CLIProxyAPI {version})")
-            },
+            }
         );
         let mut facts = vec![
-            format!("Address: {}", field("address")),
+            ghostex_i18n::tr_args("Address: {address}", &[("address", &field("address"))]),
             if accounts == 1 {
                 "It holds 1 account.".to_string()
             } else {
-                format!("It holds {accounts} accounts.")
+                ghostex_i18n::tr_args(
+                    "It holds {count} accounts.",
+                    &[("count", &accounts.to_string())],
+                )
             },
         ];
         if let Some(backup) = result["backup"].as_str() {
-            facts.push(format!("Its old config is saved as {backup}."));
+            facts.push(ghostex_i18n::tr_args(
+                "Its old config is saved as {backup}.",
+                &[("backup", &backup)],
+            ));
         }
         for note in result["notes"].as_array().into_iter().flatten() {
             if let Some(note) = note.as_str() {
-                facts.push(note.to_string());
+                facts.push(ghostex_i18n::tr_sent(note));
             }
         }
         let mut card = v_flex()

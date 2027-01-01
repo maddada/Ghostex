@@ -20,6 +20,17 @@ pub(crate) struct Probe {
     pub(crate) video_codec: Option<String>,
     /// `aac`, `opus`, `mp3`, …
     pub(crate) audio_codec: Option<String>,
+    /// The picture uses the full colour range (`pc`, what screen recorders and browsers write)
+    /// rather than the normal video range.
+    pub(crate) full_range: bool,
+}
+
+impl Probe {
+    /// CDXC:SessionChat 2026-12-24 WHY:
+    /// The user's Live page video played once, then said "Can't play here". A Mac's hardware VP9 decoder fails on a full-range recording (DecoderStatus 104 in the page's Chromium). Chromium changes to its software decoder only when the failure arrives before the first picture, so the same file plays one time and stops with a decode error the next. In the normal range the same recording plays on the hardware decoder every time.
+    pub(super) fn breaks_mac_decoder(&self) -> bool {
+        self.full_range && self.video_codec.as_deref() == Some("vp9")
+    }
 }
 
 /// What a conversion makes: WebM with a picture (at most `max_height` tall), or sound only.
@@ -37,18 +48,28 @@ const CACHE_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub(crate) enum Converter {
     Ffmpeg(&'static Path),
     #[cfg(target_os = "macos")]
-    Native,
+    Native(PathBuf),
 }
 
 impl Converter {
+    /// The converter for a file that needs one. A Mac without ffmpeg downloads its own the first
+    /// time, so this can block for a while: call it off the async threads, and only for a file
+    /// that isn't WebM or Ogg already ([`Converter::here`]).
     pub(crate) fn find() -> Option<Self> {
+        #[cfg(target_os = "macos")]
+        return Self::here().or_else(|| super::native::program().map(Self::Native));
+        #[cfg(not(target_os = "macos"))]
+        Self::here()
+    }
+
+    /// The converter this computer has already.
+    pub(crate) fn here() -> Option<Self> {
         if let Some(path) = super::ffmpeg::ffmpeg() {
             return Some(Self::Ffmpeg(path));
         }
         #[cfg(target_os = "macos")]
-        if super::native::available() {
-            return Some(Self::Native);
-        }
+        return super::native::installed().map(Self::Native);
+        #[cfg(not(target_os = "macos"))]
         None
     }
 
@@ -61,7 +82,7 @@ impl Converter {
         match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::probe(ffmpeg, input),
             #[cfg(target_os = "macos")]
-            Self::Native => super::native::probe(Path::new(input)),
+            Self::Native(program) => super::native::probe(program, Path::new(input)),
         }
     }
 
@@ -69,7 +90,9 @@ impl Converter {
         match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::thumbnail(ffmpeg, input, at, output),
             #[cfg(target_os = "macos")]
-            Self::Native => super::native::thumbnail(Path::new(input), at, output),
+            Self::Native(program) => {
+                super::native::thumbnail(program, Path::new(input), at, output)
+            }
         }
     }
 
@@ -87,11 +110,14 @@ impl Converter {
                 fresh: false,
             });
         }
-        let partial = dir.join(format!("{key}.{}.part", std::process::id()));
+        // Two pages can need the same recording at once, each writing its own part.
+        static PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let part = PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let partial = dir.join(format!("{key}.{}-{part}.part", std::process::id()));
         let done = match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::convert(ffmpeg, input, &partial, target),
             #[cfg(target_os = "macos")]
-            Self::Native => super::native::convert(input, &partial, target),
+            Self::Native(program) => super::native::convert(program, input, &partial, target),
         };
         if !done || fs::rename(&partial, &output).is_err() {
             let _ = fs::remove_file(&partial);
@@ -135,7 +161,7 @@ fn cache_key(input: &Path, target: Target) -> Option<String> {
         (true, None) => "v".to_string(),
         (true, Some(height)) => format!("v{height}"),
     };
-    Some(format!("{}-{shape}-1", &digest[..40]))
+    Some(format!("{}-{shape}-2", &digest[..40]))
 }
 
 fn touch(path: &Path) {

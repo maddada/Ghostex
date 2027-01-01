@@ -20,20 +20,24 @@ fn target(row: &CloudBox) -> Result<Target, DomainStateError> {
     })
 }
 
-/// Asks a running box whether it holds uncommitted or unpushed work (D13) and records it.
+/// Asks a running box whether it holds uncommitted or unpushed work (D13) and records it; a check
+/// that fails records that nobody knows.
+///
+/// CDXC:CloudBoxes 2026-12-24 WHY:
+/// The answer only holds until the box runs again. It used to outlive a wake, and a failed check left it standing, so a box that was clean once was deleted on schedule with the commits made since. Waking a box, a new session on it and a failed check all set it back to unknown, which keeps the box.
 pub(super) fn check_work(state: &AppState, ops: &Ops, row: &CloudBox) -> Result<bool, String> {
-    let value = boot_steps::run_box_verb(
-        ops,
-        &target(row).map_err(|e| e.message)?,
-        box_verbs::WORK_STATUS,
-        &[],
-        120,
-    )?;
-    let work: BoxWorkStatus = serde_json::from_value(value).map_err(|error| error.to_string())?;
-    let _ = registry::update(&state.paths, &row.box_id, |stored| {
-        stored.row.has_unpushed_work = Some(work.has_unpushed_work);
-    });
-    Ok(work.has_unpushed_work)
+    let checked = target(row)
+        .map_err(|error| error.message)
+        .and_then(|target| boot_steps::run_box_verb(ops, &target, box_verbs::WORK_STATUS, &[], 120))
+        .and_then(|value| {
+            serde_json::from_value::<BoxWorkStatus>(value).map_err(|error| error.to_string())
+        })
+        .map(|work| work.has_unpushed_work);
+    registry::update(&state.paths, &row.box_id, |stored| {
+        stored.row.has_unpushed_work = checked.as_ref().ok().copied();
+    })
+    .map_err(|error| error.message)?;
+    checked
 }
 
 /// `stop`: records whether the box has unpushed work and brings refreshed Codex logins home, then
@@ -87,9 +91,7 @@ pub(super) fn delete(
     let ops = Ops::for_provider(&state.paths, &row.provider)?;
     if !force {
         let unpushed = if row.state.is_reachable() {
-            check_work(state, &ops, &row)
-                .map(Some)
-                .unwrap_or(row.has_unpushed_work)
+            check_work(state, &ops, &row).ok()
         } else {
             row.has_unpushed_work
         };

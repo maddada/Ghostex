@@ -22,14 +22,26 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod computer_key;
+pub mod easy;
 pub mod mesh;
+pub mod notes;
+pub mod phones;
+mod ways;
+
+use ways::{open_tls, pass_on};
+pub use ways::{Recorded, To, Ways};
 
 const DNS: &str = "pair.ghostex.invalid";
 const LIMIT: usize = 16 * 1024 * 1024;
+/// The most one request or one reply may hold.
+pub const MESSAGE_LIMIT: usize = LIMIT;
 const HELLO: &[u8; 6] = b"GXPR1\0";
 const HUB_REVOKE_DOMAIN: &[u8] = b"GXPR1-HUB-REVOKE\0";
-const TIMEOUT: Duration = Duration::from_secs(65);
+const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 65 });
 const PREAUTH_DEADLINE: Duration = Duration::from_secs(2);
+/// Through a relay each word of the handshake takes longer.
+const DOOR_PREAUTH_DEADLINE: Duration = Duration::from_secs(10);
 /// All of a mesh message, and all of its answer. A trickle doesn't extend either.
 const MESH_DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 12 });
 const HUB_POLL: Duration = Duration::from_millis(50);
@@ -51,6 +63,9 @@ const MAX_ACTIVE_PER_PAIR: usize = 8;
 const MAX_RELAYS_PER_SOURCE: usize = MAX_ACTIVE_PER_PAIR / 2;
 /// Direct connections of one computer. Its half of the slots stays free for the others.
 const MAX_ACTIVE_PER_SOURCE: usize = MAX_ACTIVE_TOTAL / 2;
+/// Calls still worked on after their caller gave up, per pair and in all (`ActiveCounts::give_back`).
+const MAX_GIVEN_UP_PER_PAIR: usize = 24;
+const MAX_GIVEN_UP_TOTAL: usize = 72;
 const MAX_PREAUTH_PER_IP: usize = 8;
 const MAX_PREAUTH_TOTAL: usize = 64;
 
@@ -92,13 +107,15 @@ impl Identity {
         PrivatePkcs8KeyDer::from(self.key.clone()).into()
     }
     fn sign_hub_revoke(&self, id: &[u8; 32], from: usize, kind: RevokeKind) -> Result<Vec<u8>> {
+        self.sign(&hub_revoke_payload(id, from, kind))
+    }
+    fn sign(&self, payload: &[u8]) -> Result<Vec<u8>> {
         let rng = SystemRandom::new();
         let key_pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &self.key, &rng)
             .map_err(|_| anyhow::anyhow!("Invalid pair signing key."))?;
-        let payload = hub_revoke_payload(id, from, kind);
         let sig = key_pair
-            .sign(&rng, &payload)
-            .map_err(|_| anyhow::anyhow!("Could not sign pair revocation."))?;
+            .sign(&rng, payload)
+            .map_err(|_| anyhow::anyhow!("Could not sign for this computer."))?;
         Ok(sig.as_ref().to_vec())
     }
 }
@@ -167,6 +184,8 @@ impl Pair {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
     Direct,
+    /// Through the other computer's Easy Connect door.
+    Easy,
     Backup,
 }
 
@@ -194,6 +213,43 @@ impl std::fmt::Display for AccessOff {
     }
 }
 impl std::error::Error for AccessOff {}
+
+/// The other computer was reached, but no answer came back. An [`exchange`] that fails without it
+/// never reached that computer, or was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoAnswer {
+    /// It did not take the call in time. Nothing was sent.
+    Busy,
+    /// It took the call and did not finish in time.
+    Slow,
+    /// It took the call, and the connection ended before the answer.
+    CutOff,
+}
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Busy => "The other computer is too busy to take the call.",
+            Self::Slow => "The other computer did not finish in time.",
+            Self::CutOff => "The connection ended before the answer.",
+        })
+    }
+}
+impl std::error::Error for NoAnswer {}
+
+fn timed_out(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock)
+}
+
+/// Whether the connection ended without a word, as when the other side gives up on it.
+fn hung_up(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::UnexpectedEof
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::BrokenPipe
+    )
+}
 
 /// Tracks live sockets by pair ID so removal or turning Agent access off tears
 /// down every in-flight direct or backup connection immediately.
@@ -328,51 +384,21 @@ impl Write for Handshake<'_> {
 
 fn connect(addr: SocketAddr, pair: &Pair, from: usize, hop: u8) -> Result<TcpStream> {
     let mut socket = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
-    socket.set_write_timeout(Some(Duration::from_secs(5)))?;
-    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-    socket.set_nodelay(true)?;
-    socket.write_all(HELLO)?;
-    socket.write_all(&pair.id)?;
-    socket.write_all(&[from as u8, hop])?;
+    greet(&mut socket, pair, from, hop)?;
     Ok(socket)
 }
 
-fn open_tls(
-    pair: &Pair,
-    me: &Identity,
-    backup: bool,
-) -> Result<(Route, StreamOwned<ClientConnection, TcpStream>)> {
-    let from = pair.side(me)?;
-    let peer = &pair.ends[1 - from];
-    let cfg =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_root_certificates(roots(peer)?)
-            .with_client_auth_cert(me.certs(), me.key())?;
-    let (route, socket) = match connect(peer.address, pair, from, HOP_DIRECT) {
-        Ok(s) => (Route::Direct, s),
-        Err(error) if !backup => return Err(error),
-        Err(_) => (
-            Route::Backup,
-            connect(pair.hub, pair, from, HOP_TO_HUB)
-                .context("Neither the direct link nor its backup answered.")?,
-        ),
-    };
-    let mut tls = StreamOwned::new(
-        ClientConnection::new(Arc::new(cfg), DNS.try_into()?)?,
-        socket,
-    );
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while tls.conn.is_handshaking() {
-        tls.conn.complete_io(&mut Handshake {
-            socket: &mut tls.sock,
-            deadline,
-        })?;
-    }
-    tls.sock.set_read_timeout(Some(Duration::from_secs(5)))?;
-    tls.sock.set_write_timeout(Some(Duration::from_secs(5)))?;
-    pin(tls.conn.peer_certificates(), peer)?;
-    Ok((route, tls))
+/// Says which pair this is about, before TLS.
+fn greet(socket: &mut TcpStream, pair: &Pair, from: usize, hop: u8) -> Result<()> {
+    socket.set_write_timeout(Some(Duration::from_secs(5)))?;
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    socket.set_nodelay(true)?;
+    let mut hello = Vec::with_capacity(HELLO.len() + 34);
+    hello.extend_from_slice(HELLO);
+    hello.extend_from_slice(&pair.id);
+    hello.extend_from_slice(&[from as u8, hop]);
+    socket.write_all(&hello)?;
+    Ok(())
 }
 
 /// Only a transport failure before sending any request can select the backup.
@@ -382,19 +408,37 @@ pub fn exchange(
     me: &Identity,
     message: &[u8],
     backup: bool,
+    ways: &dyn Ways,
 ) -> Result<(Route, Vec<u8>)> {
-    let (route, mut tls) = open_tls(pair, me, backup)?;
+    let (route, mut tls) = open_tls(pair, me, backup, ways)?;
     tls.write_all(&[MODE_CALL])?;
     tls.flush()?;
     // Server authenticates the client and checks current approval before it sends ready.
     let mut ready = [0; 1];
-    tls.read_exact(&mut ready)?;
+    if let Err(e) = tls.read_exact(&mut ready) {
+        let busy = timed_out(&e) || hung_up(&e);
+        let error = anyhow::Error::from(e);
+        return Err(if busy {
+            error.context(NoAnswer::Busy)
+        } else {
+            error
+        });
+    }
     if ready != [1] {
         return Err(AccessOff.into());
     }
     tls.sock.set_read_timeout(Some(TIMEOUT))?;
-    frame(&mut tls, message)?;
-    Ok((route, read_frame(&mut tls)?))
+    ensure!(message.len() <= LIMIT, "Pair message too large");
+    let answer = frame(&mut tls, message).and_then(|()| read_frame(&mut tls));
+    let answer = answer.map_err(|e| {
+        let slow = e.downcast_ref::<std::io::Error>().is_some_and(timed_out);
+        e.context(if slow {
+            NoAnswer::Slow
+        } else {
+            NoAnswer::CutOff
+        })
+    })?;
+    Ok((route, answer))
 }
 
 /// Trades mesh lists over the link of two computers. It works while Agent access is off, so a
@@ -404,8 +448,9 @@ pub fn exchange_mesh(
     me: &Identity,
     message: &[u8],
     backup: bool,
+    ways: &dyn Ways,
 ) -> Result<(Route, Vec<u8>)> {
-    let (route, mut tls) = open_tls(pair, me, backup)?;
+    let (route, mut tls) = open_tls(pair, me, backup, ways)?;
     let StreamOwned { conn, sock } = &mut tls;
     let mut socket = Handshake {
         socket: sock,
@@ -422,7 +467,7 @@ pub fn exchange_mesh(
 /// Sends an authenticated pair or backup revocation to the paired endpoint
 /// (direct first, then backup if allowed). Works even while Agent access is off.
 pub fn revoke(pair: &Pair, me: &Identity, kind: RevokeKind, backup: bool) -> Result<Route> {
-    let (route, mut tls) = open_tls(pair, me, backup)?;
+    let (route, mut tls) = open_tls(pair, me, backup, &Recorded)?;
     let mode = match kind {
         RevokeKind::Pair => MODE_REVOKE_PAIR,
         RevokeKind::Backup => MODE_REVOKE_BACKUP,
@@ -469,10 +514,37 @@ pub trait Handler: Send + Sync + 'static {
         Ok(())
     }
     fn mesh(&self, _id: &[u8; 32], _sender: &str, _message: Vec<u8>) -> Result<Vec<u8>> {
-        bail!("This link isn't part of a mesh.")
+        bail!("This link isn't between your computers.")
     }
     fn accepts_source(&self, _source: IpAddr) -> bool {
         true
+    }
+    /// Whether a connection from `source` can be the computer recorded at `address`.
+    fn is_at(&self, _id: &[u8; 32], address: SocketAddr, source: IpAddr) -> bool {
+        address.ip() == source
+    }
+    /// The ways to the pair's end `to`, for the hub that passes its bytes on.
+    fn ways_to(&self, _id: &[u8; 32], _to: usize) -> Box<dyn Ways> {
+        Box::new(Recorded)
+    }
+}
+
+/// Where a connection came in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Entrance {
+    /// The Tailscale address, which says who is calling.
+    Tailscale(IpAddr),
+    /// This computer's Easy Connect door. It lets in the computers on its list, without saying
+    /// which one it is; the certificates do.
+    Door,
+}
+
+impl Entrance {
+    fn ip(self) -> IpAddr {
+        match self {
+            Self::Tailscale(ip) => ip,
+            Self::Door => IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        }
     }
 }
 
@@ -488,6 +560,18 @@ struct ActiveCounts {
     by_pair: HashMap<[u8; 32], usize>,
     relays: HashMap<IpAddr, usize>,
     direct: HashMap<IpAddr, usize>,
+    next_call: u64,
+    calls: HashMap<u64, OpenCall>,
+}
+
+/// A call whose request arrived and whose answer is still being made.
+struct OpenCall {
+    id: [u8; 32],
+    source: Source,
+    /// When its caller stops waiting.
+    until: Instant,
+    /// Its slot went back before its work ended.
+    given_up: bool,
 }
 
 /// Where an active connection came from: another endpoint that wants it relayed, or the peer
@@ -505,6 +589,49 @@ impl ActiveCounts {
             Source::Endpoint(ip) => (&mut self.direct, ip, MAX_ACTIVE_PER_SOURCE),
         }
     }
+
+    fn release(&mut self, id: &[u8; 32], source: Source) {
+        self.total -= 1;
+        if let Some(n) = self.by_pair.get_mut(id) {
+            *n -= 1;
+            if *n == 0 {
+                self.by_pair.remove(id);
+            }
+        }
+        let (taken, ip, _) = self.of(source);
+        if let Some(n) = taken.get_mut(&ip) {
+            *n -= 1;
+            if *n == 0 {
+                taken.remove(&ip);
+            }
+        }
+    }
+
+    /**
+    CDXC:ServerLinks 2026-12-24 WHY:
+    The caller stops waiting after `TIMEOUT`, but the work it asked for may go on for a quarter of an hour (a message to a busy agent, a long wait for a chat). Such a call kept its slot until then, so eight of them made the other computer refuse everything else over that link, long after anyone waited for them. Its slot now goes back when its caller gives up. The work is not stopped: a message that is halfway into an agent must still arrive. How many of these may pile up has its own limit; past it a call keeps its slot, as before.
+    */
+    fn give_back(&mut self, now: Instant) {
+        let overdue: Vec<u64> = self
+            .calls
+            .iter()
+            .filter(|(_, call)| !call.given_up && call.until <= now)
+            .map(|(token, _)| *token)
+            .collect();
+        for token in overdue {
+            let (id, source) = (self.calls[&token].id, self.calls[&token].source);
+            let given_up = || self.calls.values().filter(|call| call.given_up);
+            if given_up().count() >= MAX_GIVEN_UP_TOTAL
+                || given_up().filter(|call| call.id == id).count() >= MAX_GIVEN_UP_PER_PAIR
+            {
+                continue;
+            }
+            self.release(&id, source);
+            if let Some(call) = self.calls.get_mut(&token) {
+                call.given_up = true;
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -518,6 +645,7 @@ impl Limiter {
     fn acquire_preauth(
         self: &Arc<Self>,
         source: IpAddr,
+        most: usize,
         stream: &TcpStream,
     ) -> Option<PreauthGuard> {
         let cloned = stream.try_clone().ok()?;
@@ -526,7 +654,7 @@ impl Limiter {
             let mut guard = self.preauth.lock().unwrap_or_else(|e| e.into_inner());
             let state = &mut *guard;
             let queue = state.by_ip.entry(source).or_default();
-            while queue.len() >= MAX_PREAUTH_PER_IP {
+            while queue.len() >= most {
                 if let Some((_, old)) = queue.pop_front() {
                     state.total = state.total.saturating_sub(1);
                     evicted.push(old);
@@ -594,6 +722,7 @@ impl Limiter {
 
     fn acquire_active(self: &Arc<Self>, id: [u8; 32], source: Source) -> Option<ActiveGuard> {
         let mut counts = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        counts.give_back(Instant::now());
         if counts.total >= MAX_ACTIVE_TOTAL
             || counts.by_pair.get(&id).copied().unwrap_or(0) >= MAX_ACTIVE_PER_PAIR
         {
@@ -611,6 +740,7 @@ impl Limiter {
             limiter: self.clone(),
             id,
             source,
+            call: None,
         })
     }
 }
@@ -641,6 +771,30 @@ struct ActiveGuard {
     limiter: Arc<Limiter>,
     id: [u8; 32],
     source: Source,
+    call: Option<u64>,
+}
+
+impl ActiveGuard {
+    /// The whole request is here: its caller waits `TIMEOUT` for the answer from now on.
+    fn request_arrived(&mut self) {
+        let mut counts = self
+            .limiter
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        counts.next_call += 1;
+        let token = counts.next_call;
+        counts.calls.insert(
+            token,
+            OpenCall {
+                id: self.id,
+                source: self.source,
+                until: Instant::now() + TIMEOUT,
+                given_up: false,
+            },
+        );
+        self.call = Some(token);
+    }
 }
 
 impl Drop for ActiveGuard {
@@ -650,19 +804,9 @@ impl Drop for ActiveGuard {
             .active
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        counts.total -= 1;
-        if let Some(n) = counts.by_pair.get_mut(&self.id) {
-            *n -= 1;
-            if *n == 0 {
-                counts.by_pair.remove(&self.id);
-            }
-        }
-        let (taken, ip, _) = counts.of(self.source);
-        if let Some(n) = taken.get_mut(&ip) {
-            *n -= 1;
-            if *n == 0 {
-                taken.remove(&ip);
-            }
+        let call = self.call.and_then(|token| counts.calls.remove(&token));
+        if call.is_none_or(|call| !call.given_up) {
+            counts.release(&self.id, self.source);
         }
     }
 }
@@ -674,6 +818,7 @@ fn hub_is_live(handler: &dyn Handler, id: &[u8; 32], expected: &Pair) -> bool {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hub_pump(
     reader: &mut TcpStream,
     writer: &mut TcpStream,
@@ -682,6 +827,7 @@ fn hub_pump(
     expected: &Pair,
     max_bytes: u64,
     aborted: &AtomicBool,
+    any: &AtomicBool,
 ) {
     let mut buf = [0u8; 16 * 1024];
     let mut copied = 0u64;
@@ -702,6 +848,7 @@ fn hub_pump(
                 return;
             }
             Ok(n) => {
+                any.store(true, Ordering::Release);
                 if aborted.load(Ordering::Acquire) || !hub_is_live(handler, id, expected) {
                     aborted.store(true, Ordering::Release);
                     let _ = reader.shutdown(Shutdown::Both);
@@ -739,14 +886,18 @@ fn hub_pump(
 
 fn serve(
     mut socket: TcpStream,
-    source: IpAddr,
+    entrance: Entrance,
     handler: &dyn Handler,
     connections: &Arc<Connections>,
     limiter: &Arc<Limiter>,
     mut preauth: PreauthGuard,
 ) -> Result<()> {
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let deadline = Instant::now() + PREAUTH_DEADLINE;
+    let deadline = Instant::now()
+        + match entrance {
+            Entrance::Tailscale(_) => PREAUTH_DEADLINE,
+            Entrance::Door => DOOR_PREAUTH_DEADLINE,
+        };
     let mut header = [0; 40];
     Handshake {
         socket: &mut socket,
@@ -767,16 +918,25 @@ fn serve(
 
     // Check source IP and hop BEFORE promoting out of pre-auth into active slots.
     let hop = header[39];
+    let comes_from = |address: SocketAddr| match entrance {
+        Entrance::Tailscale(source) => handler.is_at(&id, address, source),
+        Entrance::Door => true,
+    };
+    // Whose share of the slots it takes. At the door that is the end it says to be.
+    let source = match entrance {
+        Entrance::Tailscale(source) => source,
+        Entrance::Door => peer.address.ip(),
+    };
     match &permit {
         Permit::Hub => {
             ensure!(
-                (hop == HOP_TO_HUB || hop == HOP_HUB_REVOKE) && peer.address.ip() == source,
+                (hop == HOP_TO_HUB || hop == HOP_HUB_REVOKE) && comes_from(peer.address),
                 "Invalid backup source"
             );
         }
         Permit::Endpoint { me, backup, .. } => {
-            let direct = hop == HOP_DIRECT && source == peer.address.ip();
-            let forwarded = hop == HOP_FROM_HUB && *backup && source == pair.hub.ip();
+            let direct = hop == HOP_DIRECT && comes_from(peer.address);
+            let forwarded = hop == HOP_FROM_HUB && *backup && comes_from(pair.hub);
             ensure!(
                 pair.side(me)? != from && (direct || forwarded),
                 "Invalid endpoint"
@@ -826,7 +986,8 @@ fn serve(
             // forwarding work separately from each endpoint's authenticated calls.
             let _active = promote(preauth, Source::Relay(source))?;
             let _sock_guard = connections.register(id, &socket);
-            let mut target = connect(pair.ends[1 - from].address, &pair, from, HOP_FROM_HUB)?;
+            let ways = handler.ways_to(&id, 1 - from);
+            let (through_door, mut target) = pass_on(&pair, from, &*ways)?;
             let _target_guard = connections.register(id, &target);
             if !hub_is_live(handler, &id, &pair) {
                 let _ = target.shutdown(Shutdown::Both);
@@ -839,11 +1000,21 @@ fn serve(
             // polling lookup so removal aborts both halves immediately.
             let max = (LIMIT + 256 * 1024) as u64;
             let aborted = AtomicBool::new(false);
+            let answered = AtomicBool::new(false);
             std::thread::scope(|scope| {
                 let aborted_ref = &aborted;
                 let pair_ref = &pair;
                 scope.spawn(move || {
-                    hub_pump(&mut rx, &mut tx, handler, &id, pair_ref, max, aborted_ref);
+                    hub_pump(
+                        &mut rx,
+                        &mut tx,
+                        handler,
+                        &id,
+                        pair_ref,
+                        max,
+                        aborted_ref,
+                        &AtomicBool::new(false),
+                    );
                 });
                 hub_pump(
                     &mut target,
@@ -853,12 +1024,16 @@ fn serve(
                     pair_ref,
                     max,
                     aborted_ref,
+                    &answered,
                 );
                 let _ = socket.shutdown(Shutdown::Both);
             });
+            if through_door {
+                ways.door_answered(To::Peer, answered.load(Ordering::Acquire));
+            }
         }
         Permit::Endpoint { me, enabled, .. } => {
-            let direct = hop == HOP_DIRECT && source == peer.address.ip();
+            let direct = hop == HOP_DIRECT;
             let provider = Arc::new(rustls::crypto::ring::default_provider());
             let verify = WebPkiClientVerifier::builder_with_provider(
                 Arc::new(roots(peer)?),
@@ -878,7 +1053,7 @@ fn serve(
             }
             pin(tls.conn.peer_certificates(), peer)?;
             ensure!(Instant::now() < deadline, "Pair handshake timed out.");
-            let _active = promote(preauth, Source::Endpoint(peer.address.ip()))?;
+            let mut active = promote(preauth, Source::Endpoint(peer.address.ip()))?;
             tls.sock.set_read_timeout(Some(Duration::from_secs(5)))?;
             tls.sock.set_write_timeout(Some(Duration::from_secs(5)))?;
             let mut mode = [0u8; 1];
@@ -930,6 +1105,7 @@ fn serve(
                 return Ok(());
             }
             let request = read_frame(&mut tls)?;
+            active.request_arrived();
             if !matches!(
                 handler.lookup(&id),
                 Some((ref current, Permit::Endpoint { enabled: true, backup, .. }))
@@ -961,6 +1137,24 @@ pub fn listen_with_connections(
     handler: Arc<dyn Handler>,
     connections: Arc<Connections>,
 ) -> Result<()> {
+    accept_all(listener, handler, connections, false)
+}
+
+/// Run only on this computer's own loopback address, behind its Easy Connect door.
+pub fn listen_at_door(
+    listener: TcpListener,
+    handler: Arc<dyn Handler>,
+    connections: Arc<Connections>,
+) -> Result<()> {
+    accept_all(listener, handler, connections, true)
+}
+
+fn accept_all(
+    listener: TcpListener,
+    handler: Arc<dyn Handler>,
+    connections: Arc<Connections>,
+    door: bool,
+) -> Result<()> {
     let limiter = Arc::new(Limiter::default());
     for accepted in listener.incoming() {
         let socket = match accepted {
@@ -981,11 +1175,22 @@ pub fn listen_with_connections(
         let Ok(peer_addr) = socket.peer_addr() else {
             continue;
         };
-        let source = peer_addr.ip();
+        let entrance = if door {
+            Entrance::Door
+        } else {
+            Entrance::Tailscale(peer_addr.ip())
+        };
+        let source = entrance.ip();
+        // All computers share the door's one address.
+        let most = if door {
+            MAX_PREAUTH_TOTAL
+        } else {
+            MAX_PREAUTH_PER_IP
+        };
         if !handler.accepts_source(source) {
             continue;
         }
-        let Some(preauth) = limiter.acquire_preauth(source, &socket) else {
+        let Some(preauth) = limiter.acquire_preauth(source, most, &socket) else {
             continue;
         };
         let (handler, connections, limiter) =
@@ -993,7 +1198,7 @@ pub fn listen_with_connections(
         let _ = std::thread::Builder::new()
             .name("gx-pair".into())
             .spawn(move || {
-                let _ = serve(socket, source, &*handler, &connections, &limiter, preauth);
+                let _ = serve(socket, entrance, &*handler, &connections, &limiter, preauth);
             });
     }
     Ok(())
@@ -1110,7 +1315,7 @@ mod tests {
             rm_flag.store(true, Ordering::SeqCst);
             hub_c_rm.close_pair(&id);
         });
-        let result = exchange(&pair_client, &a, b"hello-after-remove", true);
+        let result = exchange(&pair_client, &a, b"hello-after-remove", true, &Recorded);
         assert!(removed.load(Ordering::SeqCst));
         assert!(
             result.is_err(),
@@ -1150,7 +1355,7 @@ mod tests {
             held.push(TcpStream::connect(ep_addr).unwrap());
         }
         std::thread::sleep(Duration::from_millis(80));
-        let result = exchange(&pair, &a, b"legit", false);
+        let result = exchange(&pair, &a, b"legit", false, &Recorded);
         drop(held);
         assert!(
             result.is_ok(),
@@ -1220,7 +1425,10 @@ mod tests {
             .map(|_| connect(addr, &pair, 0, HOP_DIRECT).unwrap())
             .collect();
         std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(exchange(&pair, &a, b"ok", false).unwrap().1, b"ok");
+        assert_eq!(
+            exchange(&pair, &a, b"ok", false, &Recorded).unwrap().1,
+            b"ok"
+        );
         drop(held);
 
         let mut slow = connect(addr, &pair, 0, HOP_DIRECT).unwrap();
@@ -1321,10 +1529,127 @@ mod tests {
             *ep_rm.pair.lock().unwrap() = None;
             ep_c_rm.close_pair(&id);
         });
-        let result = exchange(&pair, &a, b"direct-inflight", false);
+        let result = exchange(&pair, &a, b"direct-inflight", false, &Recorded);
         assert!(
             result.is_err(),
             "in-flight direct connection must abort on close_pair: {result:?}"
         );
+    }
+
+    fn why(result: Result<(Route, Vec<u8>)>) -> Option<NoAnswer> {
+        result.unwrap_err().downcast_ref().copied()
+    }
+
+    #[test]
+    fn only_a_computer_that_was_never_reached_reads_as_off() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let id = [11u8; 32];
+        let a = Identity::new("Sa".into(), "A".into(), "127.0.0.1:1".parse().unwrap()).unwrap();
+        let b = Identity::new("Sb".into(), "B".into(), listener.local_addr().unwrap()).unwrap();
+        let pair = Pair {
+            id,
+            ends: [a.public.clone(), b.public.clone()],
+            hub: "127.0.0.1:2".parse().unwrap(),
+        };
+        // Its port takes the connection, and its Ghostex never gets to it.
+        assert_eq!(
+            why(exchange(&pair, &a, b"x", false, &Recorded)),
+            Some(NoAnswer::Busy)
+        );
+        let permit = Permit::Endpoint {
+            me: b,
+            enabled: true,
+            backup: false,
+        };
+        let slow = TestHandler::new(pair.clone(), permit, TIMEOUT + Duration::from_secs(1));
+        std::thread::spawn(move || {
+            let _ = listen(listener, Arc::new(slow));
+        });
+        assert_eq!(
+            why(exchange(&pair, &a, b"x", false, &Recorded)),
+            Some(NoAnswer::Slow)
+        );
+
+        // Its answer is over the limit, so it hangs up.
+        struct TooBig(Pair, Permit);
+        impl Handler for TooBig {
+            fn lookup(&self, _: &[u8; 32]) -> Option<(Pair, Permit)> {
+                Some((self.0.clone(), self.1.clone()))
+            }
+            fn handle(&self, _: &[u8; 32], _: &str, _: Vec<u8>) -> Result<Vec<u8>> {
+                Ok(vec![0; MESSAGE_LIMIT + 1])
+            }
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let b = Identity::new("Sb".into(), "B".into(), listener.local_addr().unwrap()).unwrap();
+        let mut big = pair.clone();
+        big.ends[1] = b.public.clone();
+        let permit = Permit::Endpoint {
+            me: b,
+            enabled: true,
+            backup: false,
+        };
+        let too_big = TooBig(big.clone(), permit);
+        std::thread::spawn(move || {
+            let _ = listen(listener, Arc::new(too_big));
+        });
+        assert_eq!(
+            why(exchange(&big, &a, b"x", false, &Recorded)),
+            Some(NoAnswer::CutOff)
+        );
+
+        let mut off = pair;
+        off.ends[1].address = "127.0.0.1:1".parse().unwrap();
+        assert_eq!(why(exchange(&off, &a, b"x", false, &Recorded)), None);
+    }
+
+    /// Its door leads to `door`; Tailscale leads nowhere.
+    struct ByDoor(SocketAddr, Mutex<Vec<bool>>);
+    impl Ways for ByDoor {
+        fn tailscale(&self, _to: To, _recorded: SocketAddr) -> Option<SocketAddr> {
+            None
+        }
+        fn door(&self, to: To) -> Option<(TcpStream, Duration)> {
+            let socket = TcpStream::connect(self.0).ok()?;
+            (to == To::Peer).then_some((socket, Duration::from_secs(1)))
+        }
+        fn door_answered(&self, _to: To, answered: bool) -> bool {
+            self.1.lock().unwrap().push(answered);
+            false
+        }
+    }
+
+    #[test]
+    fn a_door_carries_a_call_only_when_the_right_computer_answers() {
+        let me = |name: &str, port| {
+            let address = format!("100.70.0.9:{port}").parse().unwrap();
+            Identity::new(name.into(), name.into(), address).unwrap()
+        };
+        let (a, b) = (me("a", 5001), me("b", 5002));
+        let pair = Pair {
+            id: [5; 32],
+            ends: [a.public.clone(), b.public.clone()],
+            hub: "100.70.0.8:5003".parse().unwrap(),
+        };
+        let serve = |me: &Identity| {
+            let permit = Permit::Endpoint {
+                me: me.clone(),
+                enabled: true,
+                backup: false,
+            };
+            let handler = Arc::new(TestHandler::new(pair.clone(), permit, Duration::ZERO));
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let at = listener.local_addr().unwrap();
+            std::thread::spawn(move || listen_at_door(listener, handler, Default::default()));
+            at
+        };
+        let ways = ByDoor(serve(&b), Default::default());
+        let (route, answer) = exchange(&pair, &a, b"hello", false, &ways).unwrap();
+        assert_eq!((route, answer.as_slice()), (Route::Easy, &b"hello"[..]));
+        // Somebody else behind the same address gets nothing.
+        let other = Identity::new("b".into(), "b".into(), b.public.address).unwrap();
+        let ways = ByDoor(serve(&other), Default::default());
+        assert!(exchange(&pair, &a, b"hello", false, &ways).is_err());
+        assert_eq!(*ways.1.lock().unwrap(), [false]);
     }
 }

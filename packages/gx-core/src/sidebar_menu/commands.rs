@@ -155,15 +155,10 @@ impl MenuCommand {
         Self(json!({ "type": "renameGroup", "groupId": group_id }))
     }
 
-    /// `{ type: 'renameProject', groupId }`: opens the name field on the project's header, which
-    /// saves through gxserver's `/api/renameProject`.
+    /// `{ type: 'renameProject', groupId }`: opens the Edit Project window (its name and icon),
+    /// which saves through gxserver's `/api/renameProject` and `/api/setProjectIcon`.
     pub(crate) fn rename_project(group_id: &str) -> Self {
         Self(json!({ "type": "renameProject", "groupId": group_id }))
-    }
-
-    /// Whether this is the project header's Rename (`rename_project`).
-    pub fn is_rename_project(&self) -> bool {
-        self.0.get("type").and_then(Value::as_str) == Some("renameProject")
     }
 
     pub(crate) fn rename_collection(collection_id: &str) -> Self {
@@ -244,6 +239,16 @@ impl MenuCommand {
         Self(Value::Object(object))
     }
 
+    /// `{ type: 'moveToSpace', sourceKind, sourceId, spaceId }`, the drop on that Space's tile.
+    pub(crate) fn move_to_space(group_id: &str, space_id: &str) -> Self {
+        Self(json!({
+            "type": "moveToSpace",
+            "sourceKind": "group",
+            "sourceId": group_id,
+            "spaceId": space_id,
+        }))
+    }
+
     /// `{ type: 'projectAction', groupId, action, agentId? }`.
     pub(crate) fn project_action(group_id: &str, action: &str, agent_id: Option<&str>) -> Self {
         let mut object = Map::new();
@@ -257,6 +262,26 @@ impl MenuCommand {
             object.insert("agentId".to_string(), Value::String(agent_id.to_string()));
         }
         Self(Value::Object(object))
+    }
+
+    /// The agent a project starts by itself. `standsIn` is on the command when that agent only
+    /// stands in for another (`AgentChoices::stands_in`), so the launch isn't remembered as a pick.
+    pub(crate) fn agent_run_primary(
+        group_id: &str,
+        place: &super::AgentChoicePlace,
+        host: &super::MenuHost,
+    ) -> Self {
+        let agent_id = host
+            .primary_agent_at(place)
+            .map(|agent| agent.agent_id.as_str());
+        let mut command = Self::project_action(group_id, "agent", agent_id);
+        if let (true, Value::Object(object)) = (
+            agent_id.is_some_and(|agent_id| host.agent_choices.stands_in(agent_id, place)),
+            &mut command.0,
+        ) {
+            object.insert("standsIn".to_string(), Value::Bool(true));
+        }
+        command
     }
 
     /// `{ type: 'agentAccounts', groupId, action, agentId? }`.
@@ -371,6 +396,11 @@ pub(crate) mod message {
         json!({ "type": "closeSession", "sessionId": session_id, "closeSource": "sidebarMenu" })
     }
 
+    /// A row menu's Delete (delete_chat.rs), whose Undo brings the chat back.
+    pub(crate) fn delete_session(session_id: &str) -> Value {
+        json!({ "type": "deleteSession", "sessionId": session_id })
+    }
+
     /// A multi-selection's Close Selected, one per selected row.
     pub(crate) fn close_selected_session(session_id: &str) -> Value {
         json!({ "type": "closeSession", "sessionId": session_id, "closeSource": "multiSelect" })
@@ -406,10 +436,6 @@ pub(crate) mod message {
         json!({ "type": "forkSession", "sessionId": session_id })
     }
 
-    pub(crate) fn bring_back_fork(session_id: &str) -> Value {
-        json!({ "type": "bringBackFork", "sessionId": session_id })
-    }
-
     pub(crate) fn full_reload_session(session_id: &str) -> Value {
         json!({ "type": "fullReloadSession", "sessionId": session_id })
     }
@@ -424,7 +450,7 @@ pub(crate) mod message {
 
     /// The drag's own `moveSessionToGroup` (sidebar_drag/order_write.rs): a user-made group's id
     /// moves the row into it, the project's own group id takes it out of every user-made group.
-    /// Move to project on a chat in No project (native_sidebar/move_to_project.rs on the desktop).
+    /// Move to project on a chat (native_sidebar/move_to_project.rs on the desktop).
     pub(crate) fn move_session_to_project(session_id: &str, target_project_id: &str) -> Value {
         json!({
             "type": "moveSessionToProject",
@@ -437,17 +463,32 @@ pub(crate) mod message {
         json!({ "type": "moveSessionToGroup", "sessionId": session_id, "groupId": group_id })
     }
 
-    pub(crate) fn copy_session_details(session_id: &str, details_text: &str) -> Value {
+    pub(crate) fn copy_session_details(session_id: &str, details_text: &str, name: &str) -> Value {
         json!({
             "type": "copySessionDetails",
             "sessionId": session_id,
             "detailsText": details_text,
+            "name": name,
         })
     }
 
     /// Any text a Copy row offers (a branch, a Linear ID, a link), straight to the clipboard.
     pub(crate) fn copy_text(text: &str) -> Value {
         json!({ "type": "copyText", "text": text })
+    }
+
+    /// The same for a file or folder, with the other computer it is on, which the notice says.
+    pub(crate) fn copy_path(path: &str, computer: Option<&str>) -> Value {
+        let mut message = copy_text(path);
+        if let Some(computer) = computer {
+            message["computer"] = json!(computer);
+        }
+        message
+    }
+
+    /// The same, with what the text is, which the copied notice says.
+    pub(crate) fn copy_named_text(text: &str, name: &str) -> Value {
+        json!({ "type": "copyText", "text": text, "name": name })
     }
 
     pub(crate) fn postpone_delayed_send(session_id: &str, delay_ms: i64) -> Value {
@@ -556,6 +597,16 @@ pub(crate) mod message {
 
     /// Advanced > Autopilot: puts the project (and its worktrees) in Autopilot or takes it out
     /// (`/api/autopilot` `setProject`, server/src/server/autopilot_http.rs).
+    /// The host mutes every copy of the project the group is one of, on each computer.
+    pub(crate) fn set_project_muted(group_id: &str, muted: bool) -> Value {
+        json!({ "type": "setProjectMuted", "groupId": group_id, "muted": muted })
+    }
+
+    /// `machine_id` is the other computer whose Space it is; the host looks here first.
+    pub(crate) fn set_space_muted(space_id: &str, machine_id: Option<&str>, muted: bool) -> Value {
+        json!({ "type": "setSpaceMuted", "spaceId": space_id, "machineId": machine_id, "muted": muted })
+    }
+
     pub(crate) fn set_project_autopilot(project_id: &str, on: bool) -> Value {
         json!({ "type": "setProjectAutopilot", "projectId": project_id, "on": on })
     }
@@ -632,9 +683,8 @@ pub(crate) mod message {
         json!({ "type": "openExternalUrl", "url": url })
     }
 
-    /// `panel` is one of the `MENU_PANEL_*` ids (navigation.rs).
-    pub(crate) fn open_menu_panel(panel: &str) -> Value {
-        json!({ "type": super::super::navigation::MENU_PANEL_MESSAGE_TYPE, "panel": panel })
+    pub(crate) fn switch_gx_air(on: bool) -> Value {
+        json!({ "type": super::super::navigation::GX_AIR_MESSAGE_TYPE, "on": on })
     }
 
     /// `action` is one of [`crate::APP_LIFECYCLE_ACTIONS`]'s ids.

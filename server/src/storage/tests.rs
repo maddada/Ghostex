@@ -30,7 +30,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
     let journal_mode: String = db
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .expect("journal_mode");
-    assert_eq!(user_version, 107);
+    assert_eq!(user_version, 123);
     assert_eq!(foreign_keys, 1);
     assert_eq!(journal_mode, "wal");
     assert_eq!(
@@ -45,6 +45,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "agent_reminders_status_due".to_string(),
             "chat_message_numbers_id".to_string(),
             "chat_message_numbers_message".to_string(),
+            "cloud_run_runs_started".to_string(),
             "idx_app_user_data_kind_updated".to_string(),
             "idx_automation_runs_active".to_string(),
             "idx_automation_runs_project_created".to_string(),
@@ -54,6 +55,8 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_chat_compaction_rows_row".to_string(),
             "idx_cleanup_scope_grants_active".to_string(),
             "idx_coordinator_coming_pages_open".to_string(),
+            "idx_coordinator_moves_one_open".to_string(),
+            "idx_coordinator_moves_session".to_string(),
             "idx_coordinator_remote_threads_coordinator".to_string(),
             "idx_coordinator_threads_coordinator".to_string(),
             "idx_delayed_sends_due".to_string(),
@@ -82,9 +85,12 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_session_chat_queued_prompts_session".to_string(),
             "idx_session_handovers_from".to_string(),
             "idx_session_handovers_to".to_string(),
+            "idx_session_inbox_deliveries_session".to_string(),
             "idx_session_secret_lines_session".to_string(),
             "idx_sessions_lifecycle_updated".to_string(),
             "idx_sessions_presentation_kept".to_string(),
+            "idx_sessions_project_agent_session_id".to_string(),
+            "idx_sessions_project_agent_session_path".to_string(),
             "idx_sessions_project_sidebar_order".to_string(),
             "idx_sessions_project_updated".to_string(),
             "idx_sessions_session_id".to_string(),
@@ -92,7 +98,9 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_stashed_prompt_tag_links_tag".to_string(),
             "idx_stashed_prompts_agent_session".to_string(),
             "idx_stashed_prompts_updated".to_string(),
+            "idx_subworker_links_opener".to_string(),
             "session_chat_draft_handoffs_session".to_string(),
+            "suggestion_lines_by_project".to_string(),
         ]
     );
     assert_eq!(

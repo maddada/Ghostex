@@ -381,7 +381,8 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    pub(crate) fn retry_pair_removals_on_registration(&self, cx: &mut Context<Self>) {
+    pub(crate) fn retry_pair_removals_on_registration(&mut self, cx: &mut Context<Self>) {
+        self.schedule_main_card(cx);
         let targets = self.collect_pair_remote_targets();
         Self::finish_wanted_joins(targets.clone(), cx);
         cx.spawn(async move |_, _| {
@@ -525,7 +526,7 @@ impl GhostexGpuiApp {
             div()
                 .text_size(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Approved pairs"),
+                .child(ghostex_i18n::tr("Approved pairs")),
         );
         if panel.busy {
             return Some(
@@ -647,7 +648,7 @@ impl GhostexGpuiApp {
             );
             body = body.child(muted(label))
                 .child(muted(access_status))
-                .child(muted("Remove pair closes both paths. If this pair is off, removing it can restore agent access through a separately approved connection. Turn off Agent access in Saved computers to block those links too."));
+                .child(muted("Remove pair closes both paths. If this pair is off, removing it can restore agent access through a separately approved connection. To block those links too, click the computer and turn off Agents can use it."));
             if row["other"].is_string()
                 && let Some(saved) = pc
                     .iter()

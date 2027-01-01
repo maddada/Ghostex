@@ -51,6 +51,23 @@ const PICTURES: [(&str, &[u8]); 6] = [
     ),
 ];
 
+/// Returns one onboarding illustration from `PICTURES` as base64 WebP so the desktop modal
+/// (`apps/desktop/src/app/window/ghostex_way_modal/`) does not embed a second copy of the same
+/// WebP files that gxserver already carries for `/api/openGhostexWayPage`.
+pub(crate) fn ghostex_way_asset(name: &str) -> Result<Value, DomainStateError> {
+    let Some((_, bytes)) = PICTURES.iter().find(|(key, _)| *key == name) else {
+        return Err(DomainStateError {
+            code: "invalidRequest",
+            message: format!("Unknown Ghostex Way asset: {name}"),
+        });
+    };
+    Ok(json!({
+        "name": name,
+        "mimeType": "image/webp",
+        "bytesBase64": BASE64_STANDARD.encode(bytes),
+    }))
+}
+
 /// The page with its pictures inlined, so it needs no network and no files beside it.
 pub fn ghostex_way_page_html() -> String {
     PICTURES

@@ -200,6 +200,8 @@ pub(super) struct OpenCodeState {
     pub(super) session_info: Value,
     pub(super) messages: Vec<Value>,
     pub(super) live_parts: LiveParts,
+    /// Prompts OpenCode took that its conversation does not show yet (accepted.rs).
+    pub(super) accepted: super::accepted::AcceptedPrompts,
     pub(super) last_mirror_write: Instant,
     pub(super) working: bool,
     pub(super) compacting: bool,
@@ -209,7 +211,6 @@ pub(super) struct OpenCodeState {
     pub(super) last_auth_error: Option<String>,
     pub(super) last_error: Option<(Option<String>, String)>,
     pub(super) fatal_error: Option<String>,
-    pub(super) external_form_url: Option<String>,
     pub(super) approval_level: AcpApprovalLevel,
     /// Keep default with no Mode-menu pick yet: OpenCode's own `permission` config decides what
     /// asks, so Ghostex adds no rules of its own (CDXC:NativeApprovals 2026-11-25 in
@@ -223,6 +224,10 @@ pub(super) struct OpenCodeState {
     pub(super) writable_roots: Vec<PathBuf>,
     pub(super) current_model: Option<String>,
     pub(super) current_effort: Option<String>,
+    /// How many models were picked here, and the newest reply there was at the last pick
+    /// (`note_model_pick`).
+    pub(super) model_picks: u64,
+    pub(super) picked_after: Option<Option<String>>,
     pub(super) available_models: Value,
     pub(super) model_catalog: Option<Value>,
     pub(super) model_variants: HashMap<String, Vec<String>>,
@@ -253,7 +258,49 @@ pub(super) struct OpenCodeState {
     pub(super) developer_instructions: Option<String>,
 }
 
+/// The id of the newest reply in `messages`.
+fn newest_reply(messages: &[Value]) -> Option<String> {
+    let reply = messages.iter().rev().find(|m| m["type"] == "assistant")?;
+    reply["id"].as_str().map(str::to_string)
+}
+
 impl OpenCodeState {
+    /// A pick OpenCode took: what ran before it says nothing about the model any more.
+    pub(super) fn note_model_pick(&mut self, model: String, effort: Option<String>) {
+        self.current_model = Some(model);
+        self.current_effort = effort;
+        self.model_picks += 1;
+        self.picked_after = Some(newest_reply(&self.messages));
+        // What the session named before is over, also when its next read fails.
+        if let Some(info) = self.session_info.as_object_mut() {
+            info.remove("model");
+        }
+        self.update_window_for_current_model();
+    }
+
+    /// The model as OpenCode's answers say it, read while `picks_before` picks had been made.
+    ///
+    /// CDXC:AgentProviders 2027-01-01 FIX:
+    /// GitHub #3633: a picked model jumped back to the one before. Where the session names no model, the last reply's was taken, which is the old one until the next reply, and after a usage limit there is none. An answer read before the pick undid it too.
+    pub(super) fn follow_reported_model(&mut self, picks_before: u64) {
+        if self.model_picks != picks_before {
+            return;
+        }
+        let named = extract_model_from_info_or_messages(&self.session_info, &[]);
+        let (model, effort) = if named.0.is_some() {
+            named
+        } else if self.picked_after == Some(newest_reply(&self.messages)) {
+            return;
+        } else {
+            extract_model_from_info_or_messages(&Value::Null, &self.messages)
+        };
+        if let Some(model) = model {
+            self.current_model = Some(model);
+            self.current_effort = effort;
+            self.update_window_for_current_model();
+        }
+    }
+
     /// The level Ghostex's session rules enforce, `None` while OpenCode's own config decides.
     pub(super) fn enforced_level(&self) -> Option<AcpApprovalLevel> {
         (!self.cli_default).then_some(self.approval_level)
@@ -274,6 +321,7 @@ impl OpenCodeState {
             session_info: Value::Null,
             messages: Vec::new(),
             live_parts: LiveParts::default(),
+            accepted: Default::default(),
             last_mirror_write: Instant::now() - Duration::from_secs(10),
             working: false,
             compacting: false,
@@ -283,7 +331,6 @@ impl OpenCodeState {
             last_auth_error: None,
             last_error: None,
             fatal_error: None,
-            external_form_url: None,
             approval_level,
             cli_default: false,
             read_only,
@@ -295,6 +342,8 @@ impl OpenCodeState {
             current_model: initial_model,
             current_effort: initial_effort
                 .filter(|e| !ghostex_gx_chat_core::menus::catalog::is_placeholder_effort_value(e)),
+            model_picks: 0,
+            picked_after: None,
             available_models: Value::Array(Vec::new()),
             model_catalog: None,
             model_variants: HashMap::new(),
@@ -516,10 +565,10 @@ impl OpenCodeState {
             "transcriptPath": self.transcript_path_string(),
             "childPid": self.child_pid,
             "childExited": self.child_exited,
+            "unrecordedMessages": self.accepted.count(),
             "authError": self.last_auth_error,
             "fatalError": self.fatal_error,
             "lastError": last_error,
-            "externalFormUrl": self.external_form_url,
         })
     }
 }
@@ -539,62 +588,44 @@ impl OpenCodeActivityReporter {
         };
         let (tx, rx) = mpsc::channel::<()>();
         thread::spawn(move || {
-            while rx.recv().is_ok() {
-                while rx.try_recv().is_ok() {}
-                let snapshot = || {
-                    let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                    let front = s
-                        .pending_requests
-                        .front()
-                        .map(|p| p.to_activity_permission());
-                    let act = if front.is_some() {
-                        "attention"
-                    } else if s.working {
-                        "working"
-                    } else {
-                        "idle"
+            crate::acp::activity_report::deliver_reports(
+                &rx,
+                &crate::acp::activity_report::RETRY_DELAYS,
+                crate::acp::activity_report::newest,
+                |()| {
+                    let (act, sid, tpath, perm, interrupted, stop_error) = {
+                        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        let front = s
+                            .pending_requests
+                            .front()
+                            .map(|p| p.to_activity_permission());
+                        let act = if front.is_some() {
+                            "attention"
+                        } else if s.working {
+                            "working"
+                        } else {
+                            "idle"
+                        };
+                        (
+                            act,
+                            s.session_id.clone(),
+                            s.transcript_path_string(),
+                            front,
+                            s.last_turn_interrupted,
+                            s.last_turn_stop_error.clone(),
+                        )
                     };
-                    (
+                    ep.report_activity_with_error(
+                        "opencode",
                         act,
-                        s.session_id.clone(),
-                        s.transcript_path_string(),
-                        front,
-                        s.last_turn_interrupted,
-                        s.last_turn_stop_error.clone(),
+                        sid.as_deref(),
+                        tpath.as_deref(),
+                        perm.as_ref(),
+                        interrupted,
+                        stop_error.as_deref(),
                     )
-                };
-                let (act, sid, tpath, perm, interrupted, stop_error) = snapshot();
-                let mut ok = ep.report_activity_with_error(
-                    "opencode",
-                    act,
-                    sid.as_deref(),
-                    tpath.as_deref(),
-                    perm.as_ref(),
-                    interrupted,
-                    stop_error.as_deref(),
-                );
-                for delay_ms in [500u64, 1_000, 2_000] {
-                    if ok {
-                        break;
-                    }
-                    match rx.recv_timeout(Duration::from_millis(delay_ms)) {
-                        Ok(()) => break,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let (act, sid, tpath, perm, interrupted, stop_error) = snapshot();
-                            ok = ep.report_activity_with_error(
-                                "opencode",
-                                act,
-                                sid.as_deref(),
-                                tpath.as_deref(),
-                                perm.as_ref(),
-                                interrupted,
-                                stop_error.as_deref(),
-                            );
-                        }
-                    }
-                }
-            }
+                },
+            );
         });
         Self { tx: Some(tx) }
     }

@@ -6,7 +6,8 @@
 //! commands without dropping the agent turn or pending approval requests.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
@@ -40,29 +41,44 @@ pub(crate) fn log(level: LogLevel, event: &str, details: Value) {
     };
 }
 
+/// The host channel secret itself, in the environment of a session an older gxserver started.
 pub(crate) const ACP_CHANNEL_SECRET_ENV: &str = "GHOSTEX_ACP_CHANNEL_SECRET";
+/// Names the one-shot file a starting `ghostex acp-host` takes the secret from.
+pub(crate) const ACP_CHANNEL_SECRET_FILE_ENV: &str = "GHOSTEX_ACP_CHANNEL_SECRET_FILE";
 
-/// Derive the per-session ACP host channel secret from gxserver's persistent auth token.
-/// Exported to the `zmx` PTY shell that launches `ghostex acp-host` and removed from the child
-/// ACP agent subprocess env so the agent cannot poll or ack its own `/api/agentChatChannel` using
-/// its inherited `GHOSTEX_SESSION_TOKEN`. Deterministic across `gxserver` reloads.
-pub(crate) fn channel_secret_for_session(
-    auth_token: &str,
-    project_id: &str,
-    session_id: &str,
-) -> Option<String> {
+/// The ACP host channel secret of the session that holds `session_token`, made from it and
+/// gxserver's own auth token. The host takes it from a one-shot file and keeps it from its agent,
+/// so the agent cannot poll or ack its own `/api/agentChatChannel` with the session token it
+/// shares.
+///
+/// CDXC:Security 2026-12-29 WHY:
+/// It was made from the auth token and the session's ids, none of which ever change, so a secret that got out stayed good for as long as the session existed, however often that was started again. Made from the session's token it is renewed with it: when the terminal really starts again with nothing of it running (security/session_tokens.rs). It stays the same across gxserver restarts, which a host outlives, and nothing more has to be stored.
+pub(crate) fn channel_secret_for_token(auth_token: &str, session_token: &str) -> Option<String> {
+    channel_secret(b"ghostex-acp-channel-v2\0", auth_token, &[session_token])
+}
+
+/// The secret of a host that an older gxserver started.
+fn older_channel_secret(auth_token: &str, project_id: &str, session_id: &str) -> Option<String> {
+    channel_secret(
+        b"ghostex-acp-channel-v1\0",
+        auth_token,
+        &[project_id, session_id],
+    )
+}
+
+fn channel_secret(version: &[u8], auth_token: &str, parts: &[&str]) -> Option<String> {
     let key = auth_token.trim();
-    if key.is_empty() || project_id.is_empty() || session_id.is_empty() {
+    if key.is_empty() || parts.iter().any(|part| part.is_empty()) {
         return None;
     }
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
-    hasher.update(b"ghostex-acp-channel-v1\0");
+    hasher.update(version);
     hasher.update(key.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(project_id.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(session_id.as_bytes());
+    for part in parts {
+        hasher.update(b"\0");
+        hasher.update(part.as_bytes());
+    }
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
@@ -72,21 +88,32 @@ pub(crate) fn channel_secret_for_session(
     Some(format!("gxacp_{hex}"))
 }
 
-/// Constant-time verification of the ACP host channel secret for `(project_id, session_id)`.
+/// Constant-time verification of the ACP host channel secret for `(project_id, session_id)`. The
+/// older secret counts only until the session gets its first token from this gxserver or a newer
+/// one; until then the host that holds it may still be running.
 pub(crate) fn verify_channel_secret(
     auth_token: &str,
+    session_tokens: &crate::security::SessionTokens,
     project_id: &str,
     session_id: &str,
     provided: Option<&str>,
 ) -> bool {
     use subtle::ConstantTimeEq as _;
-    let Some(expected) = channel_secret_for_session(auth_token, project_id, session_id) else {
-        return false;
-    };
     let Some(provided) = provided.map(str::trim).filter(|s| !s.is_empty()) else {
         return false;
     };
-    expected.len() == provided.len() && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
+    let Some(held) = session_tokens.held(project_id, session_id) else {
+        return false;
+    };
+    let is = |expected: Option<String>| {
+        expected.is_some_and(|expected| {
+            expected.len() == provided.len()
+                && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
+        })
+    };
+    is(channel_secret_for_token(auth_token, &held.token))
+        || (!held.channel_secret_from_token
+            && is(older_channel_secret(auth_token, project_id, session_id)))
 }
 
 const ACP_SECRETS_DIR_NAME: &str = "acp-secrets";
@@ -95,16 +122,20 @@ const ACCOUNT_SWITCH_DIR_NAME: &str = "account-switch";
 /// Atomically create a private (`0600` on Unix, under a `0700` directory inside `paths.auth_dir`,
 /// which is already in `gxserver_private_paths()`) one-shot file holding the session's ACP host
 /// channel secret, with a random UUID filename so concurrent switches never collide and no TOCTOU
-/// world-readable window ever exists. `ghostex acp-host --channel-secret-file` reads and unlinks
-/// it immediately on startup, and `sweep_stale_channel_secret_files` clears any crash leftovers at
-/// daemon startup.
+/// world-readable window ever exists. `ghostex acp-host` reads and unlinks it immediately on startup
+/// (named by `--channel-secret-file` when it is typed into a running shell, by
+/// [`ACP_CHANNEL_SECRET_FILE_ENV`] when its terminal starts), and `sweep_stale_channel_secret_files`
+/// clears any crash leftovers at daemon startup. `None` for a session without a token of its own:
+/// its host speaks with the token file, which needs no secret.
 pub(crate) fn write_one_shot_channel_secret_file(
     auth_dir: &std::path::Path,
     auth_token: &str,
+    session_token: Option<&str>,
     project_id: &str,
     session_id: &str,
 ) -> Result<Option<std::path::PathBuf>, std::io::Error> {
-    let Some(secret) = channel_secret_for_session(auth_token, project_id, session_id) else {
+    let Some(secret) = session_token.and_then(|token| channel_secret_for_token(auth_token, token))
+    else {
         return Ok(None);
     };
     let dir = auth_dir.join(ACP_SECRETS_DIR_NAME);
@@ -133,6 +164,51 @@ pub(crate) fn write_one_shot_channel_secret_file(
     Ok(Some(path))
 }
 
+/// Removes the files an earlier start of this session wrote and no host read. Only once nothing of
+/// the session runs: its token has been renewed then, so what is in them opens nothing any more.
+fn remove_unread_channel_secret_files(
+    auth_dir: &std::path::Path,
+    project_id: &str,
+    session_id: &str,
+) {
+    let ours = format!("{project_id}-{session_id}-");
+    let files = std::fs::read_dir(auth_dir.join(ACP_SECRETS_DIR_NAME));
+    for entry in files.into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&ours) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The one-shot secret file for the host of a session whose terminal starts now, once
+/// `security::session_token_file_for_launch` gave the session its token.
+pub(crate) fn secret_file_for_launch(
+    auth_token_file: &str,
+    project_id: &str,
+    session_id: &str,
+    nothing_runs: bool,
+) -> Option<std::path::PathBuf> {
+    let token = crate::security::token_of_session(project_id, session_id)?;
+    let auth_token_file = std::path::Path::new(auth_token_file);
+    let auth_dir = auth_token_file.parent()?;
+    if nothing_runs {
+        remove_unread_channel_secret_files(auth_dir, project_id, session_id);
+    }
+    let written = std::fs::read_to_string(auth_token_file).and_then(|auth_token| {
+        write_one_shot_channel_secret_file(
+            auth_dir,
+            &auth_token,
+            Some(&token),
+            project_id,
+            session_id,
+        )
+    });
+    written.unwrap_or_else(|error| {
+        eprintln!("[gxserver] a Native host starts without its channel secret: {error}");
+        None
+    })
+}
+
 /// Read a one-shot channel secret file and unlink it immediately before any child process spawns.
 pub(crate) fn read_and_remove_channel_secret_file(path: &std::path::Path) -> Option<String> {
     let content = std::fs::read_to_string(path).ok();
@@ -142,20 +218,31 @@ pub(crate) fn read_and_remove_channel_secret_file(path: &std::path::Path) -> Opt
         .filter(|s| !s.is_empty())
 }
 
+/// How long a starting terminal has to reach its host before a gxserver restart takes the host's
+/// secret file away: the shell runs the user's own startup files first.
+const UNREAD_SECRET_FILE_KEPT: Duration = Duration::from_secs(60 * 60);
+
 /// Remove any leftover one-shot secret files or account-switch scripts after a crash or restart.
 pub(crate) fn sweep_stale_channel_secret_files(paths: &crate::paths::GxserverPaths) {
     let dirs = [
-        paths.auth_dir.join(ACP_SECRETS_DIR_NAME),
-        paths.root_dir.join(ACP_SECRETS_DIR_NAME),
-        paths.root_dir.join(ACCOUNT_SWITCH_DIR_NAME),
+        (
+            paths.auth_dir.join(ACP_SECRETS_DIR_NAME),
+            UNREAD_SECRET_FILE_KEPT,
+        ),
+        (paths.root_dir.join(ACP_SECRETS_DIR_NAME), Duration::ZERO),
+        (paths.root_dir.join(ACCOUNT_SWITCH_DIR_NAME), Duration::ZERO),
     ];
-    for dir in dirs {
+    for (dir, kept) in dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file() {
+            let young = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|made| made.elapsed().is_ok_and(|age| age < kept));
+            if path.is_file() && !young {
                 let _ = std::fs::remove_file(path);
             }
         }
@@ -193,6 +280,7 @@ pub(crate) async fn request(
     request_while(project_id, session_id, kind, params, timeout, None).await
 }
 
+#[crate::one_copy]
 async fn request_while(
     project_id: &str,
     session_id: &str,
@@ -210,9 +298,148 @@ async fn request_while(
 }
 
 const SESSION_TITLE_CACHE_TTL: Duration = Duration::from_secs(2);
+/// Short TTL for steady-state `acp::channel::channel_state` polls. Every ACP state, turn,
+/// question, approval, option, mode, or lifecycle transition eagerly calls
+/// [`invalidate_channel_state`] so real status changes are visible with 0 ms extra delay while
+/// steady-state background loops share one probe and coalesce concurrent misses via single-flight.
+/// Chosen at 1.5s so the 1,850ms post-action redetect probe in `SESSION_CHAT_OPTION_REDETECT_DELAYS_MS`
+/// still refreshes past the TTL.
+const CHANNEL_STATE_CACHE_TTL: Duration = Duration::from_millis(1_500);
+const CHANNEL_STATE_CACHE_CAPACITY: usize = 512;
 
 static SESSION_TITLE_CACHE: LazyLock<Mutex<HashMap<(String, String), (Instant, Option<String>)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+struct CachedChannelState {
+    fetched_at: Instant,
+    value: Value,
+}
+
+struct InFlightStateProbe {
+    done: Mutex<Option<Option<Value>>>,
+    cvar: Condvar,
+}
+
+impl InFlightStateProbe {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            done: Mutex::new(None),
+            cvar: Condvar::new(),
+        })
+    }
+
+    fn complete(&self, result: Option<Value>) {
+        let mut done = self.done.lock().unwrap_or_else(|p| p.into_inner());
+        if done.is_none() {
+            *done = Some(result);
+            self.cvar.notify_all();
+        }
+    }
+
+    fn wait(&self) -> Option<Value> {
+        let mut done = self.done.lock().unwrap_or_else(|p| p.into_inner());
+        while done.is_none() {
+            done = self.cvar.wait(done).unwrap_or_else(|p| p.into_inner());
+        }
+        done.clone().flatten()
+    }
+}
+
+static CHANNEL_STATE_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_channel_state_generation() -> u64 {
+    CHANNEL_STATE_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
+struct ChannelStateSlot {
+    /// Monotonically incremented from a global counter on every creation, invalidation, or fresh
+    /// probe so an older in-flight probe started before a status transition (even across cache
+    /// pruning and re-insertion) can neither populate the cache nor serve post-transition callers.
+    generation: u64,
+    cached: Option<CachedChannelState>,
+    in_flight: Option<Arc<InFlightStateProbe>>,
+}
+
+impl Default for ChannelStateSlot {
+    fn default() -> Self {
+        Self {
+            generation: next_channel_state_generation(),
+            cached: None,
+            in_flight: None,
+        }
+    }
+}
+
+static CHANNEL_STATE_CACHE: LazyLock<Mutex<HashMap<(String, String), ChannelStateSlot>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn lock_state_cache() -> std::sync::MutexGuard<'static, HashMap<(String, String), ChannelStateSlot>>
+{
+    CHANNEL_STATE_CACHE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+}
+
+fn prune_channel_state_cache(cache: &mut HashMap<(String, String), ChannelStateSlot>) {
+    if cache.len() < CHANNEL_STATE_CACHE_CAPACITY {
+        return;
+    }
+    cache.retain(|_, slot| {
+        slot.in_flight.is_some()
+            || slot
+                .cached
+                .as_ref()
+                .is_some_and(|entry| entry.fetched_at.elapsed() < CHANNEL_STATE_CACHE_TTL)
+    });
+    if cache.len() >= CHANNEL_STATE_CACHE_CAPACITY {
+        if let Some(oldest_key) = cache
+            .iter()
+            .filter(|(_, slot)| slot.in_flight.is_none())
+            .min_by_key(|(_, slot)| slot.cached.as_ref().map(|entry| entry.fetched_at))
+            .map(|(key, _)| key.clone())
+        {
+            cache.remove(&oldest_key);
+        }
+    }
+}
+
+/// Immediately invalidate any cached or in-flight `channel_state` snapshot for
+/// `(project_id, session_id)` so the next caller probes fresh host state with 0 ms extra delay.
+pub(crate) fn invalidate_channel_state(project_id: &str, session_id: &str) {
+    let mut cache = lock_state_cache();
+    if let Some(slot) = cache.get_mut(&(project_id.to_string(), session_id.to_string())) {
+        slot.generation = next_channel_state_generation();
+        slot.cached = None;
+        slot.in_flight = None;
+    }
+}
+
+struct StateProbeGuard {
+    key: (String, String),
+    probe: Arc<InFlightStateProbe>,
+    completed: bool,
+}
+
+impl Drop for StateProbeGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        {
+            let mut cache = lock_state_cache();
+            if let Some(slot) = cache.get_mut(&self.key) {
+                if slot
+                    .in_flight
+                    .as_ref()
+                    .is_some_and(|active| Arc::ptr_eq(active, &self.probe))
+                {
+                    slot.in_flight = None;
+                }
+            }
+        }
+        self.probe.complete(None);
+    }
+}
 
 fn extract_state_session_title(state: &Value) -> Option<String> {
     state
@@ -237,19 +464,93 @@ fn record_session_title(project_id: &str, session_id: &str, state: &Value) -> Op
     title
 }
 
-/// Blocking state probe used by `session_chat_options::detection`.
+fn channel_state_with_options(
+    project_id: &str,
+    session_id: &str,
+    bypass_cache: bool,
+    timeout: Duration,
+) -> Option<Value> {
+    if live(project_id, session_id, "state").is_none() {
+        invalidate_channel_state(project_id, session_id);
+        return None;
+    }
+    let key = (project_id.to_string(), session_id.to_string());
+    let (my_generation, probe) = {
+        let mut cache = lock_state_cache();
+        if !bypass_cache {
+            if let Some(slot) = cache.get(&key) {
+                if let Some(entry) = slot.cached.as_ref() {
+                    if entry.fetched_at.elapsed() < CHANNEL_STATE_CACHE_TTL {
+                        return Some(entry.value.clone());
+                    }
+                }
+                if let Some(active) = slot.in_flight.as_ref() {
+                    let active = Arc::clone(active);
+                    drop(cache);
+                    return active.wait();
+                }
+            }
+        }
+        if !cache.contains_key(&key) {
+            prune_channel_state_cache(&mut cache);
+        }
+        let slot = cache.entry(key.clone()).or_default();
+        if bypass_cache {
+            slot.generation = next_channel_state_generation();
+            slot.cached = None;
+        }
+        let probe = InFlightStateProbe::new();
+        slot.in_flight = Some(Arc::clone(&probe));
+        (slot.generation, probe)
+    };
+
+    let mut guard = StateProbeGuard {
+        key: key.clone(),
+        probe: Arc::clone(&probe),
+        completed: false,
+    };
+    let result =
+        crate::pi_chat_channel::request(project_id, session_id, "state", json!({}), timeout).ok();
+    if let Some(ref state) = result {
+        let _ = record_session_title(project_id, session_id, state);
+    }
+    {
+        let mut cache = lock_state_cache();
+        if let Some(slot) = cache.get_mut(&key) {
+            if slot
+                .in_flight
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &probe))
+            {
+                slot.in_flight = None;
+            }
+            if slot.generation == my_generation {
+                if let Some(ref state) = result {
+                    slot.cached = Some(CachedChannelState {
+                        fetched_at: Instant::now(),
+                        value: state.clone(),
+                    });
+                }
+            }
+        }
+    }
+    probe.complete(result.clone());
+    guard.completed = true;
+    result
+}
+
+/// Blocking state probe used by `session_chat_options::detection` and background status loops.
+/// Served from a short-TTL cache with single-flight coalescing; eagerly invalidated on every ACP
+/// status, turn, approval, question, option, mode, and lifecycle change.
 pub(crate) fn channel_state(project_id: &str, session_id: &str) -> Option<Value> {
-    live(project_id, session_id, "state")?;
-    let state = crate::pi_chat_channel::request(
-        project_id,
-        session_id,
-        "state",
-        json!({}),
-        Duration::from_secs(3),
-    )
-    .ok()?;
-    let _ = record_session_title(project_id, session_id, &state);
-    Some(state)
+    channel_state_with_options(project_id, session_id, false, Duration::from_secs(3))
+}
+
+/// Blocking state probe that bypasses any cached snapshot and queries the live host directly,
+/// writing the fresh result back into the cache for subsequent callers. Used on security-critical
+/// approval checks, lost-report reconciliation, and account-switch verification.
+pub(crate) fn channel_state_fresh(project_id: &str, session_id: &str) -> Option<Value> {
+    channel_state_with_options(project_id, session_id, true, Duration::from_secs(3))
 }
 
 /// Read the latest `sessionTitle` reported by a live Native host, probing `state` at most once
@@ -297,6 +598,7 @@ pub(crate) fn cached_session_title(project_id: &str, session_id: &str) -> Option
 }
 
 /// Send a user prompt (text + optional image file paths) to an ACP session.
+#[crate::one_copy]
 pub(crate) async fn send(
     paths: &crate::paths::GxserverPaths,
     target: &SessionChatSendTarget,
@@ -361,9 +663,12 @@ pub(crate) async fn send_while(
     }
     match answer {
         Ok(result) => Ok(result),
+        Err(ChannelError::Unavailable("no longer wanted" | "withdrawn")) => {
+            Err(crate::accounts::continuation::not_ready_error())
+        }
         Err(ChannelError::Unavailable(_)) => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
-            message: "The Native host is reconnecting. Your message will be retried automatically."
+            message: "The agent is reconnecting. Your message will be retried automatically."
                 .to_string(),
         }),
         Err(ChannelError::Failed(message)) if message == "ACP_AGENT_RESTARTING" => {
@@ -400,6 +705,7 @@ pub(crate) async fn send_while(
 /// Steer a running Non-CLI turn (for example delivering an async question answer to Codex via
 /// `turn/steer`), falling back to `send(..., interrupt: true)` if the host does not advertise
 /// `"steer"`.
+#[crate::one_copy]
 pub(crate) async fn steer(
     paths: &crate::paths::GxserverPaths,
     target: &SessionChatSendTarget,
@@ -421,7 +727,7 @@ pub(crate) async fn steer(
         Err(ChannelError::Unsupported(_)) => send(paths, target, text, &[], true).await,
         Err(ChannelError::Unavailable(_)) => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
-            message: "The Native host is reconnecting. Your answer will be retried automatically."
+            message: "The agent is reconnecting. Your answer will be retried automatically."
                 .to_string(),
         }),
         Err(ChannelError::Failed(message)) if message == "ACP_AGENT_RESTARTING" => {
@@ -470,7 +776,7 @@ pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), Doma
     if live(project_id, session_id, "abort").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected.".to_string(),
+            message: "The agent is not connected.".to_string(),
         });
     }
     match request(
@@ -519,11 +825,12 @@ pub(crate) async fn answer_permission(
     decision: &str,
     option_id: Option<&str>,
     tool_use_id: Option<&str>,
+    declined_by: Option<&str>,
 ) -> Result<Value, DomainStateError> {
     if live(project_id, session_id, "approve").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected to receive this approval.".to_string(),
+            message: "The agent is not connected to receive this approval.".to_string(),
         });
     }
     request(
@@ -534,6 +841,7 @@ pub(crate) async fn answer_permission(
             "decision": decision,
             "optionId": option_id,
             "toolUseId": tool_use_id,
+            "declinedBy": declined_by,
         }),
         Duration::from_secs(15),
     )
@@ -545,6 +853,7 @@ pub(crate) async fn answer_permission(
 }
 
 /// Answer a pending interactive question prompt on an ACP/Non-CLI session.
+#[crate::one_copy]
 pub(crate) async fn answer_question(
     project_id: &str,
     session_id: &str,
@@ -554,7 +863,7 @@ pub(crate) async fn answer_question(
     if live(project_id, session_id, "answer_question").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected to receive this answer.".to_string(),
+            message: "The agent is not connected to receive this answer.".to_string(),
         });
     }
     request(
@@ -571,18 +880,41 @@ pub(crate) async fn answer_question(
     .map_err(|error| match error {
         ChannelError::Failed(msg) if msg == "NO_PENDING_QUESTION" => DomainStateError {
             code: "noPendingQuestion",
-            message: "No blocking Native question prompt is pending.".to_string(),
+            message: "The agent isn't waiting for an answer any more.".to_string(),
         },
         other => DomainStateError {
             code: "invalidState",
-            message: format!("Could not answer the Native question: {other}"),
+            message: other.to_string(),
         },
+    })
+}
+
+/// Shows the open safety check card at another stage (model_switch_question/handover.rs).
+pub(crate) async fn stage_question(
+    project_id: &str,
+    session_id: &str,
+    tool_use_id: &str,
+    stage: crate::model_switch_question::Stage,
+) -> Result<(), DomainStateError> {
+    request(
+        project_id,
+        session_id,
+        "stage_question",
+        json!({ "toolUseId": tool_use_id, "stage": stage.name() }),
+        Duration::from_secs(15),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| DomainStateError {
+        code: "invalidState",
+        message: format!("Could not update the safety check card: {error}"),
     })
 }
 
 /// Change model/effort on a live ACP session, for the agent `family` the pick was made for.
 ///
 /// CDXC:Drafts 2026-11-30 WHY: A new chat switched to another agent keeps the old agent's Native host connected for about 0.3 s after `switchDraftAgent` answers, and a model picked for the new agent reached that old host and was counted as applied (a Cursor model set on Claude, and saved as Cursor's default). A pick whose family is not the connected host's waits as if no host were connected, so it stays pending until the right host is up.
+#[crate::one_copy]
 pub(crate) async fn set_model(
     project_id: &str,
     session_id: &str,
@@ -599,7 +931,7 @@ pub(crate) async fn set_model(
     if host_family.is_none() || wrong_host {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected yet.".to_string(),
+            message: "The agent is not connected yet.".to_string(),
         });
     }
     request(
@@ -613,9 +945,12 @@ pub(crate) async fn set_model(
         Duration::from_secs(15),
     )
     .await
-    .map_err(|error| DomainStateError {
-        code: "invalidParams",
-        message: format!("Native model change failed: {error}"),
+    .map_err(|error| {
+        crate::session_chat_model_selection_errors::domain_error_from_channel(
+            error,
+            "The Native host is not connected yet.",
+            "The agent did not answer the model change in time.",
+        )
     })
 }
 
@@ -664,7 +999,7 @@ pub(crate) async fn set_codex_turn_options(
     if live(project_id, session_id, "state").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected yet.".to_string(),
+            message: "The agent is not connected yet.".to_string(),
         });
     }
     if let Some(error) = codex_turn_options_refusal(project_id, session_id) {
@@ -685,9 +1020,12 @@ pub(crate) async fn set_codex_turn_options(
         Duration::from_secs(15),
     )
     .await
-    .map_err(|error| DomainStateError {
-        code: "invalidParams",
-        message: format!("Native option change failed: {error}"),
+    .map_err(|error| {
+        crate::session_chat_model_selection_errors::domain_error_from_channel(
+            error,
+            "The Native host is not connected yet.",
+            "The agent did not answer the option change in time.",
+        )
     })
 }
 
@@ -700,7 +1038,7 @@ pub(crate) async fn set_agent(
     if live(project_id, session_id, "model").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected yet.".to_string(),
+            message: "The agent is not connected yet.".to_string(),
         });
     }
     request(
@@ -711,14 +1049,18 @@ pub(crate) async fn set_agent(
         Duration::from_secs(15),
     )
     .await
-    .map_err(|error| DomainStateError {
-        code: "invalidParams",
-        message: format!("Could not switch the Kiro agent: {error}"),
+    .map_err(|error| {
+        crate::session_chat_model_selection_errors::domain_error_from_channel(
+            error,
+            "The Native host is not connected yet.",
+            "The agent did not answer the Kiro agent switch in time.",
+        )
     })
 }
 
 /// Persist the remembered ACP approval level on the session's `runtimeSettings` in `state.db`,
 /// with `picked` recording whether the user chose it (`acpApprovalLevelPicked`).
+#[crate::one_copy]
 pub(crate) async fn persist_approval_level(
     state: &AppState,
     project_id: &str,
@@ -757,6 +1099,10 @@ pub(crate) async fn persist_approval_level(
                 super::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY.to_string(),
                 json!(true),
             );
+            // The later pick counts, also over an earlier "Restart in Full permissions".
+            if level == super::AcpApprovalLevel::Ask {
+                runtime_settings.remove(crate::session_chat_mode_restart::START_IN_BYPASS_KEY);
+            }
         } else {
             runtime_settings.remove(super::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
         }
@@ -773,26 +1119,70 @@ pub(crate) async fn persist_approval_level(
     .map_err(|error| DomainStateError {
         code: "internalError",
         message: format!("Could not save Native approval level: {error}"),
+    })??;
+    invalidate_channel_state(project_id, session_id);
+    Ok(())
+}
+
+/// [`super::approval::follow_again`] on the saved chat, when it runs in Terminal.
+pub(crate) async fn let_terminal_follow_again(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    let paths = state.paths.clone();
+    let server_id = state.metadata.server_id.clone();
+    let pid = project_id.to_string();
+    let sid = session_id.to_string();
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite gxserver state error: {error}"),
+        })?;
+        let repository = DomainRepository::new(&db, server_id.as_str());
+        let Some(session) = repository.get_session(&pid, &sid)? else {
+            return Ok(());
+        };
+        if super::session_is_acp(&session) {
+            return Ok(());
+        }
+        let settings = |key: &str| session.get(key).and_then(Value::as_object);
+        let mut runtime_settings = settings("runtimeSettings").cloned().unwrap_or_default();
+        if !super::approval::follow_again(&mut runtime_settings, settings("launchSettings")) {
+            return Ok(());
+        }
+        let mut update = Map::new();
+        update.insert("projectId".to_string(), json!(pid));
+        update.insert("sessionId".to_string(), json!(sid));
+        update.insert(
+            "runtimeSettings".to_string(),
+            Value::Object(runtime_settings),
+        );
+        repository.update_session(&update).map(|_| ())
+    })
+    .await
+    .map_err(|error| DomainStateError {
+        code: "internalError",
+        message: format!("Could not save the chat's approval level: {error}"),
     })?
 }
 
 /// Read the session's current ACP approval level (live channel first, then persisted SQLite value,
 /// failing closed to `Ask` when unknown).
+#[crate::one_copy]
 pub(crate) async fn current_approval_level(
     state: &AppState,
     project_id: &str,
     session_id: &str,
 ) -> super::AcpApprovalLevel {
     if live(project_id, session_id, "state").is_some() {
-        if let Some(level) = request(
-            project_id,
-            session_id,
-            "state",
-            json!({}),
-            Duration::from_secs(5),
-        )
+        let (pid, sid) = (project_id.to_string(), session_id.to_string());
+        if let Some(level) = tokio::task::spawn_blocking(move || {
+            channel_state_with_options(&pid, &sid, true, Duration::from_secs(5))
+        })
         .await
         .ok()
+        .flatten()
         .and_then(|snap| {
             snap.get("approvalLevel")
                 .or_else(|| snap.get("mode"))
@@ -818,24 +1208,29 @@ pub(crate) async fn current_approval_level(
     .unwrap_or_default()
 }
 
-/// Refuse any non-owner attempt to raise an ACP session's approval level.
+/// What a caller that may not raise a session's approval level hears.
+pub(crate) const RAISE_REFUSED: &str =
+    "Only your own devices can raise a session's approval level.";
+
+/// Refuse a raise of an ACP session's approval level with `raise_refusal`, which is `None` for a
+/// caller that may (`connected_computers::user_acted::raise_refusal`).
 pub(crate) async fn check_approval_level_change_allowed(
     state: &AppState,
     project_id: &str,
     session_id: &str,
     target: super::AcpApprovalLevel,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> Result<(), DomainStateError> {
-    if is_user_device {
+    let Some(refusal) = raise_refusal else {
         return Ok(());
-    }
+    };
     let current = current_approval_level(state, project_id, session_id).await;
     if super::AcpApprovalLevel::may_transition_without_owner(current, target) {
         return Ok(());
     }
     Err(DomainStateError {
         code: "forbidden",
-        message: "Only your own devices can raise a session's approval level.".to_string(),
+        message: refusal.to_string(),
     })
 }
 
@@ -951,6 +1346,7 @@ async fn reconcile_live_host_mode_inner(
     let Some((updated_session, family)) = updated else {
         return false;
     };
+    invalidate_channel_state(project_id, session_id);
     super::pending_switch::cancel(project_id, session_id);
     state.event_hub.broadcast(json!({
         "type": "sessionUpdated",
@@ -991,15 +1387,13 @@ pub(crate) fn reconcile_live_host_activity(
         if live(&project_id, &session_id, "state").is_none() {
             return;
         }
-        let Ok(snap) = request(
-            &project_id,
-            &session_id,
-            "state",
-            json!({}),
-            Duration::from_secs(5),
-        )
+        let (probe_pid, probe_sid) = (project_id.clone(), session_id.clone());
+        let Some(snap) = tokio::task::spawn_blocking(move || {
+            channel_state_with_options(&probe_pid, &probe_sid, true, Duration::from_secs(5))
+        })
         .await
-        else {
+        .ok()
+        .flatten() else {
             return;
         };
         let detected_family = snap
@@ -1030,6 +1424,7 @@ pub(crate) fn reconcile_live_host_activity(
             .get("pendingPermission")
             .is_some_and(|value| !value.is_null());
         if host_working || pending_count > 0 || has_pending_prompt {
+            super::card_check::check(&state, &project_id, &session_id).await;
             return;
         }
         let family = snap
@@ -1208,7 +1603,55 @@ pub(crate) async fn set_approval_level(
     })?;
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
-    set_approval_level_locked(state, project_id, session_id, level, is_user_device).await
+    crate::stop_asking::level_was_picked(project_id, session_id);
+    let raise_refusal = (!is_user_device).then_some(RAISE_REFUSED);
+    set_approval_level_locked(state, project_id, session_id, level, raise_refusal).await
+}
+
+/// Turns on Skip permissions for one chat after the user allowed one request on its card
+/// (server/src/stop_asking/). Other requests that already wait keep their cards. The caller has
+/// checked that the user's own device asked. `None` when `still_wanted` says no once the chat's
+/// turn to change its level came: the user picked a level meanwhile. `follows`: the computer went
+/// to Skip permissions and this chat only follows it, so no level is saved as the chat's own pick.
+pub(crate) async fn skip_permissions_from_card<Wanted: std::future::Future<Output = bool>>(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    follows: bool,
+    still_wanted: impl Fn() -> Wanted,
+) -> Option<Result<Value, DomainStateError>> {
+    let lock = approval_lock(project_id, session_id);
+    let _guard = lock.lock().await;
+    if !still_wanted().await {
+        return None;
+    }
+    // Before the host learns the level: from then on its cards could be answered for the user.
+    if let Err(error) = crate::stop_asking::mark_before_raise(state, project_id, session_id).await {
+        return Some(Err(DomainStateError {
+            code: "internalError",
+            message: format!("The requests that wait could not be kept for you: {error}"),
+        }));
+    }
+    let level = super::AcpApprovalLevel::FullAccess;
+    let raised = FROM_ONE_CARD
+        .scope(
+            FromCard { follows },
+            set_approval_level_locked(state, project_id, session_id, level, None),
+        )
+        .await;
+    crate::stop_asking::settle_after_raise(state, project_id, session_id);
+    Some(raised)
+}
+
+/// What [`skip_permissions_from_card`] says about the change it makes.
+#[derive(Clone, Copy)]
+struct FromCard {
+    follows: bool,
+}
+
+tokio::task_local! {
+    /// Set while [`skip_permissions_from_card`] changes a level. A spawned task doesn't see it.
+    static FROM_ONE_CARD: FromCard;
 }
 
 async fn set_approval_level_locked(
@@ -1216,9 +1659,9 @@ async fn set_approval_level_locked(
     project_id: &str,
     session_id: &str,
     level: super::AcpApprovalLevel,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> Result<Value, DomainStateError> {
-    check_approval_level_change_allowed(state, project_id, session_id, level, is_user_device)
+    check_approval_level_change_allowed(state, project_id, session_id, level, raise_refusal)
         .await?;
 
     let (previous_level, previous_picked) = {
@@ -1248,15 +1691,25 @@ async fn set_approval_level_locked(
     };
 
     // Persist BEFORE pushing to `acp-host` so channel open/reconnect can never read a stale level.
-    persist_approval_level(state, project_id, session_id, level, true).await?;
+    // Only the user's own pick fixes a level for the chat. Anyone else's is what it runs on now,
+    // except Ask, and leaves a mark the user's pick set. A chat that follows the computer keeps no
+    // pick of its own (`saved_level_counts`).
+    let follows = FROM_ONE_CARD.try_with(|card| card.follows).unwrap_or(false);
+    let picked = !follows
+        && (raise_refusal.is_none() || level == super::AcpApprovalLevel::Ask || previous_picked);
+    persist_approval_level(state, project_id, session_id, level, picked).await?;
 
     if live(project_id, session_id, "mode").is_some() {
         match request(
             project_id,
             session_id,
             "mode",
-            json!({ "mode": level.as_str() }),
-            // Strictly above `ACP_RPC_TIMEOUT` (30s) in `acp/host.rs` so slow `session/set_mode`
+            // From one request's card, the others that wait keep theirs.
+            json!({
+                "mode": level.as_str(),
+                "keepWaiting": FROM_ONE_CARD.try_with(|_| ()).is_ok(),
+            }),
+            // Strictly above `ACP_RPC_TIMEOUT` (30s) in `acp/host/` so slow `session/set_mode`
             // answers are not prematurely dropped as `NoAnswer`.
             Duration::from_secs(35),
         )
@@ -1269,7 +1722,7 @@ async fn set_approval_level_locked(
                 crate::pi_chat_channel::mark_approval_sync_needed(project_id, session_id);
                 return Err(DomainStateError {
                     code: "dependencyUnavailable",
-                    message: "The Native host is busy or reconnecting. Your approval level was saved and will apply on its next poll.".to_string(),
+                    message: "The agent is busy or reconnecting. Your approval level was saved and will apply as soon as it is ready.".to_string(),
                 });
             }
             Err(error) => {
@@ -1325,7 +1778,7 @@ async fn set_approval_level_locked(
 
     Err(DomainStateError {
         code: "dependencyUnavailable",
-        message: "The Native host is starting or reconnecting. Your approval level was saved and will apply as soon as it reconnects.".to_string(),
+        message: "The agent is starting or reconnecting. Your approval level was saved and will apply as soon as it is ready.".to_string(),
     })
 }
 
@@ -1334,13 +1787,14 @@ pub(crate) async fn cycle_mode(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> Result<Value, DomainStateError> {
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
+    crate::stop_asking::level_was_picked(project_id, session_id);
     let current = current_approval_level(state, project_id, session_id).await;
     let next = current.next_in_cycle();
-    set_approval_level_locked(state, project_id, session_id, next, is_user_device).await
+    set_approval_level_locked(state, project_id, session_id, next, raise_refusal).await
 }
 
 /// Probe whether the session's `zmx`/`wmx` provider is confirmed missing on disk.
@@ -1361,6 +1815,25 @@ fn zmx_session_confirmed_missing(session: &Value) -> bool {
     )
     .map(|result| result.exit_code == 1)
     .unwrap_or(false)
+}
+
+/// [`super::approval::chat_names_ask`] by what is saved right now, for a switch that already holds
+/// the session's lock: a level picked while it waited counts. An unreadable row counts as naming it.
+async fn chat_names_ask_now(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    let paths = state.paths.clone();
+    let server_id = state.metadata.server_id.clone();
+    let (project_id, session_id) = (project_id.to_string(), session_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).ok()?;
+        DomainRepository::new(&db, server_id.as_str())
+            .get_session(&project_id, &session_id)
+            .ok()
+            .flatten()
+    })
+    .await
+    .ok()
+    .flatten()
+    .is_none_or(|session| super::approval::chat_names_ask(&session))
 }
 
 /// Switch a running ACP session in-place into its interactive CLI terminal inside the same `zmx` PTY.
@@ -1449,11 +1922,12 @@ pub(crate) async fn switch_to_cli(
     )
     .is_some()
     {
+        let chat_asks = chat_names_ask_now(state, project_id, session_id).await;
         let reply = request(
             project_id,
             session_id,
             "switch_to_cli",
-            json!({ "interrupt": interrupt }),
+            json!({ "interrupt": interrupt, "chatAsks": chat_asks }),
             Duration::from_secs(15),
         )
         .await
@@ -1824,6 +2298,9 @@ pub(crate) enum SwitchOrigin {
     /// First-launch bulk switch (`switch_eligible_sessions_to_acp`): live running non-draft
     /// sessions without an explicit Terminal override or coordinator-thread role.
     Bulk,
+    /// Agents in the terminal are hidden and the chat is idle (`leave_terminal.rs`): running or
+    /// sleeping, explicit Terminal choices, coordinators and threads included.
+    LeavingTerminal,
 }
 
 /// Result of checking whether a running Terminal session can safely sleep and wake in Native mode
@@ -1862,15 +2339,23 @@ impl SwitchWait {
 /// cannot run inside Ghostex's local `acp-host` wrapper (`resume_plan.rs` bypasses `acp-host` for
 /// these, so flipping `nonCliMode` would leave them unusable).
 fn session_ineligible_reason(session: &Value) -> Option<&'static str> {
+    elsewhere_reason(session).or_else(|| {
+        (session
+            .pointer("/runtimeSettings/externalSession")
+            .and_then(Value::as_bool)
+            == Some(true))
+        .then_some("Native mode is not available for externally attached chats.")
+    })
+}
+
+/// Whether `session`'s agent runs in a box or in Claude's cloud, not in its terminal here.
+pub(crate) fn runs_elsewhere(session: &Value) -> bool {
+    elsewhere_reason(session).is_some()
+}
+
+fn elsewhere_reason(session: &Value) -> Option<&'static str> {
     if crate::agentbox::is_agentbox_session(session) {
         return Some("Native mode is not available for chats running in a box.");
-    }
-    if session
-        .pointer("/runtimeSettings/externalSession")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        return Some("Native mode is not available for externally attached chats.");
     }
     if session
         .pointer("/runtimeSettings/claudeCloud")
@@ -1926,7 +2411,7 @@ pub(crate) fn session_native_switch_family(session: &Value) -> Result<String, Do
 /// and command. The mode is read from the same transcript and launch evidence as the model
 /// (Claude's `permissionMode`, Codex's `/permissions` profile) and only fills a session that has
 /// no remembered level, on a switch the user's own device asked for.
-fn terminal_approval_level(
+pub(super) fn terminal_approval_level(
     family: &str,
     selection: &crate::session_chat_options::SessionChatDetectedSelection,
 ) -> Option<super::AcpApprovalLevel> {
@@ -1981,6 +2466,7 @@ pub(crate) fn session_explicitly_terminal(session: &Value) -> bool {
 /// A coordinator's active threads run in their own sessions and their reports queue, so they never
 /// block switching a coordinator between turns. Also requires `can_start_on_its_conversation` so
 /// cycling never discards an unwritten or uncaptured history.
+#[crate::one_copy]
 pub(crate) async fn check_session_safe_to_switch_now(
     state: &AppState,
     project_id: &str,
@@ -2460,6 +2946,7 @@ struct PriorSwitchFields {
 /// and cycling the provider. Rolls back exact prior fields, attempts a best-effort Terminal
 /// re-wake if `/api/wakeSession` failed after `/api/sleepSession`, and always broadcasts
 /// `sessionUpdated` so no client is left with stale state.
+#[crate::one_copy]
 pub(crate) async fn execute_switch_to_acp(
     state: &AppState,
     project_id: &str,
@@ -2474,7 +2961,7 @@ pub(crate) async fn execute_switch_to_acp(
     // WaitOutBusyAgent or account switch): fail fast with `sessionBusy` so bulk moves on to
     // unrelated idle sessions and queued switches re-queue cleanly.
     let _switch_guard = match origin {
-        SwitchOrigin::Bulk | SwitchOrigin::Queued => {
+        SwitchOrigin::Bulk | SwitchOrigin::Queued | SwitchOrigin::LeavingTerminal => {
             lock.try_lock_owned().map_err(|_| DomainStateError {
                 code: "sessionBusy",
                 message: "Cannot switch right now: a message or switch is in progress.".to_string(),
@@ -2566,6 +3053,14 @@ pub(crate) async fn execute_switch_to_acp(
                 });
             }
         }
+        SwitchOrigin::LeavingTerminal => {
+            if is_draft || !(was_running || lifecycle == "sleeping") {
+                return Err(DomainStateError {
+                    code: "sessionNotRunning",
+                    message: "The chat is neither running nor asleep.".to_string(),
+                });
+            }
+        }
         SwitchOrigin::Single => {}
     }
 
@@ -2588,6 +3083,13 @@ pub(crate) async fn execute_switch_to_acp(
         }
     }
 
+    let leaving_terminal = origin == SwitchOrigin::LeavingTerminal;
+    let moved_line = if leaving_terminal {
+        super::leave_terminal::prepare(state, &session, was_running).await?
+    } else {
+        None
+    };
+
     // 2b. Snapshot the live Terminal session's model and effort right before sleeping it so a
     //     Terminal -> Native switch carries the exact running model, effort, and Claude 1M context
     //     over to the Native host (including changes made via `/model` inside the terminal).
@@ -2605,7 +3107,11 @@ pub(crate) async fn execute_switch_to_acp(
             let Some(selection) = detected.options.as_ref().map(|opts| &opts.selection) else {
                 return (None, None);
             };
-            let level = terminal_approval_level(&fam_det, selection);
+            let level = if leaving_terminal {
+                super::leave_terminal::terminal_level(&fam_det, selection)
+            } else {
+                terminal_approval_level(&fam_det, selection)
+            };
             let model = selection
                 .model
                 .as_ref()
@@ -2646,6 +3152,15 @@ pub(crate) async fn execute_switch_to_acp(
                 code: "notFound",
                 message: "The session no longer exists.".to_string(),
             })?;
+        if leaving_terminal
+            && !was_running
+            && crate::presentation::effective_lifecycle_state(&session) != "sleeping"
+        {
+            return Err(DomainStateError {
+                code: "sessionBusy",
+                message: "The chat woke up while it was being moved.".to_string(),
+            });
+        }
         let mut runtime_settings = session
             .get("runtimeSettings")
             .and_then(Value::as_object)
@@ -2740,6 +3255,22 @@ pub(crate) async fn execute_switch_to_acp(
             .and_then(Value::as_str)
             .and_then(super::AcpApprovalLevel::parse)
             .is_some();
+        let kept_level = if !leaving_terminal {
+            detected_terminal_level.filter(|_| !has_stored_level)
+        } else if was_running && !force_ask {
+            let project = repository.get_project(&pid)?.unwrap_or(Value::Null);
+            let settings = crate::agents::read_agent_settings(&db)
+                .unwrap_or_else(|_| crate::agents::normalize_agent_settings(None));
+            super::leave_terminal::level_to_keep(
+                &project,
+                &session,
+                &settings,
+                &family_for_db,
+                detected_terminal_level,
+            )
+        } else {
+            None
+        };
         // Both levels below are kept at later starts instead of following the level settings
         // (CDXC:NativeApprovals 2026-12-18 in `approval.rs` `saved_level_counts`).
         if force_ask || (!caller_is_user_device && !has_stored_level) {
@@ -2751,7 +3282,7 @@ pub(crate) async fn execute_switch_to_acp(
                 super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
                 json!(true),
             );
-        } else if let Some(level) = detected_terminal_level.filter(|_| !has_stored_level) {
+        } else if let Some(level) = kept_level {
             runtime_settings.insert(
                 super::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
                 json!(level.as_str()),
@@ -2915,6 +3446,9 @@ pub(crate) async fn execute_switch_to_acp(
         }
     }
 
+    if let Some(line) = moved_line {
+        super::leave_terminal::write_line(state, project_id, session_id, line).await;
+    }
     super::pending_switch::broadcast_state(state, project_id, session_id).await;
 
     if let Some(canonical) = super::canonical_native_family(&family) {
@@ -2944,4 +3478,30 @@ pub(crate) async fn execute_switch_to_acp(
         "restarted": was_running,
         "family": family,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_start_removes_only_its_own_sessions_unread_secret_files() {
+        let auth_dir = tempfile::tempdir().unwrap();
+        let write = |session| {
+            write_one_shot_channel_secret_file(
+                auth_dir.path(),
+                "main",
+                Some("gxs_a"),
+                "P1",
+                session,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let unread = [write("G1"), write("G1")];
+        let other = write("G10");
+        remove_unread_channel_secret_files(auth_dir.path(), "P1", "G1");
+        assert!(unread.iter().all(|file| !file.exists()));
+        assert!(other.exists());
+    }
 }

@@ -28,7 +28,7 @@ NSWindow *GhostexGpuiCarryingWindow(NSWindow *window);
 
 // CDXC:Sidebar 2026-11-07 DECISION:
 // User approved PR #455 ("OK after your notes are addressed"), including this overlap, as the
-// hit-testing rule in AGENTS.md requires; GitHub #432 asked for the idea. With the sidebar hidden, the floating sidebar shows the main window's
+// hit-testing rule in ai/ui-rules.md requires; GitHub #432 asked for the idea. With the sidebar hidden, the floating sidebar shows the main window's
 // own traffic lights in its top-left, where the window keeps them. The window's lights hide with
 // the sidebar (Rust asks through `GhostexGpuiSetWindowControlsHidden`); once the panel has slid
 // all the way in, the panel lends them back (`lent`) and leaves a hole the size of each light in
@@ -123,11 +123,16 @@ static void GhostexGpuiRevealPanelNeverMain(NSWindow *panel) {
 @property(nonatomic) BOOL attached;
 @property(nonatomic) BOOL companion;
 @property(nonatomic) NSTimeInterval requestedRevealDeadline;
+// The sidebar was closed: it slides away wherever the pointer is.
+@property(nonatomic) BOOL dismissed;
 @property(nonatomic) NSRect targetFrame;
 @property(nonatomic) double revealProgress;
-@property(nonatomic) double revealStartProgress;
+@property(nonatomic) double revealVelocity;
 @property(nonatomic) double revealTarget;
-@property(nonatomic) NSTimeInterval revealStartedAt;
+@property(nonatomic) NSTimeInterval revealSteppedAt;
+/// How wide the closed sidebar is under the panel, which opens from that width: the narrow column
+/// (`sidebar_closed_extent` in app/sidebar_rail/closed.rs), or 0.
+@property(nonatomic) CGFloat closedWidth;
 /// Seconds for one slide, in or out. The GPUI panel is handed the Collapse animation speed
 /// setting on every update; the legacy CEF panel keeps its 0.22s.
 @property(nonatomic) double slideDuration;
@@ -162,20 +167,21 @@ static void GhostexGpuiRevealPanelNeverMain(NSWindow *panel) {
 - (void)hide;
 @end
 
-/// CSS `ease-out`, `cubic-bezier(0, 0, 0.58, 1)`, at `t`: the curve the docked panels slide on.
-/// The ends are exact: the bisection alone lands a hair short of 1, which left a slid-out panel at
-/// a progress just above 0 that the hosts never recognised as closed, so the next hover did nothing.
-static double GhostexGpuiRevealEaseOut(double t) {
-  if (t <= 0) return 0;
-  if (t >= 1) return 1;
-  double low = 0, high = 1;
-  for (int i = 0; i < 20; i++) {
-    double u = (low + high) / 2;
-    double x = 3 * (1 - u) * u * u * 0.58 + u * u * u;
-    if (x < t) low = u; else high = u;
-  }
-  double u = (low + high) / 2;
-  return 3 * (1 - u) * u * u + u * u * u;
+/// One step of the panels' spring towards `target`: `GEOM` in packages/islands-core/src/spring.rs,
+/// which the docked sidebar opens on, at the pace of Settings' Panel animations (`slideDuration`,
+/// 0.2s at Normal).
+static void GhostexGpuiRevealSpringStep(double *value, double *velocity, double target,
+                                        double slideDuration, double elapsed) {
+  const double damping = 0.94;
+  double omega = 2 * M_PI / (0.36 * slideDuration / 0.2);
+  double ringing = omega * sqrt(1 - damping * damping);
+  double from = *value - target;
+  double turn = (*velocity + damping * omega * from) / ringing;
+  double decay = exp(-damping * omega * elapsed);
+  double c = cos(ringing * elapsed), s = sin(ringing * elapsed);
+  *value = target + decay * (from * c + turn * s);
+  *velocity = decay * ((turn * ringing - damping * omega * from) * c -
+                       (from * ringing + damping * omega * turn) * s);
 }
 
 @implementation GhostexGpuiSidebarReveal
@@ -188,10 +194,13 @@ static double GhostexGpuiRevealEaseOut(double t) {
 // GPUI keeps the frame it already drew, the layer shows it pinned to the window's right edge, and
 // the pointer is mapped the same way, so the slide costs no rendering and cannot flash. Moving a
 // full-width window instead would have pushed the panel past the main window's left edge.
+// Opening from the narrow column the content is pinned left instead: the column widens into it.
 - (void)setContentSizeHeld:(BOOL)held {
   NSView *view = self.hostView;
-  if (self.companion && [view respondsToSelector:@selector(ghostexSetContentSizeHeld:)]) {
-    ((void (*)(id, SEL, BOOL))objc_msgSend)(view, @selector(ghostexSetContentSizeHeld:), held);
+  SEL hold = self.closedWidth > 0 ? @selector(ghostexSetContentSizeHeldFromLeft:)
+                                  : @selector(ghostexSetContentSizeHeld:);
+  if (self.companion && [view respondsToSelector:hold]) {
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(view, hold, held);
   }
 }
 
@@ -365,7 +374,11 @@ static double GhostexGpuiRevealEaseOut(double t) {
 - (void)layoutReveal {
   NSRect frame = self.targetFrame;
   CGFloat fullWidth = frame.size.width;
-  frame.size.width = MAX(1, fullWidth * self.revealProgress);
+  CGFloat closed = MIN(self.closedWidth, fullWidth);
+  double opened = MIN(1, MAX(0, self.revealProgress));
+  frame.size.width = MAX(1, closed + (fullWidth - closed) * opened);
+  // Over the column the list fades in as it starts to widen.
+  self.panel.alphaValue = closed > 0 ? MIN(1, opened / 0.3) : 1;
   if (!NSEqualRects(self.panel.frame, frame)) [self.panel setFrame:frame display:NO];
   [self syncWindowLights];
   [self layoutCornerMask];
@@ -379,6 +392,7 @@ static double GhostexGpuiRevealEaseOut(double t) {
 
 - (void)animateIn {
   self.revealProgress = 0;
+  self.revealVelocity = 0;
   // Held before the first narrow frame, so GPUI never lays out at a sliver.
   if (self.slideDuration > 0 && !(!self.companion && NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)) {
     [self setContentSizeHeld:YES];
@@ -394,7 +408,6 @@ static double GhostexGpuiRevealEaseOut(double t) {
   [self.animationTimer invalidate];
   self.animationTimer = nil;
   self.revealTarget = target;
-  self.revealStartProgress = self.revealProgress;
   // Leaving, the window takes its lights back before the panel starts to move.
   [self syncWindowLights];
   // The GPUI panel's duration comes from `floating_reveal_slide_duration` in
@@ -403,6 +416,7 @@ static double GhostexGpuiRevealEaseOut(double t) {
                  (!self.companion && NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
   if (instant) {
     self.revealProgress = target;
+    self.revealVelocity = 0;
     [self setContentSizeHeld:NO];
     [self layoutReveal];
     if (target == 0) {
@@ -411,7 +425,7 @@ static double GhostexGpuiRevealEaseOut(double t) {
     }
     return;
   }
-  self.revealStartedAt = NSProcessInfo.processInfo.systemUptime;
+  self.revealSteppedAt = NSProcessInfo.processInfo.systemUptime;
   [self setContentSizeHeld:YES];
   __weak GhostexGpuiSidebarReveal *weakSelf = self;
   self.animationTimer = [NSTimer timerWithTimeInterval:1.0 / 120.0 repeats:YES block:^(NSTimer *timer) {
@@ -421,12 +435,17 @@ static double GhostexGpuiRevealEaseOut(double t) {
       [state setContentSizeHeld:NO];
       return;
     }
-    double elapsed = NSProcessInfo.processInfo.systemUptime - state.revealStartedAt;
-    double t = MIN(1, MAX(0, elapsed / state.slideDuration));
-    double eased = GhostexGpuiRevealEaseOut(t);
-    state.revealProgress = state.revealStartProgress + (state.revealTarget - state.revealStartProgress) * eased;
+    double now = NSProcessInfo.processInfo.systemUptime;
+    double progress = state.revealProgress, velocity = state.revealVelocity;
+    GhostexGpuiRevealSpringStep(&progress, &velocity, state.revealTarget, state.slideDuration,
+                                MAX(0, now - state.revealSteppedAt));
+    state.revealSteppedAt = now;
+    // Under half a pixel from rest. The end is exact: the hosts know a closed panel by its 0.
+    BOOL settled = fabs(progress - state.revealTarget) < 0.0008 && fabs(velocity) < 0.02;
+    state.revealProgress = settled ? state.revealTarget : progress;
+    state.revealVelocity = settled ? 0 : velocity;
     [state layoutReveal];
-    if (t == 1) {
+    if (settled) {
       [timer invalidate];
       state.animationTimer = nil;
       [state setContentSizeHeld:NO];
@@ -491,7 +510,7 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
                                          double bottomInset,
                                          bool requested, bool sticky, double slideSeconds,
                                          bool windowControls, const double *radii,
-                                         const double *lightsTab) {
+                                         const double *lightsTab, double closedWidth) {
   NSView *root = (__bridge NSView *)rootPtr;
   NSView *popup = (__bridge NSView *)popupPtr;
   NSWindow *parent = root.window;
@@ -533,6 +552,7 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
     state.attached = YES;
     state.targetFrame = frame;
     state.slideDuration = slideSeconds;
+    state.closedWidth = MAX(0, closedWidth);
     objc_setAssociatedObject(popup, GhostexGpuiSidebarRevealKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     GhostexGpuiRevealPanelNeverMain(state.panel);
     [state wantWindowLights:windowControls];
@@ -552,6 +572,10 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
     [state wantWindowLights:windowControls];
     [state setCornerRadii:radii lightsTab:lightsTab];
     [state layoutReveal];
+  }
+  if (state.dismissed) {
+    [state animateTo:0];
+    return true;
   }
   NSPoint pointer = NSEvent.mouseLocation;
   if (requested) state.requestedRevealDeadline = NSProcessInfo.processInfo.systemUptime + 5;
@@ -587,11 +611,11 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
 }
 
 bool GhostexGpuiCompanionRevealUpdate(void *root, void *popup, bool enabled, double width, double titlebarHeight) {
-  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, 0, false, false, 0, 0.22, false, NULL, NULL);
+  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, 0, false, false, 0, 0.22, false, NULL, NULL, 0);
 }
 
-bool GhostexGpuiNativeSidebarRevealUpdate(void *root, void *popup, bool enabled, double width, double titlebarHeight, double leftInset, double bottomInset, bool requested, bool sticky, double slideSeconds, bool windowControls, const double *radii, const double *lightsTab) {
-  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, leftInset, bottomInset, requested, sticky, slideSeconds, windowControls, radii, lightsTab);
+bool GhostexGpuiNativeSidebarRevealUpdate(void *root, void *popup, bool enabled, double width, double titlebarHeight, double leftInset, double bottomInset, bool requested, bool sticky, double slideSeconds, bool windowControls, const double *radii, const double *lightsTab, double closedWidth) {
+  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, leftInset, bottomInset, requested, sticky, slideSeconds, windowControls, radii, lightsTab, closedWidth);
 }
 
 // Hides or shows the main window's own traffic lights as Rust asks: hidden while the sidebar is
@@ -605,6 +629,21 @@ void GhostexGpuiSetWindowControlsHidden(void *rootPtr, bool hidden) {
     objc_setAssociatedObject(window, GhostexGpuiWindowLightsHiddenKey, @(hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
   GhostexGpuiApplyWindowLights(window);
+}
+
+void GhostexGpuiNativeSidebarRevealSetDismissed(void *popupPtr, bool dismissed) {
+  NSView *popup = (__bridge NSView *)popupPtr;
+  GhostexGpuiSidebarReveal *state = objc_getAssociatedObject(popup, GhostexGpuiSidebarRevealKey);
+  state.dismissed = dismissed;
+}
+
+// Where the pointer is, from the window content's left. False while it is off the content.
+bool GhostexGpuiRevealPointerX(void *rootPtr, double *x) {
+  NSView *root = (__bridge NSView *)rootPtr;
+  if (!root.window) return false;
+  NSPoint point = [root convertPoint:[root.window convertPointFromScreen:NSEvent.mouseLocation] fromView:nil];
+  *x = point.x;
+  return NSPointInRect(point, root.bounds);
 }
 
 // True while the panel slides out, so Rust can take down the chat windows that sit over it.

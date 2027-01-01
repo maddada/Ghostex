@@ -1,0 +1,48 @@
+# The `diagrams-maths` first-use part: what draws Mermaid diagrams and maths formulas, as one shared
+# library the desktop downloads the first time it meets either (apps/desktop/src/app/drawings.rs).
+#
+# CDXC:FirstUseParts 2026-12-27 DECISION: the user picked both on the "Heaviest features" page (Q10,
+# "mermaid" and "math") to leave the download. One part for the two: together they are about a
+# megabyte, and an answer that has one often has the other.
+#
+# The versions are the ones the desktop linked (apps/desktop/Cargo.lock on that day), so nothing is
+# drawn differently. The phone typesets maths with the same RaTeX (packages/gx-chat-wasm/src/math.rs).
+[package]
+name = "ghostex-diagrams-maths"
+version = "1.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[[bin]]
+# Loads the built library the way the desktop does and draws one of each, so a library that can't is
+# never published (tooling/first-use-parts/recipes/diagrams-maths.sh).
+name = "diagrams-maths-check"
+path = "src/check.rs"
+required-features = ["check"]
+
+[features]
+check = ["dep:libloading"]
+
+[dependencies]
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+ratex-parser = "=0.1.16"
+ratex-layout = "=0.1.16"
+ratex-render = { version = "=0.1.16", features = ["embed-fonts"] }
+# RaTeX gives a formula as a PNG only.
+png = "=0.17.16"
+libloading = { version = "0.8", optional = true }
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+strip = true
+# Not `abort`: a renderer that panics on odd input is caught here and must not end the app.
+panic = "unwind"
+
+[workspace]

@@ -6,7 +6,7 @@
 //! CDXC:Permissions 2026-12-06 DECISION: the Permissions design page replaces this decision's refusal at Full permissions (now Skip permissions): "Skip permissions passes ask rules through and sends delete commands to the supervisor; catastrophic wipes still stay refused outright". While "Check delete commands with the supervisor" is on, a removal Claude flags becomes a card the supervisor checks (acp/delete_check.rs, server/src/server/delete_check.rs); a removal of a whole home, system or project folder by Ghostex's own reading is still refused without a card, and with the check off the refusal below stands. Below Full permissions nothing changes.
 //! CDXC:NativeApprovals 2026-11-30 WHY (security review of PR #880): three things the fields alone got wrong at Full permissions. A removal with an ask rule on any command of the same line arrives with the warning and the rule together, so the removal is tested first and refused whatever rule matched. A removal behind `cd` with an ask rule on `rm` arrives with no warning at all, so Ghostex also reads the command itself (acp/claude_removal.rs) and refuses a removal of a whole home, system or project folder. And a bare compound command may hide an ask rule that bypass mode would have asked about, so Ghostex asks Claude which ask rules are in force (`get_settings`) and checks each part of a bare compound against the shell ones itself (acp/claude_ask_rules.rs, since 2026-12-05; before, every bare compound got a card while any shell ask rule was in force); people without ask rules see no change.
 //! WHY not Claude's own bypass mode for Full permissions, which would make the set of asked requests exact: bypass can only be entered by a Claude launched with `--allow-dangerously-skip-permissions` (measured: `set_permission_mode` fails otherwise), Claude refuses that as root, an administrator can switch it off, and a chat raised to Full permissions later would need a restart. Each of those falls back to this file's reading of a default-mode request, so that reading has to be safe on its own first; and even in bypass mode the bare compound carries no warning, so the refusal would still need Ghostex's own look at the command. Running Full permissions as bypass stays a separate change.
-//! SEE-ALSO: server/src/acp/driver_claude.rs (the `can_use_tool` reader, `refresh_claude_ask_rules`), server/src/acp/claude_ask_rules.rs (which ask rule a command's parts match), server/src/acp/claude_removal.rs (Ghostex's own reading of a removal), server/src/acp/claude_add_dirs.rs (the folders Claude does not flag), server/src/acp/approval.rs `evaluate_permission` (the levels' own rules), server/src/server/autopilot_answers.rs (Autopilot's answers).
+//! SEE-ALSO: server/src/acp/driver_claude/ (the `can_use_tool` reader, `refresh_claude_ask_rules`), server/src/acp/claude_ask_rules.rs (which ask rule a command's parts match), server/src/acp/claude_removal.rs (Ghostex's own reading of a removal), server/src/acp/claude_add_dirs.rs (the folders Claude does not flag), server/src/acp/approval/evaluate.rs `evaluate_permission` (the levels' own rules), server/src/server/autopilot_answers.rs (Autopilot's answers).
 
 use std::path::{Path, PathBuf};
 
@@ -408,8 +408,15 @@ fn note(
         ClaudeFlag::None => None,
         ClaudeFlag::OutsideFolders => Some(super::CLAUDE_OUTSIDE_FOLDER_NOTE.to_string()),
         ClaudeFlag::AskRule => Some(match rule {
-            Some(rule) => format!("Claude asked because {}.", ask_rule_words(rule, "this")),
-            None => "Claude asked because one of your Claude ask rules matches this.".to_string(),
+            Some(rule) => format!(
+                "Claude asked because {}.{}",
+                ask_rule_words(rule, "this"),
+                super::CLAUDE_OWN_RULE_NOTE_END
+            ),
+            None => format!(
+                "One of your own Claude rules asks before this.{}",
+                super::CLAUDE_OWN_RULE_NOTE_END
+            ),
         }),
         ClaudeFlag::PersonOnly => {
             Some("Claude asked because this needs your own answer.".to_string())
@@ -446,13 +453,35 @@ fn removal_refusal(reason: &str) -> String {
     )
 }
 
+/// Whether a Glob pattern tries to escape the base directory via an absolute path, home tilde,
+/// Windows drive prefix, parent-directory `..` segment, or brace-expanded escape.
+pub(super) fn glob_pattern_escapes_base(pat: &str) -> bool {
+    if pat != pat.trim()
+        || Path::new(pat).is_absolute()
+        || pat.starts_with(['/', '\\', '~'])
+        || pat.as_bytes().get(1) == Some(&b':')
+    {
+        return true;
+    }
+    if pat
+        .split(['{', '}', ','])
+        .any(|branch| branch.starts_with(['/', '\\', '~']) || Path::new(branch).is_absolute())
+    {
+        return true;
+    }
+    pat.split(['/', '\\', '{', '}', ','])
+        .any(|seg| seg == ".." || seg.starts_with('~') || seg.as_bytes().get(1) == Some(&b':'))
+}
+
 /// True when every file this read names is one of `files` or inside one of `folders`, with
 /// symlinks resolved on both sides. A read that names no file is not.
 ///
-/// The folders are Ghostex's own attachment folders, and what this chat's coordinator handed it
+/// The folders are Ghostex's own attachment folders, this chat's own saved connector-answers folder
+/// (connectors/agent/long_answer.rs), and what this chat's coordinator handed it
 /// (coordinators/read_grants.rs): the file its brief came from and that file's folder. Only a
 /// read is ever let through this way, and only one Claude flagged for being outside the project.
 pub(super) fn read_stays_inside(
+    tool_name: &str,
     input: &Value,
     cwd: &Path,
     folders: &[PathBuf],
@@ -461,16 +490,25 @@ pub(super) fn read_stays_inside(
     if folders.is_empty() && files.is_empty() {
         return false;
     }
+    if tool_name == "Glob" {
+        if let Some(pat) = input.get("pattern").and_then(Value::as_str) {
+            if !pat.is_empty() && glob_pattern_escapes_base(pat) {
+                return false;
+            }
+        }
+    }
     let mut named = 0;
     for key in ["file_path", "path", "notebook_path"] {
         let Some(raw) = input
             .get(key)
             .and_then(Value::as_str)
-            .map(str::trim)
             .filter(|s| !s.is_empty())
         else {
             continue;
         };
+        if raw != raw.trim() {
+            return false;
+        }
         named += 1;
         let Some(resolved) = resolve_path_with_symlinks(Path::new(raw), cwd) else {
             return false;
@@ -481,4 +519,104 @@ pub(super) fn read_stays_inside(
         }
     }
     named > 0
+}
+
+#[cfg(test)]
+mod read_stays_inside_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn chat_can_read_only_its_own_connector_answers_folder() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cwd = tmp.path().join("project");
+        std::fs::create_dir_all(&cwd).unwrap();
+
+        let paths = crate::paths::get_gxserver_paths(Some(tmp.path().to_path_buf()));
+        let body = "x".repeat(30_005);
+
+        let out_a = crate::connectors::save_long_answer_for_test(
+            &paths,
+            "proj-1",
+            "sess-a",
+            json!({ "content": [{ "type": "text", "text": body }], "isError": false }),
+        );
+        let out_b = crate::connectors::save_long_answer_for_test(
+            &paths,
+            "proj-1",
+            "sess-b",
+            json!({ "content": [{ "type": "text", "text": body }], "isError": false }),
+        );
+
+        let dir_a = crate::connectors::connector_answers_dir_if_present(&paths, "proj-1", "sess-a")
+            .expect("dir a");
+        let dir_b = crate::connectors::connector_answers_dir_if_present(&paths, "proj-1", "sess-b")
+            .expect("dir b");
+        let file_a = std::fs::read_dir(&dir_a)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let file_b = std::fs::read_dir(&dir_b)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(out_a["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(&file_a.display().to_string()));
+        assert!(out_b["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(&file_b.display().to_string()));
+
+        // Chat A may read and glob its own folder.
+        assert!(read_stays_inside(
+            "Read",
+            &json!({ "file_path": file_a.to_string_lossy() }),
+            &cwd,
+            std::slice::from_ref(&dir_a),
+            &[],
+        ));
+        assert!(read_stays_inside(
+            "Glob",
+            &json!({ "path": dir_a.to_string_lossy(), "pattern": "*.txt" }),
+            &cwd,
+            std::slice::from_ref(&dir_a),
+            &[],
+        ));
+
+        // Chat B may NOT read Chat A's file, nor traverse out of its own folder with Glob.
+        assert!(!read_stays_inside(
+            "Read",
+            &json!({ "file_path": file_a.to_string_lossy() }),
+            &cwd,
+            std::slice::from_ref(&dir_b),
+            &[],
+        ));
+        assert!(!read_stays_inside(
+            "Glob",
+            &json!({ "path": dir_b.to_string_lossy(), "pattern": "../*/*" }),
+            &cwd,
+            std::slice::from_ref(&dir_b),
+            &[],
+        ));
+
+        // A symlink inside Chat B's folder pointing at Chat A's file is refused.
+        #[cfg(unix)]
+        {
+            let link = dir_b.join("escape.txt");
+            std::os::unix::fs::symlink(&file_a, &link).unwrap();
+            assert!(!read_stays_inside(
+                "Read",
+                &json!({ "file_path": link.to_string_lossy() }),
+                &cwd,
+                std::slice::from_ref(&dir_b),
+                &[],
+            ));
+        }
+    }
 }

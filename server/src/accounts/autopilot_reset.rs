@@ -24,6 +24,7 @@ use crate::{
     server::AppState,
 };
 use chrono::{DateTime, Duration as Span, Utc};
+use ghostex_gx_protocol::limit_resets::{self, Limit, ResetFit};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -84,27 +85,44 @@ fn remember_try(account_id: &str, wait: Duration) {
         .insert(account_id.to_string(), (Instant::now(), wait));
 }
 
-/// Anthropic's name for a used-up limit Ghostex reads: `None` for one it cannot name, which no
-/// reset is taken to clear.
-fn anthropic_limit(window: &UsageWindow) -> Option<&'static str> {
-    match window.model.as_deref() {
-        Some(model) if model.eq_ignore_ascii_case("fable") => Some("seven_day_overage_included"),
-        Some(_) => None,
-        None => match window.id.as_str() {
-            "fiveHour" => Some("five_hour"),
-            "sevenDay" => Some("seven_day"),
-            _ => None,
-        },
-    }
+/// What a reset does for the account now, by the rule every place shares (gx-protocol
+/// `limit_resets.rs`).
+pub(super) fn fit(account: &DiscoveredAccount, credit: &ResetCredit) -> ResetFit {
+    let limits: Vec<Limit<'_>> = account
+        .usage
+        .iter()
+        .map(|window| Limit {
+            id: &window.id,
+            model: window.model.as_deref(),
+            used_percent: window.used_percent,
+            short: window.is_short(),
+        })
+        .collect();
+    let clears: Option<Vec<&str>> = credit
+        .clears
+        .as_ref()
+        .map(|names| names.iter().map(String::as_str).collect());
+    limit_resets::reset_fit(account.provider.id(), clears.as_deref(), &limits)
 }
 
-/// Whether a reset clears every used-up limit.
-fn frees(credit: &ResetCredit, limited: &[&UsageWindow]) -> bool {
+/// Whether to bring the reset up unasked, in the Inbox or the bell.
+pub(super) fn worth_suggesting(account: &DiscoveredAccount, credit: &ResetCredit) -> bool {
+    limit_resets::worth_suggesting(credit.scope.as_deref(), fit(account, credit))
+}
+
+/// Whether a reset clears every used-up limit: stricter than [`fit`], because nobody is asked
+/// before it is spent. Another model's limit than Fable's counts as not cleared.
+pub(super) fn frees(credit: &ResetCredit, limited: &[&UsageWindow]) -> bool {
     let Some(clears) = &credit.clears else {
         return false;
     };
     limited.iter().all(|window| {
-        anthropic_limit(window).is_some_and(|name| clears.iter().any(|limit| limit == name))
+        clears.iter().any(|name| match window.model.as_deref() {
+            Some(model) => {
+                model.eq_ignore_ascii_case("fable") && name == "seven_day_overage_included"
+            }
+            None => limit_resets::names_limit(name, &window.id, None),
+        })
     })
 }
 
@@ -226,7 +244,7 @@ fn waiting_session(
 
 /// Whether Anthropic's fresh answer lets the claim go ahead: the account is at a limit now, the
 /// grant is usable now with a reset left, and it clears every limit Anthropic says is used up.
-fn anthropic_allows(fresh: &claude_resets::FreshGrant) -> bool {
+pub(super) fn anthropic_allows(fresh: &claude_resets::FreshGrant) -> bool {
     fresh.at_limit
         && fresh.usable_now
         && !fresh.paused
@@ -454,6 +472,10 @@ pub(crate) fn check_session(state: &AppState, project_id: &str, session_id: &str
     else {
         return false;
     };
+    // A reset the user lets expire is not Autopilot's to use either (reset_asks/).
+    let mut account = account.clone();
+    super::reset_asks::without_refused(&db, saved, &mut account);
+    let account = &account;
     let used = matches!(
         check(state, &registry, &snapshot, saved, account, false),
         Check::Used

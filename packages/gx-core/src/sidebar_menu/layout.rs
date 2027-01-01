@@ -17,8 +17,8 @@
 //! CDXC:ContextMenus 2026-11-20 DECISION:
 //! User: the project right-click menu is "way too long" (17 rows on main), then picked layout A
 //! (Q4313) on the drawn proposals, with "New Browser Tab" named "New Tab" and "Rename" named
-//! "Rename Project". The project menu follows the session menu's rules from this same list: a tile
-//! row (Rename Project, Add Worktree, New Terminal), Copy ›, Organise › (Project Group, Spaces,
+//! "Edit Project". The project menu follows the session menu's rules from this same list: a tile
+//! row (Edit Project, Add Worktree, New Terminal), Copy ›, Organise › (Project Group, Spaces,
 //! Move to Workspace), Hide, one More › with everything else (Advanced › Autopilot became More ›
 //! Autopilot), then Close Inactive and Close Project. On 2026-11-29 the user took New Tab out of
 //! the project's menus ("take away new tab pls from the options for project, no need for it",
@@ -31,6 +31,7 @@
 //! (the sidebar's project menu fills `project_menu_layout`), apps/mobile/app/src/screens/
 //! sessions-screen/sidebar-menus.ts `buildProjectMenu` (the phone's).
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
 use serde_json::{json, Map, Value};
 
 use super::item::MenuItem;
@@ -98,6 +99,8 @@ pub struct SessionMenuEntry {
     /// its Context window and options), whose words depend on the moment.
     pub label: &'static str,
     pub alt_label: Option<&'static str>,
+    /// The shorter name a phone chat's tile shows; screen readers still read `label`.
+    pub tile_label: Option<&'static str>,
     pub icon: &'static str,
     pub alt_icon: Option<&'static str>,
     /// The hotkey catalog action whose key the row shows.
@@ -112,6 +115,7 @@ const fn row(id: &'static str, label: &'static str, icon: &'static str) -> Sessi
         id,
         label,
         alt_label: None,
+        tile_label: None,
         icon,
         alt_icon: None,
         hotkey: None,
@@ -139,6 +143,11 @@ const fn keyed(mut entry: SessionMenuEntry, hotkey: &'static str) -> SessionMenu
     entry
 }
 
+const fn short_tile(mut entry: SessionMenuEntry, tile_label: &'static str) -> SessionMenuEntry {
+    entry.tile_label = Some(tile_label);
+    entry
+}
+
 const fn danger(mut entry: SessionMenuEntry) -> SessionMenuEntry {
     entry.danger = true;
     entry
@@ -158,13 +167,21 @@ const fn host(id: &'static str) -> SessionMenuEntry {
 pub const ENTRIES: &[SessionMenuEntry] = &[
     // Shared by every spot.
     keyed(row("rename", "Rename", "pencil"), "renameActiveSession"),
-    row("coordinator", "Coordinator", "coordinator-crown-points"),
+    row("coordinator", "Coordinator", COORDINATOR_ICON),
     toggle(
         "markThreadDone",
         "Mark Thread Done",
         "circle-check",
         "Reopen Thread",
         "rotate-clockwise",
+    ),
+    // Only for a worker whose coordinator could move away (`Move Coordinator…`).
+    toggle(
+        "stayHere",
+        "Keep on This Computer",
+        "device-desktop",
+        "Let It Move with Its Coordinator",
+        "device-desktop",
     ),
     row("copy", "Copy", "copy"),
     row("tagAs", "Tag As", "tag"),
@@ -173,7 +190,6 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "sleepFocusedSession",
     ),
     keyed(row("fork", "Fork", "git-fork"), "forkSession"),
-    row("bringBackToParent", "Bring Back to Parent", "arrow-back-up"),
     keyed(row("fullReload", "Full Reload", "refresh"), "reloadSession"),
     row("switchAccount", "Switch Account", "switch-horizontal"),
     keyed(
@@ -182,12 +198,14 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     ),
     keyed(row("note", "Note", "note"), "sessionNote"),
     row("closeAfterDone", "Close After Done", "clock"),
-    row("export", "Handoff / Export", "file-export"),
+    row("export", "Export", "file-export"),
     row("linkTo", "Link to", "link"),
     row("branches", "Branches", "git-branch"),
-    row("makeCoordinator", "Make Coordinator", "users-group"),
+    row("makeCoordinator", "Make Coordinator", COORDINATOR_ICON),
     row("postponeBy", "Postpone By", "clock"),
     keyed(confirmed(row("close", "Close", "x")), "closeFocusedSession"),
+    // The desktop's own (delete_chat.rs); the phone's menus don't have it.
+    confirmed(row("delete", "Delete", "trash")),
     // A spot's own.
     keyed(
         toggle("pin", "Pin", "pin-outline", "Unpin", "pin-filled"),
@@ -206,7 +224,13 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("switchToNative", "Switch to Native", "bolt"),
     row("view", "View", "eye"),
     row("stopReading", "Stop Reading", "player-stop"),
+    // The phone shows it as Find (`PHONE_LABELS` in its session-menu/layout.ts).
     row("searchConversation", "Search Conversation", "search"),
+    // The phone chat's tile; elsewhere Attach is one of `chatToolbar`'s rows.
+    short_tile(
+        row("attach", "Attach a file or folder", "paperclip"),
+        "Attach",
+    ),
     keyed(row("promptEditor", "Prompt Editor", "edit"), "promptEditor"),
     keyed(
         toggle("snooze", "Snooze", "alarm", "Unsnooze", "alarm"),
@@ -221,8 +245,10 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("cleanUpWorktree", "Clean Up Worktree", "archive"),
     row("keepWorktree", "Keep Worktree", "x"),
     row("claudeAi", "claude.ai", "external-link"),
-    // A chat in No project (session.rs `move_to_project_item`, Q5262 B).
-    row("moveToProject", "Move to project", "folders"),
+    // A chat in No project (session.rs `move_to_project_item`, Q5262 B); the desktop has it in More
+    // for a chat of a project (`moveToOtherProject`).
+    row("moveToProject", "Move to Project", "folders"),
+    row("moveToOtherProject", "Move to Project", "folders"),
     row(
         "moveToGroup",
         "Move to Group",
@@ -254,7 +280,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     danger(row("killSession", "Kill Session", "x")),
     // The project menu's (`project_menu_layout`). New Terminal, Copy, More and Full Reload are the
     // session menu's rows above, under the same names.
-    row("renameProject", "Rename Project", "pencil"),
+    row("renameProject", "Edit Project", "pencil"),
     row("addWorktree", "Add Worktree", "git-branch"),
     row("copyPath", "Copy Path", "copy"),
     row("copyRemoteUrl", "Copy Remote URL", "link"),
@@ -263,6 +289,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("projectGroup", "Project Group", "folder"),
     row("spaces", "Spaces", "stack"),
     row("moveToWorkspace", "Move to Workspace", "switch-horizontal"),
+    toggle("mute", "Mute", "bell-off", "Unmute", "bell"),
     toggle("hide", "Hide", "eye-off", "Unhide", "eye"),
     row("history", "History", "history"),
     row("openFolder", "Open Folder", "folder-open"),
@@ -302,7 +329,7 @@ pub fn entry(id: &str) -> Option<&'static SessionMenuEntry> {
 /// One place in a menu's layout.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutNode {
-    /// The quick row of tiles.
+    /// A quick row of tiles (the phone chat has two, every other menu one).
     Tiles(Vec<&'static str>),
     Row(&'static str),
     Separator,
@@ -311,7 +338,7 @@ pub enum LayoutNode {
     /// A submenu named by its entry (the project menu's Copy and Organise). A submenu left with
     /// one row shows that row in its place.
     Submenu(&'static str, Vec<LayoutNode>),
-    /// A named group of rows inside More (only the phone chat's: Write, Files and code, Chat),
+    /// A named group of rows inside More (only the phone chat's: Write and Chat),
     /// which the phone draws as a heading over a grid of tiles. Elsewhere it reads as a heading
     /// and its rows.
     Group(&'static str, Vec<LayoutNode>),
@@ -319,11 +346,12 @@ pub enum LayoutNode {
 
 const SEP: &str = "-";
 const SHARED_TILES: &[&str] = &["rename"];
+/// The phone chat's second row of tiles (the reason is at `phone_chat_more`).
+const PHONE_CHAT_LOWER_TILES: &[&str] = &["files", "changes", "newTerminal", "searchConversation"];
 const SHARED_ROWS: &[&str] = &["coordinator", "markThreadDone", "copy", "tagAs"];
 const SHARED_MORE: &[&str] = &[
     "sleep",
     "fork",
-    "bringBackToParent",
     "fullReload",
     "switchAccount",
     "delayedSend",
@@ -358,6 +386,14 @@ struct SpotRows {
 /// the Clean up / Keep popup, and "the same two entries (Clean up worktree, Keep worktree) are
 /// added to the row's right-click menu while the offer stands". They lead the sidebar's and the
 /// phone row's own rows and are empty while gxserver makes no offer for the row.
+///
+/// CDXC:ContextMenus 2026-12-25 DECISION:
+/// User, of Move to Project, Show under project and Its own line: "i just want to hide it more (move
+/// it somehow to be under more or something)" and "I feel there's too many options now". Picked:
+/// "Only Move to project, inside More" (Q2823) and, for a chat in No project, whose way into a
+/// project it is, "Keep the row in the main menu, but ask once" (Q2824). Showing a chat under
+/// another project or on its own line is left to dragging (sidebar_drag/session_place.rs), and the
+/// row is spelled like the others: "make capitiilization match for all the options pls".
 fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
     match spot {
         SessionMenuSpot::Sidebar => SpotRows {
@@ -372,7 +408,14 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
                 "box",
                 "claudeAi",
             ],
-            more: &["moveToGroup", "sleepBelow", "closeBelow"],
+            more: &[
+                "links",
+                "stayHere",
+                "moveToGroup",
+                "moveToOtherProject",
+                "sleepBelow",
+                "closeBelow",
+            ],
         },
         SessionMenuSpot::ChatBox => SpotRows {
             tiles: &["filesLinks", "sideChat"],
@@ -407,23 +450,15 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
         // The phone chat's More is grouped instead (`phone_chat_more`); these are only the
         // rows it holds, in the flat order an older phone page draws them.
         SessionMenuSpot::PhoneChat => SpotRows {
-            tiles: &["filesLinks", "sideChat"],
-            rows: &[
-                "chatToolbar",
-                "switchToNative",
-                "view",
-                "stopReading",
-                "searchConversation",
-            ],
+            tiles: &["filesLinks", "sideChat", "attach"],
+            rows: &["chatToolbar", "switchToNative", "view", "stopReading"],
             more: &[
                 "voiceCall",
                 "catchUp",
-                "files",
-                "changes",
-                "newTerminal",
                 "stashPrompt",
                 "skills",
                 "chatOptions",
+                "beads",
                 "killSession",
             ],
         },
@@ -465,6 +500,19 @@ fn nodes(ids: &[&'static str]) -> Vec<LayoutNode> {
 /// With it the user said "remove prompt editor from the phone fully": the phone's chat and
 /// terminal menus have no Prompt Editor (the desktop keeps its own). Supersedes the phone chat's
 /// flat More of 2026-11-20 (Q4292); the other spots keep theirs.
+///
+/// CDXC:ContextMenus 2026-12-26 DECISION:
+/// User, on the pull requests for ghostex-mobile#501 (Q3071): "Take them with “Find”". The phone
+/// chat's ⋯ starts with two rows of four tiles: Rename, Files & Links, Side Chat and Attach, then
+/// Files, Changes, New Terminal and Find (`searchConversation`), so a project's files and changes
+/// are one tap closer. Attach and Find leave the rows below, so Close still fits on the smallest
+/// iPhone. Supersedes the grouping above: with Files, Changes and New Terminal among
+/// the tiles and Branches in Chat, Files and code would be a heading over Beads alone and push Kill
+/// Session further down, so Beads is the last tile of Chat and that group is gone. In this menu
+/// alone it also supersedes the one quick row and the one name per action of 2026-11-20 (top of this
+/// file): there are two rows, and Attach shows a shorter name on its tile. Branches
+/// stands beside Fork because it lists this chat's forks, not Git's branches. `chatToolbar` still
+/// stands for Attach too: a phone page without the tile draws it there.
 fn phone_chat_more() -> Vec<LayoutNode> {
     use LayoutNode::{Group, Row, Separator};
     vec![
@@ -480,23 +528,20 @@ fn phone_chat_more() -> Vec<LayoutNode> {
             ]),
         ),
         Group(
-            "Files and code",
-            nodes(&["files", "changes", "newTerminal", "branches"]),
-        ),
-        Group(
             "Chat",
             nodes(&[
                 "fork",
+                "branches",
                 "switchAccount",
                 "linkTo",
                 "export",
                 "fullReload",
                 "sleep",
-                "bringBackToParent",
                 "closeAfterDone",
                 "makeCoordinator",
                 "postponeBy",
                 "chatOptions",
+                "beads",
             ]),
         ),
         Separator,
@@ -518,12 +563,18 @@ pub fn session_menu_layout(spot: SessionMenuSpot) -> Vec<LayoutNode> {
         more
     };
     let mut layout = vec![LayoutNode::Tiles(tiles)];
+    if spot == SessionMenuSpot::PhoneChat {
+        layout.push(LayoutNode::Tiles(PHONE_CHAT_LOWER_TILES.to_vec()));
+    }
     layout.extend(nodes(own.rows));
     layout.push(LayoutNode::Separator);
     layout.extend(nodes(SHARED_ROWS));
     layout.push(LayoutNode::More(more));
     layout.push(LayoutNode::Separator);
     layout.extend(nodes(SHARED_AFTER));
+    if matches!(spot, SessionMenuSpot::Sidebar | SessionMenuSpot::ChatBox) {
+        layout.push(LayoutNode::Row("delete"));
+    }
     layout
 }
 
@@ -543,8 +594,8 @@ pub fn tidy_separators<T>(items: Vec<T>, is_separator: impl Fn(&T) -> bool) -> V
 }
 
 /// The project menu a spot shows (CDXC:ContextMenus 2026-11-20, Q4313 A): its tiles, Copy ›,
-/// Organise ›, Hide, More ›, then the two Close rows. The phone has no Rename Project, Add
-/// Worktree or Hide of its own, and adds its own rows to More. Its Close Project parks the project
+/// Organise ›, Hide, More ›, then the two Close rows. The phone has no Add Worktree or
+/// Hide of its own, has Edit Project as a plain row, and adds its own rows to More. Its Close Project parks the project
 /// in Recent Projects as the desktop's does, so it takes the same last place.
 ///
 /// CDXC:ContextMenus 2026-12-06 DECISION:
@@ -564,6 +615,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
                 "organise",
                 nodes(&["projectGroup", "spaces", "moveToWorkspace"]),
             ),
+            Row("mute"),
             Row("hide"),
             More(nodes(&[
                 "history",
@@ -584,10 +636,12 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
         ],
         ProjectMenuSpot::Phone => vec![
             Row("projectActions"),
+            Row("renameProject"),
             Submenu("copy", nodes(&["copyPath"])),
             Row("projectFolders"),
             Submenu("organise", nodes(&["projectGroup"])),
             Row("files"),
+            Row("mute"),
             More(nodes(&[
                 "projectDetails",
                 "moveProjectUp",
@@ -757,6 +811,9 @@ fn entry_json(entry: &SessionMenuEntry) -> Value {
     if let Some(label) = entry.alt_label {
         object.insert("altLabel".into(), json!(label));
     }
+    if let Some(label) = entry.tile_label {
+        object.insert("tileLabel".into(), json!(label));
+    }
     if let Some(icon) = entry.alt_icon {
         object.insert("altIcon".into(), json!(icon));
     }
@@ -772,9 +829,9 @@ fn entry_json(entry: &SessionMenuEntry) -> Value {
     Value::Object(object)
 }
 
-/// The whole list as JSON, for the phone: `{ entries: {id: {label, icon, altLabel?, altIcon?,
-/// hotkey?, danger?, host?}}, more: {label, icon}, spots: {phoneRow: [node…], …, project: […],
-/// phoneProject: […]} }`, where a node is `{tiles: [id…]}`, `{row: id}`, `{separator: true}`,
+/// The whole list as JSON, for the phone: `{ entries: {id: {label, icon, altLabel?, tileLabel?,
+/// altIcon?, hotkey?, danger?, host?}}, more: {label, icon}, spots: {phoneRow: [node…], …, project:
+/// […], phoneProject: […]} }`, where a node is `{tiles: [id…]}`, `{row: id}`, `{separator: true}`,
 /// `{more: [node…], groups?: [node…]}`, `{group: label, rows: [node…]}` (inside `groups` only) or
 /// `{submenu: id, rows: [node…]}`.
 pub fn session_menu_layout_json() -> Value {
@@ -844,17 +901,18 @@ mod project_layout_tests {
         }))
     }
 
-    /// Q4313 A: tiles, Copy ›, Organise ›, Hide, More ›, then the two Close rows.
+    /// Q4313 A: tiles, Copy ›, Organise ›, Mute, Hide, More ›, then the two Close rows.
     #[test]
     fn the_sidebar_project_menu_is_layout_a() {
         let every: Vec<&str> = ENTRIES.iter().map(|entry| entry.id).collect();
         assert_eq!(
             filled(ProjectMenuSpot::Sidebar, &every),
             [
-                "[Rename Project, Add Worktree, New Terminal]",
+                "[Edit Project, Add Worktree, New Terminal]",
                 "Copy › (Copy Path, Copy Remote URL)",
                 "Folders",
                 "Organise › (Project Group, Spaces, Move to Workspace)",
+                "Mute",
                 "Hide",
                 "More › (History, Open Folder, Open in, , , Clone on…, -, Sleep Inactive, Full Reload, Autopilot)",
                 "-",
@@ -899,10 +957,12 @@ mod project_layout_tests {
             filled(ProjectMenuSpot::Phone, &every),
             [
                 "Actions…",
+                "Edit Project",
                 "Copy Path",
                 "Folders",
                 "Project Group",
                 "Files",
+                "Mute",
                 "More › (Details, Move Project Up, Move Project Down, Refresh Sessions, -, Sleep Inactive, Full Reload)",
                 "-",
                 "Close Inactive",

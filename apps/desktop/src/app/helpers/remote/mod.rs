@@ -25,6 +25,7 @@ pub(crate) mod link_log;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_credentials;
 pub(crate) mod machine_urls;
+pub(crate) mod outside_address;
 pub(crate) mod ports;
 pub(crate) mod previous_sessions;
 pub(crate) mod reverse_tunnel;

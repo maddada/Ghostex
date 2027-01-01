@@ -34,7 +34,7 @@ and a lot of bugs … i dont know why we want to ban agents from doing everythin
 3. **Everything else just works** for you, your devices and your agents: settings, connected
    computers, GBots, Autopilot, Cloud Boxes, teams, extensions, secret providers, full access and
    steering other sessions never ask and are never refused because the caller is an agent.
-4. **One switch, off by default:** Settings > Permissions, "Require Touch ID or your password to
+4. **One switch, off by default:** Settings > Agent Permissions, "Require Touch ID or your password to
    approve" (`approvalsRequirePresence`, per platform; the phone's "Require Face ID to approve" on
    the computer's page under Machines). It is a check the approving device makes itself before it
    sends the same plain approval; gxserver keeps it per computer and reports it as
@@ -49,7 +49,7 @@ every route as `RouteHttpRequest::caller`.
 | --- | --- | --- |
 | `Owner { device_id }` | `gxo_…`, in the desktop app's memory only | Opened with the owner key (`/api/openOwnerSession`). gxserver keeps only its hash (newest four per device), so it survives a gxserver restart. Since the owner-only door (below), the app opens it on its own computer's gxserver and sends it only with pairing codes and Approve (`owner_security::door_token`); its other calls use the token file. |
 | `Device { device_id }` | `gxd_…`, bound to the phone's device key | A paired phone; `device_id` is its row in Paired devices (pairing v2, see below). |
-| `Session { project_id, session_id, role }` | `gxs_…`, in the session's `GHOSTEX_SESSION_TOKEN` | Issued when an agent or terminal starts (zmx and wmx), the same token again when that session starts again, revoked when the session is deleted (and by a 5-minute sweep for sessions deleted another way). `role` from the coordinator markers: `agent`, `coordinator`, `thread`; `head` is never stored (see "Chief's head role" below). The `ghostex` CLI inside a session sends it. |
+| `Session { project_id, session_id, role }` | `gxs_…`, in the file `GHOSTEX_SESSION_TOKEN_FILE` names (`GHOSTEX_SESSION_TOKEN` holds `gxs_in-file`; see "Session keys" below) | Issued when an agent or terminal starts (zmx and wmx), a new one when its terminal really starts again with nothing of it running, revoked when the session is deleted (and by a 5-minute sweep for sessions deleted another way). `role` from the coordinator markers: `agent`, `coordinator`, `thread`; `head` is never stored (see "Chief's head role" below). The `ghostex` CLI inside a session sends it. |
 | `LocalAgent` | the token file `gxserver/auth/token` | You: the desktop app (for every call but pairing codes and Approve), the GPUI web build, the CLI in your own terminal, a phone on its SSH login, and another computer's app through its SSH tunnel. Hooks, plugins and older sessions use it too, and any agent can read it, so once the computer has an owner device it no longer keeps the door (below). |
 | `Peer { server_id, name }` | a connected computer's grant | Keeps `PEER_ALLOWED_ENDPOINTS`. |
 | `Guest { share_id }` | `gxshare_…` | Keeps `GUEST_ENDPOINTS`. |
@@ -67,6 +67,40 @@ session sends it for `ghostex voice` and `ghostex browser mcp`. No client in a s
 others, so they keep refusing it. A cloud box attach (`ghostex_cli/cloud_attach.rs`) sends the
 box's own token file, peers and extensions open no socket. Test:
 `server/src/server/tests/socket_tokens.rs`.
+
+## Session keys: files, not environment variables (29 Dec 2026)
+
+A session has two keys: its `gxs_` token, and in a Native chat the `gxacp_` secret with which its host
+(`ghostex acp-host`) opens `/api/agentChatChannel`. Neither may be in an environment or on a command
+line, because a process listing with environments puts them into chats and logs. **This stops accidents
+only.** Any program of the same user can still open a 0600 file: the same-user limit of #495 stands.
+
+- **The token** is in a 0600 file (`server/src/security/session_token_files.rs`), whose path is in
+  `GHOSTEX_SESSION_TOKEN_FILE`. The path stays the same as long as the session exists; a renewed token
+  replaces the content, and the file goes when the session is deleted. Files are in
+  `auth/session-keys/` (0700). Those of GBot API chats are in `session-keys-api/` beside the auth
+  folder, which can be passed through but not listed (0300): their sandbox closes the auth folder. A
+  fork keeps the sandbox but no mark of it, so the start also looks at the command. On Windows theirs
+  are with the others. `GHOSTEX_SESSION_TOKEN` is also set to the fixed value `gxs_in-file` (never
+  a token of its own), which keeps running sessions working with an older `ghostex`.
+- **Read it only through `ghostex_agent_tools::session_token`.** A named file that can't be read means
+  the session has ended (`Held::Ended`): refuse, never fall back to `auth/token` and never take it for
+  "no session" (`Held::None`), or what an ended session left running would act as the user.
+- **The channel secret** is in a one-shot 0600 file in `auth/acp-secrets/`, named by
+  `GHOSTEX_ACP_CHANNEL_SECRET_FILE` when a terminal starts and by `--channel-secret-file` when a host
+  is typed into a running shell. The host deletes it as it reads it. The secret is made from the
+  session's token, so it is renewed with it.
+- **Renewing both** for one session: close or sleep it until nothing of it runs, then start it again.
+  gxserver never renews the keys of a running session, because a running host keeps its own in memory;
+  when it can't tell whether something still runs, it doesn't renew either (`zmx/launch.rs` `nothing_runs`).
+- **Sessions an older gxserver started** have the values themselves in `GHOSTEX_SESSION_TOKEN` and
+  `GHOSTEX_ACP_CHANNEL_SECRET`, and outlive the update. Both are still read, and the older channel
+  secret (made from ids only) still counts, until the session's terminal starts again. That code can go
+  once no session can still run that was started before the first release with the files.
+- **Going back a version** with sessions running: `ghostex` in a running session keeps working with
+  `GHOSTEX_SESSION_TOKEN=gxs_in-file`; an older gxserver refuses the new channel secret, and an
+  older Claude SessionStart hook or a Native host started inside that shell sends `gxs_in-file` as
+  it is, so running Native chats must be put to sleep and woken.
 
 ## The owner-only door (W524, 16 Nov)
 
@@ -150,10 +184,11 @@ whenever its key was enrolled, because the scope isn't signed (CDXC:Security 202
 `security/owner.rs`); an app from before 16 Nov falls back to the token file for its other calls. Such a session is kept apart from the owner sessions (`doorSessions` in
 `security.json`), lapses after 12 hours (`DOOR_SESSION_TTL_MS`, the app opens another), and is
 known only on `DOOR_SESSION_ENDPOINTS` (pairing codes, approvals, paired devices, the connect-back
-signature, `securityStatus`); every other route, socket and relay answers 401. The "act as you"
-card ends with four words from SHA-256 of the request's own nonce (made by gxserver for that
+signature, `securityStatus`, and what only the user may click, such as `/api/sharing` for a page's
+copy online and `/api/sendPageToClaude`); every other route, socket and relay answers 401. The "act as you"
+card ends with a PIN (four words for an app older than 13.7.0, which has no PIN) from SHA-256 of the request's own nonce (made by gxserver for that
 request) and the key id (`approval::owner_key_words_input`); the asking app gets the request back
-and shows the same words. The card says what the key may do (door only, or everything for an
+and shows the same one. The card says what the key may do (door only, or everything for an
 older app's key without a scope). It names the computer and its server id, and the asking app names the
 computer and id it means. A request carrying this start's one-time value (this computer's app) is
 never capped or pushed out; past three waiting (`OWNER_KEY_REQUESTS_WAITING`) a new request pushes
@@ -272,16 +307,19 @@ read-only profile writing only its folder, Claude's deny rules), never write mem
 
 ## What asks: `SecurityState::skips_approval` (`security/policy.rs`)
 
-The list is `ghostex_gx_protocol::approval::STILL_ASKS` (action, when it asks, and the line Settings >
-Security's "What still asks" shows): `skips_approval` reads it, so the page and the rule can't drift.
+The list is `ghostex_gx_protocol::approval::STILL_ASKS` (action, when it asks), which `skips_approval`
+reads. Settings > Agent Permissions links to the same list in plain words in the docs
+(`customize/agent-permissions` in the website's repository): change its line there with the rule.
 
 | Action | Asks when | Who can approve |
 | --- | --- | --- |
-| `pairingApproveDevice` | a phone or computer asks to pair (three matching words) | you |
+| `pairingApproveDevice` | a phone or computer asks to pair (a matching PIN) | you |
 | `collabApproveGuestMessage` | each guest message in Approve mode | you |
 | `easyConnectEnable` | an agent's session token turns Easy Connect on, the first time (remembered for good in `security.json` `rememberedApprovals`; an allow-list that already holds a device counts) | you |
 | `easyConnectAllowList` | an agent's session token adds a device to the allow-list (emptying it closes it, so never asks) | you |
 | `collabShareChat`, `collabEnableSendMode` | an agent's session token makes a share, asks for its link again, or turns on Send mode | you |
+| `meshChange` | a paired phone asks to change the mesh or a computer's Agent access (`/api/meshChangeRequests`, `ai/computer-mesh.md`) | you, only in the Ghostex app on a computer: it signs the change itself, and `/api/approveApprovalRequest` refuses this kind from everybody |
+| `outsideAppMessage` | an app outside Ghostex sends to a chat that acts without asking, or where nobody can tell ("Apps outside Ghostex" below) | you: the Ghostex app here or a paired phone |
 | every other action | never | |
 
 Your own click in Ghostex is the approval for your own action, so it never makes a card. A
@@ -295,6 +333,12 @@ them "not agent-writable" until the release that ships option B empties `USER_ON
 regenerates it (`~/.local/share/agent-work/Ghostex/security-b/release-steps.md`). Keys on the
 Accounts and Remote pages, and keys holding a secret, stay out of the API as before: they are
 account or pairing state, not preferences.
+
+An agent's Default model has one way in from outside: `/api/agentDefaultModelMenu` with
+`op: "save"` (`server/src/server/agent_default_model_menu.rs`), for the user's own callers
+(`is_users_own_caller`), one agent's model and effort from this computer's own list.
+`updateSettingsPatch` refuses `agentDefaultModels` and `agentDefaultEfforts` from every caller. Test:
+`server/src/server/tests/agent_default_model_saves.rs`.
 
 ## The gate: `require_owner_presence`
 
@@ -372,7 +416,7 @@ request's card shows. The desktop reads a card's request back before Approve and
 ## Persistence
 
 `gxserver/auth/security.json` (0600, written whole through a rename): `ownerKeys`,
-`approverKeys`, `sessionTokens` (whole tokens, so a restarted session gets the same one; the file
+`approverKeys`, `sessionTokens` (whole tokens, so a session that still runs after a gxserver restart keeps the same one; the file
 is as readable to a same-user program as the token file), `ownerSessions` (hashes only),
 `approvedComputers` (server id → when; read by nothing since option B, kept so the file
 round-trips), `rememberedApprovals` (key → when: approvals asked once and kept for good, today
@@ -470,13 +514,24 @@ Code: `server/src/remote_access/pair_device.rs`, `packages/gx-protocol/src/pairi
 - `/api/pairDevice` (public) takes `deviceKey` (P-256, `ecdsaP256Sha256`) and optionally the
   phone's `approverKey`, consumes the code, and answers `{ status: "pending", pendingId, words }`.
   It creates a `pairingApproveDevice` approval request (target: the pending id; the detail names
-  the three words) with `Principal::Anonymous` as requester. Nothing is granted yet.
+  the PIN) with `Principal::Anonymous` as requester. Nothing is granted yet.
+- PIN: SHA-256 of `ghostex-pairing-pin-v1\n<nonce>\n<deviceKey.publicKey>`, six characters of
+  `PAIRING_PIN_ALPHABET` (31, no 0, O, 1, I or L), worked out on both sides. The asker sends
+  `supportsPin: true` and `supportsFullPin: true`; from a Ghostex that sends only the first (13.7.0
+  until the PIN of six) both sides show its first four. An approval request carries those four as
+  `pin`, which older apps read, and all six as `fullPin`. Every screen shows it with
+  `native_modal_kit/pairing_code.rs` (desktop, browser), `PairingCode.tsx` (phone) and
+  `ghostex_cli/code_boxes.rs` (terminal). Without it (a Ghostex older than 13.7.0) both sides show
+  the words below and say to update the older one. Never show a PIN on one side and words on the other.
 - Words: SHA-256 of `ghostex-pairing-words-v1\n<nonce>\n<deviceKey.publicKey>`, first three bytes,
   each an index into `PAIRING_WORDS` (256 words). The phone computes them itself.
 - `/api/pairingStatus` (public) `{ pendingId, timestampMs, signature }`, signed by the device key
   over `ghostex-pairing-status-v1\n<pendingId>\n<timestampMs>`. The ask that finds the approval
   signed spends it and writes the pairing: the restricted SSH line, the device row with its key, a
   `gxd_` token (30 days) and, if sent, the phone's approver key (enrolled with the same approval).
+- `/api/cancelPairing` (public, phones, since 15.0.0) `{ pendingId, timestampMs, signature }` over
+  `ghostex-pairing-cancel-v1\n<pendingId>\n<timestampMs>`: Cancel on the phone ends its waiting
+  request at once. An older computer doesn't know it, and there the request lapses by itself.
 - `/api/renewDeviceToken` (public) `{ deviceId, timestampMs, signature }` over
   `ghostex-device-token-v1\n<deviceId>\n<timestampMs>`: a fresh token, the old one stops working.
 - `/api/pairedDevices` lists `pending` (with words) beside `devices` (`status`: `paired` or
@@ -501,6 +556,53 @@ Code: `server/src/remote_access/pair_device.rs`, `packages/gx-protocol/src/pairi
   administrator prompt is needed. `remote_access::has_active_easy_connect_devices(&db)` and
   `easy_connect_devices_to_pair_again(&db)` are for the one-time re-pair notice.
 
+## Apps outside Ghostex (MCP over the network, W1467)
+
+Claude, ChatGPT, Grok Bot and others can look at your projects and chats, send messages and start
+chats. Code: `server/src/outside_apps/` (`store.rs` what is kept, `door.rs` the listener, `oauth.rs`
+and `sign_in.rs` the sign-in, `reach.rs` what an app reaches, `send.rs` handing its words to a
+chat, `http.rs` the owner's calls), the window in `apps/desktop/src/app/window/connect_app_modal.rs`.
+
+- **A door of its own.** Its listener on 127.0.0.1 serves only MCP, the sign-in and its metadata,
+  and never the API. The network reaches it through OpenTunnel or the user's own address. It runs
+  only while an app is connected and the switch is on, or while the connect window is open.
+- **Who may open it:** only `Principal::Owner` and `Principal::Device` connect an app, switch the
+  door on, raise a level or add projects (`may_open`). The token file and agents' session tokens
+  never do. Everybody who counts as you may close: Off, Remove, a lower level, fewer projects.
+- **Signing in** (OAuth 2.1, PKCE S256) works only while the connect window is open. The page an app
+  opens shows six characters, and the user types them into Ghostex. That is the check: nobody
+  compares codes, and a stranger who starts a sign-in gets nowhere without a user who types their
+  code. No approval card, so an agent has nothing to press.
+- **Tokens** are kept as hashes: access 1 hour, refresh 30 unused days and replaced at each use. An
+  old refresh token that comes back signs the app out and tells the user.
+- **What an app reaches** is read anew at every call: its level (look, send, start), its projects
+  and whether it is on. Ghostex AI's home, chats without a project and GBots are out of reach also
+  when a list names them, and what is out of reach answers "not found".
+- **An app's words are never the user's.** They stand behind Ghostex's label as a quote
+  (`label.rs`), settle no ask and approve nothing. Reading a chat gives out what the chat shows, not
+  Ghostex's notes.
+- **Sending** never uses a chat's queue. gxserver holds the text for at most 10 minutes and hands it
+  over in one step with looking at the chat: free, no prompt open, and in a mode that asks. Every
+  other chat needs the user's yes for that one message (`outsideAppMessage`): one that skips
+  permissions, one Autopilot answers for, a coordinator, and every agent whose live mode Ghostex
+  can't read. `may_go_on` in the send path refuses by default, so a new way to send is closed until
+  somebody opens it. After a no, nothing of that app goes to that chat for 10 minutes.
+- **An app can never** approve anything, answer for the user, merge, change settings, accounts or
+  its own level, open a file or a terminal, or close or delete a chat. A chat it writes to can do
+  what that chat may do, reading files included, and the window says so before Approve.
+- **The check before a yes** (Touch ID, Windows Hello, Face ID or the password): where that switch is
+  on, gxserver refuses every call that gives more without `confirmed`, also opening the window when
+  it lets apps in again. The approving device makes the check; gxserver can't prove it.
+- **Other computers** (`elsewhere.rs`, `visits.rs`): the app's own computer sends the call
+  (`/api/outsideAppCall`), never an agent through the relay. The other one takes the sender from the
+  connection, runs its own tools under its own rules, never raises a level, shows the app on its
+  Apps page and can stop it there. Before a message that waited goes in, it asks the app's computer
+  again.
+- **Notices to a web address** (`events/webhooks.rs`): https on port 443, public addresses only,
+  checked on the address the connection really goes to, no redirects, no proxy, signed, and nothing
+  before the address proved itself. The app hears "worked" or "didn't", never why. In memory only.
+- **Limit:** a program that runs as the user can edit `outside-apps.json` while gxserver is stopped.
+
 ## Bundled skills are signed
 
 gxserver refreshes Ghostex's bundled skills from GitHub between releases
@@ -519,7 +621,7 @@ test key in `GHOSTEX_COMPONENT_SIGNING_PUBLIC_KEY`) to test against a local copy
 
 - The macOS approver key is a Keychain key behind Touch ID, not a Secure Enclave key (user
   decision 1A of the follow-up: revisit with a `keychain-access-groups` entitlement later).
-- Settings > Permissions lists the security log, not the approver keys or pending requests; pending
+- Settings > Agent Permissions lists the security log, not the approver keys or pending requests; pending
   requests show as cards on the desktop and in the phone's Approvals screen.
 - `/api/terminal` still opens for the token file, so a token-file caller can attach to any
   session's terminal and type there without the approval `/api/sendSessionText` asks for. This is

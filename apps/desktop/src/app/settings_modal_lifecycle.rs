@@ -2,20 +2,28 @@
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/ (the window, its pages and its decision
 //! record), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path),
 //! docs/2026-09-28/gpui-modals-migration/SETTINGS-ARCH.md.
+use crate::app::core::*;
 use crate::app::gx_store::{read_preference_value, write_client_document_value};
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::web_bridge_types::{
     AppModalHostBridgeEvent, AppModalHostBridgeEventHandler,
 };
-use crate::app::helpers::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::window::settings_modal::catalog::settings_catalog;
 use crate::app::window::settings_modal::model::SettingsTabId;
 use crate::app::window::settings_modal::restore::OPEN_FORMS_STORAGE_KEY;
+use crate::app::window::settings_modal::store::with_list_rows;
 use crate::app::window::settings_modal::{
     GpuiSettingsModalWindow, GpuiThemeEditorWindow, SETTINGS_MODAL_HEIGHT, SETTINGS_MODAL_WIDTH,
     SettingsModalCommand, SettingsModalConfig, SettingsOpenRequest, THEME_EDITOR_HEIGHT,
     THEME_EDITOR_WIDTH,
 };
-use crate::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// The per-dialog prompt-agent overrides (`PROMPT_AGENT_MODAL_STORAGE_KEYS` of the React modal host):
 /// the Git Commit review's and Rename's Generate Name agent choices.
@@ -119,6 +127,7 @@ impl GhostexGpuiApp {
         };
         use gpui::AppContext as _;
         let kind = GpuiAppModalKind::Settings;
+        request.drawn_by_app = true;
         request.gxserver_rpc_available = read_gpui_gxserver_auth_token().is_ok();
         let state = self.gpui_app_modal_sidebar_state_message_for_open(kind, cx);
         let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
@@ -157,35 +166,25 @@ impl GhostexGpuiApp {
             .cloned()
             .unwrap_or_else(|| self.gpui_app_modal_sidebar_state_message_for_open(kind, cx));
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        // Words to look for are looked for in Gx Max's settings, which have them all.
+        if self.gx_air_on() && request.initial_search_query.is_none() {
+            request.show_air();
+        }
         // A new Settings window starts Devices fresh: its graph reloads when it shows.
         self.close_device_checks(cx);
+        self.native_sidebar.checks.air = request.air;
         if request.preview_state.is_none()
-            && (request.initial_tab
-                == Some(crate::app::window::settings_modal::model::SettingsTabId::Remote)
-                || request.initial_remote_section.is_some()
-                || request.initial_remote_machine_id.is_some()
-                || (request.initial_tab.is_none()
-                    && request.initial_section.as_deref().is_some_and(|section| {
-                        matches!(
-                            section,
-                            "remoteMachines"
-                                | "easyConnect"
-                                | "currentMachine"
-                                | "remoteAdvanced"
-                                | "remoteScreen"
-                                | "tailscale"
-                        )
-                    })))
+            && let Some(page) = request.devices_page()
         {
-            // Settings opens on Devices, whose page the app draws on what was asked.
+            // Settings opens on a Devices page, which the app draws on what was asked.
             self.prepare_devices(request.clone(), cx);
-            request.initial_tab =
-                Some(crate::app::window::settings_modal::model::SettingsTabId::Remote);
+            request.initial_tab = Some(page);
         }
+        #[cfg(not(ghostex_web))]
+        self.read_group_ahead(cx);
         request.account_launch_group = self.local_account_launch_group();
-        if let Some(id) = self.focused_agents_or_companion_shell_session_id()
-            && self.agents_chat_mode_sessions.contains(&id)
-            && let Some(view) = self.native_chat_views.get(&id)
+        request.sidebar_accounts = self.titlebar_accounts.clone();
+        if let Some(view) = self.focused_native_chat()
             && let Some(key) = self.gx_store_focused_session()
             && let Some(row) = self
                 .gx_store
@@ -194,14 +193,16 @@ impl GhostexGpuiApp {
                 .loaded(&key.machine)
                 .and_then(|loaded| loaded.server_session(&key.project_id, &key.session_id))
         {
-            request.bind_account_chat(view, row);
+            request.bind_account_chat(&view, row);
         }
-        // Settings > Projects opens on this window's project unless the opener named one.
+        // Settings > Projects lists this window's project first, unless the opener named one.
         if request.initial_project_id.is_none() {
             request.initial_project_id = self.active_project_id_for_view_scope();
         }
         // Settings > Browser's sign-in rows act on this window's workspace.
         request.window_workspace_id = self.gx_store_window_non_default_workspace_id();
+        request.sidebar_workspaces = (self.gx_store_workspaces_state())
+            .and_then(|workspaces| serde_json::to_value(workspaces).ok());
         // The React page got its gxserver RPC from the page bootstrap; here it is the local token.
         request.gxserver_rpc_available = read_gpui_gxserver_auth_token().is_ok();
         let voices_ready = crate::app::read_aloud::voice_options_if_ready();
@@ -214,6 +215,7 @@ impl GhostexGpuiApp {
             .flatten()
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
+        let air = request.air;
         let config = SettingsModalConfig {
             palette: self.gpui_native_panel_palette(),
             request,
@@ -226,10 +228,16 @@ impl GhostexGpuiApp {
             app.handle_gpui_settings_modal_command(kind, command, &bridge, cx);
         });
         crate::app::settings_open_timing::mark("openWindow");
+        let (width, height) = if air {
+            crate::app::window::simple_settings_base_size()
+        } else {
+            (SETTINGS_MODAL_WIDTH, SETTINGS_MODAL_HEIGHT)
+        };
+        crate::app::connect_app_lifecycle::offer_calls_to_settings(cx);
         self.open_native_app_modal(
             kind,
-            SETTINGS_MODAL_WIDTH,
-            SETTINGS_MODAL_HEIGHT,
+            width,
+            height,
             move |window, cx| cx.new(|cx| GpuiSettingsModalWindow::new(config, host, window, cx)),
             cx,
         );
@@ -356,6 +364,19 @@ impl GhostexGpuiApp {
             | SettingsModalCommand::SaveSettings { .. }) => {
                 self.save_gpui_settings_modal_command(command, cx);
             }
+            SettingsModalCommand::SaveListRows(rows) => {
+                let settings = shared_settings::shared_sidebar_settings_snapshot();
+                let saved = settings.object().get("settingsModalNavigation");
+                let memory = with_list_rows(saved.unwrap_or(&serde_json::Value::Null), &rows);
+                self.handle_gpui_app_modal_update_settings_patch_message(
+                    &serde_json::json!({
+                        "patch": { "settingsModalNavigation": memory },
+                        "source": "settings:navigation",
+                        "type": "updateSettingsPatch",
+                    }),
+                    cx,
+                );
+            }
             SettingsModalCommand::PostMessage(message) => {
                 bridge(AppModalHostBridgeEvent::Message(
                     serde_json::json!({ "message": message, "type": "sidebarCommand" }).to_string(),
@@ -365,8 +386,9 @@ impl GhostexGpuiApp {
                 level,
                 title,
                 description,
+                undo,
             } => {
-                self.dispatch_gpui_workspace_action_toast(&level, &title, &description, cx);
+                self.show_settings_toast(&level, title, description, undo, cx);
             }
             SettingsModalCommand::PreviewAppearance(light) => {
                 // Auto draws in the previewed mode until it ends; the settings refresh redraws
@@ -380,22 +402,39 @@ impl GhostexGpuiApp {
             }
             SettingsModalCommand::GxserverRpc {
                 path,
-                params,
+                mut params,
                 timeout,
                 reply,
             } => {
                 // A Cloud Boxes status read also refreshes the app's own agentbox cache, so a
                 // provider set up there shows in the next launcher and picker (gx_store/agentbox.rs).
                 let agentbox_status = path == "/api/agentbox" && params["action"] == "status";
+                // The GBots list shows the main computer too.
+                let picks_main = path == "/api/setSettingsSyncPrimary";
+                if path == "/api/updateInbox" && params["op"] == "mute" {
+                    self.gx_store_mute_follows_settings(&params, cx);
+                }
                 let background = cx.background_executor().clone();
                 cx.spawn(async move |this, cx| {
                     let result = background
-                        .spawn(async move { gpui_gxserver_rpc_result(&path, &params, timeout) })
+                        .spawn(async move {
+                            if path == crate::app::connect_app_lifecycle::OUTSIDE_APPS {
+                                crate::app::connect_app_lifecycle::presence_for_more(
+                                    &mut params,
+                                    timeout,
+                                )?;
+                            }
+                            gpui_gxserver_rpc_result(&path, &params, timeout)
+                        })
                         .await;
                     if agentbox_status && let Ok(status) = &result {
                         let _ = this.update(cx, |this, cx| {
                             this.note_agentbox_status_answer(status, cx);
                         });
+                    }
+                    if picks_main {
+                        crate::app::native_sidebar::gbots_space::forget_main_computer();
+                        let _ = this.update(cx, |_, cx| cx.notify());
                     }
                     cx.update(|cx| reply(result, cx));
                 })
@@ -510,6 +549,11 @@ impl GhostexGpuiApp {
             }
             SettingsModalCommand::OpenThemeEditor => {
                 self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
+            }
+            SettingsModalCommand::SwitchToGxMax => {
+                self.defer_in_main_window(cx, |app, window, cx| {
+                    app.set_gx_air_on(false, window, cx);
+                });
             }
             SettingsModalCommand::OpenThemeSettings => {
                 self.open_gpui_settings_modal(

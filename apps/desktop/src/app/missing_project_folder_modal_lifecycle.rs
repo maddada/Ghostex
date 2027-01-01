@@ -1,8 +1,10 @@
 //! Open, close, and sidebar bridge plumbing for the native Missing Project Folder dialog.
 //! SEE-ALSO: apps/desktop/src/app/window/missing_project_folder_modal.rs (the window entity and its decision record), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path), the `pickReplacementProjectFolder` and `removeProject` arms in apps/desktop/src/app/delayed_send/app_modal_sidebar_command/dialogs.rs (the React host's routes, mirrored here).
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::missing_project_folder_modal::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Opens the native dialog for the sidebar's `open` message of the

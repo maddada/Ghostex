@@ -1,7 +1,7 @@
 //! Broadcast mode's cover for web pages: while it is on, every web view (Browser tabs and their
 //! own windows, the Code tab, Claude and the other built-in sites, Claude cloud panes, the Work
 //! view, extension views) shows a native card instead of its page until the user allows that one
-//! tab. The page's CEF view is hidden, never drawn over (AGENTS.md "Native layout and hit-testing
+//! tab. The page's CEF view is hidden, never drawn over (ai/ui-rules.md "Native layout and hit-testing
 //! discipline"): the card is laid out in the page's place, as the sleeping card is.
 //!
 //! CDXC:ScreenshotMode 2026-12-16 DECISION:
@@ -27,10 +27,9 @@ use crate::*;
 /// A page Broadcast mode covers, as the user allows it: one tab or view.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum CoverKey {
-    BrowserTab(BrowserTabId),
-    /// A page in Ghostex Flow, by its tab's notification target: one that no two tabs share, as
-    /// projects do their tab ids.
-    IslandPage(uuid::Uuid),
+    /// By the tab's `notification_target`: a tab id is one project's own, so allowing tab 3 of one
+    /// project uncovered tab 3 of every other.
+    BrowserTab(uuid::Uuid),
     /// The Code tab and all its windows.
     Code,
     Work,
@@ -125,16 +124,23 @@ pub(crate) fn url_is_this_computer(url: &str) -> bool {
         || host == "0.0.0.0"
 }
 
+/// What Show this tab allows, while Broadcast mode covers the page of `tab`: on, not allowed, and
+/// its page is not on this computer.
+pub(crate) fn browser_tab_cover(tab: &BrowserTab) -> Option<CoverKey> {
+    let key = CoverKey::BrowserTab(tab.notification_target);
+    (broadcast_covers(&key) && !url_is_this_computer(&tab.url)).then_some(key)
+}
+
 /// Whether Broadcast mode covers tab `tab_id` of `model` (the project on screen's tabs, or a parked
-/// project's): on, not allowed, and its page is not on this computer.
+/// project's). A page whose tab isn't there can't be allowed.
 pub(crate) fn browser_tab_covered_in(
     model: Option<&BrowserTabModel>,
     tab_id: BrowserTabId,
 ) -> bool {
-    broadcast_covers(&CoverKey::BrowserTab(tab_id))
-        && !model
-            .and_then(|model| model.tab(tab_id))
-            .is_some_and(|tab| url_is_this_computer(&tab.url))
+    match model.and_then(|model| model.tab(tab_id)) {
+        Some(tab) => browser_tab_cover(tab).is_some(),
+        None => broadcast_cover_on(),
+    }
 }
 
 /// Whether a file's name says it holds secrets: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`,
@@ -339,34 +345,50 @@ fn cover_card(
     button: &'static str,
     on_show: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    page_stand_in_card(
+        element_id,
+        "titlebar/broadcast.svg",
+        ghostex_i18n::tr(title),
+        ghostex_i18n::tr(message),
+        ghostex_i18n::tr(button),
+        on_show,
+    )
+}
+
+/// The card that stands where a web page would, with one button that brings the page back. Its words
+/// are in the user's language already.
+pub(crate) fn page_stand_in_card(
+    element_id: String,
+    icon: &'static str,
+    title: &'static str,
+    message: &'static str,
+    button: &'static str,
+    on_show: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
     let ink = chrome_ink();
     let card = view_card_frame()
         .gap(px(10.0))
-        .child(titlebar_svg_icon(
-            "titlebar/broadcast.svg",
-            22.0,
-            ink.opacity(0.8).into(),
-        ))
+        .child(titlebar_svg_icon(icon, 22.0, ink.opacity(0.8).into()))
         .child(
             div()
                 .text_center()
                 .text_size(px(14.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink.opacity(0.92))
-                .child(ghostex_i18n::tr(title)),
+                .child(title),
         )
         .child(
             div()
                 .text_center()
                 .text_size(px(12.5))
                 .text_color(ink.opacity(0.65))
-                .child(ghostex_i18n::tr(message)),
+                .child(message),
         )
         .child(
             div()
                 .id(format!("{element_id}-show"))
                 .pt(px(6.0))
-                .child(view_card_button(ghostex_i18n::tr(button)))
+                .child(view_card_button(button))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     on_show(window, cx);

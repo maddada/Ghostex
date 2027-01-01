@@ -37,6 +37,10 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
             show_error(&failure.message());
+            // After the window closes, so Ghostex isn't back in the folder while the person closes what holds it.
+            if let Some(mut ghostex) = failure.reopen {
+                let _ = ghostex.spawn();
+            }
             ExitCode::FAILURE
         }
     }
@@ -46,6 +50,8 @@ fn main() -> ExitCode {
 struct SetupFailure {
     title: &'static str,
     body: String,
+    /// The earlier Ghostex, to open again once the card is closed.
+    reopen: Option<Command>,
 }
 
 impl SetupFailure {
@@ -53,6 +59,7 @@ impl SetupFailure {
         Self {
             title: INSTALL_FAILED_TITLE,
             body: body.into(),
+            reopen: None,
         }
     }
 
@@ -170,6 +177,7 @@ fn update_existing_install(
     let fail = |body: String| SetupFailure {
         title: UPDATE_FAILED_TITLE,
         body,
+        reopen: None,
     };
     let packages = install_root.join("packages");
     fs::create_dir_all(&packages).map_err(|error| {
@@ -191,28 +199,26 @@ fn update_existing_install(
     let app_folder = install_root.join("current");
     stop_programs_using(install_root, &app_folder, log);
 
-    let mut update_args: Vec<OsString> = vec![
+    // CDXC:PlatformSupport 2027-01-01 WHY:
+    // Update.exe opens the earlier Ghostex again when it fails, before Setup has looked for what holds the folder, so the error named ghostex-gpui-runtime.exe as holding it although nothing of Ghostex ran before the update (#3518). Setup passes `--norestart` and opens Ghostex itself: at once after an update, and after a failure only once the card naming the programs is closed.
+    let update_args: Vec<OsString> = vec![
         "apply".into(),
         "--silent".into(),
+        "--norestart".into(),
         "--log".into(),
         log.path.clone().into_os_string(),
         "--package".into(),
         package.clone().into_os_string(),
     ];
-    if explicitly_silent {
-        update_args.push("--norestart".into());
-    }
-    let exe_args = executable_args(original_args);
-    if !exe_args.is_empty() {
-        update_args.push("--".into());
-        update_args.extend(exe_args.iter().cloned());
-    }
-    run_child(
+    if let Err(error) = run_child(
         "update",
         Command::new(install_root.join("Update.exe")).args(&update_args),
         log,
-    )
-    .map_err(|error| error.into_failure(UPDATE_FAILED_TITLE, &app_folder, log))?;
+    ) {
+        let mut failure = error.into_failure(UPDATE_FAILED_TITLE, &app_folder, log);
+        failure.reopen = (!explicitly_silent).then(|| ghostex_command(install_root, original_args));
+        return Err(failure);
+    }
 
     // Velopack's own install keeps one full package, the one `current` came from; older ones only take space.
     if let Ok(entries) = fs::read_dir(&packages) {
@@ -224,7 +230,27 @@ fn update_existing_install(
             }
         }
     }
+    if !explicitly_silent {
+        ghostex_command(install_root, original_args)
+            .spawn()
+            .map_err(|error| SetupFailure {
+                title: "Ghostex did not start",
+                body: format!(
+                    "Ghostex was updated but did not start: {error}. Open it from the Start menu."
+                ),
+                reopen: None,
+            })?;
+    }
     Ok(())
+}
+
+/// The installed launcher, with what Setup was asked to pass on to Ghostex.
+fn ghostex_command(install_root: &Path, original_args: &[OsString]) -> Command {
+    let mut ghostex = Command::new(install_root.join(INSTALLED_LAUNCHER_NAME));
+    ghostex
+        .args(executable_args(original_args))
+        .current_dir(install_root);
+    ghostex
 }
 
 /// Installs into a folder that holds a developer build or leftover files: moves it aside, installs into the empty folder, then moves the user's folders back.
@@ -296,10 +322,7 @@ fn install_over_other_files(
     }
 
     if !explicitly_silent {
-        let launcher = install_root.join(INSTALLED_LAUNCHER_NAME);
-        Command::new(&launcher)
-            .args(executable_args(original_args))
-            .current_dir(install_root)
+        ghostex_command(install_root, original_args)
             .spawn()
             .map_err(|error| {
                 SetupFailure::install(format!(
@@ -326,6 +349,7 @@ impl ChildFailure {
                     body: format!(
                         "Windows did not start the installer: {error}. Run Setup again, or restart Windows first."
                     ),
+                    reopen: None,
                 };
             }
             Self::Exited { error_line } => error_line.unwrap_or_default(),
@@ -340,6 +364,7 @@ impl ChildFailure {
                     "There is not enough free disk space. Free up some space, then run Setup again (details in {}).",
                     log.path.display()
                 ),
+                reopen: None,
             };
         }
         SetupFailure {
@@ -348,6 +373,7 @@ impl ChildFailure {
                 "Setup stopped before it finished. Run it again; the details are in {}.",
                 log.path.display()
             ),
+            reopen: None,
         }
     }
 }
@@ -385,6 +411,7 @@ fn files_in_use_failure(title: &'static str, folder: &Path, log: &SetupLog) -> S
             windows_installer_processes::in_use_text(&names, folder),
             log.path.display()
         ),
+        reopen: None,
     }
 }
 
@@ -682,21 +709,38 @@ fn extract_bundled_setup() -> Result<TemporarySetup, String> {
         return Err("The downloaded installer contains an empty setup payload.".to_string());
     }
 
-    source
-        .seek(SeekFrom::Start(payload_start))
-        .map_err(|error| format!("The setup payload could not be opened: {error}"))?;
-    let (temporary, mut destination) = create_temporary_setup()?;
-    // The Setup.exe is one xz (LZMA) stream: CDXC:Release 2026-10-23 in src/bin/ghostex_windows_installer_pack.rs.
+    let (temporary, destination) = create_temporary_setup()?;
+    // The Setup.exe is either a GXBCJ2 multi-stream XZ payload (x64) or a single-stream XZ
+    // payload (ARM64): CDXC:Release 2026-10-23 / 2026-12-26 in src/windows_installer_payload.rs.
     #[cfg(target_os = "windows")]
-    let mut payload = liblzma::read::XzDecoder::new(io::BufReader::new(source.take(payload_len)));
-    #[cfg(not(target_os = "windows"))]
-    let mut payload = source.take(payload_len);
-    io::copy(&mut payload, &mut destination)
+    {
+        drop(source);
+        let mut buffered = io::BufWriter::with_capacity(256 * 1024, destination);
+        windows_installer_payload::decode_payload_from_file(
+            &executable,
+            payload_start,
+            payload_len,
+            &mut buffered,
+        )
         .map_err(|error| format!("The setup payload could not be extracted: {error}"))?;
-    destination
-        .flush()
-        .map_err(|error| format!("The setup payload could not be saved: {error}"))?;
-    drop(destination);
+        buffered
+            .flush()
+            .map_err(|error| format!("The setup payload could not be saved: {error}"))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut destination = destination;
+        source
+            .seek(SeekFrom::Start(payload_start))
+            .map_err(|error| format!("The setup payload could not be opened: {error}"))?;
+        let mut payload = source.take(payload_len);
+        io::copy(&mut payload, &mut destination)
+            .map_err(|error| format!("The setup payload could not be extracted: {error}"))?;
+        destination
+            .flush()
+            .map_err(|error| format!("The setup payload could not be saved: {error}"))?;
+        drop(destination);
+    }
     Ok(temporary)
 }
 

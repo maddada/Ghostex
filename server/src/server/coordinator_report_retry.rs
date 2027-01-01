@@ -1,6 +1,6 @@
 //! A coordinator whose threads' reports keep failing: the run of failures, the give-up after
 //! `GIVE_UP_AFTER_MS`, its row in Notifications, and the retry a new message asks for. The
-//! supervisor that delivers the reports is server/src/server/coordinator_runtime.rs.
+//! supervisor that delivers the reports is server/src/server/coordinator_runtime/.
 
 use super::*;
 

@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use crate::action::{ActionKind, UserAction};
 use crate::composer::transcript_menu::append_draft_text;
 use crate::effect::Effect;
+use crate::extras::coordinator_threads::plain_preview;
 use crate::state::ChatState;
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
@@ -150,10 +151,13 @@ pub fn card(state: &ChatState) -> Option<Value> {
         message.get("state").and_then(Value::as_str),
         Some("typed" | "lifted")
     );
-    // The collapsed card shows the message without its blank lines.
+    // The collapsed card shows the message's words: no blank lines, no code fences and no
+    // Markdown signs, which Show all draws rendered.
     let preview = text
         .lines()
-        .filter(|line| !line.trim().is_empty())
+        .filter(|line| !line.trim_start().starts_with("```"))
+        .map(|line| plain_preview(line.trim_start().trim_start_matches('#')))
+        .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
     let lines = preview.lines().count() as u64;

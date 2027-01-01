@@ -17,5 +17,7 @@ mod question;
 mod quote;
 mod work_item;
 
-pub(crate) use endpoint::{handle_chat_questions_http, CHAT_QUESTIONS_ENDPOINT};
+pub(crate) use endpoint::handle_chat_questions_http;
+pub use endpoint::CHAT_QUESTIONS_ENDPOINT;
+pub(crate) use question::asked_by_this_chat;
 pub(crate) use quote::with_item_quotes;

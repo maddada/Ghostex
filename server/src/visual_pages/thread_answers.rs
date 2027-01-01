@@ -2,7 +2,7 @@
 //!
 //! CDXC:Coordinators 2026-12-08 DECISION:
 //! User (Q4, picked "Send straight to the thread"): a Live page a worker thread posted takes answers wherever it is opened (the coordinator's chat, its Resources list, the Inbox). The answers go to the thread that asked, which is woken if it sleeps and reopened if it was marked done, the way a message from `ghostex agents send` reopens it; the coordinator is not woken and only gets a quiet line in its passive digest. Coordinators v1 keep the read-only page (`with_read_only` in serve.rs). gxserver decides this, not a client, so every computer, the web build and phones already installed (which still ask for `?gx-readonly=1`) get it.
-//! SEE-ALSO: server/src/visual_pages/serve.rs (`serve`), server/src/visual_pages/delivery.rs (`attempt`), server/src/session_chat_send/send_reopen.rs (`plan_page_answer_reopen`), packages/gx-chat-core/src/questions/open_questions.rs (`READ_ONLY_QUERY`).
+//! SEE-ALSO: server/src/visual_pages/serve.rs (`serve`), server/src/visual_pages/delivery.rs (`attempt`), server/src/session_chat_send/send_reopen.rs (`plan_page_answer_reopen`), packages/gx-chat-core/src/questions/open_questions/jumps.rs (`READ_ONLY_QUERY`).
 
 use rusqlite::Connection;
 use serde_json::Value;

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::args::parse_args;
+use super::code_boxes::code_lines;
 use super::rpc::{call_gxserver_rpc, CliError, CliResult};
 
 const ENDPOINT: &str = "/api/serverLinks";
@@ -44,6 +45,12 @@ fn flag(row: &Value, key: &str) -> bool {
     row.get(key).and_then(Value::as_bool) == Some(true)
 }
 
+/// What to compare, on lines of its own.
+fn verification_lines(row: &Value) -> String {
+    code_lines(Some(text(row, "pin")), &words(row.get("words")))
+}
+
+/// What to compare, inside a sentence.
 fn verification_label(row: &Value) -> String {
     let pin = text(row, "pin");
     if !pin.is_empty() {
@@ -70,7 +77,7 @@ fn words(value: Option<&Value>) -> String {
 }
 
 /// `ghostex computers add <code>`.
-pub(crate) fn add(args: &[String]) -> CliResult<()> {
+pub fn add(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let Some(code) = parsed.rest.first() else {
         return Err(CliError::Other(
@@ -93,9 +100,9 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
     println!(
         "Asked {other} to link with {here}. Approve it in Ghostex or on your phone, where it asks \"Let {here} link its agents with {other}?\"."
     );
-    let check = verification_label(&started);
+    let check = verification_lines(&started);
     if !check.is_empty() {
-        println!("Approve only if it shows the same {check}");
+        println!("Approve only if it shows the same:\n{check}");
     }
     // This computer has no owner yet, so the link back can't be approved here (gxserver words
     // it, CDXC:ServerLinks 2026-12-03 at `no_owner_refusal`): said now, not after the approval.
@@ -196,7 +203,8 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
                     said_reverse = said;
                     if error.is_empty() {
                         println!(
-                            "Now {other} asks to link back. Approve it {link_back_place}, where it asks \"Let {other} link its agents with {here}?\", only if it shows the same {reverse_check}"
+                            "Now {other} asks to link back. Approve it {link_back_place}, where it asks \"Let {other} link its agents with {here}?\", only if it shows the same:\n{}",
+                            verification_lines(reverse)
                         );
                     } else {
                         println!("{other} couldn't be asked to link back yet ({error}). It is asked again in five minutes; then approve it {link_back_place}.");
@@ -279,7 +287,7 @@ CDXC:ServerLinks 2026-12-03 DECISION:
 User: "`ghostex computers remove` cancelled an in-flight pairing and expired the code the user had just pasted ('The link with orc is gone'). Don't cancel pending requests silently; warn or require a flag." A link that still waits for an approval (its own pairing, or the other computer's ask to link back) is removed only with `--force`, the flag `ghostex cloud delete` and `ghostex agents switch-account` use for "do it although something is still in flight"; without it nothing is removed and the refusal says what waits and how to cancel it. A link that is linked or ended is removed as before. The app's Remove button in Settings › Devices is a click on that row and is unchanged.
 */
 /// `ghostex computers remove <name> [--force]`.
-pub(crate) fn remove(args: &[String]) -> CliResult<()> {
+pub fn remove(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     // `--force=false` (no, off, 0) is off. `--force <name>` reads the name as the flag's value,
     // so a value that is not a yes/no word is the name, with --force on.
@@ -317,7 +325,7 @@ pub(crate) fn remove(args: &[String]) -> CliResult<()> {
 }
 
 /// `ghostex computers access <name> on|off`.
-pub(crate) fn access(args: &[String]) -> CliResult<()> {
+pub fn access(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let (Some(wanted), Some(switch)) = (parsed.rest.first(), parsed.rest.get(1)) else {
         return Err(CliError::Other(
@@ -349,7 +357,7 @@ pub(crate) fn is_server_link(server_id: &str) -> bool {
 }
 
 /// The server links under `ghostex computers`' table.
-pub(crate) fn print_summary() {
+pub fn print_summary() {
     let rows = links();
     if rows.is_empty() {
         return;

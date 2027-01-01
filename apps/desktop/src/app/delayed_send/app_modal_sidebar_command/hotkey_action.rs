@@ -2,8 +2,14 @@
 
 use gpui::Window;
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::hotkeys::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::focus_close_targets::*;
+use crate::app::model::hotkeys_and_palette::*;
+use crate::navigation_history;
+use crate::notification_feed;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_hotkey_action_command(
@@ -77,6 +83,7 @@ impl GhostexGpuiApp {
                         | "inboxSnooze"
                         | "inboxReply"
                         | "inboxOpenLink"
+                        | "inboxOpenChat"
                         | "inboxMarkRead"
                 ) {
                     self.run_inbox_hotkey_from_palette(action_id, window, cx);
@@ -197,7 +204,7 @@ impl GhostexGpuiApp {
                     {
                         return;
                     }
-                    self.request_navigation_history_navigation(direction, cx);
+                    self.navigate_history(direction, false, cx);
                     return;
                 }
                 if let Some(command) =
@@ -368,27 +375,14 @@ impl GhostexGpuiApp {
                             GpuiFocusedPaneRuntimeAction::PopOutPane => {
                                 self.toggle_session_popup_for_focused_pane(cx);
                             }
-                            // The session menus' old Generate Title row: the sidebar's own
-                            // `renameSession` message (gx-core sidebar_menu/commands.rs
-                            // `generate_session_title`). The row's text, the saved first prompt,
-                            // never reaches this client, so it goes empty and gxserver names the
-                            // session from its recent prompts (gx_store/terminal_lifecycle/
-                            // session_edits.rs). No focused agent session: nothing, like Fork.
+                            // No focused agent session: nothing, like Fork.
                             GpuiFocusedPaneRuntimeAction::GenerateSessionTitle => {
                                 self.prune_local_workspace_session_mappings();
                                 if let Some(session) = self
                                     .focused_agents_or_companion_shell_session_id()
                                     .and_then(|id| self.workspace_terminal_session_key(id))
                                 {
-                                    self.dispatch_native_sidebar_command(
-                                        serde_json::json!({
-                                            "type": "renameSession",
-                                            "sessionId": session.to_sidebar_session_id(),
-                                            "title": "",
-                                            "shouldGenerateTitle": true,
-                                        }),
-                                        cx,
-                                    );
+                                    self.gx_store_run_generate_title(&session, cx);
                                 }
                             }
                             GpuiFocusedPaneRuntimeAction::PinSession

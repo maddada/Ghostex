@@ -22,8 +22,10 @@ use gpui_component::scroll::ScrollbarMode;
 
 use crate::app::actions::*;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::popup_rows::*;
 
 /// CDXC:ContextMenus 2026-09-16 DECISION:
 /// User: GPUI context menus use the same style as the shared React sidebar menu.
@@ -200,14 +202,15 @@ impl GhostexGpuiApp {
         );
 
         menu = titlebar_popup_git_section(menu.separator(), "Actions");
-        for (row_index, row) in state.rows.iter().enumerate() {
+        let letters = super::menu_picks::git_row_letters(&state.rows);
+        for (row_index, (row, letter)) in state.rows.iter().zip(letters).enumerate() {
             let row = row.clone();
             menu = menu.menu_element_with_disabled(
                 Box::new(RunGpuiTitlebarGitMenuAction {
                     row_index: row_index as u64,
                 }),
                 row.disabled,
-                move |_, _| titlebar_popup_git_action_menu_row(row.clone()),
+                move |_, _| titlebar_popup_git_action_menu_row(row.clone(), letter),
             );
         }
         menu

@@ -11,9 +11,34 @@
 //! CDXC:VoiceMode 2026-10-20 SEE-ALSO: server/src/voice_agent/recordings.rs (the store and the user's decision on keeping every recording), the phone's `src/chat/native/composer/useDictation.ts`.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// Number of `Dictate` controls currently starting, recording, or transcribing.
+static ACTIVE_DICTATIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// Holds one count in [`ACTIVE_DICTATIONS`] while a `Dictate` is starting, recording, or
+/// transcribing, and releases it automatically on transition or drop.
+struct ActiveDictationGuard;
+
+impl ActiveDictationGuard {
+    fn acquire() -> Self {
+        ACTIVE_DICTATIONS.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for ActiveDictationGuard {
+    fn drop(&mut self) {
+        ACTIVE_DICTATIONS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Whether any dictation is currently starting, recording, or transcribing in this app.
+pub(crate) fn any_active() -> bool {
+    ACTIVE_DICTATIONS.load(Ordering::Acquire) > 0 || recorder::recording_now()
+}
 
 use gpui::{Context, EventEmitter, Task};
 use serde_json::{Value, json};
@@ -67,7 +92,7 @@ pub(crate) enum DictatePhase {
         failure: DictateFailure,
     },
     /// Something the reader should know that no button can retry: the microphone couldn't start
-    /// (`micUnavailable`), the recording had no words (`nothingHeard`), or nothing waited for
+    /// (`micUnavailable`, or [`MICROPHONE_REFUSED`]), the recording had no words (`nothingHeard`), or nothing waited for
     /// Transcribe previous (`nothingWaiting`).
     ///
     /// CDXC:Dictate 2026-11-13 DECISION: User (Q2916 "card"): a refused microphone and "nothing heard" show as the Dictate card above the microphone, which stays until dismissed, instead of a toast that is gone in seconds. The terminal bar, which draws no card, keeps the toast.
@@ -204,16 +229,22 @@ impl DictateFailure {
     }
 }
 
+/// The system refused Ghostex the microphone (`DictatePhase::Notice`).
+pub(crate) const MICROPHONE_REFUSED: &str = "micRefused";
+
 pub(crate) enum DictateEvent {
     /// The finished dictation, for the draft or the terminal.
     Text(String),
     /// Something the reader should hear about where no row shows it (the terminal bar's toast).
     Failure { title: String, message: String },
+    /// macOS refuses Ghostex the microphone: the surfaces with no card of their own offer Allow.
+    MicrophoneNotAllowed,
 }
 
 /// One Dictate control's state. The chat box and the terminal bar each own one.
 pub(crate) struct Dictate {
     phase: DictatePhase,
+    active_guard: Option<ActiveDictationGuard>,
     active: Option<ActiveRecording>,
     /// Set when the reader cancels, so work already in flight does not type anything.
     cancelled: Arc<AtomicBool>,
@@ -265,6 +296,7 @@ impl Dictate {
     pub(crate) fn new() -> Self {
         Self {
             phase: DictatePhase::Idle,
+            active_guard: None,
             active: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             in_flight: Arc::new(Mutex::new(None)),
@@ -293,6 +325,21 @@ impl Dictate {
 
     pub(crate) fn phase(&self) -> &DictatePhase {
         &self.phase
+    }
+
+    fn set_phase(&mut self, phase: DictatePhase) {
+        let is_active = matches!(
+            phase,
+            DictatePhase::Starting | DictatePhase::Recording | DictatePhase::Transcribing
+        );
+        self.phase = phase;
+        if is_active {
+            if self.active_guard.is_none() {
+                self.active_guard = Some(ActiveDictationGuard::acquire());
+            }
+        } else {
+            self.active_guard = None;
+        }
     }
 
     /// Recording or about to: what Escape cancels and the Stop glyph shows.
@@ -351,7 +398,7 @@ impl Dictate {
         if self.recording() || self.transcribing() {
             return;
         }
-        self.phase = DictatePhase::Starting;
+        self.set_phase(DictatePhase::Starting);
         self.cancelled_shown = None;
         self.elapsed = Duration::ZERO;
         self.levels = resting_levels();
@@ -372,13 +419,13 @@ impl Dictate {
                 .await;
             let _ = this.update(cx, |this, cx| match started {
                 Err(Start::Unavailable(_)) if cancelled.load(Ordering::SeqCst) => {
-                    this.phase = DictatePhase::Idle;
+                    this.set_phase(DictatePhase::Idle);
                     cx.notify();
                 }
                 Err(Start::Unavailable(failure)) => {
                     let message = failure.message.clone();
                     // The phase first, so the chat box knows its card shows this.
-                    this.phase = DictatePhase::Unavailable { failure };
+                    this.set_phase(DictatePhase::Unavailable { failure });
                     this.stop_when_started = false;
                     cx.emit(DictateEvent::Failure {
                         title: "Dictation isn't ready".to_string(),
@@ -390,13 +437,13 @@ impl Dictate {
                     // Escape before the microphone opened: keep nothing that was never said.
                     let recording = active.finish();
                     keep_dismissed(recording, cx);
-                    this.phase = DictatePhase::Idle;
+                    this.set_phase(DictatePhase::Idle);
                     cx.notify();
                 }
                 Ok(active) => {
                     this.active = Some(active);
                     this.loud_at = std::time::Instant::now();
-                    this.phase = DictatePhase::Recording;
+                    this.set_phase(DictatePhase::Recording);
                     if std::mem::take(&mut this.stop_when_started) {
                         this.stop(cx);
                         return;
@@ -405,13 +452,21 @@ impl Dictate {
                     cx.notify();
                 }
                 Err(Start::Microphone(error)) => {
-                    // The phase first, so the chat box knows its card shows this.
-                    this.phase = DictatePhase::Notice {
-                        failure: DictateFailure::new("micUnavailable", error.message()),
+                    let code = match error {
+                        super::audio::AudioStartError::PermissionDenied => MICROPHONE_REFUSED,
+                        _ => "micUnavailable",
                     };
-                    cx.emit(DictateEvent::Failure {
-                        title: "Dictation couldn't start".to_string(),
-                        message: error.message(),
+                    // The phase first, so the chat box knows its card shows this.
+                    this.set_phase(DictatePhase::Notice {
+                        failure: DictateFailure::new(code, error.message()),
+                    });
+                    cx.emit(if error.refused_by_macos() {
+                        DictateEvent::MicrophoneNotAllowed
+                    } else {
+                        DictateEvent::Failure {
+                            title: "Dictation couldn't start".to_string(),
+                            message: error.message(),
+                        }
                     });
                     cx.notify();
                 }
@@ -487,7 +542,7 @@ impl Dictate {
             return;
         };
         self.ticker = None;
-        self.phase = DictatePhase::Transcribing;
+        self.set_phase(DictatePhase::Transcribing);
         let cancelled = self.cancelled.clone();
         let in_flight = self.in_flight.clone();
         let kept = self.kept.clone();
@@ -569,7 +624,7 @@ impl Dictate {
             | DictatePhase::Cancelled { .. } => {}
         }
         self.cancelled_shown = None;
-        self.phase = match restorable {
+        let next_phase = match restorable {
             Some(restore) => {
                 self.cancelled_shown = Some(cx.spawn({
                     let restore = restore.clone();
@@ -578,7 +633,7 @@ impl Dictate {
                         let _ = this.update(cx, |this, cx| {
                             if matches!(&this.phase, DictatePhase::Cancelled { restore: shown } if shown.same(&restore))
                             {
-                                this.phase = DictatePhase::Idle;
+                                this.set_phase(DictatePhase::Idle);
                                 cx.notify();
                             }
                         });
@@ -588,6 +643,7 @@ impl Dictate {
             }
             None => DictatePhase::Idle,
         };
+        self.set_phase(next_phase);
         cx.notify();
     }
 
@@ -599,7 +655,7 @@ impl Dictate {
         };
         let restore = restore.clone();
         self.cancelled_shown = None;
-        self.phase = DictatePhase::Transcribing;
+        self.set_phase(DictatePhase::Transcribing);
         self.reset_run();
         let cancelled = self.cancelled.clone();
         let in_flight = self.in_flight.clone();
@@ -650,7 +706,7 @@ impl Dictate {
 
     fn transcribe_kept(&mut self, kept: Option<Kept>, cx: &mut Context<Self>) {
         self.heard.clear();
-        self.phase = DictatePhase::Transcribing;
+        self.set_phase(DictatePhase::Transcribing);
         self.cancelled_shown = None;
         self.reset_run();
         let cancelled = self.cancelled.clone();
@@ -770,16 +826,16 @@ impl Dictate {
         self.work = None;
         match outcome {
             Outcome::Text(text) => {
-                self.phase = DictatePhase::Idle;
+                self.set_phase(DictatePhase::Idle);
                 cx.emit(DictateEvent::Text(text));
             }
             Outcome::Nothing(_, message) if message.is_empty() => {
-                self.phase = DictatePhase::Idle;
+                self.set_phase(DictatePhase::Idle);
             }
             Outcome::Nothing(code, message) => {
-                self.phase = DictatePhase::Notice {
+                self.set_phase(DictatePhase::Notice {
                     failure: DictateFailure::new(code, message.clone()),
-                };
+                });
                 cx.emit(DictateEvent::Failure {
                     title: if code == "nothingHeard" {
                         "No words heard".to_string()
@@ -790,7 +846,7 @@ impl Dictate {
                 });
             }
             Outcome::Error(message) => {
-                self.phase = DictatePhase::Idle;
+                self.set_phase(DictatePhase::Idle);
                 cx.emit(DictateEvent::Failure {
                     title: "Transcription failed".to_string(),
                     message,
@@ -808,7 +864,7 @@ impl Dictate {
                     _ => None,
                 };
                 // The phase first, so the chat box knows its card shows this.
-                self.phase = DictatePhase::Failed { kept, failure };
+                self.set_phase(DictatePhase::Failed { kept, failure });
                 cx.emit(DictateEvent::Failure {
                     title: "Transcription failed".to_string(),
                     message,
@@ -1070,6 +1126,20 @@ pub(crate) fn refresh_engine() {
     {
         *slot = Some(engine);
     }
+}
+
+/// How far the setup of dictation on this computer is while it runs (`app/hex_setup.rs`), 0 to 99.
+static HEX_SETUP: AtomicU8 = AtomicU8::new(NO_SETUP);
+const NO_SETUP: u8 = u8::MAX;
+
+/// The share the ring around the microphone shows; `None` while no setup runs.
+pub(crate) fn hex_setup_percent() -> Option<u8> {
+    let percent = HEX_SETUP.load(Ordering::Relaxed);
+    (percent != NO_SETUP).then_some(percent)
+}
+
+pub(crate) fn set_hex_setup_percent(percent: Option<u8>) {
+    HEX_SETUP.store(percent.unwrap_or(NO_SETUP), Ordering::Relaxed);
 }
 
 /// `m:ss` for a recording's length.

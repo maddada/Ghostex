@@ -7,7 +7,7 @@
 //! The server starts with every inherited GHOSTEX_*/ZMX_* variable removed: an agent's shell carries its own session's identity and the real server's base URL and token file, which would otherwise reach the CLI and the sessions it starts.
 //! CDXC:Build 2026-11-06 WHY: the agent CLIs' own variables are removed too (`INHERITED_PREFIXES`). A test server started from a Claude thread inherited its `CLAUDE_CONFIG_DIR` (that thread's claude-swap account folder) and `CLAUDECODE`/`CLAUDE_CODE_*`, so every Claude session it started ran on the thread's account folder instead of the plain login; Codex's `CODEX_HOME` and `CODEX_*` sandbox variables would do the same for Codex.
 //! CDXC:Build 2026-11-16 WHY: a thread loaded a test server's variables with `source <(cargo xtask test-server env <name> 2>/dev/null | grep -v '^#')`. macOS /bin/bash 3.2 reads a process substitution given to `source` as empty and reports nothing, so the shell kept its own session's GHOSTEX_* variables (port 58744, its session token) and the Homebrew `ghostex`: `ghostex computer-code --once` put a pending approval on the user's real gxserver, and its security status showed the real owner keys. The test server itself never touched the real `auth/` (its security.json and approval-requests.json are under its GHOSTEX_HOME, `GxserverPaths::auth_dir`). `env` printed the help around the lines, so on a shell that does read it the `ghostex sessions` and `ghostex web` lines ran before the exports, against the real server. `env` now prints only the env lines on stdout and the help on stderr, so `eval "$(cargo xtask test-server env <name>)"` is safe on every shell.
-//! SEE-ALSO: server/src/server/macos_login_recovery.rs (an isolated profile installs no login-recovery agent), AGENTS.md "Test against a throwaway gxserver".
+//! SEE-ALSO: server/src/server/macos_login_recovery.rs (an isolated profile installs no login-recovery agent), ai/testing.md "Throwaway gxserver".
 
 use std::fs;
 use std::net::TcpListener;
@@ -17,10 +17,12 @@ use std::time::{Duration, Instant};
 
 use crate::bail;
 use crate::gxserver::health;
+mod screen;
+
 use crate::util::{home_dir, kill_pid, output, root, sleep_ms, stdout_if_ok, xdg_state_root, Res};
 
 const USAGE: &str = "Usage: cargo xtask test-server <command>
-  start [--name <n>] [--projects <path>...] [--port <p>] [--network online|offline|probe] [--no-build] [--dry-run] [--binaries <dir>] [--real-home] [--keep]
+  start [--name <n>] [--projects <path>...] [--port <p>] [--network online|offline|probe] [--no-build] [--dry-run] [--binaries <dir>] [--display <:n>] [--real-home] [--keep]
                 build (or reuse) the debug gxserver, start it on its own GHOSTEX_HOME and port,
                 add the projects, and print the env lines for the ghostex CLI and `ghostex web`;
                 --binaries runs the gxserver and ghostex in <dir> instead (an older release's, to check
@@ -29,6 +31,9 @@ const USAGE: &str = "Usage: cargo xtask test-server <command>
                 XDG config, data, state and cache folders inside it and no session bus (so no desktop
                 keyring), so its agents use no login of yours (~/.claude, ~/.claude.json, ~/.codex,
                 saved accounts, keyring logins) and pairing writes no SSH key line into your ~/.ssh;
+                it and what you start from its env.sh never open a browser, folder or notification on
+                your screen: the address goes into opened.log in its folder; --display :150 names a
+                display of the test's own (from :10 up), where pages then open;
                 --real-home gives it your real HOME, XDG folders and session bus instead
                 (warned: its agents then run on your own logins and write into your home files);
                 a server nobody used for 3 hours (no `source env.sh`, `env`, `start` or `network`) is
@@ -63,7 +68,7 @@ const NO_SESSION_BUS: &str = "unix:path=/nonexistent/ghostex-test-server-has-no-
 /// HOME (CLAUDE_* and CODEX_* go for every server, `INHERITED_PREFIXES`): gnome-keyring's control
 /// socket, a GnuPG home or old agent socket, the pass store, a forwarded p11-kit token server, and
 /// every other agent CLI's config or account folder gxserver knows (server/src/agents, accounts) and
-/// gh's. SSH_AUTH_SOCK stays (see AGENTS.md).
+/// gh's. SSH_AUTH_SOCK stays (see ai/testing.md).
 const LOGIN_STORE_VARIABLES: &[&str] = &[
     "GNOME_KEYRING_CONTROL",
     "GNOME_KEYRING_PID",
@@ -143,6 +148,8 @@ pub fn run(args: &[String]) -> Res<i32> {
                 // Folders outside the server's own folder: the home, and a socket folder that is not inside it.
                 if !server.home.starts_with(&folder) {
                     remove_private_home(&server.home)?;
+                } else {
+                    remove_dead_cef_singleton_socket_dir(&server.home);
                 }
                 if !server.zmx_dir.starts_with(&folder) && !server.zmx_dir.starts_with(&server.home)
                 {
@@ -359,6 +366,7 @@ impl Server {
             ("GHOSTEX_TELEMETRY_DISABLED", "1".into()),
         ]
         .into_iter()
+        .chain(self.screen_environment())
         .chain(self.isolated_home_environment())
         .collect()
     }
@@ -432,6 +440,9 @@ impl Server {
                 command.env_remove(&key);
             }
         }
+        for key in screen::SCREEN_VARIABLES {
+            command.env_remove(key);
+        }
         if self.has_isolated_home() {
             for (key, _) in std::env::vars_os() {
                 if is_login_store_variable(&key.to_string_lossy()) {
@@ -450,7 +461,14 @@ impl Server {
         if self.has_isolated_home() {
             path = without_agent_account_dispatchers(&path);
         }
-        command.env("PATH", format!("{}:{path}", self.bin().display()));
+        command.env(
+            "PATH",
+            format!(
+                "{}:{}:{path}",
+                self.bin().display(),
+                self.openers().display()
+            ),
+        );
         command
     }
 
@@ -474,6 +492,8 @@ impl Server {
                     .join("|")
             ),
         ];
+        lines.push("# Nothing opens on your screen (test_server/screen.rs). Your own display? `start --display :150`.".to_string());
+        lines.push(format!("unset {}", screen::SCREEN_VARIABLES.join(" ")));
         if self.has_isolated_home() {
             lines.push("# Its own HOME: no variable that leads to your real keyring, GnuPG, pass store, agent config folders or API keys.".to_string());
             lines.push(format!("unset {}", LOGIN_STORE_VARIABLES.join(" ")));
@@ -493,8 +513,9 @@ impl Server {
             lines.push(format!("export {key}={}", shell_quote(&value)));
         }
         lines.push(format!(
-            "export PATH={}:\"$PATH\"",
-            shell_quote(&self.bin().display().to_string())
+            "export PATH={}:{}:\"$PATH\"",
+            shell_quote(&self.bin().display().to_string()),
+            shell_quote(&self.openers().display().to_string())
         ));
         lines.push(format!(
             "touch {} 2>/dev/null || :",
@@ -572,6 +593,7 @@ fn start(args: &[String]) -> Res<i32> {
     let mut network: Option<String> = None;
     let mut isolated_home = true;
     let mut keep = false;
+    let mut display: Option<String> = None;
     let mut index = 0;
     while index < args.len() {
         let value = |index: usize| -> Res<&String> {
@@ -601,6 +623,12 @@ fn start(args: &[String]) -> Res<i32> {
                 let state = value(index)?.clone();
                 check_network_state(&state)?;
                 network = Some(state);
+                index += 1;
+            }
+            "--display" => {
+                let own = value(index)?.clone();
+                screen::check_display(&own)?;
+                display = Some(own);
                 index += 1;
             }
             "--no-build" => build = false,
@@ -674,6 +702,12 @@ fn start(args: &[String]) -> Res<i32> {
                 println!("Its online check now sees: {state}.");
                 warn_if_other_build(existing);
             }
+            if !existing.openers().is_dir() {
+                eprintln!("Warning: it was started before test servers kept off your screen, so it and its env.sh can still open windows there. Run `cargo xtask test-server stop {}` and start it again.", existing.name);
+            }
+            if display.is_some() && display != existing.display() {
+                bail!("A running test server keeps the display it started with. Run `cargo xtask test-server stop {}` and start it with --display again.", existing.name);
+            }
             existing.set_keep(keep);
             existing.touch_last_used();
             add_projects(existing, &projects)?;
@@ -711,6 +745,7 @@ fn start(args: &[String]) -> Res<i32> {
         linked,
         isolated_home,
         network.as_deref(),
+        display.as_deref(),
         dry_run,
     );
     if leave_nothing {
@@ -746,9 +781,11 @@ fn prepare_and_check(
     linked: bool,
     isolated_home: bool,
     network: Option<&str>,
+    display: Option<&str>,
     dry_run: bool,
 ) -> Res {
     prepare_folder(server, debug, linked)?;
+    server.prepare_screen(display)?;
     if isolated_home {
         let user_home = server.home().join("user-home");
         fs::create_dir_all(&user_home)?;
@@ -780,6 +817,17 @@ fn prepare_and_check(
     set_network(server, network.unwrap_or("online"))?;
     ensure_isolated(server)?;
     server.write_env_file()?;
+    // The session that starts it, which its coordinator's reports name it by when it is left
+    // running (server/src/coordinators/smoke_sessions.rs). A start from a shell with the server's
+    // own env lines has none and keeps the one recorded before.
+    let opened_by = std::env::var("GHOSTEX_GLOBAL_SESSION_REF")
+        .ok()
+        .filter(|session| !session.trim().is_empty())
+        .or_else(|| {
+            let record = fs::read_to_string(server.folder.join(RECORD_FILE)).ok()?;
+            let record: serde_json::Value = serde_json::from_str(&record).ok()?;
+            record["openedBy"].as_str().map(str::to_string)
+        });
     fs::write(
         server.folder.join(RECORD_FILE),
         serde_json::to_string_pretty(&serde_json::json!({
@@ -788,6 +836,7 @@ fn prepare_and_check(
             "home": server.home().display().to_string(),
             "zmxDir": server.zmx_dir().display().to_string(),
             "createdBy": "cargo xtask test-server",
+            "openedBy": opened_by,
         }))? + "\n",
     )?;
     if dry_run {
@@ -886,8 +935,118 @@ fn remove_private_home(home: &Path) -> Res {
             home.display()
         );
     }
+    remove_dead_cef_singleton_socket_dir(home);
     fs::remove_dir_all(home)?;
     Ok(())
+}
+
+/// Before deleting a test server's `GHOSTEX_HOME`, follow `<home>/cache/cef/SingletonSocket` and
+/// safely remove its dead `/tmp/org.chromium.Chromium.*` target directory so abnormal test-copy
+/// exits do not leave orphaned Chromium socket folders in `/tmp`.
+#[cfg(unix)]
+fn remove_dead_cef_singleton_socket_dir(home: &Path) {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let cef_cache = home.join("cache/cef");
+    let Ok(target) = fs::read_link(cef_cache.join("SingletonSocket")) else {
+        return;
+    };
+    if !target.is_absolute() {
+        return;
+    }
+    let Some(socket_dir) = target.parent() else {
+        return;
+    };
+    let Ok(temp_canon) = fs::canonicalize(std::env::temp_dir()) else {
+        return;
+    };
+    let Some(socket_dir_parent) = socket_dir.parent() else {
+        return;
+    };
+    let Ok(parent_canon) = fs::canonicalize(socket_dir_parent) else {
+        return;
+    };
+    if parent_canon != temp_canon {
+        return;
+    }
+    let Some(name) = socket_dir.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    if !name.starts_with("org.chromium.") {
+        return;
+    }
+    let Ok(dir_meta) = fs::symlink_metadata(socket_dir) else {
+        return;
+    };
+    // SAFETY: `getuid` has no preconditions.
+    let current_uid = unsafe { libc::getuid() };
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() || dir_meta.uid() != current_uid {
+        return;
+    }
+
+    let lock_pid_alive = fs::read_link(cef_cache.join("SingletonLock"))
+        .ok()
+        .and_then(|link| {
+            link.to_str()
+                .and_then(|text| text.rsplit_once('-'))
+                .and_then(|(_, pid)| pid.parse::<u32>().ok())
+        })
+        .is_some_and(|pid| pid > 0 && pid <= i32::MAX as u32 && pid_alive(pid));
+    if lock_pid_alive {
+        let recently_modified = dir_meta
+            .modified()
+            .ok()
+            .and_then(|mtime| std::time::SystemTime::now().duration_since(mtime).ok())
+            .is_none_or(|age| age < Duration::from_secs(10));
+        if recently_modified {
+            return;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    if unix_socket_listed_in_proc(&target, socket_dir) {
+        return;
+    }
+
+    match std::os::unix::net::UnixStream::connect(&target) {
+        Ok(_) => return,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            ) => {}
+        Err(_) => return,
+    }
+
+    let _ = fs::remove_dir_all(socket_dir);
+}
+
+#[cfg(not(unix))]
+fn remove_dead_cef_singleton_socket_dir(_home: &Path) {}
+
+#[cfg(target_os = "linux")]
+fn unix_socket_listed_in_proc(target: &Path, socket_dir: &Path) -> bool {
+    let Ok(contents) = fs::read_to_string("/proc/net/unix") else {
+        return false;
+    };
+    let target_str = target.to_string_lossy();
+    let canonical_target = fs::canonicalize(socket_dir)
+        .ok()
+        .and_then(|dir| target.file_name().map(|name| dir.join(name)));
+    let canonical_str = canonical_target.as_ref().map(|path| path.to_string_lossy());
+    contents.lines().skip(1).any(|line| {
+        let mut rest = line.trim_start();
+        for _ in 0..7 {
+            let Some(ws) = rest.find(char::is_whitespace) else {
+                return false;
+            };
+            rest = rest[ws..].trim_start();
+        }
+        let path = rest.trim_end();
+        !path.is_empty()
+            && (path == target_str.as_ref()
+                || canonical_str.as_deref().is_some_and(|canon| path == canon))
+    })
 }
 
 /// CDXC:Build 2026-11-06 DECISION:
@@ -1063,6 +1222,10 @@ fn is_inherited_variable(key: &str) -> bool {
     if key.starts_with("GHOSTEX_STORAGE_") {
         return false;
     }
+    // Where the answers of a page's copy online wait: a server/answer-box of its own.
+    if key == "GHOSTEX_ANSWER_BOX_URL" {
+        return false;
+    }
     // GHOSTEX_TRAY=on shows the tray icon for a test server, which has none by default, and
     // GHOSTEX_TRAY_HELPER points it at a helper build (server/src/tray/supervisor.rs).
     if key == "GHOSTEX_TRAY" || key == "GHOSTEX_TRAY_HELPER" {
@@ -1198,13 +1361,30 @@ fn print_isolation(server: &Server) -> Res {
         .map(|name| format!("{name}={}", seen_value(name)))
         .join(", ")
     );
+    println!(
+        "  screen it sees: {}; xdg-open is {}",
+        ["DISPLAY", "WAYLAND_DISPLAY", "BROWSER"]
+            .map(|name| format!("{name}={}", seen_value(name)))
+            .join(", "),
+        output(server.command("sh").args(["-c", "command -v xdg-open"]))
+            .map(|found| String::from_utf8_lossy(&found.stdout).trim().to_string())
+            .unwrap_or_default()
+    );
     Ok(())
 }
 
 fn build_binaries() -> Res {
     println!("Building the debug gxserver and ghostex CLI (server/)...");
     let status = Command::new("cargo")
-        .args(["build", "--bin", "gxserver", "--bin", "ghostex"])
+        .args([
+            "build",
+            "--bin",
+            "gxserver",
+            "--bin",
+            "ghostex",
+            "--bin",
+            "ghostex-mcp",
+        ])
         .current_dir(root().join("server"))
         .stdin(Stdio::null())
         .status()?;
@@ -1247,11 +1427,19 @@ fn prepare_folder(server: &Server, debug: &Path, linked: bool) -> Res {
     prepare_loose_programs(&bin, debug, linked)
 }
 
+/// What `ghostex connectors mcp` and `ghostex tools mcp` turn into (server/agent-tools).
+const AGENT_TOOLS: &str = "ghostex-mcp";
+
 /// Linux and Windows: copies (or, `linked`, links) of the programs beside a `zmx` link. On Linux
 /// `ghostex` is a link to gxserver, as in a package.
 #[cfg(not(target_os = "macos"))]
 fn prepare_loose_programs(bin: &Path, debug: &Path, linked: bool) -> Res {
-    for binary in ["gxserver", "ghostex"] {
+    for binary in ["gxserver", "ghostex", AGENT_TOOLS] {
+        // An older build has none.
+        if binary == AGENT_TOOLS && !debug.join(AGENT_TOOLS).is_file() {
+            let _ = fs::remove_file(bin.join(AGENT_TOOLS));
+            continue;
+        }
         #[cfg(unix)]
         if linked {
             let link = bin.join(binary);
@@ -1369,6 +1557,12 @@ mod test_bundles {
             let staged = bin.join(".ghostex.new");
             fs::copy(&ghostex, &staged)?;
             fs::rename(&staged, bin.join("ghostex"))?;
+        }
+        // A program of its own, not a bundle's, so a copy keeps its signature. An older build has none.
+        let agent_tools = bin.join(super::AGENT_TOOLS);
+        let _ = fs::remove_file(&agent_tools);
+        if debug.join(super::AGENT_TOOLS).is_file() {
+            fs::copy(debug.join(super::AGENT_TOOLS), &agent_tools)?;
         }
         // An older release's gxserver reported the build identity of the package it ran from;
         // its copy runs from this one now, so the identity comes along.
@@ -1652,8 +1846,10 @@ fn launch(server: &Server) -> Res {
         .create(true)
         .append(true)
         .open(server.log_file())?;
-    let mut command = server.command(server.bin().join("gxserver"));
+    // It execs gxserver, so the pid stays this child's.
+    let mut command = server.command(root().join("tooling/agent-run.sh"));
     command
+        .arg(server.bin().join("gxserver"))
         .arg("--foreground")
         .arg("--network-status-file")
         .arg(network_file(server))
@@ -1773,8 +1969,9 @@ fn env_lines(server: &Server) -> Res<String> {
 fn env_help(server: &Server) -> String {
     let env_file = shell_quote(&server.folder.join("env.sh").display().to_string());
     format!(
-        "\nUse it from any shell (each agent Bash call is a new shell, so prefix every call):\n  source {env_file}\n  ghostex sessions\n  ghostex create-agent claude --project-id <id>\n  ghostex web --dist-dir \"$PWD/apps/gpui-web/www/dist\" --no-open --port <free port>\nOr: eval \"$(cargo xtask test-server env {name})\". Never source <(...): macOS /bin/bash 3.2 reads it as empty, and the shell stays on the real gxserver.\n\nWhen done: cargo xtask test-server stop {name}   (or remove {name} to delete its folder too); it also ends a `ghostex web` you started from this env.\nStop anything else you started by its pid, never with pkill/killall by pattern: macOS pkill reads every word after the first pattern as one more pattern.\n",
-        name = server.name
+        "\nUse it from any shell (each agent Bash call is a new shell, so prefix every call):\n  source {env_file}\n  ghostex sessions\n  ghostex create-agent claude --project-id <id>\n  ghostex web --dist-dir \"$PWD/apps/gpui-web/www/dist\" --no-open --port <free port>\nOr: eval \"$(cargo xtask test-server env {name})\". Never source <(...): macOS /bin/bash 3.2 reads it as empty, and the shell stays on the real gxserver.\n\nWhen done: cargo xtask test-server stop {name}   (or remove {name} to delete its folder too); it also ends a `ghostex web` you started from this env.\nNothing opens on the user's screen: what was asked to open is in {opened}.\nStop anything else you started by its pid, never with pkill/killall by pattern: macOS pkill reads every word after the first pattern as one more pattern.\n",
+        name = server.name,
+        opened = server.folder.join("opened.log").display()
     )
 }
 
@@ -2009,15 +2206,17 @@ fn kill_leftover_daemons(zmx_names: &[String]) -> Vec<(i32, String)> {
 /// session on the user's real gxserver (17 agents' terminals ended at 05:14:52 and were restarted), the tailcat
 /// helpers, app shims and system extensions. A process is matched here by the real path of its executable, which
 /// lies inside this server's own `gxserver/` folder, never by its command line, so nothing of the user's or of
-/// another server is ever signalled.
+/// another server is ever signalled. The one exception is the browser of a `--display` server: its executable
+/// must be a Chromium one and its profile the folder inside this server's own.
 fn kill_own_programs(server: &Server, signalled: &[i32]) -> Vec<(i32, String)> {
     let Ok(package) = fs::canonicalize(server.folder.join("gxserver")) else {
         return Vec::new();
     };
     let me = std::process::id() as i32;
+    let browser = server.browser_argument();
     let processes =
         stdout_if_ok(Command::new("ps").args(["-axwwo", "pid=,command="])).unwrap_or_default();
-    processes
+    let ended: Vec<(i32, String)> = processes
         .lines()
         .filter_map(|line| {
             let (pid, command) = line.trim().split_once(' ')?;
@@ -2025,12 +2224,24 @@ fn kill_own_programs(server: &Server, signalled: &[i32]) -> Vec<(i32, String)> {
                 .parse::<i32>()
                 .ok()
                 .filter(|pid| *pid != me && !signalled.contains(pid))?;
-            executable_path(pid).filter(|path| path.starts_with(&package))?;
+            executable_path(pid).filter(|path| {
+                path.starts_with(&package)
+                    || (command.contains(&browser)
+                        && path
+                            .file_name()
+                            .is_some_and(|name| name.to_string_lossy().starts_with("chrom")))
+            })?;
             kill_pid(pid, false);
             let command: String = command.trim().chars().take(80).collect();
             Some((pid, format!("{command} (pid {pid})")))
         })
-        .collect()
+        .collect();
+    // `remove` deletes the folders next, and a browser still writes into its profile as it closes.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ended.iter().any(|(pid, _)| pid_alive(*pid as u32)) && Instant::now() < deadline {
+        sleep_ms(100);
+    }
+    ended
 }
 
 #[cfg(target_os = "macos")]

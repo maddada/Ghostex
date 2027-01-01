@@ -84,6 +84,14 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     params: &Map<String, Value>,
     client_presence: Option<&crate::client_presence::ClientPresence>,
 ) -> Result<Value, DomainStateError> {
+    struct AcpStateInvalidator<'a>(&'a LifecycleParams);
+    impl Drop for AcpStateInvalidator<'_> {
+        fn drop(&mut self) {
+            crate::acp::channel::invalidate_channel_state(&self.0.project_id, &self.0.session_id);
+        }
+    }
+    crate::acp::channel::invalidate_channel_state(&lifecycle.project_id, &lifecycle.session_id);
+    let _invalidate_on_exit = AcpStateInvalidator(lifecycle);
     let current = require_session(repository, lifecycle)?;
     if launch_agent_mismatch(&current, read_text(params, "agentName").as_deref()) {
         let previous = normalize_agent_activity_value(
@@ -104,7 +112,7 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     if !escape_denied_approval {
         carry_session_chat_prompt(&current, &mut update.activity);
     }
-    // A coordinator's turn that ends while its threads still work is stored as seen
+    // A coordinator's turn that ends while its workers run is stored as seen
     // (CDXC:Notifications 2026-11-14 in coordinators/quiet_turn_end.rs).
     // The end of the turn Ghostex's own idle compaction started changes nothing the user sees
     // (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
@@ -116,10 +124,18 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     let quiet_turn_end = !compaction_turn_end
         && !no_model_turn_end
         && crate::coordinators::quiet_turn_end(repository, &current, &mut update);
+    let quiet_answer = quiet_turn_end
+        .then(|| crate::coordinators::answers_user(repository, &current))
+        .flatten();
     if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
         quiet_viewed_turn_end(&current, &mut update, client_presence);
     }
+    // The user's own opening of a working chat is final.
+    if read_text(params, "event").as_deref() != Some("acknowledge") {
+        crate::coordinators::keep_answer_unread(&current, &mut update, client_presence);
+    }
     let mut runtime_settings = object_field(&current, "runtimeSettings");
+    crate::coordinators::follow_unread_answer(&mut runtime_settings, &update);
     if compaction_turn_end {
         super::idle_compaction::forget_compaction_turn(&mut runtime_settings);
     }
@@ -149,6 +165,7 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     }
     if quiet_turn_end {
         result["quietTurnEnd"] = json!(true);
+        result["quietAnswer"] = json!(quiet_answer);
     }
     Ok(result)
 }
@@ -204,6 +221,7 @@ pub(crate) fn ingest_agent_hook_event(
     params: &Map<String, Value>,
     home_dir: &Path,
 ) -> Result<Value, DomainStateError> {
+    crate::acp::channel::invalidate_channel_state(&lifecycle.project_id, &lifecycle.session_id);
     ingest_agent_hook_event_with_presence(repository, lifecycle, params, home_dir, None)
 }
 
@@ -279,6 +297,9 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
         params,
         SessionIdentityUpdateSource::Passive,
     )?;
+    let conversation_id_held = metadata_result.get("reason").and_then(Value::as_str)
+        == Some(DRAFT_AGENT_SWITCH_REASON)
+        && read_text(params, "agentSessionId").is_some();
     let mut changed = metadata_result
         .get("changed")
         .and_then(Value::as_bool)
@@ -315,6 +336,7 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
     }
     let mut activity_update: Option<ActivityUpdate> = None;
     let mut quiet_turn_end = false;
+    let mut quiet_answer = None;
     let mut session_chat_prompt_changed = false;
     let mut session_chat_activity_changed = false;
     let normalized_event = read_text(params, "eventName")
@@ -435,7 +457,7 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             }
         }
         if !is_stale_activity_event(&session, now_ms) {
-            // A coordinator's turn that ends while its threads still work is stored as seen
+            // A coordinator's turn that ends while its workers run is stored as seen
             // (CDXC:Notifications 2026-11-14 in coordinators/quiet_turn_end.rs).
             // The end of the turn Ghostex's own idle compaction started changes nothing the
             // user sees (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
@@ -448,9 +470,13 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             quiet_turn_end = !compaction_turn_end
                 && !no_model_turn_end
                 && crate::coordinators::quiet_turn_end(repository, &session, &mut update);
+            quiet_answer = quiet_turn_end
+                .then(|| crate::coordinators::answers_user(repository, &session))
+                .flatten();
             if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
                 quiet_viewed_turn_end(&session, &mut update, client_presence);
             }
+            crate::coordinators::keep_answer_unread(&session, &mut update, client_presence);
             let next_activity_name = update
                 .activity
                 .get("activity")
@@ -461,6 +487,7 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             let activity_changed = should_persist_activity_update(&session, &update);
             if activity_changed {
                 let mut runtime_settings = object_field(&session, "runtimeSettings");
+                crate::coordinators::follow_unread_answer(&mut runtime_settings, &update);
                 runtime_settings.insert("agentActivity".to_string(), update.activity.clone());
                 if compaction_turn_end {
                     super::idle_compaction::forget_compaction_turn(&mut runtime_settings);
@@ -599,6 +626,10 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
     }
     if quiet_turn_end {
         result.insert("quietTurnEnd".to_string(), Value::Bool(true));
+        result.insert("quietAnswer".to_string(), json!(quiet_answer));
+    }
+    if conversation_id_held {
+        result.insert(CONVERSATION_ID_HELD_KEY.to_string(), Value::Bool(true));
     }
     result.insert("changed".to_string(), Value::Bool(changed));
     result.insert(
@@ -736,11 +767,22 @@ fn coordinator_session_start_context_for_key(
     );
     let is_session_start = read_text(params, "eventName")
         .is_some_and(|event| event.eq_ignore_ascii_case("SessionStart"));
+    let is_any_session_start = is_session_start
+        || (agent == "kiro"
+            && read_text(params, "eventName")
+                .is_some_and(|event| event.eq_ignore_ascii_case("agentSpawn")));
     let session_runtime = session.get("runtimeSettings").and_then(Value::as_object);
+    // Autopilot's supervisor works by its own playbook: the notes for chats tell it to put questions
+    // to the user where nobody reads them (`autopilot::never_asks`).
+    if crate::autopilot::never_asks(session) {
+        return Ok(None);
+    }
     // CDXC:MultiRepo 2026-11-27: an agent starting in a folder with several repos is told which
     // repos are there and to commit each one on its own (multi_repo/note.rs). A resume or fork
     // already holds it.
-    let repos_note = (is_session_start
+    // The line about the user's cloud boxes rides along (cloud_boxes/runs/guide.rs): it depends on
+    // the project too, so it can't be in the note file every launch shares.
+    let repos_note = (is_any_session_start
         && !cfg!(test)
         && !matches!(
             read_text(params, "hookSource").as_deref(),
@@ -748,7 +790,17 @@ fn coordinator_session_start_context_for_key(
         ))
     .then(|| session.get("cwd").and_then(Value::as_str))
     .flatten()
-    .and_then(crate::multi_repo::note::agent_note_for_cwd);
+    .and_then(|cwd| {
+        let paths = crate::paths::get_gxserver_paths(None);
+        let notes: Vec<String> = [
+            crate::multi_repo::note::agent_note_for_cwd(cwd),
+            crate::cloud_boxes::agent_note(&paths, std::path::Path::new(cwd)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!notes.is_empty()).then(|| notes.join("\n\n"))
+    });
     let load_workspace_instructions = |paths: &crate::paths::GxserverPaths| -> Option<String> {
         if cfg!(test) {
             return None;
@@ -811,11 +863,24 @@ fn coordinator_session_start_context_for_key(
                     crate::side_chats::parent_role(repository.connection(), &key.0, &parent),
                 )
             });
+        // Whether pictures go in as they are (agents/picture_rule.rs): a resume or fork still holds it.
+        let picture_line = (!matches!(source.as_str(), "resume" | "fork"))
+            .then(|| {
+                let paths = crate::paths::get_gxserver_paths(None);
+                super::picture_rule::picture_line_at_start(repository.connection(), &paths, &key)
+            })
+            .flatten();
+        // How to write times of day for the user (agents/time_rule.rs), kept by the same sources.
+        let time_line = (!matches!(source.as_str(), "resume" | "fork"))
+            .then(|| super::time_rule::time_line_at_start(repository.connection(), &key))
+            .flatten();
         let combined = [
             side_chat_note.as_deref(),
             base_context.as_deref(),
             codex_workspace_note.as_deref(),
             repos_note.as_deref(),
+            picture_line,
+            time_line,
         ]
         .into_iter()
         .flatten()
@@ -823,13 +888,11 @@ fn coordinator_session_start_context_for_key(
         .join("\n\n");
         return Ok((!combined.is_empty()).then_some(combined));
     }
-    let is_session_start = is_session_start
-        || (agent == "kiro"
-            && read_text(params, "eventName")
-                .is_some_and(|event| event.eq_ignore_ascii_case("agentSpawn")));
     let source = read_text(params, "hookSource").unwrap_or_default();
     let keeps_context = matches!(source.as_str(), "resume" | "fork");
-    if !(SESSION_START_NOTE_AGENTS.contains(&agent.as_str()) && is_session_start) || keeps_context {
+    if !(SESSION_START_NOTE_AGENTS.contains(&agent.as_str()) && is_any_session_start)
+        || keeps_context
+    {
         return Ok(None);
     }
     let coordinator =
@@ -856,10 +919,19 @@ fn coordinator_session_start_context_for_key(
     } else {
         super::NoteRole::of_launch(coordinator)
     };
+    let skips_permissions = match repository.get_project(project_id)? {
+        Some(project) => super::own_terminal::saved_level_skips(
+            &project,
+            session,
+            &super::read_agent_settings(repository.connection())?,
+        ),
+        None => false,
+    };
     let note = super::note_text_with_workspace(
         &paths,
         marked,
         note_role,
+        skips_permissions,
         workspace_instructions.as_deref(),
     );
     let standing_role = crate::agents::standing_role::read_standing_role(
@@ -1308,7 +1380,8 @@ pub(crate) fn is_first_prompt_claim_generic_title(
 pub(crate) fn normalize_first_prompt_title_claim_prompt(prompt: Option<&str>) -> Option<String> {
     let stripped_header = crate::coordinators::strip_agent_message_header(prompt?);
     let unwrapped = ghostex_gx_chat_core::transcript::page_change::plain_text(
-        &ghostex_gx_chat_core::session::appended_notes::without_notes(&stripped_header),
+        // Ghostex's own instructions never name a chat (gx-chat-core `internal_wake.rs`).
+        &ghostex_gx_chat_core::transcript::internal_wake::shown_words(stripped_header),
     );
     let normalized = unwrapped.split_whitespace().collect::<Vec<_>>().join(" ");
     let normalized = normalized.trim();
@@ -1478,6 +1551,8 @@ pub(crate) fn persistable_agent_activity_snapshot(value: Option<&Value>) -> Valu
         "sessionChatPrompt",
         "suppressedUntil",
         "userInterrupted",
+        // The agent waits for the user (session_status/user_wait.rs).
+        "waitsOnUser",
         "workingSource",
         "workingStartedAt",
         // The working stint is only background work after the turn ended (session_status).
@@ -1728,10 +1803,14 @@ pub(crate) fn normalize_agent_hook_activity(
     ) {
         return Some("idle".to_string());
     }
+    // Rovo Dev's permission request waits on the user (CDXC:Notifications 2026-12-21 in
+    // agent_hooks/event_mapping.rs).
+    if lower == "on_tool_permission" {
+        return Some("attention".to_string());
+    }
     if matches!(
         lower.as_str(),
-        "on_tool_permission"
-            | "post_approval_response"
+        "post_approval_response"
             | "pretooluse"
             | "posttooluse"
             | "pre_tool_call"
@@ -1804,7 +1883,6 @@ pub(crate) fn normalize_agent_hook_activity(
             "beforeSubmitPrompt",
             "on_session_reset",
             "on_session_start",
-            "on_tool_permission",
             "post_approval_response",
             "postToolUse",
             "pre_llm_call",

@@ -15,9 +15,20 @@
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::native_event_queue::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::sound_volume::*;
+use crate::app::helpers::project::project_settings::*;
+#[cfg(target_os = "linux")]
+use crate::app::helpers::remote::linux_credentials::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+#[cfg(windows)]
+use crate::app::helpers::remote::windows_client::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::model::json_helpers::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn request_gpui_macos_notification_permission(
@@ -122,6 +133,30 @@ impl GhostexGpuiApp {
         };
         let normalized_sound = gpui_normalize_completion_sound(resolved_sound.as_deref());
         let volume = volume.unwrap_or_else(SoundVolume::from_settings);
+        // The first pick of a sound that isn't in the app: it plays once the sounds are here. Only
+        // Settings previews a sound, and it covers the main window's toasts, so its Play
+        // button shows how it goes.
+        if gpui_completion_sound_path(gpui_completion_sound_file_name(normalized_sound)).is_none()
+            && crate::app::first_use::obtainable(crate::app::first_use::SOUNDS)
+        {
+            self.follow_first_use_part(
+                crate::app::first_use::SOUNDS,
+                "the sounds",
+                cx,
+                move |this, mark, cx| {
+                    this.dispatch_open_gpui_app_modal_sidebar_state_payload(
+                        gpui_sounds_download_message(normalized_sound, mark.as_ref()),
+                        cx,
+                    );
+                },
+                move |_, came, _| {
+                    if came {
+                        let _ = gpui_play_completion_sound_at(normalized_sound, volume);
+                    }
+                },
+            );
+            return true;
+        }
         match gpui_play_completion_sound_at(normalized_sound, volume) {
             Ok(()) => true,
             Err(message) => {

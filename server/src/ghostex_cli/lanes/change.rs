@@ -28,13 +28,11 @@ pub(super) fn new_lane(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     }];
     let projects = multi_value_flag(args, &["project"]);
     if !projects.is_empty() {
-        edits.push(FlowEdit::PutProjects {
-            lane: lane.clone(),
-            projects: projects
-                .iter()
-                .map(|project| loaded.project(project))
-                .collect::<CliResult<_>>()?,
-        });
+        let projects = projects
+            .iter()
+            .map(|project| loaded.project(project))
+            .collect::<CliResult<_>>()?;
+        edits.push(put_projects(&loaded, projects, &lane)?);
     }
     let chats = multi_value_flag(args, &["chat"]);
     if !chats.is_empty() {
@@ -42,9 +40,35 @@ pub(super) fn new_lane(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             .iter()
             .map(|chat| loaded.chat(chat))
             .collect::<CliResult<_>>()?;
-        edits.push(loaded.list.put_chats(&chats, Some(&lane)));
+        edits.push(put_chats(&loaded, &chats, Some(&lane))?);
     }
     send(&loaded, edits, &parsed.flags)
+}
+
+/// The edit that puts chats in a lane, or out of all lanes for `None`.
+fn put_chats(loaded: &Loaded, chats: &[String], lane: Option<&str>) -> CliResult<FlowEdit> {
+    match chats.iter().all(|chat| loaded.list.takes_chat(chat, lane)) {
+        true => Ok(loaded.list.put_chats(chats, lane)),
+        false => Err(bots_lane_is_its_own()),
+    }
+}
+
+fn put_projects(loaded: &Loaded, projects: Vec<String>, lane: &str) -> CliResult<FlowEdit> {
+    let takes = |project: &String| loaded.list.takes_project(project, lane);
+    match projects.iter().all(takes) {
+        true => Ok(FlowEdit::PutProjects {
+            lane: lane.to_string(),
+            projects,
+        }),
+        false => Err(bots_lane_is_its_own()),
+    }
+}
+
+fn bots_lane_is_its_own() -> CliError {
+    CliError::Other(
+        "A GBot has a lane of its own: its chats stay in it, and no other project or chat goes there."
+            .to_string(),
+    )
 }
 
 pub(super) fn rename(parsed: &ParsedArgs) -> CliResult<()> {
@@ -111,8 +135,12 @@ pub(super) fn merge(parsed: &ParsedArgs) -> CliResult<()> {
         .rest
         .iter()
         .map(|lane| {
+            let lane = loaded.lane(lane)?.id.clone();
+            if !loaded.list.takes_lane(&lane, &into) {
+                return Err(bots_lane_is_its_own());
+            }
             Ok(FlowEdit::Merge {
-                lane: loaded.lane(lane)?.id.clone(),
+                lane,
                 into: into.clone(),
             })
         })
@@ -179,15 +207,43 @@ pub(super) fn add(parsed: &ParsedArgs) -> CliResult<()> {
     let (projects, chats) = items(&loaded, &parsed.rest[1..])?;
     let mut edits = Vec::new();
     if !projects.is_empty() {
-        edits.push(FlowEdit::PutProjects {
-            lane: lane.clone(),
-            projects,
-        });
+        edits.push(put_projects(&loaded, projects, &lane)?);
     }
     if !chats.is_empty() {
-        edits.push(loaded.list.put_chats(&chats, Some(&lane)));
+        edits.push(put_chats(&loaded, &chats, Some(&lane))?);
     }
     send(&loaded, edits, &parsed.flags)
+}
+
+/// Gives a chat a lane of its own, or moves the one it has.
+pub(super) fn own(parsed: &ParsedArgs) -> CliResult<()> {
+    let wanted = argument(parsed, 0, "a chat")?;
+    let flags = &parsed.flags;
+    let loaded = load()?;
+    let chat = loaded.chat(wanted)?;
+    let target = match (flags.string_value("above"), flags.string_value("below")) {
+        (Some(lane), _) => Some((loaded.lane(lane)?.id.as_str(), false)),
+        (_, Some(lane)) => Some((loaded.lane(lane)?.id.as_str(), true)),
+        _ => None,
+    };
+    let to_space = flags.string_value("space");
+    let to_space = to_space.map(|space| loaded.space(space)).transpose()?;
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let lane = ghostex_gx_core::flow_lanes::made_lane_id(&token);
+    let edits = loaded.list.own_lane(&chat, lane, target).ok_or_else(|| {
+        CliError::Other(
+            "That chat is not in the lanes right now, so it can't get one of its own.".to_string(),
+        )
+    })?;
+    let edits = edits.into_iter().map(|edit| match edit {
+        FlowEdit::Own { chat, lane, space } => FlowEdit::Own {
+            chat,
+            lane,
+            space: to_space.clone().or(space),
+        },
+        edit => edit,
+    });
+    send(&loaded, edits.collect(), flags)
 }
 
 pub(super) fn remove(parsed: &ParsedArgs) -> CliResult<()> {
@@ -205,7 +261,7 @@ pub(super) fn remove(parsed: &ParsedArgs) -> CliResult<()> {
     if !chats.is_empty() {
         edits.push(match parsed.flags.contains("to-project") {
             true => FlowEdit::FollowProject { chats },
-            false => loaded.list.put_chats(&chats, None),
+            false => put_chats(&loaded, &chats, None)?,
         });
     }
     send(&loaded, edits, &parsed.flags)

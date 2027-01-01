@@ -10,9 +10,21 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::sidebar_hud::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_action_run::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::launch_payload::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn command_remote_action_session_for_command_tab(

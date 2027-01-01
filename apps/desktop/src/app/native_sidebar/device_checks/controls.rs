@@ -1,10 +1,11 @@
-//! Settings > Devices: the app owns the page (the graph and its section tabs) and Settings draws it
-//! (`settings_modal::shell::DevicesPage`). Settings forwards its exact search, section and machine
-//! here. Keep the same host callbacks, owner checks and saved-machine model as other settings.
+//! Settings > Devices: the app owns the pages (the graph and each section's controls) and Settings
+//! draws the open one (`settings_modal::shell::DevicesPage`). Settings forwards its exact search,
+//! section and machine here. Keep the same host callbacks, owner checks and saved-machine model as other settings.
 use super::*;
 use crate::app::model::GpuiAppModalKind;
 use crate::app::window::settings_modal::{
     DevicesPage, GpuiSettingsModalWindow, SettingsOpenRequest,
+    fields::steady::{RoomSide, room_for},
     model::SettingsTabId,
     palette::SettingsPalette,
     store::SettingsStore,
@@ -16,29 +17,9 @@ use gpui::{AnimationExt as _, Entity};
 pub(super) struct Controls {
     request: Option<SettingsOpenRequest>,
     pub(crate) store: Option<Entity<SettingsStore>>,
-    view: Option<Entity<RemoteTab>>,
-    title: String,
-    /// The shortcut tab these controls belong to. Search results and the full
-    /// list belong to none.
-    tab: Option<&'static str>,
-}
-
-/// The Remote shortcuts, in the order the tab strip shows them. Search and links
-/// enter the same controls, even with the rail pin hidden.
-const TABS: [(&str, &str); 6] = [
-    ("Pairing & access", "easyConnect"),
-    ("Saved computers", "remoteMachines"),
-    ("This computer", "currentMachine"),
-    ("Tailscale", "tailscale"),
-    ("Remote screen", "remoteScreen"),
-    ("Advanced", "remoteAdvanced"),
-];
-const OVERVIEW: &str = "overview";
-
-/// Where the top bar's back arrow goes. The overview has none: Settings is around it.
-pub(super) enum Back {
-    None,
-    Overview,
+    pub(super) view: Option<Entity<RemoteTab>>,
+    /// The page these controls are; none while they are what a search matched.
+    page: Option<SettingsTabId>,
 }
 
 impl GhostexGpuiApp {
@@ -62,22 +43,18 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn show_overview(&mut self, cx: &mut Context<Self>) {
-        if self.native_sidebar.checks.controls.view.is_none()
-            && self.native_sidebar.checks.controls.request.is_none()
-        {
-            return;
-        }
-        self.flush_remote_controls(cx);
-        self.native_sidebar.checks.controls = Controls::default();
-        self.request_device_checks(false, cx);
-        cx.notify();
+    /// Whether Devices shows Your devices, the page the app draws itself.
+    pub(super) fn on_devices_overview(&self) -> bool {
+        let controls = &self.native_sidebar.checks.controls;
+        controls.page == Some(SettingsTabId::Remote)
+            || (controls.view.is_none() && controls.request.is_none())
     }
 
     /// Shows Settings > Devices on the section, computer or search `request` names: the open
     /// Settings window switches to it, else Settings opens on it.
     pub(crate) fn route_remote(&mut self, request: SettingsOpenRequest, cx: &mut Context<Self>) {
-        let Some(kind) = self.settings_window.as_ref().map(|modal| modal.kind) else {
+        if self.settings_window.is_none() {
+            let page = request.devices_page().unwrap_or(SettingsTabId::Remote);
             let section = request
                 .initial_remote_section
                 .clone()
@@ -85,7 +62,7 @@ impl GhostexGpuiApp {
             self.open_gpui_settings_modal(
                 GpuiAppModalKind::Settings,
                 &json!({
-                    "type": "open", "modal": "settings", "initialTab": "remote",
+                    "type": "open", "modal": "settings", "initialTab": page.id(),
                     "initialRemoteSection": section,
                     "initialRemoteMachineId": request.initial_remote_machine_id,
                     "initialSearchQuery": request.initial_search_query,
@@ -93,31 +70,47 @@ impl GhostexGpuiApp {
                 cx,
             );
             return;
-        };
-        self.prepare_devices(request, cx);
+        }
+        let page = self.prepare_devices(request, cx);
+        self.select_devices_page(page, cx);
+    }
+
+    /// Has the open Settings window select Devices page `page`, or the one its search matches.
+    fn select_devices_page(&mut self, page: Option<SettingsTabId>, cx: &mut Context<Self>) {
         // Settings' own search reaches here while its window is mid-update, and updating a window
         // then fails, which the slot reads as the window gone: the next keystroke opened a second
         // Settings window. Switching once that update is over avoids it.
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
+                let Some(kind) = app.settings_window.as_ref().map(|modal| modal.kind) else {
+                    return;
+                };
                 app.update_native_app_modal(
                     kind,
                     cx,
-                    |settings: &mut GpuiSettingsModalWindow, _window, cx| settings.show_devices(cx),
-                )
+                    |settings: &mut GpuiSettingsModalWindow, _window, cx| {
+                        settings.show_devices(page, cx)
+                    },
+                );
             });
         });
     }
 
-    /// The page Settings draws for Devices.
+    /// The pages Settings draws for Devices.
     pub(crate) fn devices_page(&self, cx: &mut Context<Self>) -> DevicesPage {
         let app = cx.weak_entity();
-        std::rc::Rc::new(move |window, cx| {
+        std::rc::Rc::new(move |page, window, cx| {
             app.update(cx, |app, cx| {
-                // Settings can open on Devices by itself (its last page); load the graph then.
+                // Settings can open on a Devices page by itself (its last page); load it then.
                 if !app.native_sidebar.checks.open {
-                    app.open_remote_graph(cx);
+                    app.prepare_devices(
+                        SettingsOpenRequest {
+                            initial_tab: Some(page),
+                            ..Default::default()
+                        },
+                        cx,
+                    );
                 }
                 app.render_device_checks(window, cx)
             })
@@ -125,65 +118,73 @@ impl GhostexGpuiApp {
         })
     }
 
-    /// Opens the Devices page's state on what `request` names: its overview, or a section tab,
-    /// a saved computer's edit view or the controls a search matched.
+    /// Opens the Devices state on what `request` names and answers the page that is, or none for the
+    /// controls a search matched.
     pub(crate) fn prepare_devices(
         &mut self,
         mut request: SettingsOpenRequest,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<SettingsTabId> {
         self.flush_remote_controls(cx);
+        let was_open = self.native_sidebar.checks.open;
+        let was_on = self.native_sidebar.checks.controls.page;
         self.open_remote_graph(cx);
         let checks = &mut self.native_sidebar.checks;
-        checks.controls = Controls::default();
-        checks.removal = None;
-        let section = request
-            .initial_remote_section
-            .take()
-            .or(request.initial_section.take());
-        let editing = request.initial_remote_machine_id.is_some();
+        checks.removal.take_if(|remove| !remove.unfinished());
+        let page = request.devices_page().unwrap_or(SettingsTabId::Remote);
         let searching = request
             .initial_search_query
             .as_ref()
-            .is_some_and(|v| !v.trim().is_empty());
-        if section.is_none() && !editing && !searching {
-            // The same words typed again flash their tab again.
-            checks.search_flash.0 = None;
-            cx.notify();
-            return;
+            .is_some_and(|words| !words.trim().is_empty());
+        let named = page != SettingsTabId::Remote
+            || request.initial_remote_section.is_some()
+            || request.initial_section.is_some();
+        let page = (named || !searching).then_some(page);
+        #[cfg(not(ghostex_web))]
+        if was_on != page {
+            // It told how something pressed on the page before went.
+            checks.mesh.notice.clear();
         }
-        let title = match section.as_deref() {
-            _ if editing => "Edit computer",
-            _ if searching => "Search results",
-            Some("remoteScreen") => "Remote screen",
-            Some("currentMachine") => "This computer",
-            Some("tailscale") => "Tailscale",
-            Some("remoteMachines" | "addComputer" | "addComputerSsh") => "Saved computers",
-            Some("easyConnect") => "Pairing & access",
-            Some("remoteAdvanced" | "advancedRemote") => "Advanced",
-            _ => "All connection settings",
-        };
-        let tab = match section.as_deref() {
-            _ if editing => Some("remoteMachines"),
-            _ if searching => None,
-            Some("remoteMachines" | "addComputer" | "addComputerSsh") => Some("remoteMachines"),
-            Some("remoteAdvanced" | "advancedRemote") => Some("remoteAdvanced"),
-            Some(other) => TABS.iter().map(|(_, s)| *s).find(|s| *s == other),
-            None => None,
-        };
-        request.initial_remote_section = section.map(|anchor| match anchor.as_str() {
-            "easyConnect" | "remoteMachines" | "currentMachine" | "tailscale" | "remoteScreen"
-            | "remoteAdvanced" | "advancedRemote" | "addComputerSsh" | "addComputer" => anchor,
-            _ => "manage".into(),
-        });
-        request.initial_tab = Some(SettingsTabId::Remote);
+        if page.is_some() {
+            // The same words typed again flash their page again.
+            checks.search_flash.0 = None;
+        }
+        if page == Some(SettingsTabId::Remote) && was_open {
+            // The page stays as it is, with its windows and what it has read, and goes to the link.
+            if was_on == page
+                && let Some(view) = checks.controls.view.clone()
+            {
+                let section = request
+                    .initial_remote_section
+                    .take()
+                    .or(request.initial_section.take());
+                let machine = request.initial_remote_machine_id.take();
+                view.update(cx, |view, cx| view.follow(section, machine, cx));
+                cx.notify();
+                return page;
+            }
+            // What it has stays drawn; only what is too old is read again.
+            let known = !checks.reports.is_empty();
+            let mut answers = checks.reports.iter().filter_map(|(_, r)| r.as_ref().ok());
+            if !known || checks.stale || answers.any(expired_report) {
+                self.request_device_checks(known, cx);
+            }
+        }
+        let checks = &mut self.native_sidebar.checks;
+        request.initial_tab = Some(page.unwrap_or(SettingsTabId::Remote));
+        request.initial_remote_section = request
+            .initial_remote_section
+            .take()
+            .or(request.initial_section.take());
+        request.drawn_by_app = true;
+        request.air = checks.air;
         checks.controls = Controls {
             request: Some(request),
-            title: title.into(),
-            tab,
+            page,
             ..Default::default()
         };
         cx.notify();
+        page
     }
 
     pub(super) fn show_controls(&mut self, section: &str, cx: &mut Context<Self>) {
@@ -224,30 +225,55 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let controls = &mut self.native_sidebar.checks.controls;
+        if controls.view.is_none() && controls.request.is_none() {
+            controls.request = Some(SettingsOpenRequest {
+                initial_tab: Some(SettingsTabId::Remote),
+                drawn_by_app: true,
+                air: self.native_sidebar.checks.air,
+                ..Default::default()
+            });
+            self.native_sidebar.checks.controls.page = Some(SettingsTabId::Remote);
+        }
         if let Some(request) = self.native_sidebar.checks.controls.request.take() {
             let store = self.make_remote_store(request, cx);
             let open_page = self.settings_page_opener(cx);
-            let view = cx
-                .new(|cx| RemoteTab::new(store.clone(), window, cx).opening_pages_with(open_page));
+            let page = store.read(cx).active_tab();
+            let view = cx.new(|cx| {
+                RemoteTab::new(store.clone(), page, window, cx).opening_pages_with(open_page)
+            });
             let c = &mut self.native_sidebar.checks.controls;
             c.store = Some(store);
             c.view = Some(view);
         }
+        #[cfg(not(ghostex_web))]
+        if let Some(view) = self.native_sidebar.checks.controls.view.clone() {
+            let known = self.for_devices_view(cx);
+            view.update(cx, |view, cx| view.take_from_app(known, cx));
+        }
         let c = &self.native_sidebar.checks.controls;
         let view = c.view.clone()?;
-        // A shortcut's own name is already the selected tab. Only search,
-        // editing and the full list need a word after Remote.
-        let mut crumb = (!TABS.iter().any(|(label, _)| *label == c.title)).then(|| c.title.clone());
-        let mut tab = c.tab;
+        if c.page == Some(SettingsTabId::Remote) {
+            return None;
+        }
+        if self.native_sidebar.checks.air && c.page == Some(SettingsTabId::DevicesPairing) {
+            return Some(view.into_any_element());
+        }
         // CDXC:RemoteMachines 2026-12-15 DECISION:
-        // The user found "Matching controls" unclear and picked option A (Q1573): a search whose matches are all on one tab shows that tab selected with no extra words, and the matches flash once so the eye finds them; matches on several tabs read "Search results", each block under its tab's name (tabs/remote/mod.rs). Supersedes the "Matching controls" crumb.
-        let searched = c.store.as_ref().and_then(|store| {
-            crate::app::window::settings_modal::tabs::remote::search_tab_keys(store.read(cx))
-        });
+        // The user found "Matching controls" unclear and picked option A (Q1573): a search whose matches are all on one page shows that page selected with no extra words, and the matches flash once so the eye finds them; matches on several pages read "Search results", each block under its page's name (tabs/remote/mod.rs). Supersedes the "Matching controls" crumb.
+        let searched = c
+            .store
+            .as_ref()
+            .filter(|_| c.page.is_none())
+            .and_then(|store| {
+                crate::app::window::settings_modal::tabs::remote::search_pages(store.read(cx))
+            });
+        let searching = c.page.is_none();
+        let mut only = None;
         let mut flash = None;
         match searched.as_deref() {
-            // The app draws this one itself, on the Overview.
-            Some([YOUR_COMPUTERS]) => {
+            // The app draws this one itself.
+            Some([SettingsTabId::Remote]) => {
                 let checks = &mut self.native_sidebar.checks;
                 if checks.search_flash.0 != Some(YOUR_COMPUTERS) {
                     checks.search_flash.0 = Some(YOUR_COMPUTERS);
@@ -256,37 +282,48 @@ impl GhostexGpuiApp {
                 }
                 return None;
             }
-            Some([only]) => {
-                crumb = None;
-                tab = Some(*only);
+            Some([page]) => {
                 let (flashed, count) = &mut self.native_sidebar.checks.search_flash;
-                if *flashed != Some(*only) {
-                    *flashed = Some(*only);
+                if *flashed != Some(page.id()) {
+                    *flashed = Some(page.id());
                     *count += 1;
                 }
                 flash = Some(*count);
+                only = Some(*page);
             }
             Some(_) => self.native_sidebar.checks.search_flash.0 = None,
             None => self.native_sidebar.checks.search_flash.0 = None,
         }
-        let compact = window.viewport_size().width < px(1150.);
+        // A page draws its own title. What a search found stands under its page's, or as results.
+        let head = searching.then(|| {
+            let title = match only {
+                Some(page) => page_head(page, None, None),
+                None => head_line("Search results", None, None, None),
+            };
+            // In the same column as what stands under it (settings_modal/page.rs).
+            v_flex()
+                .w_full()
+                .flex_none()
+                .items_center()
+                .pt(px(16.))
+                .pb(px(12.))
+                .pl(px(CONTENT_GUTTER))
+                .pr(px(CONTENT_GUTTER + BODY_PADDING))
+                .child(div().w_full().max_w(px(CONTENT_MAX_WIDTH)).child(title))
+        });
         Some(
             v_flex()
                 .size_full()
                 .min_h_0()
-                .p(px(if compact { 16. } else { 28. }))
-                .gap(px(16.))
                 .text_color(titlebar_active_text_color())
                 .text_size(px(14.))
-                .child(top_bar(Back::Overview, crumb, None, None, tab, cx))
+                .children(head)
                 .child(
                     div()
                         .relative()
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .rounded(px(12.))
-                        .bg(card_fill())
                         .child(view)
                         .children(flash.map(search_flash)),
                 )
@@ -313,151 +350,58 @@ pub(super) fn search_flash(count: u64) -> impl IntoElement {
         )
 }
 
-/// One card at the top of every Devices view: back, the title with the current
-/// status under it, the view's main actions, then the tabs. The layout and tabs carried over
-/// unchanged when the page moved into Settings (CDXC:RemoteMachines 2026-12-14 in
-/// settings_modal/shell.rs).
+/// The top of a page the app draws: its title and one-line intro (packages/settings-catalog/src/
+/// intros.rs), and the page's main actions.
 ///
-/// CDXC:RemoteMachines 2026-12-13 DECISION: the user found Remote "very ugly and disorganized" and asked for a cleanup. The graph is the Overview tab and each settings section is a tab beside it, so one strip replaces the separate shortcut buttons, Back to mesh and the Remote / section heading. Every section, search result and the edit view stay reachable.
-pub(super) fn top_bar(
-    back: Back,
-    crumb: Option<String>,
-    subtitle: Option<gpui::SharedString>,
+/// CDXC:RemoteMachines 2026-12-24 DECISION: User: "let's please move devices to be on the left on the rail in settings, and the tabs here at the top should be on the left instead of on the top". The pages are the Settings list's rows, and the title names the open one. Since 2026-12-28 (CDXC:Settings in the catalog's pages/remote.rs) it stands on the page itself like every other page's title, no card around it.
+///
+/// `unread`: why the page couldn't be read, in the room of the intro.
+pub(super) fn page_head(
+    page: SettingsTabId,
     actions: Option<AnyElement>,
-    active: Option<&'static str>,
-    cx: &mut Context<GhostexGpuiApp>,
+    unread: Option<AnyElement>,
 ) -> gpui::Div {
-    let ink = titlebar_active_text_color();
-    let hover = titlebar_popup_menu_hover_color();
-    let title = h_flex()
-        .gap(px(8.))
-        .items_center()
-        .min_w_0()
-        .child(
-            div()
-                .text_size(px(20.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Devices"),
-        )
-        .when_some(crumb, |row, crumb| {
-            row.child(
-                div()
-                    .text_size(px(16.))
-                    .text_color(ink.opacity(0.55))
-                    .child("/"),
-            )
-            .child(div().text_size(px(16.)).truncate().child(crumb))
-        });
-    let heading = h_flex()
+    head_line(
+        page.title(),
+        ghostex_settings_catalog::page_intro(page.id()),
+        actions,
+        unread,
+    )
+}
+
+fn head_line(
+    title: &'static str,
+    intro: Option<&'static str>,
+    actions: Option<AnyElement>,
+    unread: Option<AnyElement>,
+) -> gpui::Div {
+    let intro = intro.map(|intro| muted(ghostex_i18n::tr(intro).to_string()).into_any_element());
+    let line = match (unread, intro) {
+        (Some(unread), Some(intro)) => {
+            Some(room_for(RoomSide::Start, Some(unread), vec![intro]).into_any_element())
+        }
+        (unread, intro) => unread.or(intro),
+    };
+    h_flex()
         .w_full()
+        .flex_none()
+        .flex_wrap()
         .gap(px(10.))
         .items_center()
-        .flex_wrap()
-        .when(matches!(back, Back::Overview), |row| {
-            row.child(
-                h_flex()
-                    .id("checks-close")
-                    .flex_none()
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(move |v| {
-                        v.bg(hover)
-                            .shadow(super::super::focus_order::sidebar_focus_ring(ink, 1., true))
-                    })
-                    .aria_label("Back to overview")
-                    .role(gpui::Role::Button)
-                    .cursor_pointer()
-                    .p(px(7.))
-                    .rounded(px(7.))
-                    .hover(|v| v.bg(hover))
-                    .child(titlebar_svg_icon("titlebar/arrow-left.svg", 18., ink))
-                    .on_click(cx.listener(move |app, _, _, cx| app.show_overview(cx))),
-            )
-        })
+        .px(px(2.))
         .child(
             v_flex()
                 .flex_1()
-                .min_w(px(180.))
-                .gap(px(2.))
-                .child(title)
-                .when_some(subtitle, |col, line| {
-                    col.child(muted(line).line_height(px(18.)))
-                }),
+                .min_w(px(220.))
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .line_height(px(26.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(ghostex_i18n::tr(title)),
+                )
+                .children(line),
         )
-        .when_some(actions, |row, actions| row.child(actions));
-    v_flex()
-        .w_full()
-        .flex_none()
-        .bg(card_fill())
-        .rounded(px(12.))
-        .border_1()
-        .border_color(titlebar_popup_menu_border_color())
-        .px(px(20.))
-        .pt(px(12.))
-        .pb(px(8.))
-        .gap(px(10.))
-        .child(heading)
-        .child(
-            div()
-                .w_full()
-                .h(px(1.))
-                .bg(titlebar_popup_menu_border_color()),
-        )
-        .child(navigation(active, cx))
-}
-
-/// Overview plus the settings sections. The selected one is filled.
-fn navigation(active: Option<&'static str>, cx: &mut Context<GhostexGpuiApp>) -> AnyElement {
-    let ink = titlebar_active_text_color();
-    let hover = titlebar_popup_menu_hover_color();
-    let mut row = h_flex()
-        .id("remote-tabs")
-        .flex_wrap()
-        // The first tab's label starts where the title does.
-        .ml(px(-12.))
-        .gap(px(2.))
-        .flex_none()
-        .role(gpui::Role::TabList)
-        .aria_label("Devices sections");
-    for (index, (label, section)) in std::iter::once(("Overview", OVERVIEW))
-        .chain(TABS)
-        .enumerate()
-    {
-        let selected = active == Some(section);
-        row = row.child(
-            h_flex()
-                .id(("remote-tab", index))
-                .role(gpui::Role::Tab)
-                .aria_label(label)
-                .aria_selected(selected)
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .px(px(11.))
-                .py(px(6.))
-                .rounded(px(7.))
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .focus_visible(move |s| s.border_color(ink))
-                .text_size(px(13.5))
-                .map(|tab| {
-                    if selected {
-                        tab.bg(titlebar_active_segment_color())
-                            .font_weight(FontWeight::SEMIBOLD)
-                    } else {
-                        tab.text_color(ink.opacity(0.72))
-                            .hover(move |s| s.bg(hover).text_color(ink))
-                    }
-                })
-                .child(label)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    if section == OVERVIEW {
-                        app.show_overview(cx)
-                    } else {
-                        app.show_controls(section, cx)
-                    }
-                })),
-        );
-    }
-    row.into_any_element()
+        .children(actions)
 }

@@ -15,6 +15,8 @@ use super::registry::{self, Registration};
 pub(crate) const CONNECTED_COMPUTER_ENDPOINTS: &[&str] = &[
     super::pairs::ENDPOINT,
     super::mesh::ENDPOINT,
+    super::mesh::REQUESTS_ENDPOINT,
+    super::mesh::PHONES_ENDPOINT,
     "/api/registerConnectedComputer",
     "/api/unregisterConnectedComputer",
     "/api/listConnectedComputers",
@@ -39,6 +41,29 @@ pub(crate) fn handle_connected_computers_http(
             );
         }
     };
+    // A paired phone's own page, and nobody else's: the handler refuses every other caller.
+    if endpoint_path == super::mesh::REQUESTS_ENDPOINT
+        || endpoint_path == super::mesh::PHONES_ENDPOINT
+    {
+        let server_id = &state.metadata.server_id;
+        let answer = if endpoint_path == super::mesh::PHONES_ENDPOINT {
+            super::mesh::phone_page(&state.paths, server_id, caller, &params)
+        } else {
+            super::mesh::requests(&state.paths, &state.security, server_id, caller, &params)
+        };
+        return match answer {
+            Ok(value) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, value),
+            ),
+            Err(error) => routed_json(
+                Some(endpoint_path),
+                StatusCode::FORBIDDEN,
+                rpc_error("meshRefused", error.to_string(), Some(request_id)),
+            ),
+        };
+    }
     /*
     CDXC:ServerLinks 2026-11-19 FIX:
     Fable 5.2's review of server links (GitHub #674), adopted by the user (2A): any agent's session token could call these for any server id, so it could take a linked server's grant (get its live token back, rotate it, lift a deny with `owner: true`) or register its own address under that server's id. For a server id a server link names here, only this computer's own clients (the app and the CLI through the token file, the owner session, a paired phone) may change its grant or registration; an agent's session token is refused. Every other server id, and the desktop app's own link, behave as before.
@@ -253,6 +278,9 @@ pub(crate) fn handle_connected_computers_http(
         _ => json!({
             "serverId": state.metadata.server_id,
             "name": this_computer_name(),
+            // The computers saved here (Settings > Devices), connected now or
+            // not, so a phone can tell which of two computers opens the other; null when unknown.
+            "savedServerIds": super::pairs::saved_server_ids(&state.paths),
             "computers": registry::list()
                 .iter()
                 .map(registry::ConnectedComputer::public_view)
@@ -268,7 +296,7 @@ pub(crate) fn handle_connected_computers_http(
 
 /// The name this computer goes by everywhere (its chosen name, else its host name), the one
 /// pairing hands phones and other computers (`read_computer_name` in remote_access/identity.rs).
-pub(crate) fn this_computer_name() -> String {
+pub fn this_computer_name() -> String {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| {
         crate::remote_access::cached_remote_access_identity()

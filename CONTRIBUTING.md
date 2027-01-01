@@ -17,9 +17,22 @@ Its README covers the toolchain it needs (`wasm-bindgen-cli`, Zig 0.17) and the 
 
 ### Building from source
 
-`cargo xtask start` builds and launches the desktop app. On macOS, `cargo xtask build` only packages it.
+**`cargo up`** gets the newest `main`, builds it and installs it over your Ghostex, on macOS, Linux and Windows. Type it in the
+folder you cloned. It says what is new, and does nothing when you already have the newest.
+
+- It only moves `main` forward. With uncommitted changes, another branch or commits of your own it stops and says what to do;
+  files Git doesn't know are left alone.
+- It goes on when its terminal closes, also one inside Ghostex, which restarts once. `cargo up --last` shows how it went or
+  follows the one that runs, and Ctrl+C stops it until Ghostex is being replaced.
+- A failed build leaves your Ghostex as it is. Before an install it copies your database (two copies stay) and the installed app
+  (one stays). `cargo up --back` puts that app back.
+- It limits itself to the free memory (`CARGO_BUILD_JOBS` overrides that) and checks for free disk space first. Build output it
+  made itself is cleared above 20 GB; output that was there before stays.
+- `--force` builds the newest again, `--build-only` installs nothing.
+
+`cargo xtask start` builds and launches the desktop app from the folder as it is. On macOS, `cargo xtask build` only packages it.
 The desktop crate (`apps/desktop/`), the gxserver crate (`server/`) and every other Rust project in
-the repository pin Rust 1.100.0 in their `rust-toolchain.toml` files. Besides Bun, Rust, CMake,
+the repository pin Rust 1.101.0 in their `rust-toolchain.toml` files. Besides Bun, Rust, CMake,
 Ninja, and Zig 0.17, local Rust builds require **kache** (the Rust build cache; v2.0.0 or newer):
 
 ```sh
@@ -27,6 +40,23 @@ brew install kunobi-ninja/kunobi/kache   # Linux: cargo binstall kache, or the A
 kache init
 kache doctor
 ```
+
+#### A new Mac
+
+The Command Line Tools (`xcode-select --install`) are enough to build the app, gxserver and zmx.
+
+```sh
+brew install oven-sh/bun/bun node cmake ninja rustup kunobi-ninja/kunobi/kache   # and Zig 0.17: brew install zig
+kache init
+bun install --frozen-lockfile
+cargo xtask start
+```
+
+The start checks all of this first and lists whatever is missing. Optional parts are skipped with a
+note: the remote screen helper (`brew install x264 opus pkg-config`) and the Code editor
+(`git submodule update --init --recursive .dependencies/code-server`). Without an Apple Development
+certificate the build is signed ad hoc, and macOS asks for the app's permissions again after each one.
+To try a build beside an installed Ghostex, use `cargo xtask start --isolated`.
 
 #### A second worktree
 

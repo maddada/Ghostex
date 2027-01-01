@@ -8,7 +8,7 @@ use ghostex_gx_protocol::cloud_box::{
     CloudBox, CloudBoxDraftRef, CloudBoxState, CloudSpend, CreateParams,
 };
 
-use super::{create, registry, spend};
+use super::{create, registry, runs, spend};
 use crate::domain::DomainStateError;
 use crate::server::AppState;
 
@@ -25,6 +25,12 @@ pub(crate) fn month_spend(state: &AppState) -> CloudSpend {
     spend::read_spend(state)
 }
 
+/// Whether the request on this thread may wake `box_id`. When an agent made it and the box may not
+/// start by itself, the user gets a card from that agent (`runs/chat_boxes.rs`) and this refuses.
+pub(crate) fn may_wake(state: &AppState, box_id: &str) -> Result<(), DomainStateError> {
+    runs::check_inside(state, box_id)
+}
+
 /// Starts `draft`'s session on `box_id` (waking the box when it is stopped), in its own worktree
 /// of the box's project; returns at once with the box row.
 pub(crate) async fn start_draft_on_box(
@@ -32,6 +38,7 @@ pub(crate) async fn start_draft_on_box(
     box_project_id: &str,
     draft: CloudBoxDraftRef,
     box_id: &str,
+    starter: runs::Starter,
 ) -> Result<CloudBox, DomainStateError> {
     let request = CreateParams {
         project_id: box_project_id.to_string(),
@@ -43,5 +50,5 @@ pub(crate) async fn start_draft_on_box(
         reuse_box_id: Some(box_id.to_string()),
         idempotency_key: None,
     };
-    Ok(create::create(state, request).await?.cloud_box)
+    Ok(create::create(state, request, starter).await?.cloud_box)
 }

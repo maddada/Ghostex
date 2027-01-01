@@ -345,6 +345,15 @@ pub(super) fn carry_referenced_files(
     roots: &CarryRoots,
     folder: &Path,
 ) -> (String, Vec<CarriedFile>) {
+    carry_within(markdown, roots, folder, CARRY_TOTAL_MAX_BYTES)
+}
+
+fn carry_within(
+    markdown: &str,
+    roots: &CarryRoots,
+    folder: &Path,
+    max_bytes: u64,
+) -> (String, Vec<CarriedFile>) {
     let found = find_carriable_paths(markdown, roots);
     if found.is_empty() {
         return (markdown.to_string(), Vec::new());
@@ -358,7 +367,7 @@ pub(super) fn carry_referenced_files(
     for (start, end, real, bytes) in found {
         let copy = match copies.get(&real) {
             Some(copy) => Some(copy.clone()),
-            None if carried.len() < CARRY_FILES_MAX && total + bytes <= CARRY_TOTAL_MAX_BYTES => {
+            None if carried.len() < CARRY_FILES_MAX && total + bytes <= max_bytes => {
                 let name = copy_name(&real);
                 let mut unique = name.clone();
                 let mut index = 2;
@@ -397,6 +406,42 @@ pub(super) fn carry_referenced_files(
     }
     out.push_str(&markdown[last..]);
     (out, carried)
+}
+
+/// The same for a chat that moves to another computer: copies the files `texts` name into `folder`,
+/// points the texts at the copies and answers them. What is past `CARRY_ANSWER_MAX_BYTES` in all
+/// stays behind with its text as it was.
+pub(crate) fn carry_files_of_texts(
+    texts: Vec<&mut String>,
+    data_dir: &Path,
+    project_path: Option<&Path>,
+    transcript_path: &Path,
+    folder: &Path,
+) -> Vec<PathBuf> {
+    /// No path holds it, and a path ends at it (`ends_path`).
+    const BETWEEN: char = '\u{1}';
+    let roots = CarryRoots::new(Some(data_dir), project_path, transcript_path);
+    let mut all = String::new();
+    for text in &texts {
+        all.push_str(&text.replace(BETWEEN, " "));
+        all.push(BETWEEN);
+    }
+    let _ = fs::remove_dir_all(folder);
+    let (all, carried) = carry_within(
+        &all,
+        &roots,
+        folder,
+        super::output_file::CARRY_ANSWER_MAX_BYTES,
+    );
+    if carried.is_empty() {
+        return Vec::new();
+    }
+    for (text, moved) in texts.into_iter().zip(all.split(BETWEEN)) {
+        if text.as_str() != moved {
+            *text = moved.to_string();
+        }
+    }
+    carried.into_iter().map(|file| file.path).collect()
 }
 
 /// The note under the transcript's header that lists the copies.

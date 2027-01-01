@@ -128,10 +128,12 @@ pub(super) fn upsert_project(
     let group_sort_key = format!("{}:active", project.sort_key);
     let order_before = project_id_order(&loaded.projects);
 
+    let discovered_url = project.discovered_icon_data_url.clone();
     let changed = match loaded
-        .projects
-        .iter_mut()
-        .find(|existing| existing.project_id == project_id)
+        .project_index
+        .get(&project_id)
+        .copied()
+        .and_then(|index| loaded.projects.get_mut(index))
     {
         Some(existing) => {
             let changed = *existing != project;
@@ -144,6 +146,8 @@ pub(super) fn upsert_project(
         }
     };
     sort_projects(&mut loaded.projects);
+    loaded.rebuild_project_index();
+    loaded.set_discovered_icon_url(&project_id, discovered_url.as_deref());
 
     let mut new_group = false;
     match loaded
@@ -168,6 +172,7 @@ pub(super) fn upsert_project(
         }
     }
     sort_groups(&mut loaded.groups);
+    loaded.rebuild_group_index();
     // Sessions can arrive before their project. The TypeScript reducer left a new group empty
     // until some later session delta rebuilt it; filling it here shows those sessions at once.
     let filled = new_group && loaded.rebuild_group_session_ids(&project_id, &group_id);
@@ -206,7 +211,10 @@ pub(super) fn remove_project(
     loaded
         .projects
         .retain(|project| project.project_id != project_id);
+    loaded.rebuild_project_index();
+    loaded.set_discovered_icon_url(project_id, None);
     loaded.groups.retain(|group| group.project_id != project_id);
+    loaded.rebuild_group_index();
     let removed_sessions = loaded.sessions.remove_project(project_id);
     if was_hidden {
         return;

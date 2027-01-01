@@ -25,7 +25,9 @@ use launch::launch;
 #[cfg(test)]
 use launch::HELPER_PATH_VARIABLE;
 pub(crate) use launch::{
-    helper_binary, helper_opens_displays_by_id, helper_supports_fn_key, trail, use_logs_dir,
+    download_helper_again, fetch_helper, helper_available, helper_binary, helper_download,
+    helper_opens_displays_by_id, helper_supports_fn_key, trail, use_logs_dir, wait_for_helper,
+    want_helper,
 };
 pub(crate) use leases::{heartbeat_lease, kick_device, leave_computer_viewers, leave_lease};
 pub(crate) use live::{
@@ -45,7 +47,7 @@ pub(crate) use start::ensure_for_agent;
 pub(super) use start::start_viewer;
 pub(crate) use state::{
     active_target, current, last_stop, open_session_epoch, prune_stale_epoch, revoke_count,
-    stop_all,
+    stop_all, stop_problem,
 };
 #[cfg(test)]
 pub(crate) use state::{install_test_device_lease, stop};

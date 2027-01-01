@@ -348,7 +348,7 @@ fn composio_apps(arguments: &Value, known: &BTreeSet<String>) -> Option<Vec<Stri
 fn executor_app(path: &str) -> Result<String, String> {
     let call = json!({ "calls": { "path": path, "input": {} } });
     let planned = super::executor::agent::plan_calls(&call)?;
-    let app = planned.first().map(|call| app_of_key(&call.key));
+    let app = planned.first().map(|call| app_of_key(&call.facts.key));
     Ok(app.unwrap_or_default())
 }
 
@@ -371,11 +371,14 @@ fn executor_apps(tool: &str, arguments: &Value) -> Result<Vec<String>, String> {
     match tool {
         "call" => {
             let planned = executor::plan_calls(arguments)?;
-            Ok(planned.iter().map(|call| app_of_key(&call.key)).collect())
+            Ok(planned
+                .iter()
+                .map(|call| app_of_key(&call.facts.key))
+                .collect())
         }
         "execute" => {
             let program = executor::plan_program(arguments)?;
-            let named = program.keys.iter().map(|key| app_of_key(key));
+            let named = program.tools.iter().map(|tool| app_of_key(&tool.key));
             Ok(named.chain(program.whole_apps).collect())
         }
         "describe" => arguments["paths"]
@@ -491,6 +494,7 @@ pub(crate) fn refused_in_space(
 fn cli_app(variable: &str) -> &'static str {
     match variable {
         "GH_CONFIG_DIR" => "github",
+        super::CLAUDE_SLACK_ENV => "slack",
         _ => "googleworkspace",
     }
 }

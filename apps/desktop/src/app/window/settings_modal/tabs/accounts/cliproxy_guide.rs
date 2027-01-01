@@ -13,8 +13,7 @@ use super::{AccountsTab, Pane};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -177,16 +176,19 @@ impl AccountsTab {
         let first_hub_id = hubs.as_ref().and_then(|list| list.first()).map(|h| h.id());
         let collapsed = self.cliproxy_card_collapsed;
         let enabling = self.cliproxy_enabling;
-        let busy = self.client.read(cx).busy || enabling;
+        let busy = self.client.read(cx).off(cx).or(enabling);
 
         let badge = if extension_on {
             if hub_count > 0 {
                 status_tag(
                     p,
                     if hub_count == 1 {
-                        "1 hub connected".to_string()
+                        ghostex_i18n::tr("1 hub connected").to_string()
                     } else {
-                        format!("{hub_count} hubs connected")
+                        ghostex_i18n::tr_args(
+                            "{count} hubs connected",
+                            &[("count", &hub_count.to_string())],
+                        )
                     },
                     TagTone::Plain,
                 )
@@ -324,19 +326,16 @@ impl AccountsTab {
             return card.into_any_element();
         }
 
-        // Connected remote machines for quick switching to the CLIProxyAPI host.
+        // Another connected computer: the page's Computer dropdown switches to it.
         let picked_machine = self.store.read(cx).picked_machine().map(str::to_string);
-        let remote_choices: Vec<(Option<String>, String)> = {
+        let has_others = {
             let store = self.store.read(cx);
             super::super::machine_picker::machine_choices(
                 &store.value("remoteMachines"),
                 store.host_payload("remoteMachineConnectStates"),
             )
-            .into_iter()
-            .filter(|choice| choice.unavailable.is_none())
-            .filter(|choice| choice.machine_id != picked_machine)
-            .map(|choice| (choice.machine_id, choice.name))
-            .collect()
+            .iter()
+            .any(|choice| choice.unavailable.is_none() && choice.machine_id != picked_machine)
         };
 
         let mut actions: Vec<AnyElement> = Vec::new();
@@ -392,29 +391,7 @@ impl AccountsTab {
             cx,
         ));
 
-        if !remote_choices.is_empty() {
-            for (index, (machine_id, name)) in remote_choices.into_iter().take(3).enumerate() {
-                let target_id = machine_id.clone();
-                let label = format!("Switch to {name}");
-                actions.push(settings_sized_button(
-                    p,
-                    SharedString::from(format!("accounts-cliproxy-switch-machine-{index}")),
-                    label,
-                    None,
-                    None,
-                    SizedButtonVariant::Ghost,
-                    SizedButtonSize::Sm,
-                    false,
-                    Some("Switch Settings > Accounts to the machine running CLIProxyAPI.".into()),
-                    move |page: &mut Self, _window, cx| {
-                        let store = page.store.clone();
-                        let next = target_id.clone();
-                        store.update(cx, |store, cx| store.set_picked_machine(next, cx));
-                    },
-                    cx,
-                ));
-            }
-        } else {
+        if !has_others {
             actions.push(settings_sized_button(
                 p,
                 "accounts-cliproxy-remote-machines",
@@ -505,7 +482,9 @@ impl AccountsTab {
                 .line_height(px(18.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hsla(p.foreground))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
                 .into_any_element()
         };
         let paragraph = |text: &str| {
@@ -513,7 +492,9 @@ impl AccountsTab {
                 .text_size(px(12.5))
                 .line_height(px(18.5))
                 .text_color(hsla(p.muted))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
                 .into_any_element()
         };
         let step = |children: Vec<AnyElement>| {
@@ -554,14 +535,14 @@ impl AccountsTab {
                     .text_size(px(12.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.foreground))
-                    .child("1. Do not add Antigravity to CLIProxyAPI. Antigravity is known for banning accounts used through third-party proxies. Ghostex supports Claude and Codex hubs only, and won't start sessions on a hub that holds an Antigravity, Gemini, Vertex or AI Studio login."),
+                    .child(ghostex_i18n::tr("1. Do not add Antigravity to CLIProxyAPI. Antigravity is known for banning accounts used through third-party proxies. Ghostex supports Claude and Codex hubs only, and won't start sessions on a hub that holds an Antigravity, Gemini, Vertex or AI Studio login.")),
             )
             .child(
                 div()
                     .text_size(px(12.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.foreground))
-                    .child("2. Using 2 accounts of the same provider on the same PC is not recommended. Providers may flag or restrict subscription accounts when multiple logins of the same provider share one machine or proxy."),
+                    .child(ghostex_i18n::tr("2. Using 2 accounts of the same provider on the same PC is not recommended. Providers may flag or restrict subscription accounts when multiple logins of the same provider share one machine or proxy.")),
             )
             .into_any_element();
 
@@ -654,13 +635,13 @@ impl AccountsTab {
             step(vec![
                 heading("4. Connect Ghostex on each machine"),
                 paragraph(
-                    "Enable the CLIProxyAPI extension in Ghostex, then click Add a hub in Settings > Accounts and enter your hub address (for example http://my-server.ts.net:8317 or http://127.0.0.1:8317), your client key, and your management key. Ghostex enables session affinity automatically when you connect with a management key.",
+                    "Enable the CLIProxyAPI extension in Ghostex, then click Add a hub in Settings > Accounts > Hubs and enter your hub address (for example http://my-server.ts.net:8317 or http://127.0.0.1:8317), your client key, and your management key. Ghostex enables session affinity automatically when you connect with a management key.",
                 ),
             ]),
             step(vec![
                 heading("5. Sign in Claude and Codex accounts and route new sessions"),
                 paragraph(
-                    "Open the hub in Settings > Accounts and click Add Claude account or Add Codex account to sign in through your browser. Then open Claude rules or Codex rules and set New sessions start on to On the hub. Hub sessions automatically share your ~/.claude/CLAUDE.md, skills/, projects/, and history.jsonl.",
+                    "Open the hub in Settings > Accounts > Hubs and click Add Claude account or Add Codex account to sign in through your browser. Then go back to Accounts and set New chats start on to On the hub. Hub sessions automatically share your ~/.claude/CLAUDE.md, skills/, projects/, and history.jsonl.",
                 ),
             ]),
         ];

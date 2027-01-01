@@ -10,6 +10,10 @@ struct RemoteLeadMemory {
     send_ids: HashMap<(RemoteLeadKey, String), String>,
     /// Keyed by the link (lead, worker) that held them.
     held_reports: HashMap<(SessionKey, RemoteLeadKey), Vec<HeldThreadReport>>,
+    /// Per-peer exponential backoff after unanswered snapshot polls.
+    server_retry_at: HashMap<String, i64>,
+    server_failure_streak: HashMap<String, u32>,
+    server_recovery_epoch: HashMap<String, u64>,
 }
 
 struct RemoteLeadDelivery {
@@ -116,6 +120,9 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
     memory.held_reports.retain(|k, _| pairs.contains(k));
     memory.retry_at.retain(|k, _| pairs.contains(k));
     if links.is_empty() {
+        memory.server_retry_at.clear();
+        memory.server_failure_streak.clear();
+        memory.server_recovery_epoch.clear();
         return Vec::new();
     }
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -128,6 +135,15 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
             .or_default()
             .push(link);
     }
+    memory
+        .server_retry_at
+        .retain(|server_id, _| by_server.contains_key(server_id));
+    memory
+        .server_failure_streak
+        .retain(|server_id, _| by_server.contains_key(server_id));
+    memory
+        .server_recovery_epoch
+        .retain(|server_id, _| by_server.contains_key(server_id));
     let mut deliveries = Vec::new();
     for (server_id, server_links) in by_server {
         let Some(computer) = crate::connected_computers::find(&server_id) else {
@@ -136,6 +152,32 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
         if !computer.agent_access {
             continue;
         }
+        let current_epoch = crate::connected_computers::reachability::route_recovery_epoch(
+            &server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
+        if memory
+            .server_recovery_epoch
+            .get(&server_id)
+            .is_some_and(|seen| *seen != current_epoch)
+        {
+            memory.server_retry_at.remove(&server_id);
+            memory.server_failure_streak.remove(&server_id);
+            memory
+                .server_recovery_epoch
+                .insert(server_id.clone(), current_epoch);
+        }
+        if crate::connected_computers::reachability::in_cooldown(
+            &server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        ) || memory
+            .server_retry_at
+            .get(&server_id)
+            .is_some_and(|at| now < *at)
+        {
+            continue;
+        }
+        let started_epoch = current_epoch;
         // Only these workers (`onlySessions`); an older gxserver sends its whole snapshot.
         let only_sessions: Vec<Value> = server_links
             .iter()
@@ -150,8 +192,29 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
         });
         memory = guard;
         let Some(snapshot) = snapshot else {
+            let streak = memory
+                .server_failure_streak
+                .entry(server_id.clone())
+                .or_insert(0);
+            *streak = streak.saturating_add(1);
+            let backoff = crate::connected_computers::reachability::cooldown_for_failures(*streak);
+            memory
+                .server_retry_at
+                .insert(server_id.clone(), now_ms() + backoff.as_millis() as i64);
+            memory
+                .server_recovery_epoch
+                .insert(server_id.clone(), started_epoch);
             continue;
         };
+        let recovered_epoch = crate::connected_computers::reachability::record_success(
+            &server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
+        memory.server_retry_at.remove(&server_id);
+        memory.server_failure_streak.remove(&server_id);
+        memory
+            .server_recovery_epoch
+            .insert(server_id.clone(), recovered_epoch);
         // The peer answers `{ snapshot: { sessions: [...] } }` (as the remote coordinator
         // watcher reads it); reading `sessions` at the top found nothing, so every worker
         // looked closed.
@@ -285,7 +348,8 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                             json!({
                                 "projectId": link.project_id,
                                 "sessionId": link.session_id,
-                                "limit": 6
+                                "limit": 6,
+                                "omitPictures": true,
                             }),
                         )
                     });
@@ -293,13 +357,14 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     if memory.in_flight.contains(&remote_key) {
                         continue;
                     }
-                    let (prompt_key, summary) =
-                        chat.as_ref().map(waiting_prompt).unwrap_or_else(|| {
-                            (
-                                "remote-waiting".to_string(),
-                                "It is waiting on an answer in its chat.".to_string(),
-                            )
-                        });
+                    // Nothing says what it asks (its chat could not be read): the next pass looks again.
+                    let Some((prompt_key, summary)) = chat
+                        .as_ref()
+                        .and_then(waiting_prompt)
+                        .or_else(|| wait_without_prompt(row, chat.is_some(), None))
+                    else {
+                        continue;
+                    };
                     if link.reported_prompt_key.as_deref() != Some(prompt_key.as_str()) {
                         memory.in_flight.insert(remote_key.clone());
                         deliveries.push(RemoteLeadDelivery {
@@ -339,7 +404,8 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                             json!({
                                 "projectId": link.project_id,
                                 "sessionId": link.session_id,
-                                "limit": 12
+                                "limit": 12,
+                                "omitPictures": true,
                             }),
                         )
                     });
@@ -372,8 +438,10 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     if let Some(marker) = link.report_marker.as_deref() {
                         if !starts_with_marker(&message, marker) {
                             let _ = update_remote_lead_link(&db, &remote_key, |entry| {
-                                entry.owed_since = None;
-                                entry.observed_working = false;
+                                if entry.owed_since == link.owed_since {
+                                    entry.owed_since = None;
+                                    entry.observed_working = false;
+                                }
                                 entry.reported_message_id = msg_id.clone();
                                 entry.checked_activity_ms = act_ms;
                                 entry.reported_at = Some(crate::presentation::now_iso());
@@ -390,8 +458,10 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                             .or_default()
                             .push(HeldThreadReport::new(&message, now));
                         let _ = update_remote_lead_link(&db, &remote_key, |entry| {
-                            entry.owed_since = None;
-                            entry.observed_working = false;
+                            if entry.owed_since == link.owed_since {
+                                entry.owed_since = None;
+                                entry.observed_working = false;
+                            }
                             entry.reported_message_id = msg_id.clone();
                             entry.checked_activity_ms = act_ms;
                             entry.reported_at = Some(crate::presentation::now_iso());
@@ -523,6 +593,7 @@ async fn deliver_remote(
         let report = delivery.report;
         let msg_id = delivery.message_id;
         let act_ms = delivery.activity_ms;
+        let owed_at_send = delivery.link.owed_since.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let Ok(db) = open_gxserver_database(&settle_state.paths) else {
                 return;
@@ -539,8 +610,12 @@ async fn deliver_remote(
             }
             let _ = update_remote_lead_link(&db, &remote_key_settle, |entry| match &report {
                 LeadReport::Finished { .. } => {
-                    entry.owed_since = None;
-                    entry.observed_working = false;
+                    // CDXC:LeadLinks 2026-12-24 WHY: a task the Lead sent while this report was on its
+                    // way is still owed one; clearing it here meant its result never came back.
+                    if entry.owed_since == owed_at_send {
+                        entry.owed_since = None;
+                        entry.observed_working = false;
+                    }
                     entry.reported_prompt_key = None;
                     entry.reported_quiet_since = None;
                     entry.reported_message_id = msg_id.clone();
@@ -558,7 +633,7 @@ async fn deliver_remote(
                 LeadReport::Quiet { since, .. } => {
                     entry.reported_quiet_since = Some(*since);
                 }
-                LeadReport::HeldFlush { .. } => {}
+                LeadReport::HeldFlush { .. } | LeadReport::Unread { .. } => {}
             });
         })
         .await;

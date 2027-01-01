@@ -1,115 +1,66 @@
-//! The page window's ⋯ menu: Export page, Import answers, Open in browser and, while the page waits
-//! for answers, Snooze with its lengths in a submenu, in one menu among the window's round
-//! controls instead of a round button each.
+//! The page window's ⋯ menu: Snooze with its lengths and Dismiss while the page is on a list, Copy
+//! reference, Share link, Open in browser, and More with the rest, in one menu among the window's
+//! round controls instead of a round button each.
 //!
 //! The page is a native CEF view that nothing drawn in this window can sit above, so the menu
 //! always opens in a host window of its own (`FrostedHostKind::PageWindowMenu`) just under the ⋯
-//! button: raised glass under window glass, a solid fill otherwise, with the page's title on top
-//! and its rows in labelled sections (`more_menu_panel.rs`, CDXC:SessionChat 2026-11-25). On macOS
-//! the host window casts the menu's soft shadow (`frosted_host.rs`).
+//! button, and the panel a row opens in another beside it: raised glass under window glass, a solid
+//! fill otherwise (`more_menu_panel.rs`, which holds its rows and their order). On macOS the host
+//! window casts the menu's soft shadow (`frosted_host.rs`).
 //!
 //! CDXC:SessionChat 2026-11-13 DECISION:
 //! User: "in the desktop's floating Ghostex page window, add a ⋯ (three dots) button next to the close and minimize buttons, and move Export page, Import answers and Open externally (open in browser) into its menu instead of separate buttons. Same menu look as other Ghostex ⋯ menus." Supersedes the round Open in browser button of the 2026-11-04 DECISION in visual_page_modal.rs and the round Export button added the same day as exported pages (server/src/visual_pages/exported.rs). Since 2026-11-26 the Keep open pin sits between the ⋯ button and Hide (the user's "in live page swap pin with 3 dots button pls", the DECISION in visual_page_modal.rs `top_band`).
 //! CDXC:SessionChat 2026-11-13 DECISION:
 //! User: "add snooze to the inline page under the 3 dots menu (top). Also same, we need a snooze button for inline questions (Ghostex Forms)." Snooze is the dock's: For later with an end, the app's Snooze lengths (gx-protocol snooze.rs, gx-chat-core questions/later.rs `snooze_at`), sent to the session that published the page (gxserver's `readVisualPageSource` names it), so the page leaves the dock and the unanswered counts until gxserver brings it back, and the agent is told nothing. Snoozing closes the window. The form card's Snooze is apps/desktop/src/app/native_chat/question_form.rs.
-//! SEE-ALSO: apps/desktop/src/app/native_sidebar/menus.rs (the menu look), apps/desktop/src/app/native_chat/coordinator_board.rs `board_card_menu_panel` (the same rows in a host window), server/src/visual_pages/import.rs (Import answers).
+//! SEE-ALSO: apps/desktop/src/app/native_sidebar/menus.rs (the menu look), apps/desktop/src/app/native_chat/coordinator_board/card_menu.rs `board_card_menu_panel` (the same rows in a host window), server/src/visual_pages/import.rs (Import answers).
 
 use super::more_menu_panel::{
-    MENU_WIDTH, MenuInk, MenuLine, SUBMENU_WIDTH, first_row_top, height, menu_lines, panel,
-    snooze_lines,
+    MENU_TEXT, MORE_WIDTH, MenuInk, MenuLine, SUBMENU_WIDTH, height, menu_lines, menu_width,
+    more_lines, panel, row_actions, row_letters, row_top, snooze_lines,
 };
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::gx_store::gx_rpc;
+use crate::app::hotkeys::gpui_configured_hotkey_label;
+use crate::app::native_inbox::{PageAnswerChange, import_page_answers};
 use crate::app::window::frosted_host::{
     FrostedHostKind, hide_frosted_host, host_windows_blur, show_frosted_host,
 };
 use futures::FutureExt as _;
+use ghostex_gx_chat_core::extras::page_menu::{FIND_HOTKEY, PageAction, PageAnswer, PageOffers};
+use ghostex_gx_core::MachineId;
+use ghostex_gx_core::pending_actions::PendingActionKind;
 use ghostex_gx_protocol::snooze::{SNOOZE_CHOICES, SnoozeFor};
 use gpui::{Bounds, Context, Pixels, Window, point, px, size};
 use serde_json::json;
 use std::rc::Rc;
 
 /// Between the ⋯ button's bottom and the menu's top, and between the menu and its submenu.
+/// The ⋯ button, as `menu_press` knows it.
+pub(super) const MORE_BUTTON: &str = "visual-page-more";
 const MENU_GAP: f32 = 6.0;
 const SUBMENU_GAP: f32 = 4.0;
-/// The answers an exported page gives are at most this long (gx-chat-core `page_import.rs`).
-const ANSWERS_MAX_BYTES: u64 =
-    ghostex_gx_chat_core::questions::page_import::EXPORTED_MAX_BYTES as u64;
 
-#[derive(Clone, Copy)]
-enum MoreAction {
-    ShareLink,
-    Export,
-    Import,
-    OpenInBrowser,
-    Snooze,
-    Star,
-    CopyReference,
-    ReferenceInChat,
-    AskForChanges,
-    SkipAll,
-    WithdrawPage,
-    Theme(&'static str),
-}
-
-/// The menu's actions, in the order of the panel's rows (`more_menu_panel::menu_lines`): Snooze
-/// first while the page waits for answers.
-fn actions(
-    snooze: bool,
-    star: Option<bool>,
-    reference: (bool, bool),
-    ask_for_changes: bool,
-    skip_all: bool,
-    withdraw: bool,
-    theme: Option<&str>,
-) -> Vec<MoreAction> {
-    let mut actions = Vec::with_capacity(10);
-    if snooze {
-        actions.push(MoreAction::Snooze);
-    }
-    if star.is_some() {
-        actions.push(MoreAction::Star);
-    }
-    if reference.0 {
-        actions.push(MoreAction::CopyReference);
-    }
-    if reference.1 {
-        actions.push(MoreAction::ReferenceInChat);
-    }
-    if ask_for_changes {
-        actions.push(MoreAction::AskForChanges);
-    }
-    if skip_all {
-        actions.push(MoreAction::SkipAll);
-    }
-    if withdraw {
-        actions.push(MoreAction::WithdrawPage);
-    }
-    if theme.is_some() {
-        actions.extend([MoreAction::Theme("dark"), MoreAction::Theme("light")]);
-    }
-    actions.extend([
-        MoreAction::ShareLink,
-        MoreAction::Export,
-        MoreAction::Import,
-        MoreAction::OpenInBrowser,
-    ]);
-    actions
-}
-
-/// The open menu: where it is, its window, and whether its Snooze lengths show beside it.
+/// The open menu: where it is, its window, and which row's panel shows beside it (Snooze or More).
 #[derive(Clone, Copy)]
 pub(super) struct OpenMoreMenu {
     pub(super) frame: Bounds<Pixels>,
     pub(super) parent: gpui::AnyWindowHandle,
-    pub(super) snooze: bool,
+    pub(super) open: Option<PageAction>,
+    /// The page had the keyboard when the menu opened, so it gets it back after Escape.
+    pub(super) page_had_keys: bool,
 }
 
 impl GpuiVisualPageModalWindow {
-    /// Whether the menu offers Ask for changes: gxserver says the page can take one, or the page's
-    /// bar shows it and the window's row has no room for it.
+    /// Whether the menu offers Ask for changes: the page's bar has no room for its button, or has
+    /// none and gxserver says the page can take one.
     fn offers_ask_for_changes(&self) -> bool {
-        self.can_ask_for_changes || self.send_bar.ask_folded()
+        if self.send_bar.page_has_bar() {
+            // The page has it itself, in Send's menu; only the bar of an older gxserver's
+            // page brings it here.
+            self.send_bar.ask_folded()
+        } else {
+            self.can_ask_for_changes
+        }
     }
 
     /// Whether the menu offers Snooze: the page still waits for answers and gxserver named the
@@ -118,20 +69,19 @@ impl GpuiVisualPageModalWindow {
         self.questions_left && self.page_session.is_some()
     }
 
+    /// Whether the menu offers Dismiss: the page is still on a list and gxserver named the session
+    /// that published it.
+    fn can_dismiss(&self) -> bool {
+        self.can_withdraw && self.page_session.is_some()
+    }
+
     /// Whether the page is starred, for the menu's Star page or Unstar page; `None` (no row) until
     /// gxserver named the page's session and said.
     fn star_state(&self) -> Option<bool> {
         self.page_session.as_ref().and(self.page_starred)
     }
 
-    /// Whether the menu offers Copy reference (the page has an id) and Reference in chat (it also
-    /// knows the chat whose card opened it).
-    fn reference_rows(&self) -> (bool, bool) {
-        let copy = self.page_id.is_some();
-        (copy, copy && self.owner_chat.is_some())
-    }
-
-    /// The page's link for the chat box: `[<its title>](page:<id>)` (gx-chat-core
+    /// The page's link for Copy reference: `[<its title>](page:<id>)` (gx-chat-core
     /// `item_references.rs`, CDXC:SessionChat 2026-11-25 there).
     fn page_reference(&self) -> Option<String> {
         ghostex_gx_chat_core::transcript::item_references::page_link(
@@ -140,33 +90,49 @@ impl GpuiVisualPageModalWindow {
         )
     }
 
+    /// The rows this page has now.
+    fn menu_offers(&self) -> PageOffers {
+        PageOffers {
+            sender: self.sender.is_some(),
+            answer: self.page_answer,
+            snooze: self.can_snooze(),
+            dismiss: self.can_dismiss(),
+            ask_for_changes: self.offers_ask_for_changes(),
+            copy_reference: self.page_id.is_some(),
+            starred: self.star_state(),
+            light: self.page_theme.map(|theme| theme == "light"),
+            find: self.surface.is_some(),
+            reload: true,
+        }
+    }
+
     /// The menu's lines for this page as it is now.
     fn more_menu_lines(&self) -> Vec<MenuLine> {
-        let age = self.page_created_ms.map(|created| {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(created, |now| now.as_millis() as i64);
-            match ghostex_gx_chat_core::transcript::message_time::age_label(now, created).as_str() {
-                "now" => "just now".to_string(),
-                "yesterday" => "yesterday".to_string(),
-                label => format!("{label} ago"),
-            }
-        });
-        menu_lines(
-            &self.title,
-            age.as_deref(),
-            self.can_snooze(),
-            self.star_state(),
-            self.reference_rows(),
-            self.offers_ask_for_changes(),
-            self.send_bar.skip_all_folded(),
-            self.can_withdraw,
-            self.page_theme,
-        )
+        let mut lines = menu_lines(&self.menu_offers());
+        if let (Some(sender), Some(MenuLine::Row(row))) = (&self.sender, lines.first_mut()) {
+            sender.name_row(row, self.glass.light);
+        }
+        lines
+    }
+
+    /// The menu's size, wider for a long name of the sender's chat.
+    fn more_menu_size(&self, cx: &gpui::App) -> gpui::Size<Pixels> {
+        let lines = self.more_menu_lines();
+        let name = match lines.first() {
+            Some(MenuLine::Row(row)) if self.sender.is_some() => row.label.as_ref(),
+            _ => "",
+        };
+        let text = cx.text_system();
+        let font = text.resolve_font(&gpui::font(crate::ui_fonts::UI_FONT));
+        let name: f32 = name
+            .chars()
+            .map(|letter| f32::from(text.layout_width(font, px(MENU_TEXT), letter)))
+            .sum();
+        size(px(menu_width(name)), px(height(&lines)))
     }
 
     /// Asks the page for its theme and whether the reader may switch it (`page::READ_PAGE_THEME`),
-    /// then draws the open menu again with Dark and Light, or without them.
+    /// then draws the open menu again with the row that switches it, or without it.
     pub(super) fn read_page_theme(&mut self, cx: &mut Context<Self>) {
         let Some(surface) = self.surface.as_ref().map(|surface| surface.downgrade()) else {
             return;
@@ -200,58 +166,72 @@ impl GpuiVisualPageModalWindow {
         .detach();
     }
 
-    /// Draws the open menu again at the height of its rows (Snooze, Star page or the page's age
-    /// changed).
+    /// Draws the open menu again at the height of its rows (Snooze, Dismiss or the star changed).
     pub(super) fn refresh_more_menu(&mut self, cx: &mut Context<Self>) {
-        // Snooze or Star page may have come or gone since the menu opened: its height follows its
+        // Snooze or Dismiss may have come or gone since the menu opened: its height follows its
         // rows, so no row is cut off and no gap is left at the bottom.
-        let menu_height = px(height(&self.more_menu_lines()));
+        let size = self.more_menu_size(cx);
         if let Some(menu) = self.more_menu.as_mut() {
-            menu.frame.size.height = menu_height;
+            // Its right edge stays under the ⋯ button.
+            menu.frame = Bounds::new(
+                point(
+                    (menu.frame.right() - size.width).max(px(8.0)),
+                    menu.frame.top(),
+                ),
+                size,
+            );
             self.show_more_menu(cx);
         }
         cx.notify();
     }
 
-    /// The ⋯ button: opens the menu under it, or closes it when it is open.
+    /// The ⋯ button: opens the menu under it, or closes what it opened: the menu, or the Custom…
+    /// snooze picker that took its place.
     pub(super) fn toggle_more_menu(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.more_menu.is_some() {
-            self.close_more_menu(cx);
+        if self.more_menu.is_some() || self.snooze_popover.is_some() {
+            self.dismiss_more_menu(cx);
+            return;
+        }
+        if crate::app::window::menu_press::closed_by_this_press(MORE_BUTTON) {
             return;
         }
         let Some(button) = self.more_button.get() else {
             return;
         };
-        let lines = self.more_menu_lines();
-        let left = (button.right() - px(MENU_WIDTH)).max(px(8.0));
-        let frame = Bounds::new(
-            point(left, button.bottom() + px(MENU_GAP)),
-            size(px(MENU_WIDTH), px(height(&lines))),
-        );
+        // The page may hold the keyboard (a text box in it), and the menu's letters are read here.
+        let page_had_keys = self
+            .surface
+            .as_ref()
+            .is_some_and(|surface| surface.read(cx).has_keyboard());
+        if let Ok(root) = crate::app::helpers::cef_parent_native_view(window) {
+            crate::cef::focus_gpui_root_view(root);
+        }
+        let size = self.more_menu_size(cx);
+        let left = (button.right() - size.width).max(px(8.0));
+        let frame = Bounds::new(point(left, button.bottom() + px(MENU_GAP)), size);
         self.more_menu = Some(OpenMoreMenu {
             frame,
             parent: window.window_handle(),
-            snooze: false,
+            open: None,
+            page_had_keys,
         });
         self.show_more_menu(cx);
         self.read_page_theme(cx);
         cx.notify();
     }
 
-    /// Shows the menu (and its Snooze lengths when open) in its host windows.
+    /// Shows the menu, and the panel its Snooze or More opened, in their host windows.
     pub(super) fn show_more_menu(&mut self, cx: &mut Context<Self>) {
         let Some(menu) = self.more_menu else {
             return;
         };
-        let snooze = self.can_snooze();
-        let star = self.star_state();
-        let reference = self.reference_rows();
-        let ask_for_changes = self.offers_ask_for_changes();
-        let skip_all = self.send_bar.skip_all_folded();
-        let withdraw = self.can_withdraw;
-        let theme = self.page_theme;
         let lines = self.more_menu_lines();
-        let snooze_top = first_row_top(&lines);
+        // Taken with the lines, so a click runs the row it was on even when the rows change
+        // before the menu is drawn again.
+        let shown: Rc<[Option<PageAction>]> = row_actions(&lines).into();
+        let open = menu
+            .open
+            .and_then(|open| shown.iter().position(|row| *row == Some(open)));
         let light = self.glass.light;
         let view = cx.entity();
         show_frosted_host(
@@ -261,65 +241,19 @@ impl GpuiVisualPageModalWindow {
             None,
             Rc::new(move |_, _| {
                 let view = view.clone();
+                let shown = shown.clone();
                 panel(
                     "visual-page-more-menu",
                     menu_ink(light),
                     lines.clone(),
-                    (menu.snooze && snooze).then_some(0),
-                    Rc::new(move |index, cx| {
-                        let Some(action) = actions(
-                            snooze,
-                            star,
-                            reference,
-                            ask_for_changes,
-                            skip_all,
-                            withdraw,
-                            theme,
-                        )
-                        .get(index)
-                        .copied() else {
-                            return;
-                        };
-                        view.update(cx, |this, cx| this.run_more_action(action, cx));
-                    }),
-                )
-            }),
-            None,
-            cx,
-        );
-        if !(menu.snooze && snooze) {
-            hide_frosted_host(FrostedHostKind::PageWindowSubmenu, cx);
-            return;
-        }
-        // Beside the menu's Snooze row, on the side toward the page: the menu sits at the window's
-        // right, so its lengths open to its left.
-        // Snooze is the menu's first row: the lengths' first row lines up with it.
-        let sub_lines = snooze_lines();
-        let row_top = menu.frame.top() + px(snooze_top - first_row_top(&sub_lines));
-        let sub = Bounds::new(
-            point(
-                (menu.frame.left() - px(SUBMENU_WIDTH + SUBMENU_GAP)).max(px(8.0)),
-                row_top,
-            ),
-            size(px(SUBMENU_WIDTH), px(height(&sub_lines))),
-        );
-        let view = cx.entity();
-        show_frosted_host(
-            FrostedHostKind::PageWindowSubmenu,
-            menu.parent,
-            sub,
-            None,
-            Rc::new(move |_, _| {
-                let view = view.clone();
-                panel(
-                    "visual-page-snooze-menu",
-                    menu_ink(light),
-                    sub_lines.clone(),
+                    open,
                     None,
-                    Rc::new(move |index, cx| {
-                        view.update(cx, |this, cx| match SNOOZE_CHOICES.get(index) {
-                            Some(choice) => this.snooze_page(choice.length, cx),
-                            None => this.open_snooze_popover(sub, cx),
+                    Rc::new(move |index, alt, cx| {
+                        let action = shown.get(index).copied().flatten();
+                        view.update(cx, |this, cx| match action {
+                            Some(PageAction::OpenSender) => this.open_sender(alt, cx),
+                            Some(action) => this.run_more_action(action, cx),
+                            None => {}
                         });
                     }),
                 )
@@ -327,6 +261,107 @@ impl GpuiVisualPageModalWindow {
             None,
             cx,
         );
+        let Some((lines, frame)) = self.beside_menu(&menu) else {
+            hide_frosted_host(FrostedHostKind::PageWindowSubmenu, cx);
+            return;
+        };
+        let shown: Rc<[Option<PageAction>]> = row_actions(&lines).into();
+        let view = cx.entity();
+        show_frosted_host(
+            FrostedHostKind::PageWindowSubmenu,
+            menu.parent,
+            frame,
+            None,
+            Rc::new(move |_, _| {
+                let view = view.clone();
+                let shown = shown.clone();
+                panel(
+                    "visual-page-more-submenu",
+                    menu_ink(light),
+                    lines.clone(),
+                    None,
+                    gpui_configured_hotkey_label(FIND_HOTKEY),
+                    Rc::new(move |index, _, cx| {
+                        let action = shown.get(index).copied().flatten();
+                        view.update(cx, |this, cx| match action {
+                            Some(action) => this.run_more_action(action, cx),
+                            None => this.pick_snooze_length(index, cx),
+                        });
+                    }),
+                )
+            }),
+            None,
+            cx,
+        );
+    }
+
+    /// The panel beside the menu, its lines and where it shows, while a row that opens one is open:
+    /// on the side toward the page (the menu sits at the window's right, so to its left), its first
+    /// row level with the row that opened it.
+    fn beside_menu(&self, menu: &OpenMoreMenu) -> Option<(Vec<MenuLine>, Bounds<Pixels>)> {
+        let open = menu.open?;
+        let menu_lines = self.more_menu_lines();
+        let row = row_actions(&menu_lines)
+            .iter()
+            .position(|row| *row == Some(open))?;
+        let (lines, width) = match open {
+            PageAction::Snooze => (snooze_lines(), SUBMENU_WIDTH),
+            PageAction::More => (more_lines(&self.menu_offers()), MORE_WIDTH),
+            _ => return None,
+        };
+        let top = menu.frame.top() + px(row_top(&menu_lines, row) - row_top(&lines, 0));
+        let frame = Bounds::new(
+            point(
+                (menu.frame.left() - px(width + SUBMENU_GAP)).max(px(8.0)),
+                top,
+            ),
+            size(px(width), px(height(&lines))),
+        );
+        Some((lines, frame))
+    }
+
+    /// A press on the Snooze lengths' row `index`.
+    fn pick_snooze_length(&mut self, index: usize, cx: &mut Context<Self>) {
+        match SNOOZE_CHOICES.get(index) {
+            Some(choice) => self.snooze_page(choice.length, cx),
+            None => {
+                let beside = self.more_menu.and_then(|menu| self.beside_menu(&menu));
+                if let Some((_, lengths)) = beside {
+                    self.open_snooze_popover(lengths, cx);
+                }
+            }
+        }
+    }
+
+    /// A row's letter pressed while the menu is up: the row it is in, in the panel beside the menu
+    /// while one shows. The letters of the rows under More work before it is opened too, as they did
+    /// when those rows were in the menu itself.
+    pub(super) fn pick_more_letter(&mut self, letter: char, cx: &mut Context<Self>) {
+        let Some(menu) = self.more_menu else {
+            return;
+        };
+        let row_of = |lines: &[MenuLine]| {
+            row_letters(lines)
+                .iter()
+                .position(|row| row.is_some_and(|row| row.letter == letter))
+        };
+        let action_of = |lines: Vec<MenuLine>| {
+            row_of(&lines).and_then(|row| row_actions(&lines).get(row).copied().flatten())
+        };
+        let more = || more_lines(&self.menu_offers());
+        let action = match menu.open {
+            Some(PageAction::Snooze) if self.can_snooze() => {
+                if let Some(row) = row_of(&snooze_lines()) {
+                    self.pick_snooze_length(row, cx);
+                }
+                return;
+            }
+            Some(PageAction::More) => action_of(more()),
+            _ => action_of(self.more_menu_lines()).or_else(|| action_of(more())),
+        };
+        if let Some(action) = action {
+            self.run_more_action(action, cx);
+        }
     }
 
     /// Takes the menu and its submenu down, if they are up.
@@ -339,19 +374,38 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
-    fn run_more_action(&mut self, action: MoreAction, cx: &mut Context<Self>) {
-        if let MoreAction::Snooze = action {
-            // The Snooze row opens its lengths on a press, and a press again folds them (no chat
-            // menu opens a submenu on hover, CDXC:ContextMenus in native_chat/option_menu/render.rs).
-            if let Some(menu) = self.more_menu.as_mut() {
-                menu.snooze = !menu.snooze;
-            }
-            self.show_more_menu(cx);
-            return;
-        }
+    /// [`Self::close_more_menu`] when the reader is still on the page: a text box they were typing
+    /// in gets the keyboard back.
+    pub(super) fn dismiss_more_menu(&mut self, cx: &mut Context<Self>) {
+        let page_had_keys = self.more_menu.is_some_and(|menu| menu.page_had_keys);
         self.close_more_menu(cx);
+        if page_had_keys && let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| surface.focus());
+        }
+    }
+
+    fn run_more_action(&mut self, action: PageAction, cx: &mut Context<Self>) {
+        let page_window = self.more_menu.map(|menu| menu.parent);
         match action {
-            MoreAction::ShareLink => {
+            // The row opens its panel on a press, and a press again folds it (no chat menu opens a
+            // submenu on hover, CDXC:ContextMenus in native_chat/option_menu/render.rs).
+            PageAction::Snooze | PageAction::More => {
+                if let Some(menu) = self.more_menu.as_mut() {
+                    menu.open = (menu.open != Some(action)).then_some(action);
+                }
+                self.show_more_menu(cx);
+                return;
+            }
+            PageAction::Star
+            | PageAction::Unstar
+            | PageAction::CopyReference
+            | PageAction::Light
+            | PageAction::Dark
+            | PageAction::Reload => self.dismiss_more_menu(cx),
+            _ => self.close_more_menu(cx),
+        }
+        match action {
+            PageAction::ShareLink => {
                 if let Some(page_id) = self.page_id.clone() {
                     let title = if self.title.trim().is_empty() {
                         "Live page".to_string()
@@ -364,6 +418,7 @@ impl GpuiVisualPageModalWindow {
                             title,
                         },
                         self.remote.clone(),
+                        page_window,
                         cx,
                     );
                 } else {
@@ -382,38 +437,32 @@ impl GpuiVisualPageModalWindow {
             // {url}` (server/src/visual_pages/exported.rs `export_url`) reads a page address, and
             // refused this window's `<page>/export` as "That is not a page address", so Export
             // page in the window saved nothing for any page.
-            MoreAction::Export => {
-                let end = self.url.find(['?', '#']).unwrap_or(self.url.len());
-                let url = self.url[..end].trim_end_matches('/').to_string();
+            PageAction::Export => {
+                let url = self.page_address();
                 (self.host)(VisualPageModalCommand::ExportPage { url }, cx);
             }
-            MoreAction::OpenInBrowser => {
+            PageAction::SendToClaude => {
+                let url = self.page_address();
+                (self.host)(VisualPageModalCommand::SendToClaude { url }, cx);
+            }
+            PageAction::ExportPdf => {
+                let surface = self.surface.clone();
+                (self.host)(VisualPageModalCommand::ExportPdf { surface }, cx);
+            }
+            PageAction::OpenInBrowser => {
                 let url = self.url.clone();
                 (self.host)(VisualPageModalCommand::OpenInBrowser { url }, cx);
             }
-            MoreAction::CopyReference => {
+            PageAction::CopyReference => {
                 if let Some(link) = self.page_reference() {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
                 }
             }
-            // The page's pill at the end of the chat box of the chat that opened it; the window is
-            // put aside so the chat box is in reach.
-            MoreAction::ReferenceInChat => {
-                if let (Some(text), Some(owner)) = (self.page_reference(), self.owner_chat.clone())
-                {
-                    (self.host)(VisualPageModalCommand::ReferenceInChat { owner, text }, cx);
-                    (self.host)(VisualPageModalCommand::Hide, cx);
-                }
-            }
-            MoreAction::Import => self.import_answers(cx),
-            MoreAction::Theme(theme) => {
-                if let Some(surface) = &self.surface {
-                    let script = super::page::set_page_theme_script(theme);
-                    surface.update(cx, |surface, _| surface.execute_app_owned_script(&script));
-                }
-                self.page_theme = Some(theme);
-            }
-            MoreAction::AskForChanges => {
+            PageAction::OpenSender => self.open_sender(false, cx),
+            PageAction::TakeBack => self.change_answer(false, cx),
+            PageAction::PutBack => self.change_answer(true, cx),
+            PageAction::Import => self.import_answers(cx),
+            PageAction::AskForChanges => {
                 if let Some(surface) = &self.surface {
                     surface.update(cx, |surface, _| {
                         // The box is typed in at once.
@@ -424,52 +473,91 @@ impl GpuiVisualPageModalWindow {
                     });
                 }
             }
-            MoreAction::SkipAll => self.press_send_bar("skip", cx),
-            MoreAction::WithdrawPage => self.withdraw_page(cx),
-            MoreAction::Star => self.star_page(cx),
-            MoreAction::Snooze => {}
+            PageAction::Dismiss => self.dismiss_page(cx),
+            PageAction::Star | PageAction::Unstar => self.star_page(cx),
+            PageAction::Light | PageAction::Dark => self.switch_page_theme(cx),
+            PageAction::Reload => self.reload_page(cx),
+            // The field takes the keyboard, so the menu does not give it back to the page.
+            PageAction::Find => self.open_find(cx),
+            PageAction::Snooze | PageAction::More => {}
         }
     }
 
-    /// Withdraws the page right away (reversible for 10 seconds from the chat's Undo toast or
-    /// Recent row), then closes this window.
-    fn withdraw_page(&mut self, cx: &mut Context<Self>) {
+    /// The page's address without what the window adds to it.
+    fn page_address(&self) -> String {
+        let end = self.url.find(['?', '#']).unwrap_or(self.url.len());
+        self.url[..end].trim_end_matches('/').to_string()
+    }
+
+    /// Turns the page light, or dark again.
+    fn switch_page_theme(&mut self, cx: &mut Context<Self>) {
+        let Some(theme) = self.page_theme else {
+            return;
+        };
+        let theme = if theme == "light" { "dark" } else { "light" };
+        if let Some(surface) = &self.surface {
+            let script = super::page::set_page_theme_script(theme);
+            surface.update(cx, |surface, _| surface.execute_app_owned_script(&script));
+        }
+        self.page_theme = Some(theme);
+    }
+
+    /// Dismisses the page as its Inbox row's Dismiss does (gx-chat-core `extras/inbox_menu.rs`),
+    /// then closes this window: gxserver takes it out of every chat that shows it, and Recent keeps
+    /// it for a day with Mark as unread.
+    fn dismiss_page(&mut self, cx: &mut Context<Self>) {
+        let (Some(page_id), Some((project_id, session_id))) =
+            (self.page_id.clone(), self.page_session.clone())
+        else {
+            return;
+        };
+        // Saved first, so the page keeps what the reader picked for when it comes back.
+        self.flush_draft(cx);
+        self.hand_over_and_close(
+            PendingActionKind::PageDismiss,
+            "/api/answerSessionChatPrompt",
+            json!({
+                "kind": "questionRemove",
+                "questionId": page_id,
+                "dismissed": true,
+                "projectId": project_id,
+                "sessionId": session_id,
+            }),
+            cx,
+        );
+    }
+
+    /// Queues what the menu asks the page's gxserver for and closes this window right away; the
+    /// queue tries again on its own and says so in the sidebar when it really failed.
+    fn hand_over_and_close(
+        &mut self,
+        kind: PendingActionKind,
+        route: &str,
+        body: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
         let Some(page_id) = self.page_id.clone() else {
             return;
         };
-        self.flush_draft(cx);
-        let remote = self.remote.clone();
+        let machine_id = self.remote.as_ref().map(|remote| remote.machine_id.clone());
+        crate::app::pending_actions::enqueue_page_menu_call(
+            kind,
+            &page_id,
+            self.title.clone(),
+            machine_id,
+            route,
+            &body,
+            cx,
+        );
         let own_window = self.window_handle;
         cx.spawn(async move |this, cx| {
-            let answer = gx_rpc(
-                remote,
-                "/api/withdrawVisualPage",
-                json!({ "pageId": page_id }),
-            )
-            .await;
-            match answer {
-                Ok(_) => {
-                    super::fade_out_and_close(this, own_window, cx).await;
-                }
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        (this.host)(
-                            VisualPageModalCommand::Notice {
-                                level: "warning",
-                                title: "Could not withdraw page".to_string(),
-                                message: error.message,
-                            },
-                            cx,
-                        );
-                    });
-                }
-            }
+            super::fade_out_and_close(this, own_window, cx).await;
         })
         .detach();
     }
 
     /// Stars the page in the chat of the session that published it, or takes its star off (every
-    /// version of its file, server/src/session_chat_open_questions.rs `set_starred`). The menu
+    /// version of its file, server/src/session_chat_open_questions/starred_pages.rs `set_starred`). The menu
     /// reads the new state at once; a refusal puts it back and says why.
     fn star_page(&mut self, cx: &mut Context<Self>) {
         let (Some(page_id), Some((project_id, session_id)), Some(starred)) = (
@@ -530,103 +618,75 @@ impl GpuiVisualPageModalWindow {
         if let Some(params) = request.as_object_mut() {
             length.write(params, chrono::Utc::now().timestamp_millis());
         }
-        let remote = self.remote.clone();
         // Saved first, so the page keeps what the reader picked for when it comes back.
         self.flush_draft(cx);
-        cx.spawn(async move |this, cx| {
-            let answer = gx_rpc(remote, "/api/answerSessionChatPrompt", request).await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(_) => (this.host)(VisualPageModalCommand::Close, cx),
-                Err(error) => (this.host)(
-                    VisualPageModalCommand::Notice {
-                        level: "warning",
-                        title: "The page was not snoozed".to_string(),
-                        message: error.message,
-                    },
-                    cx,
-                ),
-            });
-        })
-        .detach();
+        self.hand_over_and_close(
+            PendingActionKind::PageSnooze,
+            "/api/answerSessionChatPrompt",
+            request,
+            cx,
+        );
     }
 
-    /// Import answers: the `.json` an exported copy of a page gave goes to the page's gxserver
-    /// (`/api/importVisualPageAnswers`), which sends the agent the page's answers message and marks
-    /// it answered; this page then reloads to show it.
-    fn import_answers(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import answers".into()),
-        });
-        let remote = self.remote.clone();
-        let remote_page = remote.is_some();
-        let own_page = self.page_id.clone();
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let text = std::fs::metadata(&path)
-                .ok()
-                .filter(|metadata| metadata.len() <= ANSWERS_MAX_BYTES)
-                .and_then(|_| std::fs::read_to_string(&path).ok());
-            let outcome = match text {
-                None => Err("The file could not be read, or is too large to be answers.".to_string()),
-                Some(text) => gx_rpc(
-                    remote,
-                    "/api/importVisualPageAnswers",
-                    json!({ "exported": text }),
-                )
-                .await
-                .map_err(|error| {
-                    // A computer with an older Ghostex has no import (404, unknown endpoint).
-                    let lower = error.message.to_ascii_lowercase();
-                    if remote_page
-                        && (lower.contains("not found")
-                            || lower.contains("unknown")
-                            || lower.contains("404")
-                            || lower.contains("importvisualpageanswers"))
-                    {
-                        "Update Ghostex on the page's computer to import answers.".to_string()
-                    } else if error.message.contains("projectId") {
-                        "These answers are for a page this computer doesn't know. Drop the file on the chat box instead.".to_string()
-                    } else {
-                        error.message
-                    }
-                }),
-            };
-            let _ = this.update(cx, |this, cx| match outcome {
-                Ok(result) => {
-                    let title = result["title"].as_str().unwrap_or("the page").to_string();
-                    let (level, message) = match result["error"].as_str() {
-                        Some(error) => ("warning", format!("Answers to \"{title}\" were imported. {error}")),
-                        None => ("success", format!("Answers to \"{title}\" were sent to the agent.")),
-                    };
-                    (this.host)(
-                        VisualPageModalCommand::Notice {
-                            level,
-                            title: "Answers imported".to_string(),
-                            message,
+    /// Take back answer, or Put answer back: the page is open again with everything the reader
+    /// picked and wrote, or answered as it was, and shows that at once.
+    fn change_answer(&mut self, put_back: bool, cx: &mut Context<Self>) {
+        let (Some(page_id), Some(app)) = (
+            self.page_id.clone(),
+            crate::app::pending_actions::first_app(cx),
+        ) else {
+            return;
+        };
+        // What the reader changed is kept for when they take it back again.
+        self.flush_draft(cx);
+        let change = PageAnswerChange {
+            page_id,
+            machine: match &self.remote {
+                Some(remote) => MachineId::Remote(remote.machine_id.clone()),
+                None => MachineId::Local,
+            },
+            remote: self.remote.clone(),
+            put_back,
+            in_inbox: false,
+            run_item: None,
+        };
+        let this = cx.weak_entity();
+        let then = move |landed: bool, cx: &mut gpui::App| {
+            if landed {
+                let _ = this.update(cx, |this, cx| {
+                    this.note_answer_state(
+                        if put_back {
+                            PageAnswer::Sent
+                        } else {
+                            PageAnswer::TakenBack
                         },
                         cx,
-                    );
-                    // This page took the answers: reload it so it shows them.
-                    if own_page.is_some() && result["pageId"].as_str() == own_page.as_deref() {
-                        this.reload_page(cx);
-                    }
-                }
-                Err(message) => (this.host)(
+                    )
+                });
+            }
+        };
+        app.update(cx, |app, cx| app.change_page_answer(change, then, cx));
+    }
+
+    /// Import answers; this page then reloads to show them.
+    fn import_answers(&mut self, cx: &mut Context<Self>) {
+        let imported = import_page_answers(self.remote.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            let Some(imported) = imported.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                (this.host)(
                     VisualPageModalCommand::Notice {
-                        level: "warning",
-                        title: "Answers not imported".to_string(),
-                        message,
+                        level: imported.level,
+                        title: imported.title.to_string(),
+                        message: imported.message,
                     },
                     cx,
-                ),
+                );
+                if this.page_id.is_some() && imported.page_id == this.page_id {
+                    this.reload_page(cx);
+                }
             });
         })
         .detach();
@@ -647,6 +707,7 @@ pub(super) fn menu_ink(light: bool) -> MenuInk {
     let frosted = host_windows_blur();
     if light {
         MenuInk {
+            light,
             foreground: gpui::rgb(0x18181b).into(),
             muted: gpui::rgb(0x71717b).into(),
             icon: gpui::rgb(0x3f3f46).into(),
@@ -662,6 +723,7 @@ pub(super) fn menu_ink(light: bool) -> MenuInk {
         }
     } else {
         MenuInk {
+            light,
             foreground: gpui::rgb(0xf4f4f5).into(),
             muted: gpui::rgb(0xa6a6ae).into(),
             icon: gpui::rgb(0xd4d4d8).into(),

@@ -2,14 +2,14 @@
 <!--
   The phone's chat core, running as WebAssembly in the app's hidden WebView
   (docs/2026-10-23/mobile-ota/webview-core/PLAN.md). This file is the template: `cargo xtask
-  build-mobile-chat-wasm` fills in the wasm (base64) and writes
+  build-mobile-chat-wasm` fills in the gzipped wasm (base64) and writes
   apps/mobile/app/assets/chat-core/chat-core.html. One self-contained file, because expo-updates
   stores assets flat by hash (a page cannot load a sibling file) and fetch cannot read file://.
 
   Protocol (every message is one JSON text):
 
   Page to host, through window.ReactNativeWebView.postMessage:
-    {"type":"ready","version":"gx-chat-wasm 0.1.0","wasmBytes":N,"instantiateMs":N}
+    {"type":"ready","version":"gx-chat-wasm 0.1.0","wasmBytes":N,"instantiateMs":N,"decompressor":"stream"|"js","streamError"?: "..."}
     {"type":"failed","error":"..."}     the wasm could not start; nothing else will be answered
     {"type":"crashed","error":"..."}    the wasm trapped (a core panicked; wasm cannot unwind).
                                         Every core in it is gone: reload the page and rebuild.
@@ -91,7 +91,7 @@
 <script>
 (function () {
   'use strict';
-  var WASM_BASE64 = '__GX_CHAT_CORE_WASM_BASE64__';
+  var WASM_GZIP_BASE64 = '__GX_CHAT_CORE_WASM_GZIP_BASE64__';
   var ERROR_PREFIX = '{"error":';
   var encoder = new TextEncoder();
   var decoder = new TextDecoder();
@@ -276,35 +276,328 @@
     return out;
   }
 
+  // Decompresses the inlined gzipped wasm directly via DecompressionStream('gzip') (supported on
+  // iOS 16.4 WebKit and Android WebView 80+, matching the app's floor) without Response/Blob
+  // file:// quirks. Reads and writes run concurrently so backpressure never stalls.
+  function gunzipStream(compressed) {
+    if (typeof DecompressionStream !== 'function') {
+      return Promise.reject(new Error('DecompressionStream is not available in this WebView.'));
+    }
+    try {
+      var stream = new DecompressionStream('gzip');
+      var writer = stream.writable.getWriter();
+      var writeDone = writer.write(compressed).then(function () { return writer.close(); });
+      var reader = stream.readable.getReader();
+      var chunks = [];
+      var total = 0;
+      function pump() {
+        return reader.read().then(function (step) {
+          if (step.done) return;
+          chunks.push(step.value);
+          total += step.value.byteLength;
+          return pump();
+        });
+      }
+      return Promise.all([pump(), writeDone]).then(function () {
+        var out = new Uint8Array(total);
+        var offset = 0;
+        for (var i = 0; i < chunks.length; i++) {
+          out.set(chunks[i], offset);
+          offset += chunks[i].byteLength;
+        }
+        return out;
+      });
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
+  // CDXC:SessionChat 2026-12-27 WHY: The embedded wasm ships gzip-compressed to cut OTA and app
+  // size, and DecompressionStream('gzip') is fast on modern WebKit and Chromium, but a WebView
+  // where DecompressionStream is missing or broken must never leave chats unable to open. This
+  // self-contained RFC 1952/1951 fallback (~2.5 KB gzipped) runs only when DecompressionStream
+  // fails, keeping the fast path untouched while guaranteeing the page still unpacks.
+  function gunzipJs(src) {
+    if (src.length < 18 || src[0] !== 0x1f || src[1] !== 0x8b || src[2] !== 8) {
+      throw new Error('Not a gzip DEFLATE stream.');
+    }
+    var flg = src[3];
+    if ((flg & 0xe0) !== 0) throw new Error('Unsupported gzip flags.');
+    var end = src.length - 8;
+    var pos = 10;
+    if (flg & 4) {
+      if (pos + 2 > end) throw new Error('Truncated gzip extra header.');
+      pos += 2 + (src[pos] | (src[pos + 1] << 8));
+    }
+    if (flg & 8) { while (pos < end && src[pos] !== 0) pos++; pos++; }
+    if (flg & 16) { while (pos < end && src[pos] !== 0) pos++; pos++; }
+    if (flg & 2) pos += 2;
+    if (pos > end) throw new Error('Truncated gzip header.');
+
+    var expectedCrc = (src[end] | (src[end + 1] << 8) | (src[end + 2] << 16) | (src[end + 3] << 24)) >>> 0;
+    var expectedSize = (src[end + 4] | (src[end + 5] << 8) | (src[end + 6] << 16) | (src[end + 7] << 24)) >>> 0;
+
+    var bitBuf = 0;
+    var bitLen = 0;
+    var bytePos = pos;
+
+    function bits(n) {
+      if (n === 0) return 0;
+      while (bitLen < n) {
+        if (bytePos >= end) throw new Error('Truncated deflate stream.');
+        bitBuf |= src[bytePos++] << bitLen;
+        bitLen += 8;
+      }
+      var v = bitBuf & ((1 << n) - 1);
+      bitBuf >>>= n;
+      bitLen -= n;
+      return v;
+    }
+
+    function alignByte() {
+      var drop = bitLen & 7;
+      bitBuf >>>= drop;
+      bitLen -= drop;
+      bytePos -= bitLen >> 3;
+      bitBuf = 0;
+      bitLen = 0;
+    }
+
+    function buildHuffman(lengths, count) {
+      var blCount = new Int32Array(16);
+      var maxBits = 0;
+      var i;
+      for (i = 0; i < count; i++) {
+        var l = lengths[i];
+        if (l < 0 || l > 15) throw new Error('Invalid Huffman bit length.');
+        if (l > 0) {
+          blCount[l]++;
+          if (l > maxBits) maxBits = l;
+        }
+      }
+      if (maxBits === 0) return { table: new Int32Array(1), max: 0, mask: 0 };
+      var left = 1;
+      for (i = 1; i <= maxBits; i++) {
+        left = (left << 1) - blCount[i];
+        if (left < 0) throw new Error('Oversubscribed Huffman table.');
+      }
+      var nextCode = new Int32Array(16);
+      var code = 0;
+      for (i = 1; i <= maxBits; i++) {
+        code = (code + blCount[i - 1]) << 1;
+        nextCode[i] = code;
+      }
+      var size = 1 << maxBits;
+      var table = new Int32Array(size);
+      for (i = 0; i < count; i++) {
+        var len = lengths[i];
+        if (len === 0) continue;
+        var c = nextCode[len]++;
+        var rev = 0;
+        for (var b = 0; b < len; b++) {
+          rev = (rev << 1) | (c & 1);
+          c >>>= 1;
+        }
+        var entry = (i << 4) | len;
+        var step = 1 << len;
+        for (var idx = rev; idx < size; idx += step) table[idx] = entry;
+      }
+      return { table: table, max: maxBits, mask: size - 1 };
+    }
+
+    function readSym(huff) {
+      while (bitLen < huff.max && bytePos < end) {
+        bitBuf |= src[bytePos++] << bitLen;
+        bitLen += 8;
+      }
+      var entry = huff.table[bitBuf & huff.mask];
+      var len = entry & 15;
+      if (len === 0 || len > bitLen) throw new Error('Invalid deflate Huffman code.');
+      bitBuf >>>= len;
+      bitLen -= len;
+      return entry >>> 4;
+    }
+
+    var fixedLitLens = new Uint8Array(288);
+    var fi;
+    for (fi = 0; fi < 144; fi++) fixedLitLens[fi] = 8;
+    for (; fi < 256; fi++) fixedLitLens[fi] = 9;
+    for (; fi < 280; fi++) fixedLitLens[fi] = 7;
+    for (; fi < 288; fi++) fixedLitLens[fi] = 8;
+    var fixedLit = null;
+    var fixedDist = null;
+
+    var LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+    var LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+    var DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+    var DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+    var CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+    var maxInitialCap = Math.min(134217728, Math.max(src.length * 6, 65536));
+    var cap = expectedSize > 0 && expectedSize <= maxInitialCap ? expectedSize : 65536;
+    var out = new Uint8Array(cap);
+    var outPos = 0;
+
+    function grow(need) {
+      var next = out.length || 65536;
+      while (next < need) next = Math.min(next * 2, Math.max(need, next + 8388608));
+      var grown = new Uint8Array(next);
+      grown.set(out.subarray(0, outPos));
+      out = grown;
+    }
+
+    var bfinal = 0;
+    while (!bfinal) {
+      bfinal = bits(1);
+      var btype = bits(2);
+      if (btype === 0) {
+        alignByte();
+        if (bytePos + 4 > end) throw new Error('Truncated stored deflate block.');
+        var slen = src[bytePos] | (src[bytePos + 1] << 8);
+        var nlen = src[bytePos + 2] | (src[bytePos + 3] << 8);
+        bytePos += 4;
+        if (((slen ^ nlen) & 0xffff) !== 0xffff) throw new Error('Corrupt stored deflate block length.');
+        if (bytePos + slen > end) throw new Error('Truncated stored deflate block data.');
+        if (outPos + slen > out.length) grow(outPos + slen);
+        out.set(src.subarray(bytePos, bytePos + slen), outPos);
+        bytePos += slen;
+        outPos += slen;
+      } else if (btype === 1 || btype === 2) {
+        var litHuff;
+        var distHuff;
+        if (btype === 1) {
+          if (fixedLit === null) {
+            fixedLit = buildHuffman(fixedLitLens, 288);
+            var fixedDistLens = new Uint8Array(32);
+            fixedDistLens.fill(5);
+            fixedDist = buildHuffman(fixedDistLens, 32);
+          }
+          litHuff = fixedLit;
+          distHuff = fixedDist;
+        } else {
+          var hlit = bits(5) + 257;
+          var hdist = bits(5) + 1;
+          var hclen = bits(4) + 4;
+          if (hlit > 286 || hdist > 32) throw new Error('Invalid dynamic deflate header.');
+          var clLens = new Uint8Array(19);
+          for (var ci = 0; ci < hclen; ci++) clLens[CL_ORDER[ci]] = bits(3);
+          var clHuff = buildHuffman(clLens, 19);
+          var totalLens = hlit + hdist;
+          var lengths = new Uint8Array(totalLens);
+          var li = 0;
+          while (li < totalLens) {
+            var sym = readSym(clHuff);
+            if (sym < 16) {
+              lengths[li++] = sym;
+            } else if (sym === 16) {
+              if (li === 0) throw new Error('Invalid deflate repeat code.');
+              var rep16 = 3 + bits(2);
+              if (li + rep16 > totalLens) throw new Error('Deflate code lengths overflow.');
+              var prev = lengths[li - 1];
+              while (rep16--) lengths[li++] = prev;
+            } else if (sym === 17) {
+              var rep17 = 3 + bits(3);
+              if (li + rep17 > totalLens) throw new Error('Deflate code lengths overflow.');
+              li += rep17;
+            } else if (sym === 18) {
+              var rep18 = 11 + bits(7);
+              if (li + rep18 > totalLens) throw new Error('Deflate code lengths overflow.');
+              li += rep18;
+            } else {
+              throw new Error('Invalid deflate code-length symbol.');
+            }
+          }
+          litHuff = buildHuffman(lengths.subarray(0, hlit), hlit);
+          distHuff = buildHuffman(lengths.subarray(hlit, totalLens), hdist);
+        }
+
+        for (;;) {
+          var code = readSym(litHuff);
+          if (code < 256) {
+            if (outPos >= out.length) grow(outPos + 1);
+            out[outPos++] = code;
+          } else if (code === 256) {
+            break;
+          } else if (code <= 285) {
+            var lenIdx = code - 257;
+            var copyLen = LEN_BASE[lenIdx] + bits(LEN_EXTRA[lenIdx]);
+            var distSym = readSym(distHuff);
+            if (distSym > 29) throw new Error('Invalid deflate distance code.');
+            var dist = DIST_BASE[distSym] + bits(DIST_EXTRA[distSym]);
+            if (dist > outPos) throw new Error('Deflate distance past start of output.');
+            if (outPos + copyLen > out.length) grow(outPos + copyLen);
+            for (var k = 0; k < copyLen; k++) {
+              out[outPos + k] = out[outPos - dist + k];
+            }
+            outPos += copyLen;
+          } else {
+            throw new Error('Invalid deflate literal/length code.');
+          }
+        }
+      } else {
+        throw new Error('Invalid deflate block type.');
+      }
+    }
+
+    var result = outPos === out.length ? out : out.subarray(0, outPos);
+    if ((outPos >>> 0) !== expectedSize) throw new Error('Gzip size mismatch.');
+
+    var crcTable = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var j = 0; j < 8; j++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[n] = c >>> 0;
+    }
+    var crc = 0xffffffff;
+    for (var p = 0; p < result.length; p++) crc = crcTable[(crc ^ result[p]) & 0xff] ^ (crc >>> 8);
+    if (((crc ^ 0xffffffff) >>> 0) !== expectedCrc) throw new Error('Gzip CRC32 mismatch.');
+    return result;
+  }
+
+  function gunzip(compressed) {
+    return gunzipStream(compressed).then(
+      function (module) {
+        return { module: module, decompressor: 'stream', streamError: null };
+      },
+      function (streamError) {
+        var reason = String((streamError && streamError.message) || streamError);
+        var module = gunzipJs(compressed);
+        return { module: module, decompressor: 'js', streamError: reason };
+      }
+    );
+  }
+
   window.gxChatCore = { receive: receive };
   window.addEventListener('message', onMessageEvent);
   document.addEventListener('message', onMessageEvent);
 
   var started = Date.now();
-  var module;
+  var compressed;
   try {
-    module = decodeBase64(WASM_BASE64);
+    compressed = decodeBase64(WASM_GZIP_BASE64);
   } catch (error) {
     post(JSON.stringify({ type: 'failed', error: 'The page carries no wasm: ' + String(error) }));
     return;
   }
-  WebAssembly.instantiate(module, {}).then(
-    function (result) {
+  gunzip(compressed).then(function (unpacked) {
+    return WebAssembly.instantiate(unpacked.module, {}).then(function (result) {
       wasm = result.instance.exports;
       var seed = new Uint32Array(2);
       crypto.getRandomValues(seed);
       wasm.gx_seed(seed[0], seed[1]);
-      post(JSON.stringify({
+      var ready = {
         type: 'ready',
         version: take(wasm.gx_version()),
-        wasmBytes: module.length,
+        wasmBytes: unpacked.module.length,
         instantiateMs: Date.now() - started,
-      }));
-    },
-    function (error) {
-      post(JSON.stringify({ type: 'failed', error: String((error && error.message) || error) }));
-    }
-  );
+        decompressor: unpacked.decompressor,
+      };
+      if (unpacked.streamError !== null) ready.streamError = unpacked.streamError;
+      post(JSON.stringify(ready));
+    });
+  }).catch(function (error) {
+    post(JSON.stringify({ type: 'failed', error: String((error && error.message) || error) }));
+  });
 })();
 </script>
 </body>

@@ -53,9 +53,12 @@ pub(crate) struct SetupState {
 }
 
 impl SetupState {
-    /// The clock has to come back (the helper install's deadline).
-    pub(crate) fn waiting(&self) -> bool {
-        matches!(self.phase, Phase::Hooks { .. })
+    /// When the clock has to come back (the helper install's deadline).
+    pub(crate) fn due(&self) -> Option<Instant> {
+        match self.phase {
+            Phase::Hooks { deadline } => Some(deadline),
+            _ => None,
+        }
     }
 
     pub(crate) fn failed(&self) -> bool {
@@ -77,6 +80,23 @@ fn row_key(agent_id: &str) -> String {
 }
 
 impl GpuiOnboardingWindow {
+    /// A first setup is done: the installed agents it did not pick are turned off for new chats, as
+    /// Settings > Agents turns one off. A setup opened again leaves the user's agents alone.
+    pub(super) fn turn_off_unpicked_agents(&mut self, cx: &mut Context<Self>) {
+        if !self.first_run || matches!(self.screen, Screen::Welcome | Screen::Look | Screen::Pick) {
+            return;
+        }
+        let unpicked: Vec<String> = self
+            .agents
+            .iter()
+            .filter(|agent| agent.installed && !self.picked.contains(&agent.agent_id))
+            .map(|agent| agent.agent_id.clone())
+            .collect();
+        if !unpicked.is_empty() {
+            self.send(OnboardingCommand::DisableAgents(unpicked), cx);
+        }
+    }
+
     /// Next on Pick your agents.
     pub(super) fn start_setup(&mut self, cx: &mut Context<Self>) {
         let Some((first, rest)) = self.picked.split_first() else {
@@ -182,7 +202,7 @@ impl GpuiOnboardingWindow {
         self.setup.phase = Phase::Idle;
         // Nothing to sign in to when every picked agent was left out.
         let next = if self.sign_in_agents().is_empty() {
-            Screen::Integrations
+            self.after_agents()
         } else {
             Screen::SignIn
         };

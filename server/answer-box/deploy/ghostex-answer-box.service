@@ -1,0 +1,37 @@
+# Ghostex's answer box (share.ghostex.dev/answers/), behind Caddy on the box of the share relay and the push relay.
+# Install: /opt/ghostex-answer-box/ghostex-answer-box and this file. systemd makes the user and
+# /var/lib/ghostex-answer-box, the only folder the program can write to.
+[Unit]
+Description=Ghostex answer box
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/ghostex-answer-box/ghostex-answer-box --listen 127.0.0.1:58820 --dir /var/lib/ghostex-answer-box --behind-proxy --max-total-mb 1024
+DynamicUser=yes
+StateDirectory=ghostex-answer-box
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+MemoryMax=128M
+CPUQuota=50%
+IOWeight=20
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

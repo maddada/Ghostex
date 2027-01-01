@@ -7,6 +7,7 @@ open_string_enum! {
     CloudProviderId {
         Instabox => "instabox",
         Boat => "boat",
+        Agent37 => "agent37",
         Local => "local",
     }
 }
@@ -17,6 +18,7 @@ impl CloudProviderId {
         match self {
             Self::Instabox => "Instabox",
             Self::Boat => "Boat",
+            Self::Agent37 => "Agent 37",
             Self::Local => "Local (Docker)",
             Self::Other(value) => value.as_str(),
         }
@@ -157,7 +159,7 @@ impl CloudBoxBootStep {
     /// The card's line text.
     pub fn label(&self) -> &str {
         match self {
-            Self::CheckCap => "Checking your spending cap",
+            Self::CheckCap => "Checking your spending limit",
             Self::Create => "Starting the box",
             Self::Boot => "Starting Ghostex on the box",
             Self::Secrets => "Sending logins and secrets",

@@ -59,7 +59,7 @@ pub enum ReferenceKind {
     Comment,
     /// Another agent session, `[<title>](<Global Ref>)` (`transcript/session_mentions.rs`).
     Session,
-    /// A coordinator board item, `[<title>](board:B4)` (`extras/coordinator_board.rs`).
+    /// A coordinator board item, `[<title>](board:B4)` (`extras/coordinator_board/`).
     Board,
     /// What a Reply in chat box answers, `[<title>](answering:W7.Q12)`
     /// (`questions/answer_pills.rs`).
@@ -519,7 +519,7 @@ fn is_word_byte(byte: u8) -> bool {
 }
 
 /// `value.replace(/:\d+(?::\d+)?$/, '')`.
-fn without_position(value: &str) -> &str {
+pub(crate) fn without_position(value: &str) -> &str {
     let trimmed = strip_digit_group(value);
     match trimmed {
         Some(rest) => strip_digit_group(rest).unwrap_or(rest),

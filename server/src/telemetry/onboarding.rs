@@ -104,6 +104,12 @@ pub fn note_started() {
     }
 }
 
+/// First-run onboarding started on this gxserver (the gate releases its hold on
+/// `completed` and `skipped` before it asks this).
+pub(super) fn started_in_this_process() -> bool {
+    lock().started_at.is_some()
+}
+
 /// Claims `milestone` for this install: true exactly once, while the funnel is
 /// open. The caller captures the event only when this returns true.
 pub fn claim(milestone: &'static str) -> bool {

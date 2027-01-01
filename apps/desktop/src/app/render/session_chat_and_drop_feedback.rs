@@ -18,11 +18,18 @@ use gpui::relative;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::indicator_animation::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::window_art::pane_ground;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::native_sidebar::drag::SidebarDrag;
 use crate::app::window::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
-use crate::*;
 
 impl GhostexGpuiApp {
     /// CDXC:SessionChat 2026-09-21 WHY:
@@ -181,7 +188,7 @@ impl GhostexGpuiApp {
                 .min_h_0()
                 .items_center()
                 .justify_center()
-                .bg(glass_clear(gpui_session_chat_background_color()))
+                .bg(pane_ground(gpui_session_chat_background_color()))
                 .child(
                     v_flex()
                         .max_w(px(WORKSPACE_STATE_PLACEHOLDER_MAX_WIDTH))
@@ -204,20 +211,23 @@ impl GhostexGpuiApp {
                                     .flex().items_center().gap(px(8.0))
                                     .map(|this| {
                                         let labelled = !progress.indicator.is_empty() && progress.indicator != "-";
-                                        let size = if labelled { 19.2 } else { 18.0 };
-                                        this.child(
-                                            div().relative().size(px(size)).flex().items_center().justify_center().flex_shrink_0()
-                                                .child(gpui::svg().path(workspace_tab_agent_icon_path(progress.provider).unwrap())
-                                                    .absolute().top_0().left_0().size(px(size))
-                                                    .text_color(gpui::rgb(if progress.provider == "claude" { 0xd97757 } else { 0xffffff }))
-                                                    .when(labelled, |this| this.opacity(0.3)))
-                                                .when(labelled, |this| {
-                                                    this.child(div().relative()
-                                                        .text_color(if progress.provider == "codex" { gpui::rgb(0x7db8fb).into() } else { workspace_terminal_placeholder_message_color() })
-                                                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_MARK)).line_height(px(9.9)).font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD).child(progress.indicator.clone()))
-                                                }),
-                                        )
+                                        let logo = |size: f32| gpui::svg()
+                                            .path(workspace_tab_agent_icon_path(progress.provider).unwrap())
+                                            .size(px(size))
+                                            .flex_shrink_0()
+                                            .text_color(gpui::rgb(if progress.provider == "claude" { 0xd97757 } else { 0xffffff }));
+                                        this.child(if labelled {
+                                            crate::app::window::native_modal_kit::lettered_mark(
+                                                logo(crate::app::window::native_modal_kit::LETTERED_MARK_SIZE),
+                                                progress.indicator.clone(),
+                                                if progress.provider == "codex" { gpui::rgb(0x7db8fb).into() } else { workspace_terminal_placeholder_message_color() },
+                                                ACCOUNT_INDICATOR_FONT_FAMILY,
+                                                1.0,
+                                            )
+                                            .into_any_element()
+                                        } else {
+                                            logo(18.0).into_any_element()
+                                        })
                                     })
                                     .child(message.clone()),
                             )
@@ -312,7 +322,8 @@ impl GhostexGpuiApp {
                         return;
                     }
                     this.focus_agents_pane(pane_id, cx);
-                    if !this.claude_cloud_chat_page_expected(session_id)
+                    if this.start_failure_in_tab(session_id).is_none()
+                        && !this.claude_cloud_chat_page_expected(session_id)
                         && this
                             .native_chat_view_for_shell_session(session_id)
                             .is_none()

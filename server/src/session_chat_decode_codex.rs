@@ -2,6 +2,7 @@ use serde_json::{Map, Value};
 
 use crate::session_chat::*;
 use crate::session_chat_decode_claude::{claude_content_block, claude_content_blocks};
+use crate::session_chat_sounds::{codex_call_sounds, tool_result_sounds, SoundsOf};
 
 const CODEX_EVENT_TURN_STARTED: &str = "task_started";
 const CODEX_EVENT_TURN_COMPLETE: &str = "task_complete";
@@ -11,18 +12,52 @@ const CODEX_EVENT_TURN_ABORTED: &str = "turn_aborted";
 pub(crate) const CODEX_COMMAND_EXIT_PREFIX: &str = "<system-reminder>Command exited with code ";
 
 /// A Codex rollout line as a chat row; a continued import's first message shows without its
-/// handover lead-in (chat_import/continued.rs).
+/// handover lead-in (chat_import/continued.rs). Skips saving inline tool pictures.
 pub fn decode_codex_transcript_line(line: &str, fallback_id: &str) -> Option<SessionChatMessage> {
-    decode_codex_transcript_line_raw(line, fallback_id)
-        .map(crate::chat_import::continued::hide_lead_in)
+    decode_codex_transcript_line_with_pictures(line, fallback_id, DecodePictures::Skip)
+}
+
+/// [`decode_codex_transcript_line`] saving inline tool pictures to `<data>/i/` (opened chats).
+pub fn decode_codex_transcript_line_saving_pictures(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_codex_transcript_line_with_pictures(line, fallback_id, DecodePictures::Save)
+}
+
+/// [`decode_codex_transcript_line`] resolving only already-saved `<data>/i/` pictures.
+pub fn decode_codex_transcript_line_existing_pictures(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_codex_transcript_line_with_pictures(line, fallback_id, DecodePictures::ExistingOnly)
+}
+
+fn decode_codex_transcript_line_with_pictures(
+    line: &str,
+    fallback_id: &str,
+    pictures: DecodePictures,
+) -> Option<SessionChatMessage> {
+    let record = parse_json_object(line)?;
+    decode_codex_transcript_record_with_pictures(&record, fallback_id, pictures)
 }
 
 /// Same as [`decode_codex_transcript_line`] for a record the caller already parsed.
+#[allow(dead_code)]
 pub(crate) fn decode_codex_transcript_record(
     record: &Map<String, Value>,
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
-    decode_codex_transcript_record_raw(record, fallback_id)
+    decode_codex_transcript_record_with_pictures(record, fallback_id, DecodePictures::Skip)
+}
+
+/// Same as [`decode_codex_transcript_record`] with explicit picture handling.
+pub(crate) fn decode_codex_transcript_record_with_pictures(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+    pictures: DecodePictures,
+) -> Option<SessionChatMessage> {
+    decode_codex_transcript_record_raw(record, fallback_id, pictures)
         .map(crate::chat_import::continued::hide_lead_in)
 }
 
@@ -33,18 +68,19 @@ pub(crate) fn decode_codex_transcript_line_raw(
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
     let record = parse_json_object(line)?;
-    decode_codex_transcript_record_raw(&record, fallback_id)
+    decode_codex_transcript_record_raw(&record, fallback_id, DecodePictures::Skip)
 }
 
 fn decode_codex_transcript_record_raw(
     record: &Map<String, Value>,
     fallback_id: &str,
+    pictures: DecodePictures,
 ) -> Option<SessionChatMessage> {
     let payload = as_record(record.get("payload"))?;
     let timestamp = parse_timestamp(record.get("timestamp"));
     let base_id = extract_string(payload.get("id")).unwrap_or_else(|| fallback_id.to_string());
     match record.get("type").and_then(Value::as_str) {
-        Some("response_item") => codex_response_item(payload, base_id, timestamp),
+        Some("response_item") => codex_response_item(payload, base_id, timestamp, pictures),
         Some("event_msg") => codex_event_message(payload, base_id, timestamp),
         _ => None,
     }
@@ -78,6 +114,7 @@ fn codex_response_item(
     payload: &Map<String, Value>,
     id: String,
     timestamp: Option<i64>,
+    pictures: DecodePictures,
 ) -> Option<SessionChatMessage> {
     let turn_id = extract_string(payload.get("turn_id"));
     let transcript_message = |role, blocks| SessionChatMessage {
@@ -131,7 +168,8 @@ fn codex_response_item(
                 .and_then(|record| record.get("content"))
                 .or(output);
             let mut blocks = vec![result];
-            blocks.extend(tool_result_pictures(content));
+            blocks.extend(tool_result_pictures(content, pictures));
+            blocks.extend(tool_result_sounds(content, SoundsOf::Codex, timestamp));
             Some(transcript_message(SessionChatRole::Tool, blocks))
         }
         // Hosted-tool lanes: the call carries no name field of its own.
@@ -247,6 +285,17 @@ fn codex_event_message(
         }),
         Some("agent_message") => extract_string(payload.get("message"))
             .map(|text| transcript_message(SessionChatRole::Assistant, vec![text_block(text)])),
+        // How a chat with Codex's older history format holds an MCP call; as in the item below,
+        // only its sounds are read here.
+        Some("mcp_tool_call_end") => {
+            let call = crate::session_chat_sounds::codex_call_of_event(payload);
+            let blocks = codex_call_sounds(&call, timestamp);
+            let call_id = extract_string(payload.get("call_id"));
+            (!blocks.is_empty()).then(|| SessionChatMessage {
+                id: call_id.map_or(id.clone(), |id| format!("{id}:sounds")),
+                ..transcript_message(SessionChatRole::Assistant, blocks)
+            })
+        }
         /*
         CDXC:SessionChat 2026-08-07:
         Newer Codex builds (observed with gpt-5.6 rollouts, 2026-08) STOPPED
@@ -260,7 +309,7 @@ fn codex_event_message(
         new-lane-only, 0 both), so decoding both cannot double a turn. Like the
         old event lane, `item_completed` UserMessages carry only the visible
         typed prompt — never the harness-injected AGENTS.md/environment
-        envelopes. Reasoning/McpToolCall/FileChange items and ordinary agent
+        envelopes. Reasoning/McpToolCall (but for its sounds)/FileChange items and ordinary agent
         CommandExecutions are deliberately NOT decoded here: new-style
         rollouts still write their `response_item` twins, which remain the sole
         source for those lanes. A `source=user_shell` CommandExecution is the
@@ -399,6 +448,28 @@ fn codex_event_message(
                 });
                 return Some(SessionChatMessage {
                     id: generation_id,
+                    role: SessionChatRole::Assistant,
+                    blocks,
+                    timestamp,
+                    source: SessionChatSource::Transcript,
+                    turn_id,
+                    byte_offset: None,
+                    async_questions: None,
+                    queued: false,
+                    api_error: None,
+                    custom_message: None,
+                    compaction: None,
+                });
+            }
+            // An MCP call's own output is the `response_item` above; only its sounds are read here,
+            // which a code-mode script may never print.
+            if item_type == Some("McpToolCall") {
+                let blocks = codex_call_sounds(item, timestamp);
+                if blocks.is_empty() {
+                    return None;
+                }
+                return Some(SessionChatMessage {
+                    id: extract_string(item.get("id")).map_or(id, |id| format!("{id}:sounds")),
                     role: SessionChatRole::Assistant,
                     blocks,
                     timestamp,

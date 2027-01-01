@@ -4,9 +4,11 @@
 use gpui::AnyElement;
 use serde_json::Value;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::resource_urls_and_drop_actions::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 
 /// What the window remembers for its Work page between the page's requests.
 #[derive(Default)]
@@ -92,17 +94,7 @@ impl GhostexGpuiApp {
         self.work_view.pending_open = Some(item.clone());
         // A page that is already loaded (showing, or behind another tab) takes the ticket now; one
         // still loading asks for it with `work.ready`.
-        if self
-            .project_workarea_runtime_cef_surfaces
-            .contains_key(&ProjectWorkareaCefSurfaceSlotKey::Work)
-        {
-            self.dispatch_project_workarea_json_event(
-                ProjectWorkareaCefSurfaceSlotKey::Work,
-                "ghostex-work-open",
-                &item.to_string(),
-                cx,
-            );
-        }
+        self.tell_work_page("ghostex-work-open", &item.to_string(), cx);
         if !self.work_view_showing() {
             self.defer_in_main_window(cx, |this, window, cx| {
                 this.open_view_tab(TitlebarMode::Work, window, cx);
@@ -114,17 +106,21 @@ impl GhostexGpuiApp {
     /// The Create Linear Ticket dialog made a ticket (from the Work page's New ticket or a
     /// project's "…" menu): a loaded Work page reads its list again so the ticket shows.
     pub(crate) fn work_view_ticket_created(&mut self, cx: &mut gpui::Context<Self>) {
-        if self
-            .project_workarea_runtime_cef_surfaces
-            .contains_key(&ProjectWorkareaCefSurfaceSlotKey::Work)
-        {
-            self.dispatch_project_workarea_json_event(
-                ProjectWorkareaCefSurfaceSlotKey::Work,
-                "ghostex-work-refresh",
-                "{}",
-                cx,
-            );
-        }
+        self.tell_work_page("ghostex-work-refresh", "{}", cx);
+    }
+
+    /// Sends the loaded Work page an event, in Classic's side panel or a pane of Flow.
+    fn tell_work_page(&mut self, event: &str, json: &str, cx: &mut gpui::Context<Self>) {
+        let slot = ProjectWorkareaCefSurfaceSlotKey::Work;
+        let pane = self.work_pane();
+        self.in_view_scope(pane.as_ref(), |app| {
+            if app
+                .project_workarea_runtime_cef_surfaces
+                .contains_key(&slot)
+            {
+                app.dispatch_project_workarea_json_event(slot, event, json, cx);
+            }
+        });
     }
 
     /// The work-mode projects the window shows, as `{ projectId, name }` for the Create Linear

@@ -12,7 +12,31 @@ pub(crate) fn rebind_exhausted(
     project: &Value,
     session: Value,
 ) -> Result<Value, DomainStateError> {
+    let session = super::apart::claimed(repository, session)?;
+    let session = rebind(repository, project, session)?;
+    super::apart::before_start(repository, &session)?;
+    Ok(session)
+}
+
+fn rebind(
+    repository: &DomainRepository<'_>,
+    project: &Value,
+    session: Value,
+) -> Result<Value, DomainStateError> {
     let session = super::space_hold::before_start(repository, project, session)?;
+    // A `/login` typed in this chat while its account runs on a one-year sign-in.
+    let runtime = &session["runtimeSettings"];
+    if runtime["accountProvider"] == "claude" {
+        if let (Ok(home), Some(slot)) = (launch::home(), runtime["accountSlot"].as_str()) {
+            // Short: this can run under the lock every send needs. Refused, the sign-in stays.
+            let wait = std::time::Duration::from_secs(3);
+            if super::restore::rescue(&home, slot, wait) == super::restore::Rescue::Waits {
+                return Err(DomainStateError::bad_request(
+                    "You signed in to this account just now, and Ghostex is still saving that. Try again in a moment.",
+                ));
+            }
+        }
+    }
     let Some((account, command)) = rebind_target(repository, project, &session)? else {
         refuse_turned_off(repository, project, &session)?;
         return Ok(session);
@@ -21,7 +45,8 @@ pub(crate) fn rebind_exhausted(
     if account.provider == Provider::Claude
         && launch::home()
             .and_then(|home| {
-                super::conversation_link::bring_claude_conversation(&home, &session, &account)
+                let own = super::apart::own_files(&store::read(repository.db)?)?;
+                super::conversation_link::bring_claude_conversation(&home, &own, &session, &account)
             })
             .is_err()
     {
@@ -80,10 +105,20 @@ pub(super) fn move_conversation(
         &runtime,
         launch_settings.as_object().cloned().unwrap_or_default(),
     )?;
+    super::live_usage::session_account_changed(
+        session["projectId"].as_str().unwrap_or_default(),
+        session["sessionId"].as_str().unwrap_or_default(),
+        Some(account.id.as_str()),
+    );
     crate::session_chat_notice::suppress_account_usage_notice(
         session["projectId"].as_str().unwrap_or_default(),
         session["sessionId"].as_str().unwrap_or_default(),
         switched_at,
+    );
+    super::removed_account::sync_session_from_db(
+        repository,
+        session["projectId"].as_str().unwrap_or_default(),
+        session["sessionId"].as_str().unwrap_or_default(),
     );
     Ok(updated)
 }
@@ -98,7 +133,7 @@ fn refuse_turned_off(
     let Some(current) = runtime["accountId"].as_str() else {
         return Ok(());
     };
-    if launch::provider(project, session).is_none() || drafts::needs_fresh_launch(session) {
+    if launch::account_provider(project, session).is_none() || drafts::needs_fresh_launch(session) {
         return Ok(());
     }
     let registry = store::read(repository.db)?;
@@ -109,10 +144,17 @@ fn refuse_turned_off(
     else {
         return Ok(());
     };
-    let other = match account.provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    };
+    if account.keep_apart {
+        return Err(launch::account_refusal(
+            session,
+            Some(account.provider),
+            &format!(
+                "{}, which is turned off in Settings > Accounts and keeps its chats apart, so no other account can take it over. Turn it on there first",
+                launch::saved_account_label(account),
+            ),
+        ));
+    }
+    let other = account.provider.label();
     Err(launch::account_refusal(
         session,
         Some(account.provider),
@@ -161,6 +203,10 @@ pub(crate) fn rebind_target(
             d.status == "loginRequired"
                 && launch::home().is_ok_and(|home| super::restore::before_start(&home, &d.selector))
         });
+    // One kept apart and removed from Ghostex is in no list, and its chats still stay put.
+    if super::apart::kept(repository.db)?.contains(current) {
+        return Ok(None);
+    }
     // An account set to Manual (rigid) keeps the session even when its login stopped
     // working: the start shows its sign-in or refusal card instead of a silent move
     // (`SavedAccount::keeps_its_sessions`; at a limit `effective_policy` waits).
@@ -216,6 +262,13 @@ pub(crate) fn rebind_target(
     let Some(account) = new_session_account.or_else(|| ranked.into_iter().next()) else {
         return Ok(None);
     };
+    // Its conversation may belong to an account kept apart, whichever the chat is saved with.
+    if super::apart::Moves::of(repository.db, &registry, session)?
+        .refusal(Some(&account.id))
+        .is_some()
+    {
+        return Ok(None);
+    }
     // A login cswap cannot launch right now keeps the wake on the saved account, as before this rule.
     let Ok(command) = launch::home().and_then(|home| launch::launch_command(&home, account)) else {
         return Ok(None);
@@ -242,8 +295,7 @@ pub(super) fn at_limit(account: &DiscoveredAccount, model: &str, now: DateTime<U
     account.status == "ready"
         && account.usage_error.is_none()
         && account
-            .usage
-            .iter()
+            .limits()
             .filter(|w| recovery::relevant(w, model))
             .any(|w| {
                 w.used_percent >= 100.

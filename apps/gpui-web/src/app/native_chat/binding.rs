@@ -40,6 +40,7 @@ impl GhostexGpuiApp {
             initial_snapshot: None,
             initial_presentation: self.initial_web_chat_presentation(session),
             in_flow: false,
+            page_box: None,
         };
         let draft_coordinator_mode = self
             .gx_store
@@ -59,7 +60,9 @@ impl GhostexGpuiApp {
                 move |this, _view, event: &NativeChatEvent, cx| match event {
                     NativeChatEvent::Broker(message) => this.web_relay_chat_broker(&key, message),
                     NativeChatEvent::Host(message) => this.web_chat_host_action(&key, message, cx),
-                    NativeChatEvent::ComposerFocused | NativeChatEvent::DraftState(_) => {}
+                    NativeChatEvent::ComposerFocused
+                    | NativeChatEvent::DraftState(_)
+                    | NativeChatEvent::PageBox(_) => {}
                     // The header's ring is the web app's to draw.
                     NativeChatEvent::SessionDetailsRing | NativeChatEvent::WorkButton => {
                         cx.notify()
@@ -128,6 +131,7 @@ impl GhostexGpuiApp {
             initial_snapshot: None,
             initial_presentation: self.initial_web_chat_presentation(&new_key),
             in_flow: false,
+            page_box: None,
         };
         let key_for_sub = new_key.clone();
         let subscription =
@@ -140,7 +144,9 @@ impl GhostexGpuiApp {
                     NativeChatEvent::Host(message) => {
                         this.web_chat_host_action(&key_for_sub, message, cx)
                     }
-                    NativeChatEvent::ComposerFocused | NativeChatEvent::DraftState(_) => {}
+                    NativeChatEvent::ComposerFocused
+                    | NativeChatEvent::DraftState(_)
+                    | NativeChatEvent::PageBox(_) => {}
                     NativeChatEvent::SessionDetailsRing | NativeChatEvent::WorkButton => {
                         cx.notify()
                     }
@@ -150,17 +156,14 @@ impl GhostexGpuiApp {
         view.update(cx, |chat, cx| {
             chat.subscriptions.clear();
             chat.subscriptions.push(subscription);
-            chat.rebind_moved_session(
-                config,
-                send.pending_worktree_action,
-                Some(send.submission),
-                cx,
-            );
+            chat.rebind_moved_session(config, Some(send.submission), cx);
         });
         self.native_chats
             .insert(new_key.clone(), (shell_session_id, view));
+        self.web_page_history_moved(&old_key, &new_key);
         self.open_session = Some(new_key.clone());
         self.show_terminal = false;
+        self.web_remember_open_session();
         self.gx_store_select_opened_session(&new_key, cx);
         cx.notify();
     }

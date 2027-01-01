@@ -501,8 +501,13 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 "SIDEBAR_SPACE_SWITCH_BEHAVIOR_OPTIONS",
                 SIDEBAR_SPACE_SWITCH_BEHAVIOR_OPTIONS.to_json(),
             ),
+            (
+                "SIDEBAR_WHEN_CLOSED_OPTIONS",
+                SIDEBAR_WHEN_CLOSED_OPTIONS.to_json(),
+            ),
             ("SIDEBAR_VIEW_OPTIONS", SIDEBAR_VIEW_OPTIONS.to_json()),
             ("LANGUAGE_OPTIONS", LANGUAGE_OPTIONS.to_json()),
+            ("TIME_FORMAT_OPTIONS", TIME_FORMAT_OPTIONS.to_json()),
             ("AUTO_PARK_IDLE_OPTIONS", AUTO_PARK_IDLE_OPTIONS.to_json()),
             (
                 "STORAGE_WORKTREE_IDLE_DAYS_OPTIONS",
@@ -577,6 +582,7 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 "CHAT_INBOX_REPLY_ARROW_OPTIONS",
                 CHAT_INBOX_REPLY_ARROW_OPTIONS.to_json(),
             ),
+            ("CHAT_ANSWER_TAP_OPTIONS", CHAT_ANSWER_TAP_OPTIONS.to_json()),
             (
                 "ATTENTION_ALERTS_FOR_OPTIONS",
                 ATTENTION_ALERTS_FOR_OPTIONS.to_json(),
@@ -584,10 +590,6 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
             (
                 "WORKER_NOTIFICATIONS_OPTIONS",
                 WORKER_NOTIFICATIONS_OPTIONS.to_json(),
-            ),
-            (
-                "COORDINATOR_BOARD_VIEW_OPTIONS",
-                COORDINATOR_BOARD_VIEW_OPTIONS.to_json(),
             ),
             (
                 "CHAT_MESSAGE_LAYOUT_OPTIONS",

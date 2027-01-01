@@ -193,7 +193,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    fn gx_store_local_project_folders(&self) -> Vec<(String, PathBuf)> {
+    pub(crate) fn gx_store_local_project_folders(&self) -> Vec<(String, PathBuf)> {
         let Some(machine) = self
             .gx_store
             .core
@@ -224,6 +224,15 @@ impl GhostexGpuiApp {
                 self.open_gpui_os_integration_paths(os_paths, window, cx);
             }
             return;
+        };
+        // Flow goes to the project's strip itself, so the file needs no other way there.
+        let flow = self.islands_on() && file.project.is_some();
+        let os_paths = match flow && file.route == CliFileRoute::ProjectCode {
+            true => os_paths
+                .into_iter()
+                .filter(|path| *path != file.file_path)
+                .collect(),
+            false => os_paths,
         };
         match file.route {
             CliFileRoute::FileOpening => {
@@ -258,7 +267,7 @@ impl GhostexGpuiApp {
                     self.open_gpui_os_integration_paths(os_paths, window, cx);
                 }
             }
-            CliFileRoute::ProjectCode if file.os_route => {
+            CliFileRoute::ProjectCode if file.os_route && !flow => {
                 let Some(project_path) = gpui_os_integration_project_root_for_path(&file.file_path)
                 else {
                     return;
@@ -314,6 +323,10 @@ impl GhostexGpuiApp {
             return;
         }
         self.pending_source_file_open = Some(Self::cli_pending_source_open(file, project.path));
+        if self.islands_on() {
+            self.islands_open_view_of(TitlebarMode::Source, project.project_id, cx);
+            return;
+        }
         // Lands now when the project is already on screen, else once the activation does
         // (`land_pending_source_file_open_on_source_mode`).
         if !self.gx_store_activate_project(&project.project_id, cx) {
@@ -333,6 +346,11 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.wants_strip_project() {
+            return self.in_strip_project(|this| {
+                this.open_cli_file_in_active_project_code_view(file, window, cx);
+            });
+        }
         let path_text = file.file_path.to_string_lossy().to_string();
         if crate::app::helpers::gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Source)
             || !self.titlebar_mode_available(TitlebarMode::Source)
@@ -366,6 +384,11 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.wants_strip_project() {
+            return self.in_strip_project(|this| {
+                this.open_cli_file_in_active_project(file, window, cx);
+            });
+        }
         let project_id = self.gpui_daemon_sessions_active_project_id();
         let (Some(project_id), Some(project_path)) = (project_id, self.active_local_project_path())
         else {

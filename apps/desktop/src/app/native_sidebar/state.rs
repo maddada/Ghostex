@@ -10,10 +10,12 @@ pub(crate) struct NativeSidebarState {
     /// The Unified sidebar, installed only while Settings › Sidebar selects it
     /// (gx_store/unified_sidebar.rs); the classic snapshot below is still built and kept.
     pub(crate) unified: Option<Arc<super::unified::model::UnifiedSidebarSnapshot>>,
-    /// Ghostex Flow's list, drawn in place of either of them while the window shows Flow
-    /// (gx_store/flow_sidebar.rs, native_sidebar/flow/).
+    /// What only Ghostex Flow has in it (native_sidebar/flow/).
     #[cfg(not(ghostex_web))]
     pub(crate) flow: super::flow::FlowListState,
+    /// Starting with Spaces (native_sidebar/space_start/).
+    #[cfg(not(ghostex_web))]
+    pub(crate) space_start: super::space_start::SpaceStart,
     /// A dragged project header is over this group, and below its middle when `true`.
     pub(crate) unified_drop_target: Option<(String, bool)>,
     /// Redraws the Unified sidebar once a second while a card shows a running timer.
@@ -27,6 +29,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) next_menu_request: u64,
     /// Where the sidebar menu button was last painted, so its menu can drop down from it.
     pub(crate) more_button_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Where the three dots of the extensions' sidebars were last painted, for their menu.
+    pub(crate) extension_dots_bounds: super::menus::MenuOwner,
     /// Chief's row (native_sidebar/chief.rs): where it was last painted, for its menus; whether
     /// the other computers' Chiefs are unfolded under it; and, per computer, the agents its Change
     /// Agent offers (chief_agents.rs).
@@ -51,17 +55,34 @@ pub(crate) struct NativeSidebarState {
     /// rename opens once the group is in the snapshot, and its header is scrolled into view once
     /// it has been drawn (render.rs, `begin_pending_group_rename`).
     pub(crate) pending_group_rename: Option<(String, web_time::Instant)>,
+    /// A project's group and what Edit Project could not save for it, which it opens with next time.
+    pub(crate) refused_project_edit: Option<(String, crate::app::window::ProjectEdit)>,
     pub(crate) pending_group_reveal: Option<String>,
+    /// The next draw of the docked list leaves its fill out (narrow_column.rs).
+    pub(crate) bare: bool,
     pub(crate) handled_reveal: Option<u64>,
     pub(crate) scroll_animation: Option<super::scroll::SidebarScrollAnimation>,
+    /// Scrolls the list to what was opened in it.
+    pub(crate) opened: crate::opened_into_view::OpenedIntoView,
     pub(crate) reveal_flash: Option<(String, web_time::Instant)>,
     pub(crate) dragging: Option<(&'static str, String)>,
+    /// The selected rows that go along with it.
+    pub(crate) drag_selection: std::rc::Rc<[String]>,
     pub(crate) drop_command: Option<serde_json::Value>,
+    /// The Space's tile a dragged chat is held over (space_hold.rs).
+    pub(crate) space_hold: Option<super::space_hold::SpaceHold>,
     /// The last drop target resolved and what it resolved to (the command with its landing, or
     /// nothing), so a drag that keeps moving over one row plans that drop once (drag.rs).
     pub(crate) drop_memo: Option<(serde_json::Value, Option<serde_json::Value>)>,
     /// The list's scroll offset the last frame of a drag drew (scroll.rs).
     pub(crate) drag_scroll_offset: Option<gpui::Point<gpui::Pixels>>,
+    /// Where the drop line can stand (drop_lines.rs).
+    pub(crate) drop_lines: super::drop_lines::DropLines,
+    /// How far the list scrolls with each picture while a drag is held at its edge (scroll.rs).
+    pub(crate) drag_edge_step: gpui::Pixels,
+    /// The list changed under a drag: what lies under the pointer is looked up again once the new
+    /// one is painted (scroll.rs).
+    pub(crate) drag_aims_again: bool,
     pub(crate) name_editor: Option<super::rename::SidebarNameEditor>,
     /// The tab each extension panel shows and the text blocks expanded (extension_panel/).
     pub(crate) extension_panel_ui: ghostex_gx_core::extension_panel::ExtensionPanelUiState,
@@ -84,6 +105,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) extension_ref_hover:
         std::cell::RefCell<Option<crate::app::gx_store::panel_refs::PanelRefHoverCache>>,
     pub(crate) pointer_inside: bool,
+    /// When the pointer last moved or scrolled over the sidebar (gx_store/worker_resort.rs).
+    pub(crate) pointer_moved_at: Option<web_time::Instant>,
     /// Whether last frame's rows carried their hover tooltips; see `render_native_sidebar`.
     pub(crate) row_tooltips_attached: bool,
     pub(crate) hovered_collection: Option<String>,
@@ -92,6 +115,8 @@ pub(crate) struct NativeSidebarState {
     /// This frame's project header probes; `hovered_group` follows them.
     pub(crate) header_hover: super::project_hover::ProjectHeaderHoverProbes,
     pub(crate) hovered_session: Option<String>,
+    /// What Ghostex Flow has open (open_in_flow.rs).
+    pub(crate) open_in_flow: super::open_in_flow::OpenInFlow,
     /// Where the keyboard goes back to when it leaves the sidebar (keyboard.rs).
     pub(crate) keyboard: super::keyboard::SidebarKeyboardState,
     /// The row whose floating links card is open (window/session_links_card.rs on the desktop,
@@ -99,6 +124,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) links_card_session: Option<String>,
     /// The pointer is on the floating links card.
     pub(crate) links_card_hovered: bool,
+    /// The card was opened from the row's menu: it waits longer for the pointer to reach it.
+    pub(crate) links_card_from_menu: bool,
     /// Where the web build drew the card last, for telling whether the pointer is on it.
     #[cfg_attr(not(ghostex_web), allow(dead_code))]
     pub(crate) links_card_bounds: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>,
@@ -120,14 +147,16 @@ pub(crate) struct NativeSidebarState {
     /// on the desktop, web_host/merged_pr_popup.rs on the web), and the last one a press outside
     /// closed, with when.
     pub(crate) merged_popup: Option<super::work_chips::MergedPopupOpen>,
-    pub(crate) merged_popup_closed: Option<(String, web_time::Instant)>,
+    pub(crate) merged_popup_closed: Option<(String, crate::app::window::menu_press::MenuClosed)>,
     /// The popup's window on the desktop.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) merged_popup_window: Option<gpui::AnyWindowHandle>,
     /// The project whose missing-folder popover is open under its header (folder_mark.rs), and
     /// the last one a click outside closed, with when.
     pub(crate) folder_popover: Option<super::folder_mark::FolderPopover>,
-    pub(crate) folder_popover_closed: Option<(String, web_time::Instant)>,
+    /// The room the list keeps for that popover below its last row.
+    pub(super) folder_card_room: super::folder_mark::FolderCardRoom,
+    pub(crate) folder_popover_closed: Option<(String, crate::app::window::menu_press::MenuClosed)>,
     /// The session whose links list is open in the header dropdown (native_sidebar/links_list.rs).
     pub(crate) links_list_session: Option<ghostex_gx_core::SessionKey>,
     /// The pointer is on the peeking usage strip itself, so leaving the pin for a card keeps it up.
@@ -140,6 +169,10 @@ pub(crate) struct NativeSidebarState {
     /// Counts the rail button's hovers, so a grace timer started when one ended does nothing once
     /// the pointer is back.
     pub(crate) usage_rail_hover_generation: u64,
+    /// Where the rows with a hint are, so that one goes with its row (hint_rows.rs).
+    pub(super) hint_rows: super::hint_rows::HintRows,
+    /// The rows under each heading, ready to draw (section_rows.rs).
+    pub(super) section_rows: super::section_rows::SectionRows,
     /// Every painted session card's bounds. A tooltip captures its span the moment hover starts, so the card it belongs to must already be known then.
     pub(crate) session_card_bounds: std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>,
     /// Armed Delayed Send / Close After Done labels by sidebar session id, for every session rather than only the rows the snapshot shows (session_chat_armed_actions.rs).
@@ -153,6 +186,7 @@ impl NativeSidebarState {
         self.dragging
             .as_ref()
             .is_some_and(|(drag_kind, drag_id)| *drag_kind == kind && drag_id == id)
+            || kind == "session" && self.drag_selection.iter().any(|selected| selected == id)
     }
 }
 
@@ -165,58 +199,16 @@ impl GhostexGpuiApp {
         snapshot: Arc<NativeSidebarSnapshot>,
         cx: &mut gpui::Context<Self>,
     ) {
-        // CDXC:Sidebar 2026-10-30 WHY:
-        // User: "when unified sidebar is enabled then i often see the sidebar scroll by itself when i activate another session". The Unified list shares this scroll box, but it is one list for every Space and machine, so it has no per-Space position to restore: opening a session in another Space switched the Project sidebar's hidden Space, which put that Space's saved offset on the Unified list. While the Unified sidebar is drawn the scope swap is skipped and the list stays where the user left it.
-        //
-        // CDXC:Spaces 2026-11-05 WHY:
-        // While Spaces scopes the Unified list (gx-core `unified_space_scope`), that list is one per Space again, and its Space is the one in this scope, so a switch saves and restores its offset as the Project sidebar's does, under keys of its own so the two sidebars' offsets never mix. Without Spaces the swap stays skipped, as above.
-        let unified_scoped = self
-            .native_sidebar
-            .unified
-            .as_ref()
-            .map(|unified| unified.space.is_some());
-        let own_list = "unified";
-        // Ghostex Flow's list is one for every computer too, and one per Space.
-        #[cfg(not(ghostex_web))]
-        let (unified_scoped, own_list) = match &self.native_sidebar.flow.view {
-            Some(view) => (Some(view.spaces.is_some()), "flow"),
-            None => (unified_scoped, own_list),
-        };
-        let offset_key = |snapshot: &NativeSidebarSnapshot| {
-            // In Flow the rail's lists take the lanes' place, each with an offset of its own.
-            let instead = own_list == "flow" && snapshot.lists_a_rail_list();
-            match unified_scoped.filter(|_| !instead) {
-                Some(true) => format!("{own_list}|{}", snapshot.scroll_scope),
-                Some(false) => own_list.to_string(),
-                None => snapshot.scroll_scope.clone(),
-            }
-        };
-        let offset_now = offset_key(&snapshot);
-        let offset_before = self.native_sidebar.snapshot.as_deref().map(offset_key);
-        if let Some(before) = offset_before.filter(|before| *before != offset_now) {
-            self.native_sidebar
-                .scroll_offsets
-                .insert(before, self.native_sidebar.scroll.offset());
-            self.native_sidebar.pending_scroll_offset = Some(
-                self.native_sidebar
-                    .scroll_offsets
-                    .get(&offset_now)
-                    .copied()
-                    .unwrap_or_default(),
-            );
-            self.native_sidebar.scroll_animation = None;
-            self.native_sidebar.group_bounds.clear();
-            self.native_sidebar.session_card_bounds.clear();
-        }
         if let Some(request) = &snapshot.reveal_request
             && self.native_sidebar.handled_reveal != Some(request.request_id)
         {
             self.native_sidebar.pending_reveal = Some(request.clone());
             self.native_sidebar.handled_reveal = Some(request.request_id);
         }
-        self.native_sidebar
-            .disclosures
-            .sync(&snapshot, self.gpui_reduce_motion_enabled);
+        if cx.has_active_drag() {
+            self.native_sidebar.drop_memo = None;
+            self.native_sidebar.drag_aims_again = true;
+        }
         if let Some(menu) = self.native_sidebar.menu.as_mut() {
             menu.refresh(&snapshot);
         }
@@ -230,7 +222,7 @@ impl GhostexGpuiApp {
         });
         self.gx_store_note_sidebar_snapshot_browser_focus(browser_focus);
         let work_view_was_available = self.work_view_available();
-        self.native_sidebar.snapshot = Some(snapshot);
+        self.list_native_projects(snapshot, cx);
         self.finish_project_view_restore(cx);
         self.leave_work_view_if_unavailable(work_view_was_available, cx);
         self.work_view_sync_current_session(cx);
@@ -257,6 +249,9 @@ impl GhostexGpuiApp {
             );
             self.native_sidebar.links_list_session = None;
         }
+        // The row of where the user went in Flow may be in the list only now.
+        #[cfg(not(ghostex_web))]
+        self.sidebar_follows_islands(cx);
         cx.notify();
     }
 }

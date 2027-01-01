@@ -25,8 +25,14 @@ fn mark(session: &mut Value) {
     }
 }
 
-/// Flags Chief's earlier chats in a presentation snapshot.
+/// Flags Chief's earlier chats in a presentation snapshot, and names the main computer on the home
+/// project (settings_sync/main_computer.rs).
 pub(crate) fn insert_chief_presentation_payload(snapshot: &mut Value, db: &Connection) {
+    if let Some(projects) = snapshot.get_mut("projects").and_then(Value::as_array_mut) {
+        for project in projects {
+            crate::settings_sync::insert_main_computer(project, db);
+        }
+    }
     let Some(record) = read_record(db) else {
         return;
     };

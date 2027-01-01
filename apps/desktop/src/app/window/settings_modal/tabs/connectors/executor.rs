@@ -35,7 +35,10 @@ fn joined(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => ghostex_i18n::tr_args(
+            "{names} and {last}",
+            &[("names", &rest.join(", ")), ("last", last)],
+        ),
     }
 }
 
@@ -147,17 +150,26 @@ impl ConnectorsTab {
         if flag(executor, "signedIn") {
             let organization = text(executor, "organization");
             let account = if organization.is_empty() {
-                format!("Signed in to {}", text(executor, "hostLabel"))
+                ghostex_i18n::tr_args(
+                    "Signed in to {host}",
+                    &[("host", &text(executor, "hostLabel"))],
+                )
             } else {
-                format!(
-                    "Signed in to {} as @{organization}",
-                    text(executor, "hostLabel")
+                ghostex_i18n::tr_args(
+                    "Signed in to {host} as @{organization}",
+                    &[
+                        ("host", &text(executor, "hostLabel")),
+                        ("organization", &organization),
+                    ],
                 )
             };
-            let line = format!(
-                "{account} · {} · approvals in {} mode",
-                text(executor, "access"),
-                text(executor, "mode")
+            let line = ghostex_i18n::tr_args(
+                "{account} · {access} · approvals in {mode} mode",
+                &[
+                    ("account", &account),
+                    ("access", &text(executor, "access")),
+                    ("mode", &text(executor, "mode")),
+                ],
             );
             let error = text(executor, "error");
             let signing_out = self.is_busy(EXECUTOR_KEY, "sign-out");
@@ -165,9 +177,16 @@ impl ConnectorsTab {
                 p,
                 "connectors-executor-sign-out",
                 if signing_out {
-                    "Signing out…"
+                    "Signing out…".to_string()
                 } else {
-                    "Sign out"
+                    super::super::machine_picker::label_naming(
+                        "Sign out",
+                        "on",
+                        super::super::machine_picker::this_computer_among_others(
+                            self.store.read(cx),
+                        )
+                        .as_deref(),
+                    )
                 },
                 None,
                 ButtonVariant::Outline,
@@ -371,17 +390,24 @@ impl ConnectorsTab {
         // Apps whose names couldn't be read (`git` couldn't run) still count, so the row stays.
         let unreadable = old.get("unreadable").and_then(Value::as_u64).unwrap_or(0);
         let which = match (names.is_empty(), unreadable) {
-            (true, _) => "Some apps".to_string(),
+            (true, _) => ghostex_i18n::tr("Some apps").to_string(),
             (false, 0) => joined(&names),
-            (false, 1) => format!("{} and 1 app Ghostex couldn't name", joined(&names)),
-            (false, more) => format!("{} and {more} apps Ghostex couldn't name", joined(&names)),
+            (false, 1) => ghostex_i18n::tr_args(
+                "{names} and 1 app Ghostex couldn't name",
+                &[("names", &joined(&names))],
+            ),
+            (false, more) => ghostex_i18n::tr_args(
+                "{names} and {count} apps Ghostex couldn't name",
+                &[("names", &joined(&names)), ("count", &more.to_string())],
+            ),
         };
         settings_list_item_wrapped_with_status(
             p,
             ListItemStatus::Warning,
             "Apps on the old Executor",
-            detail(format!(
-                "{which} ran on Ghostex's own Executor. Add them again in Executor; their sign-ins can't move."
+            detail(ghostex_i18n::tr_args(
+                "{which} ran on Ghostex's own Executor. Add them again in Executor; their sign-ins can't move.",
+                &[("which", &which)],
             )),
             Some(remove),
         )

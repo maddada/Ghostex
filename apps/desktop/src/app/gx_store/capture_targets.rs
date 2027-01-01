@@ -17,8 +17,22 @@ pub(crate) struct CaptureTargetSession {
     pub(crate) question: bool,
     pub(crate) sleeping: bool,
     pub(crate) last_interaction_at: Option<String>,
+    /// When the user last wrote to it.
+    pub(crate) last_user_message_at: Option<String>,
     /// The session focused in the main window, the one the sidebar marks active.
     pub(crate) focused: bool,
+    pub(crate) coordinator: bool,
+    /// The one of its project's coordinators that work goes to first.
+    pub(crate) main_coordinator: bool,
+    /// `None` for a plain terminal, which nothing said can go to.
+    pub(crate) agent_icon: Option<String>,
+    /// Nothing was sent in it yet.
+    pub(crate) draft: bool,
+    /// The sidebar session id of the chat it is nested under: its coordinator, or the chat whose
+    /// agent opened it.
+    pub(crate) parent: Option<String>,
+    /// The user talks to it themselves: a chat of their own, and no coordinator's or agent's worker.
+    pub(crate) own: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -100,11 +114,25 @@ impl GhostexGpuiApp {
                             } else {
                                 row.display_title.clone()
                             },
-                            activity: row.activity.clone(),
-                            question: row.has_question(),
+                            // Listed without a dot while its project is muted.
+                            activity: match row.muted {
+                                true => "idle".to_string(),
+                                false => row.activity.clone(),
+                            },
+                            question: !row.muted && row.has_question(),
                             sleeping: row.lifecycle_state == "sleeping",
                             last_interaction_at: row.last_interaction_at.clone(),
+                            last_user_message_at: row.last_user_message_at.clone(),
                             focused,
+                            coordinator: row.is_coordinator,
+                            main_coordinator: row.is_main_coordinator,
+                            agent_icon: row.agent_icon.clone(),
+                            draft: row.is_draft,
+                            parent: row
+                                .coordinator_parent
+                                .as_ref()
+                                .map(|parent| parent.to_sidebar_session_id()),
+                            own: row.is_users_own(),
                         })
                         .collect(),
                 });

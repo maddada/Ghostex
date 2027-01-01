@@ -6,9 +6,9 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window, div, px,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::h_flex;
 use gpui_component::tooltip::ManagedTooltipExt as _;
@@ -16,6 +16,8 @@ use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::v_flex;
 
 use crate::GhostexGpuiApp;
+use crate::app::browser_page_crash::crash_card;
+use crate::app::browser_tab_sound::{tab_sound, title_tooltip};
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
@@ -133,6 +135,7 @@ impl Render for SidePanelWindowRoot {
         div()
             .relative()
             .size_full()
+            .child(crate::app::window::menu_press::watch_presses())
             .children(art)
             .child(body)
             .into_any_element()
@@ -156,6 +159,33 @@ fn work_area_window_background<E: gpui::Styled + gpui::ParentElement>(content: E
 }
 
 impl GhostexGpuiApp {
+    /// What a popped-out side panel's window is called: its selected tab. A web page, a file, a
+    /// side chat and a drawing have a name of their own; another view adds its project.
+    fn side_panel_window_name(&self) -> String {
+        let page = |id: BrowserTabId| self.browser_tabs.tab(id).map(|tab| tab.display_title());
+        let own = match self.view_strip_showing_key() {
+            Some(ViewStripTabKey::Browser(id)) => page(id),
+            Some(ViewStripTabKey::SideChat(id)) => Some(self.side_chat_tab_title(id)),
+            Some(ViewStripTabKey::View(TitlebarMode::Browser)) => {
+                self.browser_page_on_screen().and_then(page)
+            }
+            Some(ViewStripTabKey::View(TitlebarMode::Manage)) => self
+                .native_docs
+                .active
+                .as_deref()
+                .map(|path| crate::app::window::window_name::file_name(path).to_string()),
+            Some(ViewStripTabKey::View(mode)) if mode.is_canvas() => Some(self.canvas_tab_label()),
+            _ => None,
+        };
+        own.filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| {
+                let view = self
+                    .open_view_mode()
+                    .map_or_else(|| "Side panel".to_string(), TitlebarMode::tab_label);
+                format!("{view} – {}", self.project_name)
+            })
+    }
+
     /// A popped-out side panel's window (instance.rs): its title band and the panel's view under
     /// it. Built inside the panel's own app, so the menus, shortcuts and drags here reach its
     /// handlers.
@@ -167,11 +197,7 @@ impl GhostexGpuiApp {
         if !self.is_side_panel_instance() {
             return div().into_any_element();
         }
-        let title = format!(
-            "{}: side panel",
-            crate::app::screenshot_mode::masked_string(self.project_name.clone())
-        );
-        window.set_window_title(&title);
+        crate::app::window::window_name::name_window(window, &self.side_panel_window_name(), cx);
         let mode = self.open_view_mode();
         let strip_mode = mode.unwrap_or(TitlebarMode::Agents);
         let mode_slug = strip_mode.element_slug();
@@ -271,21 +297,35 @@ impl GhostexGpuiApp {
             .and_then(|id| model.and_then(|model| model.tab(id)))
             .map(|tab| tab.display_title())
             .unwrap_or_else(|| "Page".to_string());
-        window.set_window_title(&crate::app::screenshot_mode::masked_string(title));
+        crate::app::window::window_name::name_window(window, &title, cx);
+        let strip_name = format!("browser-tab-window-{project}");
+        let mut shown = self.popped_out_browser_tabs_for(project).to_vec();
+        shown.retain(|id| {
+            model.is_some_and(|model| model.tab(*id).is_some())
+                && (on_screen || page(*id).is_some())
+        });
+        let last = shown.last().copied();
+        let widths = self.tab_strips.get(&strip_name);
+        widths.begin(shown.len());
+        let left = widths.clone();
         let mut strip = h_flex()
+            .id("browser-tab-window-tabs")
             .flex_1()
             .min_w_0()
             .h_full()
             .items_center()
-            .gap(px(2.0))
-            .overflow_hidden();
-        for tab_id in self.popped_out_browser_tabs_for(project).to_vec() {
+            .gap(px(WORKAREA_VIEW_TAB_GAP))
+            .overflow_x_scroll()
+            .on_hover(cx.listener(move |_, over: &bool, _, cx| {
+                if !over && left.left() {
+                    cx.notify();
+                }
+            }));
+        for tab_id in shown {
             let Some(tab) = model.and_then(|model| model.tab(tab_id)) else {
                 continue;
             };
-            if !on_screen && page(tab_id).is_none() {
-                continue;
-            }
+            let closing = widths.clone();
             let select_project = project.to_string();
             let back_project = project.to_string();
             strip = strip.child(
@@ -294,6 +334,12 @@ impl GhostexGpuiApp {
                     tab,
                     page(tab_id).is_some(),
                     selected == Some(tab_id),
+                    &widths,
+                    cx,
+                )
+                .children(
+                    tab_sound(tab, page(tab_id).is_some())
+                        .map(|sound| self.render_project_tab_speaker(project, tab_id, sound, cx)),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -323,6 +369,7 @@ impl GhostexGpuiApp {
                             cx.listener(move |app, _, window, cx| {
                                 window.prevent_default();
                                 cx.stop_propagation();
+                                closing.closing(last == Some(tab_id));
                                 app.bring_back_browser_tab(&back_project, tab_id, cx);
                             }),
                         )
@@ -354,14 +401,23 @@ impl GhostexGpuiApp {
         );
         // Broadcast mode covers the selected page until its tab is allowed (app/broadcast_cover.rs).
         let covered = selected
-            .filter(|tab_id| crate::app::broadcast_cover::browser_tab_covered_in(model, *tab_id));
+            .and_then(|tab_id| model?.tab(tab_id))
+            .and_then(crate::app::broadcast_cover::browser_tab_cover);
         let surface = selected.filter(|_| covered.is_none()).and_then(page);
+        let crash = selected
+            .and_then(|tab_id| model?.tab(tab_id))
+            .and_then(|tab| tab.runtime_crash);
         let asleep = selected.is_some() && surface.is_none() && covered.is_none();
-        let body = if let Some(tab_id) = covered {
+        let body = if let Some(key) = covered {
             popped_out_body_frame("browser-tab-window-body")
-                .child(self.render_broadcast_cover(
-                    crate::app::broadcast_cover::CoverKey::BrowserTab(tab_id),
-                    cx,
+                .child(self.render_broadcast_cover(key, cx))
+                .into_any_element()
+        } else if let Some((surface, crash)) = surface.clone().zip(crash) {
+            popped_out_body_frame("browser-tab-window-body")
+                .child(crash_card(
+                    "browser-tab-window-crash".to_string(),
+                    crash,
+                    surface,
                 ))
                 .into_any_element()
         } else if asleep && on_screen {
@@ -591,7 +647,13 @@ impl GhostexGpuiApp {
         tab: &BrowserTab,
         has_page: bool,
         active: bool,
+        strip: &TabStrip,
+        cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
+        let title = crate::app::screenshot_mode::masked_string(tab.display_title());
+        // Padding, icon, gaps and the button.
+        let cut = strip.cuts(&title, 12.0, 8.0 + 14.0 + 2.0 * 6.0 + 18.0 + 6.0, cx);
+        let tooltip = title.clone();
         let chrome_status = BrowserTabChromeStatus::from_state(tab.state, has_page);
         let icon = self.render_browser_tab_icon(
             tab.profile_id,
@@ -601,9 +663,7 @@ impl GhostexGpuiApp {
         );
         h_flex()
             .id(id)
-            .flex_shrink_1()
-            .min_w(px(60.0))
-            .max_w(px(220.0))
+            .map(|chip| strip.sized(chip, 0.0))
             .h(px(WORKAREA_VIEW_TAB_HEIGHT))
             .items_center()
             .gap(px(6.0))
@@ -628,9 +688,9 @@ impl GhostexGpuiApp {
                     } else {
                         titlebar_project_text_color()
                     })
-                    .child(crate::app::screenshot_mode::masked_string(
-                        tab.display_title(),
-                    )),
+                    .id("label")
+                    .when(cut, |label| title_tooltip(label, tooltip))
+                    .child(title),
             )
     }
 
@@ -717,7 +777,7 @@ fn popped_out_body_frame(id: &'static str) -> gpui::Stateful<gpui::Div> {
         .min_w_0()
         .min_h_0()
         .overflow_hidden()
-        .bg(glass_clear(chrome_color(0x000000, 0xffffff).into()))
+        .bg(pane_ground(chrome_color(0x000000, 0xffffff).into()))
 }
 
 fn side_panel_window_button(

@@ -14,7 +14,7 @@ use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription,
     Window,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -54,6 +54,14 @@ pub(crate) enum AddProjectModalCommand {
         machine_id: String,
         command_id: String,
     },
+    /// Ask was pressed in Ask an agent: the app starts the chat on `machine_id`, closes the dialog
+    /// and shows the chat, or says why not ([`GpuiAddProjectModalWindow::ask_failed`]).
+    AskAgent {
+        machine_id: String,
+        text: String,
+        /// The same for every try with these words (server/src/project_chat/start.rs).
+        request_id: String,
+    },
     /// The dialog removed its own window (Escape, or a project was added).
     Close,
 }
@@ -64,6 +72,8 @@ pub(crate) struct AddProjectModalConfig {
     pub(crate) machines: Vec<AddProjectMachineOption>,
     /// The computer the picker opens on (the open message's `machineId`); else this computer.
     pub(crate) initial_machine_id: Option<String>,
+    /// It opens on Ask an agent.
+    pub(crate) ask_agent: bool,
     /// Absolute cwd used to resolve `./` and `../`; the app never passes one, like the React host.
     pub(crate) active_project_cwd: Option<String>,
     /// This computer's platform in `navigator.platform` spelling, used before a machine is picked.
@@ -72,13 +82,8 @@ pub(crate) struct AddProjectModalConfig {
     pub(crate) clone_job_poll_interval: Duration,
     pub(crate) slow_operation_notice: Duration,
     /// Clone & Add hands the clone to the app and closes ([`AddProjectModalCommand::StartBackgroundClone`]);
-    /// off, the dialog stays open and follows the clone itself (a handoff waits on the new project).
+    /// off (the preview binary), the dialog stays open and follows the clone itself.
     pub(crate) background_clone: bool,
-    /// Opens with Clone a repo filled in with this repository, on `initial_machine_id`.
-    ///
-    /// CDXC:TranscriptExport 2026-10-25 DECISION:
-    /// User (Q544): "show the already existing clone/open project flow that we have for remote machine and local machine but start with the url of the repo to clone already pre selected so the user can pick the folder to clone into or create a new folder." Handoff to Remote opens Add Project this way when the chosen computer has no project with the session's repository.
-    pub(crate) initial_clone_url: Option<String>,
     /// What New project's form starts from (new_project.rs).
     pub(crate) new_project: AddProjectNewProjectConfig,
 }
@@ -88,9 +93,10 @@ impl AddProjectModalConfig {
     pub(crate) const SLOW_OPERATION_NOTICE: Duration = Duration::from_millis(8000);
 }
 
-/// The panel over the preview: Clone a repo, New project, or one of the form's lists.
+/// The panel over the preview: Clone a repo, Ask an agent, New project, or one of the form's lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Sheet {
+    AskAgent,
     Clone,
     NewProject,
     NewProjectPick(NewProjectField),
@@ -125,6 +131,7 @@ impl CloneOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Busy {
     Add,
+    Ask,
     Clone,
     CreateFolder,
     Lookup,
@@ -135,6 +142,7 @@ pub(super) const ICON_ALERT: &str = "modals/add-project/alert-triangle.svg";
 pub(super) const ICON_ARROW_LEFT: &str = "modals/add-project/arrow-left.svg";
 pub(super) const ICON_ARROW_RIGHT: &str = "titlebar/arrow-right.svg";
 pub(super) const ICON_ARROW_UP: &str = "titlebar/arrow-up.svg";
+pub(super) const ICON_ASK: &str = "titlebar/message-circle.svg";
 pub(super) const ICON_CHECK: &str = "modals/add-project/check.svg";
 pub(super) const ICON_CHEVRON_DOWN: &str = "titlebar/chevron-down.svg";
 pub(super) const ICON_CHEVRON_RIGHT: &str = "titlebar/chevron-right.svg";
@@ -284,6 +292,7 @@ pub(crate) struct GpuiAddProjectModalWindow {
     pub(super) sheet: Option<Sheet>,
     /// The sidebar's Suggested is open: the folder area shows the suggested repositories.
     pub(super) suggested_mode: bool,
+    /// Opens the computer dropdown on the next draw (the preview binary's open state).
     pub(super) machine_menu_open: bool,
     pub(super) history_back: Vec<HistoryEntry>,
     pub(super) history_forward: Vec<HistoryEntry>,
@@ -350,10 +359,12 @@ pub(crate) struct GpuiAddProjectModalWindow {
     pub(super) folder_name_input: Entity<InputState>,
     pub(super) repo_input: Entity<InputState>,
     pub(super) project_name_input: Entity<InputState>,
+    pub(super) ask_input: Entity<TextareaState>,
+    /// The id of the question in it, until the words change.
+    pub(super) ask_request: Option<String>,
     pub(super) sidebar_scroll: ScrollHandle,
     pub(super) open_column_scroll: ScrollHandle,
     pub(super) sheet_scroll: ScrollHandle,
-    pub(super) machine_button_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) focus_handle: FocusHandle,
     pub(super) clone_job_poll_interval: Duration,
     pub(super) background_clone: bool,
@@ -421,6 +432,7 @@ impl GpuiAddProjectModalWindow {
         let folder_name_input = text_input(window, cx, "Folder name", muted);
         let repo_input = text_input(window, cx, "Repository, URL, or clone command", muted);
         let project_name_input = text_input(window, cx, "Project name", muted);
+        let ask_input = super::ask_agent::ask_input(window, cx, muted);
         let on_change =
             |input: &Entity<InputState>,
              window: &mut Window,
@@ -562,10 +574,11 @@ impl GpuiAddProjectModalWindow {
             folder_name_input,
             repo_input,
             project_name_input,
+            ask_input,
+            ask_request: None,
             sidebar_scroll: ScrollHandle::new(),
             open_column_scroll: ScrollHandle::new(),
             sheet_scroll: ScrollHandle::new(),
-            machine_button_bounds: Rc::new(Cell::new(None)),
             focus_handle: cx.focus_handle(),
             clone_job_poll_interval: config.clone_job_poll_interval,
             background_clone: config.background_clone,
@@ -584,23 +597,11 @@ impl GpuiAddProjectModalWindow {
             _subscriptions: subscriptions,
         };
         this.query = this.start_query();
-        let clone_url = config
-            .initial_clone_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|url| !url.is_empty());
-        match clone_url {
-            Some(url) => {
-                // The handoff's destination: the clone's folder is picked on the left.
-                let machine = this.derive().machine;
-                this.query = ensure_browse_directory_path(&initial_clone_destination_query(
-                    machine.as_ref(),
-                ));
-                this.open_clone_sheet(Some(url.to_string()), window, cx);
-            }
-            None => this.focus_path_input(window, cx),
-        }
+        this.focus_path_input(window, cx);
         this.settle(window, cx);
+        if config.ask_agent {
+            this.open_ask_sheet(window, cx);
+        }
         this
     }
 

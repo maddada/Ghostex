@@ -1,41 +1,63 @@
-//! What a page adds to its island's bar: back, forward, reload, and its address, which turns into a
-//! field when it is clicked.
+//! What a page adds to its island's bar: back, forward, reload, its address, which turns into a field
+//! when it is clicked, and the buttons for the default browser and Annotate.
 
 use ghostex_islands_core::{Action, ContentId, TileId};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, MouseButton, MouseUpEvent, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, MouseButton, MouseUpEvent, ParentElement as _, Pixels,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::ElementExt as _;
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size as ComponentSize};
 
-use super::bar::{button, still_button, text_width};
-use super::page_cover::{cover_of, shown_address};
+use super::bar::{FAINT, button, button_that_says, still_button};
+use super::page_cover::shown_address;
+use super::page_menu::OPEN_OUTSIDE;
 use super::pages::PageKey;
 use super::stage::{Favicon, IslandsStage, KeyboardLeft};
 use crate::GhostexGpuiApp;
+use crate::app::broadcast_cover::browser_tab_cover;
+use crate::app::browser_tab_sound::tab_sound;
 use crate::app::consts::{
-    BROWSER_ICON_CHEVRON_RIGHT, BROWSER_ICON_RELOAD, BROWSER_KEY_CONTEXT,
-    TITLEBAR_ICON_CHEVRON_LEFT,
+    BROWSER_FEEDBACK_TOOL_AGENTATION_LABEL, BROWSER_FEEDBACK_TOOL_UNAVAILABLE_TOOLTIP,
+    BROWSER_ICON_ANNOTATE, BROWSER_ICON_CHEVRON_RIGHT, BROWSER_ICON_RELOAD, BROWSER_KEY_CONTEXT,
+    TITLEBAR_ICON_CHEVRON_LEFT, TITLEBAR_ICON_EXTERNAL_LINK,
 };
+use crate::app::element::cef_surface::CefSurface;
 use crate::app::helpers::*;
-use crate::app::model::{BrowserTab, GpuiFocusedSurfaceZoomCommand};
+use crate::app::hotkeys::gpui_platform_hotkey_for_action;
+use crate::app::model::{BrowserTab, GpuiFocusedSurfaceZoomCommand, TabSound};
+use crate::app::open_outside_notice::{OutsideFrom, OutsidePage};
 use crate::app::page_find_bar::PageFindCommand;
 use crate::app::titlebar::browser_toolbar_buttons::show_address_field_menu;
 
 const TEXT: f32 = 13.5;
 const BUTTON: f32 = 26.0;
 const ADDRESS_LEAST: f32 = 60.0;
-const ADDRESS_MOST: f32 = 340.0;
-/// Room for a whole address while it is typed.
+/// What tabs with room to spare leave it on top, which shows most sites whole.
+pub(super) const ADDRESS_MORE: f32 = 90.0;
+/// What is left of it in the narrowest pane, which has Back and Forward and fill in its bar too.
+const ADDRESS_SHORTEST: f32 = 36.0;
+/// Room for a whole address while it is typed, and as wide before, so a click moves nothing.
 const FIELD: f32 = 420.0;
-const FAINT: f32 = 0.35;
 const GAP: f32 = 2.0;
 /// Beside the letters of the address.
-const ADDRESS_PAD: f32 = 10.0;
-/// A page's buttons with the least of its address.
-pub(super) const PAGE_CONTROLS_LEAST: f32 = 3.0 * (BUTTON + GAP) + ADDRESS_LEAST;
+const ADDRESS_PAD: f32 = 9.0;
+const NEW_ADDRESS: &str = "Search or enter address";
+/// The button after the address that opens the page in the default browser, with the space before
+/// it. A narrow bar goes without it.
+pub(super) const OUTSIDE: f32 = BUTTON + GAP;
+
+/// A page's buttons, with Annotate or without, and the least of its address.
+pub(super) fn page_controls_least(annotate: bool) -> f32 {
+    buttons_width(annotate) + ADDRESS_LEAST
+}
+
+fn buttons_width(annotate: bool) -> f32 {
+    (3.0 + f32::from(u8::from(annotate))) * (BUTTON + GAP)
+}
 
 /// What the bar says of a page.
 #[derive(Clone, PartialEq)]
@@ -47,9 +69,18 @@ pub(super) struct PageFace {
     covered: bool,
     /// Short, as it is read.
     pub(super) site: SharedString,
+    /// The default browser can open it: no blank page, and no file of this computer.
+    pub(super) web: bool,
+    /// It is a Live page, whose menu has Find in page.
+    pub(super) live_page: bool,
+    /// It has no address yet.
+    pub(super) empty: bool,
     back: bool,
     forward: bool,
     loading: bool,
+    /// Its site can be annotated.
+    annotates: bool,
+    pub(super) sound: Option<TabSound>,
 }
 
 /// What a page's buttons and its address ask for.
@@ -63,9 +94,19 @@ pub(super) enum PageWish {
     /// Opens the find bar, or goes to another match.
     Find(Option<PageFindCommand>),
     Zoom(GpuiFocusedSurfaceZoomCommand),
+    /// Shows Annotate's toolbar in the page, or takes it away.
+    Annotate,
     History,
-    CopyAddress,
-    OpenOutside,
+    ToggleMuted,
+    /// The same address in a tab right behind.
+    Duplicate,
+    /// The tab of its project that closed last.
+    ReopenClosed,
+    OpenOutside {
+        from: OutsideFrom,
+        /// The address in the field of a page that has none itself.
+        typed: Option<String>,
+    },
     OpenInClassic,
 }
 
@@ -90,8 +131,8 @@ enum FieldMenu {
 }
 
 impl PageFace {
-    pub(super) fn of(tab: &BrowserTab) -> Self {
-        let covered = cover_of(tab).is_some();
+    pub(super) fn of(tab: &BrowserTab, runs: bool) -> Self {
+        let covered = browser_tab_cover(tab).is_some();
         let address = match covered {
             true => shown_address(tab),
             false => tab.address_value(),
@@ -103,12 +144,24 @@ impl PageFace {
             },
             site: crate::app::screenshot_mode::masked_string(short(&address)).into(),
             address: address.into(),
+            web: is_web(&tab.url),
+            live_page: runs
+                && !covered
+                && tab.runtime_crash.is_none()
+                && crate::app::window::visual_page_modal::page_id(&tab.url).is_some(),
+            empty: tab.has_no_page(),
             covered,
             back: tab.runtime_can_go_back,
             forward: tab.runtime_can_go_forward,
             loading: tab.runtime_is_loading,
+            annotates: !browser_feedback_tool_unavailable_url(&tab.address_value()),
+            sound: tab_sound(tab, runs),
         }
     }
+}
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
 }
 
 fn short(address: &str) -> &str {
@@ -122,33 +175,22 @@ fn short(address: &str) -> &str {
 }
 
 impl IslandsStage {
-    /// How wide a page's buttons and its address are when there is room for all of it.
-    pub(super) fn page_controls_width(
-        &self,
-        page: ContentId,
-        face: &PageFace,
-        window: &Window,
-    ) -> f32 {
-        let editing = self.address.as_ref();
-        let address = match editing.is_some_and(|address| address.page == page) {
-            true => FIELD,
-            false => (text_width(&face.site, TEXT, window) + 2.0 * ADDRESS_PAD).min(ADDRESS_MOST),
-        };
-        3.0 * (BUTTON + GAP) + address
-    }
-
     pub(super) fn page_controls(
         &self,
         island: TileId,
         page: ContentId,
         face: &PageFace,
+        annotate: bool,
+        outside: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let scale = self.scale;
         let press = |id, icon, label, keys, wish: PageWish, can: bool| {
+            let side = (15.0, BUTTON);
             if !can {
-                return still_button(id, icon, 15.0, BUTTON, label, keys).opacity(FAINT);
+                return still_button(id, icon, side, scale, label, keys).opacity(FAINT);
             }
-            button(id, icon, 15.0, BUTTON, label, keys).on_click(cx.listener(
+            button(id, icon, side, scale, label, keys).on_click(cx.listener(
                 move |stage, _, _, cx| {
                     stage.act(Action::FocusTile(island), cx);
                     let wish = wish.clone();
@@ -165,23 +207,48 @@ impl IslandsStage {
                 "reload",
                 BROWSER_ICON_RELOAD,
                 "Reload",
-                "⌘R",
+                "cmd+r",
                 PageWish::Reload,
                 true,
             )
         };
         let editing = self.address.as_ref().filter(|address| address.page == page);
+        let outside = outside.then(|| {
+            let (id, icon) = ("open-outside", TITLEBAR_ICON_EXTERNAL_LINK);
+            let wish = PageWish::OpenOutside {
+                from: OutsideFrom::Button,
+                typed: self.typed_address(page, face, cx),
+            };
+            let bars = self.bars.borrow();
+            let at = bars.get(&island).map(|bar| bar.outside_at.clone());
+            press(id, icon, OPEN_OUTSIDE, "", wish, true).on_prepaint(move |bounds, _, _| {
+                if let Some(at) = &at {
+                    at.set(Some(bounds));
+                }
+            })
+        });
+        let outside_room = outside.as_ref().map_or(0.0, |_| OUTSIDE);
+        let room = buttons_width(annotate) + ADDRESS_SHORTEST + outside_room;
         div()
-            .min_w(px(PAGE_CONTROLS_LEAST))
+            .min_w(px(room * scale))
             .flex()
             .items_center()
-            .gap(px(GAP))
-            .child(press("back", back, "Back", "⌘[", PageWish::Back, face.back))
+            .gap(px(GAP * scale))
+            .when(cfg!(target_os = "windows"), |controls| controls.occlude())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(press(
+                "back",
+                back,
+                "Back",
+                gpui_platform_hotkey_for_action("navigateHistoryBack", "cmd+["),
+                PageWish::Back,
+                face.back,
+            ))
             .child(press(
                 "forward",
                 forward,
                 "Forward",
-                "⌘]",
+                gpui_platform_hotkey_for_action("navigateHistoryForward", "cmd+]"),
                 PageWish::Forward,
                 face.forward,
             ))
@@ -190,9 +257,52 @@ impl IslandsStage {
                 Some(address) => self.address_field(address, cx),
                 None => self.address(island, page, face, cx),
             })
+            .children(outside)
+            .when(annotate, |controls| {
+                controls.child(self.annotate_button(island, page, face, cx))
+            })
             .into_any_element()
     }
 
+    /// Classic's own (titlebar/icon_button_and_browser_toolbar.rs): its icon, and its tooltip with
+    /// the shortcut from Settings, or why it can't be pressed on this site.
+    fn annotate_button(
+        &self,
+        island: TileId,
+        page: ContentId,
+        face: &PageFace,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let label = BROWSER_FEEDBACK_TOOL_AGENTATION_LABEL;
+        let tip = match face.annotates {
+            true => titlebar_tooltip_label(label, "toggleAnnotate"),
+            false => ghostex_i18n::tr(BROWSER_FEEDBACK_TOOL_UNAVAILABLE_TOOLTIP)
+                .to_string()
+                .into(),
+        };
+        let icon = BROWSER_ICON_ANNOTATE;
+        let button = button_that_says(
+            "annotate",
+            icon,
+            (15.0, BUTTON),
+            self.scale,
+            label.into(),
+            tip,
+        );
+        if !face.annotates {
+            return button.opacity(FAINT);
+        }
+        button
+            .hover(|button| button.bg(titlebar_button_hover_color()))
+            .on_click(cx.listener(move |stage, _, _, cx| {
+                stage.act(Action::FocusTile(island), cx);
+                let wish = PageWish::Annotate;
+                cx.emit(PageAsked { page, wish });
+            }))
+    }
+
+    /// CDXC:Browser 2026-12-28 DECISION:
+    /// User picked "Give the address a quiet field of its own, always visible", for it was plain text that nobody took for something to type in, and with two pages side by side tabs and addresses ran into each other. It is drawn in the text's own colour, so it shows in both themes and over an artwork.
     fn address(
         &self,
         island: TileId,
@@ -201,46 +311,58 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let whole = face.address.clone();
+        let scale = self.scale;
+        let new = face.site.is_empty();
+        let site = match new {
+            true => ghostex_i18n::tr(NEW_ADDRESS).to_string().into(),
+            false => face.site.clone(),
+        };
         div()
             .id("address")
             .role(Role::Button)
             .aria_label(ghostex_i18n::tr("Edit address").to_string())
+            .w(px(FIELD * scale))
             .min_w_0()
-            .max_w(px(ADDRESS_MOST))
-            .h(px(BUTTON))
-            .px(px(ADDRESS_PAD))
-            .rounded(px(6.0))
+            .h(px(BUTTON * scale))
+            .px(px(ADDRESS_PAD * scale))
+            .rounded(px(6.0 * scale))
+            .border_1()
+            .border_color(titlebar_text_color().opacity(0.14))
+            .bg(titlebar_text_color().opacity(0.06))
             .flex()
             .items_center()
             .cursor_text()
-            .hover(|address| address.bg(titlebar_button_hover_color()))
+            .hover(|address| address.bg(titlebar_text_color().opacity(0.11)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |stage, _, window, cx| {
                 stage.act(Action::FocusTile(island), cx);
                 stage.edit_address(page, false, window, cx);
             }))
-            .tooltip(move |window, cx| titlebar_tooltip(whole.clone(), window, cx))
+            .when(!whole.is_empty(), |address| {
+                address.tooltip(move |window, cx| titlebar_tooltip(whole.clone(), window, cx))
+            })
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(TEXT))
-                    .text_color(titlebar_text_color().opacity(0.6))
-                    .child(face.site.clone()),
+                    .text_size(px(TEXT * scale))
+                    .text_color(titlebar_text_color().opacity(if new { 0.5 } else { 0.7 }))
+                    .child(site),
             )
             .into_any_element()
     }
 
     fn address_field(&self, address: &Address, cx: &mut Context<Self>) -> AnyElement {
         let input = address.input.clone();
+        let scale = self.scale;
         div()
             .id("address-field")
             .key_context(BROWSER_KEY_CONTEXT)
-            .w(px(FIELD))
+            .w(px(FIELD * scale))
             .min_w_0()
-            .h(px(BUTTON))
-            .px(px(9.0))
-            .rounded(px(6.0))
+            .h(px(BUTTON * scale))
+            .px(px(ADDRESS_PAD * scale))
+            .rounded(px(6.0 * scale))
             .border_1()
             .border_color(titlebar_text_color().opacity(0.5))
             .bg(workspace_column_background())
@@ -273,7 +395,7 @@ impl IslandsStage {
                     .focus_bordered(false)
                     .w_full()
                     .p(px(0.0))
-                    .text_size(px(TEXT))
+                    .text_size(px(TEXT * scale))
                     .text_color(titlebar_active_text_color()),
             )
             .into_any_element()
@@ -300,7 +422,7 @@ impl IslandsStage {
         };
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Search or enter address")
+                .placeholder(NEW_ADDRESS)
                 .default_value(address.clone())
         });
         let subscription = cx.subscribe_in(
@@ -309,7 +431,9 @@ impl IslandsStage {
             |stage, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => stage.go_to_address(cx),
                 InputEvent::Blur => stage.keyboard_left_address(window, cx),
-                InputEvent::Focus | InputEvent::Change => {}
+                // A new page's outside button comes with the address.
+                InputEvent::Change => cx.notify(),
+                InputEvent::Focus => {}
             },
         );
         input.update(cx, |input, cx| {
@@ -324,6 +448,18 @@ impl IslandsStage {
         });
         cx.notify();
         true
+    }
+
+    /// The web address typed for a page that has none itself.
+    pub(super) fn typed_address(
+        &self,
+        page: ContentId,
+        face: &PageFace,
+        cx: &App,
+    ) -> Option<String> {
+        let address = self.address.as_ref();
+        let address = address.filter(|address| address.page == page && face.empty)?;
+        normalize_address(address.input.read(cx).value().as_ref()).filter(|url| is_web(url))
     }
 
     fn go_to_address(&mut self, cx: &mut Context<Self>) {
@@ -405,9 +541,14 @@ impl GhostexGpuiApp {
         match &asked.wish {
             PageWish::Go(url) => self.go_island_page_to(&page, url, cx),
             PageWish::History => self.show_island_page_history(asked.page, cx),
-            PageWish::CopyAddress => self.copy_island_page_address(&page, cx),
-            PageWish::OpenOutside => self.open_island_page_outside(&page, cx),
+            PageWish::ToggleMuted => self.toggle_island_page_muted(&page, surface.as_ref(), cx),
+            PageWish::OpenOutside { from, typed } => {
+                self.open_island_page_outside(&page, *from, typed.clone(), cx);
+            }
+            PageWish::Duplicate => self.duplicate_island_page(asked.page, &page, cx),
+            PageWish::ReopenClosed => self.reopen_closed_island_page(asked.page, &page, cx),
             PageWish::OpenInClassic => self.open_island_page_in_classic(&page, cx),
+            PageWish::Annotate => self.annotate_island_page(&page, surface.as_ref(), cx),
             _ => {}
         }
         let Some(surface) = surface else {
@@ -426,14 +567,39 @@ impl GhostexGpuiApp {
             PageWish::Stop => surface.stop_load(),
             PageWish::Go(url) => surface.load_url(url),
             PageWish::Find(_)
+            | PageWish::Annotate
             | PageWish::History
-            | PageWish::CopyAddress
-            | PageWish::OpenOutside
+            | PageWish::ToggleMuted
+            | PageWish::Duplicate
+            | PageWish::ReopenClosed
+            | PageWish::OpenOutside { .. }
             | PageWish::OpenInClassic => {}
             PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::In) => surface.zoom_in(),
             PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::Out) => surface.zoom_out(),
             PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::Reset) => surface.reset_zoom(),
         });
+    }
+
+    /// What Classic's button does (`run_browser_feedback_tool_from_toolbar`).
+    fn annotate_island_page(
+        &mut self,
+        page: &PageKey,
+        surface: Option<&Entity<CefSurface>>,
+        cx: &mut Context<Self>,
+    ) {
+        let address = self.island_page_tab(page).map(BrowserTab::address_value);
+        if address.is_none_or(|address| browser_feedback_tool_unavailable_url(&address)) {
+            return;
+        }
+        let script = browser_agentation_feedback_injection_script();
+        let injected = surface.is_some_and(|surface| {
+            surface.update(cx, |surface, _| {
+                surface.inject_feedback_tool_script(&script)
+            })
+        });
+        if !injected {
+            self.say_nothing_to_annotate(cx);
+        }
     }
 
     fn go_island_page_to(&mut self, page: &PageKey, url: &str, cx: &mut Context<Self>) {
@@ -463,6 +629,39 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         self.island_page_asked(&PageAsked { page, wish }, cx);
+    }
+
+    fn island_of_outside_page_id(&self, page: &OutsidePage) -> Option<ContentId> {
+        let key = PageKey {
+            project: page.project.clone()?,
+            tab: page.tab,
+        };
+        self.islands.contents.id_of_page(&key)
+    }
+
+    pub(crate) fn island_shows_outside_page(&self, page: &OutsidePage) -> bool {
+        self.island_of_outside_page_id(page).is_some()
+    }
+
+    /// The button a notice about opening `page` outside hangs from. `None` when none is drawn.
+    pub(crate) fn island_outside_button(
+        &self,
+        page: &OutsidePage,
+        from: OutsideFrom,
+        cx: &App,
+    ) -> Option<Bounds<Pixels>> {
+        let page = self.island_of_outside_page_id(page)?;
+        let stage = self.islands.stage.as_ref()?.read(cx);
+        if stage.scene.in_overview() || !stage.on_screen().contains(&page) {
+            return None;
+        }
+        let place = stage.scene.lanes.place(page)?;
+        let bars = stage.bars.borrow();
+        let bar = bars.get(&place.tile)?;
+        match from {
+            OutsideFrom::Button => bar.outside_at.get().filter(|_| bar.outside),
+            OutsideFrom::Menu => bar.more.get(),
+        }
     }
 
     /// The address of the page that has the focus, ready to be typed over.

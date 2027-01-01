@@ -148,6 +148,7 @@ pub(crate) fn fade_in_popup_window(window: &Window, reduce_motion: bool) {
 pub(crate) fn reveal_popup_window(window: &mut Window, reduce_motion: bool) {
     if crate::app::helpers::window_glass_active() {
         window.set_background_appearance(gpui::WindowBackgroundAppearance::Blurred);
+        crate::app::helpers::glass_behind_window(window);
     }
     fade_in_popup_window(window, reduce_motion);
 }
@@ -175,12 +176,7 @@ pub(crate) fn hide_held_panel_window(window: &Window) {
 /// Reveals a held floating panel window once it has fitted itself: restores its window background
 /// (blur under glass, opaque without), its Windows DWM border, and its macOS shadow and full alpha.
 pub(crate) fn reveal_held_panel_window(window: &mut Window, border: gpui::Rgba) {
-    let background = if crate::app::helpers::window_glass_active() {
-        gpui::WindowBackgroundAppearance::Blurred
-    } else {
-        gpui::WindowBackgroundAppearance::Opaque
-    };
-    window.set_background_appearance(background);
+    window.set_background_appearance(crate::app::helpers::card_window_background());
     frame_app_modal_window(window, border);
     #[cfg(all(target_os = "macos", not(ghostex_web)))]
     {
@@ -337,6 +333,8 @@ pub(crate) fn dialog_windows(cx: &gpui::App) -> Vec<gpui::AnyWindowHandle> {
 
 /// CDXC:PlatformSupport 2026-09-23 WHY:
 /// Windows menus and borderless child dialogs must be tool popups. Normal app windows are eligible for FancyZones' last-zone placement, which moved both the chat model menu and Add Worktree dialog to the main window's top-left despite correct requested bounds.
+/// CDXC:PlatformSupport 2027-01-01 DECISION:
+/// User: "why is the live page pop up window and other catch up windows not like a regular window on windows so when i drag them they aren't able to be snapped left/right etc ... fix pls but keep it floating". So a resizable one (`WindowOptions::is_resizable`) gets the frame Windows snaps by and is no tool window, while it stays owned by its main window and floats above it (gpui_windows window.rs, `snaps`). Everything else here stays a tool popup, and a snapped size is never the remembered one (`platform::window_snapped`).
 /// CDXC:PlatformSupport 2026-09-24 WHY:
 /// Linux tiling managers need transient ownership before mapping; borderless Normal windows still tile. Floating preserves outside-click dismissal and session switching, which Dialog would block. Each Linux caller supplies x11_parent explicitly.
 pub(crate) fn child_window_kind() -> gpui::WindowKind {
@@ -502,8 +500,8 @@ fn global_shift(display: &dyn gpui::PlatformDisplay) -> gpui::Point<gpui::Pixels
         // GPUI's macOS display ids are CGDirectDisplayIDs.
         let rect = unsafe { CGDisplayBounds(u64::from(display.id()) as u32) };
         gpui::point(
-            gpui::px(rect.origin.x as f32),
-            gpui::px(rect.origin.y as f32),
+            gpui::px(crate::app::app_zoom::from_system_points(rect.origin.x)),
+            gpui::px(crate::app::app_zoom::from_system_points(rect.origin.y)),
         ) - display.bounds().origin
     }
     #[cfg(not(all(target_os = "macos", not(ghostex_web))))]

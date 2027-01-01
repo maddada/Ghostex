@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use crate::app::consts::*;
 use crate::app::helpers::*;
+use crate::app::islands::words::IslandWords;
 use crate::app::model::*;
 use crate::*;
 
@@ -18,11 +19,34 @@ pub(crate) fn session_chat_agent_for_icon(icon: &'static str) -> Option<&'static
     if icon == ghostex_gx_core::CLAUDE_CLOUD_AGENT_ID {
         return Some(icon);
     }
-    let family = ghostex_gx_core::protocol::session_chat_transcript_family(icon)?;
+    let family = ghostex_gx_core::protocol::session_chat_icon_family(icon)?;
     Some(match icon {
         "hermes-agent" | "omp" => icon,
         _ => family,
     })
+}
+
+/// The words, and the message that holds them, a chat opens on from a search result.
+#[derive(Clone, Debug)]
+pub(crate) struct ChatSearchJump {
+    pub(crate) query: String,
+    pub(crate) message_id: Option<String>,
+}
+
+impl ChatSearchJump {
+    /// What a `focusSession` or `restorePreviousSession` from the search asks for.
+    pub(crate) fn from_command(
+        command: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<Self> {
+        let text = |key: &str| {
+            let text = command.get(key)?.as_str()?.trim();
+            (!text.is_empty()).then(|| text.to_string())
+        };
+        Some(Self {
+            query: text("chatSearchQuery")?,
+            message_id: text("messageId"),
+        })
+    }
 }
 
 impl GhostexGpuiApp {
@@ -311,7 +335,7 @@ impl GhostexGpuiApp {
             .is_some_and(Self::gpui_projected_tab_session_is_chat_eligible);
         has_chat_eligible_projection
             && self
-                .gpui_remote_gxserver_request_target(key.remote_machine_id.as_str())
+                .gpui_remote_gxserver_chat_target(key.remote_machine_id.as_str())
                 .is_some()
     }
 
@@ -366,6 +390,26 @@ impl GhostexGpuiApp {
         // Toggling back to the terminal must always work, even if eligibility
         // inputs (agent icon, session mapping) changed while chat was showing.
         if self.agents_chat_mode_sessions.remove(&session_id) {
+            // What is typed in a terminal no message box knows of: this chat never closes by itself.
+            if let Some(key) = self.workspace_terminal_key_for_shell_session(session_id) {
+                let (machine, project_id, session_id) = match key {
+                    GpuiWorkspaceTerminalSessionKey::Local(key) => (
+                        ghostex_gx_core::MachineId::Local,
+                        key.project_id,
+                        key.session_id,
+                    ),
+                    GpuiWorkspaceTerminalSessionKey::Remote(key) => (
+                        ghostex_gx_core::MachineId::Remote(key.remote_machine_id),
+                        key.project_id,
+                        key.session_id,
+                    ),
+                };
+                self.gx_store_untrack_untouched_draft(&ghostex_gx_core::SessionKey {
+                    machine,
+                    project_id,
+                    session_id,
+                });
+            }
             self.pending_session_chat_typed_keys.remove(&session_id);
             // Chat's CEF child owns keyboard focus while visible. Queue the
             // canonical terminal focus handoff for the exact shell-focused
@@ -532,24 +576,24 @@ impl GhostexGpuiApp {
         content: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.agents_chat_mode_sessions.contains(&session_id) {
+        // An island's chat is in no Agents tab.
+        let island = self.island_takes_words(session_id, cx) == Some(IslandWords::Chat);
+        if !island && !self.agents_chat_mode_sessions.contains(&session_id) {
             self.help_chat_timing_tab_step(session_id, "draftNotInChat", serde_json::json!({}));
             return;
         }
-        if self
-            .session_chat_composer_ready_sessions
-            .contains(&session_id)
-            && self.insert_prompt_into_session_chat(session_id, &content, cx)
-        {
+        let Some(key) = self.workspace_terminal_key_for_shell_session(session_id) else {
+            return;
+        };
+        self.chat_starts_with(key.clone(), &content);
+        self.deliver_held_session_chat_composer_text(session_id, cx);
+        if self.session_chat_openings.contains_key(&key) {
             self.help_chat_timing_tab_step(
                 session_id,
-                "draftInComposer",
-                serde_json::json!({ "held": false }),
+                "draftHeldForComposer",
+                serde_json::json!({}),
             );
-            return;
         }
-        self.help_chat_timing_tab_step(session_id, "draftHeldForComposer", serde_json::json!({}));
-        self.hold_for_session_chat_composer(session_id, &content);
     }
 
     pub(crate) fn show_agents_session_chat_mode(
@@ -643,6 +687,7 @@ impl GhostexGpuiApp {
             let params = serde_json::json!({
                 "projectId": project_id,
                 "sessionId": gxserver_session_id,
+                "omitPictures": true,
             });
             let read = background
                 .spawn(async move {
@@ -804,7 +849,7 @@ impl GhostexGpuiApp {
         if focus {
             self.request_keyboard_handoff_for_session(session_id);
         }
-        // A staged first-input draft (Handoff / Export's transcript mention)
+        // A staged first-input draft (a continued chat's transcript mention)
         // belongs in the chat composer the user is about to see, not in the
         // terminal this launch parks. See `request_session_chat_launch_draft`.
         self.request_session_chat_launch_draft(session_id, cx);
@@ -934,6 +979,12 @@ impl GhostexGpuiApp {
             self.pending_notification_ask_session = None;
             return;
         }
+        // The panel opens over the middle of its chat, which an island sliding in is not at yet. This
+        // runs again once it is there.
+        #[cfg(not(ghostex_web))]
+        if self.islands_on_their_way(cx) {
+            return;
+        }
         let (target_id, item) = (target_id.clone(), item.clone());
         let matched = visible_session_ids.iter().copied().find(|shell_id| {
             self.workspace_terminal_key_for_shell_session(*shell_id)
@@ -966,23 +1017,22 @@ impl GhostexGpuiApp {
         view.update(cx, |view, cx| view.request_open_ask_details(item, cx));
     }
 
-    /// Starts the chat's Find with `query` for `sidebar_session_id` after opening a chat-text
+    /// Starts the chat's Find with `query`, at the message it names, for `sidebar_session_id` after opening a chat-text
     /// search result: immediately if its chat view is already visible, else as soon as
     /// `reconcile_agents_chat_surfaces` mounts or shows it.
     pub(crate) fn request_open_chat_search(
         &mut self,
         sidebar_session_id: &str,
-        query: &str,
+        query: &ChatSearchJump,
         cx: &mut gpui::Context<Self>,
     ) {
         let trimmed_id = sidebar_session_id.trim();
-        let trimmed_query = query.trim();
-        if trimmed_id.is_empty() || trimmed_query.is_empty() {
+        if trimmed_id.is_empty() {
             return;
         }
         self.pending_chat_search = Some((
             trimmed_id.to_string(),
-            trimmed_query.to_string(),
+            query.clone(),
             web_time::Instant::now(),
         ));
         let visible = self.chats_on_screen();
@@ -1038,7 +1088,6 @@ impl GhostexGpuiApp {
     pub(crate) fn flush_asked_of_chats_on_screen(&mut self, cx: &mut gpui::Context<Self>) {
         let visible = self.chats_on_screen();
         self.flush_pending_notification_ask_details(&visible, cx);
-        self.flush_inbox_tour(cx);
         self.flush_pending_chat_search(&visible, cx);
     }
 
@@ -1092,7 +1141,9 @@ impl GhostexGpuiApp {
             return;
         };
         self.pending_chat_search = None;
-        view.update(cx, |view, cx| view.open_search_with_query(&query, cx));
+        view.update(cx, |view, cx| {
+            view.open_search_with_query(&query.query, query.message_id.as_deref(), cx)
+        });
     }
 
     pub(crate) fn reconcile_agents_chat_surfaces(&mut self, cx: &mut gpui::Context<Self>) {
@@ -1144,13 +1195,23 @@ impl GhostexGpuiApp {
             self.ensure_native_chat(*session_id, cx);
         }
         self.flush_pending_notification_ask_details(&visible_session_ids, cx);
-        self.flush_inbox_tour(cx);
         self.flush_pending_chat_search(&visible_session_ids, cx);
         // CDXC:SessionChat 2026-09-24 WHY:
         // A parked chat view keeps applying state without repainting (notify_if_shown), so its cached paint is from whenever it was last visible. Without a notify when it becomes visible again, a session switch's first frame was that stale paint and the follow-tail reposition landed frames later: the flicker of switching between chats.
-        for session_id in visible_session_ids.difference(&self.native_chat_visible_sessions) {
-            if let Some(view) = self.native_chat_views.get(session_id) {
+        let shown_now: Vec<_> = visible_session_ids
+            .difference(&self.native_chat_visible_sessions)
+            .copied()
+            .collect();
+        for session_id in shown_now {
+            if let Some(view) = self.native_chat_views.get(&session_id) {
                 view.update(cx, |_, cx| cx.notify());
+            }
+            // CDXC:Drafts 2026-12-28 WHY:
+            // Only the Chat launch intent claimed a new chat's first text, and a chat that was made while the user was elsewhere has none: opened later it had an empty box, with the text still at gxserver. Flow asks the same when it opens a chat (islands/open.rs).
+            let row = self.workspace_terminal_session_key(session_id);
+            let row = row.and_then(|key| self.gx_store.core.presentation().session(&key));
+            if row.is_some_and(|row| row.is_draft) {
+                self.request_session_chat_launch_draft(session_id, cx);
             }
         }
         self.dismiss_native_chat_windows_leaving_view(&visible_session_ids, cx);
@@ -1185,6 +1246,7 @@ impl GhostexGpuiApp {
             self.account_switch_progress.remove(&key);
             self.forget_session_chat_presentation(&key);
             self.pending_session_chat_composer_insert.remove(&key);
+            self.session_chat_openings.remove(&key);
         }
         self.agents_chat_mode_sessions.remove(&session_id);
         self.agents_chat_notice_admitted_sessions

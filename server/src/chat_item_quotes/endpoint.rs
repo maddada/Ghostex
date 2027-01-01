@@ -16,7 +16,7 @@ use crate::security::Principal;
 use crate::storage::open_gxserver_database;
 
 /// `/api/chatQuestions`: `ghostex question show` and `ghostex question withdraw`.
-pub(crate) const CHAT_QUESTIONS_ENDPOINT: &str = "/api/chatQuestions";
+pub const CHAT_QUESTIONS_ENDPOINT: &str = "/api/chatQuestions";
 
 /// Upper bound on tags expanded in one `withdraw` call.
 const MAX_WITHDRAW_TAGS: usize = 200;

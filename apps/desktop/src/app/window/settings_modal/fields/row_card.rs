@@ -47,7 +47,7 @@ pub(crate) struct RowCard {
     card: NoticeCard,
 }
 
-/// A card titled `title` (2 to 6 words, AGENTS.md "Card and notice wording").
+/// A card titled `title` (2 to 6 words, ai/ui-rules.md "Card and notice wording").
 pub(crate) fn row_card(
     id: impl Into<SharedString>,
     tone: RowCardTone,
@@ -81,7 +81,7 @@ impl RowCard {
         self
     }
 
-    /// The raw error behind a Details button (AGENTS.md "Card and notice wording": raw output
+    /// The raw error behind a Details button (ai/ui-rules.md "Card and notice wording": raw output
     /// only behind Details); call it after the card's own actions so Details comes last.
     pub(crate) fn folded_detail<V: 'static>(
         mut self,

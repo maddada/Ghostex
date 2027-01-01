@@ -68,7 +68,7 @@ pub struct KeptSend {
 }
 
 impl KeptSend {
-    fn of(send: &PendingSend) -> Self {
+    pub(crate) fn of(send: &PendingSend) -> Self {
         Self {
             id: send.id.clone(),
             text: send.text.clone(),
@@ -84,7 +84,7 @@ impl KeptSend {
         }
     }
 
-    fn echo(self) -> PendingSend {
+    pub(crate) fn echo(self) -> PendingSend {
         PendingSend {
             id: self.id,
             queued_prompt_id: self.queued_prompt_id,
@@ -104,20 +104,28 @@ impl KeptSend {
 
 /// How long a kept echo is read back after its send. A message the agent has not recorded by then
 /// was not taken in, and a turn that long is rare.
-const KEPT_SEND_MAX_AGE_MS: f64 = 2.0 * 60.0 * 60.0 * 1_000.0;
+pub(crate) const KEPT_SEND_MAX_AGE_MS: f64 = 2.0 * 60.0 * 60.0 * 1_000.0;
 
 /// The echoes worth keeping with the chat: messages that left this chat and that no transcript row
 /// shows yet. Not a send still waiting for its pictures (it has not left), nor one rebuilt from
 /// gxserver's queue (`startup:`), which the queue brings back by itself, nor one the queue already
-/// said it has no record of.
+/// said it has no record of, nor the message a chat takes along into a worktree: only the move that
+/// runs knows how that one ends.
 pub fn kept_sends(state: &ChatState) -> Vec<KeptSend> {
-    state
-        .pending
-        .sends
-        .iter()
-        .filter(|send| keeps(send))
-        .map(KeptSend::of)
-        .collect()
+    sends_to_keep(state).map(KeptSend::of).collect()
+}
+
+/// The sends [`kept_sends`] writes.
+pub(crate) fn sends_to_keep(state: &ChatState) -> impl Iterator<Item = &PendingSend> {
+    let moving = state.menus.draft_worktree.moving_echo();
+    // An answer from the Inbox that gxserver has not taken yet is on the record of its own
+    // (`extras/coordinator_board/on_record.rs`): kept here it would come back as a sent message.
+    let mut answers = crate::extras::coordinator_board::bubbles_on_their_way(state);
+    answers.extend(crate::extras::inbox_catch_up::elsewhere::bubbles(state));
+    let sends = state.pending.sends.iter();
+    sends.filter(move |send| {
+        keeps(send) && moving != Some(send.id.as_str()) && !answers.contains(&send.id)
+    })
 }
 
 /// Whether [`kept_sends`] keeps `send`.
@@ -336,12 +344,8 @@ pub fn adopt(state: &mut ChatState, value: Option<&str>, context: &ChatContext) 
 
 /// `schedulePersistence()`: stamp the fold, then debounce the write.
 ///
-/// CDXC:SessionChat 2026-09-22 WHY:
-/// The deadline is a plain field rather than a row in `state.core.timers`, because in the
-/// TypeScript this `setTimeout` belonged to `store.ts`, which was the desktop runtime and not the
-/// chat brain: `take`'s `nextWakeMs` reported the brain's timers alone. A row here made every
-/// frame's wake disagree with the brain the replay graded it against, for a cache write whose only
-/// cost of being late is one more tick.
+/// The deadline is a plain field and not a row in `state.core.timers`;
+/// [`crate::ChatCore::next_wake_ms`] wakes the chat for it.
 pub fn schedule(state: &mut ChatState, context: &ChatContext) {
     state.messages.retained_saved_at_ms = context.now_ms;
     if state.messages.persist_due_ms.is_some() {

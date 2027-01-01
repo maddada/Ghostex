@@ -1,6 +1,7 @@
 //! Applying daemon input: snapshots, deltas, side-state frames, and domain project rows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use ghostex_gx_protocol::{
     PresentationDelta, PresentationSnapshot, WorkspaceProjectGroups, WorkspaceSessionGroupsState,
@@ -14,6 +15,7 @@ use super::store::{PresentationState, PresentationStore, SideStateUpdate};
 use crate::change::{ChangeSummary, IgnoredReason};
 use crate::connection::{ConnectionPhase, ConnectionUpdate};
 use crate::keys::{MachineId, ProjectKey};
+use crate::overlay::DocumentEdit;
 
 /// Where a snapshot came from, which decides whether it may be older than what is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,8 @@ impl PresentationStore {
             side.workspace_groups = Some(groups);
         }
         if let Some(collections) = snapshot.sidebar_project_collections.take() {
+            let edit = &mut entry.overlays.project_collections;
+            let collections = DocumentEdit::arriving(edit, collections);
             summary.side_state.project_collections =
                 side.project_collections.as_ref() != Some(&collections);
             side.project_collections = Some(collections);
@@ -84,6 +88,7 @@ impl PresentationStore {
             side.workspaces = None;
         }
         if let Some(spaces) = snapshot.sidebar_spaces.take() {
+            let spaces = DocumentEdit::arriving(&mut entry.overlays.spaces, spaces);
             summary.side_state.spaces |= side.spaces.as_ref() != Some(&spaces);
             side.spaces = Some(spaces);
         }
@@ -112,6 +117,10 @@ impl PresentationStore {
         side.chat_extensions = chat_extensions;
 
         let mut next = LoadedPresentation::from_snapshot(server_id.to_string(), snapshot);
+        next.from_read = origin == SnapshotOrigin::Read;
+        for project in &mut next.projects {
+            entry.overlays.rename_arriving_project(project);
+        }
         match &entry.state {
             PresentationState::NotLoaded => summary.machines_reloaded.push(machine.clone()),
             PresentationState::Loaded(previous) => {
@@ -197,7 +206,8 @@ impl PresentationStore {
             // "current" with them. Answered as `NotLoaded` rather than as a stale revision,
             // because that is the outcome the caller already handles by resubscribing without
             // `lastRevision`, which is exactly what these rows need.
-            PresentationState::Loaded(loaded) if loaded.last_seen => {
+            // Nor are a link's rows the list this revision stands for (`from_read`).
+            PresentationState::Loaded(loaded) if loaded.last_seen || loaded.from_read => {
                 ChangeSummary::ignored(IgnoredReason::NotLoaded)
             }
             PresentationState::Loaded(loaded) => {
@@ -262,22 +272,29 @@ impl PresentationStore {
                 );
             }
             PresentationDelta::ProjectAdded {
-                project,
+                mut project,
                 domain_project,
             }
             | PresentationDelta::ProjectUpdated {
-                project,
+                mut project,
                 domain_project,
             } => {
                 if let Some(domain_project) = domain_project {
+                    update_domain_project_icon(
+                        &mut entry.domain_project_icons,
+                        &project.project_id,
+                        &domain_project,
+                    );
                     entry
                         .domain_projects
                         .insert(project.project_id.clone(), domain_project);
                 }
+                entry.overlays.rename_arriving_project(&mut project);
                 upsert_project(machine, loaded, *project, &mut summary);
             }
             PresentationDelta::ProjectRemoved { project_id } => {
                 entry.domain_projects.remove(&project_id);
+                entry.domain_project_icons.remove(&project_id);
                 remove_project(
                     machine,
                     loaded,
@@ -300,6 +317,7 @@ impl PresentationStore {
                     None => loaded.groups.push(group),
                 }
                 sort_groups(&mut loaded.groups);
+                loaded.rebuild_group_index();
                 summary.note_session_order_changed(project);
             }
             PresentationDelta::GroupRemoved {
@@ -307,6 +325,7 @@ impl PresentationStore {
                 group_id,
             } => {
                 loaded.groups.retain(|group| group.group_id != group_id);
+                loaded.rebuild_group_index();
                 let doomed: Vec<String> = loaded
                     .project_sessions(&project_id)
                     .map(|sessions| {
@@ -369,11 +388,14 @@ impl PresentationStore {
                 side.workspace_groups = Some(state);
             }
             SideStateUpdate::ProjectCollections(state) => {
+                let edit = &mut entry.overlays.project_collections;
+                let state = DocumentEdit::arriving(edit, state);
                 summary.side_state.project_collections =
                     side.project_collections.as_ref() != Some(&state);
                 side.project_collections = Some(state);
             }
             SideStateUpdate::Spaces(state) => {
+                let state = DocumentEdit::arriving(&mut entry.overlays.spaces, state);
                 summary.side_state.spaces |= side.spaces.as_ref() != Some(&state);
                 side.spaces = Some(state);
             }
@@ -443,7 +465,24 @@ impl PresentationStore {
             .filter(|project_id| next.get(*project_id) != entry.domain_projects.get(*project_id))
             .cloned()
             .collect();
+        let mut icon_pool: HashSet<Arc<str>> =
+            entry.domain_project_icons.values().cloned().collect();
+        let mut next_icons: HashMap<String, Arc<str>> = HashMap::new();
+        for (project_id, project) in &next {
+            if let Some(url) = crate::sidebar_view::projects::extract_project_icon_data_url(project)
+            {
+                let arc = if let Some(existing) = icon_pool.get(url) {
+                    Arc::clone(existing)
+                } else {
+                    let arc: Arc<str> = Arc::from(url);
+                    icon_pool.insert(Arc::clone(&arc));
+                    arc
+                };
+                next_icons.insert(project_id.clone(), arc);
+            }
+        }
         entry.domain_projects = next;
+        entry.domain_project_icons = next_icons;
 
         let mut summary = ChangeSummary::default();
         for project_id in changed {
@@ -590,4 +629,54 @@ fn group_members<'a>(
             .map(|group| (&group.group_id, &group.session_ids))
             .collect()
     })
+}
+
+fn update_domain_project_icon(
+    icons: &mut HashMap<String, Arc<str>>,
+    project_id: &str,
+    project: &Value,
+) {
+    match crate::sidebar_view::projects::extract_project_icon_data_url(project) {
+        Some(url) => {
+            if icons
+                .get(project_id)
+                .is_some_and(|existing| existing.as_ref() == url)
+            {
+                return;
+            }
+            icons.insert(project_id.to_string(), Arc::from(url));
+        }
+        None => {
+            icons.remove(project_id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod link_rows_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A link's list has no notes under the same revision, so taking it for the whole list would
+    /// leave them out and a save in the empty Note dialog would write over them.
+    #[test]
+    fn a_links_rows_are_never_confirmed_as_the_whole_list() {
+        let machine = MachineId::Remote("remote-arch".to_owned());
+        let list = || -> PresentationSnapshot {
+            serde_json::from_value(json!({
+                "revision": 7,
+                "generatedAt": "2026-12-28T00:00:00.000Z",
+                "projects": [], "groups": [], "sessions": [],
+            }))
+            .expect("a snapshot")
+        };
+        let mut store = PresentationStore::default();
+        store.apply_snapshot(&machine, "S1", list(), SnapshotOrigin::Read);
+        let current = store.apply_snapshot_current(&machine, "S1", 7);
+        assert_eq!(current.ignored, Some(IgnoredReason::NotLoaded));
+        // The whole list the stream then sends counts as current again.
+        store.apply_snapshot(&machine, "S1", list(), SnapshotOrigin::Stream);
+        let current = store.apply_snapshot_current(&machine, "S1", 7);
+        assert_eq!(current.ignored, None);
+    }
 }

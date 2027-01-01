@@ -110,39 +110,8 @@ impl NativeChatView {
         cache.as_ref().is_some_and(|(_, ids)| ids.contains(id))
     }
 
-    /// A turn's final answer with no tool calls of its own: it is drawn flush with the chat column,
-    /// without the reply dot.
-    ///
-    /// CDXC:SessionChat 2026-10-09 DECISION: User: the dot before the agent's last message shifted the whole message right, so "the card for the html mockup" was narrower than the chat box; remove the dot for the agent's final reply. Commentary between tool calls keeps its dot, and an answer with tool calls keeps its chevron.
-    pub(super) fn is_flush_reply(&self, message: &Value) -> bool {
-        message["role"] == "assistant"
-            && message["tools"]
-                .as_array()
-                .is_none_or(|tools| tools.is_empty())
-            && self.is_final_reply(message)
-    }
-
-    pub(super) fn reply_marker(&self, p: &ChatAppearance) -> AnyElement {
-        div()
-            .relative()
-            .w(px(16.0 * p.scale))
-            .h(px(22.75 * p.scale))
-            .ml(px(2.0 * p.scale))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .absolute()
-                    .left(px(6.0 * p.scale))
-                    .top(px(9.5 * p.scale))
-                    .size(px(4.0 * p.scale))
-                    .rounded_full()
-                    .bg(p.primary),
-            )
-            .into_any_element()
-    }
-
     /// CDXC:SessionChat 2026-09-19 SEE-ALSO:
-    /// React's `CopyFooter` and `.ghostex-chat-message-actions` in packages/core-ui/styles/chat.css (both deleted 2026-09-25) carried the user decision this mirrors: a final reply's actions sit in a row below it, Copy, Reply by Annotating, Save to md, then the time it arrived, starting at the prose column. Read aloud joins the row just before the time (CDXC:VoiceMode below).
+    /// React's `CopyFooter` and `.ghostex-chat-message-actions` in packages/core-ui/styles/chat.css (both deleted 2026-09-25) carried the user decision this mirrors: a final reply's actions sit in a row below it, Copy, Reply by Annotating, Save to md, then the time it arrived, starting at the column's left edge, as the words do. Read aloud joins the row just before the time (CDXC:VoiceMode below).
     ///
     /// `work` is the reply's work under Agent work Quiet (hidden_work.rs): its button leads the
     /// row, and an opened work keeps the row shown so the button that closes it stays.
@@ -176,19 +145,11 @@ impl NativeChatView {
         };
         let more =
             self.message_more_button(&id, std::sync::Arc::clone(message), compact, tone, p, cx);
-        // The prose column: the marker's 2px inset, its 16px slot, and the 6px gap before the text,
-        // or the column's own edge for an answer drawn without the dot.
-        let prose_column = if self.is_flush_reply(message) {
-            0.0
-        } else {
-            24.0
-        };
-        // Message spacing Compact: the work button at the footer's left, from the prose column,
+        // Message spacing Compact: the work button at the footer's left,
         // the time and the ⋯ at its right (message_spacing.rs).
         if compact {
             return Some(
                 super::message_spacing::message_footer(p)
-                    .pl(px(prose_column * p.scale))
                     .tab_group()
                     .children(work_button)
                     .child(
@@ -204,7 +165,6 @@ impl NativeChatView {
         }
         Some(
             message_actions_row(p)
-                .pl(px(prose_column * p.scale))
                 .tab_group()
                 .children(work_button)
                 .children(message_time(&id, message, p))
@@ -214,8 +174,9 @@ impl NativeChatView {
     }
 
     /// What a final reply's ⋯ menu offers: Copy, Reply by Annotating (in the app, for a reply that
-    /// can be annotated), Save to Markdown (where it can be saved) and Read aloud or Stop reading
-    /// (while Read aloud is on and this computer has a voice), the actions its row of buttons held.
+    /// can be annotated), Save to Markdown (where it can be saved), Fork from here (where the chat
+    /// can be forked) and Read aloud or Stop reading (while Read aloud is on and this computer has
+    /// a voice).
     ///
     /// CDXC:VoiceMode 2026-10-21 DECISION:
     /// User (Q24): the desktop's Read aloud action goes last among the reply's actions. It reads Stop reading on the reply being read; the core decides both (packages/gx-chat-core/src/read_aloud/actions.rs), and it shows only while Read aloud is on and this computer has a voice (`readAloud.available`).
@@ -256,8 +217,11 @@ impl NativeChatView {
                 "command":{"type":"markdownSaveOpen","markdown":markdown},
             }));
         }
-        // CDXC:SessionChat 2026-11-19 DECISION:
-        // User: "i dont think fork from here makes sense on agent's message?? it only makes sense on my messages so remove it from their messages 3 dots". Fork from here stays on your own prompts' ⋯ menu only (`user_menu_rows`).
+        // CDXC:SessionChat 2026-12-31 DECISION:
+        // User, on #3526 (Fork from here missing under the agent's replies): "Bring it back". The last reply of a turn offers Fork from here again, after Save to Markdown and before Read aloud as on the phone; the new chat ends with that reply. Supersedes the 2026-11-19 decision that kept it on your own prompts only.
+        if let Some(row) = self.fork_from_here_row(&id) {
+            rows.push(row);
+        }
         let read_aloud = &self.snapshot["readAloud"];
         if read_aloud["available"] == true {
             let reading = read_aloud["speakingId"] == message["id"];
@@ -342,9 +306,7 @@ impl NativeChatView {
             .on_click(
                 cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    if chat.chat_menu_toggled_shut(MESSAGE_MENU_TRIGGER, cx) {
-                        return;
-                    }
+                    chat.menu_toggle.arm(MESSAGE_MENU_TRIGGER);
                     let Some(rows) = chat.message_menu_rows(&message) else {
                         return;
                     };
@@ -381,9 +343,11 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let id = text(message, "id");
-        // Nothing to copy, save, or rewind to: an empty prompt has no action row at all.
+        let keys = self.unsend_keys(&id, p);
+        // Nothing to copy, save, or rewind to: an empty prompt has no action row at all, only the
+        // keys of a message that still waits (unsend.rs).
         if !Self::has_user_actions(message) {
-            return None;
+            return keys;
         }
         let _ = focused;
         let compact = p.compact();
@@ -416,35 +380,34 @@ impl NativeChatView {
                 .when(left, |row| row.w_full().justify_start())
         };
         let line = if left {
-            line.children(time).child(more)
+            line.children(time).children(keys).child(more)
         } else {
-            line.child(more).children(time)
+            line.child(more).children(keys).children(time)
         };
         Some(line.into_any_element())
     }
 
-    /// What a prompt's ⋯ menu offers, the actions its row of buttons held: Copy, Save prompt (where
-    /// the host can stash), Rewind to here (where the agent's rewind can run now), and for a
-    /// message still waiting for the agent Edit, Unsend and Delete.
+    /// What a prompt's ⋯ menu offers: Copy, Copy reference / Reference in chat, Save as Boost
+    /// (while Boosts are on), Rewind to here (where the agent's rewind can run now), Fork from
+    /// here, and for a message still waiting for the agent Edit, Unsend and Delete.
     ///
-    /// CDXC:SavedPrompts 2026-09-06 DECISION:
-    /// User: add Save prompt between Copy and Rewind on user messages, using the input box's stack-push icon.
+    /// CDXC:Boosts 2026-12-30 DECISION:
+    /// User (Q3936, "Save as Boost"): replace "Save prompt" in a sent message's ⋯ menu with
+    /// "Save as Boost" (matching the selection bar and right-click menu; supersedes
+    /// CDXC:SavedPrompts 2026-09-06).
     ///
     /// Rewind is offered only when the host can reach `/api/rewindSessionChat`, the session runs an
     /// agent whose rewind Ghostex drives, and the composer could send right now, because the daemon
     /// types the rewind into that same pane. Which prompt is a rewind target at all is decided in
     /// the core (`canRewind`, packages/gx-chat-core/src/transcript/presentation.rs).
     pub(super) fn user_menu_rows(&self, message: &Value, id: &str, prompt: &str) -> Vec<Value> {
-        let saved = self.snapshot["savedPrompts"][id].as_str().unwrap_or("");
         // A rewind types into the session's own pane, so a child transcript never offers one
         // (React's subagent viewer mounted its list without `rewindToMessage` for the same reason).
         let rewindable = !self.in_subagent
             && message["canRewind"] == true
             && self.snapshot["rewindAvailable"] == true
             && self.snapshot["rewindEnabled"] == true;
-        // React passed `onSavePrompt` only when the host had a stash bridge, the same capability
-        // behind the composer's Stash control, so a host without one offers Copy alone.
-        let savable = self.snapshot["composerActions"]["stash"] == true;
+        let can_save_as_boost = self.boost_pill_shown() && !prompt.trim().is_empty();
         // A message gxserver still holds for the agent can be taken back the way a queued row can
         // (CDXC:SessionChat 2026-10-11 in server/src/session_chat_send_wake.rs).
         let waiting = &message["startupDelivery"];
@@ -503,16 +466,11 @@ impl NativeChatView {
                 }));
             }
         }
-        if savable {
+        if can_save_as_boost {
             rows.push(json!({
-                "label": match saved {
-                    "saved" => "Prompt saved",
-                    "saving" => "Saving prompt",
-                    "error" => "Could not save prompt. Click to retry.",
-                    _ => "Save prompt",
-                },
-                "iconPath": if saved == "saved" { "chat-actions/saved" } else { "chat-actions/savePrompt" },
-                "command":{"type":"savePrompt","messageId":id,"prompt":prompt},
+                "label": "Save as Boost",
+                "iconPath": "titlebar/sparkles.svg",
+                "command": {"type": "saveAsBoost", "text": prompt},
             }));
         }
         if rewindable {
@@ -551,11 +509,14 @@ impl NativeChatView {
     }
 
     /// Fork from here (#362 / Q5402): a new session of the same agent whose conversation ends at
-    /// this message, opened beside this one. Offered where the core says the agent supports it
-    /// (`forkFromMessageAvailable`), never in a subagent's transcript, which is not the session's
-    /// own conversation.
+    /// this message, opened beside this one. Offered where the core says the chat can be forked
+    /// (`forkFromMessageAvailable`) and the message is in the agent's conversation, never in a
+    /// subagent's transcript, which is not the session's own conversation.
     fn fork_from_here_row(&self, id: &str) -> Option<Value> {
-        (!self.in_subagent && self.snapshot["forkFromMessageAvailable"] == true).then(|| {
+        let offered = !self.in_subagent
+            && self.snapshot["forkFromMessageAvailable"] == true
+            && ghostex_gx_chat_core::transcript::presentation::message_in_conversation(id);
+        offered.then(|| {
             json!({
                 "label":"Fork from here","iconPath":"titlebar/git-branch.svg",
                 "command":{"type":"host","action":"forkFromMessage","messageId":id},

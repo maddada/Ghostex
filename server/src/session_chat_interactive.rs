@@ -90,6 +90,11 @@ pub enum SessionChatInteractivePrompt {
             skip_serializing_if = "Option::is_none"
         )]
         summary_omitted_chars: Option<usize>,
+        /// Which level asked and whether the card offers "Stop asking in this chat"
+        /// (server/src/stop_asking/). Worked out for each frame, never read back from the stored
+        /// card.
+        #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+        why: Option<Box<crate::stop_asking::ApprovalWhy>>,
     },
 }
 
@@ -111,6 +116,13 @@ impl SessionChatInteractivePrompt {
             .filter(|value| !value.is_empty());
         if let SessionChatInteractivePrompt::Approval { reason, .. } = &mut self {
             *reason = approval_reason;
+        }
+        self
+    }
+
+    pub(crate) fn with_why(mut self, found: Option<Box<crate::stop_asking::ApprovalWhy>>) -> Self {
+        if let SessionChatInteractivePrompt::Approval { why, .. } = &mut self {
+            *why = found;
         }
         self
     }
@@ -549,6 +561,7 @@ pub fn derive_session_chat_prompt(
             reason: None,
             summary_cut_at: cut.map(|cut| cut.at),
             summary_omitted_chars: cut.map(|cut| cut.omitted),
+            why: None,
         });
     }
     None
@@ -735,6 +748,11 @@ const HOOK_RETIRED_GRACE: std::time::Duration = std::time::Duration::from_secs(5
 impl SessionChatTranscriptPromptState {
     pub fn advance(&mut self, messages: &[SessionChatMessage]) {
         for message in messages {
+            // A question an earlier agent of the chat left open left with it.
+            if crate::joined_chat::dividers::is_joined_divider(&message.id) {
+                (self.pending, self.last_question, self.answered) = (None, None, false);
+                continue;
+            }
             let question_call = message.blocks.iter().any(|block| {
                 matches!(
                     block,
@@ -1031,6 +1049,7 @@ fn retire_stored_session_chat_prompt(
         return;
     };
     if let Ok(updated) = repository.update_session(update) {
+        crate::coordinators::session_card_changed(state, &updated);
         emit_session_chat_prompt_state_frame(state, &updated);
     }
 }
@@ -1067,7 +1086,8 @@ pub(crate) fn emit_session_chat_prompt_state_frame(state: &AppState, session: &V
     };
     let prompt = crate::agents::session_chat_prompt_setting(session)
         .as_deref()
-        .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+        .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+        .map(|prompt| crate::stop_asking::with_why(&state.paths, session, prompt));
     let working = session_chat_hook_working(session);
     let status = if working {
         crate::session_chat::SessionChatStatus::Working

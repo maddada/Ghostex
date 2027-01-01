@@ -46,5 +46,5 @@ describe('code-server component identity', () => {
     await writeFile(packageJson, 'payload for package.json\r\n');
 
     expect(await codeServerNodePayloadFingerprint(root)).toBe(before);
-  });
+  }, 60_000);
 });

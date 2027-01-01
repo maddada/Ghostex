@@ -9,8 +9,10 @@ use gpui::{
 
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{read_preference_value, write_client_document_value};
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::native_changes::{
     ChangesHostFn, ChangesHostInfo, ChangesPreset, ChangesRequest, ChangesView,
 };
@@ -60,7 +62,9 @@ impl GhostexGpuiApp {
             git_provider: self.git_active_provider(),
         };
         let target = self.changes_target_for_active_project();
-        let preset = self.native_changes_preset.take();
+        // It waits until the project it is about is the one shown.
+        let is_for = |preset: &mut ChangesPreset| preset.is_for(target.as_ref());
+        let preset = self.native_changes_preset.take_if(is_for);
         let changed = view.update(cx, |view, cx| view.sync(target, info, preset, window, cx));
         if changed {
             window.render_view_this_frame(view.entity_id());
@@ -91,6 +95,9 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.wants_strip_project() {
+            return self.in_strip_project(|this| this.open_file_changes(paths, window, cx));
+        }
         let prefer_code =
             shared_settings::shared_sidebar_settings_snapshot().file_changes_open_in_code();
         let changes_on = !gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Changes)
@@ -133,6 +140,7 @@ impl GhostexGpuiApp {
                 scope: crate::app::native_changes::ChangesScope::AgainstMain,
                 action: None,
                 reveal: paths.first().cloned(),
+                project_key: None,
             }),
             cx,
         );
@@ -175,6 +183,7 @@ impl GhostexGpuiApp {
                 file_paths,
                 new_branch,
                 multi_repo,
+                done,
             } => self.changes_commit(
                 &project_key,
                 action,
@@ -183,6 +192,7 @@ impl GhostexGpuiApp {
                 file_paths,
                 new_branch,
                 multi_repo,
+                done,
                 cx,
             ),
             ChangesRequest::MultipleCommits {
@@ -206,7 +216,7 @@ impl GhostexGpuiApp {
             ChangesRequest::Comment { text, pill, done } => {
                 // The comment goes where Files annotations go: the session last clicked in the
                 // sidebar for this project, its chat composer or its terminal, else the clipboard.
-                let target = self.docs_annotation_feedback_target();
+                let target = self.docs_annotation_feedback_target(cx);
                 self.deliver_docs_annotation_feedback_as(
                     text,
                     Some(pill),

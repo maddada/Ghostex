@@ -54,6 +54,16 @@ pub struct QuickAccessChatMatch {
     pub highlights: Vec<[usize; 2]>,
 }
 
+/// The small picture of a Live page, which the window asks its computer for (`""` is this one).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickAccessPicture {
+    pub page_id: String,
+    pub machine_id: String,
+    /// The page shows a video: a play sign on the picture.
+    pub video: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum QuickAccessRow {
@@ -86,18 +96,14 @@ pub enum QuickAccessRow {
         /// The icon of the computer `project_label` names, while History lists a project's copies
         /// on several computers; `None` otherwise.
         computer_icon: QuickAccessIcon,
+        /// The letters on `computer_icon`, empty when none.
+        computer_letters: String,
         file_size: String,
         file_size_loading: bool,
         time: String,
         in_sidebar: bool,
         sleeping: bool,
         can_activate: bool,
-        /// Where the search words are in `title`, as byte ranges; empty without a query.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        title_highlights: Vec<[usize; 2]>,
-        /// The chat words that matched the search, drawn as a second line under the title.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        chat_match: Option<QuickAccessChatMatch>,
     },
     #[serde(rename_all = "camelCase")]
     Prompt {
@@ -122,6 +128,31 @@ pub enum QuickAccessRow {
         /// The project-relative path.
         tooltip: String,
     },
+    /// A search result of any kind (search_rows.rs).
+    #[serde(rename_all = "camelCase")]
+    Found {
+        key: String,
+        title: String,
+        /// Where the typed words are in `title`, as byte ranges.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        title_highlights: Vec<[usize; 2]>,
+        /// What it is or where it is from: a chat's project, a setting's page.
+        detail: String,
+        icon: QuickAccessIcon,
+        /// The time, or a command's hotkey, at the right end.
+        trailing: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        trailing_is_key: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        armed: bool,
+        can_activate: bool,
+        /// The message, or the words of a Live page, that hold what was typed, as a second line.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chat_match: Option<QuickAccessChatMatch>,
+        /// Drawn in place of `icon` once it is there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        picture: Option<QuickAccessPicture>,
+    },
 }
 
 impl QuickAccessRow {
@@ -131,7 +162,8 @@ impl QuickAccessRow {
             | Self::Project { key, .. }
             | Self::Session { key, .. }
             | Self::Prompt { key, .. }
-            | Self::File { key, .. } => key,
+            | Self::File { key, .. }
+            | Self::Found { key, .. } => key,
         }
     }
 }
@@ -148,6 +180,9 @@ pub struct QuickAccessGroup {
     pub key: String,
     pub heading: String,
     pub separated: bool,
+    /// How many more there are than the rows shown, and the kind that lists them all.
+    pub more: u64,
+    pub more_tab: &'static str,
     pub rows: Vec<QuickAccessRow>,
 }
 
@@ -271,8 +306,45 @@ pub struct QuickAccessSnapshot {
     /// Short lines over the list, such as "<computer> is offline" for a computer History could
     /// not read.
     pub notices: Vec<String>,
+    /// Lines under the results, such as "<computer> needs a newer Ghostex before its
+    /// messages can be searched."
+    pub notes: Vec<String>,
+    /// The messages of the selected chat, while the preview is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<QuickAccessPreview>,
+    /// Space on the selected row turns the preview on.
+    pub can_preview: bool,
     pub editor: Option<QuickAccessPromptEditor>,
     pub tag_composer: Option<QuickAccessTagComposer>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickAccessPreview {
+    /// The row it belongs to.
+    pub key: String,
+    pub title: String,
+    pub detail: String,
+    /// Nothing was read yet.
+    pub loading: bool,
+    /// Said in place of the messages when there are none.
+    pub note: String,
+    /// The chat goes on before and after these messages.
+    pub earlier: bool,
+    pub later: bool,
+    pub messages: Vec<QuickAccessPreviewMessage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickAccessPreviewMessage {
+    pub who: String,
+    pub user: bool,
+    pub text: String,
+    pub highlights: Vec<[usize; 2]>,
+    pub time: String,
+    /// The message the row was found by.
+    pub found: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -286,6 +358,8 @@ pub struct QuickAccessMenuItem {
     /// Asks "Are you sure?" in its own place before it runs (crate::confirm_in_place): every
     /// `danger` row here acts at once (Delete Session, Delete, Close project, Remove project).
     pub confirm: bool,
+    /// It was pressed by its key, so the menu opens with it asking.
+    pub asking: bool,
     pub disabled: bool,
     pub separator: bool,
 }

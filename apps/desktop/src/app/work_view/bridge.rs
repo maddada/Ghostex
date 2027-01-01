@@ -9,9 +9,11 @@ use ghostex_gx_core::SessionKey;
 use serde_json::{Map, Value, json};
 
 use super::host::work_view_launcher_agents;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::prelude::*;
 
 const WORK_LIST_TIMEOUT: Duration = Duration::from_secs(20);
 const WORK_ITEM_TIMEOUT: Duration = Duration::from_secs(30);
@@ -271,15 +273,18 @@ impl GhostexGpuiApp {
                     .filter(|url| url.starts_with("https://") || url.starts_with("http://"));
                 let answer = match url {
                     Some(url) => {
-                        let message = GpuiSidebarOpenBrowserUrlMessage {
-                            url,
-                            reuse: GpuiBrowserRendererOpenReuse::Exact,
-                            from_quick_header: false,
-                            project_id: None,
-                        };
-                        self.defer_in_main_window(cx, move |this, window, cx| {
-                            this.open_browser_url_from_renderer_command(message, window, cx);
-                        });
+                        // A ticket's Slack thread opens in the Slack app.
+                        if !crate::app::slack_links::open_clicked(&url, None, cx) {
+                            let message = GpuiSidebarOpenBrowserUrlMessage {
+                                url,
+                                reuse: GpuiBrowserRendererOpenReuse::Exact,
+                                from_quick_header: false,
+                                project_id: None,
+                            };
+                            self.defer_in_main_window(cx, move |this, window, cx| {
+                                this.open_browser_url_from_renderer_command(message, window, cx);
+                            });
+                        }
                         Ok(json!({ "opened": true }))
                     }
                     None => Err("Only web links open from the Issues view.".to_string()),
@@ -310,6 +315,7 @@ impl GhostexGpuiApp {
         let mut params = Map::new();
         ticket_params(request, &mut params);
         params.remove("pullRequest");
+        let asked = self.gx_store_asked_from();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let params = Value::Object(params);
@@ -323,9 +329,9 @@ impl GhostexGpuiApp {
                     && let (Some(project_id), Some(session_id)) =
                         (text(answer, "projectId"), text(answer, "sessionId"))
                 {
-                    this.gx_store_focus_created_session(
-                        &project_id,
-                        &session_id,
+                    this.gx_store_open_created_session(
+                        &asked,
+                        &ghostex_gx_core::SessionKey::local(&project_id, &session_id),
                         true,
                         Some("chat"),
                         cx,
@@ -383,6 +389,7 @@ impl GhostexGpuiApp {
             &project_id,
             &title,
         );
+        let asked = self.gx_store_asked_from();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let result = background
@@ -398,9 +405,9 @@ impl GhostexGpuiApp {
                         )?;
                     let created_project = created_project.unwrap_or_else(|| project_id.clone());
                     // Like Start chat: the Work view stays, and the session shows its terminal.
-                    this.gx_store_focus_created_session(
-                        &created_project,
-                        &session_id,
+                    this.gx_store_open_created_session(
+                        &asked,
+                        &ghostex_gx_core::SessionKey::local(&created_project, &session_id),
                         true,
                         Some("terminal"),
                         cx,

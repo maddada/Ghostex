@@ -23,6 +23,7 @@ const gresource = @import("../build/gresource.zig");
 const ext = @import("../ext.zig");
 const gsettings = @import("../gsettings.zig");
 const gtk_key = @import("../key.zig");
+const gtk_version = @import("../gtk_version.zig");
 const ApprtSurface = @import("../Surface.zig");
 const Common = @import("../class.zig").Common;
 const Application = @import("application.zig").Application;
@@ -30,6 +31,7 @@ const Config = @import("config.zig").Config;
 const ResizeOverlay = @import("resize_overlay.zig").ResizeOverlay;
 const SearchOverlay = @import("search_overlay.zig").SearchOverlay;
 const KeyStateOverlay = @import("key_state_overlay.zig").KeyStateOverlay;
+const A11y = @import("surface_a11y.zig");
 const ChildExited = @import("surface_child_exited.zig").SurfaceChildExited;
 const ClipboardConfirmationDialog = @import("clipboard_confirmation_dialog.zig").ClipboardConfirmationDialog;
 const TitleDialog = @import("title_dialog.zig").TitleDialog;
@@ -40,7 +42,6 @@ const SurfaceScrolledWindow = @import("surface_scrolled_window.zig").SurfaceScro
 const RenderSurface = @import("render_surface.zig").RenderSurface;
 const i18n = @import("../../../os/i18n.zig");
 const global = @import("../../../global.zig");
-const gtk_version = @import("../gtk_version.zig");
 const Overrides = @import("Overrides.zig");
 const scale_util = @import("../scale.zig");
 const DesktopNotifications = @import("../desktop_notifications.zig");
@@ -51,7 +52,10 @@ pub const Surface = extern struct {
     const Self = @This();
     parent_instance: Parent,
     pub const Parent = adw.Bin;
-    pub const Implements = [_]type{gtk.Scrollable};
+    pub const Implements = [_]type{
+        gtk.Scrollable,
+        gtk.AccessibleText,
+    };
     pub const getGObjectType = gobject.ext.defineClass(Self, .{
         .name = "GhosttySurface",
         .instanceInit = &init,
@@ -60,6 +64,9 @@ pub const Surface = extern struct {
         .private = .{ .Type = Private, .offset = &Private.offset },
         .implements = &.{
             gobject.ext.implement(gtk.Scrollable, .{}),
+            gobject.ext.implement(gtk.AccessibleText, .{
+                .init = &A11y.initAccessibleTextInterface,
+            }),
         },
     });
 
@@ -608,6 +615,13 @@ pub const Surface = extern struct {
         /// Whether the mouse should be hidden or not as requested externally.
         mouse_hidden: bool = false,
 
+        /// The source that applies the mouse shape and hidden state to
+        /// the render surface's cursor. See `queueCursorUpdate`.
+        idle_cursor: ?c_uint = null,
+
+        /// The name of the cursor last set on the render surface.
+        cursor_name: ?[:0]const u8 = null,
+
         /// The URL that the mouse is currently hovering over.
         mouse_hover_url: ?[:0]const u8 = null,
 
@@ -640,6 +654,7 @@ pub const Surface = extern struct {
 
         /// The RenderSurface that displays the rendered output of the surface.
         render_surface: *RenderSurface,
+        graphics_offload: *gtk.GraphicsOffload,
 
         /// The labels for the left/right sides of the URL hover tooltip.
         url_left: *gtk.Label,
@@ -712,6 +727,9 @@ pub const Surface = extern struct {
 
         action_group: ?*gio.SimpleActionGroup = null,
 
+        // Accessibility state for GtkAccessibleText; see surface_a11y.zig.
+        a11y: A11y = .{},
+
         // Gtk.Scrollable interface adjustments
         hadj: ?*gtk.Adjustment = null,
         vadj: ?*gtk.Adjustment = null,
@@ -781,6 +799,11 @@ pub const Surface = extern struct {
         return priv.core_surface;
     }
 
+    /// The accessibility state for this surface.
+    pub fn a11y(self: *Self) *A11y {
+        return &self.private().a11y;
+    }
+
     pub fn rt(self: *Self) *ApprtSurface {
         const priv = self.private();
         return &priv.rt_surface;
@@ -835,6 +858,12 @@ pub const Surface = extern struct {
     pub fn redraw(self: *Self) void {
         const priv = self.private();
         priv.render_surface.as(gtk.Widget).queueDraw();
+    }
+
+    /// The renderer pushed a new frame: draw it.
+    pub fn framePushed(self: *Self) void {
+        self.private().a11y.framePushed();
+        self.redraw();
     }
 
     /// Callback used to determine whether border should be shown around the
@@ -1303,7 +1332,12 @@ pub const Surface = extern struct {
             // were composing because different input methods call the callbacks
             // in different orders. For example, ibus calls commit THEN preedit
             // end but simple calls preedit end THEN commit.
-            priv.in_keyevent = if (priv.im_composing) .composing else .not_composing;
+            priv.in_keyevent = if (action == .release)
+                .release
+            else if (priv.im_composing)
+                .composing
+            else
+                .not_composing;
             defer priv.in_keyevent = .false;
 
             // Pass the event through the input method which returns true if handled.
@@ -1753,8 +1787,9 @@ pub const Surface = extern struct {
     /// Focus this surface. This properly focuses the input part of
     /// our surface.
     pub fn grabFocus(self: *Self) void {
-        const priv = self.private();
-        _ = priv.render_surface.as(gtk.Widget).grabFocus();
+        // Focus the surface, not the render surface, since the surface is
+        // what screen readers read.
+        _ = self.as(gtk.Widget).grabFocus();
     }
 
     pub fn sendDesktopNotification(self: *Self, title: [:0]const u8, body: [:0]const u8) void {
@@ -1826,6 +1861,7 @@ pub const Surface = extern struct {
         priv.size = .{ .width = 0, .height = 0 };
         priv.vadj_signal_group = null;
         priv.desktop_notifications = .{};
+        priv.a11y = .{};
 
         // If our configuration is null then we get the configuration
         // from the application.
@@ -1863,6 +1899,7 @@ pub const Surface = extern struct {
         );
 
         // Setup properties we can't set from our Blueprint file.
+        priv.cursor_name = "text";
         priv.render_surface.as(gtk.Widget).setCursorFromName("text");
         priv.drag_handle.setCursorFromName("grab");
 
@@ -1934,6 +1971,13 @@ pub const Surface = extern struct {
                 log.warn("unable to remove idle source", .{});
             }
             priv.idle_rechild = null;
+        }
+
+        if (priv.idle_cursor) |v| {
+            if (glib.Source.remove(v) == 0) {
+                log.warn("unable to remove idle cursor source", .{});
+            }
+            priv.idle_cursor = null;
         }
 
         if (priv.pending_horizontal_scroll_reset) |v| {
@@ -2023,6 +2067,7 @@ pub const Surface = extern struct {
         priv.key_tables.deinit(alloc);
 
         priv.desktop_notifications.deinit(alloc);
+        priv.a11y.deinit(alloc);
 
         gobject.Object.virtual_methods.finalize.call(
             Class.parent,
@@ -2418,6 +2463,9 @@ pub const Surface = extern struct {
         const priv = self.private();
         const config = if (priv.config) |c| c.get() else return;
 
+        // A black offload background would hide content behind transparent terminals.
+        priv.graphics_offload.setBlackBackground(@intFromBool(config.@"background-opacity" >= 1));
+
         // window-padding-x, window-padding-y
         self.syncSplitMinSize();
 
@@ -2520,17 +2568,7 @@ pub const Surface = extern struct {
         _: *gobject.ParamSpec,
         _: ?*anyopaque,
     ) callconv(.c) void {
-        const priv = self.private();
-
-        // If we're hidden we set it to "none"
-        if (priv.mouse_hidden) {
-            priv.render_surface.as(gtk.Widget).setCursorFromName("none");
-            return;
-        }
-
-        // If we're not hidden we just trigger the mouse shape
-        // prop notification to handle setting the proper mouse shape.
-        self.propMouseShape(undefined, null);
+        self.queueCursorUpdate();
     }
 
     fn propMouseShape(
@@ -2538,13 +2576,32 @@ pub const Surface = extern struct {
         _: *gobject.ParamSpec,
         _: ?*anyopaque,
     ) callconv(.c) void {
+        self.queueCursorUpdate();
+    }
+
+    /// Update the render surface's cursor on the next idle tick.
+    ///
+    /// Programs can change the mouse shape many times in a single write,
+    /// e.g. tmux toggles mouse reporting after every passthrough chunk of
+    /// a Kitty graphics image, and every toggle changes the shape. Each
+    /// cursor change is a request to the Wayland compositor, so applying
+    /// them one by one can fill the socket buffer and GTK exits when it
+    /// can't flush the display. Applying only the final shape on idle
+    /// collapses a burst into at most one request.
+    fn queueCursorUpdate(self: *Self) void {
         const priv = self.private();
+        if (priv.idle_cursor == null) priv.idle_cursor = glib.idleAdd(
+            onIdleCursor,
+            self,
+        );
+    }
 
-        // If our mouse should be hidden currently then we don't
-        // do anything.
-        if (priv.mouse_hidden) return;
+    fn onIdleCursor(ud: ?*anyopaque) callconv(.c) c_int {
+        const self: *Self = @ptrCast(@alignCast(ud orelse return 0));
+        const priv = self.private();
+        priv.idle_cursor = null;
 
-        const name: [:0]const u8 = switch (priv.mouse_shape) {
+        const name: [:0]const u8 = if (priv.mouse_hidden) "none" else switch (priv.mouse_shape) {
             .default => "default",
             .help => "help",
             .pointer => "pointer",
@@ -2581,8 +2638,13 @@ pub const Surface = extern struct {
             .zoom_out => "zoom-out",
         };
 
-        // Set our new cursor.
+        // A burst usually ends on the shape it started with, so
+        // there's often nothing to change.
+        if (priv.cursor_name) |v| if (std.mem.eql(u8, v, name)) return 0;
+
+        priv.cursor_name = name;
         priv.render_surface.as(gtk.Widget).setCursorFromName(name.ptr);
+        return 0;
     }
 
     fn vadjValueChanged(adj: *gtk.Adjustment, self: *Self) callconv(.c) void {
@@ -2809,6 +2871,7 @@ pub const Surface = extern struct {
             const object = value.getObject() orelse return 0;
             const file = gobject.ext.cast(gio.File, object) orelse return 0;
             const path = file.getPath() orelse return 0;
+            defer glib.free(path);
             var stream: std.Io.Writer.Allocating = .init(alloc);
             defer stream.deinit();
 
@@ -2828,6 +2891,7 @@ pub const Surface = extern struct {
                 return 0;
             };
             defer alloc.free(string);
+            Clipboard.paste(self, string);
             return 1;
         }
 
@@ -2873,12 +2937,12 @@ pub const Surface = extern struct {
         );
     }
 
-    fn ecFocusEnter(_: *gtk.EventControllerFocus, self: *Self) callconv(.c) void {
-        self.updateFocus(true);
-    }
-
-    fn ecFocusLeave(_: *gtk.EventControllerFocus, self: *Self) callconv(.c) void {
-        self.updateFocus(false);
+    fn ecFocusNotifyIsFocus(
+        ec_focus: *gtk.EventControllerFocus,
+        _: *gobject.ParamSpec,
+        self: *Self,
+    ) callconv(.c) void {
+        self.updateFocus(ec_focus.isFocus() != 0);
     }
 
     fn updateFocus(self: *Self, focused: bool) void {
@@ -2937,7 +3001,7 @@ pub const Surface = extern struct {
         const core_surface = priv.core_surface orelse return;
 
         // If we don't have focus, grab it.
-        const widget = priv.render_surface.as(gtk.Widget);
+        const widget = self.as(gtk.Widget);
         const had_focus = widget.hasFocus() != 0;
         if (!had_focus) {
             _ = widget.grabFocus();
@@ -3075,7 +3139,7 @@ pub const Surface = extern struct {
 
         // If we don't have focus, and we want it, grab it.
         if (priv.config) |config| {
-            const widget = priv.render_surface.as(gtk.Widget);
+            const widget = self.as(gtk.Widget);
             if (widget.hasFocus() == 0 and
                 config.get().@"focus-follows-mouse")
             {
@@ -3119,113 +3183,104 @@ pub const Surface = extern struct {
         }
     }
 
-    fn ecMouseScrollVerticalPrecisionBegin(
+    fn ecMouseScrollPrecisionBegin(
         _: *gtk.EventControllerScroll,
         self: *Self,
     ) callconv(.c) void {
         self.private().precision_scroll = true;
     }
 
-    fn ecMouseScrollVerticalPrecisionEnd(
+    fn ecMouseScrollPrecisionEnd(
         _: *gtk.EventControllerScroll,
         self: *Self,
     ) callconv(.c) void {
         self.private().precision_scroll = false;
     }
 
-    fn ecMouseScrollVertical(
-        _: *gtk.EventControllerScroll,
+    /// One controller takes both axes of a scroll. With one controller
+    /// per axis, whichever saw an event first claimed all of it, so a
+    /// scroll that was not perfectly straight (a tablet pen panning, say)
+    /// lost its vertical part.
+    fn ecMouseScroll(
+        ec: *gtk.EventControllerScroll,
         x: f64,
         y: f64,
         self: *Self,
     ) callconv(.c) c_int {
         const priv: *Private = self.private();
-        const surface = priv.core_surface orelse return 0;
 
-        // Multiply precision scrolls by 10 to get a better response from
-        // touchpad scrolling
-        const multiplier: f64 = if (priv.precision_scroll) 10.0 else 1.0;
-        const scroll_mods: input.ScrollMods = .{
-            .precision = priv.precision_scroll,
-        };
+        // A horizontal touchpad scroll may switch tabs instead of
+        // reaching the terminal.
+        const tabs = x != 0 and self.scrollTabs(ec, x);
+        const xoff = if (tabs) 0 else x;
 
-        const scaled = self.scaledCoordinates(x, y);
-        surface.scrollCallback(
-            // We invert because we apply natural scrolling to the values.
-            // This behavior has existed for years without Linux users complaining
-            // but I suspect we'll have to make this configurable in the future
-            // or read a system setting.
-            scaled.x * -1 * multiplier,
-            scaled.y * -1 * multiplier,
-            scroll_mods,
-        ) catch |err| {
-            log.warn("error in scroll callback err={}", .{err});
-            return 0;
-        };
+        const surface = priv.core_surface orelse return @intFromBool(tabs);
+        const scaled = self.scaledCoordinates(xoff, y);
+
+        // We invert because we apply natural scrolling to the values.
+        // This behavior has existed for years without Linux users
+        // complaining but I suspect we'll have to make this configurable
+        // in the future or read a system setting.
+
+        if (y != 0) {
+            // Multiply precision scrolls by 10 to get a better response
+            // from touchpad scrolling
+            const multiplier: f64 = if (priv.precision_scroll) 10.0 else 1.0;
+            surface.scrollCallback(
+                0,
+                scaled.y * -1 * multiplier,
+                .{ .precision = priv.precision_scroll },
+            ) catch |err| {
+                log.warn("error in scroll callback err={}", .{err});
+                return @intFromBool(tabs);
+            };
+        }
+
+        // Forward horizontal scroll to the terminal (e.g. for neovim).
+        if (xoff != 0) {
+            surface.scrollCallback(scaled.x * -1, 0, .{}) catch |err| {
+                log.warn("error in scroll callback err={}", .{err});
+                return @intFromBool(tabs or y != 0);
+            };
+        }
 
         return 1;
     }
 
-    fn ecMouseScrollHorizontal(
-        ec: *gtk.EventControllerScroll,
-        x: f64,
-        _: f64,
-        self: *Self,
-    ) callconv(.c) c_int {
+    /// Switch tabs on a horizontal touchpad scroll, if that is enabled.
+    /// Returns true if the scroll was used for that, and so should not
+    /// reach the terminal.
+    fn scrollTabs(self: *Self, ec: *gtk.EventControllerScroll, x: f64) bool {
         const priv: *Private = self.private();
 
-        // Check if horizontal tab scrolling is enabled and this is a
-        // touchpad surface scroll. If not, forward to the terminal.
         const tab_scroll_enabled = if (priv.config) |config|
             config.get().@"gtk-horizontal-tab-scroll"
         else
             true;
+        if (!tab_scroll_enabled or ec.getUnit() != .surface) return false;
 
-        const is_surface_scroll = ec.getUnit() == .surface;
+        priv.pending_horizontal_scroll += x;
 
-        if (tab_scroll_enabled and is_surface_scroll) {
-            priv.pending_horizontal_scroll += x;
-
-            if (@abs(priv.pending_horizontal_scroll) < 120) {
-                if (priv.pending_horizontal_scroll_reset) |v| {
-                    _ = glib.Source.remove(v);
-                    priv.pending_horizontal_scroll_reset = null;
-                }
-                priv.pending_horizontal_scroll_reset = glib.timeoutAdd(500, ecMouseScrollHorizontalReset, self);
-                return @intFromBool(true);
-            }
-
-            _ = self.as(gtk.Widget).activateAction(
-                if (priv.pending_horizontal_scroll < 0.0)
-                    "tab.next-page"
-                else
-                    "tab.previous-page",
-                null,
-            );
-
-            if (priv.pending_horizontal_scroll_reset) |v| {
-                _ = glib.Source.remove(v);
-                priv.pending_horizontal_scroll_reset = null;
-            }
-
-            priv.pending_horizontal_scroll = 0.0;
-
-            return @intFromBool(true);
+        if (priv.pending_horizontal_scroll_reset) |v| {
+            _ = glib.Source.remove(v);
+            priv.pending_horizontal_scroll_reset = null;
         }
 
-        // Forward horizontal scroll to the terminal (e.g. for neovim).
-        const surface = priv.core_surface orelse return @intFromBool(false);
-        const scaled = self.scaledCoordinates(x, 0);
-        surface.scrollCallback(
-            scaled.x * -1,
-            0,
-            .{},
-        ) catch |err| {
-            log.warn("error in scroll callback err={}", .{err});
-            return @intFromBool(false);
-        };
+        if (@abs(priv.pending_horizontal_scroll) < 120) {
+            priv.pending_horizontal_scroll_reset = glib.timeoutAdd(500, ecMouseScrollHorizontalReset, self);
+            return true;
+        }
 
-        return @intFromBool(true);
+        _ = self.as(gtk.Widget).activateAction(
+            if (priv.pending_horizontal_scroll < 0.0)
+                "tab.next-page"
+            else
+                "tab.previous-page",
+            null,
+        );
+        priv.pending_horizontal_scroll = 0.0;
+
+        return true;
     }
 
     fn ecMouseScrollHorizontalReset(ud: ?*anyopaque) callconv(.c) c_int {
@@ -3366,6 +3421,12 @@ pub const Surface = extern struct {
             // and we don't want to encode it alongside the keypress.
             .composing => {},
 
+            // An IME can commit on modifier release (for example, fcitx
+            // switching to English with Shift), even without client preedit.
+            // Send this text independently of the key: release events don't
+            // encode text and would otherwise discard the commit.
+            .release => {},
+
             // If we're not composing then this commit is just a normal
             // key encoding and we want our key event to handle it so
             // that Ghostty can be aware of the key event alongside
@@ -3385,8 +3446,8 @@ pub const Surface = extern struct {
             },
         }
 
-        // If we reach this point from above it means we're composing OR
-        // not in a keypress. In either case, we want to commit the text
+        // If we reach this point from above it means we're composing, handling
+        // a key release, or not in a key event. We want to commit the text
         // given to us because that's what GTK is asking us to do. If we're
         // not in a keypress it means that this commit came via a non-keyboard
         // event (i.e. on-screen keyboard, tablet of some kind, etc.).
@@ -3482,16 +3543,28 @@ pub const Surface = extern struct {
     /// suspended state changes.
     pub fn updateOcclusion(self: *Self) void {
         const surface = self.core() orelse return;
-        const visible = self.private().mapped and !self.windowSuspended();
-        surface.occlusionCallback(visible) catch |err| {
+        surface.occlusionCallback(self.isPainted()) catch |err| {
             log.warn("error in occlusion callback err={}", .{err});
         };
+    }
+
+    /// False when the surface is unmapped, such as a background tab, or
+    /// its window is suspended, such as minimized.
+    pub fn isPainted(self: *Self) bool {
+        return self.private().mapped and !self.windowSuspended();
     }
 
     fn windowSuspended(self: *Self) bool {
         const native = self.as(gtk.Widget).getNative() orelse return false;
         const window = gobject.ext.cast(gtk.Window, native) orelse return false;
         return window.isSuspended() != 0;
+    }
+
+    fn renderSurfacePresent(
+        _: *RenderSurface,
+        self: *Self,
+    ) callconv(.c) void {
+        self.private().a11y.frameRendered(self);
     }
 
     fn renderSurfaceResize(
@@ -3713,7 +3786,7 @@ pub const Surface = extern struct {
         _ = surface.performBindingAction(.end_search) catch |err| {
             log.warn("unable to perform end_search action err={}", .{err});
         };
-        _ = self.private().render_surface.as(gtk.Widget).grabFocus();
+        _ = self.as(gtk.Widget).grabFocus();
     }
 
     fn searchChanged(_: *SearchOverlay, needle: ?[*:0]const u8, self: *Self) callconv(.c) void {
@@ -3927,6 +4000,9 @@ pub const Surface = extern struct {
             gobject.ext.ensureType(SearchOverlay);
             gobject.ext.ensureType(KeyStateOverlay);
             gobject.ext.ensureType(ChildExited);
+
+            gtk.WidgetClass.setAccessibleRole(class.as(gtk.Widget.Class), .terminal);
+
             gtk.Widget.Class.setTemplateFromResource(
                 class.as(gtk.Widget.Class),
                 comptime gresource.blueprint(.{
@@ -3938,6 +4014,7 @@ pub const Surface = extern struct {
 
             // Bindings
             class.bindTemplateChildPrivate("render_surface", .{});
+            class.bindTemplateChildPrivate("graphics_offload", .{});
             class.bindTemplateChildPrivate("url_left", .{});
             class.bindTemplateChildPrivate("url_right", .{});
             class.bindTemplateChildPrivate("child_exited_overlay", .{});
@@ -3955,24 +4032,23 @@ pub const Surface = extern struct {
             class.bindTemplateChildPrivate("im_context", .{});
 
             // Template Callbacks
-            class.bindTemplateCallback("focus_enter", &ecFocusEnter);
-            class.bindTemplateCallback("focus_leave", &ecFocusLeave);
+            class.bindTemplateCallback("notify_is_focus", &ecFocusNotifyIsFocus);
             class.bindTemplateCallback("key_pressed", &ecKeyPressed);
             class.bindTemplateCallback("key_released", &ecKeyReleased);
             class.bindTemplateCallback("mouse_down", &gcMouseDown);
             class.bindTemplateCallback("mouse_up", &gcMouseUp);
             class.bindTemplateCallback("mouse_motion", &ecMouseMotion);
             class.bindTemplateCallback("mouse_leave", &ecMouseLeave);
-            class.bindTemplateCallback("scroll_vertical", &ecMouseScrollVertical);
-            class.bindTemplateCallback("scroll_vertical_begin", &ecMouseScrollVerticalPrecisionBegin);
-            class.bindTemplateCallback("scroll_vertical_end", &ecMouseScrollVerticalPrecisionEnd);
-            class.bindTemplateCallback("scroll_horizontal", &ecMouseScrollHorizontal);
+            class.bindTemplateCallback("scroll", &ecMouseScroll);
+            class.bindTemplateCallback("scroll_begin", &ecMouseScrollPrecisionBegin);
+            class.bindTemplateCallback("scroll_end", &ecMouseScrollPrecisionEnd);
             class.bindTemplateCallback("drop", &dtDrop);
             class.bindTemplateCallback("render_surface_realize", &renderSurfaceRealize);
             class.bindTemplateCallback("render_surface_unrealize", &renderSurfaceUnrealize);
             class.bindTemplateCallback("render_surface_map", &renderSurfaceMap);
             class.bindTemplateCallback("render_surface_unmap", &renderSurfaceUnmap);
             class.bindTemplateCallback("render_surface_resize", &renderSurfaceResize);
+            class.bindTemplateCallback("render_surface_present", &renderSurfacePresent);
             class.bindTemplateCallback("im_preedit_start", &imPreeditStart);
             class.bindTemplateCallback("im_preedit_changed", &imPreeditChanged);
             class.bindTemplateCallback("im_preedit_end", &imPreeditEnd);
@@ -4083,10 +4159,14 @@ fn logWarnOnce(comptime format: []const u8, args: anytype) void {
 }
 
 /// The state of the key event while we're doing IM composition.
-/// See gtkKeyPressed for detailed descriptions.
+/// See Surface.keyEvent for detailed descriptions.
 pub const IMKeyEvent = enum {
     /// Not in a key event.
     false,
+
+    /// In a key release. Commits must be sent as independent text even if
+    /// client preedit is disabled and we never entered the composing state.
+    release,
 
     /// In a key event but im_composing was either true or false
     /// prior to the calling IME processing. This is important to

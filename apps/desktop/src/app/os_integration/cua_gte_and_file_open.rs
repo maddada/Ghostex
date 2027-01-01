@@ -20,9 +20,22 @@ use std::fs;
 use anyhow::Result;
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::agents_hub::library_paths::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::os_cli::cli_settings_actions::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::cua_driver_job::*;
+use crate::app::helpers::os_cli::install_job::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::tool_updates::*;
+use crate::app::helpers::remote::previous_sessions::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::titlebar_mode::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_cua_driver_install_or_update(
@@ -212,9 +225,15 @@ impl GhostexGpuiApp {
             .clone()
     }
 
+    /// The project the user is in: Settings, the pickers and Quick Access work for it. In Flow it
+    /// is the strip's, while Classic's stays what it was.
     pub(crate) fn gpui_app_modal_active_project_id(&self) -> Option<String> {
-        gpui_active_project_id_from_snapshot(self.latest_sidebar_project_snapshot.as_ref())
-            .map(str::to_string)
+        #[cfg(not(ghostex_web))]
+        let project = self.view_project_id();
+        #[cfg(ghostex_web)]
+        let project =
+            gpui_active_project_id_from_snapshot(self.latest_sidebar_project_snapshot.as_ref());
+        project.map(str::to_string)
     }
 
     pub(crate) fn update_gpui_ghostty_visible_settings(
@@ -391,6 +410,12 @@ impl GhostexGpuiApp {
             remote_target: None,
             remote_working_directory: None,
         });
+        let project = ghostex_gx_core::ProjectKey::parse_sidebar_group_id(&group_id);
+        if let Some(project) = project.filter(|_| self.islands_on()) {
+            let project = project.to_workspace_project_id();
+            self.islands_open_view_of(TitlebarMode::Source, project, cx);
+            return;
+        }
         self.dispatch_native_sidebar_command(
             serde_json::json!({ "type": "focusGroup", "groupId": group_id }),
             cx,
@@ -407,6 +432,9 @@ impl GhostexGpuiApp {
         file_path: std::path::PathBuf,
         cx: &mut gpui::Context<Self>,
     ) -> Result<(), String> {
+        if self.wants_strip_project() {
+            return self.in_strip_project(|this| this.open_docs_file_in_code_view(file_path, cx));
+        }
         if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Source)
             || !self.titlebar_mode_available(TitlebarMode::Source)
         {

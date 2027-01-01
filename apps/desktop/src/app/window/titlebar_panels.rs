@@ -6,8 +6,10 @@ mod resources_tooltips;
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
 use super::resources_style::*;
+use crate::app::helpers::menu_letters::key_comes_again;
 use crate::app::helpers::*;
 use crate::app::titlebar::actions_menu_rows::{StartMenuPick, on_start_menu_picks};
+use crate::app::titlebar::menu_picks::{MenuPicks, watch_menu_picks};
 use crate::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +119,11 @@ pub(crate) struct GpuiTitlebarPopupWindow {
     content: GpuiTitlebarPopupContent,
     /// Its root's focus: a panel drawn inside the main window takes the keyboard on it.
     focus_handle: gpui::FocusHandle,
+    /// What the menu's letters pick (titlebar/menu_picks.rs).
+    pub(crate) picks: MenuPicks,
+    /// The letter whose row asks "Are you sure?" since it was pressed: Enter answers it.
+    pub(crate) armed_letter: Option<char>,
+    _letters: Option<gpui::Subscription>,
     _dismiss_subscription: Option<gpui::Subscription>,
 }
 
@@ -126,6 +133,7 @@ impl GpuiTitlebarPopupWindow {
         owner_window: gpui::AnyWindowHandle,
         kind: GpuiTitlebarPopupKind,
         content: GpuiTitlebarPopupContent,
+        picks: MenuPicks,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
@@ -200,6 +208,7 @@ impl GpuiTitlebarPopupWindow {
                         let target = gpui::Window::window_handle(window);
                         if (target != owner_window && target != popup_window)
                             || super::text_field_menu::takes_keystroke(key)
+                            || key_comes_again()
                         {
                             return;
                         }
@@ -219,6 +228,7 @@ impl GpuiTitlebarPopupWindow {
                         let target = gpui::Window::window_handle(window);
                         if (target != owner_window && target != popup_window)
                             || super::text_field_menu::takes_keystroke(key)
+                            || key_comes_again()
                         {
                             return;
                         }
@@ -240,6 +250,8 @@ impl GpuiTitlebarPopupWindow {
                 GpuiTitlebarPopupContent::SessionLinks(_) => None,
                 GpuiTitlebarPopupContent::AccountUsage(_) => None,
             };
+            let letters = matches!(content, GpuiTitlebarPopupContent::Menu(_))
+                .then(|| watch_menu_picks(cx.weak_entity(), popup_window, cx));
             Self {
                 main_app,
                 popup_window,
@@ -247,6 +259,9 @@ impl GpuiTitlebarPopupWindow {
                 kind,
                 content,
                 focus_handle: cx.focus_handle(),
+                picks,
+                armed_letter: None,
+                _letters: letters,
                 _dismiss_subscription: dismiss_subscription,
             }
         })
@@ -256,9 +271,18 @@ impl GpuiTitlebarPopupWindow {
         self.focus_handle.clone()
     }
 
+    /// The menu it shows, when it shows one.
+    pub(crate) fn menu(&self) -> Option<Entity<PopupMenu>> {
+        match &self.content {
+            GpuiTitlebarPopupContent::Menu(menu) => Some(menu.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn replace_menu(
         &mut self,
         menu: Entity<PopupMenu>,
+        picks: MenuPicks,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -267,6 +291,8 @@ impl GpuiTitlebarPopupWindow {
             this.close_from_popup_window(cx)
         }));
         self.content = GpuiTitlebarPopupContent::Menu(menu);
+        self.picks = picks;
+        self.armed_letter = None;
         cx.notify();
     }
 
@@ -372,7 +398,10 @@ fn run_in_main_app(
 }
 
 /// Closes dropdown `kind` from inside its own window: the app forgets it, then its window
-/// `popup_window` goes, once the current update has ended.
+/// `popup_window` goes, once the current update has ended. The one way for a dropdown to close
+/// itself: `popup_window` may be the main window it draws inside, and only this keeps that one.
+///
+/// CDXC:SessionLinks 2026-12-28 WHY: In Ghostex Flow a click on a row of the Links list quit the app every time (W1309), with no crash report: the list cleared its place in the main window and then removed "its" window, the main one, and the last workspace window going quits Ghostex. Dev servers had done the same. A dropdown's content never calls `remove_window` itself.
 pub(crate) fn close_titlebar_popup_window(
     main_app: &gpui::WeakEntity<GhostexGpuiApp>,
     popup_window: gpui::AnyWindowHandle,
@@ -426,6 +455,16 @@ impl Render for GpuiTitlebarPopupWindow {
                     this.forward_to_main_window(Box::new(action), cx);
                 }),
             )
+            // On Linux a dropdown's own window has the keyboard, so the zoom keys come here.
+            .on_action(cx.listener(|this, _: &ZoomInFocusedSurface, _window, cx| {
+                this.forward_to_main_window(Box::new(ZoomInFocusedSurface), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOutFocusedSurface, _window, cx| {
+                this.forward_to_main_window(Box::new(ZoomOutFocusedSurface), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ResetFocusedSurfaceZoom, _window, cx| {
+                this.forward_to_main_window(Box::new(ResetFocusedSurfaceZoom), cx);
+            }))
             .on_action(cx.listener(|this, _: &UseOlderPageDrawing, _window, cx| {
                 this.forward_to_main_window(Box::new(UseOlderPageDrawing), cx);
             }))
@@ -756,6 +795,8 @@ pub(crate) enum GpuiTitlebarReadingPanelState {
         list_state: gpui::ListState,
         /// Flattened row descriptors rendered on demand by `list_state`.
         rows: Vec<NotificationListRow>,
+        /// The zoom `list_state` measured the rows at.
+        drawn_scale: f32,
     },
 }
 
@@ -832,6 +873,7 @@ impl GpuiTitlebarReadingPanel {
 
 impl Render for GpuiTitlebarReadingPanel {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        self.sync_notifications_zoom();
         let content = match self.state {
             GpuiTitlebarReadingPanelState::Resources { .. } => {
                 self.render_resources(cx).into_any_element()

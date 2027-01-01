@@ -33,14 +33,22 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "inboxMenu" {
             // A row of an Inbox menu (native_inbox/menus.rs) shown with this menu.
             self.run_inbox_menu_command(&action.command, cx);
+        } else if action.command["type"] == "storageMenu" {
+            // A row of the Storage page's right click menu (native_storage/menu.rs).
+            self.run_storage_menu_command(&action.command, cx);
+        } else if action.command["type"] == "libraryMenu" {
+            // A row of a file's menu in the Library (native_library/actions.rs).
+            self.run_library_menu_command(&action.command, window, cx);
         } else if action.command["type"] == "islandsMenu" {
             // A row of an island's menu (islands/menu.rs) shown with this menu.
             #[cfg(not(ghostex_web))]
             self.run_islands_menu_command(&action.command, window, cx);
-        } else if action.command["type"] == "flowMenu" {
-            // A row of a lane's menu, or Move to lane of a chat's (flow/menus.rs).
+        } else if action.command["type"] == "spaceHolds" {
+            // Accounts and connectors in a Space tile's menu (flow/space_panel.rs).
             #[cfg(not(ghostex_web))]
-            self.run_flow_menu_command(&action.command, window, cx);
+            if let Some(space) = action.command["space"].as_str() {
+                self.open_flow_space_panel(space, cx);
+            }
         } else if action.command["type"] == "chief" {
             // Chief's row and menu (native_sidebar/chief.rs).
             self.run_native_sidebar_chief_command(&action.command, window, cx);
@@ -61,6 +69,10 @@ impl GhostexGpuiApp {
             // 2026-11-21 on `toggle_gpui_titlebar_notifications_popup_at`).
             let anchor = self.native_sidebar.more_button_bounds.get();
             self.toggle_gpui_titlebar_notifications_popup_at(anchor, window, cx);
+        } else if action.command["action"] == ghostex_gx_core::NEW_SPACE_ACTION
+            || (action.command["type"] == "editSpace" && action.command["spaceId"].is_null())
+        {
+            self.open_new_space(window, cx);
         } else if action.command["type"] == "removeActiveProjects" {
             // The Active projects star's menu (active_projects.rs).
             self.remove_native_active_projects(cx);
@@ -74,9 +86,8 @@ impl GhostexGpuiApp {
                 self.begin_native_sidebar_rename("group", id, window, cx);
             }
         } else if action.command["type"] == "renameProject" {
-            // The project header's own name field; saving goes to gxserver (rename.rs).
             if let Some(id) = action.command["groupId"].as_str() {
-                self.begin_native_sidebar_rename("project", id, window, cx);
+                self.open_edit_project_modal(id, cx);
             }
         } else if action.command["type"] == "claudeCloudSessionAction" {
             // A Claude cloud session's Open on claude.ai and Bring to This Computer
@@ -145,6 +156,21 @@ impl GhostexGpuiApp {
             self.gx_store_drop_sidebar_command_before_ready(&command);
             return;
         }
+        // What opens low in the list scrolls into view (scroll.rs).
+        match command["type"].as_str() {
+            Some("toggleGroup") => self.note_native_sidebar_opening(true),
+            Some(
+                "toggleSection"
+                | "toggleCoordinator"
+                | "toggleCoordinatorOlder"
+                | "toggleProjectFolders"
+                | "toggleMachineFold",
+            ) => self.note_native_sidebar_opening(false),
+            Some("collectionAction") if command["action"] == "toggle" => {
+                self.note_native_sidebar_opening(false)
+            }
+            _ => {}
+        }
         // The session menu's Open in a Popup, a desktop-only row (app/session_popup/).
         if command["type"] == "sessionAction"
             && command["action"] == crate::app::session_popup::OPEN_IN_NEW_WINDOW_ACTION
@@ -154,15 +180,20 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // Move to project on a chat in No project (move_to_project.rs): a gxserver call of its
-        // own, then the moved chat opens.
+        // Move to Project (move_to_project.rs): asked once, a gxserver call of its own, then the
+        // moved chat opens.
         if command["type"] == "command" && command["message"]["type"] == "moveSessionToProject" {
             self.move_native_sidebar_session_to_project(&command["message"], cx);
             return;
         }
-        // Bring back a fork to its parent chat (bring_back_fork.rs, Q5394).
-        if command["type"] == "command" && command["message"]["type"] == "bringBackFork" {
-            self.bring_back_native_sidebar_fork(&command["message"], cx);
+        // Back with its project (gx_store/chat_places.rs).
+        if command["type"] == "placeSession" {
+            self.gx_store_place_session(&command, cx);
+            return;
+        }
+        // Delete, whose toast has an Undo of its own (delete_chat.rs).
+        if command["type"] == "command" && command["message"]["type"] == "deleteSession" {
+            self.delete_native_sidebar_chat(&command, cx);
             return;
         }
         // Mark Unread on a session row or multi-selection (Q5425): sets the unseen attention dot
@@ -181,20 +212,6 @@ impl GhostexGpuiApp {
         // Close's confirmation below).
         #[cfg(not(ghostex_web))]
         let undo = self.sidebar_undo_before(&command);
-        // A pin call that carries a place in Pinned (a pinned drop in either sidebar, gx-core
-        // sidebar_drag/pinned_order.rs) moves the local row first, on whichever machine the
-        // session is, so the row lands under the pointer before gxserver answers.
-        if command["type"] == "command"
-            && command["message"]["type"] == "setSessionPinned"
-            && let (Some(order), Some(key)) = (
-                command["message"]["sidebarOrder"].as_i64(),
-                command["message"]["sessionId"]
-                    .as_str()
-                    .and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id),
-            )
-        {
-            self.gx_store_set_session_sidebar_orders(vec![(key, order)], cx);
-        }
         // A Close that would stop a coordinator or a busy agent asks first, and comes back through
         // here once confirmed (gx_store/sidebar_close_confirm.rs).
         if self.gx_store_ask_before_sidebar_close(&command, cx) {
@@ -227,10 +244,16 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // The rail's Remote screen menu: Settings › Devices on its Remote screen tab.
+        // The rail's Remote screen menu: Settings › Devices on its Remote screen page.
         #[cfg(not(ghostex_web))]
         if command["type"] == "connectForScreen" {
             self.connect_for_full_access(cx);
+            return;
+        }
+        // The menu of the rail's Hey Ghostex button.
+        #[cfg(not(ghostex_web))]
+        if self.run_hey_ghostex_command(&command, cx) {
+            self.dismiss_native_sidebar_menu(cx);
             return;
         }
         if command["type"] == "remoteScreenSettings" {
@@ -266,12 +289,17 @@ impl GhostexGpuiApp {
         if self.gx_store_run_sidebar_accounts(&command, cx) {
             return;
         }
-        // Git, worktree and Handoff / Export menu items (gx_store/git/actions.rs).
+        // Git, worktree and Export menu items (gx_store/git/actions.rs).
         if self.gx_store_run_sidebar_git(&command, cx) {
             return;
         }
         // The Issues view's briefcase and a session card's work chips (gx_store/work_mode.rs).
         if self.gx_store_run_work_mode(&command, cx) {
+            return;
+        }
+        // The pin of a row of a pane's three dots (islands/menu.rs).
+        #[cfg(not(ghostex_web))]
+        if self.run_islands_menu_pin(&command, cx) {
             return;
         }
         // The rail's ⋯ menu, its pins and its icons' right-click menu (app/sidebar_rail/menu.rs).
@@ -401,6 +429,9 @@ impl GhostexGpuiApp {
         // those projects have open, and hands the rows to the bulk path below as one
         // `setSessionsSleeping` (gx_store/space_sleep.rs).
         if self.gx_store_run_sidebar_space_sleep(&command, cx) {
+            return;
+        }
+        if self.gx_store_run_mute(&command, cx) {
             return;
         }
         // A Space menu's Hide Space and Unhide Space (gx_store/space_hide.rs).

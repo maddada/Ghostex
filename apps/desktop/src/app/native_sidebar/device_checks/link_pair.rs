@@ -124,6 +124,8 @@ impl GhostexGpuiApp {
         // The web build reaches no computer for pairing (`connected_for_pairing`), so it never
         // gets here; it has no owner keys to approve with either.
         #[cfg(not(ghostex_web))]
+        let clicked = std::time::Instant::now();
+        #[cfg(not(ghostex_web))]
         cx.spawn(async move |this, cx| {
             use crate::app::link_computers::{self as link, LinkEnd, pending_id_of};
             let background = cx.background_executor().clone();
@@ -186,6 +188,14 @@ impl GhostexGpuiApp {
                 (false, false) => return,
             };
             finish(&this, run, saved_message, false, cx);
+            // Both come in with the others, as computers connected to this one do.
+            let _ = this.update(cx, |app, cx| {
+                for end in [a, b] {
+                    if let Some(target) = end.target {
+                        app.join_after_connecting(&target.machine_id, clicked, cx);
+                    }
+                }
+            });
         })
         .detach();
         #[cfg(ghostex_web)]
@@ -241,7 +251,7 @@ impl GhostexGpuiApp {
                 .collect();
             let line = match away.as_slice() {
                 [one] => format!(
-                    "This computer isn't connected to {one} right now, so it can't connect {} and {}. Reconnect {one} here (its row in the sidebar or Saved computers), then come back.",
+                    "This computer isn't connected to {one} right now, so it can't connect {} and {}. Reconnect {one} here (its row in the sidebar or on this page), then come back.",
                     a.name, b.name
                 ),
                 _ => format!(

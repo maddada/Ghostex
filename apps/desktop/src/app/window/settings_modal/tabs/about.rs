@@ -25,6 +25,8 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+mod reset;
+
 /// `GHOSTEX_DISCORD_URL` (packages/shared/sidebar-commands.ts (deleted 2026-10-01)).
 const GHOSTEX_DISCORD_URL: &str = "https://discord.gg/df7b3G92CS";
 /// `GHOSTEX_GITHUB_URL`.
@@ -105,8 +107,8 @@ enum TelemetryPreviewState {
 pub(crate) struct AboutTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
-    /// The Reset all settings? confirmation is open.
-    confirming_reset: bool,
+    /// The Reset all settings? confirmation, while it is open (about/reset.rs).
+    reset_question: Option<reset::ResetQuestion>,
     confirm_focus: FocusHandle,
     /// The "View what's sent" payload inspector dialog is open (Q26).
     telemetry_preview_open: bool,
@@ -121,7 +123,7 @@ impl AboutTab {
         Self {
             store,
             fields: FieldStates::default(),
-            confirming_reset: false,
+            reset_question: None,
             confirm_focus: cx.focus_handle(),
             telemetry_preview_open: false,
             telemetry_preview_focus: cx.focus_handle(),
@@ -131,7 +133,8 @@ impl AboutTab {
     }
 
     /// The preview binary's page states (`preview_state`):
-    /// - `about-reset-confirm`: opens the Reset all settings? confirmation.
+    /// - `about-reset-confirm`: opens the Reset all settings? confirmation; `-main` and `-shared`
+    ///   with other computers that share settings, with a main computer and without one.
     /// - `about-telemetry-preview` / `about-telemetry-preview-weekly` / `about-telemetry-preview-off`:
     ///   opens the "View what's sent" badges + JSON sheet.
     fn apply_preview_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,9 +144,9 @@ impl AboutTab {
         self.preview_applied = true;
         match self.store.read(cx).request().preview_state.as_deref() {
             Some("about-reset-confirm") => {
-                self.confirming_reset = true;
-                self.confirm_focus.focus(window, cx);
+                self.reset_question = Some(reset::ResetQuestion::new(&Value::Null));
             }
+            Some("about-reset-confirm-main" | "about-reset-confirm-shared") => self.ask_reset(cx),
             Some(
                 "about-telemetry-preview"
                 | "about-telemetry-preview-weekly"
@@ -156,7 +159,7 @@ impl AboutTab {
     }
 
     fn close_reset_dialog(&mut self, cx: &mut Context<Self>) {
-        self.confirming_reset = false;
+        self.reset_question = None;
         cx.notify();
     }
 
@@ -199,7 +202,10 @@ impl AboutTab {
             ),
             TelemetryPreviewState::Failed(error) => (
                 None,
-                format!("Could not load live preview from gxserver: {error}"),
+                ghostex_i18n::tr_args(
+                    "Could not load live preview from gxserver: {error}",
+                    &[("error", &error)],
+                ),
                 None,
             ),
             TelemetryPreviewState::Loaded(value) => {
@@ -480,9 +486,11 @@ impl AboutTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.confirming_reset {
-            return None;
+        let question = self.reset_question.as_mut()?;
+        if question.opening() {
+            self.confirm_focus.focus(window, cx);
         }
+        let description = question.description();
         let p = &p.nested_dialog();
         let cancel = settings_button(
             p,
@@ -505,20 +513,25 @@ impl AboutTab {
             None,
             |page: &mut Self, _window, cx| {
                 page.close_reset_dialog(cx);
-                reset_all(page, cx);
+                reset::reset(&page.store.clone(), cx);
             },
             cx,
         );
         let focus = self.confirm_focus.clone();
         Some(settings_dialog(
             p,
-            SettingsDialogSpec::new("settings-reset-to-defaults-dialog", "Reset all settings?")
-                .width(400.0)
-                .spacing(20.0, 16.0)
-                .description(
-                    "Every setting and the app icon go back to their defaults. Your saved remote machines and your analytics choice are kept. This can't be undone."
-                        .into_any_element(),
+            SettingsDialogSpec::new(
+                "settings-reset-to-defaults-dialog",
+                super::machine_picker::question_naming(
+                    "Reset all settings?",
+                    "on",
+                    super::machine_picker::this_computer_among_others(self.store.read(cx))
+                        .as_deref(),
                 ),
+            )
+            .width(400.0)
+            .spacing(20.0, 16.0)
+            .description(description),
             Vec::new(),
             Some(super::super::fields::dialog_footer(vec![cancel, confirm])),
             Some(&focus),
@@ -530,9 +543,10 @@ impl AboutTab {
 }
 
 /// `resetSettings`: the bundled app icon, then every setting back to its default except the
-/// saved remote machines and the user's analytics choice (`analyticsEnabled`).
-fn reset_all(page: &mut AboutTab, cx: &mut Context<AboutTab>) {
-    let store = page.store.clone();
+/// saved remote machines and the user's analytics choice (`analyticsEnabled`). `sync_off` when
+/// other computers share settings with this one: gxserver turned every Sync switch off, and they
+/// stay off (about/reset.rs).
+fn reset_all(store: &Entity<SettingsStore>, sync_off: bool, cx: &mut App) {
     store.update(cx, |store, cx| {
         store.post_message(json!({ "sourceId": "", "type": "setAppIcon" }), cx);
         let mut defaults = settings_catalog().defaults().clone();
@@ -545,11 +559,36 @@ fn reset_all(page: &mut AboutTab, cx: &mut Context<AboutTab>) {
             "analyticsEnabled".to_string(),
             store.value("analyticsEnabled"),
         );
+        // Classic or Flow is the window the user works in, not a preference to clear away: the
+        // default says off for every install from before Flow was one (settings-catalog flow.rs).
+        for key in [
+            ghostex_settings_catalog::flow::SWITCH_KEY,
+            ghostex_settings_catalog::flow::OPENS_WINDOWS_KEY,
+            ghostex_settings_catalog::flow::WAY_BACK_SHOWN_KEY,
+        ] {
+            defaults.insert(key.to_string(), store.value(key));
+        }
+        // Whoever started with the new user's rail gets that one back, not the one from before it.
+        if store.value(ghostex_settings_catalog::new_rail::NEW_RAIL_KEY) == json!(true) {
+            ghostex_settings_catalog::new_rail::apply(&mut defaults);
+        }
+        // Whoever started without Storybook, Jira and Canvas starts without them again.
+        if store.value(ghostex_settings_catalog::new_views::NEW_VIEWS_KEY) == json!(true) {
+            ghostex_settings_catalog::new_views::apply(&mut defaults);
+        }
+        // Nobody is asked about Unsend twice.
+        let asked = ghostex_settings_catalog::unsend::ASKED_KEY;
+        defaults.insert(asked.to_string(), store.value(asked));
         // What Ghostex reads is a choice about privacy, synced to every computer: a reset keeps it,
         // or `{}` would sync out and undo Don't allow everywhere (CDXC:AgentDataAccess 2026-11-29
         // in server/src/agent_data_access.rs).
         for key in ["agentSignIns", "readChatsOutsideGhostex"] {
             defaults.insert(key.to_string(), store.value(key));
+        }
+        if sync_off {
+            for category in ghostex_gx_core::settings_sync::SYNC_CATEGORIES {
+                defaults.insert(category.setting_key.to_string(), json!(false));
+            }
         }
         store.apply_settings(defaults, "settings:bulk", cx);
     });
@@ -678,7 +717,10 @@ impl Render for AboutTab {
                                         .text_size(px(13.0))
                                         .line_height(px(20.0))
                                         .text_color(hsla(p.muted))
-                                        .child(format!("Version {APP_VERSION}")),
+                                        .child(ghostex_i18n::tr_args(
+                                            "Version {version}",
+                                            &[("version", &APP_VERSION)],
+                                        )),
                                 ),
                         ),
                 )
@@ -731,7 +773,9 @@ impl Render for AboutTab {
             let view_sent_link = h_flex()
                 .id("settings-about-view-whats-sent")
                 .role(gpui::Role::Button)
-                .aria_label("View what's sent")
+                .aria_label(crate::app::window::native_modal_kit::tr_text(
+                    "View what's sent",
+                ))
                 .items_center()
                 .gap(px(5.0))
                 .cursor_pointer()
@@ -846,11 +890,7 @@ impl Render for AboutTab {
                         ButtonVariant::Outline,
                         false,
                         None,
-                        |page: &mut Self, window, cx| {
-                            page.confirming_reset = true;
-                            page.confirm_focus.focus(window, cx);
-                            cx.notify();
-                        },
+                        |page: &mut Self, _window, cx| page.ask_reset(cx),
                         cx,
                     ))
                     .child(
@@ -884,6 +924,6 @@ impl Render for AboutTab {
 impl super::HoldsUnsavedInput for AboutTab {
     /// The Reset all settings? confirmation or "View what's sent" dialog is open.
     fn holds_unsaved_input(&self, _cx: &App) -> bool {
-        self.confirming_reset || self.telemetry_preview_open
+        self.reset_question.is_some() || self.telemetry_preview_open
     }
 }

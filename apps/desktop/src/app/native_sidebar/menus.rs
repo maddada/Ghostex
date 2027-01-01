@@ -1,4 +1,8 @@
 mod panels;
+mod row_hint;
+pub(super) mod space_rows;
+mod tools;
+mod turn_off;
 
 use super::{
     actions::NativeSidebarAction,
@@ -8,7 +12,16 @@ use super::{
     },
     workspace_tile,
 };
-use crate::{GhostexGpuiApp, app::helpers::*};
+use crate::{
+    GhostexGpuiApp,
+    app::helpers::{
+        menu_letters::{
+            hotkey_waits_for_pointer, menu_key_cell, menu_key_under_pin, menu_row_key,
+            menu_tile_letter, picked_menu_letter, types_a_character,
+        },
+        *,
+    },
+};
 use ghostex_gx_core::confirm_in_place::{CONFIRMED_IN_PLACE, ConfirmPress};
 use gpui::{
     AnyElement, Bounds, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
@@ -17,7 +30,9 @@ use gpui::{
 use gpui_component::Root;
 use serde_json::Value;
 
-pub(crate) use super::menu_state::menu_left_at_button;
+pub(crate) use super::menu_state::{SidebarMenuAlign, menu_left_at_button};
+#[cfg(not(ghostex_web))]
+pub(crate) use turn_off::{turn_off_name, turn_off_x};
 
 /// The gap between a sidebar row or button and the menu hung from it.
 pub(crate) const SIDEBAR_MENU_OWNER_GAP: f32 = 3.0;
@@ -29,11 +44,10 @@ pub(crate) const SIDEBAR_MORE_TRIGGER: &str = "sidebar-more";
 pub(crate) struct SidebarMenuOpener {
     /// The row or button the menu opens from; it stays uncovered.
     pub(crate) owner: Bounds<Pixels>,
-    /// What the menu lines up with across: the owner, the button inside it that opened the menu,
-    /// or a zero-width span at a right-click's pointer.
+    /// What the menu lines up with across: the owner, or the button inside it that opened the menu.
     pub(crate) from: Bounds<Pixels>,
-    /// Line the menu's right edge up with the owner's instead of its left edge.
-    pub(crate) align_right: bool,
+    /// Which part of the menu lines up with the same part of `from`.
+    pub(crate) align: SidebarMenuAlign,
     /// The gap to the owner, unscaled.
     pub(crate) gap: f32,
     /// A button that opened the menu, by a stable id, so pressing it again closes the menu.
@@ -53,7 +67,7 @@ impl SidebarMenuOpener {
         Self {
             owner,
             from: owner,
-            align_right: false,
+            align: SidebarMenuAlign::Left,
             gap: SIDEBAR_MENU_OWNER_GAP,
             trigger: None,
             press: None,
@@ -61,22 +75,22 @@ impl SidebarMenuOpener {
         }
     }
 
-    /// The same, lined up with `button`, a button inside the owner: its left edge on the button's,
-    /// or its right edge when the button sits in the owner's right half.
-    pub(crate) fn from_button(mut self, button: Bounds<Pixels>) -> Self {
-        self.align_right = button.center().x > self.owner.center().x;
-        self.from = button;
+    /// The same, centred on the owner: a row's own menu.
+    pub(crate) fn centered(mut self) -> Self {
+        self.align = SidebarMenuAlign::Center;
+        self.from = self.owner;
         self
     }
 
-    /// The same, with its left edge at a right-click's pointer (its right edge there when the
-    /// sidebar has no room to the pointer's right).
-    pub(crate) fn at_pointer(mut self, pointer: Point<Pixels>) -> Self {
-        self.align_right = false;
-        self.from = Bounds {
-            origin: Point::new(pointer.x, self.owner.top()),
-            size: gpui::size(px(0.0), self.owner.size.height),
+    /// The same, lined up with `button`, a button inside the owner: its left edge on the button's,
+    /// or its right edge when the button sits in the owner's right half.
+    pub(crate) fn from_button(mut self, button: Bounds<Pixels>) -> Self {
+        self.align = if button.center().x > self.owner.center().x {
+            SidebarMenuAlign::Right
+        } else {
+            SidebarMenuAlign::Left
         };
+        self.from = button;
         self
     }
 
@@ -145,7 +159,41 @@ fn rail_menu_only_swallows_the_click_that_closed_it() {
     ));
 }
 
+/// Writes the shortcut of each row that names one beside it.
+pub(super) fn label_menu_hotkeys(items: &mut Value) {
+    for row in items.as_array_mut().into_iter().flatten() {
+        if row.get("keyLabel").is_none()
+            && let Some(hotkey) = row["hotkey"].as_str()
+            && let Some(label) = crate::app::hotkeys::gpui_configured_hotkey_label(hotkey)
+                .filter(|label| !label.is_empty())
+        {
+            row["keyLabel"] = Value::from(label);
+        }
+    }
+}
+
 impl GhostexGpuiApp {
+    /// Whether this click on the button `trigger` closes the menu it opened, or already did as it
+    /// went down at `press`. An empty `trigger` is no button's.
+    pub(crate) fn native_sidebar_menu_toggled_shut(
+        &mut self,
+        trigger: &str,
+        press: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let dismissed = self.native_sidebar.menu_dismissed_by_press.take();
+        if trigger.is_empty() {
+            return false;
+        }
+        let menu = self.native_sidebar.menu.as_ref();
+        if menu.is_some_and(|menu| menu.opened_by(trigger)) {
+            self.close_native_sidebar_menu(window, cx);
+            return true;
+        }
+        dismissed_by_same_press(dismissed.as_ref(), trigger, press)
+    }
+
     pub(crate) fn show_native_sidebar_menu(
         items: &Value,
         position: Point<Pixels>,
@@ -178,8 +226,10 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// CDXC:Sidebar 2026-12-25 DECISION:
+    /// User: "the context menu isn't aligned centered with the item in the sidebar pls fix". A sidebar row's own menu (its right-click, its ⋯ and the hotkey that opens it) is centred on the row, and its submenus on the same middle; it moves only as far as staying inside the sidebar takes. This supersedes the part of the 2026-10-13 rule below that put a right-click's left edge at the pointer. A button with a menu of its own (a tag, the new-agent chevron) still lines up with that button, and a right-click on the list's empty space still opens at the pointer.
     /// CDXC:Sidebar 2026-10-13 DECISION:
-    /// User: "make the context menus that appear below the session card not appear aligned to the left always, should be related to where the button that spawned them or the right click that i did is". A menu opened from a sidebar row, such as a session card's tag menu or the project header's new-agent menu, still opens 3px below that row, never covering it, and above it only when there is no room below; the workspace menu likewise opens above its button, 3px away. Across, a right-click's menu puts its left edge at the pointer, and a button's menu lines up with that button (its right edge on the button's when the button sits in the row's right half), switching sides or shifting to stay inside the sidebar. The sidebar menu button keeps its 2026-09-21 right-aligned drop. This supersedes the 2026-10-11 rule that left-aligned every such menu with its row.
+    /// User: "make the context menus that appear below the session card not appear aligned to the left always, should be related to where the button that spawned them or the right click that i did is". A menu opened from a sidebar row, such as a session card's tag menu or the project header's new-agent menu, still opens 3px below that row, never covering it, and above it only when there is no room below; the workspace menu likewise opens above its button, 3px away. Across, a button's menu lines up with that button (its right edge on the button's when the button sits in the row's right half), switching sides or shifting to stay inside the sidebar. The sidebar menu button keeps its 2026-09-21 right-aligned drop. This supersedes the 2026-10-11 rule that left-aligned every such menu with its row.
     /// CDXC:Sidebar 2026-10-11 DECISION:
     /// User: clicking the button that opened a menu while it is open closes it, "as should happen for all menus like this in the app". The outside press dismisses the menu first and records the trigger and where the press went down; the click that same press then makes on the trigger (`press_position`) is the closing half and opens nothing. This supersedes the 2026-09-21 250ms rule that did this for the sidebar menu button alone.
     pub(crate) fn show_native_sidebar_menu_from(
@@ -192,7 +242,7 @@ impl GhostexGpuiApp {
         let placement = SidebarMenuPlacement::Attached {
             owner: opener.owner,
             from: opener.from,
-            align_right: opener.align_right,
+            align: opener.align,
             gap: px(opener.gap * scale),
         };
         let anchor = Point::new(opener.owner.left(), opener.owner.bottom());
@@ -250,7 +300,7 @@ impl GhostexGpuiApp {
         let placement = SidebarMenuPlacement::Attached {
             owner: opener.owner,
             from: opener.from,
-            align_right: opener.align_right,
+            align: opener.align,
             gap: px(opener.gap),
         };
         let anchor = Point::new(opener.owner.left(), opener.owner.bottom());
@@ -271,22 +321,22 @@ impl GhostexGpuiApp {
 
     /// CDXC:Sidebar 2026-09-21 DECISION:
     /// User: the sidebar menu drops down from its trigger button rather than opening where the pointer was: its right edge lines up with the button's right edge, and it sits below the button with a gap (4px since 2026-09-25, `HEADER_MENU_TRIGGER_GAP`). Clicking the button again closes it.
-    /// The More menu as it opens now: its Collapse All row says what the next press does to the
-    /// Unified groups, which fold without the menu being rebuilt, and the rows that have another
-    /// place on screen or are switched off are left out.
+    /// The More menu as it opens now: the rows that have another place on screen or are switched off
+    /// are left out.
     ///
     /// CDXC:Sidebar 2026-11-11 DECISION:
-    /// User (main menu page, Q2502): Add Project leaves the menu, since its button sits in the top row beside the menu, and comes back as the menu's first row while the sidebar is too narrow for that button (`add_project_in_row` is the top row's own answer, `top_row_fit`). A row that opens one of the app's panels (Ask Ghostex AI; Extensions, Dev servers and Resources moved to the rail's ⋯ on 2026-12-19) is listed only while that panel is offered (its Settings switch: titlebar/menu_panels.rs), as they were in the three-dots menu; the menu itself is built without those switches, so they are asked here, when it opens.
+    /// User (main menu page, Q2502), of a button in the top row beside the menu: the menu has its row only while the sidebar is too narrow for that button. Since 2026-12-30 the button is Collapse All, no longer Add Project (fold_all.rs; `fold_all_in_row` is the top row's own answer, `top_row_fit`). A row that opens one of the app's panels (Ask Ghostex AI; Extensions, Dev servers and Resources moved to the rail's ⋯ on 2026-12-19) is listed only while that panel is offered (its Settings switch: titlebar/menu_panels.rs), as they were in the three-dots menu; the menu itself is built without those switches, so they are asked here, when it opens.
     /// The Commands row carries its hotkey (`commands_shortcut`, as the settings have it now) as
     /// its hint.
     pub(crate) fn native_sidebar_more_menu_now(
         &self,
         items: &Value,
-        add_project_in_row: bool,
+        fold_all_in_row: bool,
         commands_shortcut: Option<&str>,
         cx: &gpui::App,
     ) -> Value {
         let mut items = items.clone();
+        label_menu_hotkeys(&mut items);
         if let Some(rows) = items.as_array_mut() {
             if let Some(shortcut) = commands_shortcut.filter(|shortcut| !shortcut.is_empty())
                 && let Some(row) = rows.iter_mut().find(|row| {
@@ -294,24 +344,29 @@ impl GhostexGpuiApp {
                         && row["command"]["action"] == ghostex_gx_core::COMMANDS_ACTION
                 })
             {
-                row["suffix"] = Value::from(shortcut);
-            }
-            for row in rows.iter_mut() {
-                if row.get("suffix").is_none()
-                    && let Some(hotkey) = row["hotkey"].as_str()
-                    && let Some(label) = crate::app::hotkeys::gpui_configured_hotkey_label(hotkey)
-                        .filter(|label| !label.is_empty())
-                {
-                    row["suffix"] = Value::from(label);
-                }
+                row["keyLabel"] = Value::from(shortcut);
             }
             // A row the rail reaches (pinned or under its ⋯) is the rail's
             // (CDXC:Sidebar 2026-11-27 DECISION on gx-core `more_menu_row_rail_key`).
             let not_on_rail = |row: &Value| {
-                ghostex_gx_core::more_menu_row_rail_key(row)
-                    .is_none_or(|key| !self.sidebar_rail_item_state(key, cx).available)
+                ghostex_gx_core::more_menu_row_rail_key(row).is_none_or(|key| {
+                    // A page in a browser has neither page, so it offers no row for them.
+                    #[cfg(ghostex_web)]
+                    if matches!(key, "agentsHub" | "allAutomations") {
+                        return false;
+                    }
+                    // Turned off from ⋯, it does not come back in this menu.
+                    !crate::app::sidebar_rail::rail_item_off(key)
+                        && !self.sidebar_rail_item_state(key, cx).available
+                })
             };
             rows.retain(not_on_rail);
+            // Not while the row at the sidebar's bottom says the same (check_out_flow.rs).
+            #[cfg(not(ghostex_web))]
+            rows.retain(|row| {
+                row["command"]["action"] != ghostex_gx_core::CHECK_OUT_FLOW_ACTION
+                    || (self.may_check_out_flow() && super::check_out_flow::hidden())
+            });
             let offered = |row: &Value| {
                 let message = &row["command"]["message"];
                 not_on_rail(row)
@@ -320,12 +375,7 @@ impl GhostexGpuiApp {
                             .as_str()
                             .is_some_and(|panel| self.sidebar_menu_panel_offered(panel)))
             };
-            if add_project_in_row {
-                rows.retain(|row| {
-                    row["command"]["type"] != "sidebarAction"
-                        || row["command"]["action"] != ghostex_gx_core::ADD_PROJECT_ACTION
-                });
-            }
+            self.settle_collapse_all_menu_row(rows, fold_all_in_row);
             for row in rows.iter_mut() {
                 if let Some(children) = row.get_mut("children").and_then(Value::as_array_mut) {
                     let listed = children.len();
@@ -335,10 +385,6 @@ impl GhostexGpuiApp {
                     }
                 }
             }
-            #[cfg(not(ghostex_web))]
-            if self.islands_on() {
-                self.flow_more_menu(rows);
-            }
             // A submenu every row of which is switched off has nothing to open.
             rows.retain(|row| {
                 row.get("children")
@@ -346,22 +392,6 @@ impl GhostexGpuiApp {
                     .is_none_or(|children| !children.is_empty())
             });
             trim_menu_separators(rows);
-        }
-        let all_folded = self.native_sidebar.unified.as_ref().is_some_and(|unified| {
-            let saved = &self.gx_store.unified_sidebar.saved;
-            !unified.groups.is_empty()
-                && unified
-                    .groups
-                    .iter()
-                    .all(|group| saved.folded_groups.contains(&group.repo_key))
-        });
-        if all_folded && let Some(rows) = items.as_array_mut() {
-            for row in rows {
-                if row["command"]["action"] == ghostex_gx_core::UNIFIED_TOGGLE_GROUPS_ACTION {
-                    row["label"] = Value::from("Expand All");
-                    row["icon"] = Value::from(ghostex_gx_core::EXPAND_ALL_ICON);
-                }
-            }
         }
         // CDXC:Sidebar 2026-11-22 DECISION:
         // User: "Don't show links here, only in the 3 dots in the rail." Custom links and Add link…
@@ -382,7 +412,7 @@ impl GhostexGpuiApp {
             SidebarMenuOpener {
                 owner: trigger,
                 from: trigger,
-                align_right: true,
+                align: SidebarMenuAlign::Right,
                 gap: crate::app::consts::HEADER_MENU_TRIGGER_GAP,
                 trigger: None,
                 press: None,
@@ -395,8 +425,8 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// A row's right-click menu: hung below the row (`owner`) when it was painted, its left edge
-    /// at the pointer; else where the pointer is.
+    /// A row's right-click menu: hung below the row (`owner`) and centred on it when it was
+    /// painted; else where the pointer is.
     pub(crate) fn show_native_sidebar_context_menu(
         items: &Value,
         owner: Option<Bounds<Pixels>>,
@@ -408,7 +438,7 @@ impl GhostexGpuiApp {
         match owner {
             Some(owner) => Self::show_native_sidebar_menu_from(
                 items,
-                SidebarMenuOpener::below(owner).at_pointer(pointer),
+                SidebarMenuOpener::below(owner).centered(),
                 scale,
                 window,
                 cx,
@@ -417,9 +447,10 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// A menu hung below `owner` (a row or a button) when it was painted, else where the pointer
-    /// is; `button` is the button inside the row that opened it, for the menu to line up with,
-    /// and `trigger` names the button that toggles it and the press that opened it.
+    /// A menu hung below `owner` when it was painted, else where the pointer is: centred on it, a
+    /// row's own menu, or lined up with `button`, the button inside the row that has this menu to
+    /// itself (or the owner again, when that is a button). `trigger` names the button that toggles
+    /// it and the press that opened it.
     pub(crate) fn show_native_sidebar_menu_hung(
         items: &Value,
         owner: Option<Bounds<Pixels>>,
@@ -433,9 +464,10 @@ impl GhostexGpuiApp {
         match owner {
             Some(owner) => {
                 let mut opener = SidebarMenuOpener::below(owner);
-                if let Some(button) = button {
-                    opener = opener.from_button(button);
-                }
+                opener = match button {
+                    Some(button) => opener.from_button(button),
+                    None => opener.centered(),
+                };
                 if let Some((trigger, press)) = trigger {
                     opener = opener.toggled_by(trigger, press);
                 }
@@ -515,24 +547,28 @@ impl GhostexGpuiApp {
         let Some(app) = app else {
             return;
         };
+        // A button that names no trigger is known by its rows, so its second click closes the menu
+        // too (window/menu_press.rs). A right click opens the menu again at the pointer.
+        let toggle = toggle.or_else(|| {
+            use crate::app::window::menu_press::{left_press, press_position};
+            left_press().then(|| {
+                let rows = Value::Array(items.clone());
+                (format!("rows:{rows}"), press_position())
+            })
+        });
         let source = window.window_handle();
         cx.defer(move |cx| {
             let _ = source.update(cx, |_, window, cx| {
                 app.update(cx, |app, cx| {
-                    let dismissed = app.native_sidebar.menu_dismissed_by_press.take();
-                    if let Some((trigger, press)) = &toggle {
-                        if app
-                            .native_sidebar
-                            .menu
-                            .as_ref()
-                            .is_some_and(|menu| menu.opened_by(trigger))
-                        {
-                            app.close_native_sidebar_menu(window, cx);
-                            return;
-                        }
-                        if dismissed_by_same_press(dismissed.as_ref(), trigger, *press) {
-                            return;
-                        }
+                    #[cfg(not(ghostex_web))]
+                    if app.close_titlebar_popup_of_pressed_button(window, cx) {
+                        return;
+                    }
+                    let (trigger, press) = toggle
+                        .as_ref()
+                        .map_or(("", None), |(trigger, press)| (trigger.as_str(), *press));
+                    if app.native_sidebar_menu_toggled_shut(trigger, press, window, cx) {
+                        return;
                     }
                     let previous_focus = window.focused(cx);
                     let focus = cx.focus_handle();
@@ -552,20 +588,31 @@ impl GhostexGpuiApp {
                         .and_then(|item| item["menuOwner"].as_str())
                         .map(|owner| (owner.to_owned(), 0));
                     let on_open = items.first().and_then(|item| item.get("onOpen")).cloned();
+                    let mut panel = SidebarMenuPanel {
+                        placement,
+                        max_height,
+                        ..SidebarMenuPanel::new(items, position).with_requested_search()
+                    };
+                    panel.whole_rows = panel.button_width().is_some()
+                        || toggle
+                            .as_ref()
+                            .is_some_and(|(trigger, _)| trigger == SIDEBAR_MORE_TRIGGER);
+                    let text_system = window.text_system().clone();
+                    panel.measure = Some(std::rc::Rc::new(move |text, size| {
+                        super::link_chips::ui_text_width(&text_system, text, size)
+                    }));
                     app.native_sidebar.menu = Some(SidebarMenuState {
                         window: source,
                         account_panel,
-                        panels: vec![SidebarMenuPanel {
-                            placement,
-                            max_height,
-                            ..SidebarMenuPanel::new(items, position).with_requested_search()
-                        }],
+                        panels: vec![panel],
                         focus,
                         previous_focus,
                         trigger: toggle.map(|(trigger, _)| trigger),
                         scale,
-                        // CDXC:Tooltips 2026-10-17 DECISION: User (2026-09-15): no tooltip may show while a context menu is open; the suppression is held for as long as the menu is. The one exception, the user's choice on 2026-10-17 ("real tooltip"): the (i) beside New Orchestrator… shows its benefits as a real tooltip while the menu is open, so the suppression is lifted only while the pointer is on that (i) (`set_native_sidebar_menu_info_hover` in agent_launcher_menu.rs). Every other tooltip stays hidden while a menu is open.
+                        // CDXC:Tooltips 2026-10-17 DECISION: User (2026-09-15): no tooltip may show while a context menu is open; the suppression is held for as long as the menu is. The one exception, the user's choice on 2026-10-17 ("real tooltip"): the (i) beside New Orchestrator… shows its benefits as a real tooltip while the menu is open, so the suppression is lifted only while the pointer is on that (i) (`set_native_sidebar_menu_info_hover` in agent_launcher_menu.rs). A row's own hint is the other (CDXC:Tooltips 2026-12-26 in menus/row_hint.rs). Every other tooltip stays hidden while a menu is open.
                         tooltips: Some(Root::suppress_tooltips(window, cx)),
+                        hinted: None,
+                        hovered: None,
                         region,
                         rail,
                         opened_at: web_time::Instant::now(),
@@ -633,6 +680,9 @@ impl GhostexGpuiApp {
         if let Some(menu) = self.native_sidebar.menu.take() {
             cx.defer(move |cx| {
                 let _ = menu.window.update(cx, |_, window, cx| {
+                    if menu.hinted.is_some() {
+                        Root::hide_tooltip(window, cx);
+                    }
                     if let Some(focus) = menu.previous_focus {
                         focus.focus(window, cx);
                     }
@@ -648,6 +698,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if let Some(menu) = self.native_sidebar.menu.take() {
+            if menu.hinted.is_some() {
+                Root::hide_tooltip(window, cx);
+            }
             if let Some(focus) = menu.previous_focus {
                 focus.focus(window, cx);
             }
@@ -730,7 +783,7 @@ impl GhostexGpuiApp {
             cx.notify();
             return;
         }
-        let Some(items) = items else {
+        let Some(mut items) = items else {
             return;
         };
         truncate_panels(menu, panel_index + 1);
@@ -738,6 +791,12 @@ impl GhostexGpuiApp {
         let Some(panel) = menu.panels.get_mut(panel_index) else {
             return;
         };
+        // A menu without letters opens one without them.
+        if panel.items[item_index]["noLetters"] == true {
+            for item in &mut items {
+                item["noLetters"] = Value::Bool(true);
+            }
+        }
         panel.child_item = Some(item_index);
         panel.armed = None;
         let from = match pointer_x {
@@ -748,11 +807,15 @@ impl GhostexGpuiApp {
             None => row,
         };
         let on_open = items.first().and_then(|item| item.get("onOpen")).cloned();
-        menu.panels.push(SidebarMenuPanel {
+        menu.push_panel(SidebarMenuPanel {
             placement: SidebarMenuPlacement::Attached {
                 owner: row,
                 from,
-                align_right: pointer_x.is_none(),
+                align: if pointer_x.is_none() {
+                    SidebarMenuAlign::Right
+                } else {
+                    SidebarMenuAlign::Left
+                },
                 gap: px(SIDEBAR_MENU_OWNER_GAP * scale),
             },
             ..SidebarMenuPanel::new(items, Point::new(row.left(), row.bottom()))
@@ -907,20 +970,10 @@ impl GhostexGpuiApp {
         // This row already owns the submenu on screen, so a click on it is a request to shut it.
         let owns_open_child = child_open && panel.child_item == Some(item_index);
         if item["back"] == true {
-            if let Some(items) = panel.pages.pop() {
-                panel.replace_items(items);
-            }
+            panel.close_page();
         } else if let Some(children) = item["children"].as_array() {
             if item["presentation"] == "page" {
-                panel.pages.push(panel.items.clone());
-                panel.replace_items(
-                    std::iter::once(
-                        serde_json::json!({"label": "Back", "icon": "chevron-left", "back": true}),
-                    )
-                    .chain(std::iter::once(serde_json::json!({"separator": true})))
-                    .chain(children.clone())
-                    .collect(),
-                );
+                panel.open_page(children.clone());
                 truncate_panels(menu, panel_index + 1);
             } else if owns_open_child {
                 if toggle {
@@ -941,9 +994,11 @@ impl GhostexGpuiApp {
                 } else {
                     SidebarMenuPlacement::Pointer
                 };
+                let center_x = panel.row_center();
                 truncate_panels(menu, panel_index + 1);
                 let mut child = SidebarMenuPanel {
                     placement,
+                    center_x,
                     ..SidebarMenuPanel::new(
                         children.clone(),
                         Point::new(row_bounds.left(), row_bounds.bottom() + px(4.0 * scale)),
@@ -954,7 +1009,21 @@ impl GhostexGpuiApp {
                 if !toggle {
                     child.select_first_row();
                 }
-                menu.panels.push(child);
+                let playbook_prefetch_sid = children
+                    .iter()
+                    .find(|row| {
+                        row["command"]["type"] == "coordinatorSessionAction"
+                            && matches!(
+                                row["command"]["action"].as_str(),
+                                Some("viewPlaybook" | "playbookOverrides")
+                            )
+                    })
+                    .and_then(|row| row["command"]["sessionId"].as_str())
+                    .map(str::to_owned);
+                menu.push_panel(child);
+                if let Some(sid) = playbook_prefetch_sid {
+                    self.gx_store_prefetch_coordinator_playbook_for_row(&sid, cx);
+                }
             }
         } else if let Some(command) = item.get("command") {
             if command["type"] == "sessionAccounts" && command["action"] == "load" {
@@ -968,17 +1037,21 @@ impl GhostexGpuiApp {
                 }
                 panel.selected = Some(item_index);
                 panel.child_item = Some(item_index);
+                let center_x = panel.row_center();
                 truncate_panels(menu, panel_index + 1);
                 menu.account_panel = command["sessionId"]
                     .as_str()
                     .map(|id| (id.to_owned(), panel_index + 1));
-                menu.panels.push(SidebarMenuPanel::new(
-                    vec![serde_json::json!({"label": "Loading accounts…", "disabled": true})],
-                    Point::new(
-                        row_bounds.left(),
-                        row_bounds.bottom() + px(4.0 * menu.scale),
-                    ),
-                ));
+                menu.push_panel(SidebarMenuPanel {
+                    center_x,
+                    ..SidebarMenuPanel::new(
+                        vec![serde_json::json!({"label": "Loading accounts…", "disabled": true})],
+                        Point::new(
+                            row_bounds.left(),
+                            row_bounds.bottom() + px(4.0 * menu.scale),
+                        ),
+                    )
+                });
             }
             // Confirmed in its row: a busy close does not ask its dialog as well.
             let mut command = command.clone();
@@ -1062,7 +1135,8 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// A click on one of a quick row's buttons: it runs that button's command and closes the menu,
+    /// A click on one of a quick row's buttons, on an icon button above the rows (`tools`) or on a
+    /// row's Only: it runs that button's command and closes the menu,
     /// as a click on a row with a command does.
     fn activate_native_sidebar_menu_quick(
         &mut self,
@@ -1098,7 +1172,12 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|menu| menu.panels.get(panel_index))
             .and_then(|panel| panel.items.get(item_index))
-            .and_then(|item| item["quick"].get(button_index))
+            .and_then(|item| {
+                let named = |row: &'static str| item[row].get(button_index);
+                named("quick")
+                    .or_else(|| named("tools"))
+                    .or_else(|| item.get("only"))
+            })
             .cloned()
         else {
             return;
@@ -1318,6 +1397,72 @@ impl GhostexGpuiApp {
                 return;
             }
         }
+        // An action's letter does what a click on it does. Other keys that type
+        // something are the menu's too, so they never reach what is behind it. Space picks the
+        // selected row, below.
+        let key = if key != "space" && types_a_character(&event.keystroke) {
+            let panel_index = menu.panels.len() - 1;
+            let panel = &mut menu.panels[panel_index];
+            let pick = picked_menu_letter(event)
+                .and_then(|letter| panel.letters().picks(letter))
+                .filter(|(index, _)| !panel.row_confirm_is_armed(&panel.items[*index]));
+            match pick {
+                Some((index, None)) => {
+                    panel.selected = Some(index);
+                    // A row that asks "Are you sure?" is seen asking.
+                    panel.scroll.scroll_to_item(index);
+                    "enter"
+                }
+                pick => {
+                    if let Some((index, Some(tile))) = pick {
+                        app.activate_native_sidebar_menu_quick(
+                            panel_index,
+                            index,
+                            tile,
+                            window,
+                            cx,
+                        );
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+        } else {
+            key
+        };
+        let Some(menu) = app.native_sidebar.menu.as_mut() else {
+            return;
+        };
+        // On the icon buttons Left and Right move along them. On a row with an Only, Right runs it.
+        let panel_index = menu.panels.len() - 1;
+        let panel = &mut menu.panels[panel_index];
+        if let Some(index) = panel.selected {
+            let has =
+                |part: &str| (panel.items.get(index)).is_some_and(|item| item.get(part).is_some());
+            let tools = has("tools");
+            let only = key == "right" && has("only");
+            let (run, tool) = match key {
+                "left" | "right" if tools => {
+                    panel.move_tool(Some(key == "right"));
+                    (false, 0)
+                }
+                "enter" | "space" if tools => (true, panel.tool),
+                _ => (only, 0),
+            };
+            if run {
+                app.activate_native_sidebar_menu_quick(panel_index, index, tool, window, cx);
+            }
+            if run || tools && matches!(key, "left" | "right") {
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+        let Some(menu) = app.native_sidebar.menu.as_mut() else {
+            return;
+        };
         // The agent account page returns on Escape or Left, like the React launcher.
         let back = menu
             .panels
@@ -1328,14 +1473,27 @@ impl GhostexGpuiApp {
             .cloned();
         match key {
             "escape" => {
-                if let Some(command) = back {
+                // A project list goes back to the menu it opened from.
+                let project_list = (menu.panels.last_mut()).filter(|panel| panel.is_search_page());
+                if let Some(panel) = project_list {
+                    panel.close_page();
+                } else if let Some(command) = back {
                     app.dispatch_native_sidebar_ui(command, cx);
                 } else {
                     app.close_native_sidebar_menu(window, cx);
                 }
             }
+            // In a typed text it is no way back.
+            "left"
+                if menu
+                    .panels
+                    .last()
+                    .is_some_and(|panel| panel.is_typed_into()) => {}
             "left" => {
-                if menu.panels.len() > 1 {
+                let page = menu.panels.last_mut();
+                if page.is_some_and(SidebarMenuPanel::close_page) {
+                    // Back to the menu the page stands in.
+                } else if menu.panels.len() > 1 {
                     let len = menu.panels.len() - 1;
                     truncate_panels(menu, len);
                     // The parent row keeps the keyboard cursor but no longer owns a panel,
@@ -1343,8 +1501,6 @@ impl GhostexGpuiApp {
                     if let Some(panel) = menu.panels.last_mut() {
                         panel.child_item = None;
                     }
-                } else if let Some(items) = menu.panels[0].pages.pop() {
-                    menu.panels[0].replace_items(items);
                 } else if let Some(command) = back {
                     app.dispatch_native_sidebar_ui(command, cx);
                 }
@@ -1354,9 +1510,26 @@ impl GhostexGpuiApp {
                     panel.move_selection(key);
                 }
             }
+            // The row's x (menus/turn_off.rs): Delete turns it red and Enter answers, so a key held
+            // down never turns things off one after another.
+            "delete" | "backspace" => {
+                let panel_index = menu.panels.len() - 1;
+                if let Some(index) = menu.panels[panel_index].selected {
+                    app.press_native_sidebar_menu_turn_off(panel_index, index, true, window, cx);
+                }
+            }
             "enter" | "space" | "right" => {
                 let panel_index = menu.panels.len() - 1;
                 let panel = &menu.panels[panel_index];
+                if key == "enter"
+                    && let Some(index) = panel.selected
+                    && panel.turn_off_is_armed(&panel.items[index])
+                {
+                    app.press_native_sidebar_menu_turn_off(panel_index, index, false, window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if let Some(index) = panel.selected {
                     if key == "right" && panel.items[index].get("secondary").is_some() {
                         app.activate_native_sidebar_menu_secondary(panel_index, index, cx);
@@ -1514,6 +1687,6 @@ fn hide_sidebar_menu_hosts(from: usize, over: gpui::AnyWindowHandle, cx: &mut gp
 /// CDXC:ScreenshotMode 2026-12-19 WHY: the rows come from gx-core as data (account names, branch
 /// and worktree names, `@owner` suffixes, daemon errors) and were drawn as they came (eleventh
 /// review); masking at the one row builder covers every menu, including ones added later.
-fn menu_text(text: &str) -> String {
+pub(super) fn menu_text(text: &str) -> String {
     crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(text))
 }

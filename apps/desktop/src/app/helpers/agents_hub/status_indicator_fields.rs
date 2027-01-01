@@ -4,8 +4,9 @@
 // parsing and validation helpers.
 // See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::prelude::*;
 
 pub(crate) fn reject_unexpected_gpui_status_keys(
     object: &serde_json::Map<String, serde_json::Value>,

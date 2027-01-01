@@ -3,7 +3,7 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
 
 #[derive(Clone, Copy)]
 pub(crate) struct SidebarDragState {

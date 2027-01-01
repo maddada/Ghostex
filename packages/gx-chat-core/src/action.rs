@@ -88,23 +88,36 @@ action_kinds! {
     PageSubmitPending => "pageSubmitPending",
     PageSubmitSettled => "pageSubmitSettled",
     PageSubmitFailed => "pageSubmitFailed",
+    PageChangePending => "pageChangePending",
+    PageChangeSettled => "pageChangeSettled",
+    PageChangeFailed => "pageChangeFailed",
     WithdrawPage => "withdrawPage",
     UndoWithdrawPage => "undoWithdrawPage",
+    TakeBackAnswer => "takeBackAnswer",
+    PutAnswerBack => "putAnswerBack",
     RequestPageChanges => "requestPageChanges",
     SnoozeWorkAsk => "snoozeWorkAsk",
     SetWorkTopic => "setWorkTopic",
     UnsnoozeWorkAsk => "unsnoozeWorkAsk",
     BeingBuilt => "beingBuilt",
     InboxStatuses => "inboxStatuses",
+    InboxReview => "inboxReview",
     InboxPings => "inboxPings",
+    // Search in the Inbox opened or closed, `{open}` (extras/inbox_search.rs).
+    InboxSearch => "inboxSearch",
     InboxCatchUp => "inboxCatchUp",
+    // An answer given in the Inbox of every project (extras/inbox_catch_up/elsewhere.rs).
+    InboxAnswer => "inboxAnswer",
     RunNeedsYouCommand => "runNeedsYouCommand",
     StopNeedsYouCommand => "stopNeedsYouCommand",
+    OpenConnectStep => "openConnectStep",
     ShowInChat => "showInChat",
     HideWorkDock => "hideWorkDock",
     ShowWorkDock => "showWorkDock",
     InsertBoardReference => "insertBoardReference",
     ToggleAutopilot => "toggleAutopilot",
+    // An Autopilot row's switch, `{everywhere, on}` (extras/autopilot_switch.rs).
+    SetAutopilot => "setAutopilot",
     // Chat extensions (extras/chat_extensions.rs): an Extensions pill row, a slot's answer, Undo.
     RunChatExtensionAction => "runChatExtensionAction",
     ApplyChatExtensionEffects => "applyChatExtensionEffects",
@@ -114,7 +127,6 @@ action_kinds! {
     SetBoostTab => "setBoostTab",
     RefreshBoosts => "refreshBoosts",
     SaveAsBoost => "saveAsBoost",
-    DismissBoostHint => "dismissBoostHint",
     DismissNativeSwitchOffer => "dismissNativeSwitchOffer",
     SetCoordinatorQualityCollapsed => "setCoordinatorQualityCollapsed",
     // A new chat's Coordinator switch, `{on}` (menus/draft_coordinator.rs).
@@ -128,9 +140,12 @@ action_kinds! {
     BringBackSideChat => "bringBackSideChat",
     DeleteSideChat => "deleteSideChat",
     AnswerSecretRequest => "answerSecretRequest",
+    AnswerOwnerAsk => "answerOwnerAsk",
+    OwnerAskSettled => "ownerAskSettled",
     // The cards above the chat box the core makes itself (extras/composer_cards.rs).
     ComposerCard => "composerCard",
     AnswerRelayedApproval => "answerRelayedApproval",
+    DismissThreadCard => "dismissThreadCard",
     SearchOpen => "searchOpen",
     SearchClose => "searchClose",
     SearchQuery => "searchQuery",
@@ -171,9 +186,11 @@ action_kinds! {
     RefreshComposerChrome => "refreshComposerChrome",
     Stash => "stash",
     RestoreReturned => "restoreReturned",
+    BoxAnswersPlaced => "boxAnswersPlaced",
     ApplyReturned => "applyReturned",
     RestoreSubmission => "restoreSubmission",
     EditUnsent => "editUnsent",
+    ToggleDeliveryDetails => "toggleDeliveryDetails",
 
     // Attachments.
     AttachmentsStarted => "attachmentsStarted",
@@ -212,6 +229,8 @@ action_kinds! {
     TakeBackQueued => "takeBackQueued",
     Unsend => "unsend",
     SendWaitingNow => "sendWaitingNow",
+    // A message that waits out its Unsend goes to the queue instead (composer/unsend.rs).
+    QueueWaiting => "queueWaiting",
     // A new coordinator's first message card (composer/first_message.rs).
     FirstMessageStart => "firstMessageStart",
     FirstMessageEdit => "firstMessageEdit",
@@ -232,7 +251,6 @@ action_kinds! {
     FormText => "formText",
     FormNotes => "formNotes",
     FormSend => "formSend",
-    FormSkipAll => "formSkipAll",
     FormToggle => "formToggle",
     InsertDictation => "insertDictation",
     InlineAnswer => "inlineAnswer",
@@ -240,6 +258,7 @@ action_kinds! {
     InlineAnswerText => "inlineAnswerText",
     PreviousQuestion => "previousQuestion",
     JumpToQuestion => "jumpToQuestion",
+    StepPage => "stepPage",
     QuestionForLater => "questionForLater",
     ImportPageAnswers => "importPageAnswers",
     ExportPage => "exportPage",
@@ -252,10 +271,12 @@ action_kinds! {
     MarkAllInboxRead => "markAllInboxRead",
     UndoMarkAllInboxRead => "undoMarkAllInboxRead",
     MarkInboxUnread => "markInboxUnread",
+    RecentReply => "recentReply",
     QuestionRestore => "questionRestore",
     PageOpened => "pageOpened",
     QuestionsReply => "questionsReply",
     QuestionListFilter => "questionListFilter",
+    QuestionListSearch => "questionListSearch",
     OpenResource => "openResource",
     CloseResource => "closeResource",
     GoToResource => "goToResource",
@@ -269,6 +290,8 @@ action_kinds! {
     AsyncQuestionSend => "asyncQuestionSend",
     AsyncQuestionSkip => "asyncQuestionSkip",
     DismissNotice => "dismissNotice",
+    // An approval card's "Stop asking in this chat" and its notice (`questions/approval_why.rs`).
+    StopAsking => "stopAsking",
     SignInCode => "signInCode",
     NoticePrimary => "noticePrimary",
     NoticeSecondary => "noticeSecondary",
@@ -300,6 +323,8 @@ action_kinds! {
     SwitchToTerminal => "switchToTerminal",
     SelectForkBranch => "selectForkBranch",
     BringBackFork => "bringBackFork",
+    // The way back on a model change's row (`transcript/model_change.rs`).
+    GoBackToModel => "goBackToModel",
 
     // Context.
     ContextEdit => "contextEdit",
@@ -375,8 +400,6 @@ action_kinds! {
     ToggleSummary => "toggleSummary",
     SetVerbose => "setVerbose",
     SetDetailLevel => "setDetailLevel",
-    // Quiet View (`transcript/quiet_view.rs`): `on` true or false, or null for the default.
-    SetQuietView => "setQuietView",
     Retry => "retry",
     // Retry on the card of a session whose computer is offline (`session/computer.rs`).
     ComputerRetry => "computerRetry",

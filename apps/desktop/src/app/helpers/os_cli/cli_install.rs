@@ -15,7 +15,18 @@ use windows_sys::Win32::Security::Cryptography::{
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::os_cli::cli_settings_actions::*;
+use crate::app::helpers::os_cli::cua_driver_job::*;
+use crate::app::helpers::os_cli::cua_driver_skill::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::os_cli::setup_failure::*;
+#[cfg(any(target_os = "windows", test))]
+use crate::app::helpers::project::open_target_scan::*;
 
 const GPUI_GHOSTEX_CLI_BINARY_NAME: &str = if cfg!(windows) {
     "ghostex.exe"
@@ -76,7 +87,7 @@ pub(crate) fn gpui_finish_desktop_control_setup(
     } else if cfg!(target_os = "macos") {
         // Accessibility and Screen Recording are macOS grants; Windows and X11 ask nothing.
         format!(
-            "Fast Computer Use installed. Grant accessibility and screen recording permissions if needed.{skill_note}"
+            "Fast Computer Use installed. Allow it in Settings > System > Permissions.{skill_note}"
         )
     } else {
         format!("Fast Computer Use installed.{skill_note}")

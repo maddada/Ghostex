@@ -48,6 +48,12 @@ fn sidebar_row_to_chat(item: &Value) -> Value {
     if let Some(hotkey) = item["hotkey"].as_str() {
         row["hotkeyAction"] = json!(hotkey);
     }
+    if let Some(letter) = item["letter"].as_str() {
+        row["letter"] = json!(letter);
+    }
+    if let Some(question) = item["confirmLabel"].as_str() {
+        row["confirmLabel"] = json!(question);
+    }
     for flag in ["checked", "disabled", "danger", "confirm", "custom"] {
         if item[flag] == true {
             row[flag] = json!(true);
@@ -67,6 +73,36 @@ fn sidebar_row_to_chat(item: &Value) -> Value {
         row["command"] = json!({"type": "sidebarMenu", "command": command});
     }
     row
+}
+
+/// The View menu's Always use this view: `opensIn` is the view chats open in from now on (saved by
+/// session_chat/host_actions.rs, on the web by apps/gpui-web/src/app/chat_host.rs).
+pub(crate) const ALWAYS_USE_VIEW: &str = "alwaysUseView";
+
+/// The switch under the View menu's three views: on while New chats open in is this chat's view.
+/// Off goes back to Normal, so a chat in Normal shows it only while the setting says another view.
+///
+/// CDXC:SessionChat 2026-12-30 DECISION:
+/// User, on the New chats open in page (Q3691): "add toggle in the picker to always use a view setting". The switch sets New chats open in from the chat's own View menu; chats whose view was picked by hand keep it, this one included.
+fn always_use_view_row(level: &str) -> Option<Value> {
+    use ghostex_settings_catalog::new_chats_open_in::{NORMAL, SETTING_KEY, from_setting};
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    let settings = settings.object();
+    // A web page whose settings have not arrived can't say.
+    if settings.is_empty() {
+        return None;
+    }
+    let always = from_setting(settings.get(SETTING_KEY)) == level;
+    if always && level == NORMAL {
+        return None;
+    }
+    Some(json!({
+        "label":ghostex_i18n::tr("Always use this view"),"toggle":true,"checked":always,
+        "command":{
+            "type":ALWAYS_USE_VIEW,"level":level,
+            "opensIn":if always { NORMAL } else { level },
+        },
+    }))
 }
 
 impl NativeChatView {
@@ -95,20 +131,9 @@ impl NativeChatView {
             row
         })
         .collect();
-        // Quiet View, for any chat, under the three levels (gx-chat-core
-        // `transcript/quiet_view.rs` has the user's words): the chat remembers its own choice.
-        let quiet = &self.snapshot["quietView"];
-        if quiet.is_object() {
-            let on = quiet["on"] == true;
-            let mut row = json!({
-                "label":"Quiet View","iconPath":"titlebar/eye-off.svg","checked":on,
-                "command":{"type":"setQuietView","on":!on},
-            });
-            if level == "summary" {
-                row["description"] = json!("Summary view folds more, so it wins while it is on");
-            }
+        if let Some(always) = always_use_view_row(level) {
             modes.push(json!({"separator":true}));
-            modes.push(row);
+            modes.push(always);
         }
         // Auto-read, under the view settings since layout A (`show_actions`).
         if let Some(auto_read) = self.auto_read_row() {
@@ -215,7 +240,7 @@ impl NativeChatView {
 
     /// The chat box ⋯: the one session menu (gx-core sidebar_menu/layout.rs) as the chat box fills
     /// it. The shared rows the chat core has no action for (Coordinator, Mark Thread Done, Copy,
-    /// Tag As, Close After Done, Handoff / Export, Link to, Make Coordinator, Postpone By, Close)
+    /// Tag As, Close After Done, Export, Link to, Make Coordinator, Postpone By, Close)
     /// are the sidebar menu's own rows for this session, read from the store, so both menus run
     /// the same commands; the store is read after this click, never while the app is mid-update.
     pub(crate) fn show_actions(
@@ -232,7 +257,7 @@ impl NativeChatView {
             return;
         };
         let key = self.links_session_key();
-        cx.spawn_in(window, async move |chat, cx| {
+        let loading = cx.spawn_in(window, async move |chat, cx| {
             let places = app
                 .update(cx, |app, _| app.gx_store_session_menu_places(&key))
                 .ok()
@@ -241,8 +266,8 @@ impl NativeChatView {
             let _ = chat.update_in(cx, |chat, window, cx| {
                 chat.open_actions(places, position, window, cx)
             });
-        })
-        .detach();
+        });
+        self.menu_toggle.note_loading(MORE_ACTIONS_TRIGGER, loading);
     }
 
     fn open_actions(
@@ -356,6 +381,14 @@ impl NativeChatView {
             "stashPrompt" => self.stash_menu_row().map(named).into_iter().collect(),
             "skills" => vec![self.skills_row()],
             "chatOptions" => self.folded_option_rows(),
+            "coordinator" => {
+                let mut rows = match shared.get(place) {
+                    Some(items) => items.iter().map(sidebar_row_to_chat).collect(),
+                    None => self.unlisted_place(place, shared.is_empty()),
+                };
+                rows.extend(self.control_panel_menu_row());
+                rows
+            }
             _ => match shared.get(place) {
                 Some(items) => items.iter().map(sidebar_row_to_chat).collect(),
                 None => self.unlisted_place(place, shared.is_empty()),
@@ -363,19 +396,42 @@ impl NativeChatView {
         }
     }
 
+    /// Control panel, while the chat box is maximized: its pill is in the strip, which that box lacks.
+    ///
+    /// CDXC:CoordinatorControl 2026-12-26 DECISION:
+    /// User, of the crown pill alone in the bottom row of a coordinator's maximized chat box: "pls remove this from the maximized chat box". That row has the model pill and the buttons only.
+    fn control_panel_menu_row(&self) -> Option<Value> {
+        self.maximized_window?;
+        let pill = self.control_panel_pill()?;
+        Some(json!({
+            "label": pill["label"],
+            "iconPath": format!(
+                "titlebar/{}.svg",
+                ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON
+            ),
+            "command": {"type":"composerHost","action":"controlPanel"},
+        }))
+    }
+
     /// A shared place the store had no row for. A coordinator's chat still offers View Playbook
-    /// from the chat core, and a session no list draws (a filter hides another computer's row,
+    /// from the chat core, in the Coordinator submenu it always stands in, and a session no list draws (a filter hides another computer's row,
     /// or the list is not ready) still offers Close, so those never vanish with the sidebar row.
     fn unlisted_place(&self, place: &str, unlisted: bool) -> Vec<Value> {
         match place {
             "coordinator" => self
                 .host_action("viewPlaybook")
                 .map(|action| {
-                    json!({
-                        "label": action["label"],
-                        "iconPath": "titlebar/book.svg",
-                        "command": {"type":"host","action":"viewPlaybook"},
-                    })
+                    named_row(
+                        "coordinator",
+                        json!({
+                            "openOnHover": false,
+                            "children": [{
+                                "label": action["label"],
+                                "iconPath": "titlebar/book.svg",
+                                "command": {"type":"host","action":"viewPlaybook"},
+                            }],
+                        }),
+                    )
                 })
                 .into_iter()
                 .collect(),
@@ -513,7 +569,7 @@ impl NativeChatView {
         agents keep the daemon's switchable-agent rows. Either submenu opens on
         click only, per the 2026-09-12 decision below.
         */
-        // CDXC:AgentProviders 2026-09-06 DECISION: User requested the Claude and Codex account controls under More actions > Switch Account as a submenu, replacing the standalone composer Accounts button and the old account row.
+        // CDXC:AgentProviders 2026-09-06 DECISION: User requested the Claude and Codex account controls under More actions > Switch Account as a submenu, replacing the old account row. Since 2026-12-30 the logo before the model pill, with the usage bar under it, opens the same panel (gx-chat-core menus/account_bar.rs); this row stays.
         // CDXC:AgentProviders 2026-09-12 DECISION: User: opening Switch Account under the chat's More actions requires a click; hovering must not open either version of the account submenu.
         if self.snapshot["accountPanel"].is_object() {
             return Some(named_row(
@@ -634,13 +690,27 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let at = gpui::Bounds::new(position, gpui::size(gpui::px(0.0), gpui::px(0.0)));
+        self.show_account_panel_at(SWITCH_ACCOUNT_TRIGGER, at, None, window, cx);
+    }
+
+    /// The panel beside `at`, the button it belongs to: a second click on `trigger` closes it.
+    pub(super) fn show_account_panel_at(
+        &mut self,
+        trigger: &'static str,
+        at: gpui::Bounds<gpui::Pixels>,
+        side: Option<super::option_menu::MenuSide>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.snapshot["accountPanel"].is_object() {
-            if self.chat_menu_toggled_shut(SWITCH_ACCOUNT_TRIGGER, cx) {
+            if self.chat_menu_toggled_shut(trigger, cx) {
                 return;
             }
+            self.menu_side = side;
             self.show_chat_menu(
                 vec![json!({"accounts":self.snapshot["accountPanel"]})],
-                gpui::Bounds::new(position, gpui::size(gpui::px(0.0), gpui::px(0.0))),
+                at,
                 super::option_menu::ACCOUNT_PANEL_WIDTH,
                 window,
                 cx,
@@ -649,18 +719,25 @@ impl NativeChatView {
     }
 
     /// Settings > Accounts, on `account`'s sign-in when named (a notice's Sign in, the account
-    /// cards' dropdown, the Accounts & limits panel's Reconnect).
-    pub(crate) fn open_accounts_settings(&mut self, account: Option<&str>, cx: &mut Context<Self>) {
+    /// cards' dropdown, the Accounts & limits panel's Reconnect). `there`: the button adds or signs
+    /// in an account where this chat runs, also without naming one.
+    ///
+    /// CDXC:AgentProviders 2026-12-28 DECISION:
+    /// User (Q3285, "This computer, unless the button fixes something on another one"): the panel's gear and Open Accounts settings open this computer's accounts, also in a chat on another computer; only a sign-in or Add account opens the chat's computer, where the sign-in runs and its page opens here (Q2779 B, 2026-11-13: the same account id would match this computer's working login). Supersedes the 2026-11-13 rule that every button opened the chat's computer.
+    pub(crate) fn open_accounts_settings(
+        &mut self,
+        account: Option<&str>,
+        there: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let account = account.filter(|account| !account.is_empty());
         let mut open = json!({"type":"open","modal":"settings","initialTab":"accounts"});
-        if let Some(account) = account.filter(|account| !account.is_empty()) {
+        if let Some(account) = account {
             open["initialAccountsReconnect"] = json!(account);
         }
-        // CDXC:AgentProviders 2026-11-13 DECISION: Q2779 B: a session on another computer shows
-        // that computer's accounts, so its Reconnect opens Settings › Accounts already on that
-        // machine (the page's machine picker), where the sign-in runs there and its page opens
-        // here. Before, it opened this computer's accounts, and the same account id matched
-        // this computer's working login.
-        if self.config.machine_id != ghostex_gx_core::LOCAL_MACHINE_ID {
+        if (account.is_some() || there)
+            && self.config.machine_id != ghostex_gx_core::LOCAL_MACHINE_ID
+        {
             open["initialMachineId"] = json!(self.config.machine_id);
         }
         cx.emit(super::state::NativeChatEvent::Host(open));
@@ -697,7 +774,11 @@ impl NativeChatView {
                 cx,
             );
         } else if action.command["type"] == "openAccountsSettings" {
-            self.open_accounts_settings(action.command["reconnectAccountId"].as_str(), cx);
+            self.open_accounts_settings(
+                action.command["reconnectAccountId"].as_str(),
+                action.command["there"] == true,
+                cx,
+            );
         } else if action.command["type"]
             == ghostex_gx_chat_core::extras::autopilot::OPEN_SETTINGS_COMMAND
         {
@@ -766,7 +847,13 @@ impl NativeChatView {
             self.copy_table_picture(source, cx);
         } else if action.command["type"] == "copyText" {
             // Copy Path, Copy URL and the transcript's Copy, with the feedback every other chat copy gives.
-            if let Some(text) = action.command["text"].as_str() {
+            // A Copy Path row names the other computer its file is on (file_actions.rs).
+            if let (Some(path), true) = (
+                action.command["text"].as_str(),
+                action.command["filePath"] == true,
+            ) {
+                self.copy_file_path(path, cx);
+            } else if let Some(text) = action.command["text"].as_str() {
                 crate::app::helpers::gpui_copy_to_clipboard(
                     gpui::ClipboardItem::new_string(text.to_owned()),
                     cx,
@@ -792,6 +879,23 @@ impl NativeChatView {
             cx.emit(super::state::NativeChatEvent::Host(
                 action.command["event"].clone(),
             ));
+        } else if action.command["type"] == super::page_card::PAGE_CARD_IMPORT_COMMAND {
+            #[cfg(not(ghostex_web))]
+            self.pick_exported_answers(cx);
+        } else if action.command["type"] == "host" && action.command["action"] == "downloadFile" {
+            let path = action.command["path"].as_str().unwrap_or_default();
+            self.download_file(path, cx);
+        } else if action.command["type"] == ALWAYS_USE_VIEW {
+            // This chat stays in its view whichever way the switch goes.
+            self.invoke(
+                json!({"type":"setDetailLevel","level":action.command["level"]}),
+                cx,
+            );
+            self.host(
+                ALWAYS_USE_VIEW,
+                json!({"opensIn":action.command["opensIn"]}),
+                cx,
+            );
         } else if action.command["type"] == "host" {
             self.host(
                 action.command["action"].as_str().unwrap_or_default(),

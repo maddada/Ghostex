@@ -44,7 +44,7 @@ fn upper(chars: impl IntoIterator<Item = char>) -> String {
 }
 
 /// The short names to try for `name`, best first.
-fn candidates(name: &str) -> Vec<String> {
+pub(crate) fn candidates(name: &str) -> Vec<String> {
     let words = words(name);
     let Some(first_word) = words.first() else {
         return vec!["PC".to_string()];

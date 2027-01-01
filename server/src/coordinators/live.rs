@@ -3,7 +3,7 @@
 //! `coordinatorThreadState` (presentation.rs), `ghostex coordinator status` and Auto Sleep.
 //!
 //! CDXC:Coordinators 2026-11-06 WHY:
-//! User, of the board at 05:33: "why is board not up to date?? what can we do to avoid this please?". Two running threads sat under To do as "parked" with a stale last report, one slept mid-command sat there too, and a thread idle for two hours with nothing pending did as well. The supervisor (server/coordinator_runtime.rs) already read the thread's transcript when hooks said it stopped, so it nudged a thread as "working" that the board, which classified from hooks alone, showed as parked. Hooks miss turns: after a restart or a wake they are reset to idle, and a turn a Ghostex nudge or a queued task notification starts can run without one. The supervisor now publishes its own verdict here every tick, with the line the thread is on and what an idle or sleeping thread still owes, and every surface reads it through `classify_thread_live` instead of deciding again from hooks.
+//! User, of the board at 05:33: "why is board not up to date?? what can we do to avoid this please?". Two running threads sat under To do as "parked" with a stale last report, one slept mid-command sat there too, and a thread idle for two hours with nothing pending did as well. The supervisor (server/coordinator_runtime/) already read the thread's transcript when hooks said it stopped, so it nudged a thread as "working" that the board, which classified from hooks alone, showed as parked. Hooks miss turns: after a restart or a wake they are reset to idle, and a turn a Ghostex nudge or a queued task notification starts can run without one. The supervisor now publishes its own verdict here every tick, with the line the thread is on and what an idle or sleeping thread still owes, and every surface reads it through `classify_thread_live` instead of deciding again from hooks.
 //! SEE-ALSO: server/src/coordinators/idle_wait.rs (what an idle thread owes), server/src/coordinators/board.rs (where a thread lands).
 
 use std::collections::HashMap;
@@ -14,7 +14,9 @@ use serde_json::Value;
 
 use super::idle_wait::IdleWaitReason;
 use super::records::SessionKey;
-use super::state::{classify_thread_session, ThreadProgress, ThreadState};
+use super::state::{
+    classify_thread_session, thread_needs_user_approval, ThreadProgress, ThreadState,
+};
 
 /// One open thread as the supervisor last saw it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -27,6 +29,10 @@ pub struct ThreadLive {
     pub turn_started_ms: Option<i64>,
     /// Why an idle or sleeping thread still owes work (idle_wait.rs), and since when (ms).
     pub unfinished: Option<(IdleWaitReason, i64)>,
+    /// What an idle thread told its coordinator it waits for (worker_words.rs).
+    pub waits_for: Option<String>,
+    /// It rests while its Claude cloud subworkers work (claude_cloud/subworker.rs).
+    pub on_cloud: bool,
 }
 
 fn live() -> &'static Mutex<HashMap<SessionKey, ThreadLive>> {
@@ -93,6 +99,14 @@ pub fn classify_thread_live(
     } else {
         state
     }
+}
+
+/// Whether the thread waits for something only the user can grant. `thread_needs_user_approval` alone
+/// says what a waiting thread waits for, and says yes for one that waits for nothing.
+pub fn waits_for_users_approval(session: &Value, progress: ThreadProgress) -> bool {
+    let now = super::records::now_iso();
+    classify_thread_live(Some(session), progress, &now) == ThreadState::Waiting
+        && thread_needs_user_approval(session)
 }
 
 /// Whether Auto Sleep must leave a thread awake: it works by its transcript, or its last turn

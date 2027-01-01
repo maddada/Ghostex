@@ -74,6 +74,7 @@ impl Render for GpuiMarkdownTableModalWindow {
             None,
             &p,
             &self.scroll,
+            None,
             move |href, external, cx| {
                 let href = href.to_string();
                 let _ = link_view.update(cx, |this, cx| {

@@ -29,12 +29,14 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
      */
     if flags.truthy("json") && flags.truthy("mobileSummary") {
         let icon_refs = flags.truthy("iconRefs");
+        let chosen_icon_refs = flags.truthy("chosenIconRefs");
         // A repeat while gxserver's state is unchanged is answered from the last run's printed text
         // (summary_memo.rs).
         let run = begin_summary_run(
             args,
             should_use_local_gxserver_state_fallback(flags),
             icon_refs,
+            chosen_icon_refs,
         );
         if let Some(printed) = run.as_ref().and_then(read_summary_memo) {
             print!("{printed}");
@@ -44,6 +46,9 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
         if let (true, Value::Object(map)) = (icon_refs, &mut merged) {
             swap_icons_for_refs(map);
         }
+        if let (true, Value::Object(map)) = (chosen_icon_refs, &mut merged) {
+            swap_chosen_icons_for_refs(map);
+        }
         let printed = format!("{}\n", render_json(&merged));
         if let Some(run) = &run {
             write_summary_memo(run, &printed);
@@ -51,7 +56,13 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
         print!("{printed}");
         return Ok(());
     }
-    let result = fetch_session_list_result(flags, true)?;
+    // Only the full JSON shows more than the rows.
+    let parts = if flags.truthy("json") && flags.truthy("full") {
+        ListParts::Everything
+    } else {
+        ListParts::Sessions
+    };
+    let result = fetch_session_list_result(flags, parts, true)?;
     if flags.truthy("json") {
         if flags.truthy("full") {
             print_json(&result);
@@ -75,30 +86,64 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
 /// (server/src/server/sessions_list_stream.rs), so both carry the same fields. `write_cache` keeps
 /// the CLI's local fallback copy; gxserver itself, which is the source, passes false.
 pub(crate) fn mobile_summary_value(flags: &Flags, write_cache: bool) -> CliResult<Value> {
-    let result = fetch_session_list_result(flags, write_cache)?;
     let settings = crate::ghostex_cli::settings::read_settings_file().unwrap_or_default();
+    let client_storage = crate::ghostex_cli::rpc::ghostex_home().join("client-storage.sqlite3");
+    mobile_summary_value_with_context(flags, write_cache, settings, &client_storage)
+}
+
+/// Same as [`mobile_summary_value`], using caller-supplied `settings` and `client_storage` path so
+/// unit tests can exercise the full legacy HTTP CLI path without mutating process environment
+/// variables.
+pub(crate) fn mobile_summary_value_with_context(
+    flags: &Flags,
+    write_cache: bool,
+    settings: Map<String, Value>,
+    client_storage: &std::path::Path,
+) -> CliResult<Value> {
+    let result = fetch_session_list_result(flags, ListParts::Everything, write_cache)?;
     // The phone lists no Actions while the Actions extension is off on this computer.
     let actions_on = ghostex_settings_catalog::built_in_extensions::enabled(
         &settings,
         ghostex_settings_catalog::built_in_extensions::ACTIONS,
     );
     let hud = fetch_mobile_sidebar_hud(flags, actions_on).ok();
-    let mut merged =
-        match mobile_session_list_with_preview(&result, &settings, flags.truthy("recentPreview")) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+    let mut merged = assemble_mobile_summary_map(
+        &result,
+        &settings,
+        hud.as_ref(),
+        actions_on,
+        flags.truthy("recentPreview"),
+    );
+    if flags.truthy("flowLanes") {
+        insert_flow_lanes_at(&mut merged, &Value::Object(settings), flags, client_storage);
+    }
+    Ok(Value::Object(merged))
+}
+
+/// Pure mobile summary assembly shared by `ghostex sessions --json --mobile-summary` and
+/// gxserver's in-process `sessionsList` stream so both produce identical wire payloads.
+pub(crate) fn assemble_mobile_summary_map(
+    result: &Value,
+    settings: &Map<String, Value>,
+    hud: Option<&Value>,
+    actions_on: bool,
+    recent_preview: bool,
+) -> Map<String, Value> {
+    let mut merged = match mobile_session_list_with_preview(result, settings, recent_preview) {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
     if let Some(Value::Object(hud_map)) = hud {
         for (key, value) in hud_map {
-            merged.insert(key, value);
+            merged.insert(key.clone(), value.clone());
         }
     }
     if actions_on {
         insert_global_quick_actions_capability(&mut merged);
     }
     insert_pinned_sidebar_order_capability(&mut merged);
-    insert_built_in_features(&mut merged);
-    Ok(Value::Object(merged))
+    insert_built_in_features_from_settings(&mut merged, settings);
+    merged
 }
 
 fn fetch_mobile_sidebar_hud(flags: &Flags, actions_on: bool) -> CliResult<Value> {
@@ -107,6 +152,12 @@ fn fetch_mobile_sidebar_hud(flags: &Flags, actions_on: bool) -> CliResult<Value>
         &json!({ "includeAllProjectCommands": true }),
         flags,
     )?;
+    Ok(compact_mobile_sidebar_hud(&hud, actions_on))
+}
+
+/// Compacts a `/api/readSidebarHud` payload into the mobile summary's `{agents,
+/// globalQuickActions, quickActionsByProject}` fields.
+pub(crate) fn compact_mobile_sidebar_hud(hud: &Value, actions_on: bool) -> Value {
     let mut agents: Vec<Value> = Vec::new();
     if let Some(list) = hud.get("agents").and_then(Value::as_array) {
         for agent in list {
@@ -166,11 +217,11 @@ fn fetch_mobile_sidebar_hud(flags: &Flags, actions_on: bool) -> CliResult<Value>
         .filter(|command| is_configured_mobile_quick_action(command))
         .map(mobile_quick_action)
         .collect();
-    Ok(json!({
+    json!({
         "agents": agents,
         "globalQuickActions": global_quick_actions,
         "quickActionsByProject": quick_actions_by_project,
-    }))
+    })
 }
 
 /// One Action as the phone reads it: no command text, and a URL only for a Browser Action.
@@ -354,7 +405,7 @@ fn normalize_required_project_id(value: Option<String>, command_name: &str) -> C
     let project_id = value.unwrap_or_default().trim().to_string();
     if project_id.is_empty() {
         return Err(CliError::Other(format!(
-            "{command_name} requires --project-id until gxserver active-project routing lands."
+            "{command_name} needs a project: add --project-id <id>. Run `ghostex projects` to see the ids."
         )));
     }
     Ok(project_id)

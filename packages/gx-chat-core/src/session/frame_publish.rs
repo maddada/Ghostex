@@ -119,6 +119,14 @@ pub fn side_state_moves_with_folded(
             .as_ref()
             .is_some_and(|rows| session.secret_requests.as_ref() != Some(rows))
         || side
+            .snoozed_waits
+            .as_ref()
+            .is_some_and(|waits| session.snoozed_waits.as_ref() != Some(waits))
+        || side
+            .owner_asks
+            .as_ref()
+            .is_some_and(|rows| session.owner_asks.as_ref() != Some(rows))
+        || side
             .needs_you
             .as_ref()
             .is_some_and(|rows| session.needs_you.as_ref() != Some(rows))
@@ -149,6 +157,10 @@ pub fn side_state_moves_with_folded(
             .as_ref()
             .is_some_and(|lines| session.secret_lines.as_ref() != Some(lines))
         || side
+            .inbox_deliveries
+            .as_ref()
+            .is_some_and(|deliveries| *session.inbox_deliveries != *deliveries)
+        || side
             .unavailable_modes
             .as_ref()
             .is_some_and(|modes| &session.unavailable_modes != modes)
@@ -166,6 +178,9 @@ pub fn side_state_moves_with_folded(
         || side
             .quote_pills
             .is_some_and(|pills| session.quote_pills != pills)
+        || side
+            .queue_paused
+            .is_some_and(|paused| session.queue_paused != paused)
         || side
             .switch_to_native_queued
             .is_some_and(|queued| session.switch_to_native_queued != queued)

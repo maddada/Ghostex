@@ -1,14 +1,16 @@
 //! Local-first edits: hides and optimistic patches. None of them touches the revision.
 
+use crate::row_work::RowWork;
 use std::borrow::Cow;
 
 use ghostex_gx_protocol::{LifecycleState, PresentationSession};
 
-use super::store::{MachinePresentation, PresentationStore};
+use super::store::{MachinePresentation, PresentationStore, SideStateUpdate};
 use crate::change::{ChangeSummary, IgnoredReason};
-use crate::keys::{ProjectKey, SessionKey};
+use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::overlay::{
-    is_pending_session_id, PatchVerdict, PendingSession, SessionPatch, StoredPatch,
+    is_pending_session_id, DocumentEdit, PatchVerdict, PendingSession, ProjectRename, SessionPatch,
+    StoredPatch,
 };
 
 impl PresentationStore {
@@ -34,6 +36,7 @@ impl PresentationStore {
         if was_visible {
             summary.note_session_removed(key.clone());
             summary.note_session_order_changed(key.project_key());
+            note_subworkers_of_toggled_opener(entry, key, &mut summary);
         }
         summary
     }
@@ -102,9 +105,11 @@ impl PresentationStore {
         {
             return summary;
         }
-        let already_arrived = target
-            .loaded()
-            .is_some_and(|loaded| loaded.server_session(&to.project_id, &to.session_id).is_some());
+        let already_arrived = target.loaded().is_some_and(|loaded| {
+            loaded
+                .server_session(&to.project_id, &to.session_id)
+                .is_some()
+        });
         if already_arrived {
             return summary;
         }
@@ -136,9 +141,11 @@ impl PresentationStore {
             .is_some();
         let mut summary = ChangeSummary::default();
         if removed
-            && entry
-                .loaded()
-                .is_none_or(|loaded| loaded.server_session(&key.project_id, &key.session_id).is_none())
+            && entry.loaded().is_none_or(|loaded| {
+                loaded
+                    .server_session(&key.project_id, &key.session_id)
+                    .is_none()
+            })
         {
             summary.note_session_removed(key.clone());
             summary.note_session_order_changed(key.project_key());
@@ -163,6 +170,7 @@ impl PresentationStore {
         {
             summary.note_session_changed(key.clone());
             summary.note_session_order_changed(key.project_key());
+            note_subworkers_of_toggled_opener(entry, key, &mut summary);
         }
         summary
     }
@@ -199,6 +207,116 @@ impl PresentationStore {
         if entry.overlays.hidden_projects.remove(&key.project_id) && exists {
             summary.note_project_changed(key.clone());
             summary.note_project_order_changed(key.machine.clone());
+        }
+        summary
+    }
+
+    /// Shows a project's new name before its computer has answered. `Overlays::project_renames` keeps
+    /// it on the rows that still arrive with the old one.
+    pub fn rename_project(&mut self, key: &ProjectKey, title: &str) -> ChangeSummary {
+        let Some(entry) = self.machines.get_mut(&key.machine) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let Some(project) = entry.loaded_project_mut(&key.project_id) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let shown = std::mem::replace(&mut project.title, title.to_string());
+        let mut summary = ChangeSummary::default();
+        if shown != title {
+            // Renamed again before the first answer: the computer still sends the first name.
+            let earlier = entry.overlays.project_renames.remove(&key.project_id);
+            let base_title = earlier.map_or(shown, |rename| rename.base_title);
+            entry.overlays.project_renames.insert(
+                key.project_id.clone(),
+                ProjectRename {
+                    title: title.to_string(),
+                    base_title,
+                },
+            );
+            summary.note_project_changed(key.clone());
+        }
+        summary
+    }
+
+    /// The rename to `title` failed: the project has its computer's name again, unless it was
+    /// renamed once more since.
+    pub fn take_back_project_rename(&mut self, key: &ProjectKey, title: &str) -> ChangeSummary {
+        let mut summary = ChangeSummary::default();
+        let Some(entry) = self.machines.get_mut(&key.machine) else {
+            return summary;
+        };
+        let Some(rename) = entry
+            .overlays
+            .project_renames
+            .get(&key.project_id)
+            .filter(|rename| rename.title == title)
+            .cloned()
+        else {
+            return summary;
+        };
+        entry.overlays.project_renames.remove(&key.project_id);
+        if let Some(project) = entry.loaded_project_mut(&key.project_id) {
+            project.title = rename.base_title;
+            summary.note_project_changed(key.clone());
+        }
+        summary
+    }
+
+    /// Shows project groups or Spaces the user changed on another computer before it has answered.
+    /// `ends` when that failed, or had its time: that computer's own are shown again unless they
+    /// were changed once more since.
+    pub fn edit_document(
+        &mut self,
+        machine: &MachineId,
+        document: SideStateUpdate,
+        ends: bool,
+    ) -> ChangeSummary {
+        let Some(entry) = self.machines.get_mut(machine) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let (side, overlays) = (&mut entry.side, &mut entry.overlays);
+        let mut summary = ChangeSummary::default();
+        match document {
+            SideStateUpdate::ProjectCollections(document) => {
+                let (edit, held) = (
+                    &mut overlays.project_collections,
+                    &mut side.project_collections,
+                );
+                let before = held.clone();
+                match ends {
+                    true => DocumentEdit::end(edit, held, &document),
+                    false => DocumentEdit::show(edit, held, document),
+                }
+                summary.side_state.project_collections = before != *held;
+            }
+            SideStateUpdate::Spaces(document) => {
+                let (edit, held) = (&mut overlays.spaces, &mut side.spaces);
+                let before = held.clone();
+                match ends {
+                    true => DocumentEdit::end(edit, held, &document),
+                    false => DocumentEdit::show(edit, held, document),
+                }
+                summary.side_state.spaces = before != *held;
+            }
+            // Nothing else is changed on another computer.
+            _ => return ChangeSummary::ignored(IgnoredReason::NotOwnedYet),
+        }
+        summary
+    }
+
+    /// Says on a session's row what is being done to it; `None` when it is done or failed.
+    pub fn set_row_work(&mut self, key: &SessionKey, work: Option<RowWork>) -> ChangeSummary {
+        let Some(entry) = self.machines.get_mut(&key.machine) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let said = &mut entry.overlays.row_work;
+        let before = match work {
+            Some(work) => said.insert(&key.project_id, &key.session_id, work),
+            None => said.remove(&key.project_id, &key.session_id),
+        };
+        let mut summary = ChangeSummary::default();
+        if before != work {
+            summary.note_session_changed(key.clone());
         }
         summary
     }
@@ -255,50 +373,6 @@ impl PresentationStore {
         summary
     }
 
-    /// The local-first half of a Unified sidebar pinned reorder: each session takes the
-    /// `sidebarOrder` the drop gave it (the pin call carries the same value to its machine's
-    /// gxserver), on whichever machine it is. A direct edit of the daemon rows, like
-    /// [`Self::reorder_project_sessions`], so it is corrected by the next row the daemon sends.
-    pub fn set_session_sidebar_orders(&mut self, orders: &[(SessionKey, i64)]) -> ChangeSummary {
-        let mut summary = ChangeSummary::default();
-        let mut touched: Vec<(ProjectKey, String)> = Vec::new();
-        for (key, order) in orders {
-            let Some(loaded) = self
-                .machines
-                .get_mut(&key.machine)
-                .and_then(MachinePresentation::loaded_mut)
-            else {
-                continue;
-            };
-            let Some(session) = loaded.session_mut(&key.project_id, &key.session_id) else {
-                continue;
-            };
-            let sidebar_order = *order as f64;
-            if session.sidebar_order == Some(sidebar_order) {
-                continue;
-            }
-            session.sidebar_order = Some(sidebar_order);
-            session.sort_key = sort_key_with_sidebar_order(session, sidebar_order);
-            // The row carries the order (`SessionRow::sidebar_order`), so it is built again.
-            summary.note_session_changed(key.clone());
-            let group = (key.project_key(), session.group_id.clone());
-            if !touched.contains(&group) {
-                touched.push(group);
-            }
-        }
-        for (project, group_id) in touched {
-            if let Some(loaded) = self
-                .machines
-                .get_mut(&project.machine)
-                .and_then(MachinePresentation::loaded_mut)
-            {
-                loaded.rebuild_group_session_ids(&project.project_id, &group_id);
-            }
-            summary.note_session_order_changed(project);
-        }
-        summary
-    }
-
     /// Overlays an optimistic patch on a session. The revision is untouched.
     ///
     /// Refused when the store does not hold the session (there is nothing to overlay). A patch the
@@ -317,6 +391,14 @@ impl PresentationStore {
         let before = entry
             .effective_session(&key.project_id, &key.session_id)
             .map(Cow::into_owned);
+        let earlier = entry
+            .overlays
+            .session_patches
+            .get(&key.project_id, &key.session_id);
+        let patch = match earlier {
+            Some(earlier) => patch.over(&earlier.patch),
+            None => patch,
+        };
         let stored = StoredPatch::new(patch, server);
         if stored.verdict(server) == PatchVerdict::Pending {
             entry
@@ -345,6 +427,28 @@ impl PresentationStore {
             .session_patches
             .remove(&key.project_id, &key.session_id);
         Self::session_change_since(entry, key, before)
+    }
+
+    /// Takes back what `refused` showed: its request failed. What other presses showed on the same
+    /// session stays.
+    pub fn take_back_session_patch(
+        &mut self,
+        key: &SessionKey,
+        refused: &SessionPatch,
+    ) -> ChangeSummary {
+        let shown = self.machines.get(&key.machine).and_then(|entry| {
+            let patches = &entry.overlays.session_patches;
+            patches.get(&key.project_id, &key.session_id)
+        });
+        let Some(shown) = shown else {
+            return ChangeSummary::default();
+        };
+        let left = shown.patch.clone().without(refused);
+        let mut summary = self.clear_session_patch(key);
+        if !left.is_empty() {
+            summary.merge(self.patch_session(key, left));
+        }
+        summary
     }
 
     fn session_change_since(
@@ -394,9 +498,9 @@ impl PresentationStore {
                     .overlays
                     .pending_sessions
                     .remove(&project_id, &session_id);
-                let server_has_it = entry
-                    .loaded()
-                    .is_some_and(|loaded| loaded.server_session(&project_id, &session_id).is_some());
+                let server_has_it = entry.loaded().is_some_and(|loaded| {
+                    loaded.server_session(&project_id, &session_id).is_some()
+                });
                 if !server_has_it {
                     summary.note_session_removed(SessionKey {
                         machine: machine.clone(),
@@ -443,4 +547,32 @@ fn sort_key_with_sidebar_order(session: &PresentationSession, sidebar_order: f64
         "{:0>12}:{active_rank}:{pin_rank}:{timestamp}:{}",
         sidebar_order as i64, session.session_id
     )
+}
+
+/// Invalidates cached rows of any visible subworker whose opener was just hidden or unhidden, so
+/// `sidebar_view::rows::resolve_coordinator_parent` immediately reparents it under the surviving
+/// coordinator (or back under its restored opener) without flashing to top-level.
+fn note_subworkers_of_toggled_opener(
+    entry: &MachinePresentation,
+    opener: &SessionKey,
+    summary: &mut ChangeSummary,
+) {
+    let Some(loaded) = entry.loaded() else {
+        return;
+    };
+    for row in loaded.server_sessions() {
+        if row.is_subworker
+            && row.lead_project_id.as_deref() == Some(opener.project_id.as_str())
+            && row.lead_session_id.as_deref() == Some(opener.session_id.as_str())
+            && !entry.is_session_hidden(&row.project_id, &row.session_id)
+        {
+            let sw_key = SessionKey {
+                machine: opener.machine.clone(),
+                project_id: row.project_id.clone(),
+                session_id: row.session_id.clone(),
+            };
+            summary.note_session_changed(sw_key.clone());
+            summary.note_session_order_changed(sw_key.project_key());
+        }
+    }
 }

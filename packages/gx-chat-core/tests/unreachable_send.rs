@@ -1,5 +1,5 @@
 //! A send gxserver never answered (it was restarting, or it dropped the connection): the message
-//! says under its bubble that it couldn't reach Ghostex, in those words instead of the socket's,
+//! says Ghostex may be restarting instead of showing the socket error,
 //! and goes again by itself as the same send to gxserver (its first `sendRequestId`), so a send
 //! that did land is answered from gxserver's ledger instead of being typed twice
 //! (`session/reads.rs` `humanize_unreachable`, `composer/delivery.rs`). A refusal gxserver sent
@@ -10,11 +10,12 @@
 
 use ghostex_gx_chat_core::composer::send::begin;
 use ghostex_gx_chat_core::composer::submission::SubmissionMode;
-use ghostex_gx_chat_core::session::reads::UNREACHABLE_MESSAGE;
 use ghostex_gx_chat_core::{
     ChatContext, ChatCore, ChatRpcMethod, Effect, Event, RpcOutcome, StorageKey,
 };
 use serde_json::Value;
+
+const WAITING_TO_SEND: &str = "Ghostex may be restarting. This sends when it’s back.";
 
 const RESET: &str = "Could not read gxserver response: the connection to 127.0.0.1:58744 was \
 closed before an answer arrived (Connection reset by peer (os error 54)). gxserver may have \
@@ -134,7 +135,7 @@ fn a_send_gxserver_dropped_says_so_in_human_words_and_goes_again_under_the_same_
     let note = note(&core);
     assert_eq!(note["state"], "waiting");
     let shown = note["waitReason"].as_str().expect("why it waits");
-    assert!(shown.starts_with(UNREACHABLE_MESSAGE), "{shown}");
+    assert!(shown.starts_with(WAITING_TO_SEND), "{shown}");
     assert!(!shown.contains("os error"), "no socket text on screen");
     assert!(!shown.contains("127.0.0.1"), "no address on screen");
 
@@ -197,5 +198,5 @@ fn the_phone_bridges_unreachable_code_gets_the_same_words() {
     assert!(note["waitReason"]
         .as_str()
         .unwrap()
-        .starts_with(UNREACHABLE_MESSAGE));
+        .starts_with(WAITING_TO_SEND));
 }

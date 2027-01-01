@@ -22,7 +22,7 @@ impl GhostexGpuiApp {
     ) {
         match message["type"].as_str() {
             Some("toast") => {
-                // A chat's Undo toast (native_chat/work_cards.rs `sync_inbox_undo_toast`): its
+                // A chat's Undo toast (native_chat/work_cards/header.rs `sync_inbox_undo_toast`): its
                 // Undo runs in this session's chat view.
                 if message.get("chatUndo").is_some_and(Value::is_object) {
                     if let Some((_, chat)) = self.native_chats.get(session).cloned() {
@@ -74,15 +74,15 @@ impl GhostexGpuiApp {
                     .filter(|row| row.non_cli_mode)
                     .map(|row| row.activity.as_str() == "working");
                 if let Some(is_working) = non_cli_info {
-                    // Regular offers no Switch to Terminal-based (CDXC:Experience 2026-12-03 in
-                    // packages/settings-catalog/src/experience.rs), as on the desktop.
-                    if !ghostex_settings_catalog::experience::offers_switch_to_terminal_based(
+                    // Not offered while agents in the terminal are hidden (CDXC:Experience 2026-12-27
+                    // in packages/settings-catalog/src/agents_in_terminal.rs), as on the desktop.
+                    if !ghostex_settings_catalog::agents_in_terminal::shown(
                         crate::shared_settings::shared_sidebar_settings_snapshot().object(),
                     ) {
                         self.dispatch_gpui_app_modal_toast(
                             "info",
-                            ghostex_settings_catalog::experience::SWITCH_NOT_OFFERED_TITLE,
-                            ghostex_settings_catalog::experience::SWITCH_NOT_OFFERED_DETAIL,
+                            ghostex_settings_catalog::agents_in_terminal::SWITCH_NOT_OFFERED_TITLE,
+                            ghostex_settings_catalog::agents_in_terminal::SWITCH_NOT_OFFERED_DETAIL,
                             cx,
                         );
                         return;
@@ -149,7 +149,6 @@ impl GhostexGpuiApp {
                     || message["params"]["collectWithAgent"] == true;
                 self.open_gpui_feedback_modal(collect_with_agent, cx);
             }
-            Some("inboxCatchUpNext") => self.go_on_inbox_tour(cx),
             // A row of a coordinator's Threads panel: that thread's chat, on the same machine.
             // gxserver resumed it first when it was closed (`openCoordinatorThread`). An agent
             // message card's session-name pill opens the other session's chat the same way.
@@ -195,16 +194,52 @@ impl GhostexGpuiApp {
                     // (CDXC:Coordinators 2026-12-05 in gx-chat-core extras/relayed_approvals.rs).
                     let terminal =
                         message["view"] == "terminal" || message["params"]["view"] == "terminal";
-                    self.web_open_session_in_work_area(
-                        SessionKey {
-                            machine,
-                            project_id,
-                            session_id,
-                        },
-                        terminal,
-                        cx,
+                    // A new chat that goes on in its worktree opens for a user who is still on it
+                    // (CDXC:FocusRouting 2026-12-28 in gx_store/create/asked_from.rs).
+                    let in_place =
+                        message["inPlace"] == true || message["params"]["inPlace"] == true;
+                    let shown = self.gx_store.core.focus().focused_session.as_ref();
+                    if in_place && shown.is_some_and(|shown| shown != session) {
+                        return;
+                    }
+                    let opened = SessionKey {
+                        machine,
+                        project_id,
+                        session_id,
+                    };
+                    // Opened for an Inbox item it sent: where that was, and the way back.
+                    let visit = if message["params"].is_object() {
+                        &message["params"]
+                    } else {
+                        message
+                    };
+                    let back = crate::app::native_chat::item_sender::WayBack::of(
+                        visit,
+                        Some(session.clone()),
                     );
+                    self.show_moment_once_open(opened.clone(), visit["at"].as_i64(), back, cx);
+                    self.web_open_session_in_work_area(opened, terminal, cx);
                 }
+            }
+            Some("backToInboxItem") => self.back_to_inbox_item(message, cx),
+            // Sign in again on the card of a coordinator's thread on another computer: this page
+            // reaches only its own computer's Accounts, so it says where the sign-in is.
+            Some("openAccountsSettings") => {
+                let computer = message["computer"]
+                    .as_str()
+                    .or_else(|| message["params"]["computer"].as_str())
+                    .unwrap_or_default();
+                let (title, detail) =
+                    ghostex_gx_chat_core::extras::relayed_approvals::sign_in_there(computer);
+                self.dispatch_gpui_app_modal_toast("warning", &title, &detail, cx);
+            }
+            // A link to a project (gx_store/chat_follow.rs).
+            Some("openProject") => {
+                let id = |key: &str| {
+                    let id = message[key].as_str().or(message["params"][key].as_str());
+                    id.unwrap_or_default()
+                };
+                self.gx_store_open_linked_project(id("serverId"), id("projectId"), cx);
             }
             // A side chat opens in the panel beside the chat (`web_host/side_chat.rs`), the
             // desktop's side panel tab; a deleted one's panel closes.
@@ -294,7 +329,8 @@ impl GhostexGpuiApp {
                         command,
                         action == "runInTerminal",
                         cx,
-                    );
+                    )
+                    .detach();
                 }
             }
             // A fork picker branch: that branch's chat, woken first when it is stopped, as the
@@ -357,6 +393,7 @@ impl GhostexGpuiApp {
                     );
                     settings.insert(INTERFACE_SCALE_SETTING.into(), f64::from(next).into());
                     crate::shared_settings::install(settings);
+                    crate::shared_settings::sync_app_zoom(cx);
                     cx.refresh_windows();
                 }
             }
@@ -374,6 +411,34 @@ impl GhostexGpuiApp {
                     );
                     crate::shared_settings::install(settings);
                     cx.refresh_windows();
+                }
+            }
+            // Opening or folding the tip: here at once, and in Settings through the app.
+            Some("setNewChatTipsOpen") => {
+                if let Some(open) = message["open"].as_bool() {
+                    let key =
+                        crate::app::native_chat::new_chat_tips::NEW_CHAT_TIPS_OPEN_SETTINGS_KEY;
+                    let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+                        .object()
+                        .clone();
+                    settings.insert(key.into(), open.into());
+                    crate::shared_settings::install(settings);
+                    cx.refresh_windows();
+                    cx.spawn(async move |_, _| {
+                        let _ = crate::app::gx_store::gx_rpc(
+                            None,
+                            "/api/dispatchRendererCommand",
+                            json!({
+                                "action": "updateSettingsPatch",
+                                "payload": {
+                                    "patch": { key: open },
+                                    "source": "chat:newChatTips",
+                                },
+                            }),
+                        )
+                        .await;
+                    })
+                    .detach();
                 }
             }
             Some("hideNewChatTips") => {
@@ -410,6 +475,34 @@ impl GhostexGpuiApp {
                     .await;
                 })
                 .detach();
+            }
+            // "Always use this view" in the chat's View menu (native_chat/actions.rs).
+            Some(crate::app::native_chat::actions::ALWAYS_USE_VIEW) => {
+                use ghostex_settings_catalog::new_chats_open_in::{SETTING_KEY, saved};
+                if let Some(view) = message["opensIn"].as_str() {
+                    let value = saved(view);
+                    let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+                        .object()
+                        .clone();
+                    settings.insert(SETTING_KEY.into(), value.clone());
+                    crate::shared_settings::install(settings);
+                    cx.refresh_windows();
+                    cx.spawn(async move |_, _| {
+                        let _ = crate::app::gx_store::gx_rpc(
+                            None,
+                            "/api/dispatchRendererCommand",
+                            json!({
+                                "action": "updateSettingsPatch",
+                                "payload": {
+                                    "patch": { SETTING_KEY: value },
+                                    "source": "chat:view",
+                                },
+                            }),
+                        )
+                        .await;
+                    })
+                    .detach();
+                }
             }
             Some("disableOfferCompactBeforeSending") => {
                 let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
@@ -897,11 +990,11 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_app_modal_toast(level, text, "", cx);
                 }
             }
-            Some("pickAttachments" | "attachPath") => self.web_chat_needs_app_toast(
-                "Attaching files from disk is not available in the browser",
-                "Paste an image into the composer, or attach it in the Ghostex app.",
-                cx,
-            ),
+            Some("pickAttachments" | "attachPath") => {
+                if let Some((_, view)) = self.native_chats.get(session) {
+                    super::web_host::browser_files::pick(view.downgrade(), cx);
+                }
+            }
             Some("promptEditor") => self.web_chat_needs_app_toast(
                 "The prompt editor is not available in the browser",
                 "Open it from the Ghostex app.",
@@ -933,7 +1026,8 @@ impl GhostexGpuiApp {
             // (`SessionDetailsChoices::settle`).
             Some("sessionDetailsDismissed") => {
                 let key = session.to_sidebar_session_id();
-                self.session_details_dismissed_at = Some(web_time::Instant::now());
+                self.session_details_dismissed_at =
+                    Some(crate::app::window::menu_press::MenuClosed::now());
                 self.session_details_choices
                     .dismissed(&key, web_time::Instant::now());
                 cx.notify();
@@ -996,6 +1090,7 @@ impl GhostexGpuiApp {
                 Some(crate::app::native_changes::ChangesPreset {
                     scope: crate::app::native_changes::ChangesScope::AgainstMain,
                     action: None,
+                    project_key: None,
                     reveal: message["paths"]
                         .as_array()
                         .and_then(|paths| paths.first())
@@ -1122,11 +1217,10 @@ impl GhostexGpuiApp {
     }
 
     /// A session's own controls in the chat's More actions menu (Rename, Sleep, Delayed actions,
-    /// Close After Done, Fork, Full Reload, Handoff / Export, Switch Account) and the model
-    /// picker's handoff: the commands the sidebar row's menu sends for the same session, through
+    /// Close After Done, Fork, Full Reload, Export, Switch Account): the commands the sidebar row's menu sends for the same session, through
     /// the same store handlers, as the desktop's terminal bar does
     /// (`gx_store/terminal_lifecycle/runtime_actions.rs`).
-    fn web_chat_session_control(
+    pub(super) fn web_chat_session_control(
         &mut self,
         session: &SessionKey,
         message: &Value,
@@ -1192,32 +1286,27 @@ impl GhostexGpuiApp {
                 return true;
             }
             Some("exportTranscript") => {
-                self.git_export_session_transcript(&row, None, cx);
+                self.git_export_session_transcript(&row, cx);
                 return true;
             }
             Some("changeChiefAgent") => {
                 self.change_chief_agent_from_chat(session, message, cx);
                 return true;
             }
-            Some("handoffToModel") => {
-                let text = |key: &str| message[key].as_str().map(str::trim).unwrap_or_default();
-                let (provider, model) = (text("provider"), text("model"));
-                if matches!(
-                    provider,
-                    "claude" | "codex" | "cursor" | "grok" | "antigravity" | "opencode"
-                ) && !model.is_empty()
-                {
-                    let effort = text("effort");
-                    self.git_export_session_transcript(
-                        &row,
-                        Some(crate::app::gx_store::git::HandoffTarget {
-                            provider: provider.to_string(),
-                            model: model.to_string(),
-                            effort: (!effort.is_empty()).then(|| effort.to_string()),
-                        }),
-                        cx,
-                    );
-                }
+            // The where pill's project and computer lists (gx_store/chat_move.rs).
+            Some("moveChat") => {
+                // Held until the answer: a chat that moved has closed its view by then.
+                let held = self.native_chats.get(session).cloned();
+                self.gx_store_move_chat(
+                    session.clone(),
+                    message,
+                    move |_, answer, cx| {
+                        if let Some((_, chat)) = held {
+                            chat.update(cx, |chat, cx| chat.invoke(answer, cx));
+                        }
+                    },
+                    cx,
+                );
                 return true;
             }
             Some("switchAccount") => {

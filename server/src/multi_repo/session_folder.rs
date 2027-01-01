@@ -282,7 +282,8 @@ pub struct RepoState {
     pub name: String,
     pub path: PathBuf,
     pub source: PathBuf,
-    pub uncommitted: usize,
+    /// Files with uncommitted changes; `None` when git could not tell.
+    pub uncommitted: Option<usize>,
     pub exists: bool,
 }
 
@@ -304,9 +305,8 @@ pub fn repo_states(root: &Path, record: &SessionRecord) -> Vec<RepoState> {
                         .filter(|line| !line.trim().is_empty())
                         .count()
                 })
-                .unwrap_or(0)
             } else {
-                0
+                Some(0)
             };
             RepoState {
                 name: repo.name.clone(),

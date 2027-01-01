@@ -10,17 +10,20 @@ Environment:
     GHOSTEX_NATIVE_MODAL_DEMO_CHROME=<rrggbb>                 (tint the modal from a theme chrome)
     GHOSTEX_NATIVE_MODAL_DEMO_GLASS=1                         (the frosted dialog palette, as under window glass)
     GHOSTEX_NATIVE_MODAL_DEMO_STATE=<per-modal state name>    (default: the opening state)
+    GHOSTEX_NATIVE_MODAL_DEMO_LANGUAGE=<packages/i18n/locales/de.json>  (the words of that language)
     GHOSTEX_NATIVE_MODAL_DEMO_BACKGROUND=1                    (open without taking focus, for screenshots)
     GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT=<png>                  (any preview, built with
         --features modal-demo-snapshot: draw offscreen to <png> and quit;
         GHOSTEX_NATIVE_MODAL_DEMO_HOVER=<x>,<y> points at that spot first, for a tooltip;
         GHOSTEX_NATIVE_MODAL_DEMO_CLICKS=<x>,<y>;<x>,<y> clicks each spot in turn, for a click-through
             (`hover:<x>,<y>` in the list only points there, for a tooltip after the clicks);
-            (GHOSTEX_NATIVE_MODAL_DEMO_CLICK_WAIT_MS=<ms> waits less than a second after each click);
+            (GHOSTEX_NATIVE_MODAL_DEMO_CLICK_WAIT_MS=<ms> waits less than a second after each click,
+            an entry `wait:<ms>` waits there);
+        GHOSTEX_NATIVE_MODAL_DEMO_FILM=<dir> also saves about ten pictures a second while the clicks
+            run, and `moves.txt` with when and where each click was, to make a film of it;
         GHOSTEX_NATIVE_MODAL_DEMO_KEYS=<key>,<key> then presses each key, for a typing check;
         on Linux GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS=1 draws it with no window at all)
-    GHOSTEX_EXPORT_MODAL_DEMO_MODE=handoff|export             (Handoff / Export only)
-    GHOSTEX_EXPORT_MODAL_DEMO_PREFS=<file>                    (Handoff / Export's saved choices)
+    GHOSTEX_EXPORT_MODAL_DEMO_PREFS=<file>                    (Export's saved choices)
 Hosts simulate the daemon: a primary action answers after one second with a
 fake success, or with a failure message when the state is `failed`. Closing
 actions quit the demo.
@@ -70,10 +73,11 @@ mod cef {
 gpui::actions!(ghostex_gpui, [RestartGhostexGpui]);
 #[path = "../app/window/native_modal_kit/mod.rs"]
 mod native_modal_kit;
-#[path = "../app/window/session_handoff_modal.rs"]
-mod session_handoff_modal;
 #[path = "../ui_fonts.rs"]
 mod ui_fonts;
+#[allow(dead_code)]
+#[path = "../app/helpers/window_art_style.rs"]
+mod window_art_style;
 // DEMO-MODULES: one `#[path]` include per converted modal, plus its demo module under native_modal_demo/.
 #[path = "../app/native_chat/account_switch_card_view.rs"]
 mod account_switch_card_view;
@@ -99,6 +103,10 @@ mod chief_row_demo;
 mod chief_row_view;
 #[path = "native_modal_demo/close_buttons.rs"]
 mod close_buttons_demo;
+#[path = "native_modal_demo/connect_app.rs"]
+mod connect_app_demo;
+#[path = "../app/window/connect_app_modal.rs"]
+mod connect_app_modal;
 #[path = "native_modal_demo/connect_device.rs"]
 mod connect_device_demo;
 #[path = "../app/window/connect_device_modal.rs"]
@@ -127,8 +135,24 @@ mod delayed_send_modal;
 mod delete_worktree_demo;
 #[path = "../app/window/delete_worktree_modal.rs"]
 mod delete_worktree_modal;
+#[path = "native_modal_demo/downgrade.rs"]
+mod downgrade_demo;
+#[path = "../app/window/downgrade_modal/mod.rs"]
+mod downgrade_modal;
+#[path = "../app/window/easy_fallback.rs"]
+mod easy_fallback;
 #[path = "native_modal_demo/extension_menu.rs"]
 mod extension_menu_demo;
+#[path = "native_modal_demo/feedback_parts.rs"]
+mod feedback_modal;
+#[path = "native_modal_demo/flow_hello.rs"]
+mod flow_hello_demo;
+#[path = "../app/window/flow_hello_modal/mod.rs"]
+mod flow_hello_modal;
+/// A GBot's face, which project_tile.rs draws for its project.
+#[allow(dead_code)]
+#[path = "../app/native_sidebar/gbot_face.rs"]
+mod gbot_face;
 #[path = "native_modal_demo/gbot_settings.rs"]
 mod gbot_settings_demo;
 #[path = "../app/window/gbot_settings_modal/mod.rs"]
@@ -143,6 +167,21 @@ mod ghostex_way_demo;
 mod ghostex_way_modal;
 #[path = "native_modal_demo/header_more.rs"]
 mod header_more_demo;
+#[path = "native_modal_demo/hex_setup.rs"]
+mod hex_setup_demo;
+#[path = "../app/window/hex_setup_modal.rs"]
+mod hex_setup_modal;
+#[path = "native_modal_demo/hey_ghostex_setup.rs"]
+mod hey_ghostex_setup_demo;
+#[path = "../app/window/hey_ghostex_setup_modal.rs"]
+mod hey_ghostex_setup_modal;
+/// The project icons of Settings > Projects; project_tile.rs reads `super::images`.
+#[allow(dead_code)]
+#[path = "../app/native_sidebar/images.rs"]
+mod images;
+#[allow(dead_code)]
+#[path = "../app/window/menu_press.rs"]
+mod menu_press;
 #[path = "native_modal_demo/missing_project_folder.rs"]
 mod missing_project_folder_demo;
 #[path = "../app/window/missing_project_folder_modal.rs"]
@@ -189,14 +228,23 @@ mod permission_guide_demo;
 mod permission_guide_tag;
 #[path = "../app/window/popup_dismissal.rs"]
 mod popup_dismissal;
+#[allow(dead_code)]
+#[path = "../app/native_sidebar/project_tile.rs"]
+mod project_tile;
 #[path = "native_modal_demo/remote_gxserver_install.rs"]
 mod remote_gxserver_install_demo;
 #[path = "../app/window/remote_gxserver_install_modal.rs"]
 mod remote_gxserver_install_modal;
+#[path = "native_modal_demo/remote_screen.rs"]
+mod remote_screen;
 #[path = "native_modal_demo/remote_screen_bar.rs"]
 mod remote_screen_bar_demo;
 #[path = "../app/window/remote_screen/shared_bar.rs"]
 mod remote_screen_shared_bar;
+#[path = "native_modal_demo/remove_getting_started.rs"]
+mod remove_getting_started_demo;
+#[path = "../app/window/remove_getting_started_modal.rs"]
+mod remove_getting_started_modal;
 #[path = "native_modal_demo/rename_session.rs"]
 mod rename_session_demo;
 #[path = "../app/window/rename_session_modal.rs"]
@@ -258,6 +306,8 @@ mod update_available_demo;
 // The top bar's Updates button and list: `app` holds the stand-ins its rows file reads.
 #[path = "native_modal_demo/updates_menu_app.rs"]
 mod app;
+#[path = "../app/window/release_notice.rs"]
+mod release_notice;
 /// The Resources pop-up, drawn from the app's own titlebar_panels/resources.rs.
 #[path = "native_modal_demo/resources_popup.rs"]
 mod resources_popup_demo;
@@ -268,6 +318,12 @@ mod updates_menu_demo;
 /// An account usage pop-up, drawn from the app's own account_usage files.
 #[path = "native_modal_demo/usage_popup.rs"]
 mod usage_popup_demo;
+#[path = "../whats_new/news.rs"]
+mod whats_new;
+#[path = "native_modal_demo/whats_new.rs"]
+mod whats_new_demo;
+#[path = "../app/window/whats_new_modal.rs"]
+mod whats_new_modal;
 /// The pop-up's "Updated 45s ago" reads ISO times through notification_feed/mod.rs.
 pub(crate) use usage_popup_demo::notification_feed;
 pub(crate) use usage_popup_demo::prelude::*;
@@ -324,6 +380,7 @@ struct DemoEnv {
 impl DemoEnv {
     fn read() -> Self {
         let modal = env("GHOSTEX_NATIVE_MODAL_DEMO");
+        use_language();
         Self {
             modal: if modal.is_empty() {
                 "export-transcript".to_string()
@@ -333,6 +390,34 @@ impl DemoEnv {
             state: env("GHOSTEX_NATIVE_MODAL_DEMO_STATE"),
             palette: demo_palette(),
         }
+    }
+}
+
+/// `GHOSTEX_NATIVE_MODAL_DEMO_LANGUAGE=<packages/i18n/locales/de.json>`: the preview speaks the
+/// language of that file, as it is in the working copy.
+fn use_language() {
+    let Some(path) = std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_LANGUAGE") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path);
+    let language = path
+        .file_stem()
+        .and_then(|code| ghostex_i18n::Language::from_code(&code.to_string_lossy()));
+    let lines = std::fs::read_to_string(&path).ok().and_then(|text| {
+        serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text).ok()
+    });
+    let (Some(language), Some(lines)) = (language, lines) else {
+        eprintln!("no language file: {}", path.display());
+        return;
+    };
+    let table: serde_json::Map<String, serde_json::Value> = lines
+        .into_iter()
+        .map(|(english, line)| (ghostex_i18n::string_key(&english), line.into()))
+        .collect();
+    let table = serde_json::Value::Object(table).to_string();
+    match ghostex_i18n::install_table(language, "preview", &table) {
+        Ok(_) => _ = ghostex_i18n::set_language(language),
+        Err(error) => eprintln!("{error}"),
     }
 }
 
@@ -509,6 +594,11 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 .timer(std::time::Duration::from_millis(1500))
                 .await;
         }
+        let film = std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_FILM").map(std::path::PathBuf::from);
+        let began = std::time::Instant::now();
+        if let Some(folder) = film.clone() {
+            film_window(window, folder, began, cx);
+        }
         // GHOSTEX_NATIVE_MODAL_DEMO_CLICKS=<x>,<y>;<x>,<y>…: left-click each point in turn (a
         // second apart) before drawing, for a click-through check (a tile, then Back). An entry
         // `key:<key>` presses that key at its place in the list (click a field, type, click Send),
@@ -520,6 +610,9 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 .filter_map(|spot| {
                     if let Some(key) = spot.strip_prefix("key:") {
                         return Some((Err(key.to_string()), false));
+                    }
+                    if spot.starts_with("wait:") {
+                        return Some((Err(spot.to_string()), false));
                     }
                     let (spot, hover_only) = match spot.strip_prefix("hover:") {
                         Some(spot) => (spot, true),
@@ -536,6 +629,27 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 })
                 .collect();
         for (step, hover_only) in steps {
+            if let Err(wait) = &step
+                && let Some(ms) = wait.strip_prefix("wait:")
+            {
+                let ms = ms.trim().parse().unwrap_or(1000);
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(ms))
+                    .await;
+                continue;
+            }
+            if let (Some(folder), Ok(position)) = (&film, &step) {
+                use std::io::Write as _;
+                let (x, y) = (f32::from(position.x), f32::from(position.y));
+                let kind = if hover_only { "point" } else { "click" };
+                let _ = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(folder.join("moves.txt"))
+                    .and_then(|mut file| {
+                        writeln!(file, "{} {kind} {x} {y}", began.elapsed().as_millis())
+                    });
+            }
             let position = match step {
                 Ok(position) if hover_only => {
                     let _ = cx.update_window(window.into(), |_, window, cx| {
@@ -623,14 +737,18 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 .timer(std::time::Duration::from_millis(1000))
                 .await;
         }
-        // The window is off every screen, so macOS gives it no frames: draw the last one here.
-        let _ = cx.update_window(window.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        cx.background_executor()
-            .timer(std::time::Duration::from_millis(300))
-            .await;
+        // The window is off every screen, so macOS gives it no frames: draw the last one here. The
+        // headless window doesn't report a resize either, so a dialog that fitted itself reads its
+        // new size first, and once more for a fit that this draw asked for.
+        for _ in 0..2 {
+            let _ = cx.update_window(window.into(), |_, window, cx| {
+                window.bounds_changed(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(300))
+                .await;
+        }
         let _ = window.update(cx, |_, window, _| match window.render_to_image() {
             Ok(image) => match image.save(&path) {
                 Ok(()) => eprintln!("wrote {path}"),
@@ -639,6 +757,42 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
             Err(error) => eprintln!("couldn't draw the snapshot: {error}"),
         });
         let _ = cx.update(|cx| cx.quit());
+    })
+    .detach();
+}
+
+/// Saves what the window shows about ten times a second, named by the milliseconds since `began`.
+#[cfg(feature = "modal-demo-snapshot")]
+fn film_window(
+    window: WindowHandle<Root>,
+    folder: std::path::PathBuf,
+    began: std::time::Instant,
+    cx: &mut gpui::AsyncApp,
+) {
+    cx.spawn(async move |cx| {
+        let mut saving = Vec::new();
+        loop {
+            let drawn = cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.render_to_image()
+            });
+            let Ok(image) = drawn else {
+                return;
+            };
+            if let Ok(image) = image {
+                let file = folder.join(format!("{:07}.png", began.elapsed().as_millis()));
+                // Its own thread: headless, the background executor is this thread too.
+                saving.retain(|thread: &std::thread::JoinHandle<()>| !thread.is_finished());
+                if saving.len() < 6 {
+                    saving.push(std::thread::spawn(move || {
+                        let _ = image.save(file);
+                    }));
+                }
+            }
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(80))
+                .await;
+        }
     })
     .detach();
 }
@@ -693,18 +847,10 @@ fn deliver_export_result(
     ok: bool,
     cx: &mut App,
 ) {
-    let _ = window.update(cx, |_root, window, cx| {
+    let _ = window.update(cx, |_root, _window, cx| {
         view.update(cx, |modal, cx| {
             if ok {
-                modal.receive_result(
-                    true,
-                    Some(FAKE_PATH.to_string()),
-                    true,
-                    Some("codex".to_string()),
-                    None,
-                    window,
-                    cx,
-                );
+                modal.receive_result(true, Some(FAKE_PATH.to_string()), true, None, None, cx);
             } else {
                 modal.receive_result(
                     false,
@@ -712,7 +858,6 @@ fn deliver_export_result(
                     false,
                     None,
                     Some("This session has no transcript yet. Send a prompt first.".to_string()),
-                    window,
                     cx,
                 );
             }
@@ -720,116 +865,7 @@ fn deliver_export_result(
     });
 }
 
-/// This computer, and two connected ones: one with the repository, one without it.
-fn demo_handoff_computers() -> Vec<ExportTranscriptComputer> {
-    let project = |id: &str, title: &str, path: &str, same_repo: bool| ExportTranscriptProject {
-        project_id: id.to_string(),
-        title: title.to_string(),
-        path: Some(path.to_string()),
-        same_repo,
-        is_own: false,
-    };
-    vec![
-        ExportTranscriptComputer {
-            machine_id: "local".to_string(),
-            label: "This machine".to_string(),
-            is_source: true,
-            projects: vec![
-                ExportTranscriptProject {
-                    is_own: true,
-                    ..project("p-scratch", "Scratch", "~/dev/scratch", false)
-                },
-                project("p-acme", "acme-web", "~/dev/acme-web", false),
-                project("p-docs", "gamma-docs", "~/dev/gamma-docs", false),
-            ],
-            preferred_project_id: Some("p-scratch".to_string()),
-            missing_repository: None,
-        },
-        ExportTranscriptComputer {
-            machine_id: "machine-studio".to_string(),
-            label: "studio-mac".to_string(),
-            is_source: false,
-            projects: vec![
-                project("p-ghostex", "Ghostex", "~/dev/Ghostex", true),
-                project("p-site", "website", "~/sites/website", false),
-            ],
-            preferred_project_id: Some("p-ghostex".to_string()),
-            missing_repository: None,
-        },
-        ExportTranscriptComputer {
-            machine_id: "machine-linux".to_string(),
-            label: "linux-box".to_string(),
-            is_source: false,
-            projects: vec![project("p-notes", "notes", "~/notes", false)],
-            preferred_project_id: None,
-            missing_repository: Some("ghostex".to_string()),
-        },
-    ]
-}
-
-/// `GHOSTEX_NATIVE_MODAL_DEMO_STATE=working` shows the message for a session that is still working.
-fn open_session_handoff(demo: &DemoEnv, cx: &mut App) {
-    use session_handoff_modal::*;
-    let agents = ["claude", "codex"]
-        .into_iter()
-        .map(|id| ExportTranscriptAgent {
-            agent_id: id.to_string(),
-            name: {
-                let mut name = id.to_string();
-                name[..1].make_ascii_uppercase();
-                name
-            },
-            family: Some(id.to_string()),
-        })
-        .collect();
-    let config = SessionHandoffModalConfig {
-        project_title: "acme-web".to_string(),
-        agents,
-        default_agent_id: Some("claude".to_string()),
-        working_agent: (demo.state == "working").then(|| "Claude".to_string()),
-        palette: demo.palette,
-    };
-    let host: SessionHandoffModalHost = Rc::new(move |command, cx: &mut App| match command {
-        SessionHandoffModalCommand::Confirm {
-            agent_id,
-            close_source,
-            warned,
-        } => {
-            eprintln!("handoff to {agent_id}: close_source={close_source} warned={warned}");
-            cx.quit();
-        }
-        SessionHandoffModalCommand::Cancel => cx.quit(),
-    });
-    open_modal_window(
-        SESSION_HANDOFF_MODAL_WIDTH,
-        SESSION_HANDOFF_MODAL_INITIAL_HEIGHT,
-        move |window, cx| cx.new(|cx| GpuiSessionHandoffModalWindow::new(config, host, window, cx)),
-        cx,
-    );
-}
-
 fn open_export_transcript(demo: &DemoEnv, cx: &mut App) {
-    let initial_mode = match env("GHOSTEX_EXPORT_MODAL_DEMO_MODE").as_str() {
-        "export" => Some(ExportTranscriptMode::Export),
-        "handoff" => Some(ExportTranscriptMode::Handoff),
-        _ => None,
-    };
-    let agents = if demo.state == "noagents" {
-        Vec::new()
-    } else {
-        ["codex", "claude", "copilot"]
-            .into_iter()
-            .map(|id| ExportTranscriptAgent {
-                agent_id: id.to_string(),
-                name: {
-                    let mut name = id.to_string();
-                    name[..1].make_ascii_uppercase();
-                    name
-                },
-                family: Some(id.to_string()),
-            })
-            .collect()
-    };
     let slot: Rc<RefCell<Option<(WindowHandle<Root>, Entity<GpuiExportTranscriptModalWindow>)>>> =
         Rc::new(RefCell::new(None));
     let host_slot = slot.clone();
@@ -838,10 +874,9 @@ fn open_export_transcript(demo: &DemoEnv, cx: &mut App) {
         ExportTranscriptModalCommand::RunExport {
             include,
             last_turns,
-            carry,
         } => {
             eprintln!(
-                "run export: commands={} patches={} reasoning={} last_turns={last_turns:?} carry={carry}",
+                "run export: commands={} patches={} reasoning={} last_turns={last_turns:?}",
                 include.commands, include.patches, include.reasoning
             );
             let slot = host_slot.clone();
@@ -853,10 +888,6 @@ fn open_export_transcript(demo: &DemoEnv, cx: &mut App) {
                 }
             })
             .detach();
-        }
-        ExportTranscriptModalCommand::StartConversation { agent_id, target } => {
-            eprintln!("handoff to {agent_id} at {target:?}");
-            cx.quit();
         }
         // A 120-turn conversation of about 3.6 KB a turn, a little more with each switch on.
         ExportTranscriptModalCommand::CountTurns(include) => {
@@ -885,34 +916,8 @@ fn open_export_transcript(demo: &DemoEnv, cx: &mut App) {
                 }
             });
         }
-        ExportTranscriptModalCommand::TargetChanged(target) => {
-            eprintln!("target {target:?}");
-            let slot = host_slot.clone();
-            cx.defer(move |cx| {
-                let open = slot.borrow().clone();
-                if let Some((window, view)) = open {
-                    let _ = window.update(cx, |_, _window, cx| {
-                        view.update(cx, |modal, cx| {
-                            let line = (target.machine_id == "machine-studio").then(|| {
-                                "This session is on feature-x; the project on studio-mac is on main."
-                                    .to_string()
-                            });
-                            modal.set_branch_notice(target, line, cx);
-                        });
-                    });
-                }
-            });
-        }
-        ExportTranscriptModalCommand::AddProjectOn { machine_id, picks } => {
-            eprintln!("add project on {machine_id}, reopen with {picks:?}");
-            cx.quit();
-        }
         ExportTranscriptModalCommand::Cancel => {
             eprintln!("cancel");
-            cx.quit();
-        }
-        ExportTranscriptModalCommand::ConnectComputer => {
-            eprintln!("connect a computer");
             cx.quit();
         }
         ExportTranscriptModalCommand::Reveal => {
@@ -922,17 +927,11 @@ fn open_export_transcript(demo: &DemoEnv, cx: &mut App) {
         ExportTranscriptModalCommand::PathCopied => eprintln!("path copied (copy feedback)"),
     });
     let config = ExportTranscriptModalConfig {
-        agents,
-        default_agent_id: Some("codex".to_string()),
-        handoff_target: None,
         palette: demo.palette,
         // A saved prefs file, to draw what a user comes back to.
         prefs_path: Some(env("GHOSTEX_EXPORT_MODAL_DEMO_PREFS"))
             .filter(|path| !path.is_empty())
             .map(std::path::PathBuf::from),
-        initial_mode,
-        computers: demo_handoff_computers(),
-        restore: None,
     };
     let (window, view) = open_modal_window(
         EXPORT_TRANSCRIPT_MODAL_WIDTH,
@@ -950,6 +949,13 @@ fn open_export_transcript(demo: &DemoEnv, cx: &mut App) {
 }
 
 fn main() {
+    // It is set up by variables only. A call with `--help` is a question, not a wish for a window.
+    if std::env::args_os().len() > 1 {
+        eprintln!(
+            "native-modal-demo takes no arguments: see the top of src/bin/native_modal_demo.rs"
+        );
+        std::process::exit(2);
+    }
     let demo = DemoEnv::read();
     #[cfg(all(feature = "modal-demo-snapshot", target_os = "linux"))]
     if env("GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS") == "1" {
@@ -1017,7 +1023,6 @@ fn headless_snapshot(demo: &DemoEnv) {
 fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
     match demo.modal.as_str() {
         "export-transcript" => open_export_transcript(&demo, cx),
-        "session-handoff" => open_session_handoff(&demo, cx),
         // DEMO-ARMS: one arm per converted modal.
         "account-switch" => account_switch_demo::open(&demo, cx),
         "theme-modals" => theme_modals_showcase_demo::open(&demo, cx),
@@ -1025,6 +1030,8 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "go-back" => go_back_demo::open(&demo, cx),
         "crash-report" => crash_report_demo::open(&demo, cx),
         "update-available" => update_available_demo::open(&demo, cx),
+        "whats-new" => whats_new_demo::open(&demo, cx),
+        "downgrade" => downgrade_demo::open(&demo, cx),
         "notice-modal" => notice_modal_demo::open(&demo, cx),
         "remote-screen-bar" => remote_screen_bar_demo::open(&demo, cx),
         "updates-menu" => updates_menu_demo::open(&demo, cx),
@@ -1038,6 +1045,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "jobs-popover" => jobs_popover_demo::open(&demo, cx),
         "start-menu" => start_menu_demo::open(&demo, cx),
         "start-menu-click" => start_menu_click_demo::open(&demo, cx),
+        "connect-app" => connect_app_demo::open(&demo, cx),
         "connect-device" | "remote-setup" => connect_device_demo::open(&demo, cx),
         "delayed-send" => delayed_send_demo::open(&demo, cx),
         "space-editor" => space_editor_demo::open(&demo, cx),
@@ -1056,8 +1064,12 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "gbot-team" => gbot_team_demo::open(&demo, cx),
         "new-gbot" => new_gbot_demo::open(&demo, cx),
         "new-bot" => new_bot_demo::open(&demo, cx),
+        "flow-hello" => flow_hello_demo::open(&demo, cx),
         "native-mode-intro" => native_mode_intro_demo::open(&demo, cx),
+        "hex-setup" => hex_setup_demo::open(&demo, cx),
+        "hey-ghostex-setup" => hey_ghostex_setup_demo::open(&demo, cx),
         "ghostex-way" => ghostex_way_demo::open(&demo, cx),
+        "remove-getting-started" => remove_getting_started_demo::open(&demo, cx),
         "close-buttons" => close_buttons_demo::open(&demo, cx),
         "browser-route-icon" => browser_route_icon_demo::open(&demo, cx),
         "page-window-band" => page_window_band_demo::open(&demo, cx),

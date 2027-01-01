@@ -100,7 +100,10 @@ impl GhostexGpuiApp {
     }
 
     /// Where the pending pinned drop draws its line on this card.
-    pub(super) fn unified_pinned_drop_line(&self, session_id: &str) -> Option<&'static str> {
+    pub(in crate::app::native_sidebar) fn unified_pinned_drop_line(
+        &self,
+        session_id: &str,
+    ) -> Option<&'static str> {
         let command = self.native_sidebar.drop_command.as_ref()?;
         if command["type"] != REORDER_COMMAND || command["targetSessionId"] != session_id {
             return None;

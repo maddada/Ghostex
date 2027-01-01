@@ -201,6 +201,16 @@ pub fn has_saved_key(paths: &GxserverPaths, provider: MediaProviderId) -> bool {
     reference_path(paths, provider).is_file() || sealed_path(paths, provider).is_file()
 }
 
+/// Whether the user set Media Gen up here: a key saved, a setting changed, or a picture, video or sound
+/// made. An agent CLI that could make pictures is not a setup.
+pub(crate) fn set_up(paths: &GxserverPaths) -> bool {
+    MediaProviderId::ALL
+        .into_iter()
+        .any(|provider| has_saved_key(paths, provider))
+        || super::store::config_path(paths).is_file()
+        || (super::store::gallery_db_path(paths).is_file() && super::store::total_count(paths) > 0)
+}
+
 /// Result of a free zero-spend key validation check.
 #[derive(Clone, Debug, Default)]
 pub struct KeyCheckInfo {
@@ -221,10 +231,11 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
         .build()
         .new_agent();
 
+    use super::providers::endpoint;
     match provider {
         MediaProviderId::Openrouter => {
             let mut resp = agent
-                .get("https://openrouter.ai/api/v1/key")
+                .get(endpoint::openrouter("/api/v1/key"))
                 .header("Authorization", &format!("Bearer {key}"))
                 .call()
                 .map_err(|e| format!("Couldn't reach OpenRouter: {e}"))?;
@@ -264,7 +275,7 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
         }
         MediaProviderId::Gemini => {
             let mut resp = agent
-                .get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")
+                .get(endpoint::gemini("/v1beta/models?pageSize=1"))
                 .header("x-goog-api-key", key)
                 .call()
                 .map_err(|e| format!("Couldn't reach Google AI Studio: {e}"))?;
@@ -281,7 +292,7 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
                 return Err(format!("Google AI Studio returned HTTP {status}."));
             }
             Ok(KeyCheckInfo {
-                detail: "Key verified · Nano Banana 3 & Veo 3.1 ready".to_string(),
+                detail: "Key verified · Nano Banana 3, Veo 3.1, voices & music ready".to_string(),
                 limit_remaining_usd: None,
                 balance_usd: None,
             })
@@ -289,7 +300,7 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
         MediaProviderId::Fal => {
             // Free read-only model list check; never creates a paid job.
             let resp = agent
-                .get("https://api.fal.ai/v1/models?limit=1")
+                .get(endpoint::fal_api("/v1/models?limit=1"))
                 .header("Authorization", &format!("Key {key}"))
                 .call()
                 .map_err(|e| format!("Couldn't reach fal.ai: {e}"))?;
@@ -301,7 +312,7 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
             }
             if (200..300).contains(&status) {
                 return Ok(KeyCheckInfo {
-                    detail: "Key verified · FLUX, Kling, Wan & Veo ready".to_string(),
+                    detail: "Key verified · FLUX, Kling, Wan, Veo & ElevenLabs ready".to_string(),
                     limit_remaining_usd: None,
                     balance_usd: None,
                 });
@@ -352,10 +363,44 @@ fn find_binary(names: &[&str], extra_paths: &[PathBuf]) -> Option<PathBuf> {
     None
 }
 
-pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
-    let home = std::env::var_os("HOME")
+/// What a worker prints for `--version`, within the time a probe gets.
+fn worker_version(binary: &Path) -> Option<String> {
+    let mut command = Command::new(binary);
+    command.arg("--version");
+    let finished =
+        crate::managed_tools::run::output_within(command, crate::managed_tools::run::PROBE_TIMEOUT)
+            .ok()
+            .filter(|finished| finished.status.success())?;
+    let text = finished.stdout.trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+/// The program a debug build runs in Codex's place (`providers/endpoint.rs`).
+fn stand_in_codex() -> WorkerProbe {
+    let binary_path = std::env::var_os("GHOSTEX_MEDIA_STAND_IN_CODEX")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file());
+    WorkerProbe {
+        detail: if binary_path.is_some() {
+            "codex-cli installed · ready for pictures and sound".to_string()
+        } else {
+            "codex CLI not found on this computer".to_string()
+        },
+        signed_in_hint: binary_path.is_some(),
+        binary_path,
+        version: None,
+    }
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from);
+        .map(PathBuf::from)
+}
+
+/// Where the program of a plan is installed. It isn't started.
+fn worker_binary(provider: MediaProviderId) -> Option<PathBuf> {
+    let home = home_dir();
     match provider {
         MediaProviderId::Antigravity => {
             let mut extra = Vec::new();
@@ -365,15 +410,33 @@ pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
             }
             extra.push(PathBuf::from("/usr/local/bin/agy"));
             extra.push(PathBuf::from("/opt/homebrew/bin/agy"));
-            let binary_path = find_binary(&["agy", "agy.exe"], &extra);
-            let version = binary_path.as_ref().and_then(|bin| {
-                let out = Command::new(bin).arg("--version").output().ok()?;
-                if !out.status.success() {
-                    return None;
-                }
-                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                (!text.is_empty()).then_some(text)
-            });
+            find_binary(&["agy", "agy.exe"], &extra)
+        }
+        MediaProviderId::Codex => {
+            // Beside a stand-in for the paid APIs, the user's own Codex must not run either.
+            if super::providers::endpoint::stand_in().is_some() {
+                return stand_in_codex().binary_path;
+            }
+            let mut extra = Vec::new();
+            if let Some(h) = &home {
+                extra.push(h.join(".local/bin/codex"));
+                extra.push(h.join(".npm-global/bin/codex"));
+            }
+            extra.push(PathBuf::from("/usr/bin/codex"));
+            extra.push(PathBuf::from("/usr/local/bin/codex"));
+            extra.push(PathBuf::from("/opt/homebrew/bin/codex"));
+            find_binary(&["codex", "codex.exe"], &extra)
+        }
+        _ => None,
+    }
+}
+
+pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
+    let home = home_dir();
+    match provider {
+        MediaProviderId::Antigravity => {
+            let binary_path = worker_binary(provider);
+            let version = binary_path.as_ref().and_then(|bin| worker_version(bin));
             let signed_in_hint = home.as_ref().is_some_and(|h| {
                 h.join(".gemini/antigravity-cli").exists() || h.join(".antigravity").exists()
             });
@@ -397,32 +460,21 @@ pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
             }
         }
         MediaProviderId::Codex => {
-            let mut extra = Vec::new();
-            if let Some(h) = &home {
-                extra.push(h.join(".local/bin/codex"));
-                extra.push(h.join(".npm-global/bin/codex"));
+            // Beside a stand-in for the paid APIs, the user's own Codex must not run either.
+            if super::providers::endpoint::stand_in().is_some() {
+                return stand_in_codex();
             }
-            extra.push(PathBuf::from("/usr/bin/codex"));
-            extra.push(PathBuf::from("/usr/local/bin/codex"));
-            extra.push(PathBuf::from("/opt/homebrew/bin/codex"));
-            let binary_path = find_binary(&["codex", "codex.exe"], &extra);
-            let version = binary_path.as_ref().and_then(|bin| {
-                let out = Command::new(bin).arg("--version").output().ok()?;
-                if !out.status.success() {
-                    return None;
-                }
-                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                (!text.is_empty()).then_some(text)
-            });
+            let binary_path = worker_binary(provider);
+            let version = binary_path.as_ref().and_then(|bin| worker_version(bin));
             let signed_in_hint = home.as_ref().is_some_and(|h| {
                 h.join(".codex/auth.json").is_file() || h.join(".codex/config.toml").is_file()
             });
             let detail = match (&binary_path, &version, signed_in_hint) {
                 (Some(_), Some(ver), true) => {
-                    format!("{ver} installed · ready via built-in GPT Image")
+                    format!("{ver} installed · ready for pictures and sound")
                 }
                 (Some(_), None, true) => {
-                    "codex installed · ready via built-in GPT Image".to_string()
+                    "codex installed · ready for pictures and sound".to_string()
                 }
                 (Some(_), _, false) => {
                     "codex installed · sign in with `codex login` first".to_string()
@@ -456,6 +508,27 @@ pub fn provider_ready(
     } else {
         config.worker_enabled(provider) && probe_worker(provider).binary_path.is_some()
     }
+}
+
+/// Which services have a key saved and which plans are installed, and nothing else about them: no key
+/// is opened, so one that can't be read any more counts as saved, and no program is started.
+pub(super) fn saved_list(paths: &GxserverPaths, config: &MediaConfig) -> Vec<Value> {
+    MediaProviderId::ALL
+        .into_iter()
+        .map(|provider| {
+            let api = provider.is_direct_api();
+            json!({
+                "id": provider.id(),
+                "mode": if api { "api" } else { "worker" },
+                "configured": if api {
+                    has_saved_key(paths, provider)
+                } else {
+                    worker_binary(provider).is_some()
+                },
+                "enabled": api || config.worker_enabled(provider),
+            })
+        })
+        .collect()
 }
 
 /// Summary JSON for Settings & CLI (`providers` array in `/api/readMediaGen`).

@@ -29,6 +29,7 @@ fn ask(
             coordinator_session_id: session.to_string(),
             thread_title: "Thread".to_string(),
             global_ref: String::new(),
+            dismissed_at_ms: None,
         }),
         label: label.to_string(),
         reason: "The example CLI needs it to deploy.".to_string(),
@@ -52,7 +53,7 @@ fn save(paths: &crate::paths::GxserverPaths, project: &str, session: &str, id: &
 }
 
 fn collect(id: &str) -> store::WaitOutcome {
-    store::wait(id, Duration::from_millis(50), &AtomicBool::new(true)).unwrap()
+    store::wait(id, Duration::from_millis(50), true, &AtomicBool::new(true)).unwrap()
 }
 
 #[test]
@@ -79,7 +80,8 @@ fn a_saved_secret_reaches_only_an_owner_only_file() {
     assert!(!shown.contains("not-a-real-token-123"));
     assert!(!shown.contains("secret-requests"));
 
-    let outcome = store::wait(&id, Duration::from_millis(50), &AtomicBool::new(true)).unwrap();
+    let outcome =
+        store::wait(&id, Duration::from_millis(50), true, &AtomicBool::new(true)).unwrap();
     assert_eq!(outcome.status, SecretRequestStatus::Saved);
     let file = outcome.file.expect("a saved request names its file");
     assert_eq!(
@@ -99,9 +101,15 @@ fn a_saved_secret_reaches_only_an_owner_only_file() {
         assert_eq!(dir_mode, 0o700);
     }
     // A CLI that lost the reply gets the file again; a wait whose caller left gets nothing.
-    let again = store::wait(&id, Duration::from_millis(10), &AtomicBool::new(true)).unwrap();
+    let again = store::wait(&id, Duration::from_millis(10), true, &AtomicBool::new(true)).unwrap();
     assert_eq!(again.file.as_ref(), Some(&file));
-    let gone = store::wait(&id, Duration::from_millis(10), &AtomicBool::new(false)).unwrap();
+    let gone = store::wait(
+        &id,
+        Duration::from_millis(10),
+        true,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
     assert_eq!(gone.file, None);
     // A second answer is refused.
     assert_eq!(
@@ -120,7 +128,8 @@ fn an_answer_must_come_from_the_asking_session() {
         Err(SecretRequestError::NotFound)
     );
     store::answer(&paths, "Ptest", "owner", &id, SecretAnswer::Decline).unwrap();
-    let outcome = store::wait(&id, Duration::from_millis(10), &AtomicBool::new(true)).unwrap();
+    let outcome =
+        store::wait(&id, Duration::from_millis(10), true, &AtomicBool::new(true)).unwrap();
     assert_eq!(outcome.status, SecretRequestStatus::Declined);
     assert_eq!(outcome.file, None);
 }
@@ -153,7 +162,12 @@ fn a_waiter_wakes_when_the_user_answers() {
     let id = request("wake");
     let waiting_id = id.clone();
     let waiter = std::thread::spawn(move || {
-        store::wait(&waiting_id, Duration::from_secs(10), &AtomicBool::new(true))
+        store::wait(
+            &waiting_id,
+            Duration::from_secs(10),
+            true,
+            &AtomicBool::new(true),
+        )
     });
     std::thread::sleep(Duration::from_millis(100));
     store::answer(&paths, "Ptest", "wake", &id, SecretAnswer::Decline).unwrap();
@@ -190,7 +204,7 @@ fn cancelling_closes_the_card() {
     assert!(store::cancel(&id));
     assert!(!store::cancel(&id));
     assert_eq!(
-        store::wait(&id, Duration::from_millis(10), &AtomicBool::new(true))
+        store::wait(&id, Duration::from_millis(10), true, &AtomicBool::new(true))
             .unwrap()
             .status,
         SecretRequestStatus::Cancelled
@@ -243,7 +257,7 @@ fn attachment_only_writes_the_marker_inside_one_private_file() {
     let temp = tempfile::tempdir().unwrap();
     let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
     let marker = format!("ghp_{}{}", "Invented707", "Marker123456789");
-    let file = store::attach(&paths, &marker, SecretKeep::Week).unwrap();
+    let file = store::attach(&paths, &marker, SecretKeep::Week, Default::default()).unwrap();
     let dir = store::files_dir(&paths);
     assert_eq!(file.parent(), Some(dir.as_path()));
     assert_eq!(std::fs::read(&file).unwrap(), marker.as_bytes());
@@ -267,11 +281,12 @@ fn attachment_only_writes_the_marker_inside_one_private_file() {
         }
     }
     scan(temp.path(), &file, marker.as_bytes());
-    assert!(store::attach(&paths, " ", SecretKeep::Always).is_err());
+    assert!(store::attach(&paths, " ", SecretKeep::Always, Default::default()).is_err());
     assert!(store::attach(
         &paths,
         &"a".repeat(store::MAX_SECRET_BYTES + 1),
-        SecretKeep::Always
+        SecretKeep::Always,
+        Default::default()
     )
     .is_err());
 }
@@ -310,7 +325,12 @@ fn asking_again_while_a_card_is_open_reuses_that_card() {
     // One answer reaches every caller waiting on it.
     let waiting_id = first.id.clone();
     let waiter = std::thread::spawn(move || {
-        store::wait(&waiting_id, Duration::from_secs(10), &AtomicBool::new(true))
+        store::wait(
+            &waiting_id,
+            Duration::from_secs(10),
+            true,
+            &AtomicBool::new(true),
+        )
     });
     std::thread::sleep(Duration::from_millis(100));
     save(&paths, "Ptest", "dupe", &first.id);
@@ -537,7 +557,7 @@ fn stored_lines_hold_only_the_label_and_outcome_and_survive() {
     super::lines::write(&db, &[queued(&waiting[0])]).unwrap();
     drop(db);
     let db = crate::storage::open_gxserver_database(&paths).unwrap();
-    let read = super::read_secret_lines(&db, "Ptest", "line-stored");
+    let read = super::read_stored_secret_lines(&db, "Ptest", "line-stored").unwrap();
     assert_eq!(read, waiting);
     let sent = serde_json::to_value(&read).unwrap();
     let mut keys: Vec<&String> = sent[0].as_object().unwrap().keys().collect();
@@ -568,9 +588,11 @@ fn stored_lines_hold_only_the_label_and_outcome_and_survive() {
         &("Ptest".to_string(), "line-restored".to_string()),
     )
     .unwrap();
-    assert!(super::read_secret_lines(&db, "Ptest", "line-stored").is_empty());
+    assert!(super::read_stored_secret_lines(&db, "Ptest", "line-stored")
+        .unwrap()
+        .is_empty());
     assert_eq!(
-        super::read_secret_lines(&db, "Ptest", "line-restored"),
+        super::read_stored_secret_lines(&db, "Ptest", "line-restored").unwrap(),
         waiting
     );
 }

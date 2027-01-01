@@ -322,13 +322,23 @@ impl GhostexGpuiApp {
             )
             .await;
             let machine_id = cloud_box_machine_id(&box_id);
-            let target = answer
+            let info = answer
                 .map_err(|error| error.message.to_string())
                 .and_then(|answer| {
                     serde_json::from_value::<CloudBoxConnectInfo>(answer)
                         .map_err(|error| error.to_string())
+                });
+            // In the background: starting the box's forwarder waits for an old one to stop, runs the
+            // helper and asks gxserver for its key.
+            let port_machine_id = machine_id.clone();
+            let target = cx
+                .background_executor()
+                .spawn(async move {
+                    info.and_then(|info| {
+                        cloud_box_local_port(&port_machine_id, &info).map(|port| (port, info))
+                    })
                 })
-                .and_then(|info| cloud_box_local_port(&machine_id, &info).map(|port| (port, info)));
+                .await;
             let _ = this.update(cx, |this, cx| {
                 let connected = links(|links| {
                     links.connecting.remove(&box_id);

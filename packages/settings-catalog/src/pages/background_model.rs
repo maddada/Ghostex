@@ -53,11 +53,6 @@ pub(crate) fn jobs() -> Section {
                 "Git commit messages",
                 "Write commit messages with the Background model when you commit without typing one. Off uses the agent for Ghostex's own prompts instead.",
             ),
-            row(
-                "backgroundModelFlowLanes",
-                "Let Flow keep lanes organized",
-                "Flow puts a new chat that has no lane in the lane it clearly belongs to, and now and then suggests lanes that belong together. It reads the names of your lanes and projects, chat titles and the start of a new chat's first message. Every move is in the lanes' history with Undo.",
-            ),
         ],
     )
 }

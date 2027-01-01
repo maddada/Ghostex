@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use rusqlite::Connection;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::domain::DomainStateError;
 
@@ -88,6 +88,24 @@ pub(crate) fn insert_sidebar_spaces_enabled_presentation_payload(
     }
 }
 
+/// `capabilities.manualSessionOrder`: this computer's rows are numbered for Manual, so a Session
+/// order nobody saved is Manual here (session_order_start.rs). Left out until they are.
+pub(crate) fn insert_manual_session_order_presentation_payload(
+    snapshot: &mut Value,
+    db: &Connection,
+) -> Result<(), DomainStateError> {
+    if !crate::session_order_start::manual_order_ready(db)? {
+        return Ok(());
+    }
+    if let Some(capabilities) = snapshot
+        .get_mut("capabilities")
+        .and_then(Value::as_object_mut)
+    {
+        capabilities.insert("manualSessionOrder".to_string(), Value::Bool(true));
+    }
+    Ok(())
+}
+
 pub(crate) fn insert_custom_session_tags_presentation_payload(
     snapshot: &mut Value,
     db: &Connection,
@@ -118,9 +136,9 @@ The count mirrors `SessionChatQueueSnapshot::queued_count` in
 `session_chat_queue.rs`: EVERY row counts, `failed` included. A queue stalled
 behind a failed row is the one state that needs the user to act, and hiding it
 here made a dead queue indistinguishable from no queue on every surface outside
-the chat view. `queuedPromptFailedCount` rides alongside so the same badge can
-turn red instead of yellow, and so a consumer that means "more work is coming"
-(gpui Auto Sleep) can subtract it rather than guess. Both are published as
+the chat view. `queuedPromptFailedCount` rides alongside so a consumer that
+means "more work is coming" (gpui Auto Sleep) can subtract it rather than guess;
+the red dot of a failed send is `sendFailure`'s, not this count's. Both are published as
 ABSENT keys at zero, never `0`, so a session that drained its queue clears the
 badge through the same whole-object session upsert every other field uses.
 
@@ -136,7 +154,8 @@ pub(crate) struct SessionChatQueuePresentationCounts {
 }
 
 impl SessionChatQueuePresentationCounts {
-    fn add(&mut self, text: &str, state: &str) {
+    /// `held`: a new chat's message that waits for its worktree, which is no queue to look at.
+    fn add(&mut self, text: &str, state: &str, held: bool) {
         self.total += 1;
         self.failed +=
             u64::from(state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_FAILED);
@@ -144,7 +163,8 @@ impl SessionChatQueuePresentationCounts {
         // A startup send can also be the user's own message, so use the sender
         // envelope and the bare notices emitted by the coordinator runtime.
         let text = text.trim();
-        if !text.starts_with("Ghostex thread report:")
+        if !held
+            && !text.starts_with("Ghostex thread report:")
             && !text.starts_with("Ghostex thread note:")
             && !text.starts_with("Ghostex active pipeline check:")
             && !text.starts_with("Ghostex active trigger:")
@@ -172,9 +192,10 @@ pub(crate) fn read_session_chat_queue_counts(
     db: &Connection,
 ) -> HashMap<(String, String), SessionChatQueuePresentationCounts> {
     let mut counts = HashMap::new();
-    let Ok(mut statement) =
-        db.prepare("SELECT projectId, sessionId, text, state FROM session_chat_queued_prompts")
-    else {
+    let Ok(mut statement) = db.prepare(
+        "SELECT projectId, sessionId, text, state, startupSend = 1 AND paused = 1
+         FROM session_chat_queued_prompts",
+    ) else {
         return counts;
     };
     let Ok(mut rows) = statement.query([]) else {
@@ -187,10 +208,11 @@ pub(crate) fn read_session_chat_queue_counts(
             row.get_ref(2).ok().and_then(|v| v.as_str().ok()),
             row.get_ref(3).ok().and_then(|v| v.as_str().ok()),
         ) {
-            counts
-                .entry((project, session))
-                .or_default()
-                .add(text, state);
+            counts.entry((project, session)).or_default().add(
+                text,
+                state,
+                row.get(4).unwrap_or(false),
+            );
         }
     }
     counts
@@ -241,7 +263,8 @@ pub(crate) fn insert_session_chat_queue_session_projection(
     if let Some(object) = session.as_object_mut() {
         let mut counts = SessionChatQueuePresentationCounts::default();
         for prompt in &snapshot.queue {
-            counts.add(&prompt.text, &prompt.state);
+            let held = prompt.startup_send && prompt.paused;
+            counts.add(&prompt.text, &prompt.state, held);
         }
         counts.insert(object);
     }
@@ -360,6 +383,23 @@ fn read_stashed_prompt_session_owners(db: &Connection) -> Vec<StashedPromptSessi
     rows.filter_map(Result::ok).collect()
 }
 
+/// Whether no prompt is stashed for the row's chat. The counts leave out what can't be read; here
+/// that is an error.
+pub(crate) fn no_prompt_is_stashed(db: &Connection, session: &Value) -> rusqlite::Result<bool> {
+    let mut statement =
+        db.prepare("SELECT projectId, sessionId, agentSessionId FROM stashed_prompts")?;
+    let prompts = statement
+        .query_map([], |row| {
+            Ok(StashedPromptSessionOwner {
+                project_id: row.get(0)?,
+                session_id: row.get(1)?,
+                agent_session_id: row.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(stashed_prompt_count_for_session(&prompts, session) == 0)
+}
+
 fn stashed_prompt_count_for_session(
     prompts: &[StashedPromptSessionOwner],
     session: &Value,
@@ -420,36 +460,40 @@ session notes above — it rides the presentation projection as a post-projectio
 overlay instead of a per-row round trip, and `/api/setSessionChatDraft` publishes
 a session delta so every client's title follows the typing live.
 
-The durable `title` is deliberately left alone: it is still the agent default,
-which is what the row goes back to showing the moment the draft is promoted.
+The durable `title` is deliberately left alone: it is still the agent default.
+Once the draft is sent, `project_session_title` shows the same words until the
+made title arrives (`first_prompt_display_title` in agents/provisional_title.rs).
 Only the DISPLAY title and its tooltip are rewritten, and `titleSource` is set
 to `draft` so a client can tell this string apart from a real session title.
 */
 fn apply_draft_display_title(session: &mut Value, content: &str) {
-    let Some(display_title) = crate::agents::draft_display_title(content) else {
-        return;
-    };
+    // Only a picture, or a pill, says nothing to call it by.
+    let display_title = crate::agents::draft_display_title(content)
+        .unwrap_or_else(|| crate::agents::NEW_CHAT_TITLE.to_string());
     let Some(object) = session.as_object_mut() else {
         return;
     };
     if object.get("isDraft").and_then(Value::as_bool) != Some(true) {
         return;
     }
-    object.insert(
-        "displayTitle".to_string(),
-        Value::String(display_title.clone()),
-    );
+    show_message_words_as_title(object, display_title);
+}
+
+/// Shows the words of the user's own message (unsent, or sent and waiting for a made title) as
+/// the row's name.
+pub(crate) fn show_message_words_as_title(object: &mut Map<String, Value>, words: String) {
+    object.insert("displayTitle".to_string(), Value::String(words.clone()));
     object.insert(
         "displayTitleTooltip".to_string(),
-        Value::String(display_title.clone()),
+        Value::String(words.clone()),
     );
-    object.insert("primaryTitle".to_string(), Value::String(display_title));
+    object.insert("primaryTitle".to_string(), Value::String(words));
     object.insert(
         "titleSource".to_string(),
         Value::String("draft".to_string()),
     );
     object.insert("isTemporaryTitle".to_string(), Value::Bool(false));
-    // The string is the user's unsent text, never something the terminal
+    // The string is the user's own text, never something the terminal
     // painted, so clients must not apply their live-terminal-title treatment
     // (or the "(Unsynced title)" marker) to it.
     object.insert(

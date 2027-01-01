@@ -227,7 +227,8 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
         (Part::LinksOther, links == "always"),
         (
             Part::CoordinatorLinks,
-            on("showCoordinatorLinks") && (layout.unified || links == "badge"),
+            on("showCoordinatorLinks")
+                && (layout.unified || matches!(links.as_str(), "badge" | "openBadge")),
         ),
         (
             Part::CoordinatorLinksLine,
@@ -235,7 +236,10 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
                 && !layout.unified
                 && matches!(links.as_str(), "always" | "open"),
         ),
-        (Part::LinkBadges, links == "badge"),
+        (
+            Part::LinkBadges,
+            matches!(links.as_str(), "badge" | "openBadge"),
+        ),
     ]
 }
 

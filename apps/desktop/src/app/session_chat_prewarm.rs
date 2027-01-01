@@ -1,4 +1,8 @@
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use std::time::Duration;
 
 /// Native chat views kept warm for one project, counting the ones the user opened.
@@ -14,6 +18,12 @@ impl GhostexGpuiApp {
     /// The active project's most recently used chat-eligible tab sessions get their native chat views created in the background, one every 150ms, so a click on a session the user actually switches between lands on a warm view. Recency comes from the sidebar's last interaction time; the first ten tabs in workspace order, which this supersedes, warmed sessions nobody was going to open. Views never show until focused, and each project keeps at most five warm views unless the user opened more.
     pub(crate) fn schedule_native_chat_prewarm(&mut self, cx: &mut gpui::Context<Self>) {
         self.ensure_native_chat_pool_pass(cx);
+        // Flow manages its own visible islands (`islands/chats.rs`) and does not show the Classic
+        // Agents workspace tabs, so prewarming hidden workspace tabs there would open unopened
+        // chats and save their inline screenshots.
+        if !self.agents_workspace_visible() {
+            return;
+        }
         if self.agents_chat_prewarm_scheduled {
             return;
         }
@@ -32,7 +42,8 @@ impl GhostexGpuiApp {
                     .await;
                 let keep = this
                     .update(cx, |this, cx| {
-                        if this.agents_workspace_project_id != project
+                        if !this.agents_workspace_visible()
+                            || this.agents_workspace_project_id != project
                             || this.native_chat_views.len() >= NATIVE_CHAT_WARM_VIEWS_PER_PROJECT
                             || this.native_chat_views_total() >= NATIVE_CHAT_WARM_VIEWS_TOTAL
                         {
@@ -124,7 +135,7 @@ impl GhostexGpuiApp {
     fn native_chat_prewarm_remote_ready(&self, session_id: TerminalSessionId) -> bool {
         match self.workspace_terminal_key_for_shell_session(session_id) {
             Some(GpuiWorkspaceTerminalSessionKey::Remote(key)) => self
-                .gpui_remote_gxserver_request_target(&key.remote_machine_id)
+                .gpui_remote_gxserver_chat_target(&key.remote_machine_id)
                 .is_some(),
             _ => true,
         }

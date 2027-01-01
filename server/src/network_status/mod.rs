@@ -6,7 +6,7 @@
 //!
 //! CDXC:OfflineHold 2026-11-07 DECISION:
 //! User, after the Mac lost its internet for about 1.5 hours and every agent sat on "API Error: Can't reach the API server (ENOTFOUND)" while Ghostex kept nudging one thread and reported it to its coordinator 9 times: "we need to please have a thing where auto pilot doesn't keep trying to continue threads when network is down". While offline, Autopilot sends no carry-ons and wakes no supervisor, the not-moving watches pause their clocks (no nudge, no report, no red dot) and start them again when the network is back, coordinator reports and the automatic restart for a held message wait, and messages a person or a coordinator sends on purpose still go out. The user hears it once: the Autopilot pill and `coordinator status` say "Offline: waiting for the network" while it lasts, and one line when it is back (the Autopilot log, and one report per coordinator whose threads were held). Not a ping of google.com: ICMP is often blocked and says nothing about the agent's API.
-//! SEE-ALSO: coordinators/stall.rs, coordinators/idle_wait.rs, coordinators/remote_stall.rs (the held clocks), server/autopilot_runtime.rs and autopilot_judge.rs, server/coordinator_runtime.rs (held reports and the line when back), session_chat_agent_restart.rs (held restart), accounts/api_errors.rs (recovery's own wait for the network uses the same probe), packages/gx-chat-core/src/extras/autopilot.rs (the pill).
+//! SEE-ALSO: coordinators/stall.rs, coordinators/idle_wait.rs, coordinators/remote_stall.rs (the held clocks), server/autopilot_runtime.rs and autopilot_judge.rs, server/coordinator_runtime/ (held reports and the line when back), session_chat_agent_restart.rs (held restart), accounts/api_errors.rs (recovery's own wait for the network uses the same probe), packages/gx-chat-core/src/extras/autopilot.rs (the pill).
 
 mod codex_config;
 mod probe;
@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-pub use probe::{reach_cached, set_override_file, SystemChecker};
+pub use probe::{reach_cached, set_override_file, source_address, SystemChecker};
 pub use watch::{NetworkWatch, Transition};
 
 /// The words every surface shows while the computer is offline.
@@ -253,10 +253,10 @@ pub fn outage_length(ms: i64) -> String {
     }
 }
 
-/// "21:02" in this computer's time.
+/// "9:02 PM" in this computer's time.
 pub fn local_clock(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
-        .map(|at| at.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .map(|at| crate::clock_text::moment(&at.with_timezone(&chrono::Local), "{time}"))
         .unwrap_or_default()
 }
 

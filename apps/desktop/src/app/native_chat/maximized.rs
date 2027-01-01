@@ -1,3 +1,4 @@
+use super::composer_rows::BOX_BOTTOM;
 use super::edit_shortcuts::ChatEditMenuActions as _;
 use super::keyboard::ComposerInputActions as _;
 use super::{appearance::ChatAppearance, state::NativeChatView};
@@ -12,7 +13,7 @@ use gpui_component::Root;
 /// User: never show the working indicator, task list, or subagents above the maximized composer. This supersedes the maximized status placement from 2026-09-12; otherwise the working indicator stays above all component cards. `render_composer` leaves the working strip, the agent tasks and the agent fleet out while `maximized_window` is set.
 struct MaximizedComposer {
     chat: Entity<NativeChatView>,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Render for MaximizedComposer {
@@ -33,22 +34,32 @@ impl Render for MaximizedComposer {
             let composer = chat.render_composer(&p, window, cx);
             let edit_menu = chat.edit_menu(window, cx);
             let available = window.viewport_size();
-            let width = (available.width.as_f32() - 48.0 * p.scale)
-                .min(896.0 * p.scale)
-                .max(1.0);
-            let height = (available.height.as_f32() - 48.0 * p.scale)
+            // The box grows up from where it stands in the chat, in the same column, so its row of
+            // buttons stays on the same spot and a second click on Maximize's place undoes the first
+            // (CDXC:SessionChat 2026-12-31 in toolbar.rs).
+            let bottom = BOX_BOTTOM * p.scale;
+            let height = (available.height.as_f32() - 24.0 * p.scale - bottom)
                 .min(720.0 * p.scale)
                 .max(1.0);
+            let column = chat.composer_column(&p, false);
             div()
                 .size_full()
                 .min_h_0()
                 .flex()
-                .items_center()
+                .items_end()
                 .justify_center()
+                .pb(px(bottom))
                 .bg(scrim)
+                .child(crate::app::window::menu_press::watch_presses())
+                .child(chat.watch_composer_menu_presses(cx))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|chat, _, _, cx| chat.close_maximized(cx)),
+                    cx.listener(|chat, _, window, cx| {
+                        // A press that closed the chat box's menu does only that.
+                        if !window.default_prevented() {
+                            chat.close_maximized(cx);
+                        }
+                    }),
                 )
                 .font_family(p.font)
                 .text_color(p.primary)
@@ -68,7 +79,16 @@ impl Render for MaximizedComposer {
                 .capture_action(cx.listener(NativeChatView::chat_zoom_in_action))
                 .capture_action(cx.listener(NativeChatView::chat_zoom_out_action))
                 .capture_action(cx.listener(NativeChatView::chat_zoom_reset_action))
-                .capture_key_down(cx.listener(NativeChatView::composer_key_down))
+                .capture_key_down(cx.listener(|chat, event, window, cx| {
+                    #[cfg(not(ghostex_web))]
+                    if let Some(main) = chat.main_window
+                        && crate::app::islands::overview_key_over_the_strip(event, main, cx)
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    chat.composer_key_down(event, window, cx);
+                }))
                 .composer_input_actions(cx)
                 .capture_key_up(cx.listener(|chat, _, _, _| chat.composer_held_key = None))
                 .on_modifiers_changed(
@@ -82,12 +102,14 @@ impl Render for MaximizedComposer {
                 .chat_edit_menu_actions(edit_menu)
                 .on_drop(cx.listener(NativeChatView::drop_composer_files))
                 .child(
-                    div()
-                        .w(px(width))
-                        .h(px(height))
-                        .min_h_0()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(composer),
+                    column.child(
+                        div()
+                            .w_full()
+                            .h(px(height))
+                            .min_h_0()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(composer),
+                    ),
                 )
         })
     }
@@ -109,12 +131,17 @@ impl NativeChatView {
             return;
         }
         self.maximized_wanted = true;
-        self.sync_maximized_window(cx);
+        self.sync_maximized_window_with_focus(true, cx);
     }
 
     /// CDXC:SessionChat 2026-09-24 DECISION:
     /// User: the chat's modals must not stay on screen over the session shown next, and they come back sized to the pane when the user returns to their own session. Maximize is therefore a per-session state: its window closes with the pane and reopens on the pane's current frame.
     pub(in crate::app::native_chat) fn sync_maximized_window(&mut self, cx: &mut Context<Self>) {
+        let take_focus = crate::app::window_activation::may_take_keyboard(cx);
+        self.sync_maximized_window_with_focus(take_focus, cx);
+    }
+
+    fn sync_maximized_window_with_focus(&mut self, take_focus: bool, cx: &mut Context<Self>) {
         if !self.maximized_wanted || self.pane_hidden {
             self.take_down_maximized_window(!self.pane_hidden, cx);
             return;
@@ -157,7 +184,7 @@ impl NativeChatView {
                     display_id,
                     app_id: crate::gpui_platform_window_app_id(),
                     icon: crate::gpui_platform_window_icon(),
-                    focus: true,
+                    focus: take_focus,
                     show: true,
                     is_resizable: false,
                     is_minimizable: false,
@@ -170,15 +197,56 @@ impl NativeChatView {
                     let chat = chat.clone();
                     move |window, cx| {
                         crate::app::window::popup_frame::strip_gpui_popup_window_frame(window);
+                        crate::app::window::window_name::name_window(window, "Message", cx);
                         crate::app::window::attach_gpui_app_modal_window_to_main_window(
                             window,
                             parent_native_view,
                         );
+                        // CDXC:SessionChat 2026-12-30 WHY:
+                        // `MaximizedComposer` reuses the chat's `TextareaState` (created in the main window) in its own child window. On Linux X11, `open_window` maps a Floating child without calling `activate`, so X11 input focus stayed on the main window even when the WM showed `Message` active; calling `activate_window_if_allowed` requests WM activation and arms X11's `activation_focus_pending` for the keyboard-focus child. Focusing the input inside `open_window` (and restarting its blink cursor on activation, since `TextareaState` only observes the window it was created in) ensures the first keystroke lands immediately with a visible caret on all OSes.
+                        crate::app::window_activation::activate_window_if_allowed(
+                            window,
+                            take_focus,
+                            "maximized composer",
+                        );
                         let view = cx.new(|cx| {
-                            let subscription = cx.observe(&chat, |_, _, cx| cx.notify());
+                            let chat_activation = chat.clone();
+                            let subscriptions = vec![
+                                cx.observe(&chat, |_, _, cx| cx.notify()),
+                                cx.observe_window_activation(window, move |_, window, cx| {
+                                    if window.is_window_active() {
+                                        chat_activation.update(cx, |chat, cx| {
+                                            if let Some(input) = chat.input.clone()
+                                                && input
+                                                    .read(cx)
+                                                    .focus_handle(cx)
+                                                    .is_focused(window)
+                                            {
+                                                input.update(cx, |input, cx| {
+                                                    input.focus(window, cx)
+                                                });
+                                            }
+                                        });
+                                    }
+                                }),
+                            ];
                             MaximizedComposer {
-                                chat,
-                                _subscription: subscription,
+                                chat: chat.clone(),
+                                _subscriptions: subscriptions,
+                            }
+                        });
+                        chat.update(cx, |chat, cx| {
+                            if chat.maximized_wanted && !chat.pane_hidden {
+                                chat.focus_requested = true;
+                                chat.ensure_input(window, cx);
+                                if let Some(input) = chat.input.clone()
+                                    && input.read(cx).focus_handle(cx).is_focused(window)
+                                {
+                                    input.update(cx, |input, cx| input.focus(window, cx));
+                                    if take_focus {
+                                        super::focus::reclaim_keyboard_focus(window);
+                                    }
+                                }
                             }
                         });
                         cx.new(|cx| {
@@ -200,6 +268,7 @@ impl NativeChatView {
                     }
                     Ok(handle) => {
                         this.maximized_window = Some(handle);
+                        cx.notify();
                         let chat = cx.weak_entity();
                         this.window_subscription = Some(cx.on_window_closed(move |cx, id| {
                             let _ = chat.update(cx, |chat, cx| {
@@ -249,9 +318,13 @@ impl NativeChatView {
                         "maximized composer closed",
                     );
                     let _ = chat.update(cx, |chat, cx| {
+                        chat.focus_requested = true;
                         chat.ensure_input(window, cx);
-                        if let Some(input) = &chat.input {
-                            input.read(cx).focus_handle(cx).focus(window, cx);
+                        if let Some(input) = chat.input.clone()
+                            && input.read(cx).focus_handle(cx).is_focused(window)
+                        {
+                            input.update(cx, |input, cx| input.focus(window, cx));
+                            chat.invalidate_composer_for_focus(window, cx);
                         }
                         cx.notify();
                     });

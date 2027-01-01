@@ -110,9 +110,9 @@ export function validateOnDemandManifestV2(
         platformAsset.assetName,
         `components.${key}.platforms.${platformKey}.assetName`
       );
-      const expectedAssetName = `${name}-${componentVersion}-${platformKey}.tar.gz`;
-      if (assetName !== expectedAssetName) {
-        fail(`components.${key}.platforms.${platformKey}.assetName must equal ${expectedAssetName}`);
+      const expectedStem = `${name}-${componentVersion}-${platformKey}`;
+      if (assetName !== `${expectedStem}.tar.gz` && assetName !== `${expectedStem}.tar.xz`) {
+        fail(`components.${key}.platforms.${platformKey}.assetName must equal ${expectedStem}.tar.gz or .tar.xz`);
       }
       const expectedSidecarName = `${assetName}.sha256`;
       if (name === 'code-server' || platformAsset.sha256SidecarName !== undefined) {

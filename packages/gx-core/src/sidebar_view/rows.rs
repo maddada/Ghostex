@@ -37,6 +37,7 @@ pub(crate) struct RowContext<'a> {
     pub(crate) show_coordinator_links: bool,
     /// What the side chats of each main session wait on (`side_chat_needs`).
     pub(crate) side_chat_needs: &'a HashMap<(String, String), SideChatNeeds>,
+    pub(crate) store: &'a PresentationStore,
 }
 
 /// The questions and approvals a main session's side chats wait on, shown on its own row.
@@ -45,6 +46,8 @@ pub(crate) struct SideChatNeeds {
     pub(crate) questions: u64,
     pub(crate) awaiting_answer: bool,
     pub(crate) approval: bool,
+    /// The newest time one of them began to wait or was used.
+    pub(crate) since_ms: Option<i64>,
 }
 
 /// CDXC:SideChats 2026-11-02 WHY:
@@ -61,6 +64,7 @@ pub(crate) fn side_chat_needs(
         let Some(parent) = session.side_chat_parent_session_id.as_ref() else {
             continue;
         };
+        let session = session.quieted();
         if !session.has_question() && !session.awaiting_approval {
             continue;
         }
@@ -70,8 +74,28 @@ pub(crate) fn side_chat_needs(
         entry.questions += session.pending_question_count;
         entry.awaiting_answer |= session.awaiting_answer;
         entry.approval |= session.awaiting_approval;
+        entry.since_ms = entry
+            .since_ms
+            .max(attention_entered_ms(&session))
+            .max(last_interaction_at(&session).and_then(parse_iso_ms));
     }
     needs
+}
+
+fn attention_entered_ms(session: &PresentationSession) -> Option<i64> {
+    session
+        .attention
+        .as_ref()
+        .and_then(|attention| attention.entered_at.as_deref())
+        .and_then(parse_iso_ms)
+}
+
+fn last_interaction_at(session: &PresentationSession) -> Option<&str> {
+    session
+        .meaningful_activity_at
+        .as_deref()
+        .or(session.last_active_at.as_deref())
+        .or(Some(session.updated_at.as_str()))
 }
 
 /// `presentationLifecycleStateForSidebar`.
@@ -149,11 +173,31 @@ pub(crate) fn delayed_send(
     })
 }
 
+/// `SessionRow::counts_its_crew` off the store, where a row's project says whether it is muted or
+/// Autopilot's.
+pub(crate) fn session_counts_its_crew(session: &PresentationSession) -> bool {
+    !session_is_worker(session)
+        && (session.is_chief
+            || session.is_lead
+            || session.coordinator_role.as_deref() == Some("coordinator"))
+}
+
+/// `SessionRow::has_unseen_finished_turn` off the store.
+pub(crate) fn session_has_unseen_finished_turn(session: &PresentationSession) -> bool {
+    session.activity.as_str() == "attention" && !attention_needs_input(session)
+}
+
+fn attention_needs_input(session: &PresentationSession) -> bool {
+    session.attention.as_ref().is_some_and(|attention| {
+        attention.kind == Some(ghostex_gx_protocol::presentation::AttentionKind::NeedsInput)
+    })
+}
+
 /// [`SessionRow::is_worker`] read off the session itself: a coordinator's thread (not a session
 /// linked to a lead, not a browser tab). The machine tabs count with it (`machines.rs`).
 pub(crate) fn session_is_worker(session: &PresentationSession) -> bool {
-    session.coordinator_project_id.is_some()
-        && session.coordinator_session_id.is_some()
+    (session.coordinator_project_id.is_some() && session.coordinator_session_id.is_some()
+        || session.is_subworker && session.started_by_coordinator)
         && session_kind(&session.kind) != "browser"
 }
 
@@ -182,6 +226,20 @@ pub(crate) fn session_failed(session: &PresentationSession) -> bool {
                 .is_some_and(|status| status.governs && status.state == "error"))
 }
 
+/// The title of the chat that opened this terminal, while that chat is still listed.
+fn opened_by_title(
+    session: &PresentationSession,
+    machine: &MachineId,
+    store: &PresentationStore,
+) -> Option<String> {
+    let opener = store.loaded(machine)?.server_session(
+        session.opened_by_project_id.as_deref()?,
+        session.opened_by_session_id.as_deref()?,
+    )?;
+    let title = js_trim(opener.display_title.as_deref().unwrap_or(&opener.title));
+    (!title.is_empty()).then(|| title.to_string())
+}
+
 pub(crate) fn session_row(
     key: SessionKey,
     session: &PresentationSession,
@@ -189,6 +247,8 @@ pub(crate) fn session_row(
     local_delayed_send: Option<&DelayedSendInput>,
     context: &RowContext<'_>,
 ) -> SessionRow {
+    // Its dots: what is snoozed in the Inbox draws none (`wait_snoozed` keeps the fact).
+    let session = &*session.quieted();
     let side_chats = context
         .side_chat_needs
         .get(&(key.project_id.clone(), key.session_id.clone()))
@@ -197,13 +257,13 @@ pub(crate) fn session_row(
     let lifecycle_state = sidebar_lifecycle_state(&session.lifecycle_state);
     let provider = provider_session_state(session);
     let is_live = provider == "exists";
-    let agent_icon = resolve_agent_icon(
+    let agent_icon = resolve_agent_icon(session.agent_icon.as_deref().or_else(|| {
         session
-            .agent_icon
+            .agent_name
             .as_deref()
-            .or(session.agent_name.as_deref())
-            .or(session.agent_id.as_deref()),
-    );
+            .or(session.agent_id.as_deref())
+            .and_then(ghostex_gx_protocol::agent_presets::name_as_agent_icon)
+    }));
     // `createGpuiRemotePresentationSessionRoutingId` puts the machine in front for a remote row;
     // a local row is `<project>:<session>` as it always was.
     let routing_id = match key.machine.remote_id() {
@@ -310,6 +370,18 @@ pub(crate) fn session_row(
         },
         None => tooltip,
     };
+    let opened_by_chief = session
+        .gbots_chat
+        .as_ref()
+        .is_some_and(|chat| chat.opened_by == "chief");
+    // An agent's terminal names the chat that opened it, on the card's last line, and a GBot's
+    // chat says when Ghostex AI opened it.
+    let opener = opened_by_title(session, &key.machine, context.store)
+        .or_else(|| opened_by_chief.then(|| super::chief::CHIEF_TITLE.to_string()));
+    let tooltip = match opener {
+        Some(title) => format!("{tooltip}\nOpened by {title}"),
+        None => tooltip,
+    };
     let program_status_failed = program_status.is_some_and(|status| status.state == "error")
         && session.activity.as_str() == "attention";
     // A stuck session says why its dot is red, right under its heading. gxserver decides it: a
@@ -325,11 +397,7 @@ pub(crate) fn session_row(
     } else {
         tooltip
     };
-    let last_interaction_at = session
-        .meaningful_activity_at
-        .clone()
-        .or_else(|| session.last_active_at.clone())
-        .or_else(|| Some(session.updated_at.clone()));
+    let last_interaction_at = last_interaction_at(session).map(str::to_string);
 
     let session_kind = session_kind(&session.kind);
     // CDXC:SessionLinks 2026-12-22 DECISION: With Links off, a coordinator row carries
@@ -366,16 +434,17 @@ pub(crate) fn session_row(
         },
         title_tooltip: tooltip,
         activity: session.activity.as_str().to_string(),
-        attention_needs_input: session.attention.as_ref().is_some_and(|attention| {
-            attention.kind == Some(ghostex_gx_protocol::presentation::AttentionKind::NeedsInput)
-        }),
+        attention_needs_input: attention_needs_input(session),
+        finished_turn_held: false,
         has_background_work: session.background_work_detected_at.is_some(),
+        has_unseen_news: session.unseen_news_at.is_some(),
         // One red dot says something went wrong and needs the user, whichever it was.
         model_selection_failed: failure.is_some(),
         program_status_failed,
         pending_question_count: session.pending_question_count + side_chats.questions,
         awaiting_answer: session.awaiting_answer || side_chats.awaiting_answer,
         awaiting_approval: session.awaiting_approval || side_chats.approval,
+        wait_snoozed: session.wait_snoozed,
         stuck,
         needs_user_only: needs_user_only(session, side_chats.approval),
         quota_resets_at: session.quota_resets_at.clone(),
@@ -390,16 +459,22 @@ pub(crate) fn session_row(
             .is_some_and(|attention| attention.handover_needs_you),
         agent_icon: agent_icon.map(str::to_string),
         session_kind: Some(session_kind),
+        is_plain_terminal: matches!(session.kind, SessionKind::Terminal) && agent_icon.is_none(),
         lifecycle_state: lifecycle_state.to_string(),
         is_native_chat: session.non_cli_mode,
         is_pinned: session.is_pinned || session.is_chief,
         is_chief: session.is_chief,
+        is_earlier_chief: session.chief_earlier,
         is_autopilot_supervisor: false,
+        muted: false,
         named_by_computer: false,
-        opened_by_chief: session
+        is_gbots_chat: session.gbots_chat.is_some(),
+        opened_by_chief,
+        // A computer that names no opener predates the others: the user opened it.
+        gbots_opened_by_user: session
             .gbots_chat
             .as_ref()
-            .is_some_and(|chat| chat.opened_by == "chief"),
+            .is_some_and(|chat| matches!(chat.opened_by.as_str(), "" | "user")),
         gbots_main: session.gbots_chat.as_ref().is_some_and(|chat| chat.main),
         gbots_last_message: session
             .gbots_chat
@@ -422,11 +497,13 @@ pub(crate) fn session_row(
             sidebar_order_at_ms: session.sidebar_order_at.as_deref().and_then(parse_iso_ms),
             created_at: Some(session.created_at.clone()),
             last_interaction_ms: last_interaction_at.as_deref().and_then(parse_iso_ms),
+            waiting_since_ms: attention_entered_ms(session).max(side_chats.since_ms),
             working_started_ms: session.working_started_at.as_deref().and_then(parse_iso_ms),
             snoozed_until_ms: session.snoozed_until.as_deref().and_then(parse_iso_ms),
             quota_resets_at_ms: session.quota_resets_at.as_deref().and_then(parse_iso_ms),
         },
         last_interaction_at,
+        last_user_message_at: session.last_user_message_at.clone(),
         session_note,
         favicon_data_url: None,
         has_composer_draft: session.has_composer_draft,
@@ -442,7 +519,12 @@ pub(crate) fn session_row(
         is_generating_first_prompt_title: session.is_generating_first_prompt_title,
         rename_failed_title: session.rename_failed_title.clone(),
         rename_failed_at: session.rename_failed_at.clone(),
+        work_in_progress: context
+            .store
+            .row_work(&key)
+            .filter(|work| !work.is_done(lifecycle_state)),
         menu_facts: SessionMenuFacts {
+            is_side_chat: session.side_chat_parent_session_id.is_some(),
             agent_name: session
                 .agent_name
                 .clone()
@@ -468,37 +550,27 @@ pub(crate) fn session_row(
         is_coordinator,
         is_main_coordinator: session.is_main_coordinator
             && session.coordinator_role.as_deref() == Some("coordinator"),
-        started_by_coordinator: session.started_by_coordinator,
-        coordinator_parent: match (
-            session.coordinator_project_id.as_deref(),
-            session.coordinator_session_id.as_deref(),
-        ) {
-            (Some(project_id), Some(session_id)) => Some(SessionKey {
-                machine: key.machine.clone(),
-                project_id: project_id.to_string(),
-                session_id: session_id.to_string(),
+        is_computers_main: context
+            .store
+            .loaded(&key.machine)
+            .and_then(|loaded| loaded.server_session(&key.project_id, &key.session_id))
+            .is_some_and(|own| {
+                own.is_main_coordinator && own.coordinator_role.as_deref() == Some("coordinator")
             }),
-            // A lead link nests the session under its lead the same way (CDXC:LeadLinks
-            // 2026-11-20 in server/src/agents/lead_links/mod.rs).
-            _ => match (
-                session.lead_project_id.as_deref(),
-                session.lead_session_id.as_deref(),
-            ) {
-                (Some(project_id), Some(session_id)) => Some(SessionKey {
-                    machine: key.machine.clone(),
-                    project_id: project_id.to_string(),
-                    session_id: session_id.to_string(),
-                }),
-                _ => None,
-            },
-        },
+        last_message: session
+            .last_message
+            .as_ref()
+            .filter(|last| !last.text.is_empty())
+            .map(|last| (last.text.clone(), last.at)),
+        started_by_coordinator: session.started_by_coordinator,
+        stays_on_this_computer: session.stays_on_this_computer,
+        coordinator_parent: resolve_coordinator_parent(context.store, &key, session),
         is_lead: session.is_lead,
-        lead_link_count: session
-            .lead_link_count
-            .map_or(0, |count| u16::try_from(count).unwrap_or(u16::MAX)),
         lead_linked: session.coordinator_session_id.is_none()
             && session.lead_project_id.is_some()
-            && session.lead_session_id.is_some(),
+            && session.lead_session_id.is_some()
+            && !(session.is_subworker && session.started_by_coordinator),
+        is_subworker: session.is_subworker,
         thread_state: session.coordinator_thread_state.clone(),
         coordinator_remote_threads: session
             .coordinator_remote_threads
@@ -508,6 +580,8 @@ pub(crate) fn session_row(
         machine_name: None,
         machine_short_name: None,
         thread_project: None,
+        is_out_of_reach: None,
+        ghostex_ai_elsewhere: Vec::new(),
         worktree: None,
         agentbox: session
             .agentbox
@@ -533,12 +607,118 @@ pub(crate) fn session_row(
             .filter(|_| show_links)
             .map(super::links::SessionLinks::from_presentation)
             .filter(|links| !links.is_empty()),
-        forked_from_session_id: session
-            .forked_from_session_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string),
         key: Some(key),
+    }
+}
+
+/// Resolves the row's nesting parent (`coordinator_parent`).
+///
+/// When a worker is optimistically hidden (closing right now) while its parent coordinator stays
+/// visible, a subworker folded under that worker immediately resolves its parent to the visible
+/// coordinator so it never flashes to the top level of the sidebar during the round trip before
+/// gxserver's atomic `move_subworker` delta arrives. gxserver moves it only to the worker's own
+/// coordinator, never to one that stands in for it.
+fn resolve_coordinator_parent(
+    store: &PresentationStore,
+    key: &SessionKey,
+    session: &PresentationSession,
+) -> Option<SessionKey> {
+    if let (Some(project_id), Some(session_id)) = (
+        session.coordinator_project_id.as_deref(),
+        session.coordinator_session_id.as_deref(),
+    ) {
+        return Some(SessionKey {
+            machine: key.machine.clone(),
+            project_id: project_id.to_string(),
+            session_id: session_id.to_string(),
+        });
+    }
+    // A lead link (or subworker link) nests the session under its lead/opener the same way
+    // (CDXC:LeadLinks 2026-11-20 in server/src/agents/lead_links/mod.rs).
+    let (project_id, session_id) = (
+        session.lead_project_id.as_deref()?,
+        session.lead_session_id.as_deref()?,
+    );
+    let lead = SessionKey {
+        machine: key.machine.clone(),
+        project_id: project_id.to_string(),
+        session_id: session_id.to_string(),
+    };
+    if session.is_subworker {
+        if let Some(entry) = store.machine(&key.machine) {
+            if entry.is_session_hidden(&lead.project_id, &lead.session_id) {
+                if let Some(opener_row) = entry
+                    .loaded()
+                    .and_then(|loaded| loaded.server_session(&lead.project_id, &lead.session_id))
+                    .filter(|opener| !opener.coordinator_stands_in)
+                {
+                    if let (Some(cp), Some(cs)) = (
+                        opener_row.coordinator_project_id.as_deref(),
+                        opener_row.coordinator_session_id.as_deref(),
+                    ) {
+                        if !entry.is_session_hidden(cp, cs)
+                            && entry
+                                .loaded()
+                                .and_then(|loaded| loaded.server_session(cp, cs))
+                                .is_some_and(|coord| {
+                                    coord.lifecycle_state != LifecycleState::Stopped
+                                })
+                        {
+                            return Some(SessionKey {
+                                machine: key.machine.clone(),
+                                project_id: cp.to_string(),
+                                session_id: cs.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(lead)
+}
+
+#[cfg(test)]
+mod agent_icon_tests {
+    use super::*;
+    use crate::sidebar_view::tags::TagCatalog;
+
+    fn icon(agent: serde_json::Value) -> Option<String> {
+        let mut session = serde_json::json!({
+            "sessionId": "S1", "projectId": "P1", "groupId": "P1:active", "kind": "agent",
+            "surface": "workspace", "zmxName": "S90-P1-S1", "title": "Migration",
+            "activity": "idle", "lifecycleState": "running"
+        });
+        for (key, value) in agent.as_object().unwrap() {
+            session[key] = value.clone();
+        }
+        let session: PresentationSession = serde_json::from_value(session).unwrap();
+        let catalog = TagCatalog::default();
+        let context = RowContext {
+            catalog: &catalog,
+            debugging_mode: false,
+            always_show_state_tooltip: false,
+            session_notes: false,
+            session_tags: true,
+            show_coordinator_links: false,
+            side_chat_needs: &Default::default(),
+            store: &Default::default(),
+        };
+        let key = SessionKey::local("P1", "S1");
+        session_row(key, &session, None, None, &context).agent_icon
+    }
+
+    #[test]
+    fn an_agent_only_named_neon_is_not_neon_hub() {
+        for named in ["Neon", "neon"] {
+            assert_eq!(icon(serde_json::json!({ "agentName": named })), None);
+        }
+        for agent in [
+            serde_json::json!({ "agentIcon": "neon" }),
+            serde_json::json!({ "agentName": "Neon Hub" }),
+            serde_json::json!({ "agentId": "neon-hub" }),
+        ] {
+            assert_eq!(icon(agent.clone()).as_deref(), Some("neon"), "{agent}");
+        }
     }
 }

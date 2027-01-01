@@ -6,8 +6,17 @@ use gpui_component::{
 };
 
 use super::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::actions::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::window::titlebar_panels::*;
+use crate::cef;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Browser 2026-09-08 DECISION:

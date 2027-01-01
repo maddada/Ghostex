@@ -14,15 +14,17 @@ impl GhostexGpuiApp {
     /// CDXC:SessionChat 2026-11-12 DECISION:
     /// User: dropping a session row from the sidebar on a chat's composer inserts that session's link at the caret, "in the same form the app already uses for session links, e.g. [Win Chungus](S8g:P5zq6:G4snt)", instead of splitting the pane; several selected rows insert one link per session, separated by a space, and a remote computer's session carries its computer in the ref. The text is the row's own Copy ID (gx-core `SidebarMenus::row_mention`), so a drop and Copy ID never disagree.
     pub(crate) fn sidebar_drag_session_mentions(&mut self, drag: &SidebarDrag) -> Option<String> {
-        if drag.kind != "session" {
-            return None;
-        }
+        (drag.kind == "session").then(|| self.session_row_mentions(&drag.id))?
+    }
+
+    /// The same for the row with this id.
+    pub(crate) fn session_row_mentions(&mut self, row: &str) -> Option<String> {
         let selected = &self.gx_store.sidebar_ui.state().selected_session_ids;
         let ids: Vec<String> =
-            if selected.len() > 1 && selected.iter().any(|selected| *selected == drag.id) {
+            if selected.len() > 1 && selected.iter().any(|selected| *selected == row) {
                 selected.clone()
             } else {
-                vec![drag.id.clone()]
+                vec![row.to_string()]
             };
         let host = self.gx_store_menu_host();
         let now_ms = super::host::now_ms();

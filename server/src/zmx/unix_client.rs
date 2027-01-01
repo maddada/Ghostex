@@ -482,7 +482,7 @@ fn probe_socket_info_path_until(socket_path: &Path, deadline: Instant) -> Socket
 /// Connects a Unix domain stream socket to `path` with a portable POSIX deadline
 /// (`O_NONBLOCK` + `poll(POLLOUT)` + bounded `EAGAIN` retry), preventing a
 /// wedged Linux daemon whose listen backlog is full from blocking indefinitely.
-fn connect_unix_with_deadline(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
+pub(super) fn connect_unix_with_deadline(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
     if Instant::now() >= deadline {
         return Err(io::Error::new(
             io::ErrorKind::TimedOut,

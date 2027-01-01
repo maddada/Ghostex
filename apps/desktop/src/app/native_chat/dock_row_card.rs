@@ -4,18 +4,16 @@
 //! the lead and buttons in its bar.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::dock_ask_modal::{PANEL_PAD_X, title_markdown};
+use super::dock_ask_modal::title_markdown;
+use super::floating_card::{CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_WIDTH};
 use super::work_cards::{OPENED_ROW_GAP, answers_divider, pill_fit, pill_widths};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px, svg,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::Value;
-
-/// The panel's width, which the foot's item pills fit half of.
-const PANEL_WIDTH: f32 = super::dock_ask_modal::PANEL_WIDTH;
 
 /// The title's size in Catch up, whose card has the room of a page.
 pub(super) const CATCH_UP_TITLE_SIZE: f32 = 20.0;
@@ -41,6 +39,9 @@ impl RowCardLook {
 }
 
 pub(super) struct RowCardParts {
+    /// The row's icon and status pill, for the floating panel's top band (`panel_band`); Catch up
+    /// has none (its list marks the row, and its pill is in `head`).
+    pub mark: Option<AnyElement>,
     pub head: gpui::Div,
     pub column: gpui::Div,
     pub has_body: bool,
@@ -63,24 +64,31 @@ impl NativeChatView {
         }
     }
 
-    fn row_card_details_open(&self, look: RowCardLook, key: &str) -> bool {
+    /// Whether the card shows its text for agents, picked in its ⋯ menu.
+    fn for_agents_open(&self, look: RowCardLook, key: &str) -> bool {
         if look.in_catch_up {
-            self.board.catch_up_details.as_deref() == Some(key)
+            self.board.catch_up_for_agents.as_deref() == Some(key)
         } else {
-            self.board.dock_modal_details_open
+            self.board.dock_modal_for_agents
         }
     }
 
-    pub(super) fn toggle_row_card_details(&mut self, look: RowCardLook, key: &str) {
-        if look.in_catch_up {
-            self.board.catch_up_details = if self.board.catch_up_details.as_deref() == Some(key) {
-                None
-            } else {
-                Some(key.to_string())
-            };
+    /// The ⋯ menu's For agents: shows or hides the links and numbers of the item `key` on the card
+    /// it is on, and opens its card first when only its row was on screen.
+    pub(super) fn toggle_for_agents(&mut self, key: &str, cx: &mut Context<Self>) {
+        let in_catch_up = text(&self.inbox_catch_up()["card"]["row"], "key") == key;
+        if self.board.dock_modal.as_deref() == Some(key) {
+            self.board.dock_modal_for_agents = !self.board.dock_modal_for_agents;
+        } else if in_catch_up {
+            let open = self.board.catch_up_for_agents.as_deref() == Some(key);
+            self.board.catch_up_for_agents = (!open).then(|| key.to_string());
         } else {
-            self.board.dock_modal_details_open = !self.board.dock_modal_details_open;
+            self.board.recent_back =
+                self.board.dock_modal.as_deref() == Some(super::recent_panel::RECENT_HISTORY_KEY);
+            self.open_dock_ask_modal_cx(key, cx);
+            self.board.dock_modal_for_agents = true;
         }
+        cx.notify();
     }
 
     /// The row's card, in parts: see the module's note.
@@ -102,50 +110,57 @@ impl NativeChatView {
         let (title_size, title_line) = if look.in_catch_up {
             (CATCH_UP_TITLE_SIZE, CATCH_UP_TITLE_LINE)
         } else {
-            (PROSE_SIZE + 2.0, PROSE_LINE_HEIGHT + 3.0)
+            (CARD_TITLE_SIZE, CARD_TITLE_LINE)
         };
         // CDXC:Coordinators 2026-12-21 DECISION: Keep the status chip off the title
-        // line so a long status cannot force individual words to wrap.
+        // line so a long status cannot force individual words to wrap. (The floating panel's sits
+        // in its top band: CDXC:Coordinators 2026-12-24 on `panel_mark`.)
         let availability = text(&row, "availability");
-        let mark = div()
-            .flex()
-            .items_center()
-            .gap(px(10.0 * s))
-            .flex_shrink_0()
-            // Catch up's list beside the card already marks the row.
-            .when(!look.in_catch_up, |mark| {
-                mark.child(
-                    div()
-                        .h(px(title_line * s))
-                        .flex()
-                        .items_center()
-                        .flex_shrink_0()
-                        .child(svg().path(icon).size(px(14.0 * s)).text_color(color)),
-                )
-            })
-            .when(!availability.is_empty(), |line| {
-                line.child(Self::status_availability_badge(&availability, p))
-            });
+        // Catch up's card has the mark and the chip on its own first line.
+        let word = super::inbox_statuses::suggestion_word(&row);
+        let mark = (!look.in_catch_up).then(|| {
+            let mark = Self::panel_mark(icon, color, &availability, p);
+            let rating = super::row_rest::rating_mark(
+                format!("dock-card-rating:{key}"),
+                &row,
+                px(14.0 * s),
+                p.foreground,
+                p.muted,
+                p.light,
+            );
+            if word.is_empty() && rating.is_none() {
+                return mark;
+            }
+            // Its rating and what it is about, beside its icon as on its row.
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0 * s))
+                .child(mark)
+                .children(rating)
+                .when(!word.is_empty(), |line| {
+                    line.child(
+                        div()
+                            .text_size(px(14.0 * s))
+                            .text_color(p.muted)
+                            .child(word),
+                    )
+                })
+                .into_any_element()
+        });
         let head = div()
             .flex()
+            .flex_col()
             .flex_shrink_0()
-            .items_start()
-            .gap(px(10.0 * s))
-            .when(!availability.is_empty(), |head| {
-                head.flex_col().gap(px(4.0 * s))
-            })
-            .when(!look.in_catch_up, |head| head.px(px(PANEL_PAD_X * s)))
+            .gap(px(4.0 * s))
+            .when(!look.in_catch_up, |head| head.px(px(CARD_PAD_X * s)))
             .pb(px(10.0 * s))
-            .when(!look.in_catch_up || !availability.is_empty(), |head| {
-                head.child(mark)
-            })
             .child(
                 div()
                     .id("dock-ask-title")
                     .role(gpui::Role::Heading)
-                    .when(!availability.is_empty(), |line| {
-                        line.w_full().flex_shrink_0()
-                    })
+                    .w_full()
+                    .flex_shrink_0()
                     .min_w_0()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(self.text_view_look(
@@ -154,8 +169,8 @@ impl NativeChatView {
                         &Value::Null,
                         p,
                         super::rich_markdown::TextLook {
-                            color: body,
-                            semibold: false,
+                            color: if look.in_catch_up { p.foreground } else { body },
+                            semibold: !look.in_catch_up,
                             size: title_size,
                             line_height: title_line,
                             arrow: true,
@@ -263,15 +278,76 @@ impl NativeChatView {
                 cx,
             )));
         }
+        // Which level asked, and the notice of "Stop asking in this chat" (approval_why.rs).
+        let why = self.approval_why(&row["approvalWhy"], &format!("dock-ask:{key}"), p, cx);
+        if let Some(why) = why {
+            let lead = if first_body { body_lead } else { 8.0 };
+            column = column.child(div().w_full().min_w_0().mt(px(lead * s)).child(why));
+            first_body = false;
+        }
+        // How often a suggestion came up, and in which thread last.
+        let found_by = text(&row, "foundBy");
+        if !found_by.is_empty() {
+            column = column.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .mt(px(if first_body { body_lead } else { 10.0 } * s))
+                    .text_color(p.muted)
+                    .child(found_by),
+            );
+            first_body = false;
+        }
+        if let Some(reports) = self.suggestion_reports(&key, &row["reports"], p, cx) {
+            column = column.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .mt(px(if first_body { body_lead } else { 10.0 } * s))
+                    .child(reports),
+            );
+            first_body = false;
+        }
+        // What the agent asked to have checked, under a small label of its own.
+        let what = text(&row["review"], "what");
+        if !what.is_empty() {
+            column = column.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .mt(px(if first_body { body_lead } else { 10.0 } * s))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0 * s))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(p.foreground)
+                            .child(text(&row["review"], "whatLabel")),
+                    )
+                    .child(self.ask_markdown(
+                        &format!("dock-ask-review:{key}"),
+                        &what,
+                        None,
+                        p.card_muted,
+                        PROSE_SIZE,
+                        PROSE_LINE_HEIGHT,
+                        p,
+                        cx,
+                    )),
+            );
+            first_body = false;
+        }
         let details_body = text(&row, "detailsBody");
-        let details_open = self.row_card_details_open(look, &key);
+        let details_open = self.for_agents_open(look, &key);
         if !details_body.is_empty() && details_open {
             column = column.child(
                 div()
                     .w_full()
                     .min_w_0()
                     .mt(px(if first_body { body_lead } else { 8.0 } * s))
-                    .child(self.status_details_box(
+                    .child(self.for_agents_box(
                         &key,
                         &details_body,
                         row["realDetailsBody"].as_str(),
@@ -396,61 +472,42 @@ impl NativeChatView {
             .filter(|_| !look.in_catch_up)
             .cloned()
             .unwrap_or_default();
-        let mut lead: Vec<AnyElement> = self
-            .item_pill_elements(
+        let stop = self.stop_asking_button(&row["approvalWhy"], &format!("dock-ask:{key}"), p, cx);
+        let mut lead: Vec<AnyElement> = stop.into_iter().collect();
+        lead.extend(
+            self.item_pill_elements(
                 &format!("dock-ask:{key}"),
                 &pills,
-                pill_fit(pill_widths(&pills, p, cx), PANEL_WIDTH / 2.0),
+                pill_fit(pill_widths(&pills, p, cx), CARD_WIDTH / 2.0),
                 p,
                 cx,
             )
             .into_iter()
-            .map(|pill| self.row_card_closes(look, pill, cx))
-            .collect();
+            .map(|pill| self.row_card_closes(look, pill, cx)),
+        );
         lead.extend(thread_chips.iter().enumerate().map(|(index, chip)| {
             let logo = self.work_thread_logo(chip, &format!("dock-ask:{key}:t{index}"), p, cx);
             self.row_card_closes(look, logo, cx)
         }));
-        if row["suggestion"].is_null() && row["statusAction"].is_object() {
+        // Catch up has the link in its bar's own Open (inbox_catch_up/bar.rs).
+        if row["suggestion"].is_null() && row["statusAction"].is_object() && !look.in_catch_up {
             if let Some(action_btn) = self.status_action_button(
                 &format!("dock-ask:{key}:action"),
                 &row["statusAction"],
-                look.in_catch_up.then_some("catchUpOpenLink"),
                 p,
                 cx,
             ) {
                 lead.push(action_btn);
             }
         }
-        // A coordinator's suggestion: Not now at the left, Reply and Do it at the right
-        // (suggestion_card.rs).
-        if row["suggestion"].is_object() {
+        // A suggestion: Dismiss and Later at the left, Reply and Queue it at the right
+        // (suggestion_card.rs). Catch up has all four itself: its bar's own Later, Dismiss and
+        // Reply, and Queue it in the numbered list over it.
+        if row["suggestion"].is_object() && !look.in_catch_up {
             (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);
         }
-        if !text(&row, "detailsBody").is_empty() {
-            let open = details_open;
-            let details = self
-                .tone_square_icon_button_with_key(
-                    gpui::SharedString::from(format!("status-details-toggle:{key}")),
-                    if open { "Hide details" } else { "Details" },
-                    super::work_actions::DETAILS_ICON,
-                    false,
-                    look.in_catch_up.then_some("catchUpDetails"),
-                    p,
-                )
-                .aria_expanded(open)
-                .on_click({
-                    let key = key.clone();
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_row_card_details(look, &key);
-                        cx.notify();
-                    })
-                })
-                .into_any_element();
-            buttons.insert(0, details);
-        }
         RowCardParts {
+            mark,
             head,
             column,
             has_body,

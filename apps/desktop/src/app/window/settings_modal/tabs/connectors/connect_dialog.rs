@@ -1,11 +1,11 @@
 //! The Connect app dialog (the Connectors page's Connect app): the services Ghostex knows, each
 //! with the way it recommends connecting it and "Added" once it is shared, then that way for the one picked: a browser sign-in to the
 //! service's own server under a name the user chooses, the GitHub CLI sign-in, Composio, Slack's
-//! two ways, or any server by its address. The list and each way come from gxserver
+//! own page, or any server by its address. The list and each way come from gxserver
 //! (`serverCatalog` in `/api/readConnectors`, server/src/connectors/servers/catalog.rs).
 //!
-//! CDXC:Connectors 2026-12-11 DECISION:
-//! User (Connectors Hub, Q1099) on Slack: "we just tell the user to connect their codex/antigravity/claude to their company using the slack connector from there. composio could also be a good option that's shared among many tools in case the user is able to install it on that slack workspace (if they are admin or can ask admin to accept for example and if they dont want to configure the slack connector multiple times)". So Slack's page shows exactly those two ways and no Ghostex Slack app.
+//! Slack's page is claude_slack.rs, with Composio under it (CDXC:Connectors 2026-12-28 DECISION in
+//! server/src/connectors/claude_slack/mod.rs).
 use super::super::super::fields::{
     ButtonVariant, SettingsDialogSpec, dialog_footer, settings_button, settings_dialog,
     settings_list_item_wrapped_with_icon, settings_text_input,
@@ -24,15 +24,14 @@ use gpui_component::input::InputState;
 use gpui_component::v_flex;
 use serde_json::Value;
 
-/// Claude's own connectors page, where a Claude login adds Slack (decision 4).
-const CLAUDE_CONNECTORS_URL: &str = "https://claude.ai/customize/connectors";
-
 pub(super) struct ConnectDialog {
     workspace: String,
     /// The service picked (a `serverCatalog` id); `None` shows the list.
     selected: Option<String>,
     name: Entity<InputState>,
     url: Entity<InputState>,
+    /// The address Slack sent the browser to (claude_slack.rs).
+    slack_address: Entity<InputState>,
     focus: FocusHandle,
 }
 
@@ -45,8 +44,14 @@ impl ConnectorsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Optional, like acme"));
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::app::window::native_modal_kit::tr_text(
+                "Optional, like acme",
+            ))
+        });
         let url = cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/mcp"));
+        let slack_address = cx
+            .new(|cx| InputState::new(window, cx).placeholder("http://localhost:3118/callback?…"));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         self.connect = Some(ConnectDialog {
@@ -54,6 +59,7 @@ impl ConnectorsTab {
             selected: service.map(str::to_string),
             name,
             url,
+            slack_address,
             focus,
         });
         cx.notify();
@@ -101,7 +107,10 @@ impl ConnectorsTab {
                 store.toast(
                     "error",
                     "Sign in to Composio first",
-                    &format!("Then choose Connect app to connect {name}."),
+                    &ghostex_i18n::tr_args(
+                        "Then choose Connect app to connect {name}.",
+                        &[("name", &name)],
+                    ),
                     cx,
                 )
             });
@@ -198,20 +207,32 @@ impl ConnectorsTab {
                 let has = |key: &str| row.is_some_and(|row| !list(row, key).is_empty());
                 let added = match path.as_str() {
                     "server" => has("connectionIds"),
-                    "composio" | "slack" => has("composioApps"),
+                    "composio" => has("composioApps"),
                     "gh" => row.is_some_and(|row| {
                         list(row, "sources").iter().any(|source| source == "gh")
                     }),
                     _ => false,
                 };
                 let another = added && path == "server";
+                let slack = path == "slack"
+                    && (has("composioApps")
+                        || self
+                            .connect
+                            .as_ref()
+                            .is_some_and(|dialog| self.claude_slack_connected(&dialog.workspace)));
                 let control = if added && !another {
                     super::look::trailing(p, "Added")
                 } else {
                     settings_button(
                         p,
                         SharedString::from(format!("connectors-connect-pick-{id}")),
-                        if another { "Add another" } else { "Connect" },
+                        if another {
+                            "Add another"
+                        } else if slack {
+                            "Manage"
+                        } else {
+                            "Connect"
+                        },
                         None,
                         ButtonVariant::Outline,
                         false,
@@ -270,6 +291,7 @@ impl ConnectorsTab {
         };
         let workspace = dialog.workspace.clone();
         let (name_input, url_input) = (dialog.name.clone(), dialog.url.clone());
+        let slack_address = dialog.slack_address.clone();
         let id = text(service, "id");
         let name = text(service, "name");
         let path = text(service, "path");
@@ -294,7 +316,9 @@ impl ConnectorsTab {
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child(label.to_string()),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            label.to_string(),
+                        )),
                 )
                 .child(input)
                 .into_any_element()
@@ -303,7 +327,7 @@ impl ConnectorsTab {
         let mut footer = vec![back];
         let title = match path.as_str() {
             "custom" => "Connect an MCP server".to_string(),
-            _ => format!("Connect {name}"),
+            _ => ghostex_i18n::tr_args("Connect {name}", &[("name", &name)]),
         };
         match path.as_str() {
             "server" | "custom" => {
@@ -324,9 +348,7 @@ impl ConnectorsTab {
                         .child(if path == "custom" {
                             "A name tells your connections apart, like acme or clients.".to_string()
                         } else {
-                            format!(
-                                "A name tells two {name} connections apart, like {name} · acme and {name} · clients."
-                            )
+                            ghostex_i18n::tr_args("A name tells two {name} connections apart, like {name} · acme and {name} · clients.", &[("name", &name)])
                         })
                         .into_any_element(),
                 );
@@ -338,7 +360,7 @@ impl ConnectorsTab {
                     if custom {
                         "Connect".to_string()
                     } else {
-                        format!("Sign in to {name}")
+                        ghostex_i18n::tr_args("Sign in to {name}", &[("name", &name)])
                     },
                     None,
                     ButtonVariant::Primary,
@@ -378,7 +400,9 @@ impl ConnectorsTab {
                                 .text_size(px(14.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child(title.to_string()),
+                                .child(crate::app::window::native_modal_kit::tr_text(
+                                    title.to_string(),
+                                )),
                         )
                         .child(
                             div()
@@ -390,25 +414,11 @@ impl ConnectorsTab {
                         .child(div().child(button))
                         .into_any_element()
                 };
-                body.push(option(
-                    "Each agent's own Slack connector",
-                    "In Claude, Codex or Antigravity, add Slack from that agent's own connectors and sign in with your company's Slack. Each agent keeps its own Slack, and Ghostex leaves Slack to it.",
-                    settings_button(
-                        p,
-                        "connectors-connect-slack-claude",
-                        "Open Claude's connectors",
-                        None,
-                        ButtonVariant::Outline,
-                        false,
-                        None,
-                        |page: &mut Self, _window, cx| page.open_url(CLAUDE_CONNECTORS_URL, cx),
-                        cx,
-                    ),
-                ));
+                body.push(self.claude_slack_rows(p, &workspace, &slack_address, window, cx));
                 let (slack_workspace, slack_app) = (workspace.clone(), app.clone());
                 body.push(option(
-                    "Composio, once for every agent",
-                    "If you are your Slack's admin, or your admin approves Composio's Slack app, connect Slack once and every agent in this workspace gets it.",
+                    "Every agent, through Composio",
+                    "Connect Slack once for Codex, Antigravity and the rest. Your Slack admin has to approve Composio's app.",
                     settings_button(
                         p,
                         "connectors-connect-slack-composio",

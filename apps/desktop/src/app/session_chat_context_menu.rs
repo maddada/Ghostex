@@ -2,12 +2,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
+use crate::support_logs;
+#[cfg(target_os = "windows")]
+use crate::windows_terminal_backend;
 
 mod remote_files;
-pub(crate) use remote_files::open_remote_source_file;
+pub(crate) use remote_files::{
+    gpui_chat_file_url_path, gpui_remote_chat_file_place, open_remote_source_file,
+};
 
 pub(crate) struct GpuiResolvedSessionChatFile {
     pub(crate) file_path: PathBuf,
@@ -26,12 +35,19 @@ pub(crate) enum GpuiSessionChatFileResolutionError {
     NotFile,
 }
 
+#[derive(Clone)]
 pub(crate) struct GpuiSessionChatFileResolutionContext {
     project_id: String,
     project_path: PathBuf,
     working_directory: Option<PathBuf>,
     /// Folders of files the chat's tool calls named, newest first (GitHub #1583).
     near_folders: Vec<PathBuf>,
+}
+
+impl GpuiSessionChatFileResolutionContext {
+    pub(crate) fn project_id(&self) -> &str {
+        &self.project_id
+    }
 }
 
 impl GpuiSessionChatFileResolutionContext {
@@ -54,25 +70,22 @@ impl GhostexGpuiApp {
         &mut self,
         session_id: TerminalSessionId,
     ) -> Result<GpuiSessionChatFileResolutionContext, GpuiSessionChatFileResolutionError> {
-        let Some(session_key) = self.local_workspace_key_for_shell_session(session_id) else {
+        // The chat's own project, which is not always the one Classic has on screen: Ghostex Flow
+        // shows chats of any of them.
+        let Some(GpuiWorkspaceTerminalSessionKey::Local(session_key)) =
+            self.workspace_terminal_key_for_shell_session(session_id)
+        else {
             return Err(GpuiSessionChatFileResolutionError::ProjectUnavailable);
         };
+        let project = ghostex_gx_core::ProjectKey::local(session_key.project_id.clone());
         let project_path = self
-            .latest_sidebar_project_snapshot
-            .as_ref()
-            .filter(|snapshot| {
-                snapshot
-                    .active_project_id
-                    .as_ref()
-                    .is_some_and(|project_id| project_id.0 == session_key.project_id)
-            })
-            .and_then(|snapshot| snapshot.in_memory_project_path.clone())
-            .or_else(|| {
-                self.extension_projects
-                    .get(&session_key.project_id)
-                    .and_then(|project| project.path.as_deref())
-                    .map(PathBuf::from)
-            })
+            .gx_store
+            .core
+            .presentation()
+            .project(&project)
+            .and_then(|project| project.path.as_deref())
+            .filter(|path| !path.trim().is_empty())
+            .map(PathBuf::from)
             .ok_or(GpuiSessionChatFileResolutionError::ProjectUnavailable)?;
         let working_directory = self
             .agents_terminal_runtime_sessions
@@ -200,7 +213,7 @@ pub(crate) fn resolve_session_chat_file(
     })
 }
 
-fn session_chat_file_resolution_error_message(
+pub(crate) fn session_chat_file_resolution_error_message(
     error: GpuiSessionChatFileResolutionError,
 ) -> &'static str {
     match error {

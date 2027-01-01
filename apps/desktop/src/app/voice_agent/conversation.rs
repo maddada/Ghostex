@@ -17,7 +17,9 @@ use super::focus::{
 };
 use super::memory::{VoiceMemory, VoiceMemoryState};
 use super::panel::VoicePanelWindow;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
+use crate::shared_settings;
 
 /// Whether this build has the Voice button.
 ///
@@ -130,6 +132,7 @@ pub(crate) enum VoiceRow {
 #[derive(Clone, Debug)]
 pub(crate) struct VoiceProblem {
     /// gxserver's error code (`noKey`, `badKey`, `providerUnavailable`, ...), or `microphone`,
+    /// `microphoneNotAllowed`,
     /// `connection`, `idle`, `outdated` for what the app itself noticed.
     pub(crate) code: String,
     pub(crate) message: String,
@@ -153,6 +156,11 @@ impl VoiceProblem {
     /// Whether this computer's Settings › Voice Agent is where the user fixes it.
     pub(crate) fn wants_settings(&self) -> bool {
         self.is_key() && !self.elsewhere
+    }
+
+    /// macOS refuses Ghostex the microphone: Allow is the way out, not starting again.
+    pub(crate) fn wants_microphone(&self) -> bool {
+        self.code == "microphoneNotAllowed"
     }
 
     /// Whether starting the same call again can work: not on a computer too old for it, nor on
@@ -619,7 +627,12 @@ impl GhostexGpuiApp {
                 }
                 self.end_voice_agent_link();
                 self.voice_agent.phase = VoicePhase::Ended;
-                self.voice_agent.problem = Some(VoiceProblem::new("microphone", error.message()));
+                let code = if error.refused_by_macos() {
+                    "microphoneNotAllowed"
+                } else {
+                    "microphone"
+                };
+                self.voice_agent.problem = Some(VoiceProblem::new(code, error.message()));
             }
             VoiceMessage::AudioDeviceChanged => {
                 let Some(link) = self.voice_agent.link.as_mut() else {

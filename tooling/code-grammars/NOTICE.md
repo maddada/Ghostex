@@ -18,4 +18,5 @@ tree-sitter grammars and their queries, unchanged:
 | PowerShell | tree-sitter-powershell 0.26.6 | MIT |
 
 The Kotlin highlight query and the PHP injection query are GPUI Kit's
-(gpui-component, Apache-2.0).
+(gpui-component, Apache-2.0). The C base highlight query for C++ is
+tree-sitter-c's (MIT).

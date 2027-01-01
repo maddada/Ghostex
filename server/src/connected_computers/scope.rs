@@ -15,6 +15,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     super::probe::ENDPOINT,
     // CDXC:FreeComputers 2026-12-23 DECISION: User (the page "Knowing which computers are free for agents"): your own connected computers with Agent access on may read whether this computer is in use, since when, and how much room it has; nothing says why, and nothing can be changed. A pair from before this refuses it and shows as "update to see this".
     crate::free_computers::READ_ENDPOINT,
+    // Which expiring limit resets this computer asked the user about, by a hash, and the answer, so
+    // an account saved on several computers gets one question (accounts/reset_asks/peers.rs).
+    crate::accounts::reset_asks::READ_ENDPOINT,
     "/api/listProjects",
     "/api/listRecentProjects",
     "/api/listSessions",
@@ -38,6 +41,7 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     "/api/createWorktreeSession",
     "/api/startSessionProvider",
     "/api/killSession",
+    "/api/closeSessions",
     "/api/sleepSession",
     "/api/wakeSession",
     "/api/reloadSessionAgent",
@@ -98,6 +102,12 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // That coordinator's gxserver reads the thread's card and wait here; this computer answers only
     // for a session a coordinator on the calling computer started (coordinators/remote_relay.rs).
     "/api/readRemoteThreadWait",
+    // That computer's gxserver reads and closes its own subworkers here (agents/subworker_links/
+    // remote.rs). Never relayed.
+    "/api/subworkerSessions",
+    // Reads and closes a finished worker here of a coordinator there (server/
+    // finished_worker_runtime.rs). Never relayed.
+    "/api/finishedWorkers",
     // Repoints `remoteCoordinatorThreadOf` on a session here when its coordinator computer moves
     // the remote thread link to another coordinator on that same computer. Never relayed.
     "/api/repointRemoteCoordinatorThread",
@@ -114,6 +124,13 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // The main computer for connectors serving this computer's agents' connector calls
     // (connectors/main_computer/). Only gxserver itself sends it: the relay never forwards it.
     "/api/connectorsRemote",
+    // An app outside Ghostex that the user let in on the other computer and gave projects here
+    // (outside_apps/visits.rs). Only gxserver itself sends it: the relay never forwards it.
+    crate::outside_apps::OUTSIDE_APP_CALL_ENDPOINT,
+    // The computer that made a Claude account's one-year token giving it to this one, taking it back
+    // and sending that account's usage (accounts/long_token/). Only gxserver itself sends it: the
+    // relay never forwards it.
+    crate::accounts::long_token::ENDPOINT,
     // The main computer for Media Gen serving keys, defaults, generations, and the unified gallery
     // (media/main_computer/). Only gxserver itself sends it: the relay never forwards it.
     "/api/mediaRemote",
@@ -129,11 +146,18 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // the project (id, folder or current name) and the new name, nothing that reaches a command
     // line; the folder and everything kept under the project id stay (route_http/projects.rs).
     "/api/renameProject",
+    // `ghostex project-icon --computer <name>`: that project's icon, and a look in its folder for a
+    // logo. The caller names a project and one of the known icons, or sends a small picture.
+    "/api/setProjectIcon",
+    "/api/findProjectIcon",
     // CDXC:Coordinators 2026-11-29: a coordinator here shows its thread's Live page there in its
     // own chat (the report checker reads the page by id) and `ghostex show --computer <name>
     // <path>` publishes a page file there (visual_pages/forward.rs). Reads only: a stored page, or
     // an absolute `.html` file prepared as `ghostex show` does.
     "/api/readVisualPage",
+    // The picture on that page's card, for a chat shown over the link (visual_pages/thumbnail.rs).
+    // A read by the page's unguessable id; storing one stays with that computer's own app.
+    "/api/readVisualPageThumbnail",
     // CDXC:Extensions 2026-12-04 DECISION:
     // User decision Q453 ("Keep --computer, add the owner check"): a linked computer may switch CLIProxyAPI and GBots here through --computer, only when relayed from its owner. `ghostex extensions builtin <id> [on|off] --computer <name>`: anyone the relay lets through reads the switches; a `set` changes one only when the relay vouches it came from the user there and the owner's app connected that computer here (`app_connected` in registry.rs, `may_switch_with` in machine_extensions.rs). A server link from `ghostex computers add` is refused: its card only asked to link the two computers' agents.
     crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT,
@@ -189,6 +213,12 @@ pub(crate) fn board_action(body: &serde_json::Value) -> bool {
                 | "move"
                 | "tag"
                 | "beingBuiltDrop"
+                // The Inbox's Review section (session_needs_you/review.rs).
+                | "approve"
+                | "undoApprove"
+                | "opened"
+                | "nothingToCheck"
+                | "check"
         )
     )
 }

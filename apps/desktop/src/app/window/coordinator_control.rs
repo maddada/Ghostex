@@ -8,6 +8,7 @@ use super::settings_modal::{
     rail, shell,
 };
 use crate::app::{gx_store::gx_rpc, model::GpuiRemoteGxserverRequestTarget};
+use ghostex_gx_chat_core::transcript::line_breaks::user_line_breaks;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
@@ -22,6 +23,8 @@ use gpui_component::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, rc::Rc};
+/// A text box grows up to this many lines, then it scrolls.
+const BOX_LINES: usize = 9;
 const TABS: [&str; 8] = [
     "Thread rules",
     "Goal & instructions",
@@ -32,13 +35,14 @@ const TABS: [&str; 8] = [
     "Tools & checks",
     "Preview",
 ];
-const CHECKS: [(&str, &str); 6] = [
+const CHECKS: [(&str, &str); 7] = [
     ("workItems", "Work items"),
     ("inboxAndPages", "Inbox and Live pages"),
     ("autoHeal", "Automatic recovery"),
     ("reminders", "Follow-up reminders"),
     ("replyLengthCheck", "Check reply length"),
     ("blockSubagents", "Keep work in Ghostex threads"),
+    ("stepLines", "Updates in the chat"),
 ];
 pub(crate) enum PanelAction {
     Close,
@@ -160,14 +164,25 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
         )
     } else {
         let trimmed = path.trim();
-        if trimmed.contains("standingRules") {
+        if trimmed.contains("sharedStandingRules") || trimmed.contains("standingRules") {
             if trimmed.ends_with("  id")
                 || trimmed.ends_with("  confirmTag")
+                || trimmed.ends_with("  confirmSessionId")
                 || trimmed.ends_with("  createdAt")
                 || trimmed.ends_with("  confirmedAt")
             {
                 return;
             }
+            let prefix_label = if trimmed.contains("sharedStandingRules") {
+                "Shared standing rule"
+            } else {
+                "Standing rule"
+            };
+            let source_key = if trimmed.contains("sharedStandingRules") {
+                "sharedStandingRules"
+            } else {
+                "standingRules"
+            };
             if trimmed.ends_with("  confirmed") {
                 if !a.is_boolean() || !b.is_boolean() {
                     return;
@@ -180,7 +195,7 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
                     }
                 };
                 let label = trimmed
-                    .replace("standingRules", "Standing rule")
+                    .replace(source_key, prefix_label)
                     .replace("  confirmed", " · Status");
                 out.push((label, fmt_status(a), fmt_status(b)));
                 return;
@@ -195,33 +210,49 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
                 }
             };
             let label = trimmed
-                .replace("standingRules", "Standing rule")
+                .replace(source_key, prefix_label)
                 .replace("  when", " · Trigger")
                 .replace("  text", " · Rule");
             out.push((label, fmt(a), fmt(b)));
             return;
         }
+        if trimmed.contains("sharedMemory") {
+            let label = trimmed.replace("sharedMemory", "Shared project memory");
+            out.push((label, summary(a), summary(b)));
+            return;
+        }
         let key = trimmed.trim_start_matches("config  ");
-        let label = if key == "freshChatRollover" {
-            "Fresh-chat rollover".to_string()
-        } else {
-            key.to_string()
-        };
-        let format_value = |value: &Value| {
-            if key == "freshChatRollover" && value.is_null() {
-                "Off (default)".to_string()
-            } else {
-                summary(value)
-            }
-        };
-        out.push((label, format_value(a), format_value(b)))
+        out.push((key.to_string(), summary(a), summary(b)))
     }
 }
+
+/// What tells one rule of a list from the others: a standing rule's id, or the task a thread rule
+/// is about, which no two share. `None` for any other list item.
+fn rule_key(item: &Value) -> Option<String> {
+    let id = item["id"].as_str().map(str::trim).unwrap_or_default();
+    if !id.is_empty() {
+        return Some(format!("id {id}"));
+    }
+    item.get("model")?;
+    let case = item["when"].as_str()?.trim().to_lowercase();
+    (!case.is_empty()).then(|| format!("when {case}"))
+}
+
+fn same_rule<'a>(list: &'a [Value], item: &Value) -> Option<&'a Value> {
+    let key = rule_key(item)?;
+    list.iter()
+        .find(|other| rule_key(other).as_ref() == Some(&key))
+}
+
+/// Picked together: a model belongs to its agent and an effort to its model.
+const ONE_PICK: [&str; 3] = ["agent", "model", "effort"];
 
 /// `draft` with what changed from `old` to `new` taken over wherever the user had not edited it.
 fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
     if let (Some(edited), Some(latest)) = (draft.as_object(), new.as_object()) {
         let keys: std::collections::BTreeSet<_> = edited.keys().chain(latest.keys()).collect();
+        let picked = ONE_PICK.iter().all(|k| edited.contains_key(*k))
+            && ONE_PICK.iter().any(|k| draft[*k] != old[*k]);
         return keys
             .into_iter()
             .filter(|k| match (edited.get(*k), old.get(k)) {
@@ -229,20 +260,80 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
                 (None, Some(_)) => false,
                 (mine, was) => mine != was || latest.contains_key(*k),
             })
-            .map(|k| (k.clone(), rebase(&old[k], &draft[k], &new[k])))
+            .map(|k| {
+                let merged = if picked && ONE_PICK.contains(&k.as_str()) {
+                    draft[k].clone()
+                } else {
+                    rebase(&old[k], &draft[k], &new[k])
+                };
+                (k.clone(), merged)
+            })
             .collect::<serde_json::Map<_, _>>()
             .into();
     }
-    if draft == old { new } else { draft }.clone()
+    if draft == old {
+        return new.clone();
+    }
+    // A list both changed: the user's, without what was taken out meanwhile and with what was added.
+    if let (Some(was), Some(mine), Some(latest)) =
+        (old.as_array(), draft.as_array(), new.as_array())
+    {
+        let kept = mine
+            .iter()
+            .filter(|item| {
+                latest.contains(item) || !was.contains(item) || same_rule(latest, item).is_some()
+            })
+            .map(
+                |item| match (same_rule(was, item), same_rule(latest, item)) {
+                    (Some(was), Some(latest)) => rebase(was, item, latest),
+                    _ => item.clone(),
+                },
+            );
+        // A rule the user removed or renamed stays that way.
+        let added = latest
+            .iter()
+            .filter(|item| {
+                !was.contains(item)
+                    && !mine.contains(item)
+                    && same_rule(was, item).is_none()
+                    && same_rule(mine, item).is_none()
+            })
+            .cloned();
+        return kept.chain(added).collect();
+    }
+    draft.clone()
 }
 
-/// "24 Dec, 14:05" on this computer's clock.
+/// Where the rule open at `edit` is once `before` became `now`; empty when it is gone.
+fn moved_edit(edit: &str, before: &Value, now: &Value) -> String {
+    let still = || {
+        now.pointer(edit)
+            .map_or(String::new(), |_| edit.to_string())
+    };
+    if !edit.starts_with("/config/rules/") {
+        return still();
+    }
+    let (Some(rule), Some(rules)) = (before.pointer(edit), now["config"]["rules"].as_array())
+    else {
+        return String::new();
+    };
+    let key = rule_key(rule);
+    rules
+        .iter()
+        .position(|other| other == rule)
+        .or_else(|| {
+            rules
+                .iter()
+                .position(|other| key.is_some() && rule_key(other) == key)
+        })
+        .map_or(String::new(), |index| format!("/config/rules/{index}"))
+}
+
+/// "24 Dec, 2:05 PM" on this computer's clock.
 fn change_time(at: &Value) -> String {
     chrono::DateTime::parse_from_rfc3339(at.as_str().unwrap_or_default())
         .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%-d %b, %H:%M")
-                .to_string()
+            crate::app::helpers::clock::moment(&at.with_timezone(&chrono::Local), "%-d %b, {time}")
         })
         .unwrap_or_default()
 }
@@ -278,10 +369,19 @@ fn change_detail(change: &Value) -> String {
 
 /// How often an open panel asks whether something changed.
 const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// Delay before showing a loading spinner on a cold open with no cached snapshot so fast loads
+/// never flash.
+const CONTROL_LOADING_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
+pub(crate) struct ControlPanelCacheHooks {
+    pub(crate) read_details_gen: Rc<dyn Fn(&App) -> u64>,
+    pub(crate) on_cache: Rc<dyn Fn(Value, bool, Option<u64>, &mut App)>,
+}
 
 pub(crate) struct ControlPanel {
     p: SettingsPalette,
     host: Host,
+    cache_hooks: Option<ControlPanelCacheHooks>,
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     ids: Value,
     initial: Option<Value>,
@@ -297,12 +397,16 @@ pub(crate) struct ControlPanel {
     edit: String,
     screen: &'static str,
     busy: bool,
+    pending_refresh: bool,
+    loading_visible: bool,
+    loading_timer_gen: u64,
     error: String,
     proposal: bool,
     aux: Value,
     inputs: HashMap<String, Entity<TextareaState>>,
     subscriptions: Vec<Subscription>,
     fields: fields::FieldStates,
+    effort_drag: Entity<EffortDrag>,
 }
 impl ControlPanel {
     pub(crate) fn new(
@@ -311,14 +415,27 @@ impl ControlPanel {
         remote: Option<GpuiRemoteGxserverRequestTarget>,
         ids: Value,
         initial: Option<Value>,
+        cached: Option<Value>,
+        cache_hooks: Option<ControlPanelCacheHooks>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let has_cache = cached.as_ref().is_some_and(Value::is_object);
+        let mut data = cached.filter(Value::is_object).unwrap_or(Value::Null);
+        if has_cache && let Some(d) = &initial {
+            data["draft"] = d.clone();
+        }
+        let draft = if has_cache {
+            data["draft"].clone()
+        } else {
+            Value::Null
+        };
         let mut this = Self {
             p: SettingsPalette::resolve(&p),
             host,
+            cache_hooks,
             remote,
             ids,
             initial,
@@ -328,22 +445,51 @@ impl ControlPanel {
             scroll: ScrollHandle::new(),
             last_page: [0, 3, 6],
             stacked: false,
-            data: Value::Null,
-            draft: Value::Null,
+            data,
+            draft,
             tab: 0,
             edit: String::new(),
             screen: "",
             busy: false,
+            pending_refresh: false,
+            loading_visible: false,
+            loading_timer_gen: 0,
             error: String::new(),
             proposal: false,
             aux: json!({"name":"","section":"","test":"fallback","preview":"Coordinator"}),
             inputs: HashMap::new(),
             subscriptions: vec![],
             fields: fields::FieldStates::default(),
+            effort_drag: EffortDrag::new(cx),
         };
-        this.request("read", cx);
+        if has_cache {
+            // Cached data renders immediately on frame 0; refresh quietly in the background while
+            // preserving any edits the user makes before the answer arrives.
+            this.refresh(cx);
+        } else {
+            this.schedule_loading_indicator(cx);
+            this.request("read", cx);
+        }
         this.watch(cx);
         this
+    }
+    fn schedule_loading_indicator(&mut self, cx: &mut Context<Self>) {
+        self.loading_timer_gen = self.loading_timer_gen.wrapping_add(1);
+        let timer_gen = self.loading_timer_gen;
+        self.loading_visible = false;
+        cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(CONTROL_LOADING_DELAY).await;
+            let _ = view.update(cx, |this, cx| {
+                if this.loading_timer_gen == timer_gen
+                    && !this.data.is_object()
+                    && this.error.is_empty()
+                {
+                    this.loading_visible = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
     /// Shows what the coordinator (or another device) changes while the panel is open. The user's
     /// unsaved edits stay (`rebase`).
@@ -382,21 +528,66 @@ impl ControlPanel {
         })
         .detach();
     }
+    /// CDXC:Coordinators 2026-12-26 WHY:
+    /// Call it only inside a spawned task, never while asking. It reads `GhostexGpuiApp`, and the panel's first read starts in `new`, while the app is being updated to open the window: reading it there panics and ends Ghostex.
+    fn read_details_gen(&self) -> Option<Rc<dyn Fn(&App) -> u64>> {
+        self.cache_hooks
+            .as_ref()
+            .map(|hooks| hooks.read_details_gen.clone())
+    }
+    fn missing_revision(&self) -> bool {
+        !self.fresh()
+            && self.data["revision"]
+                .as_str()
+                .is_none_or(|rev| rev.trim().is_empty())
+    }
     /// Reads the panel again and keeps the user's unsaved edits.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.missing_revision() {
+            self.error.clear();
+        }
         let remote = self.remote.clone();
         let mut ask = self.ids.clone();
         ask["op"] = json!("read");
         let seen = self.data["stamp"].clone();
+        let read_details_gen = self.read_details_gen();
         cx.spawn(async move |view, cx| {
-            let Ok(latest) = gx_rpc(remote, "/api/coordinatorControlPanel", ask).await else {
-                return;
-            };
+            let started_details_gen = read_details_gen.map(|read| cx.update(|cx| read(cx)));
+            let answer = gx_rpc(remote, "/api/coordinatorControlPanel", ask).await;
             let _ = view.update(cx, |this, cx| {
-                // Something the user started meanwhile brings its own answer.
-                if !this.busy && this.data["stamp"] == seen {
-                    this.take_latest(latest);
-                    cx.notify();
+                // If another user request (e.g. Preview) is in flight, defer a fresh read until
+                // it finishes so a cleared revision/stamp is never left stranded.
+                if this.busy {
+                    this.pending_refresh = true;
+                    return;
+                }
+                if this.data["stamp"] != seen {
+                    return;
+                }
+                match answer {
+                    Ok(latest) => {
+                        this.pending_refresh = false;
+                        this.error.clear();
+                        if let Some(hooks) = &this.cache_hooks {
+                            (hooks.on_cache)(latest.clone(), false, started_details_gen, cx);
+                        }
+                        let mut latest = latest;
+                        if this.fresh()
+                            && let Some(d) = &this.initial
+                        {
+                            latest["draft"] = d.clone();
+                        }
+                        this.take_latest(latest);
+                        cx.notify();
+                    }
+                    Err(e) => {
+                        // When cached data lacks a revision to save against, expose the refresh
+                        // failure so the user gets a draft-preserving Try again control.
+                        if this.missing_revision() {
+                            this.error = e.message;
+                            cx.notify();
+                        }
+                    }
                 }
             });
         })
@@ -408,16 +599,15 @@ impl ControlPanel {
         if self.proposal && !same_proposal {
             // The proposal under review was applied, dismissed or no longer needed.
             self.proposal = false;
-            self.draft = latest["draft"].clone();
+            // What the user edited on top of it stays.
+            self.draft = rebase(&self.data["pending"]["draft"], &before, &latest["draft"]);
             self.go("");
         } else if self.proposal && before == self.data["pending"]["draft"] {
             self.draft = latest["pending"]["draft"].clone();
         } else {
             self.draft = rebase(&self.data["draft"], &before, &latest["draft"]);
         }
-        if !self.edit.is_empty() && self.draft.pointer(&self.edit).is_none() {
-            self.edit.clear();
-        }
+        self.edit = moved_edit(&self.edit, &before, &self.draft);
         // A text box keeps its own copy: drop the ones whose text just changed.
         let draft = &self.draft;
         self.inputs
@@ -437,6 +627,9 @@ impl ControlPanel {
         if self.busy {
             return;
         }
+        if op == "save" && self.missing_revision() {
+            return;
+        }
         self.busy = true;
         self.error.clear();
         let mut q = self.ids.clone();
@@ -446,11 +639,20 @@ impl ControlPanel {
         q["draft"] = self.draft.clone();
         q["name"] = self.aux["name"].clone();
         q["number"] = self.aux["undo"].clone();
+        if op == "read" && !self.data.is_object() {
+            self.schedule_loading_indicator(cx);
+        }
         let remote = self.remote.clone();
+        let read_details_gen = self.read_details_gen();
         cx.spawn(async move |view, cx| {
+            let started_details_gen = read_details_gen.map(|read| cx.update(|cx| read(cx)));
             let res = gx_rpc(remote, "/api/coordinatorControlPanel", q).await;
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
+                this.loading_visible = false;
+                this.loading_timer_gen = this.loading_timer_gen.wrapping_add(1);
+                let mut closing = false;
+                let mut refresh_now = false;
                 match res {
                     Err(e) => {
                         this.error = e.message;
@@ -458,6 +660,10 @@ impl ControlPanel {
                     }
                     Ok(v) => match op {
                         "read" => {
+                            this.pending_refresh = false;
+                            if let Some(hooks) = &this.cache_hooks {
+                                (hooks.on_cache)(v.clone(), false, started_details_gen, cx);
+                            }
                             this.data = v;
                             if let Some(d) = &this.initial {
                                 this.data["draft"] = d.clone()
@@ -470,6 +676,17 @@ impl ControlPanel {
                         }
                         "dismiss" => {
                             this.data["pending"] = json!({});
+                            let has_stamp = v["stamp"].is_string();
+                            if has_stamp {
+                                this.data["stamp"] = v["stamp"].clone();
+                            } else {
+                                // Older server omitted `stamp`: keep existing stamp so `watch`
+                                // keeps polling, and trigger an immediate refresh.
+                                refresh_now = true;
+                            }
+                            if let Some(hooks) = &this.cache_hooks {
+                                (hooks.on_cache)(this.data.clone(), false, started_details_gen, cx);
+                            }
                             if this.proposal {
                                 this.draft = this.data["draft"].clone();
                                 this.proposal = false;
@@ -479,6 +696,9 @@ impl ControlPanel {
                         }
                         "saveProfile" => {
                             this.data["profiles"] = v["profiles"].clone();
+                            if let Some(hooks) = &this.cache_hooks {
+                                (hooks.on_cache)(this.data.clone(), false, started_details_gen, cx);
+                            }
                             this.draft["config"]["profile"] = json!(text(&this.aux["name"]).trim());
                             this.screen = "";
                             this.reset()
@@ -487,10 +707,42 @@ impl ControlPanel {
                             this.aux["guide"] = v["guide"].clone();
                             this.aux["worker"] = v["worker"].clone()
                         }
-                        "undo" => this.refresh(cx),
-                        "validate" => (this.host)(PanelAction::Launch(v["draft"].clone()), cx),
-                        _ => (this.host)(PanelAction::Close, cx),
+                        "undo" => refresh_now = true,
+                        "validate" => {
+                            closing = true;
+                            (this.host)(PanelAction::Launch(v["draft"].clone()), cx)
+                        }
+                        _ => {
+                            closing = true;
+                            if op == "save" && this.data.is_object() {
+                                this.data["pending"] = json!({});
+                                // Only cache the saved snapshot when the server returns the
+                                // canonical persisted draft + revision (including server-assigned
+                                // standing rule IDs). Against an older server that omits `draft`,
+                                // drop the cached entry so the next open loads canonical state
+                                // instead of risking editing an un-ID'd standing rule.
+                                if v["draft"].is_object() && v["revision"].is_string() {
+                                    this.data["draft"] = v["draft"].clone();
+                                    this.data["revision"] = v["revision"].clone();
+                                    this.data["stamp"] = if v["stamp"].is_string() {
+                                        v["stamp"].clone()
+                                    } else {
+                                        Value::Null
+                                    };
+                                    if let Some(hooks) = &this.cache_hooks {
+                                        (hooks.on_cache)(this.data.clone(), true, None, cx);
+                                    }
+                                } else if let Some(hooks) = &this.cache_hooks {
+                                    (hooks.on_cache)(Value::Null, true, None, cx);
+                                }
+                            }
+                            (this.host)(PanelAction::Close, cx)
+                        }
                     },
+                }
+                if !closing && (refresh_now || this.pending_refresh) {
+                    this.pending_refresh = false;
+                    this.refresh(cx);
                 }
                 cx.notify();
             });
@@ -508,7 +760,7 @@ impl ControlPanel {
         if !self.inputs.contains_key(path) {
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .auto_grow(2, 9)
+                    .auto_grow(2, BOX_LINES)
                     .default_value(default)
             });
             let key = path.to_string();
@@ -535,6 +787,7 @@ impl ControlPanel {
             &self.p,
             &self.inputs[path],
             64.,
+            BOX_LINES,
             false,
             self.busy,
             window,
@@ -546,6 +799,17 @@ impl ControlPanel {
         id: &'static str,
         label: &str,
         primary: bool,
+        f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.btn_disabled(id, label, primary, self.busy, f, cx)
+    }
+    fn btn_disabled(
+        &self,
+        id: &'static str,
+        label: &str,
+        primary: bool,
+        disabled: bool,
         f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -562,7 +826,7 @@ impl ControlPanel {
                 } else {
                     ButtonVariant::Outline
                 },
-                self.busy,
+                disabled,
                 None,
                 move |this, _, cx| {
                     f(this, cx);
@@ -676,6 +940,141 @@ impl ControlPanel {
         )
     }
 
+    /// The Effort row of a rule: Default leaves the level to the model, the slider sets one.
+    fn effort_row(
+        &mut self,
+        steps: Vec<EffortStep>,
+        value: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.p;
+        let current = steps.iter().position(|step| step.value == value);
+        let values: Vec<String> = steps.iter().map(|step| step.value.clone()).collect();
+        let panel = cx.weak_entity();
+        let slider = effort_slider(
+            "coordinator-rule-effort",
+            steps,
+            current,
+            value.clone(),
+            &self.effort_drag,
+            EffortLook {
+                text: hsla(p.foreground),
+                muted: hsla(p.muted),
+                ink: gpui::rgb(if p.light { 0x000000 } else { 0xffffff }).into(),
+                scale: 1.0,
+                disabled: self.busy,
+                takes_focus: true,
+            },
+            Rc::new(move |index, _, _, cx| {
+                let Some(value) = values.get(index).cloned() else {
+                    return;
+                };
+                let _ = panel.update(cx, |this, cx| this.set_rule_effort(value, cx));
+            }),
+            w,
+            cx,
+        );
+        let default = h_flex().flex_shrink_0().child(fields::settings_button(
+            &p,
+            "coordinator-rule-effort-default",
+            "Default".to_string(),
+            None,
+            if value.is_empty() {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Outline
+            },
+            self.busy,
+            None,
+            |this: &mut Self, _, cx| this.set_rule_effort(String::new(), cx),
+            cx,
+        ));
+        let control = h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .when(!self.stacked, |d| d.w(px(fields::CONTROL_LANE_WIDTH)))
+            .child(default)
+            .child(slider);
+        fields::editor_row(
+            &self.p,
+            "effort",
+            RowSpec::new("Effort").stacked(self.stacked),
+            control.into_any_element(),
+        )
+    }
+
+    fn set_rule_effort(&mut self, value: String, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        if let Some(rule) = self.draft.pointer_mut(&self.edit) {
+            rule["effort"] = json!(value);
+        }
+        self.reset();
+        cx.notify();
+    }
+
+    /// The Computer row of a rule: the app's computer dropdown, with the choices that are no single
+    /// computer first.
+    fn computer_row(
+        &mut self,
+        inherit: bool,
+        value: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.p;
+        let mut options: Vec<_> = self
+            .machines(inherit)
+            .into_iter()
+            .map(|(id, name)| {
+                let mut option = fields::ComputerOption::choice(id, name);
+                let known = pick(&self.data["computers"]["rows"], "id", &json!(option.id));
+                option.icon = (!known.is_null())
+                    .then(|| crate::app::gx_chat::session_directory::place_icon(&option.id));
+                option
+            })
+            .collect();
+        if !options.iter().any(|option| option.id == value) {
+            options.push(fields::ComputerOption::choice(
+                value.clone(),
+                format!("{value} · unavailable"),
+            ));
+        }
+        let trigger = fields::computer_dropdown(
+            &p,
+            "coordinator-rule-computer",
+            options,
+            &value,
+            fields::ComputerDropdownLook {
+                disabled: self.busy.into(),
+                ..fields::ComputerDropdownLook::fill()
+            },
+            |this: &mut Self, value, _, cx| {
+                if let Some(rule) = this.draft.pointer_mut(&this.edit) {
+                    rule["computer"] = json!(value);
+                }
+                this.reset();
+                cx.notify()
+            },
+            w,
+            cx,
+        );
+        let control = div()
+            .w_full()
+            .min_w_0()
+            .when(!self.stacked, |d| d.w(px(fields::CONTROL_LANE_WIDTH)))
+            .child(trigger);
+        fields::editor_row(
+            &p,
+            "computer",
+            RowSpec::new("Computer").stacked(self.stacked),
+            control.into_any_element(),
+        )
+    }
+
     fn machines(&self, inherit: bool) -> Choices {
         let m = &self.data["computers"];
         let name = |v: &Value| {
@@ -782,9 +1181,12 @@ impl ControlPanel {
                 .child(self.btn("list", "Back to rules", false, |t, _| t.go(""), cx))
                 .into_any_element();
         }
-        if !self.edit.is_empty() {
+        // A path the draft no longer has draws the list of rules.
+        let edited = (!self.edit.is_empty())
+            .then(|| self.draft.pointer(&self.edit).cloned())
+            .flatten();
+        if let Some(r) = edited {
             let fallback = self.edit.ends_with("fallback");
-            let r = self.draft.pointer(&self.edit).unwrap().clone();
             let i = self
                 .edit
                 .rsplit('/')
@@ -828,34 +1230,18 @@ impl ControlPanel {
                 );
                 picks.push(self.option_row("model", "Model", opts, text(&r["model"]), w, cx));
                 if !rows(&m["efforts"]).is_empty() {
-                    let mut opts = vec![("".into(), "Model default".into())];
-                    opts.extend(
-                        rows(&m["efforts"])
-                            .iter()
-                            .map(|v| (text(&v["value"]), text(&v["label"]))),
-                    );
-                    picks.push(self.option_row(
-                        "effort",
-                        "Effort",
-                        opts,
-                        text(&r["effort"]),
-                        w,
-                        cx,
-                    ));
+                    let steps = rows(&m["efforts"])
+                        .iter()
+                        .map(|v| EffortStep::plain(text(&v["value"]), text(&v["label"])))
+                        .collect();
+                    picks.push(self.effort_row(steps, text(&r["effort"]), w, cx));
                 }
             }
             let mut machine = text(&r["computer"]);
             if fallback && machine.is_empty() {
                 machine = "default".into()
             }
-            picks.push(self.option_row(
-                "computer",
-                "Computer",
-                self.machines(!fallback),
-                machine,
-                w,
-                cx,
-            ));
+            picks.push(self.computer_row(!fallback, machine, w, cx));
             body=body.children(fields::settings_section(&p,"",None,None,picks)).child(self.note("Default follows this coordinator. Main follows Ghostex. A pinned computer stays fixed."));
             let mut actions = h_flex().flex_wrap().gap_2();
             if !fallback {
@@ -999,7 +1385,9 @@ impl ControlPanel {
             "review" => {
                 let mut diff=vec![];
                 changes("",&self.data["draft"],&self.draft,&mut diff);
-                body=body.child(self.note(if self.proposal{"Proposed by your coordinator. Nothing has been applied."}else{"Only this coordinator will change."}));
+                let touches_shared = self.draft["sharedMemory"] != self.data["draft"]["sharedMemory"]
+                    || self.draft["sharedStandingRules"] != self.data["draft"]["sharedStandingRules"];
+                body=body.child(self.note(if self.proposal{"Proposed by your coordinator. Nothing has been applied."}else if touches_shared{"Shared items apply to every coordinator in this project; other changes apply only to this coordinator."}else{"Only this coordinator will change."}));
                 for (k,a,b) in diff{
                     body=body.child(v_flex().rounded_md().bg(hsla(p.raised)).p_3().gap_1().child(k)
                        .child(self.note(format!("Before   {a}")))
@@ -1034,9 +1422,186 @@ impl ControlPanel {
             2 => {
                 // CDXC:Coordinators 2026-12-13 DECISION (W181, Live page `7b9c504139d87808eceab3da55adc9a1`):
                 // Standing rules live inside the existing Memory page (zero new Control panel tab).
-                body = body.child(self.note(
-                    "Private to this coordinator. Profiles never include standing rules or memory.",
-                ));
+                // CDXC:Coordinators 2026-12-27 MEM-1: Project-shared rules and memory sit above
+                // this coordinator's private rules and memory so every coordinator in the project
+                // inherits shared project rules automatically.
+                let supports_shared = self.data["draft"].get("sharedMemory").is_some()
+                    || self.data["draft"].get("sharedStandingRules").is_some();
+                body = body.child(self.note(if supports_shared {
+                    "Shared items apply to every coordinator in this project. Items below stay private to this coordinator. Profiles never include standing rules or memory."
+                } else {
+                    "Standing rules and memory notes stay private to this coordinator. Profiles never include standing rules or memory."
+                }));
+
+                // ---- Shared across this project (only when server supports shared project memory/rules) ----
+                if supports_shared {
+                    let mut shared_rule_rows = Vec::new();
+                    for (i, r) in rows(&self.draft["sharedStandingRules"].clone())
+                        .iter()
+                        .enumerate()
+                    {
+                        let when_key = r["when"].as_str().unwrap_or("always").to_string();
+                        let pending = r["confirmed"] == false;
+                        let input = self.field(
+                            &format!("/sharedStandingRules/{i}/text"),
+                            text(&r["text"]),
+                            w,
+                            cx,
+                        );
+                        let trigger_btn = fields::settings_button(
+                            &p,
+                            ("psr-when", i),
+                            format!("When: {}", trigger_label(&when_key)),
+                            None,
+                            ButtonVariant::Outline,
+                            self.busy,
+                            None,
+                            move |t: &mut Self, _, cx| {
+                                if let Some(arr) = t.draft["sharedStandingRules"].as_array_mut() {
+                                    if let Some(obj) = arr.get_mut(i).and_then(Value::as_object_mut)
+                                    {
+                                        let cur = obj
+                                            .get("when")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("always");
+                                        obj.insert("when".to_string(), json!(next_trigger(cur)));
+                                    }
+                                }
+                                cx.notify();
+                            },
+                            cx,
+                        );
+                        let remove = fields::settings_icon_button(
+                            &p,
+                            ("delete-shared-rule", i),
+                            fields::icon::TRASH,
+                            16.,
+                            32.,
+                            ButtonVariant::Ghost,
+                            Some("Remove shared standing rule".into()),
+                            self.busy,
+                            move |t: &mut Self, _, cx| {
+                                if let Some(arr) = t.draft["sharedStandingRules"].as_array_mut() {
+                                    if i < arr.len() {
+                                        arr.remove(i);
+                                    }
+                                }
+                                t.reset();
+                                cx.notify();
+                            },
+                            cx,
+                        );
+                        let header = h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(h_flex().items_center().gap_2().child(trigger_btn).when(
+                                pending,
+                                |d| {
+                                    d.child(
+                                        div()
+                                            .rounded_sm()
+                                            .bg(hsla(p.raised))
+                                            .border_1()
+                                            .border_color(hsla(p.hairline))
+                                            .px_2()
+                                            .py(px(2.))
+                                            .text_size(px(11.))
+                                            .text_color(hsla(p.muted))
+                                            .child("Pending confirm"),
+                                    )
+                                },
+                            ))
+                            .child(remove);
+                        shared_rule_rows.push(fields::card_inset(
+                            v_flex().w_full().gap_2().child(header).child(input),
+                        ));
+                    }
+                    body = body.children(fields::settings_section(
+                        &p,
+                        "Shared across this project · Standing rules",
+                        None,
+                        None,
+                        shared_rule_rows,
+                    ));
+                    body = body.child(self.btn(
+                        "add-shared-rule",
+                        "+ Add shared standing rule",
+                        false,
+                        |t, _| {
+                            if !t.draft["sharedStandingRules"].is_array() {
+                                t.draft["sharedStandingRules"] = json!([]);
+                            }
+                            t.draft["sharedStandingRules"]
+                                .as_array_mut()
+                                .unwrap()
+                                .push(json!({
+                                    "id": "",
+                                    "when": "always",
+                                    "text": "",
+                                    "confirmed": true,
+                                }));
+                        },
+                        cx,
+                    ));
+
+                    let mut shared_notes = Vec::new();
+                    for (i, v) in rows(&self.draft["sharedMemory"].clone()).iter().enumerate() {
+                        let input = self.field(&format!("/sharedMemory/{i}"), text(v), w, cx);
+                        let remove = fields::settings_icon_button(
+                            &p,
+                            ("delete-shared-note", i),
+                            fields::icon::TRASH,
+                            16.,
+                            32.,
+                            ButtonVariant::Ghost,
+                            Some("Remove shared memory".into()),
+                            self.busy,
+                            move |t: &mut Self, _, cx| {
+                                if let Some(arr) = t.draft["sharedMemory"].as_array_mut() {
+                                    if i < arr.len() {
+                                        arr.remove(i);
+                                    }
+                                }
+                                t.reset();
+                                cx.notify()
+                            },
+                            cx,
+                        );
+                        shared_notes.push(fields::card_inset(
+                            h_flex()
+                                .w_full()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().child(input))
+                                .child(remove),
+                        ));
+                    }
+                    body = body.children(fields::settings_section(
+                        &p,
+                        "Shared across this project · Memory notes",
+                        None,
+                        None,
+                        shared_notes,
+                    ));
+                    body = body.child(self.btn(
+                        "shared-note",
+                        "+ Add shared memory",
+                        false,
+                        |t, _| {
+                            if !t.draft["sharedMemory"].is_array() {
+                                t.draft["sharedMemory"] = json!([]);
+                            }
+                            t.draft["sharedMemory"]
+                                .as_array_mut()
+                                .unwrap()
+                                .push(json!(""));
+                        },
+                        cx,
+                    ));
+                }
+
+                // ---- This coordinator ----
                 let mut rule_rows = Vec::new();
                 for (i, r) in rows(&self.draft["standingRules"].clone())
                     .iter()
@@ -1115,7 +1680,7 @@ impl ControlPanel {
                 }
                 body = body.children(fields::settings_section(
                     &p,
-                    "Standing rules",
+                    "This coordinator · Standing rules",
                     None,
                     None,
                     rule_rows,
@@ -1171,7 +1736,7 @@ impl ControlPanel {
                 }
                 body = body.children(fields::settings_section(
                     &p,
-                    "Memory notes",
+                    "This coordinator · Memory notes",
                     None,
                     None,
                     notes,
@@ -1301,7 +1866,11 @@ impl ControlPanel {
             4 => {
                 body = body
                     .child(self.note("Required start instruction"))
-                    .child(text(&d["firstLine"]));
+                    .child(MarkdownBox::new(
+                        "control-first-line",
+                        text(&d["firstLine"]),
+                        &p,
+                    ));
                 if self.fresh() {
                     body = body
                         .child("First request · sent before the text in chat")
@@ -1316,7 +1885,16 @@ impl ControlPanel {
                         .child(
                             self.note("Already sent. Edit standing instructions for future work."),
                         )
-                        .child(text(&self.draft["firstRequest"]))
+                        .child(
+                            MarkdownBox::new(
+                                "control-first-request",
+                                text(&self.draft["firstRequest"]),
+                                &p,
+                            )
+                            .typed()
+                            .framed()
+                            .scrolls_within(360.),
+                        )
                 }
             }
             5 => {
@@ -1341,7 +1919,8 @@ impl ControlPanel {
             }
             6 => {
                 let mut checks = Vec::new();
-                for (k, label) in CHECKS {
+                // A computer on an older version refuses a switch it doesn't know.
+                for (k, label) in CHECKS.into_iter().filter(|(k, _)| !d[*k].is_null()) {
                     let value = if c[k].is_null() {
                         "inherit"
                     } else if c[k] == true {
@@ -1363,47 +1942,6 @@ impl ControlPanel {
                     ));
                 }
                 body = body.children(fields::settings_section(&p, "", None, None, checks));
-                let default_rollover = d["freshChatRollover"].as_bool().unwrap_or(false);
-                let rollover_on = effective(&c, &d, "freshChatRollover")
-                    .as_bool()
-                    .unwrap_or(false);
-                let next_rollover = !rollover_on;
-                let rollover_switch = fields::SwitchControl::new(
-                    gpui::ElementId::Name("fresh-chat-rollover".into()),
-                    "Fresh-chat rollover".into(),
-                    rollover_on,
-                    None,
-                    fields::settings_switch(&p, rollover_on, false),
-                    Some(bind_press(cx, move |this: &mut Self, _, cx| {
-                        this.draft["config"]["freshChatRollover"] =
-                            if next_rollover == default_rollover {
-                                Value::Null
-                            } else {
-                                json!(next_rollover)
-                            };
-                        this.reset();
-                        cx.notify();
-                    })),
-                );
-                let rollover_row = fields::editor_switch_row(
-                    &p,
-                    "fresh-chat-rollover",
-                    RowSpec::new("Fresh-chat rollover")
-                        .experimental()
-                        .always_show_info()
-                        .description(
-                            "When this coordinator's chat gets long, it starts a fresh one instead of compacting. The fresh chat gets your last 15 or so messages, the open work items and its rules. Your earlier chat stays above a thin line, so you can still scroll up to it.\n\nWhy: compacting makes the agent read the whole chat again and write a summary of it. A fresh chat skips that, so it's faster, uses less of your plan and starts out small. If it can't start one, it compacts as usual. Off by default.",
-                        )
-                        .stacked(self.stacked),
-                    rollover_switch,
-                );
-                body = body.children(fields::settings_section(
-                    &p,
-                    "Experimental",
-                    None,
-                    None,
-                    vec![rollover_row],
-                ));
                 let mut recent = Vec::new();
                 for change in rows(&self.data["changes"].clone()) {
                     let number = change["number"].clone();
@@ -1452,13 +1990,26 @@ impl ControlPanel {
                     w,
                     cx,
                 ));
-                if self.aux["preview"] == "Worker" {
-                    body = body.child(text(&self.aux["worker"]))
+                let (id, shown) = if self.aux["preview"] == "Worker" {
+                    ("control-preview-worker", text(&self.aux["worker"]))
                 } else {
-                    body = body
-                        .child(text(&self.draft["goal"]))
-                        .child(text(&self.draft["instructions"]))
-                        .child(text(&self.aux["guide"]))
+                    let parts = [
+                        user_line_breaks(&text(&self.draft["goal"])),
+                        user_line_breaks(&text(&self.draft["instructions"])),
+                        text(&self.aux["guide"]),
+                    ];
+                    let parts: Vec<_> = parts.iter().map(|part| part.trim()).collect();
+                    ("control-preview-coordinator", parts.join("\n\n"))
+                };
+                if !shown.trim().is_empty() {
+                    // What the dialog keeps around the box: its header, this page's title and
+                    // picker, and the footer.
+                    let room = f32::from(w.viewport_size().height) - 236.;
+                    body = body.child(
+                        MarkdownBox::new(id, shown.trim().to_string(), &p)
+                            .framed()
+                            .scrolls_within(room.max(180.)),
+                    )
                 }
             }
         }
@@ -1483,7 +2034,11 @@ impl ModalCornerClose for ControlPanel {
 }
 
 const GROUPS: [(&str, &str, std::ops::Range<usize>); 3] = [
-    ("Coordinator", "titlebar/coordinator-crown.svg", 0..3),
+    (
+        "Coordinator",
+        ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
+        0..3,
+    ),
     ("Instructions", "modals/settings/book.svg", 3..6),
     ("Advanced", "modals/settings/settings.svg", 6..8),
 ];
@@ -1539,8 +2094,10 @@ impl ControlPanel {
 
     fn page_label(&self, index: usize) -> String {
         if index == 2 {
-            let count =
-                rows(&self.draft["memory"]).len() + rows(&self.draft["standingRules"]).len();
+            let count = rows(&self.draft["sharedMemory"]).len()
+                + rows(&self.draft["sharedStandingRules"]).len()
+                + rows(&self.draft["memory"]).len()
+                + rows(&self.draft["standingRules"]).len();
             if count > 0 {
                 return format!("Memory ({count})");
             }
@@ -1553,6 +2110,7 @@ impl ControlPanel {
     fn navigation(&self, cx: &Context<Self>) -> AnyElement {
         let mut groups = Vec::new();
         let mut pages = Vec::new();
+        let mut open = None;
         for (i, (title, icon, range)) in GROUPS.into_iter().enumerate() {
             let selected = range.contains(&self.tab);
             groups.push(rail::rail_group(
@@ -1563,12 +2121,13 @@ impl ControlPanel {
                 icon,
                 selected,
                 None,
+                false,
                 bind_press(cx, move |panel, _, cx| {
                     panel.navigate(panel.last_page[i], cx)
                 }),
             ));
             if selected {
-                pages.push(rail::rail_heading(&self.p, title));
+                open = Some(ghostex_i18n::tr(title).into());
                 for index in range {
                     pages.push(
                         rail::rail_page(
@@ -1585,7 +2144,7 @@ impl ControlPanel {
                 }
             }
         }
-        rail::rail_columns(&self.p, groups, pages, true, &self.groups, &self.pages)
+        rail::rail_columns(&self.p, groups, pages, open, &self.groups, &self.pages)
     }
 }
 
@@ -1692,6 +2251,8 @@ impl Render for ControlPanel {
                         |t, _| {
                             t.draft = t.data["pending"]["draft"].clone();
                             t.proposal = true;
+                            // The rule that was open may not exist in the proposal.
+                            t.edit.clear();
                             t.go("review")
                         },
                         cx,
@@ -1733,9 +2294,10 @@ impl Render for ControlPanel {
 
             content = content.child(self.editor(w, cx));
             if self.screen == "review" {
+                let waiting_for_revision = self.missing_revision();
                 footer = footer
                     .child(self.btn("back-review", "Back", false, |t, _| t.go(""), cx))
-                    .child(self.btn(
+                    .child(self.btn_disabled(
                         "apply",
                         if self.fresh() {
                             "Use for launch"
@@ -1743,6 +2305,7 @@ impl Render for ControlPanel {
                             "Apply changes"
                         },
                         true,
+                        self.busy || waiting_for_revision,
                         |t, cx| t.request(if t.fresh() { "validate" } else { "save" }, cx),
                         cx,
                     ))
@@ -1779,9 +2342,33 @@ impl Render for ControlPanel {
                     cx,
                 ))
             }
+        } else {
+            if self.loading_visible && self.error.is_empty() {
+                content = content.child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap(px(8.0))
+                        .py(px(8.0))
+                        .child(modal_spinner(p.muted))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(hsla(p.muted))
+                                .child("Loading Control panel…"),
+                        ),
+                );
+            }
+            footer = footer.child(self.btn(
+                "close",
+                "Close",
+                false,
+                |t, cx| (t.host)(PanelAction::Close, cx),
+                cx,
+            ));
         }
 
-        let status = if self.busy {
+        let status = if self.busy && (self.data.is_object() || self.loading_visible) {
             "Working…"
         } else if self.fresh() {
             "New coordinator"
@@ -1813,18 +2400,33 @@ impl Render for ControlPanel {
                                 self.error.clone(),
                             )),
                     )
-                    .child(self.btn(
-                        "reload",
-                        "Discard and reload",
-                        false,
-                        |t, cx| t.request("read", cx),
-                        cx,
-                    )),
+                    .child(if self.missing_revision() {
+                        self.btn("reload", "Try again", false, |t, cx| t.refresh(cx), cx)
+                    } else {
+                        self.btn(
+                            "reload",
+                            if self.data.is_object() {
+                                "Discard and reload"
+                            } else {
+                                "Try again"
+                            },
+                            false,
+                            |t, cx| t.request("read", cx),
+                            cx,
+                        )
+                    }),
             );
         }
         let messages = column().child(top);
+        let supports_shared = self.data["draft"].get("sharedMemory").is_some()
+            || self.data["draft"].get("sharedStandingRules").is_some();
+        let touches_shared = supports_shared
+            && (self.draft["sharedMemory"] != self.data["draft"]["sharedMemory"]
+                || self.draft["sharedStandingRules"] != self.data["draft"]["sharedStandingRules"]);
         let footnote = if self.fresh() {
             "Applies when you start this coordinator."
+        } else if supports_shared && (touches_shared || self.tab == 2) {
+            "Shared items apply to the project · Active work continues."
         } else {
             "This coordinator only · Active work continues."
         };
@@ -1874,5 +2476,68 @@ impl Render for ControlPanel {
                 }
             }))
             .child(shell::settings_layout(nav, fixed.child(body).child(bottom)))
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+    use std::cell::Cell;
+
+    /// Stands in for `GhostexGpuiApp`, which owns the counter the panel reads.
+    struct Owner {
+        details_gen: u64,
+    }
+
+    /// Opens the panel the way the app does, inside its own update, and returns what the panel's
+    /// first read saw. Without a snapshot it reads through `request`, with one through `refresh`.
+    fn open_from_inside_an_update(cached: Option<Value>, cx: &mut TestAppContext) -> Option<u64> {
+        cx.update(gpui_component::init);
+        let owner = cx.new(|_| Owner { details_gen: 7 });
+        let seen: Rc<Cell<Option<u64>>> = Rc::default();
+        let hooks = ControlPanelCacheHooks {
+            read_details_gen: {
+                let (owner, seen) = (owner.clone(), seen.clone());
+                Rc::new(move |cx| {
+                    let details_gen = owner.read(cx).details_gen;
+                    seen.set(Some(details_gen));
+                    details_gen
+                })
+            },
+            on_cache: Rc::new(|_, _, _, _| {}),
+        };
+        owner.update(cx, |_, cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| {
+                    ControlPanel::new(
+                        ModalPalette::resolve(false, None),
+                        Rc::new(|_, _| {}),
+                        None,
+                        json!({ "projectId": "Ptest", "sessionId": "Gtest" }),
+                        None,
+                        cached,
+                        Some(hooks),
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .expect("the panel's window");
+        });
+        // One step at a time: the read itself needs a gxserver, which a test does not have.
+        while seen.get().is_none() && cx.executor().tick() {}
+        seen.get()
+    }
+
+    #[gpui::test]
+    fn the_first_open_reads_the_app_only_after_its_update(cx: &mut TestAppContext) {
+        assert_eq!(open_from_inside_an_update(None, cx), Some(7));
+    }
+
+    #[gpui::test]
+    fn a_second_open_reads_the_app_only_after_its_update(cx: &mut TestAppContext) {
+        let snapshot = json!({ "draft": {}, "revision": "1", "stamp": "1" });
+        assert_eq!(open_from_inside_an_update(Some(snapshot), cx), Some(7));
     }
 }

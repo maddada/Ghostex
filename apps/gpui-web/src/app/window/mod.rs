@@ -12,12 +12,18 @@ pub(crate) mod create_linear_ticket_modal;
 pub(crate) mod create_worktree_modal;
 pub(crate) mod delayed_send_modal;
 pub(crate) mod delete_worktree_modal;
+pub(crate) mod easy_fallback;
+pub(crate) mod edit_project_modal;
 pub(crate) mod export_transcript_modal;
 pub(crate) mod feedback_modal;
 pub(crate) mod find_prompts;
+pub(crate) mod flow_hello_modal;
 pub(crate) mod frosted_host;
 pub(crate) mod gbot_settings_modal;
 pub(crate) mod gbot_team_modal;
+pub(crate) mod hex_setup_modal;
+pub(crate) mod hey_ghostex_setup_modal;
+pub(crate) mod menu_press;
 pub(crate) mod modal_popover_host;
 pub(crate) mod modal_window_frame;
 pub(crate) mod native_modal_kit;
@@ -31,10 +37,10 @@ pub(crate) mod page_controls;
 pub(crate) mod popup_dismissal;
 pub(crate) mod popup_frame;
 pub(crate) mod quick_access;
+pub(crate) mod remove_getting_started_modal;
 pub(crate) mod rename_session_modal;
 pub(crate) mod rename_worktree_modal;
 pub(crate) mod round_close_button;
-pub(crate) mod session_handoff_modal;
 pub(crate) mod session_note_modal;
 pub(crate) mod settings_modal;
 pub(crate) mod snooze_picker;
@@ -42,6 +48,7 @@ pub(crate) mod text_field_menu;
 pub(crate) mod toast;
 pub(crate) mod work_link_picker_modal;
 
+pub(crate) use super::helpers::window_art_style;
 pub(crate) use add_session_link_modal::*;
 pub(crate) use agent_hooks_required_modal::*;
 pub(crate) use agent_update_password_modal::*;
@@ -53,11 +60,15 @@ pub(crate) use create_linear_ticket_modal::*;
 pub(crate) use create_worktree_modal::*;
 pub(crate) use delayed_send_modal::*;
 pub(crate) use delete_worktree_modal::*;
+pub(crate) use edit_project_modal::*;
 pub(crate) use export_transcript_modal::*;
 pub(crate) use feedback_modal::*;
 pub(crate) use find_prompts::*;
+pub(crate) use flow_hello_modal::*;
 pub(crate) use gbot_settings_modal::*;
 pub(crate) use gbot_team_modal::*;
+pub(crate) use hex_setup_modal::*;
+pub(crate) use hey_ghostex_setup_modal::*;
 pub(crate) use modal_window_frame::*;
 pub(crate) use native_modal_kit::*;
 pub(crate) use native_mode_intro_modal::*;
@@ -66,7 +77,6 @@ pub(crate) use new_coordinator_modal::*;
 pub(crate) use new_gbot_modal::*;
 pub(crate) use rename_session_modal::*;
 pub(crate) use rename_worktree_modal::*;
-pub(crate) use session_handoff_modal::*;
 pub(crate) use session_note_modal::*;
 pub(crate) use toast::*;
 pub(crate) use work_link_picker_modal::*;
@@ -80,6 +90,7 @@ pub(crate) fn attach_gpui_app_modal_window_to_main_window(
 /// The Space editor dialog (the desktop's file): Settings' icon pickers and searchable lists use
 /// its icon allowlist and scorer.
 pub(crate) mod space_editor_modal;
+pub(crate) mod window_name;
 
 /// Where the Settings window was last left (the desktop's `visual_page_modal/frame.rs`, which moves
 /// native windows across displays). A page's Settings opens centred over the page each time, so
@@ -124,3 +135,13 @@ pub(crate) const CRASH_REPORT_MODAL_INITIAL_HEIGHT: f32 = 300.0;
 /// `app_modal_kind.rs` reads; the page never opens that window.
 pub(crate) const CONNECT_DEVICE_MODAL_WIDTH: f32 = 560.0;
 pub(crate) const CONNECT_DEVICE_MODAL_INITIAL_HEIGHT: f32 = 560.0;
+
+/// The "Pick your main computer" window's size (`window/main_computer_modal.rs` on the desktop),
+/// which [`crate::app::GpuiAppModalKind`] names; only the desktop app opens that window.
+pub(crate) const MAIN_COMPUTER_MODAL_WIDTH: f32 = 440.0;
+pub(crate) const MAIN_COMPUTER_MODAL_INITIAL_HEIGHT: f32 = 320.0;
+
+/// The Move Coordinator window's size (`window/move_coordinator_modal.rs` on the desktop), named
+/// the same way; a page is connected to its own computer only, so it moves none.
+pub(crate) const MOVE_COORDINATOR_MODAL_WIDTH: f32 = 440.0;
+pub(crate) const MOVE_COORDINATOR_MODAL_INITIAL_HEIGHT: f32 = 340.0;

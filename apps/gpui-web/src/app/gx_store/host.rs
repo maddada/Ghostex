@@ -37,6 +37,8 @@ pub(crate) struct GxStoreHost {
     pub(crate) sidebar_list: super::sidebar_list::SidebarList,
     /// The Unified sidebar's per-machine lists, as on the desktop (`unified_sidebar.rs`).
     pub(crate) unified_sidebar: super::unified_sidebar::UnifiedSidebarHost,
+    /// The minute tick over the unfolded coordinators runs (worker_resort.rs).
+    pub(super) worker_resort_runs: bool,
     /// The drafts each sidebar last drew, as on the desktop (`draft_arrivals.rs`).
     pub(crate) draft_arrivals: super::draft_arrivals::DraftArrivalsHost,
     pub(crate) menu_host: MenuHost,
@@ -54,6 +56,8 @@ pub(crate) struct GxStoreHost {
     pub(crate) sidebar_bulk: super::sidebar_bulk::SidebarBulkCounters,
     pub(crate) sidebar_drag: super::sidebar_drag::SidebarDragCounters,
     pub(crate) drop_queue: super::sidebar_drop_queue::SidebarDropQueue,
+    /// Where the user put chats in the list (`chat_places.rs`).
+    pub(crate) chat_places: super::chat_places::ChatPlacesHost,
     /// The client-owned workspace session groups document (`workspace_groups.rs`), stored in the page's localStorage and pushed to gxserver.
     pub(crate) workspace_groups: super::workspace_groups::WorkspaceGroupsHost,
     /// The project collections and Spaces documents (`client_document.rs`, `project_docs.rs`).
@@ -65,7 +69,7 @@ pub(crate) struct GxStoreHost {
     pub(crate) pending_collection_rename: Option<(String, u64)>,
     /// Creates and opens (`create/`).
     pub(crate) create: super::create::CreateHost,
-    /// Git, worktrees and Handoff / Export: the desktop's `gx_store/git/`.
+    /// Git, worktrees and Export: the desktop's `gx_store/git/`.
     pub(crate) git: super::git::GitHost,
     /// The HUD and the per-row facts the list reads, under the desktop's name (`runtime_facts.rs`).
     pub(crate) runtime_facts: super::runtime_facts::SidebarRuntimeFacts,
@@ -82,6 +86,8 @@ pub(crate) struct GxStoreHost {
     pub(crate) agentbox_locations: Vec<ghostex_gx_core::AgentboxLocation>,
     /// The launcher's pages (accounts, Run in a Box) and a row's Switch Account flyout: the desktop's `sidebar_accounts.rs`.
     pub(crate) sidebar_accounts: super::sidebar_accounts::SidebarAccountsHost,
+    /// Per-coordinator caches, in-flight deduplication and active-modal handle (`coordinator_actions.rs`).
+    pub(crate) coordinator_cache: super::coordinator_actions::CoordinatorModalCache,
     /// Cuts the connect loop's current wait short (`gx_store_retry_now`).
     pub(crate) retry_now: Option<mpsc::UnboundedSender<()>>,
 }
@@ -97,6 +103,7 @@ impl WebStoreClient {
             client_id: Some("ghostex-gpui-web".to_string()),
             last_revision: None,
             renderer_commands: None,
+            icon_refs: Some(true),
         };
         if let Ok(text) = serde_json::to_string(&message) {
             let _ = self.socket.send_with_str(&text);
@@ -319,6 +326,7 @@ impl GhostexGpuiApp {
             client_id: Some("ghostex-gpui-web".to_string()),
             last_revision: if full_snapshot { None } else { held },
             renderer_commands: None,
+            icon_refs: Some(true),
         };
         if let (Some(client), Ok(text)) = (&self.gx_store.client, serde_json::to_string(&message)) {
             let _ = client.socket.send_with_str(&text);
@@ -394,6 +402,13 @@ impl GhostexGpuiApp {
             ) || matches!(effect, ghostex_gx_core::Effect::RefetchCloudBoxes)
             {
                 self.gx_store_refresh_cloud_boxes(cx);
+            }
+            if matches!(
+                &effect,
+                ghostex_gx_core::Effect::MachineLive { machine } if machine.is_local()
+            ) || matches!(effect, ghostex_gx_core::Effect::FlowLanesChanged)
+            {
+                self.gx_store_read_chat_places(cx);
             }
             if let ghostex_gx_core::Effect::MachineLive { machine }
             | ghostex_gx_core::Effect::RefetchInbox { machine } = &effect
@@ -494,7 +509,11 @@ impl GhostexGpuiApp {
     pub(crate) fn gx_store_update_sidebar_list(&mut self, cx: &mut gpui::Context<Self>) {
         // The chats name the other session on a message between agents from this list.
         // The page has no machine tabs: it streams only its own computer.
-        crate::app::gx_chat::session_directory::publish(self.gx_store.core.presentation(), &[]);
+        crate::app::gx_chat::session_directory::publish(
+            self.gx_store.core.presentation(),
+            &[],
+            None,
+        );
         // Script extensions' chat actions (chat_extensions.rs; the page draws no slots).
         crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
         let now_ms = now_ms();
@@ -522,6 +541,12 @@ impl GhostexGpuiApp {
             // Nor does it have the app's panels (Ask Ghostex, Resources, Dev
             // servers, Extensions): they are the desktop's own windows.
             menu_panels: false,
+            // Nor Gx Air, which is the desktop window's.
+            gx_air_offered: false,
+            // Nor Ghostex Flow.
+            flow_offered: false,
+            // A page in a browser keeps no answers, so it does not start anyone with Spaces.
+            new_space_offered: false,
             agentbox_locations: store.agentbox_locations.clone(),
             browser_view_tab_hidden: hud["settings"]["browserViewTabHidden"]
                 .as_bool()
@@ -533,9 +558,10 @@ impl GhostexGpuiApp {
             .iter()
             .map(|(project_id, stats)| (project_id.clone(), *stats))
             .collect();
-        let snapshot = store
-            .sidebar_list
-            .update(&store.core, ui, &store.menu_host, &hud, now_ms);
+        let snapshot =
+            store
+                .sidebar_list
+                .update(&mut store.core, ui, &store.menu_host, &hud, now_ms);
         self.latest_sidebar_project_snapshot = Some(crate::app::model::GpuiProjectSnapshot {
             active_project_id: self
                 .gx_store
@@ -550,6 +576,7 @@ impl GhostexGpuiApp {
         self.new_thread_picker_agents = hud["agents"].as_array().cloned();
         self.install_native_sidebar_snapshot(Arc::new(snapshot), cx);
         let changes = std::mem::take(&mut self.gx_store.sidebar_list.last_changes);
+        self.gx_store_book_worker_resort(cx);
         self.gx_store_unified_sidebar_changed(&changes, cx);
         self.gx_store_open_arrived_drafts(cx);
         self.web_open_linked_session(cx);
@@ -580,6 +607,11 @@ impl GhostexGpuiApp {
 }
 
 impl GxStoreHost {
+    /// Whose row the sidebar draws focused. On the desktop that can also be one that did not start.
+    pub(crate) fn session_in_front(&self) -> Option<&SessionKey> {
+        self.core.focus().focused_session.as_ref()
+    }
+
     pub(crate) fn sidebar_view(&self) -> &ghostex_gx_core::SidebarView {
         self.sidebar_list.view()
     }

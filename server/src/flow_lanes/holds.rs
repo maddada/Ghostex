@@ -16,6 +16,9 @@ pub(super) fn of_space(
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
     let spaces = super::space::local_spaces(db)?;
+    if space.is_home() {
+        space = FlowSpaceRef::home();
+    }
     if let Some(known) = spaces.iter().find(|known| known.id == space.id) {
         space.name.clone_from(&known.name);
     }

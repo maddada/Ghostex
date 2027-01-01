@@ -21,6 +21,27 @@ pub fn context_initialized() -> bool {
     false
 }
 
+pub fn gpu_pages_paused() -> bool {
+    false
+}
+
+pub fn gpu_process_starts() -> u32 {
+    0
+}
+
+pub fn paused_at_gpu_starts() -> u32 {
+    0
+}
+
+pub fn pause_gpu_pages() {}
+
+pub fn watch_for_repeated_losses(
+    _cx: &mut gpui::App,
+    _on_repeated: fn(&mut gpui::App),
+    _on_later_loss: fn(&mut gpui::App),
+) {
+}
+
 pub fn runtime_start_error() -> Option<String> {
     None
 }
@@ -55,6 +76,7 @@ pub fn focus_gpui_root_view(_native_view: *mut std::ffi::c_void) {}
 pub enum BrowserPopupPlacement {
     Selected,
     Background,
+    DefaultBrowser,
 }
 
 pub type BrowserPopupOpenHandler = Rc<dyn Fn(String, BrowserPopupPlacement)>;
@@ -83,6 +105,14 @@ pub enum BrowserPageMetadataEvent {
         can_go_forward: bool,
     },
     TitleChanged(String),
+    /// The page can be heard now, or no longer.
+    #[allow(dead_code)]
+    SoundChanged(bool),
+    /// The process that runs the page ended by itself; the page is gone until it loads again.
+    #[allow(dead_code)]
+    Crashed {
+        out_of_memory: bool,
+    },
     /// A page context-menu copy (link/image address, or the image itself).
     CopyToClipboard(gpui::ClipboardItem),
     /// A page context-menu copy that could not be made, in the words the user sees.
@@ -98,6 +128,7 @@ pub type BrowserPageMetadataHandler = Rc<dyn Fn(BrowserPageMetadataEvent)>;
 pub struct BrowserFindCallbacks {
     pub requested: Rc<dyn Fn()>,
     pub result: Rc<dyn Fn(i32, i32, bool)>,
+    pub escaped: Rc<dyn Fn(bool)>,
 }
 
 pub type PageFirstPaintHandler = Rc<dyn Fn()>;
@@ -282,6 +313,13 @@ impl CefBrowser {
         None
     }
 
+    pub fn print_page_to_pdf(
+        &self,
+        _path: &std::path::Path,
+    ) -> Option<futures::channel::oneshot::Receiver<bool>> {
+        None
+    }
+
     pub fn capture_page_top(
         &self,
         _width: f64,
@@ -328,6 +366,8 @@ impl CefBrowser {
 
     pub fn set_visible(&self, _visible: bool) {}
 
+    pub fn set_visible_with_keep_awake(&self, _visible: bool, _keep_awake: bool) {}
+
     pub fn view_origin(&self) -> Option<gpui::Point<Pixels>> {
         None
     }
@@ -370,21 +410,49 @@ impl CefBrowser {
 
     pub fn blur(&self) {}
 
+    pub fn main_frame_address(&self) -> Option<String> {
+        None
+    }
+
+    pub fn typed_in_frame(&self) -> bool {
+        false
+    }
+
     pub fn page_keep_awake(&self) -> PageKeepAwake {
         PageKeepAwake::Release
     }
 
     pub fn ask_page_keep_awake(&self) {}
 
+    pub fn page_kept_awake_within(&self, _time: std::time::Duration) -> Option<bool> {
+        None
+    }
+
+    pub fn page_kept_awake_since(&self, _since: std::time::Instant) -> Option<bool> {
+        None
+    }
+
     pub fn ask_about_swipe(&self) -> Option<PageSwipe> {
         None
     }
 
-    pub fn end_swipe(&self) {}
+    pub fn end_swipe(&self, _coasting: bool) {}
 
     pub fn load_url(&self, _url: &str) {}
 
     pub fn select_all(&self) {}
+
+    pub fn extension_server_gone_for(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    pub fn extension_server_gone_within(_time: std::time::Duration) -> bool {
+        false
+    }
+
+    pub fn page_load_failed(&self) -> bool {
+        false
+    }
 
     pub fn execute_java_script_in_main_frame(&self, _script: &str) -> bool {
         false
@@ -402,6 +470,14 @@ impl CefBrowser {
 
     pub fn go_forward(&self) {}
 
+    pub fn set_waiting(&self, _waiting: bool) {}
+
+    pub fn is_waiting(&self) -> bool {
+        false
+    }
+
+    pub fn set_muted(&self, _muted: bool) {}
+
     pub fn reload(&self) {}
 
     pub fn stop_load(&self) {}
@@ -409,6 +485,10 @@ impl CefBrowser {
     pub fn find_text(&self, _search_text: &str, _forward: bool, _find_next: bool) {}
 
     pub fn stop_finding(&self, _clear_selection: bool) {}
+
+    pub fn page_url(&self) -> String {
+        String::new()
+    }
 
     pub fn set_find_callbacks(&self, _callbacks: Option<BrowserFindCallbacks>) {}
 

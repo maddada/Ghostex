@@ -28,15 +28,18 @@ pub use crate::state::extras::{
     ExtrasState, MarkAllReadUndo, PanelsState, PendingBoardChange, PendingPageSubmit,
     PendingPageUpdate, PendingPageWithdrawal, PendingSecretCall, SaveMarkdownRequest,
     SaveMarkdownSheet, SaveMarkdownStage, SaveMarkdownState, SearchSeek, SearchState, SubagentGap,
-    SubagentRequest, SubagentState, SubagentTarget, TerminalTailState, WorkSnoozeEntry,
-    WorkingWordState, LOADING_STAGE_BLANK, LOADING_STAGE_INDICATOR, LOADING_STAGE_RETRY,
+    SubagentRequest, SubagentState, SubagentTarget, TakenBackNotice, TerminalTailState,
+    WorkSnoozeEntry, WorkingWordState, LOADING_STAGE_BLANK, LOADING_STAGE_INDICATOR,
+    LOADING_STAGE_RETRY,
 };
 pub use crate::state::menus::{DraftAgentSwitch, MenusState};
 pub use crate::state::messages::{
     messages_of, ChatRow, FramePosition, LoadEarlierRequest, MessagesState, OutstandingRead,
     PushedSince, ReadKind, ResyncState,
 };
-pub use crate::state::pending::{CommandMarker, PendingSend, PendingState, TerminalStream};
+pub use crate::state::pending::{
+    CardSend, CommandMarker, PendingSend, PendingState, TerminalStream,
+};
 pub use crate::state::pickers::{
     ContextPreferencesByAgent, ContextState, DraftHandoffModel, ForkBranchesState, PickersState,
 };

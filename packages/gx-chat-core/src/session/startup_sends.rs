@@ -10,7 +10,7 @@ use crate::session::constants::{
     DELIVERY_UNCONFIRMED, LEFT_QUEUE_RETENTION_MS, LEFT_QUEUE_UNCONFIRMED_WORDS,
 };
 use crate::session::text::normalize_pending_text;
-use crate::state::PendingSend;
+use crate::state::{CardSend, PendingSend};
 
 fn queue_field<'a>(prompt: &'a Value, key: &str) -> Option<&'a str> {
     prompt.get(key)?.as_str()
@@ -47,6 +47,10 @@ fn agent_text(text: &str) -> String {
     )
 }
 
+fn same_words(echo: &str, row: &str) -> bool {
+    normalize_pending_text(echo) == normalize_pending_text(row)
+}
+
 /// Reconstructs accepted sends and reconciles each receipt with the immediate local echo.
 ///
 /// CDXC:SessionChat 2026-09-27 WHY:
@@ -64,7 +68,9 @@ pub fn pending_with_startup_sends(
         .iter()
         .filter(|entry| match &entry.startup_delivery {
             Some(delivery) => {
-                delivery.state != "failed" || queue_ids.contains(&delivery.prompt_id.as_str())
+                delivery.state != "failed"
+                    || queue_ids.contains(&delivery.prompt_id.as_str())
+                    || crate::session::unrecorded::is_marked(entry)
             }
             None => true,
         })
@@ -89,7 +95,14 @@ pub fn pending_with_startup_sends(
             queue_field(prompt, "text").unwrap_or_default(),
         )
         .is_empty();
-        if !startup_send && !answers && by_receipt.is_none() {
+        // An answer from a card goes through the queue, whose broadcast can beat its receipt.
+        let from_card = by_receipt.is_none()
+            && (entries.iter()).any(|entry| {
+                entry.card == Some(CardSend::OnItsWay)
+                    && !matched.contains(&entry.id)
+                    && same_words(&entry.text, queue_field(prompt, "text").unwrap_or_default())
+            });
+        if !startup_send && !answers && by_receipt.is_none() && !from_card {
             continue;
         }
         // Ghostex's own `/compact`, waiting for a waking agent (`transcript/compaction.rs`).
@@ -118,6 +131,9 @@ pub fn pending_with_startup_sends(
                 .filter(|value| !value.is_empty())
                 .map(str::to_string),
             wait_reason: queue_field(prompt, "waitReason")
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            slow_start: queue_field(prompt, "slowStart")
                 .filter(|value| !value.is_empty())
                 .map(str::to_string),
         };
@@ -152,7 +168,12 @@ pub fn pending_with_startup_sends(
                         .startup_delivery
                         .as_ref()
                         .and_then(|value| value.wait_reason.clone())
-                        != delivery.wait_reason;
+                        != delivery.wait_reason
+                    || entry
+                        .startup_delivery
+                        .as_ref()
+                        .and_then(|value| value.slow_start.clone())
+                        != delivery.slow_start;
                 if changed {
                     entry.queued_prompt_id = Some(prompt_id.to_string());
                     if text_changed {
@@ -176,6 +197,7 @@ pub fn pending_with_startup_sends(
                 shell_command: false,
                 left_queue_at_ms: None,
                 awaiting_attachments: false,
+                card: None,
             }),
         }
     }
@@ -199,6 +221,9 @@ pub fn settle_rows_gone_from_queue(
     entries
         .into_iter()
         .filter_map(|mut entry| {
+            if crate::session::unrecorded::is_marked(&entry) {
+                return Some(entry);
+            }
             // A form's echo names no row until its send is answered; it has its own ending.
             let Some(row) = entry
                 .queued_prompt_id
@@ -228,6 +253,7 @@ pub fn settle_rows_gone_from_queue(
                     state: "sending".to_string(),
                     error_message: None,
                     wait_reason: None,
+                    slow_start: None,
                 }
             } else {
                 StartupDelivery {
@@ -235,6 +261,7 @@ pub fn settle_rows_gone_from_queue(
                     state: DELIVERY_UNCONFIRMED.to_string(),
                     error_message: None,
                     wait_reason: Some(LEFT_QUEUE_UNCONFIRMED_WORDS.to_string()),
+                    slow_start: None,
                 }
             });
             Some(entry)

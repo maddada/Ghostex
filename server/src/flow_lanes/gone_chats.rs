@@ -11,18 +11,36 @@ use crate::server::{lock_presentation_event_sequence, AppState};
 use crate::storage::open_gxserver_database;
 
 use super::edit::tell_clients;
-use super::feature::flow_on;
 use super::store::{read_flow_document, write_flow_document};
 
 /// Runs once with gxserver's start: a chat is deleted in many ways (with its project too), and a
 /// place more until the next start costs nothing. The same goes for one that failed.
 pub(crate) fn drop_gone_chats(state: &AppState) {
-    if !flow_on(&state.paths) {
-        return;
-    }
     if drop_in(state).is_ok_and(|dropped| dropped) {
         crate::settings_sync::nudge_settings_sync();
     }
+}
+
+/// The chat moved to another computer (`joined_chat/computer.rs`), where it is `to`: it stays in the
+/// lane it was put in by hand, on every computer.
+pub(crate) fn follow_chat_to_computer(
+    state: &AppState,
+    db: &Connection,
+    from: [&str; 2],
+    to: [&str; 3],
+) -> Result<(), DomainStateError> {
+    let from = flow_chat_ref(&state.metadata.server_id, from[0], from[1]);
+    {
+        let _event_sequence = lock_presentation_event_sequence(state)?;
+        let mut document = read_flow_document(db)?;
+        if !document.move_chat(&from, &flow_chat_ref(to[0], to[1], to[2])) {
+            return Ok(());
+        }
+        write_flow_document(db, &document)?;
+        tell_clients(state);
+    }
+    crate::settings_sync::nudge_settings_sync();
+    Ok(())
 }
 
 /// `closed` came back as `restored`: its place, the lanes it coordinates and being the chat with

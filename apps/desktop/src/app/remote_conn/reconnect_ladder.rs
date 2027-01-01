@@ -100,6 +100,12 @@ impl RemoteReconnectLadder {
         self.in_flight.contains(machine_id)
     }
 
+    /// Whether the machine is being connected, or will be by itself: right after a start of the app,
+    /// too, before the first connection is begun.
+    pub(crate) fn is_trying(&self, machine_id: &str) -> bool {
+        !self.started || self.is_in_flight(machine_id) || self.timers.contains_key(machine_id)
+    }
+
     fn reset(&mut self, machine_id: &str) {
         self.timers.remove(machine_id);
         self.attempts.remove(machine_id);
@@ -135,7 +141,7 @@ impl GhostexGpuiApp {
     pub(crate) fn remote_reconnect_sync_with_settings(&mut self, cx: &mut gpui::Context<Self>) {
         // The same two moments are when a machine can stop being saved, so its stored last-seen
         // copy goes here too (gx_store/remote_last_seen_prune.rs).
-        self.gx_store_prune_remote_last_seen();
+        self.gx_store_prune_remote_last_seen(cx);
         let enabled = enabled_remote_machine_ids();
         let ladder = &mut self.gx_store.remote_reconnect;
         let to_connect: Vec<String> = if !ladder.started {
@@ -195,6 +201,22 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.remote_reconnect_start(machine_id, false, cx);
+    }
+
+    /// Makes the next automatic try now when one is waited for.
+    pub(crate) fn remote_reconnect_try_now(
+        &mut self,
+        machine_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self
+            .gx_store
+            .remote_reconnect
+            .timers
+            .contains_key(machine_id)
+        {
+            self.remote_reconnect_start(machine_id, true, cx);
+        }
     }
 
     /// Called by the connect door for every attempt. A manual attempt resets the ladder; an

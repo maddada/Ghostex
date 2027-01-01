@@ -3,7 +3,15 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::resize_drag_state::*;
+use crate::app::model::tab_groups::*;
+use crate::app::model::workspace::defaults::*;
+use crate::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct WorkspacePaneId(pub(crate) u64);

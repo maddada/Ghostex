@@ -101,7 +101,7 @@ fn mode_label(mode: &str) -> String {
 const CLAUDE_BYPASS_NEEDS_RESTART: &str = "Claude has to restart to use Full permissions.";
 /// A greyed Full permissions with no switch: a side chat or read-only thread, or a refusal from a Claude
 /// whose command Ghostex can't read.
-const CLAUDE_BYPASS_HOW_TO: &str = "Claude wasn't started with Full permissions allowed. New chats can have it: Settings > Agents > Agent approvals > Full permissions.";
+const CLAUDE_BYPASS_HOW_TO: &str = "Claude wasn't started with Full permissions allowed. New chats can have it: pick Skip permissions in Settings > Agent Permissions.";
 
 /// How to turn a refused mode on, saying only what is true of that agent. Claude's flag is the
 /// one switch known to bring a mode back. Antigravity CLI 1.4 offered Auto with and without its
@@ -232,37 +232,6 @@ fn refused_modes(session: &Value) -> Option<RefusedModes> {
         .pointer(&format!("/runtimeSettings/{REFUSED_MODES_KEY}"))
         .and_then(Value::as_str)
         .and_then(|raw| serde_json::from_str(raw).ok())
-}
-
-/// The queue snapshot's reading of it, so it rides every frame and read the queue does. A direct
-/// read of the three columns: the scheduler takes a snapshot of every queue it ticks.
-pub(crate) fn read_unavailable_modes(
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-) -> Vec<UnavailableMode> {
-    let json_column = |row: &rusqlite::Row<'_>, index: usize| -> Value {
-        row.get::<_, String>(index)
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or(Value::Null)
-    };
-    let session = db.query_row(
-        "SELECT agentId, launchSettingsJson, runtimeSettingsJson FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-        rusqlite::params![project_id, session_id],
-        |row| {
-            Ok(serde_json::json!({
-                "projectId": project_id,
-                "sessionId": session_id,
-                "agentId": row.get::<_, Option<String>>(0)?,
-                "launchSettings": json_column(row, 1),
-                "runtimeSettings": json_column(row, 2),
-            }))
-        },
-    );
-    session
-        .map(|session| unavailable_modes(&session))
-        .unwrap_or_default()
 }
 
 /// Remembers a mode the agent's own cycle left out, when `message` is that refusal.

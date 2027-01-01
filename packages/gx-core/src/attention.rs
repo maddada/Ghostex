@@ -13,10 +13,10 @@
 //! - Escape in a session's terminal suppresses its completion sound for
 //!   [`ESCAPE_DONE_SUPPRESSION_MS`], clears its attention locally if it has any, and reports
 //!   `escape` to the daemon.
-//! - The completion sound plays only on a LIVE delta of this computer's daemon that moves a session
-//!   the client already knew from another activity into unacknowledged attention, once per
-//!   attention event. Snapshots never play it: a session may have been in attention before the
-//!   client saw it.
+//! - The completion sound plays only on a LIVE delta of this or any connected computer's daemon
+//!   that moves a session the client already knew from another activity into unacknowledged
+//!   attention, once per attention event. Snapshots never play it: a session may have been in
+//!   attention before the client saw it.
 //!
 //! CDXC:Notifications 2026-09-25 WHY:
 //! The app runtime port (docs/2026-09-25/app-runtime-port/PLAN.md, family F2) moves attention
@@ -30,7 +30,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use ghostex_gx_protocol::{PresentationSession, SessionActivity};
+use ghostex_gx_protocol::{AttentionKind, PresentationSession, SessionActivity};
 
 use crate::change::ChangeSummary;
 use crate::core::{Effect, Output};
@@ -146,6 +146,12 @@ fn effective(store: &PresentationStore, key: &SessionKey) -> Option<Presentation
         .map(|session| session.into_owned())
 }
 
+fn is_muted(store: &PresentationStore, key: &SessionKey) -> bool {
+    store
+        .machine(&key.machine)
+        .is_some_and(|machine| machine.project_is_muted(&key.project_id))
+}
+
 /// `normalizeNonEmptyString` of the session's agent name.
 fn agent_name(session: &PresentationSession) -> Option<String> {
     session
@@ -157,6 +163,13 @@ fn agent_name(session: &PresentationSession) -> Option<String> {
 impl AttentionTracker {
     /// Follows what an applied event changed. `live_delta` names the machine when the event was a
     /// presentation delta, the only kind that may play the completion sound.
+    ///
+    /// CDXC:Notifications 2026-12-27 DECISION:
+    /// User (GitHub #2666, Q3182): "same rules as if pc is on local machine". Alerts from any
+    /// connected computer raise the same sound, stuck and blocked effects as local sessions,
+    /// evaluated against this computer's settings (`Alert me for`, lead window, viewed-chat check,
+    /// sounds and volume); snapshots on connect or reconnect stay silent.
+    /// SEE-ALSO: apps/desktop/src/notification_feed/coordinator_ask_banners.rs.
     pub(crate) fn observe(
         &mut self,
         store: &PresentationStore,
@@ -201,7 +214,11 @@ impl AttentionTracker {
                 }
             }
             for (key, session) in current {
-                self.track(&key, &session, now_ms, None);
+                if is_muted(store, &key) {
+                    self.track_muted(&key, &session, now_ms);
+                } else {
+                    self.track(&key, &session, now_ms, None);
+                }
             }
         }
         let reloaded = |key: &SessionKey| changes.machines_reloaded.contains(&key.machine);
@@ -217,8 +234,11 @@ impl AttentionTracker {
             match effective(store, key) {
                 None => self.forget(key),
                 Some(session) => {
-                    let sound = (live_delta == Some(&key.machine) && key.machine.is_local())
-                        .then_some(&mut *effects);
+                    if is_muted(store, key) {
+                        self.track_muted(key, &session, now_ms);
+                        continue;
+                    }
+                    let sound = (live_delta == Some(&key.machine)).then_some(&mut *effects);
                     self.track(key, &session, now_ms, sound);
                 }
             }
@@ -234,6 +254,8 @@ impl AttentionTracker {
         now_ms: u64,
         mut sound: Option<&mut Vec<Effect>>,
     ) {
+        // What is snoozed in the Inbox neither sounds nor shows a banner until its snooze ends.
+        let session = &*session.quieted();
         // CDXC:Coordinators 2026-11-05 DECISION: a session that becomes stuck plays the
         // not-moving sound and shows a banner, on the same live deltas the completion sound
         // plays on (server/src/coordinators/stall.rs).
@@ -317,6 +339,18 @@ impl AttentionTracker {
         });
     }
 
+    /// A muted project's session: nothing sounds, and what it waits on counts as told, so it does
+    /// not sound either once the project is unmuted.
+    fn track_muted(&mut self, key: &SessionKey, session: &PresentationSession, now_ms: u64) {
+        self.track(key, session, now_ms, None);
+        if session.stuck_since.is_some() {
+            self.stuck.insert(key.clone());
+        }
+        if session.blocked_since.is_some() {
+            self.blocked.insert(key.clone());
+        }
+    }
+
     fn forget(&mut self, key: &SessionKey) {
         self.activity.remove(key);
         self.stuck.remove(key);
@@ -367,6 +401,7 @@ pub(crate) fn acknowledge(
     let Some(session) = effective(store, key) else {
         return;
     };
+    acknowledge_remote_subworkers(tracker, store, &session, now_ms, output);
     if has_finished_thread(store, key, &session) {
         output.effects.push(Effect::AcknowledgeCoordinatorThreads {
             session: key.clone(),
@@ -394,7 +429,71 @@ pub(crate) fn acknowledge(
     complete(tracker, store, key, entered, now_ms, output);
 }
 
-/// Whether the session is an orchestrator with a thread under it (at any depth) that may hold a
+/// The session `session` belongs to: a thread's own coordinator, or the session that opened a
+/// subworker. A session merely linked to a lead keeps its own row and dot, so it has none here.
+fn parent_ids(session: &PresentationSession) -> (Option<&str>, Option<&str>) {
+    let coordinator = (
+        session.coordinator_project_id.as_deref(),
+        session.coordinator_session_id.as_deref(),
+    );
+    // One that only stands in does not answer for the worker's finished turn.
+    if session.coordinator_stands_in && !session.is_subworker {
+        return (None, None);
+    }
+    if !session.coordinator_stands_in && coordinator.1.is_some() || !session.is_subworker {
+        return coordinator;
+    }
+    (
+        session.lead_project_id.as_deref(),
+        session.lead_session_id.as_deref(),
+    )
+}
+
+/// The subworkers `session` opened on other computers whose finished turn is unseen.
+fn unseen_remote_subworkers(
+    store: &PresentationStore,
+    session: &PresentationSession,
+) -> Vec<SessionKey> {
+    session
+        .coordinator_remote_threads
+        .iter()
+        .flatten()
+        .filter(|thread| thread.is_subworker && !thread.coordinator_stands_in)
+        .filter_map(|thread| {
+            let key = SessionKey {
+                machine: store.machine_for_server_session(
+                    &thread.server_id,
+                    &thread.project_id,
+                    &thread.session_id,
+                )?,
+                project_id: thread.project_id.clone(),
+                session_id: thread.session_id.clone(),
+            };
+            let row = effective(store, &key)?;
+            let needs_input = row
+                .attention
+                .as_ref()
+                .is_some_and(|attention| attention.kind == Some(AttentionKind::NeedsInput));
+            (is_finished_unseen(&row) && !needs_input).then_some(key)
+        })
+        .collect()
+}
+
+/// Viewing a session marks the finished turns of its subworkers on other computers seen, each on
+/// its own computer: the session's computer only knows the ones that run there.
+fn acknowledge_remote_subworkers(
+    tracker: &mut AttentionTracker,
+    store: &mut PresentationStore,
+    session: &PresentationSession,
+    now_ms: u64,
+    output: &mut Output,
+) {
+    for key in unseen_remote_subworkers(store, session) {
+        complete(tracker, store, &key, None, now_ms, output);
+    }
+}
+
+/// Whether the session is an orchestrator, or a chat that opened subworkers, with one under it (at any depth) that may hold a
 /// finished turn the user has not seen (`is_finished_unseen`). gxserver decides
 /// which of them really finished (`/api/acknowledgeCoordinatorThreads`), since only it knows why a
 /// session is in attention.
@@ -405,7 +504,7 @@ fn has_finished_thread(
     key: &SessionKey,
     session: &PresentationSession,
 ) -> bool {
-    if session.coordinator_role.as_deref() != Some("coordinator") {
+    if session.coordinator_role.as_deref() != Some("coordinator") && !session.is_lead {
         return false;
     }
     let (Some(machine), Some(loaded)) = (store.machine(&key.machine), store.loaded(&key.machine))
@@ -417,8 +516,7 @@ fn has_finished_thread(
     let mut pending = vec![(key.project_id.clone(), key.session_id.clone())];
     while let Some(parent) = pending.pop() {
         for thread in loaded.server_sessions().filter(|thread| {
-            thread.coordinator_project_id.as_deref() == Some(parent.0.as_str())
-                && thread.coordinator_session_id.as_deref() == Some(parent.1.as_str())
+            parent_ids(thread) == (Some(parent.0.as_str()), Some(parent.1.as_str()))
         }) {
             let thread_key = (thread.project_id.clone(), thread.session_id.clone());
             if !parents.insert(thread_key.clone()) {
@@ -478,19 +576,24 @@ fn is_finished_unseen(thread: &PresentationSession) -> bool {
     thread.activity == SessionActivity::Attention
         && !thread.has_question()
         && !thread.awaiting_approval
+        && !thread.wait_snoozed
         && thread.coordinator_thread_state.as_deref() != Some("waiting")
 }
 
-/// Whether `session` is a thread of `coordinator`, directly or through its threads.
+/// Whether `session` is a thread or subworker of `coordinator`, directly or through its threads.
 fn is_under(
     machine: &crate::presentation_store::MachinePresentation,
     session: &PresentationSession,
     coordinator: &SessionKey,
 ) -> bool {
-    let mut parent = (
-        session.coordinator_project_id.clone(),
-        session.coordinator_session_id.clone(),
-    );
+    let owned = |session: &PresentationSession| {
+        let (project_id, session_id) = parent_ids(session);
+        (
+            project_id.map(str::to_string),
+            session_id.map(str::to_string),
+        )
+    };
+    let mut parent = owned(session);
     // Bounded, so a cycle (two orchestrators that are each other's thread) ends.
     for _ in 0..16 {
         let (Some(project_id), Some(session_id)) = parent else {
@@ -502,10 +605,7 @@ fn is_under(
         let Some(next) = machine.effective_session(&project_id, &session_id) else {
             return false;
         };
-        parent = (
-            next.coordinator_project_id.clone(),
-            next.coordinator_session_id.clone(),
-        );
+        parent = owned(&next);
     }
     false
 }
@@ -788,6 +888,57 @@ mod tests {
             }
         });
         snapshot.to_string()
+    }
+
+    /// Nothing of a muted project raises an alert, and what waited there does not alert when the
+    /// project is unmuted; what comes after that does.
+    #[test]
+    fn a_muted_projects_red_dot_never_alerts_not_even_after_unmuting() {
+        let stuck = |id: &str, handled: Option<&str>| {
+            let mut row = session(id, "idle", None);
+            row["stuckSince"] = json!("2026-10-24T01:05:00.000Z");
+            if let Some(by) = handled {
+                row["stuckHandledBy"] = json!(by);
+            }
+            row
+        };
+        let raised = |effects: &[Effect]| {
+            (effects.iter())
+                .filter(|effect| matches!(effect, Effect::SessionStuckRaised { .. }))
+                .count()
+        };
+        let mut plain = core("idle", "idle");
+        assert_eq!(raised(&change(&mut plain, 2, stuck("lead", None))), 1);
+
+        let muted = core_snapshot("idle", "idle").replace(
+            r#""pathState":"available""#,
+            r#""pathState":"available","muted":true"#,
+        );
+        assert!(muted.contains(r#""muted":true"#));
+        let mut core = Core::new();
+        core.handle_raw_frame(MachineId::Local, &muted, 0)
+            .expect("the frame parses");
+        let effects = change(&mut core, 2, stuck("lead", Some("muted")));
+        assert_eq!(raised(&effects), 0);
+
+        // Unmuted: the project's row comes without `muted`, then the chat's own.
+        let mut project: Value = serde_json::from_str(&muted).expect("json");
+        let mut project = project["snapshot"]["projects"][0].take();
+        project.as_object_mut().unwrap().remove("muted");
+        let frame = json!({
+            "type": "presentationDelta",
+            "protocolVersion": crate::protocol::GXSERVER_PROTOCOL_VERSION,
+            "serverId": "local",
+            "revision": 3,
+            "delta": { "type": "projectUpdated", "project": project },
+        });
+        let effects = core
+            .handle_raw_frame(MachineId::Local, &frame.to_string(), 9_000)
+            .expect("the frame parses")
+            .effects;
+        assert_eq!(raised(&effects), 0);
+        assert_eq!(raised(&change(&mut core, 4, stuck("lead", None))), 0);
+        assert_eq!(raised(&change(&mut core, 5, stuck("done", None))), 1);
     }
 
     fn change(core: &mut Core, revision: i64, session: Value) -> Vec<Effect> {

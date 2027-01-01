@@ -1,7 +1,7 @@
 //! The dialogs drawn over the library, inside the Hub: Claude skips AGENTS.md, Compare an
 //! agent's own copy with the shared one, Remove, leaving an edited file, and Add skill.
 use super::super::native_modal_kit::{
-    MODAL_MONO_FONT, ModalSegmentedItem, hsla, modal_segmented_control,
+    MODAL_MONO_FONT, MarkdownBox, MarkdownColors, ModalSegmentedItem, hsla, modal_segmented_control,
 };
 use super::library_ui::*;
 use super::model::*;
@@ -37,7 +37,8 @@ fn error_line(hp: &HubPalette, text: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// A file's text in a bordered, scrolling box.
+/// A file's text as it is written, in a bordered, scrolling box: Compare puts two copies side by
+/// side, where the Markdown signs are part of what differs.
 fn text_box(hp: &HubPalette, id: impl Into<SharedString>, text: &str, height: f32) -> AnyElement {
     let shown: String = text.lines().take(400).collect::<Vec<_>>().join("\n");
     div()
@@ -59,17 +60,19 @@ fn text_box(hp: &HubPalette, id: impl Into<SharedString>, text: &str, height: f3
 }
 
 /// A SKILL.md without its front matter: the review already shows the name and what it's for.
-fn skill_body(content: &str) -> &str {
-    let Some(rest) = content.strip_prefix("---") else {
+pub(crate) fn skill_body(content: &str) -> &str {
+    let mut lines = content.split_inclusive('\n');
+    let Some(first) = lines.next().filter(|line| line.trim_end() == "---") else {
         return content;
     };
-    match rest.find("\n---") {
-        Some(end) => {
-            let after = &rest[end + 4..];
-            after.trim_start_matches(['\r', '\n'])
+    let mut end = first.len();
+    for line in lines {
+        end += line.len();
+        if line.trim_end() == "---" {
+            return content[end..].trim_start_matches(['\r', '\n']);
         }
-        None => content,
     }
+    content
 }
 
 fn buttons(children: Vec<AnyElement>) -> AnyElement {
@@ -134,6 +137,7 @@ impl GpuiAgentsHubModalWindow {
         Some(
             div()
                 .id("agents-hub-dialog-scrim")
+                .occlude()
                 .absolute()
                 .inset_0()
                 .flex()
@@ -548,8 +552,7 @@ impl GpuiAgentsHubModalWindow {
                 } else {
                     format!("{} installs", result.installs)
                 };
-                nav_row(
-                    &hp,
+                self.nav_row(
                     SharedString::from(format!("agents-hub-add-result-{}", result.id)),
                     RowParts::new(result.name.clone())
                         .lead(lead_icon(&hp, ICON_BOOK))
@@ -682,12 +685,21 @@ impl GpuiAgentsHubModalWindow {
         }
         body = body
             .child(field_label(&hp, "SKILL.md"))
-            .child(text_box(
-                &hp,
-                "agents-hub-add-content",
-                skill_body(&skill.content),
-                200.0,
-            ))
+            .child(
+                MarkdownBox::new(
+                    "agents-hub-add-content",
+                    skill_body(&skill.content).to_string(),
+                    MarkdownColors {
+                        light: hp.light,
+                        foreground: hsla(hp.foreground),
+                        muted: hsla(hp.muted),
+                        panel: hsla(hp.raised),
+                        hairline: hsla(hp.line),
+                    },
+                )
+                .framed()
+                .scrolls_within(200.0),
+            )
             .children(self.where_choice(cx));
         let label = match (
             add.for_project,

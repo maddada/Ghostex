@@ -325,6 +325,7 @@ pub(super) struct RunningHelper {
     /// Linux PipeWire FIFO) survives a sole-viewer resize/display/window reconnect.
     pub(super) preserve_session_state: bool,
     pub(super) clipboard_setting: Option<bool>,
+    pub(super) shares_clipboard: bool,
     pub(super) file_transfers_enabled: bool,
     pub(super) sound_enabled: bool,
     pub(super) mic_enabled: bool,
@@ -358,11 +359,13 @@ impl RunningHelper {
     }
 
     pub(super) fn signal_for(&self, lease: &ViewerLease) -> LeaseSignal {
-        // CDXC:RemoteScreen 2026-12-23 WHY: the switch is about phones; computers copy and paste as they always did. While nobody has set it, a phone whose app is older than the switch keeps the clipboard it had (it could not say why a paste did nothing), and a newer one starts with it off.
-        let clipboard_allowed = !lease.is_device_principal
-            || self
-                .clipboard_setting
-                .unwrap_or(!lease.knows_clipboard_switch);
+        // CDXC:RemoteScreen 2026-12-23 WHY: phones have a switch of their own, and computers Share the clipboard (on unless turned off). While nobody has set it, a phone whose app is older than the switch keeps the clipboard it had (it could not say why a paste did nothing), and a newer one starts with it off.
+        let clipboard_allowed = if lease.is_device_principal {
+            self.clipboard_setting
+                .unwrap_or(!lease.knows_clipboard_switch)
+        } else {
+            self.shares_clipboard
+        };
         LeaseSignal {
             active: true,
             clipboard_enabled: clipboard_allowed,
@@ -488,6 +491,7 @@ impl RunningHelper {
             }
         }
         self.clipboard_setting = options.clipboard_setting;
+        self.shares_clipboard = options.shares_clipboard;
         self.file_transfers_enabled = options.file_transfers;
         self.sound_enabled = options.sound;
         self.mic_enabled = options.mic;
@@ -565,6 +569,8 @@ pub(crate) struct StartOptions {
     pub(crate) sound: bool,
     /// Raw `remoteScreenClipboard` setting, the phone clipboard switch (`None` = never set).
     pub(crate) clipboard_setting: Option<bool>,
+    /// `remoteScreenShareClipboard`, the same for computers.
+    pub(crate) shares_clipboard: bool,
     pub(crate) mic: bool,
     pub(crate) idle_timeout: Duration,
     pub(crate) display: Option<String>,

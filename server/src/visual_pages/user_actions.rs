@@ -3,7 +3,8 @@
 //! `<ghostex-page-withdrawn>` to the owning agent or coordinator).
 //!
 //! CDXC:LivePages 2026-12-21 DECISION:
-//! User picks on the options page (W770) and implementation-plan page (`f46273a1`):
+//! Since 2026-12-24 the apps offer Dismiss in place of Withdraw page (`dismissed.rs`); only phones
+//! from before that still call it. User picks on the options page (W770) and implementation-plan page (`f46273a1`):
 //! - Short labels: "Ask for changes…" and "Withdraw page" in both ⋯ menus (Inbox row after
 //!   Snooze; Live page under a new "Ask the agent" section) plus an "Ask for changes" button in
 //!   question pages' send bar (`seen-only-bar: A`, inline drawer `change-box: A`).
@@ -15,7 +16,12 @@
 //! - Never sets `answeredAt` on Ask for changes (preserves `draft` for `draft_carry` when the
 //!   agent runs `ghostex show --replaces <id>`) and never fires `AfterApproval` standing rules.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
 
 use axum::{
     body::{to_bytes, Body},
@@ -30,7 +36,10 @@ use serde_json::{json, Map, Value};
 use super::{
     retire,
     serve::VISUAL_PAGE_ROUTE_PREFIX,
-    store::{is_page_id, read_record, read_record_shared, update_record, visual_pages_dir},
+    store::{
+        is_page_id, read_record, read_record_shared, read_record_shared_checked, update_record,
+        visual_pages_dir, RecordRead,
+    },
 };
 use crate::{
     domain::{read_domain_rpc_params, DomainRepository, DomainStateError},
@@ -42,13 +51,338 @@ pub(crate) const WITHDRAW_VISUAL_PAGE_ENDPOINT: &str = "/api/withdrawVisualPage"
 pub(crate) const UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT: &str = "/api/undoWithdrawVisualPage";
 pub(crate) const REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT: &str = "/api/requestVisualPageChanges";
 
-const REQUEST_CHANGES_SUFFIX: &str = "/request-changes";
-const REQUEST_CHANGES_BODY_MAX_BYTES: usize = 256 * 1024;
-const CHANGE_NOTE_MAX_CHARS: usize = 16_000;
+pub(super) const REQUEST_CHANGES_SUFFIX: &str = "/request-changes";
+pub(super) const CHANGE_NOTE_MAX_CHARS: usize = 16_000;
+/// How the page kit names what is written under a question or choice, and in its closing box.
+const NOTE_ENDING: &str = " (note)";
+const CLOSING_NOTES: &str = "Additional notes";
 const WITHDRAW_UNDO_WINDOW_MS: i64 = 10_000;
 const WITHDRAW_UNDO_GRACE_MS: i64 = 1_500;
-const CHANGE_DELIVERY_PREFIX: &str = "visual-page-change-";
-const CHANGE_RETRY_DELAYS_SECS: [u64; 5] = [5, 10, 20, 40, 60];
+pub(super) const CHANGE_DELIVERY_PREFIX: &str = "visual-page-change-";
+
+#[derive(Default)]
+struct ChangeRequestIndex {
+    hydrated: bool,
+    /// Page IDs with an active `changeRequest`, mapped to the highest `requestedAtMs` observed
+    /// so a stale prune/clear can never erase a concurrently-created newer change request.
+    pages: HashMap<String, i64>,
+}
+
+#[derive(Default)]
+struct DirChangeRequestState {
+    /// Serializes the one-time startup/lazy hydration scan without holding `inner` across disk I/O.
+    hydrate_lock: Mutex<()>,
+    inner: Mutex<ChangeRequestIndex>,
+}
+
+fn change_request_states() -> &'static Mutex<HashMap<PathBuf, Arc<DirChangeRequestState>>> {
+    static STATES: OnceLock<Mutex<HashMap<PathBuf, Arc<DirChangeRequestState>>>> = OnceLock::new();
+    STATES.get_or_init(Default::default)
+}
+
+fn dir_change_request_state(state_dir: &Path) -> Arc<DirChangeRequestState> {
+    let mut guard = change_request_states()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(
+        guard
+            .entry(state_dir.to_path_buf())
+            .or_insert_with(|| Arc::new(DirChangeRequestState::default())),
+    )
+}
+
+pub(super) fn note_active_change_request(state_dir: &Path, page_id: &str, requested_at_ms: i64) {
+    let dir_state = dir_change_request_state(state_dir);
+    let mut guard = dir_state
+        .inner
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .pages
+        .entry(page_id.to_string())
+        .and_modify(|prev| *prev = (*prev).max(requested_at_ms))
+        .or_insert(requested_at_ms);
+}
+
+pub(super) fn forget_active_change_request(
+    state_dir: &Path,
+    page_id: &str,
+    up_to_requested_at_ms: Option<i64>,
+) {
+    let dir_state = dir_change_request_state(state_dir);
+    let mut guard = dir_state
+        .inner
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match up_to_requested_at_ms {
+        Some(ms) => {
+            if guard.pages.get(page_id).is_some_and(|&stored| stored <= ms) {
+                guard.pages.remove(page_id);
+            }
+        }
+        None => {
+            guard.pages.remove(page_id);
+        }
+    }
+}
+
+struct VisualPagesIndexScan {
+    withdrawals: Vec<(String, String, i64)>,
+    change_requests: HashMap<String, i64>,
+    complete: bool,
+}
+
+/// Scans `visual-pages/*.json` once to hydrate active `changeRequest` IDs (and optionally
+/// pending user withdrawals at startup), skipping JSON parsing on records whose bytes contain
+/// neither key. Marks `complete = true` only when `visual-pages/` does not exist (`NotFound`) or
+/// every directory entry and page file was read without non-`NotFound` I/O errors.
+fn scan_visual_pages_for_index(
+    state_dir: &Path,
+    collect_withdrawals: bool,
+) -> VisualPagesIndexScan {
+    let pages_dir = visual_pages_dir(state_dir);
+    let entries = match std::fs::read_dir(&pages_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return VisualPagesIndexScan {
+                withdrawals: Vec::new(),
+                change_requests: HashMap::new(),
+                complete: true,
+            };
+        }
+        Err(_) => {
+            return VisualPagesIndexScan {
+                withdrawals: Vec::new(),
+                change_requests: HashMap::new(),
+                complete: false,
+            };
+        }
+    };
+    let mut withdrawals = Vec::new();
+    let mut change_requests = HashMap::new();
+    let mut complete = true;
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => {
+                complete = false;
+                continue;
+            }
+        };
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !is_page_id(stem) {
+            continue;
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                complete = false;
+                continue;
+            }
+        };
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            let has_cr = text.contains("\"changeRequest\"");
+            let has_w = collect_withdrawals && text.contains("\"withdrawn\"");
+            if !has_cr && !has_w {
+                continue;
+            }
+        }
+        let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
+            complete = false;
+            continue;
+        };
+        if let Some(cr) = record.get("changeRequest").and_then(Value::as_object) {
+            let req_ms = cr.get("requestedAtMs").and_then(Value::as_i64).unwrap_or(0);
+            change_requests.insert(stem.to_string(), req_ms);
+        }
+        if collect_withdrawals {
+            if let Some(w) = record.get("withdrawn").and_then(Value::as_object) {
+                if w.get("by").and_then(Value::as_str) == Some("user")
+                    && w.get("notifiedAt").is_none_or(Value::is_null)
+                {
+                    let token = w
+                        .get("undoToken")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let until = w.get("undoUntilMs").and_then(Value::as_i64).unwrap_or(0);
+                    withdrawals.push((stem.to_string(), token, until));
+                }
+            }
+        }
+    }
+    VisualPagesIndexScan {
+        withdrawals,
+        change_requests,
+        complete,
+    }
+}
+
+/// Normalized titles of Live pages currently holding an active `changeRequest` on `coordinator`
+/// (`None` when the visual-pages scan was incomplete so callers never drop on I/O errors).
+pub(crate) fn active_change_request_titles_for_coordinator(
+    state_dir: &Path,
+    db: &rusqlite::Connection,
+    coordinator: &(String, String),
+) -> Option<std::collections::HashSet<String>> {
+    let dir_state = dir_change_request_state(state_dir);
+    let candidates: Vec<(String, i64)> = {
+        let guard = dir_state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.hydrated {
+            guard
+                .pages
+                .iter()
+                .map(|(id, &ms)| (id.clone(), ms))
+                .collect()
+        } else {
+            drop(guard);
+            let _hydrate_guard = dir_state
+                .hydrate_lock
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = dir_state
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.hydrated {
+                guard
+                    .pages
+                    .iter()
+                    .map(|(id, &ms)| (id.clone(), ms))
+                    .collect()
+            } else {
+                drop(guard);
+                let scan = scan_visual_pages_for_index(state_dir, false);
+                let mut guard = dir_state
+                    .inner
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                for (id, req_ms) in scan.change_requests {
+                    guard
+                        .pages
+                        .entry(id)
+                        .and_modify(|prev| *prev = (*prev).max(req_ms))
+                        .or_insert(req_ms);
+                }
+                if scan.complete {
+                    guard.hydrated = true;
+                } else {
+                    return None;
+                }
+                guard
+                    .pages
+                    .iter()
+                    .map(|(id, &ms)| (id.clone(), ms))
+                    .collect()
+            }
+        }
+    };
+    let mut titles = std::collections::HashSet::new();
+    for (page_id, _) in candidates {
+        let record = match read_record_shared_checked(state_dir, &page_id) {
+            RecordRead::Found(record) => record,
+            RecordRead::Missing => continue,
+            RecordRead::ReadFailed => return None,
+        };
+        if !record["changeRequest"].is_object()
+            || record.get("answeredAt").is_some_and(|at| !at.is_null())
+            || record.get("retiredAt").is_some_and(|at| !at.is_null())
+            || record
+                .pointer("/replacedBy/id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty())
+        {
+            continue;
+        }
+        if chats_for_page(db, &page_id, &record)
+            .iter()
+            .any(|chat| chat == coordinator)
+        {
+            let raw = record
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Live page");
+            let norm = crate::coordinators::normalized_clipped_title(raw);
+            if !norm.is_empty() {
+                titles.insert(norm);
+            }
+        }
+    }
+    Some(titles)
+}
+
+fn active_change_request_candidates(state_dir: &Path) -> Vec<(String, i64)> {
+    let dir_state = dir_change_request_state(state_dir);
+    {
+        let guard = dir_state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.hydrated {
+            if guard.pages.is_empty() {
+                return Vec::new();
+            }
+            return guard
+                .pages
+                .iter()
+                .map(|(id, &ms)| (id.clone(), ms))
+                .collect();
+        }
+    }
+    let _hydrate_guard = dir_state
+        .hydrate_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    {
+        let guard = dir_state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.hydrated {
+            if guard.pages.is_empty() {
+                return Vec::new();
+            }
+            return guard
+                .pages
+                .iter()
+                .map(|(id, &ms)| (id.clone(), ms))
+                .collect();
+        }
+    }
+    let scan = scan_visual_pages_for_index(state_dir, false);
+    let mut guard = dir_state
+        .inner
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (id, req_ms) in scan.change_requests {
+        guard
+            .pages
+            .entry(id)
+            .and_modify(|prev| *prev = (*prev).max(req_ms))
+            .or_insert(req_ms);
+    }
+    if scan.complete {
+        guard.hydrated = true;
+    }
+    if guard.pages.is_empty() {
+        return Vec::new();
+    }
+    guard
+        .pages
+        .iter()
+        .map(|(id, &ms)| (id.clone(), ms))
+        .collect()
+}
 
 fn withdraw_undo_window_ms() -> i64 {
     std::env::var("GXSERVER_TEST_WITHDRAW_UNDO_MS")
@@ -107,6 +441,23 @@ impl PageTargetInfo {
             "computerName": self.computer_name,
             "canAskForChanges": self.can_ask_for_changes,
         })
+    }
+
+    /// A page whose chat is gone.
+    fn closed() -> Self {
+        Self {
+            server_id: String::new(),
+            project_id: String::new(),
+            session_id: String::new(),
+            title: "Closed chat".to_string(),
+            state: "closed".to_string(),
+            hint: "The original chat is closed.".to_string(),
+            computer_name: None,
+            can_ask_for_changes: false,
+            is_thread_direct: false,
+            is_lead: false,
+            coordinator: None,
+        }
     }
 
     pub(crate) fn target_ref(&self) -> String {
@@ -175,10 +526,7 @@ pub(crate) fn resolve_page_target(
     record: &Value,
 ) -> Option<PageTargetInfo> {
     let owner_ref = record["sessionRef"].as_str().unwrap_or_default().trim();
-    let reply_to_ref = record["replyToSessionRef"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let reply_to_ref = super::store::reply_session_ref(record);
     let primary_ref = reply_to_ref.unwrap_or(owner_ref);
     if primary_ref.is_empty() {
         return None;
@@ -310,14 +658,7 @@ pub(crate) fn resolve_page_target(
         server_id: local_server_id.to_string(),
         project_id,
         session_id,
-        title: "Closed chat".to_string(),
-        state: "closed".to_string(),
-        hint: "The original chat is closed.".to_string(),
-        computer_name: None,
-        can_ask_for_changes: false,
-        is_thread_direct: false,
-        is_lead: false,
-        coordinator: None,
+        ..PageTargetInfo::closed()
     })
 }
 
@@ -406,7 +747,7 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
     if entry.kind != "page" || !is_page_id(&entry.id) {
         return;
     }
-    let Some(record) = read_record_shared(root_dir, &entry.id) else {
+    let Some(record) = super::gone::record_or_note(root_dir, &entry.id) else {
         return;
     };
     if let Some(rep) = record.get("replacedBy").and_then(Value::as_object) {
@@ -446,14 +787,24 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
             }
         }
     }
+    entry.taken_back_at_ms = super::take_back::taken_back_at(&record);
+    entry.over_because = record
+        .get("overBecause")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     if entry.status == "waiting" {
+        entry.asks_to_merge =
+            !entry.seen_only() && super::questions::stored_page_asks_to_merge(root_dir, &entry.id);
         entry.updating = parse_change_request(&record);
+        if let Some(ref info) = entry.updating {
+            note_active_change_request(root_dir, &entry.id, info.requested_at_ms);
+        }
     } else {
         entry.updating = None;
     }
 }
 
-fn page_id_from_rpc(body: &Value) -> Result<String, DomainStateError> {
+pub(super) fn page_id_from_rpc(body: &Value) -> Result<String, DomainStateError> {
     let params = read_domain_rpc_params(body)?;
     params
         .get("pageId")
@@ -609,6 +960,7 @@ fn withdraw_page_sync(state: &AppState, id: &str) -> Result<WithdrawOutcome, Dom
         message: "Could not withdraw this page.".to_string(),
     })?;
 
+    forget_active_change_request(dir, id, None);
     retire::remember_retired(id);
     if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
         let chats = chats_for_page(&db, id, &updated);
@@ -616,6 +968,11 @@ fn withdraw_page_sync(state: &AppState, id: &str) -> Result<WithdrawOutcome, Dom
             let _ = retire::note_retired_in_session(&db, project_id, session_id, id);
             let _ =
                 crate::session_chat_open_questions::set_removed(state, project_id, session_id, id);
+            crate::coordinators::drop_page_update(
+                &db,
+                &(project_id.clone(), session_id.clone()),
+                &title,
+            );
         }
         bump_and_emit_chats(state, &chats);
     }
@@ -884,44 +1241,27 @@ pub(crate) fn resume_pending_withdrawals(state: Arc<AppState>) {
 }
 
 fn scan_pending_withdrawals(state_dir: &Path) -> Vec<(String, String, i64)> {
-    let pages_dir = visual_pages_dir(state_dir);
-    let Ok(entries) = std::fs::read_dir(&pages_dir) else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("json") {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if !is_page_id(stem) {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
-            continue;
-        };
-        let Some(w) = record.get("withdrawn").and_then(Value::as_object) else {
-            continue;
-        };
-        if w.get("by").and_then(Value::as_str) == Some("user")
-            && w.get("notifiedAt").is_none_or(Value::is_null)
-        {
-            let token = w
-                .get("undoToken")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let until = w.get("undoUntilMs").and_then(Value::as_i64).unwrap_or(0);
-            found.push((stem.to_string(), token, until));
-        }
+    let dir_state = dir_change_request_state(state_dir);
+    let _hydrate_guard = dir_state
+        .hydrate_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let scan = scan_visual_pages_for_index(state_dir, true);
+    let mut guard = dir_state
+        .inner
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (id, req_ms) in scan.change_requests {
+        guard
+            .pages
+            .entry(id)
+            .and_modify(|prev| *prev = (*prev).max(req_ms))
+            .or_insert(req_ms);
     }
-    found
+    if scan.complete {
+        guard.hydrated = true;
+    }
+    scan.withdrawals
 }
 
 /// `POST /api/requestVisualPageChanges` `{ pageId, note, draft?, pickedSoFar? }` (owner-only RPC).
@@ -948,7 +1288,8 @@ pub(crate) async fn handle_request_changes_http(
         .to_string();
     let draft = params.get("draft").cloned();
     let picked = params.get("pickedSoFar").cloned();
-    match request_page_changes(state, &id, note, draft, picked).await {
+    let change_id = super::change_send::change_id(params.get("changeId"));
+    match request_page_changes(state, &id, note, draft, picked, change_id, true).await {
         Ok(payload) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
@@ -972,13 +1313,36 @@ pub(crate) async fn submit_request_changes_http(
             json!({"ok": false, "error": "No such page."}),
         );
     };
-    let Ok(bytes) = to_bytes(body, REQUEST_CHANGES_BODY_MAX_BYTES).await else {
+    // The page's id is what lets this in, so nothing is read for a page that isn't there.
+    if !super::store::page_exists(&state.paths.root_dir, &id) {
+        // The one thing a deleted page can still ask for is to be made again (gone.rs).
+        if super::gone::has_note(&state.paths.root_dir, &id) {
+            let wants_it = to_bytes(body, 1024)
+                .await
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .is_some_and(|asked| asked["showAgain"] == true);
+            if wants_it {
+                return match super::gone::ask_again(&state, &id).await {
+                    Ok(()) => json_page_reply(StatusCode::OK, json!({"ok": true})),
+                    Err(error) => {
+                        json_page_reply(StatusCode::CONFLICT, json!({"ok": false, "error": error}))
+                    }
+                };
+            }
+        }
+        return json_page_reply(
+            StatusCode::NOT_FOUND,
+            json!({"ok": false, "error": "No such page."}),
+        );
+    }
+    let Ok(bytes) = to_bytes(body, super::change_pictures::BODY_MAX_BYTES).await else {
         return json_page_reply(
             StatusCode::PAYLOAD_TOO_LARGE,
             json!({"ok": false, "error": "The change request is too large."}),
         );
     };
-    let parsed: Value = match serde_json::from_slice(&bytes) {
+    let mut parsed: Value = match serde_json::from_slice(&bytes) {
         Ok(v) => v,
         Err(_) => {
             return json_page_reply(
@@ -987,6 +1351,28 @@ pub(crate) async fn submit_request_changes_http(
             );
         }
     };
+    if parsed["discard"] == true {
+        let up_to = parsed.get("at").and_then(Value::as_i64);
+        super::change_send::discard(&state, id, up_to).await;
+        return json_page_reply(StatusCode::OK, json!({"ok": true}));
+    }
+    let change_id = super::change_send::change_id(parsed.get("changeId"));
+    let (worker, page_id, known) = (state.clone(), id.clone(), change_id.clone());
+    let (parsed, complete) = tokio::task::spawn_blocking(move || {
+        // Only for a page that can still take the request, as images.rs has it. One posted again
+        // after a lost reply has its pictures already.
+        let takes = read_record_shared(&worker.paths.root_dir, &page_id).is_some_and(|r| {
+            !super::change_send::already_taken(&r, known.as_deref())
+                && !super::questions::answered_in(&r)
+                && r["sessionRef"]
+                    .as_str()
+                    .is_some_and(|chat| !chat.is_empty())
+        });
+        let complete = !takes || super::change_pictures::save(&worker, &mut parsed);
+        (parsed, complete)
+    })
+    .await
+    .unwrap_or((Value::Null, true));
     let note = parsed
         .get("note")
         .or_else(|| parsed.get("change"))
@@ -996,7 +1382,8 @@ pub(crate) async fn submit_request_changes_http(
         .to_string();
     let draft = parsed.get("draft").cloned();
     let picked = parsed.get("pickedSoFar").cloned();
-    match request_page_changes(&state, &id, note, draft, picked).await {
+    let sent_note = note.trim().to_string();
+    match request_page_changes(&state, &id, note, draft, picked, change_id, complete).await {
         Ok(mut payload) => {
             if let Some(obj) = payload.as_object_mut() {
                 obj.insert("ok".to_string(), json!(true));
@@ -1010,7 +1397,13 @@ pub(crate) async fn submit_request_changes_http(
                 "badRequest" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
-            json_page_reply(status, json!({"ok": false, "error": error.message}))
+            // Whether the page has the words now, for an app that would otherwise show them itself.
+            let kept = super::change_send::page_with_unsent(&state.paths.root_dir, &id, &sent_note)
+                .is_some();
+            json_page_reply(
+                status,
+                json!({"ok": false, "error": error.message, "kept": kept}),
+            )
         }
     }
 }
@@ -1038,6 +1431,8 @@ async fn request_page_changes(
     raw_note: String,
     incoming_draft: Option<Value>,
     incoming_picked: Option<Value>,
+    change_id: Option<String>,
+    has_its_pictures: bool,
 ) -> Result<Value, DomainStateError> {
     let note: String = raw_note
         .trim()
@@ -1054,13 +1449,20 @@ async fn request_page_changes(
     let id_clone = id.to_string();
     let note_clone = note.clone();
     let prepared = tokio::task::spawn_blocking(move || {
-        prepare_change_request_sync(
+        let prepared = prepare_change_request_sync(
             &state_clone,
             &id_clone,
             &note_clone,
             incoming_draft,
             incoming_picked,
-        )
+            change_id.as_deref(),
+            has_its_pictures,
+        );
+        if let Err(error) = &prepared {
+            let dir = &state_clone.paths.root_dir;
+            super::change_send::keep_refused(dir, &id_clone, &note_clone, &error.message);
+        }
+        prepared
     })
     .await
     .map_err(|_| DomainStateError {
@@ -1068,89 +1470,9 @@ async fn request_page_changes(
         message: "Could not send your change request.".to_string(),
     })??;
 
-    // Deliver `<ghostex-page-change>` durably (background retry on offline remote / transient busy).
-    let deliver_state = state.clone();
-    let deliver_id = id.to_string();
-    let deliver_target = prepared.target.clone();
-    let deliver_message = prepared.message.clone();
-    let deliver_title = prepared.title.clone();
-    let deliver_req_ms = prepared.requested_at_ms;
-
-    let first_err = deliver_change_once(
-        &deliver_state,
-        &deliver_id,
-        &deliver_title,
-        &deliver_target,
-        &deliver_message,
-        deliver_req_ms,
-    )
-    .await
-    .err();
-
-    if let Some(err) = first_err {
-        // Schedule durable retries (important for offline remote computers or busy startup).
-        tokio::spawn(async move {
-            for wait in CHANGE_RETRY_DELAYS_SECS {
-                tokio::time::sleep(Duration::from_secs(wait)).await;
-                // Stop retrying if page was already replaced, answered, or withdrawn.
-                let still_pending = read_record_shared(&deliver_state.paths.root_dir, &deliver_id)
-                    .is_some_and(|r| {
-                        r.pointer("/changeRequest/requestedAtMs")
-                            .and_then(Value::as_i64)
-                            == Some(deliver_req_ms)
-                            && !super::questions::answered_in(&r)
-                            && r.get("retiredAt").is_none()
-                    });
-                if !still_pending {
-                    return;
-                }
-                if deliver_change_once(
-                    &deliver_state,
-                    &deliver_id,
-                    &deliver_title,
-                    &deliver_target,
-                    &deliver_message,
-                    deliver_req_ms,
-                )
-                .await
-                .is_ok()
-                {
-                    let dir = deliver_state.paths.root_dir.clone();
-                    let pid = deliver_id.clone();
-                    let s2 = deliver_state.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        let rec = update_record(&dir, &pid, |record| {
-                            if let Some(cr) = record
-                                .get_mut("changeRequest")
-                                .and_then(Value::as_object_mut)
-                            {
-                                cr.insert("targetState".to_string(), json!("sent"));
-                                return Some(record.clone());
-                            }
-                            None
-                        });
-                        if let (Some(rec), Ok(db)) =
-                            (rec, crate::storage::open_gxserver_database(&s2.paths))
-                        {
-                            let chats = chats_for_page(&db, &pid, &rec);
-                            bump_and_emit_chats(&s2, &chats);
-                        }
-                    })
-                    .await;
-                    return;
-                }
-            }
-            let _ = deliver_state.logger.log(crate::logging::GxserverLogInput {
-                level: crate::logging::LogLevel::Warn,
-                event: "visualPages.changeRequestDeliveryFailed".to_string(),
-                server_id: Some(deliver_state.metadata.server_id.clone()),
-                request_id: None,
-                client: None,
-                duration_ms: None,
-                error: Some(err),
-                details: Some(json!({ "pageId": deliver_id })),
-            });
-        });
+    // Saved with its job (change_send.rs), so the reply doesn't wait for the agent.
+    if let Some(requested_at_ms) = prepared.start_job {
+        super::change_send::start(state.clone(), id, requested_at_ms);
     }
 
     Ok(json!({
@@ -1165,12 +1487,12 @@ async fn request_page_changes(
 }
 
 struct PreparedChangeRequest {
-    title: String,
     target: PageTargetInfo,
     target_state: String,
-    message: String,
     requested_at_ms: i64,
     picked_count: usize,
+    /// The job to start (change_send.rs), or `None` for a request the page already took.
+    start_job: Option<i64>,
 }
 
 fn prepare_change_request_sync(
@@ -1179,70 +1501,96 @@ fn prepare_change_request_sync(
     note: &str,
     incoming_draft: Option<Value>,
     incoming_picked: Option<Value>,
+    change_id: Option<&str>,
+    has_its_pictures: bool,
 ) -> Result<PreparedChangeRequest, DomainStateError> {
+    let conflict = |message: &str| DomainStateError {
+        code: "conflict",
+        message: message.to_string(),
+    };
     let dir = &state.paths.root_dir;
-    let Some(existing) = read_record(dir, id) else {
+    let Some(mut existing) = read_record(dir, id) else {
         return Err(DomainStateError {
             code: "notFound",
             message: "No such page.".to_string(),
         });
     };
-    if super::questions::answered_in(&existing) {
-        return Err(DomainStateError {
-            code: "conflict",
-            message: "This page is already answered.".to_string(),
-        });
-    }
-    if existing.get("retiredAt").is_some()
-        || existing
-            .get("replacedBy")
-            .and_then(|r| r.get("id"))
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.is_empty())
-    {
-        return Err(DomainStateError {
-            code: "conflict",
-            message: "This page was already replaced or withdrawn.".to_string(),
-        });
-    }
-
     let db =
         crate::storage::open_gxserver_database(&state.paths).map_err(|e| DomainStateError {
             code: "internalError",
             message: e.to_string(),
         })?;
-    let target = resolve_page_target(&db, state.metadata.server_id.as_str(), &existing)
-        .filter(|t| t.can_ask_for_changes)
-        .ok_or_else(|| DomainStateError {
-            code: "conflict",
-            message: "The original chat is closed.".to_string(),
-        })?;
+    let target = resolve_page_target(&db, state.metadata.server_id.as_str(), &existing);
+    // Posted again after a lost reply: it went out the first time, whatever the page did since.
+    let taken = |record: &Value| {
+        super::change_send::already_taken(record, change_id).then(|| {
+            let request = &record["changeRequest"];
+            PreparedChangeRequest {
+                target: target.clone().unwrap_or_else(PageTargetInfo::closed),
+                target_state: request["targetState"]
+                    .as_str()
+                    .unwrap_or("sent")
+                    .to_string(),
+                requested_at_ms: request["requestedAtMs"].as_i64().unwrap_or_else(now_ms),
+                picked_count: 0,
+                start_job: None,
+            }
+        })
+    };
+    if let Some(prepared) = taken(&existing) {
+        return Ok(prepared);
+    }
+    if super::questions::answered_in(&existing) {
+        return Err(conflict("This page is already answered."));
+    }
+    if !super::change_send::still_wanted(&existing) {
+        return Err(conflict("This page was already replaced or withdrawn."));
+    }
+    let Some(target) = target.clone().filter(|t| t.can_ask_for_changes) else {
+        return Err(conflict("The original chat is closed."));
+    };
+    // Never sent short of a picture without the reader knowing.
+    if !has_its_pictures {
+        return Err(conflict(
+            "One of its pictures did not come through. Add it again.",
+        ));
+    }
 
     let target_state = match target.state.as_str() {
         "remote_offline" => "waiting_computer".to_string(),
         "asleep" | "finished_reopen" => "waking".to_string(),
         _ => "sent".to_string(),
     };
-
-    let req_ms = now_ms();
-    let req_iso = now_rfc3339();
     let title = existing
         .get("title")
         .and_then(Value::as_str)
         .unwrap_or("Live page")
         .to_string();
-
+    let incoming_draft = incoming_draft.filter(Value::is_object);
+    if let Some(draft) = &incoming_draft {
+        existing["draft"] = draft.clone();
+    }
+    let picked_map = extract_picked_so_far(dir, id, &existing, incoming_picked);
+    let picked_count = picked_map.len();
+    let written = written_so_far(dir, id, &existing);
+    let mut message = format_change_request_message(id, &title, note, &picked_map, &written);
+    if let Some(named) = named_sections_line(dir, id, note) {
+        message = message.replacen("\nPublish the new version with: ", &named, 1);
+    }
+    let req_ms = now_ms();
+    let req_iso = now_rfc3339();
+    let mut cleared_unsent = None;
     let updated = update_record(dir, id, |record| {
-        if super::questions::answered_in(record) || record.get("retiredAt").is_some() {
+        if !super::change_send::still_wanted(record)
+            || super::change_send::already_taken(record, change_id)
+        {
             return None;
         }
         // Preserve/update the user's draft on disk so `draft_carry` carries picks onto the
         // replacement page when the agent runs `ghostex show --replaces <id>`.
         if let Some(draft) = incoming_draft {
-            if draft.is_object() {
-                record["draft"] = draft;
-                record["draftEditedAt"] = json!(req_ms);
-            }
+            record["draft"] = draft;
+            record["draftEditedAt"] = json!(req_ms);
         }
         record["changeRequest"] = json!({
             "note": note,
@@ -1253,16 +1601,20 @@ fn prepare_change_request_sync(
             "targetState": target_state,
             "computerName": target.computer_name,
         });
+        cleared_unsent = super::change_send::add_job(record, req_ms, change_id, note, message);
         Some(record.clone())
-    })
-    .ok_or_else(|| DomainStateError {
-        code: "conflict",
-        message: "Could not record the change request on this page.".to_string(),
-    })?;
-
-    let picked_map = extract_picked_so_far(dir, id, &updated, incoming_picked);
-    let picked_count = picked_map.len();
-    let message = format_change_request_message(id, &title, note, &picked_map);
+    });
+    let Some(updated) = updated else {
+        // Two posts of one request at the same moment: the other one took it.
+        return read_record(dir, id)
+            .and_then(|record| taken(&record))
+            .ok_or_else(|| conflict("Could not record the change request on this page."));
+    };
+    if let Some(words) = cleared_unsent.as_ref() {
+        super::change_send::clear_unsent_notices(state, id, words);
+    }
+    note_active_change_request(dir, id, req_ms);
+    crate::achievements::note(state, "second-draft");
 
     // Move coordinator work item back to In progress and note an Updating coming page.
     let chats = chats_for_page(&db, id, &updated);
@@ -1291,12 +1643,11 @@ fn prepare_change_request_sync(
     bump_and_emit_chats(state, &chats);
 
     Ok(PreparedChangeRequest {
-        title,
         target,
         target_state,
-        message,
         requested_at_ms: req_ms,
         picked_count,
+        start_job: Some(req_ms),
     })
 }
 
@@ -1321,7 +1672,13 @@ fn extract_picked_so_far(
     let questions = super::questions::stored_page_questions(state_dir, id);
     let mut clean = Map::new();
     for (k, v) in kit {
-        if k == "seen" || is_empty_pick(v) {
+        if k == "seen"
+            || is_empty_pick(v)
+            || is_written_key(
+                k,
+                questions.as_deref().map(Vec::as_slice).unwrap_or_default(),
+            )
+        {
             continue;
         }
         // Prefer the question's tag when available, matching the options page wire example.
@@ -1333,6 +1690,39 @@ fn extract_picked_so_far(
         clean.insert(key, v.clone());
     }
     clean
+}
+
+/// What the reader wrote on the page besides its picks: the notes under questions and choices (with
+/// the pictures in them) and the closing notes, by the tag of their question where they have one.
+/// `picked so far` holds none of it, so the agent would never read it.
+fn written_so_far(state_dir: &Path, id: &str, record: &Value) -> Map<String, Value> {
+    let Some(kit) = record["draft"]["kit"].as_object() else {
+        return Map::new();
+    };
+    let questions = super::questions::stored_page_questions(state_dir, id).unwrap_or_default();
+    kit.iter()
+        .filter(|(key, value)| {
+            value.as_str().is_some_and(|text| !text.trim().is_empty())
+                && is_written_key(key, &questions)
+        })
+        .map(|(key, value)| {
+            let named = questions
+                .iter()
+                .filter(|question| !question.tag.is_empty())
+                .find_map(|question| {
+                    let rest = key.strip_prefix(question.key.as_str())?;
+                    (rest == NOTE_ENDING || rest.starts_with(" \u{b7} "))
+                        .then(|| format!("{}{rest}", question.tag))
+                });
+            (named.unwrap_or_else(|| key.clone()), value.clone())
+        })
+        .collect()
+}
+
+/// Whether a key of the page's draft holds a note and not a question's answer.
+fn is_written_key(key: &str, questions: &[super::questions::PageQuestion]) -> bool {
+    (key.ends_with(NOTE_ENDING) || key.starts_with(CLOSING_NOTES))
+        && !questions.iter().any(|question| question.key == key)
 }
 
 fn is_empty_pick(v: &Value) -> bool {
@@ -1355,16 +1745,41 @@ fn escape_attr(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// How many section numbers of one change request are explained to the agent.
+const NAMED_SECTIONS_MAX: usize = 20;
+
+/// What the section numbers in the reader's words stand for on this page ("make 2.4 smaller"), as a
+/// line of the message, ahead of the one that says how to publish the new version.
+fn named_sections_line(dir: &std::path::Path, id: &str, note: &str) -> Option<String> {
+    let html = super::store::read_page(dir, id)?;
+    let numbers = super::section_numbers(&String::from_utf8_lossy(&html));
+    let named: Vec<String> = super::section_numbers::named_in(note, &numbers)
+        .into_iter()
+        .take(NAMED_SECTIONS_MAX)
+        .map(super::SectionNumber::line)
+        .collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "\nOn this page: {}.\nPublish the new version with: ",
+            named.join("; ").replace('<', "&lt;")
+        )
+    })
+}
+
 fn format_change_request_message(
     id: &str,
     title: &str,
     note: &str,
     picked: &Map<String, Value>,
+    written: &Map<String, Value>,
 ) -> String {
     let mut body = Map::new();
     body.insert("change".to_string(), json!(note));
     if !picked.is_empty() {
         body.insert("picked so far".to_string(), Value::Object(picked.clone()));
+    }
+    if !written.is_empty() {
+        body.insert("notes so far".to_string(), Value::Object(written.clone()));
     }
     let payload = serde_json::to_string_pretty(&Value::Object(body)).unwrap_or_default();
     let keep_line = if picked.is_empty() {
@@ -1373,12 +1788,12 @@ fn format_change_request_message(
         "\nKeep the picks above where the new page asks the same question."
     };
     format!(
-        "<ghostex-page-change page=\"{id}\" title=\"{}\">\n{payload}\nPublish the new version with: ghostex show <file.html> --replaces {id}{keep_line}\n</ghostex-page-change>",
+        "<ghostex-page-change page=\"{id}\" title=\"{}\">\n{payload}\nPublish the new version with: ghostex show <file.html> --replaces {id}{keep_line}\nThe page waits on you until then. In your reply, say what became of each thing they asked for, and leave none out.\n</ghostex-page-change>",
         escape_attr(title),
     )
 }
 
-async fn deliver_change_once(
+pub(super) async fn deliver_change_once(
     state: &Arc<AppState>,
     id: &str,
     page_title: &str,
@@ -1396,7 +1811,8 @@ async fn deliver_change_once(
             &request_id,
             true,
         )
-        .await;
+        .await
+        .map_err(|reason| reason.replace("your answers", "your change request"));
     }
 
     let thread_key = (target.project_id.clone(), target.session_id.clone());
@@ -1417,7 +1833,10 @@ async fn deliver_change_once(
     )
     .await;
     if let Some(error) = error {
-        return Err(super::delivery::plain_reason(&error));
+        return Err(super::delivery::plain_reason_for(
+            &error,
+            "your change request",
+        ));
     }
 
     if let Some(plan) = reopen_plan {
@@ -1469,54 +1888,117 @@ async fn deliver_change_once(
     Ok(())
 }
 
-/// Auto-clears stuck `Updating` (`changeRequest`) state on pages whose target session finished a
-/// turn after `requestedAtMs` without publishing a replacement (mirrors `coming_pages.rs`
-/// `"stopped"` handling so `In progress` never stays stuck forever).
-pub(crate) fn clear_stale_change_requests_for_session(
-    state: &AppState,
-    project_id: &str,
-    session_id: &str,
-    latest_assistant_ms: Option<i64>,
-) {
-    let Some(assistant_ms) = latest_assistant_ms else {
-        return;
-    };
-    let target_ref = format!("{}:{project_id}:{session_id}", state.metadata.server_id);
-    let now = now_ms();
+/// Whether the agent works now, its subagents included. Not one that sleeps or crashed with
+/// "working" still on its record, nor one that only left a command running in the background.
+fn is_at_work(session: &Value) -> bool {
+    let id = |key: &str| session[key].as_str().unwrap_or_default();
+    let now = now_rfc3339();
+    crate::presentation::effective_lifecycle_state(session) == "running"
+        && crate::session_self_heal::attention_detail(id("projectId"), id("sessionId")).is_none()
+        && crate::presentation::presentation_activity(session, &now) == "working"
+        && !crate::presentation::working_only_in_background(session, &now)
+}
+
+/// When the agent last began or ended a turn (epoch ms), 0 when nothing says.
+fn last_worked_ms(session: &Value) -> i64 {
+    [
+        "/lastActiveAt",
+        "/runtimeSettings/agentActivity/lastMeaningfulActivityAt",
+    ]
+    .into_iter()
+    .filter_map(|at| session.pointer(at)?.as_str())
+    .filter_map(crate::session_status::parse_iso_ms)
+    .max()
+    .unwrap_or(0)
+}
+
+/// How long the agent may rest without a new version before the page waits on the user again.
+const CHANGE_FORGOTTEN_AFTER_MS: i64 = 60 * 60_000;
+
+/// How often a pass notes on the request that its agent is at work (`workedAtMs`): the end of a
+/// subagent, or of a turn cut off by sleep, leaves no time on the session.
+const CHANGE_WORK_NOTED_EVERY_MS: i64 = 5 * 60_000;
+
+/// Brings a page back to the user whose agent has rested for an hour since they asked for changes
+/// and published no new version. Runs with the session lifecycle sweep.
+///
+/// CDXC:LivePages 2026-12-30 WHY:
+/// The page stays with the agent until the new version is there, whatever else the agent finishes meanwhile. The end of any turn used to bring it back, also of one that ended before the agent had read the request, so the user was asked again while the agent was at work on their change, and wrote it twice. An agent that has not worked for an hour has forgotten the request.
+///
+/// Uses the in-memory active `changeRequest` index, so a pass does zero directory walks and zero
+/// file reads when no change request is active (the common case).
+pub(crate) fn return_forgotten_change_requests(state: &AppState) {
     let dir = &state.paths.root_dir;
-    let pages_dir = visual_pages_dir(dir);
-    let Ok(entries) = std::fs::read_dir(&pages_dir) else {
+    let candidates = active_change_request_candidates(dir);
+    if candidates.is_empty() {
+        return;
+    }
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
     };
+    let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let here = format!("{}:", state.metadata.server_id);
+    let forgotten_after = crate::coordinators::test_scaled(CHANGE_FORGOTTEN_AFTER_MS);
+    let noted_every = crate::coordinators::test_scaled(CHANGE_WORK_NOTED_EVERY_MS);
+    let now = now_ms();
     let mut cleared_chats: Vec<(String, String)> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("json") {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if !is_page_id(stem) {
-            continue;
-        }
-        let Some(record) = read_record_shared(dir, stem) else {
-            continue;
+    for (stem, tracked_ms) in candidates {
+        let record = match read_record_shared_checked(dir, &stem) {
+            RecordRead::Found(record) => record,
+            RecordRead::Missing => {
+                forget_active_change_request(dir, &stem, Some(tracked_ms));
+                continue;
+            }
+            RecordRead::ReadFailed => continue,
         };
         let Some(cr) = record.get("changeRequest").and_then(Value::as_object) else {
+            forget_active_change_request(dir, &stem, Some(tracked_ms));
             continue;
         };
-        if cr.get("targetRef").and_then(Value::as_str) != Some(target_ref.as_str()) {
-            continue;
-        }
         if cr.get("targetState").and_then(Value::as_str) == Some("waiting_computer") {
             continue;
         }
         let req_ms = cr.get("requestedAtMs").and_then(Value::as_i64).unwrap_or(0);
-        if req_ms <= 0 || assistant_ms <= req_ms || now < req_ms + 5_000 {
+        if req_ms <= 0 {
             continue;
         }
-        let cleared = update_record(dir, stem, |rec| {
+        let target = cr
+            .get("targetRef")
+            .and_then(Value::as_str)
+            .filter(|reference| reference.starts_with(&here))
+            .map(crate::agent_hooks::probing::parse_global_session_ref);
+        let Some((Some(project_id), Some(session_id))) = target else {
+            continue;
+        };
+        let Ok(session) = repo.get_session(&project_id, &session_id) else {
+            continue;
+        };
+        let worked_ms = cr.get("workedAtMs").and_then(Value::as_i64).unwrap_or(0);
+        if session.as_ref().is_some_and(is_at_work) {
+            if now >= worked_ms + noted_every {
+                update_record(dir, &stem, |rec| {
+                    let request = rec.get_mut("changeRequest")?;
+                    if request["requestedAtMs"].as_i64() != Some(req_ms) {
+                        return None;
+                    }
+                    request["workedAtMs"] = json!(now);
+                    Some(())
+                });
+            }
+            continue;
+        }
+        let rests_since = session
+            .map_or(0, |session| last_worked_ms(&session))
+            .max(worked_ms)
+            .max(req_ms);
+        if now < rests_since + forgotten_after {
+            continue;
+        }
+        // It has not been told of this one yet.
+        if super::change_send::is_on_its_way(&record, req_ms) {
+            continue;
+        }
+        let cleared = update_record(dir, &stem, |rec| {
             let current_req = rec
                 .pointer("/changeRequest/requestedAtMs")
                 .and_then(Value::as_i64);
@@ -1524,14 +2006,21 @@ pub(crate) fn clear_stale_change_requests_for_session(
                 return None;
             }
             rec.as_object_mut()?.remove("changeRequest");
+            // The page was asked for changes, but an open tab sends the same words with the same id
+            // again, and they must go out this time.
+            rec["changeIds"] = json!([req_ms.to_string()]);
             Some(rec.clone())
         });
         if let Some(rec) = cleared {
-            if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                for chat in chats_for_page(&db, stem, &rec) {
-                    if !cleared_chats.contains(&chat) {
-                        cleared_chats.push(chat);
-                    }
+            forget_active_change_request(dir, &stem, Some(req_ms));
+            let title = rec
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Live page");
+            for chat in chats_for_page(&db, &stem, &rec) {
+                crate::coordinators::drop_page_update(&db, &chat, title);
+                if !cleared_chats.contains(&chat) {
+                    cleared_chats.push(chat);
                 }
             }
         }
@@ -1585,6 +2074,7 @@ mod tests {
             "Pricing & Plans",
             "Make option B clearer and add annual pricing",
             &picked,
+            &Map::new(),
         );
         // Agent still receives the full tag, JSON picks, and exact --replaces command.
         assert!(wire.starts_with("<ghostex-page-change page=\"0123456789abcdef0123456789abcdef\" title=\"Pricing &amp; Plans\">"));

@@ -91,12 +91,16 @@ fn fork_session_with(
     ) {
         return Err(DomainStateError::bad_request(reason).into());
     }
+    // The copy starts from the source's conversation, on the same account.
+    let source_session = crate::accounts::apart::claimed(repository, source_session)?;
+    crate::accounts::apart::before_start(repository, &source_session)?;
     if side_chat_question.is_some() && crate::side_chats::parent_of(&source_session).is_some() {
         return Err(DomainStateError::bad_request(
             "A side chat can't start another side chat. Start it from the main session.",
         )
         .into());
     }
+    crate::accounts::launch::refuse_under_grok_sandbox(&source_session)?;
     let settings = read_agent_settings(db)?;
     // Non-Claude "Fork from here" (Q5402): start a fresh session of the same agent seeded with
     // the handover export up to `message_id`, linked as a fork of the source session.
@@ -105,7 +109,8 @@ fn fork_session_with(
             crate::session_chat_follower::session_chat_agent_for_session(&source_session)
                 .as_deref()
                 == Some("claude");
-        if !is_claude {
+        // What another agent said before the chat came to Claude is not in Claude's conversation.
+        if !is_claude || !crate::joined_chat::agent_has_message(&source_session, message_id) {
             return super::fork_handover::fork_session_at_message_via_handover(
                 repository,
                 lifecycle,
@@ -118,13 +123,30 @@ fn fork_session_with(
             );
         }
     }
+    let joined = crate::joined_chat::record::JoinedChat::of_session(&source_session);
+    // An agent that had the chat before can be forked from what it knows; a new one has nothing yet.
+    if joined.as_ref().is_some_and(|joined| joined.start.is_none())
+        && crate::joined_chat::current_part(&source_session).is_ok_and(|rows| rows.is_empty())
+    {
+        let agent = read_text_value(&source_session, "agentId")
+            .map(|id| crate::joined_chat::switch::agent_name(&project, &id))
+            .unwrap_or_else(|| "the agent".to_string());
+        return Err(DomainStateError::bad_request(format!(
+            "Send {agent} a message first, then fork."
+        ))
+        .into());
+    }
     // A side chat runs the main session's own fork command and approval level (CDXC:SideChats
     // 2026-12-14 in server/src/side_chats/launch.rs).
     let mut plan = build_agent_fork_plan(&project, &source_session, &settings);
-    let claude_fork_id = match at_message {
-        Some(_) => Some(at_message_plan(&mut plan)?),
-        None => None,
-    };
+    // A side chat keeps Claude Code's own fork: its question goes out as it starts.
+    let copies_claude = at_message.is_some()
+        || (side_chat_question.is_none()
+            && plan.get("agentId").and_then(Value::as_str) == Some("claude")
+            && super::fork_claude_at::saved_conversation(&source_session).is_some());
+    let claude_fork_id = copies_claude
+        .then(|| claude_copy_plan(&mut plan))
+        .transpose()?;
     if plan
         .get("startupText")
         .and_then(Value::as_str)
@@ -146,6 +168,14 @@ fn fork_session_with(
     let mut fork_params = create_agent_fork_session_params(&project, &source_session, &plan);
     if let Some(question) = side_chat_question {
         crate::side_chats::mark_fork_params(&mut fork_params, &lifecycle.session_id, question);
+    }
+    if let (Some(joined), Some(runtime)) = (
+        joined.as_ref(),
+        fork_params
+            .get_mut("runtimeSettings")
+            .and_then(Value::as_object_mut),
+    ) {
+        joined.for_fork().write_to(runtime);
     }
     let empryo_fork = plan
         .get("empryoForkSessionId")
@@ -190,18 +220,14 @@ fn fork_session_with(
             json!(folder.session_log().to_string_lossy()),
         );
     }
-    // Fork from a message: Claude's conversation copied up to that message under the fork's own
-    // id, recorded on the row at once like Copilot's copy above.
-    let claude_fork = match (claude_fork_id.as_deref(), at_message) {
-        (Some(fork_id), Some(message_id)) => {
-            Some(super::fork_claude_at::fork_claude_conversation_at(
-                &source_session,
-                message_id,
-                fork_id,
-            )?)
-        }
-        _ => None,
-    };
+    // Claude's conversation, all of it or up to the chosen message, copied under the fork's own id
+    // and recorded on the row at once like Copilot's copy above.
+    let claude_fork = claude_fork_id
+        .as_deref()
+        .map(|fork_id| {
+            super::fork_claude_at::fork_claude_conversation(&source_session, at_message, fork_id)
+        })
+        .transpose()?;
     if let (Some(fork_id), Some(copy), Some(runtime)) = (
         claude_fork_id.as_deref(),
         claude_fork.as_ref(),
@@ -214,7 +240,9 @@ fn fork_session_with(
             "agentSessionPath".to_string(),
             json!(copy.session_log().to_string_lossy()),
         );
-        runtime.insert("forkedAtMessageId".to_string(), json!(at_message));
+        if let Some(message_id) = at_message {
+            runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
+        }
     }
     let fork_params = fork_params
         .as_object()
@@ -354,12 +382,17 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
             .and_then(Value::as_str)
             .filter(|id| crate::acp::custom_command::is_valid_custom_agent_id(id))
             .map(str::to_string),
+        custom_agent_asks: plan
+            .get("acpCustomAgentAsks")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        chat_asks: false,
     }
 }
 
-/// A fork from a message resumes its own copy of the conversation (`fork_claude_at.rs`) instead of
-/// forking the whole one: Claude Code only. Returns the copy's id.
-fn at_message_plan(plan: &mut Value) -> Result<String, DomainStateError> {
+/// A Claude Code fork resumes its own copy of the conversation (`fork_claude_at.rs`). Returns the
+/// copy's id.
+fn claude_copy_plan(plan: &mut Value) -> Result<String, DomainStateError> {
     let (Some("claude"), Some(command)) = (
         plan.get("agentId").and_then(Value::as_str),
         plan.get("runtimeCommand").and_then(Value::as_str),
@@ -397,7 +430,7 @@ fn at_message_plan(plan: &mut Value) -> Result<String, DomainStateError> {
             &[],
             acp_model,
             acp_effort,
-            // `fork_claude_at.rs` already wrote the truncated transcript under `fork_id`.
+            // `fork_claude_at.rs` writes the copy under `fork_id`.
             false,
             read_only,
             &profile,
@@ -501,7 +534,14 @@ pub(crate) fn build_agent_fork_plan(
             fam,
             source_is_coordinator,
             thread_marked_handovers,
+            source_acp_level,
             fork_workspace_note.as_ref(),
+        );
+        let (custom_agent, custom_agent_asks) = super::launch_plan::native_custom_agent(
+            project,
+            &read_text_value(session, "agentId").unwrap_or_default(),
+            fam,
+            &object_field(session, "launchSettings"),
         );
         crate::acp::spec::AcpLaunchProfile {
             account_wrapper,
@@ -523,9 +563,9 @@ pub(crate) fn build_agent_fork_plan(
             claude_add_dirs: super::resume_plan::session_claude_add_dirs(project, session, fam),
             project_extra_folders: super::extra_folders::launch_extra_folders_opening_db(project),
             claude_config_dir: super::resume_plan::session_claude_config_dir(project, session, fam),
-            custom_agent: read_text_value(session, "agentId").and_then(|agent_id| {
-                super::launch_plan::native_custom_agent(project, &agent_id, fam)
-            }),
+            custom_agent,
+            custom_agent_asks,
+            chat_asks: false,
         }
     };
     let mut acp_fork_family: Option<String> = None;
@@ -591,10 +631,11 @@ pub(crate) fn build_agent_fork_plan(
                     &profile,
                 )
             }),
-        // Grok Build (`_x.ai/session/fork`, acp/driver_grok/process.rs) and Antigravity (ACP
-        // `session/fork`, acp/host.rs) copy the conversation in their Native hosts. A Native Grok
-        // chat must not reach the terminal Grok arm below, which would start a Terminal fork.
-        (Some(family @ ("grok" | "antigravity")), Some(command)) if is_acp_source => {
+        // Grok Build (`_x.ai/session/fork`, acp/driver_grok/process.rs), Antigravity (ACP
+        // `session/fork`, acp/host/) and Pi (`pi --mode rpc --fork`, acp/driver_pi/transport.rs)
+        // copy the conversation in their Native hosts. A Native Grok or Pi chat must not reach its
+        // terminal arm below, which would start a Terminal fork.
+        (Some(family @ ("grok" | "antigravity" | "pi")), Some(command)) if is_acp_source => {
             exact_reference
                 .clone()
                 .filter(|id| is_safe_native_fork_reference(id))
@@ -767,6 +808,9 @@ pub(crate) fn build_agent_fork_plan(
         }
         insert_optional_string(&mut plan, "acpClaudeConfigDir", profile.claude_config_dir);
         insert_optional_string(&mut plan, "acpCustomAgent", profile.custom_agent);
+        if profile.custom_agent_asks {
+            plan.insert("acpCustomAgentAsks".to_string(), json!(true));
+        }
     }
     if let Some(command) = primary_command {
         plan.insert(
@@ -812,9 +856,12 @@ pub(crate) fn create_agent_fork_session_params(
     source_session: &Value,
     plan: &Value,
 ) -> Value {
-    let agent_id = plan
+    let agent_id = source_session
         .get("agentId")
         .and_then(Value::as_str)
+        // A plan names the CLI family; a fork of Neon Hub is Neon Hub's, not plain OpenCode's.
+        .filter(|id| ghostex_gx_protocol::agent_presets::is_neon_hub(id))
+        .or_else(|| plan.get("agentId").and_then(Value::as_str))
         .or_else(|| source_session.get("agentId").and_then(Value::as_str))
         // Unreached in practice: a fork plan always names its agent (`build_agent_fork_plan`
         // builds a command only for a known agent), so this is only the default-agent fallback.
@@ -934,6 +981,24 @@ pub(crate) fn create_agent_fork_session_params(
             }
         }
     }
+    // A copy of a Terminal chat that names Ask starts in it (agents/resume_plan.rs) and stays there.
+    if plan.get("acpFork").and_then(Value::as_bool) != Some(true)
+        && crate::acp::approval::chat_names_ask(source_session)
+    {
+        if let Some(runtime) = params
+            .get_mut("runtimeSettings")
+            .and_then(Value::as_object_mut)
+        {
+            runtime.insert(
+                crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
+                json!(crate::acp::AcpApprovalLevel::Ask.as_str()),
+            );
+            runtime.insert(
+                crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
+                json!(true),
+            );
+        }
+    }
     if plan.get("acpFork").and_then(Value::as_bool) == Some(true) {
         if let Some(runtime) = params
             .get_mut("runtimeSettings")
@@ -953,7 +1018,7 @@ pub(crate) fn create_agent_fork_session_params(
                     json!(level),
                 );
                 // A copy keeps a level the source's own start would keep, and otherwise follows
-                // the level settings as the source does (acp/approval.rs `saved_level_counts`).
+                // the level settings as the source does (acp/approval/level.rs `saved_level_counts`).
                 for key in [
                     crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
                     crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,

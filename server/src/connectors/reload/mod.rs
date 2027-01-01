@@ -1,7 +1,7 @@
 //! Chats picking up connector changes. What a reload needs depends on where a connector comes
 //! from: the Connectors Hub's own tools (`ghostex-connectors`) are a small fixed list that runs
 //! each call against the workspace's current connections, and its helper tells the agent
-//! `notifications/tools/list_changed` when its tools change (ghostex_cli/connectors_mcp.rs), so a
+//! `notifications/tools/list_changed` when its tools change (server/agent-tools/src/connectors.rs), so a
 //! hub change needs nothing more than a bump of the tools revision. A Claude login's claude.ai
 //! connectors and the MCP servers in an agent's own settings load only when the agent starts, so
 //! those need the chat restarted on its own conversation, the way the Mode menu's
@@ -39,21 +39,4 @@ pub(crate) fn connectors_reload_state(session: &Value) -> ghostex_gx_protocol::C
             .pointer(&format!("/runtimeSettings/{RELOAD_KEY}"))
             .and_then(Value::as_str),
     )
-}
-
-/// The `connectorsReload` a chat frame carries, read from the database.
-pub(crate) fn read_connectors_reload(
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-) -> ghostex_gx_protocol::ConnectorsReload {
-    let raw: Option<String> = db
-        .query_row(
-            "SELECT json_extract(runtimeSettingsJson, ?3) FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-            rusqlite::params![project_id, session_id, format!("$.{RELOAD_KEY}")],
-            |row| row.get(0),
-        )
-        .ok()
-        .flatten();
-    pending_in(raw.as_deref())
 }

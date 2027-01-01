@@ -1,7 +1,9 @@
 //! The ⋯ menus and the ⓘ note of the Devices page: one small button, its popover drawn inside the
 //! Settings window.
 use super::*;
-use crate::app::window::settings_modal::{fields::settings_menu_panel, palette::SettingsPalette};
+use crate::app::window::settings_modal::{
+    fields::settings_menu_panel, palette::SettingsPalette, tabs::remote::YOUR_COMPUTERS,
+};
 use gpui::{Anchor, anchored, deferred, point};
 use std::rc::Rc;
 
@@ -30,8 +32,9 @@ pub(super) fn item(
     label: impl Into<String>,
     run: impl Fn(&mut GhostexGpuiApp, &mut Window, &mut Context<GhostexGpuiApp>) + 'static,
 ) -> MenuRow {
+    let label: String = label.into();
     MenuRow::Item(Item {
-        label: label.into(),
+        label: ghostex_i18n::tr(&label).to_owned(),
         checked: false,
         danger: false,
         run: Rc::new(run),
@@ -146,7 +149,7 @@ impl GhostexGpuiApp {
         let p = SettingsPalette::resolve(&self.gpui_native_panel_palette());
         self.popover(
             key.into(),
-            label.into(),
+            ghostex_i18n::tr(label).into(),
             "titlebar/info-circle.svg",
             |_| {
                 v_flex()
@@ -160,7 +163,7 @@ impl GhostexGpuiApp {
                                 div()
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(*title),
+                                    .child(ghostex_i18n::tr(title)),
                             )
                             .child(muted(*line))
                     }))
@@ -265,15 +268,10 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// What can be done with a computer wherever it shows: its screen, or a phone for this one.
+    /// What can be done with a computer wherever it shows: its screen.
     pub(super) fn computer_menu(&self, id: &str) -> Vec<MenuRow> {
         if self.is_this_computer(id) {
-            return vec![item("Connect a phone…", |app, _, cx| {
-                app.open_app_modal_from_bridge(
-                    json!({"type":"open","modal":"remoteSetup","device":"phone"}),
-                    cx,
-                )
-            })];
+            return vec![];
         }
         let screen = id.to_owned();
         #[cfg(not(ghostex_web))]
@@ -308,61 +306,81 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The menu beside Add computer.
-    pub(super) fn page_menu(
-        &self,
-        c: &Checks,
-        trouble: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// Shows Your devices for a row of the page menu whose result is there, and answers whether it
+    /// was already open, so the row can turn what it shows off again.
+    fn bring_overview(&mut self, cx: &mut Context<Self>) -> bool {
+        let there = self.on_devices_overview();
+        if !there {
+            self.show_controls(YOUR_COMPUTERS, cx);
+        }
+        there
+    }
+
+    /// The menu beside Connect a computer.
+    pub(super) fn page_menu(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
+        let trouble = !failures(c).is_empty();
         let several = computers(c).len() >= 2;
+        let there = self.on_devices_overview();
         let mut rows = vec![];
         if several {
             rows.push(item("Connect two computers…", |app, _, cx| {
-                app.toggle_connect_picker(cx)
+                if app.bring_overview(cx) || !app.native_sidebar.checks.picker_open {
+                    app.toggle_connect_picker(cx)
+                }
             }));
         }
-        // While something fails the button beside this menu does it.
-        if !trouble && !c.busy && c.running.is_none() {
+        if !c.busy && c.running.is_none() {
             rows.push(item("Check now", |app, _, cx| {
-                app.request_device_checks(true, cx)
+                // First: opening the page reads the computers quietly, and a check asked for
+                // while that read runs is dropped.
+                app.request_device_checks(true, cx);
+                app.bring_overview(cx);
             }));
         }
         if several {
             rows.push(
                 item("What the arrows mean", |app, _, cx| {
+                    let there = app.bring_overview(cx);
                     let c = &mut app.native_sidebar.checks;
-                    c.legend = !c.legend;
+                    c.legend = !(there && c.legend);
                     cx.notify();
                 })
-                .checked(c.legend),
+                .checked(there && c.legend),
             );
         }
         if trouble {
             rows.push(
                 item("Connection details", |app, _, cx| {
+                    let there = app.bring_overview(cx);
                     let c = &mut app.native_sidebar.checks;
-                    c.details = !c.details;
+                    c.details = !(there && c.details);
                     if c.details {
                         scroll_down(&c.scroll);
                     }
                     cx.notify();
                 })
-                .checked(c.details),
+                .checked(there && c.details),
             );
+        }
+        #[cfg(not(ghostex_web))]
+        if let Some(hub) = c.mesh.shown.as_ref().and_then(Self::main_to_change) {
+            rows.push(item("Change main computer…", move |app, window, cx| {
+                app.ask_about_mesh(super::mesh::Ask::Main(hub.clone()), window, cx)
+            }));
         }
         #[cfg(not(ghostex_web))]
         if c.pairs.any() || c.pairs.open {
             rows.push(
                 item("Approved pairs", |app, _, cx| {
+                    let there = app.bring_overview(cx);
                     let c = &mut app.native_sidebar.checks;
-                    c.pairs.open = !c.pairs.open;
+                    c.pairs.open = !(there && c.pairs.open);
                     if c.pairs.open {
                         scroll_down(&c.scroll);
                     }
                     cx.notify();
                 })
-                .checked(c.pairs.open),
+                .checked(there && c.pairs.open),
             );
         }
         self.dots_menu("page", "More for Devices", rows, cx)

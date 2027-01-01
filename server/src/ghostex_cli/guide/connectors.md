@@ -59,20 +59,31 @@ is allowed (see Slack).
 | Jira and Confluence | Atlassian's own server | Your Atlassian admin may have to allow it |
 | GitHub | GitHub CLI sign-in | Enter the code GitHub shows; Composio's GitHub also works |
 | Gmail, Google Calendar, Google Drive | Composio | See Google below |
-| Slack | Each agent's own, or Composio | See Slack below |
+| Slack | On your Claude accounts, or Composio | See Slack below |
 | Figma, Vercel | Composio | They only let approved apps use their own server |
 | Anything else | Composio, if it has the app | Or the service's own server, added by you by its address |
 
 ## Slack
 
-Ghostex has no Slack app of its own. Two ways:
+Three ways:
 
-- **Each agent's own Slack connector** (Claude: claude.ai › Customize ›
-  Connectors › Slack; Codex and Antigravity: their own connector settings).
-  It works without your Slack admin; you connect it once in each agent.
-- **Composio, once for every agent**: your Slack admin must approve
-  Composio's Slack app (or you are the admin). Pick it when you can get that
-  approval and don't want to set Slack up in every agent.
+- **On your Claude accounts** (Settings › Connectors › Connect app › Slack): sign
+  each Claude account in to the workspace's Slack, once per computer. Claude talks
+  to Slack directly, so it also works for an account on a one-year token. It uses
+  Claude's app in Slack: if your company's Slack already allows that app, your
+  admin usually has nothing to approve. Each workspace has its own Slack, so chats
+  in Work never see your personal one, even on the same Claude account. New chats
+  get it; restart open ones. Claude's own approvals decide when it posts, not the
+  Ask / Allow / Never rules here.
+- **Composio, once for every agent**: your Slack admin must approve Composio's
+  Slack app (or you are the admin). Pick it for Codex, Antigravity and the rest.
+- **An agent's own Slack connector** (claude.ai › Customize › Connectors › Slack;
+  Codex and Antigravity: their own connector settings). It keeps working beside
+  the others. claude.ai's connectors need a normal Claude sign-in, not a token.
+
+Signing a Claude account in or out of Slack is yours, in Settings. When you sign in
+from another computer's browser, the page after Allow doesn't load: copy its
+address into the field under the account and press Finish.
 
 ## Google: Gmail, Calendar and Drive
 
@@ -91,6 +102,21 @@ breaks. The same goes for a server in any agent's own settings. To add a service
 to your other Claude logins, open the app in Settings › Connectors and choose Add
 on claude.ai.
 
+## When connectors take a lot of memory
+
+Many connectors are programs on this computer, and every chat starts its own copy
+(Resources lists them with the memory they take). **Settings > Connectors > Start
+connectors only when used** (`connectorsStartWhenUsed`, on by default) starts each
+one the first time an agent uses it and stops it after 10 minutes without use. The
+agents still see all their tools from the start. It is for Claude and Codex chats on
+this computer, from the next time each chat starts. Set a connector to **With every
+chat** there when it has to be ready before it is used, or keeps something open that
+nobody uses for a while, such as a browser window. The first chat in a folder starts
+each connector once to learn its tools. GBot chats start them as before, and so do a
+project's connectors that are not approved or whose folder is not trusted yet, a
+connector an installed Claude plugin has too, an agent whose command chooses its own
+settings or connectors, and an agent whose connectors an administrator manages.
+
 ## Several computers
 
 With more than one computer, one of them holds every connector sign-in (the
@@ -103,16 +129,43 @@ Agents may add a service Ghostex knows, connect a Composio app, start a sign-in
 (Composio, a service's server, gh, gws, executor.sh), sign a connection in
 again, pick the main computer and check what works. Each sign-in they start
 shows above their chat as a to-do with the link; you sign in on the service's
-own page.
+own page. When an agent needs a connection whose sign-in has ended, that to-do has a
+**Sign in** button, on the computer and on the phone: it opens the service's own
+page in the browser of the computer the chat runs on, and the chat goes on by
+itself once you signed in.
 
 These stay yours, in Settings › Connectors (an agent opens it for you with
 `ghostex connectors open <section>` and says what to click):
 
 - Adding a server by its address (Connect app › Custom MCP server).
-- The Ask / Allow / Never rules for what agents may change (Approvals and sign-ins).
+- The Ask / Allow / Never rules for what agents may change, and the list of allowed
+  apps and tools (Approvals and sign-ins › Allowed apps and tools).
 - Removing a connection, disconnecting an app or signing out.
 - Adding a service to a Claude login (open the app), and claude.ai's own pages.
 - A self-hosted Executor, This computer and installing Executor directly.
+
+## When a tool asks
+
+A call that only reads never asks. Any other call shows a card in the chat:
+
+- **Allow**: this once.
+- **Always allow**: this one tool, in this workspace.
+- **Always allow everything in this app**: every tool of the app, in this
+  workspace. Tools that delete, share, send, post or cost money still ask,
+  unless you allow them one by one. A card for such a tool has no app button.
+- **Deny**: don't run it.
+
+See, change and take back what you allowed, app by app, in Settings ›
+Connectors › Approvals and sign-ins › Allowed apps and tools, or on the app's
+own page there. **Ask for all again** clears an app.
+
+## Long answers
+
+When a connector returns more than 30,000 characters, Ghostex saves the full
+answer (up to 10 MiB per answer) to a private file for that chat and gives the
+agent the first 10,000 characters, the full length and the path to read the
+rest. Only that chat's agent may read its saved answers without asking; saved
+files are removed when the chat is deleted or after 7 days.
 
 ### Local or hosted Executor from chat
 
@@ -133,8 +186,8 @@ hub or sign out just to set this up.
   above chat and choose Model on executor.sh. If Local is pinned, only the
   owner can stop local use. Never replace a failed local request with login.
 
-Keep the command running. Approve in the Ghostex app on an owner computer,
-using the device lock (the phone can't approve this yet). Deny declines.
+Keep the command running. Approve in the Ghostex app on an owner computer or a
+paired phone, using the device lock. Deny declines.
 Requests expire after ten minutes. To withdraw, use
 `ghostex connectors executor setup --server-id <id> --cancel <request-id>`.
 

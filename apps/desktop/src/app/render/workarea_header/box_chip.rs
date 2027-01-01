@@ -25,9 +25,14 @@ use gpui_component::ElementExt as _;
 use serde_json::json;
 
 use crate::app::actions::CloudBoxMenuPicked;
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 
 const ICON_CLOUD: &str = "titlebar/cloud.svg";
 /// A row older than this is read again from home gxserver when the chip draws.
@@ -90,7 +95,8 @@ fn state_words(row: &CloudBox) -> String {
         }
         CloudBoxState::Idle => row
             .state_detail
-            .clone()
+            .as_deref()
+            .map(ghostex_i18n::tr_sent)
             .unwrap_or_else(|| "idle".to_string()),
         CloudBoxState::Running => "running".to_string(),
         other => other.as_str().to_string(),
@@ -205,7 +211,7 @@ impl GhostexGpuiApp {
             }
             if matches!(row.state, CloudBoxState::Idle | CloudBoxState::Failed) {
                 if let Some(detail) = &row.state_detail {
-                    tooltip.push(detail.clone());
+                    tooltip.push(ghostex_i18n::tr_sent(detail));
                 }
             }
         }

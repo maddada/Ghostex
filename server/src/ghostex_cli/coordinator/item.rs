@@ -400,6 +400,8 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             return Ok(());
         }
         "list" | "show" => {
+            let show_answers = switch(parsed, "answers", &mut words);
+            let redact_json = !show_answers && is_agent_caller();
             params.insert("op".into(), json!("list"));
             params.insert("all".into(), json!(all || !words.is_empty()));
             let work = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
@@ -415,14 +417,26 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     })
                     .ok_or_else(|| CliError::Other(format!("No item {reference}.")))?;
                 if json_out {
-                    print_json(item);
+                    if redact_json {
+                        let mut redacted = item.clone();
+                        redact_item_answers(&mut redacted);
+                        print_json(&redacted);
+                    } else {
+                        print_json(item);
+                    }
                 } else {
-                    print_item(item, true);
+                    print_item(item, true, show_answers);
                 }
             } else if json_out {
-                print_json(&work);
+                if redact_json {
+                    let mut redacted = work.clone();
+                    redact_work_answers(&mut redacted);
+                    print_json(&redacted);
+                } else {
+                    print_json(&work);
+                }
             } else {
-                print_list(&work, all);
+                print_list(&work, all, show_answers);
             }
             return Ok(());
         }
@@ -430,7 +444,7 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         // items waiting on it come back to the coordinator to check and finish (work.rs).
         "delivered" => {
             let event = words.first().cloned().ok_or_else(|| {
-                usage_error("delivered needs the event: release, ota or rebuild (then its name, such as v11.7.1).")
+                usage_error("delivered needs the event: release, ota, rebuild, cloud or pr (then its name, such as v11.7.1).")
             })?;
             params.insert("op".into(), json!("delivered"));
             params.insert("event".into(), json!(event));
@@ -603,7 +617,12 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                                 flag_text(&parsed.flags, "recommended").unwrap_or_default();
                             params.insert(
                                 "answers".into(),
-                                json!(crate::coordinators::mark_answers(&answers, &recommended)),
+                                json!(crate::coordinators::mark_answers(
+                                    &answers,
+                                    &recommended,
+                                    params.contains_key("multiple"),
+                                )
+                                .map_err(|error| usage_error(&error))?),
                             );
                         } else if flag_text(&parsed.flags, "recommended").is_some() {
                             return Err(usage_error(
@@ -619,17 +638,54 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     }
                 }
                 "wait" => {
-                    let on = repeated(args, "on");
+                    let mut on = repeated(args, "on");
+                    // Convenience flags `--on-cloud [<runId>]` and `--on-pr [<number>]` (WK-2)
+                    // normalize to the same typed waits as `--on cloud[:<runId>]` / `--on pr[:<num>]`.
+                    // If the token after `--on-cloud`/`--on-pr` is a prose wait note (contains
+                    // spaces or isn't an ID/number), treat the flag as bare and keep the note.
+                    let mut extra_note: Option<String> = None;
+                    for (flag_name, prefix) in [("onCloud", "cloud"), ("onPr", "pr")] {
+                        match parsed.flags.0.get(flag_name) {
+                            Some(crate::ghostex_cli::args::FlagValue::Text(val)) => {
+                                let trimmed = val.trim();
+                                let is_target = if prefix == "pr" {
+                                    let digits = trimmed.trim_start_matches('#');
+                                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                                } else {
+                                    !trimmed.is_empty()
+                                        && !trimmed.chars().any(char::is_whitespace)
+                                        && trimmed.bytes().all(|b| {
+                                            b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+                                        })
+                                };
+                                if is_target {
+                                    let norm = if prefix == "pr" {
+                                        trimmed.trim_start_matches('#')
+                                    } else {
+                                        trimmed
+                                    };
+                                    on.push(format!("{prefix}:{norm}"));
+                                } else {
+                                    on.push(prefix.to_string());
+                                    if !trimmed.is_empty() && extra_note.is_none() {
+                                        extra_note = Some(trimmed.to_string());
+                                    }
+                                }
+                            }
+                            Some(_) => on.push(prefix.to_string()),
+                            None => {}
+                        }
+                    }
                     let has_date = params.contains_key("until") || params.contains_key("every");
                     if on.is_empty() && !has_date {
                         return Err(usage_error(
-                            "wait needs --on W12 (an item), --on Q12 (a question), --on release, --on ota, --on rebuild, or a due date (--until YYYY-MM-DD [--every 7d]).",
+                            "wait needs --on W12 (an item), --on Q12 (a question), --on cloud[:<runId>], --on pr[:<num>], --on release, --on ota, --on rebuild, or a due date (--until YYYY-MM-DD [--every 7d]).",
                         ));
                     }
                     if !on.is_empty() {
                         params.insert("on".into(), json!(on));
                     }
-                    if let Some(line) = line {
+                    if let Some(line) = line.or(extra_note) {
                         params.insert("text".into(), json!(line));
                     }
                 }
@@ -666,6 +722,12 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     let checkpoint = switch(parsed, "checkpoint", &mut words);
                     if checkpoint {
                         params.insert("checkpoint".into(), json!(true));
+                    }
+                    if let Some(what) = super::super::needs_you::review_flag(args)? {
+                        params.insert("review".into(), json!(what));
+                    }
+                    if switch(parsed, "lookOnly", &mut words) {
+                        params.insert("lookOnly".into(), json!(true));
                     }
                     // `--link-purpose "<purpose>=<Live page url>"`, repeated: links the page like
                     // `--link` and says what it is, so the Finished card's button names it
@@ -744,6 +806,14 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         &Value::Object(params.clone()),
         &flags,
     )?;
+    if verb == "ask" && params.contains_key("text") {
+        let words = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
+        if let Some(warning) =
+            crate::coordinators::inside_words_warning(words("text"), words("detail"))
+        {
+            eprintln!("Warning: {warning}");
+        }
+    }
     if json_out {
         print_json(&item);
         return Ok(());
@@ -840,6 +910,24 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         }
         _ => {
             println!("{name} {}", one_line(&item));
+            if params.get("op").and_then(Value::as_str) == Some("wait") {
+                if let Some(waits) = params.get("on").and_then(Value::as_array) {
+                    let pr_waits: Vec<&str> = waits
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|w| {
+                            crate::coordinators::wait_event(w) == Some("pr")
+                                || crate::coordinators::parse_targeted_external_wait(w)
+                                    .is_some_and(|(kind, _, _)| kind == "pr")
+                        })
+                        .collect();
+                    if !pr_waits.is_empty() {
+                        println!(
+                            "  Note: Ghostex does not poll GitHub PRs automatically; once a worker reports the PR/CI result, clear it with `ghostex coordinator item delivered pr <number>`."
+                        );
+                    }
+                }
+            }
             if agents::text(&item, "statusDelivery") == "held-midstep" {
                 let held: Vec<&str> = item["heldFor"]
                     .as_array()
@@ -876,14 +964,10 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
-/// An RFC 3339 time as this computer's local "2026-11-10 01:52".
+/// An RFC 3339 time as this computer's local "2026-11-10 1:52 AM".
 fn local_time(at: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(at)
-        .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(|at| crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%Y-%m-%d {time}"))
         .unwrap_or_else(|_| at.to_string())
 }
 
@@ -944,7 +1028,139 @@ fn one_line(item: &Value) -> String {
     line
 }
 
-fn print_item(item: &Value, full: bool) {
+fn is_agent_caller() -> bool {
+    [
+        "GHOSTEX_GLOBAL_SESSION_REF",
+        "GHOSTEX_SESSION_ID",
+        "GHOSTEX_COORDINATOR_ROLE",
+    ]
+    .iter()
+    .any(|key| {
+        std::env::var(key)
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty())
+    })
+}
+
+/// Whether `answered` is one of `ask`'s own choice labels (or a comma list of them for
+/// `--multiple`), or one of Ghostex's built-in settlement labels on a choice-less task.
+fn is_choice_answer(ask: &Value, answered: &str) -> bool {
+    if answered.is_empty() {
+        return true;
+    }
+    let labels: Vec<&str> = ask["answers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|choice| choice["label"].as_str())
+        .filter(|label| !label.is_empty())
+        .collect();
+    if labels.contains(&answered) {
+        return true;
+    }
+    if ask["multiple"] == true && !labels.is_empty() {
+        let parts: Vec<&str> = answered
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect();
+        if !parts.is_empty() && parts.iter().all(|part| labels.contains(part)) {
+            return true;
+        }
+    }
+    labels.is_empty()
+        && matches!(
+            answered,
+            "Done" | "Skipped" | "Answered in the chat" | "Sent a picture"
+        )
+}
+
+fn redacted_answer_text(answered: &str) -> String {
+    format!(
+        "answered in the user's own words ({}; --answers shows them)",
+        ghostex_gx_protocol::plural(answered.chars().count(), "character", "characters")
+    )
+}
+
+fn redacted_note_text(note: &str) -> String {
+    format!(
+        "a note in the user's own words ({}; --answers shows it)",
+        ghostex_gx_protocol::plural(note.chars().count(), "character", "characters")
+    )
+}
+
+fn redacted_ask_tags(item: &Value) -> std::collections::HashMap<String, String> {
+    let mut tags = std::collections::HashMap::new();
+    for ask in item["asks"].as_array().into_iter().flatten() {
+        if ask["open"] == true || ask["withdrawn"] == true {
+            continue;
+        }
+        let answered = agents::text(ask, "answered");
+        if !answered.is_empty() && !is_choice_answer(ask, answered) {
+            let tag = agents::text(ask, "tag");
+            if !tag.is_empty() {
+                tags.insert(tag.to_string(), redacted_answer_text(answered));
+            }
+        }
+    }
+    tags
+}
+
+fn redacted_history_text(
+    event: &Value,
+    redacted_tags: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let words = agents::text(event, "text");
+    if words.is_empty() {
+        return None;
+    }
+    match agents::text(event, "kind") {
+        "answer" => {
+            let (tag, _) = words.split_once(": ")?;
+            redacted_tags
+                .get(tag)
+                .map(|placeholder| format!("{tag}: {placeholder}"))
+        }
+        "reply" => Some(redacted_answer_text(words)),
+        _ => None,
+    }
+}
+
+fn redact_item_answers(item: &mut Value) {
+    let redacted_tags = redacted_ask_tags(item);
+    if let Some(asks) = item.get_mut("asks").and_then(Value::as_array_mut) {
+        for ask in asks {
+            if ask["open"] == true || ask["withdrawn"] == true {
+                continue;
+            }
+            let answered = agents::text(ask, "answered").to_string();
+            if !answered.is_empty() && !is_choice_answer(ask, &answered) {
+                ask["answered"] = json!(redacted_answer_text(&answered));
+            }
+            let note = agents::text(ask, "answerNote").to_string();
+            if !note.is_empty() {
+                ask["answerNote"] = json!(redacted_note_text(&note));
+            }
+        }
+    }
+    if let Some(history) = item.get_mut("history").and_then(Value::as_array_mut) {
+        for event in history {
+            if let Some(replacement) = redacted_history_text(event, &redacted_tags) {
+                event["text"] = json!(replacement);
+            }
+        }
+    }
+}
+
+fn redact_work_answers(work: &mut Value) {
+    if let Some(items) = work.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            redact_item_answers(item);
+        }
+    }
+}
+
+fn print_item(item: &Value, full: bool, show_answers: bool) {
     let mut head = format!(
         "  {}  {}",
         agents::text(item, "ref"),
@@ -1082,7 +1298,17 @@ fn print_item(item: &Value, full: bool) {
         } else if ask["withdrawn"] == true {
             "withdrawn".to_string()
         } else {
-            format!("answered: {}", agents::text(ask, "answered"))
+            let answered = agents::text(ask, "answered");
+            let state = if show_answers || is_choice_answer(ask, answered) {
+                format!("answered: {answered}")
+            } else {
+                redacted_answer_text(answered)
+            };
+            match agents::text(ask, "answerNote") {
+                "" => state,
+                note if show_answers => format!("{state}; note: {note}"),
+                note => format!("{state}, with {}", redacted_note_text(note)),
+            }
         };
         println!(
             "      ? {} {}{}  ({state})",
@@ -1150,10 +1376,6 @@ fn print_item(item: &Value, full: bool) {
     if !reopened.is_empty() {
         println!("      marked done, but thread active again: {reopened}");
     }
-    let escalated = agents::text(item, "escalatedAsk");
-    if !escalated.is_empty() {
-        println!("      escalated to Needs you: {escalated} unanswered for over 24 hours");
-    }
     let overdue = agents::text(item, "overdue");
     if !overdue.is_empty() {
         println!("      overdue: {overdue}");
@@ -1207,9 +1429,19 @@ fn print_item(item: &Value, full: bool) {
         }
         let history = item["history"].as_array().cloned().unwrap_or_default();
         if !history.is_empty() {
+            let redacted_tags = if show_answers {
+                std::collections::HashMap::new()
+            } else {
+                redacted_ask_tags(item)
+            };
             println!("      History:");
             for event in history {
-                let words = agents::text(&event, "text");
+                let words = if show_answers {
+                    agents::text(&event, "text").to_string()
+                } else {
+                    redacted_history_text(&event, &redacted_tags)
+                        .unwrap_or_else(|| agents::text(&event, "text").to_string())
+                };
                 println!(
                     "        {}  {}{}",
                     local_time(agents::text(&event, "at")),
@@ -1312,7 +1544,7 @@ fn print_search(res: &Value) {
     }
 }
 
-fn print_list(work: &Value, all: bool) {
+fn print_list(work: &Value, all: bool, show_answers: bool) {
     let items = work["items"].as_array().cloned().unwrap_or_default();
     let mut empty = true;
     for (status, _) in HEADINGS {
@@ -1347,7 +1579,7 @@ fn print_list(work: &Value, all: bool) {
         }
         println!("{title} ({})", listed.len());
         for item in listed {
-            print_item(item, false);
+            print_item(item, false, show_answers);
         }
     }
     if all {
@@ -1359,7 +1591,7 @@ fn print_list(work: &Value, all: bool) {
             empty = false;
             println!("Dropped ({})", dropped.len());
             for item in dropped {
-                print_item(item, false);
+                print_item(item, false, show_answers);
             }
         }
     }
@@ -1397,9 +1629,6 @@ fn print_check(work: &Value, problems: &[Problem]) {
                     .into_iter()
                     .flatten()
                     .any(|ask| ask["open"] == true)
-                    || row["escalatedAsk"]
-                        .as_str()
-                        .is_some_and(|tag| !tag.is_empty())
                     || row["threads"]
                         .as_array()
                         .into_iter()
@@ -1453,5 +1682,76 @@ fn print_check(work: &Value, problems: &[Problem]) {
             _ => fix.to_string(),
         };
         println!("    -> {fix}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choice_answers_stay_visible_and_typed_answers_are_redacted() {
+        let single_choice = json!({
+            "tag": "Q1",
+            "open": false,
+            "answers": [{ "label": "Yes" }, { "label": "No" }],
+            "answered": "Yes",
+        });
+        assert!(is_choice_answer(&single_choice, "Yes"));
+        assert!(!is_choice_answer(&single_choice, "custom typed reply"));
+
+        let multi_choice = json!({
+            "tag": "Q2",
+            "open": false,
+            "multiple": true,
+            "answers": [{ "label": "macOS" }, { "label": "Linux" }, { "label": "Windows" }],
+            "answered": "macOS, Linux",
+        });
+        assert!(is_choice_answer(&multi_choice, "macOS, Linux"));
+        assert!(!is_choice_answer(&multi_choice, "macOS, custom note"));
+
+        let task_done = json!({
+            "tag": "Q3",
+            "open": false,
+            "answers": [],
+            "answered": "Done",
+        });
+        assert!(is_choice_answer(&task_done, "Done"));
+        assert!(!is_choice_answer(&task_done, "my-typed-value-123"));
+
+        let mut item = json!({
+            "ref": "W7",
+            "asks": [
+                single_choice,
+                multi_choice,
+                {
+                    "tag": "Q4",
+                    "open": false,
+                    "answers": [{ "label": "Yes" }, { "label": "No" }],
+                    "answered": "my typed free-text answer",
+                },
+            ],
+            "history": [
+                { "kind": "answer", "text": "Q1: Yes", "at": "2026-12-28T10:00:00Z" },
+                { "kind": "answer", "text": "Q4: my typed free-text answer", "at": "2026-12-28T10:01:00Z" },
+                { "kind": "reply", "text": "another typed reply", "at": "2026-12-28T10:02:00Z" },
+            ],
+        });
+        redact_item_answers(&mut item);
+        assert_eq!(item["asks"][0]["answered"], "Yes");
+        assert_eq!(item["asks"][1]["answered"], "macOS, Linux");
+        assert_eq!(
+            item["asks"][2]["answered"],
+            "answered in the user's own words (25 characters; --answers shows them)"
+        );
+        assert_eq!(item["history"][0]["text"], "Q1: Yes");
+        assert_eq!(
+            item["history"][1]["text"],
+            "Q4: answered in the user's own words (25 characters; --answers shows them)"
+        );
+        assert_eq!(
+            item["history"][2]["text"],
+            "answered in the user's own words (19 characters; --answers shows them)"
+        );
     }
 }

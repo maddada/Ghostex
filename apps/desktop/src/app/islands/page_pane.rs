@@ -2,6 +2,8 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
+#[cfg(not(target_os = "macos"))]
+use std::time::Instant;
 
 use gpui::{
     App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -13,10 +15,11 @@ use ghostex_islands_core::ContentId;
 use super::page_notice::FirstPicture;
 use crate::GhostexGpuiApp;
 use crate::app::broadcast_cover::CoverKey;
+use crate::app::browser_page_crash::crash_card;
 use crate::app::consts::BROWSER_KEY_CONTEXT;
 use crate::app::element::cef_surface::CefSurface;
 use crate::app::helpers::web_runtime::web_runtime_install_prompt;
-use crate::app::model::GpuiBrowserMediaPermissionPrompt;
+use crate::app::model::{GpuiBrowserMediaPermissionPrompt, PageCrash};
 use crate::app::page_find_bar::PageFind;
 use crate::app::view_skeletons::{ViewSkeletonKind, render_view_skeleton};
 use crate::cef::browser_pane_background;
@@ -29,6 +32,8 @@ pub(super) enum Shows {
     Page(Entity<CefSurface>),
     /// It runs, but Broadcast mode keeps it off the screen.
     Covered(CoverKey),
+    /// It crashed, and waits to be loaded again.
+    Crashed(PageCrash, Entity<CefSurface>),
 }
 
 pub(crate) struct PagePane {
@@ -61,13 +66,26 @@ impl PagePane {
     pub(super) fn page(&self) -> Option<&Entity<CefSurface>> {
         match &self.shows {
             Shows::Page(surface) => Some(surface),
-            Shows::Nothing | Shows::Starting | Shows::Covered(_) => None,
+            Shows::Nothing | Shows::Starting | Shows::Covered(_) | Shows::Crashed(..) => None,
         }
     }
 
     /// There is nothing to see of it yet.
     pub(super) fn waits(&self) -> bool {
         matches!(self.shows, Shows::Nothing | Shows::Starting)
+    }
+
+    /// As it was last drawn, its page had not drawn anything.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn was_blank(&self, cx: &App) -> bool {
+        let page = self.page();
+        page.is_some_and(|page| page.read(cx).lacks_its_picture())
+    }
+
+    /// Its page loads for the first time, since then.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn loads_since(&self, cx: &App) -> Option<Instant> {
+        self.page()?.read(cx).loads_since()
     }
 
     pub(super) fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
@@ -92,10 +110,13 @@ impl PagePane {
         self.questions.clear();
         self.shows = shows;
         self.watch_first_picture(cx);
+        if let Some(page) = self.page().cloned() {
+            page.update(cx, |page, cx| page.note_first_load(cx));
+        }
         // It is drawn inside this view, which is drawn again only when it is told.
         self.watched = match &self.shows {
             Shows::Page(surface) => Some(cx.observe(surface, |_, _, cx| cx.notify())),
-            Shows::Nothing | Shows::Starting | Shows::Covered(_) => None,
+            Shows::Nothing | Shows::Starting | Shows::Covered(_) | Shows::Crashed(..) => None,
         };
         cx.notify();
     }
@@ -125,6 +146,10 @@ impl Render for PagePane {
         match &self.shows {
             Shows::Nothing => page,
             Shows::Covered(key) => page.child(body.child(self.render_cover(key))),
+            Shows::Crashed(crash, surface) => {
+                let id = format!("island-page-crash-{}", self.content.0);
+                page.child(body.child(crash_card(id, *crash, surface.clone())))
+            }
             Shows::Page(surface) => {
                 let missing = self.render_missing_picture(cx);
                 page.child(body.child(surface.clone()).children(missing))

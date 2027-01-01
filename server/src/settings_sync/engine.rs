@@ -38,6 +38,8 @@ pub(super) struct Engine<'a> {
     /// The keys of `settings_patch` that only retry a held value (`held_settings::undelivered`),
     /// with no new value from this step.
     pub(super) retry_keys: std::collections::BTreeSet<String>,
+    /// This step shows the report (own_report.rs), so it reads everything again.
+    pub(super) fresh_report: bool,
 }
 
 /// Runs `step` on this computer's entries, one step at a time, and saves them after it.
@@ -57,17 +59,22 @@ pub(super) fn with_engine<T>(
     // The sign-ins choice and the outside-chats switch as gxserver holds them, so a settings file
     // the app hasn't updated yet (or copied back over, on Windows with WSL) never reads as an edit
     // made here (held_settings.rs). Held values locked by another process: this step waits.
-    let settings = crate::held_settings::with_held(
-        &state.paths,
-        crate::session_lifecycle::read_sidebar_settings(&state.paths),
-    )
-    .map_err(|error| DomainStateError {
-        code: "unavailable",
-        message: format!("Settings sync waits: {error}"),
-    })?;
+    // A settings file the system refuses to read waits too: read as missing, every synced setting
+    // would go out as its default.
+    let settings = crate::shared_settings_file::read_shared_settings_checked(&state.paths)
+        .and_then(|settings| crate::held_settings::with_held(&state.paths, settings))
+        .map_err(|error| {
+            // Sync asks every few seconds: one line per start is enough.
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| eprintln!("Settings sync waits: {error}"));
+            DomainStateError {
+                code: "unavailable",
+                message: "Couldn't read this computer's settings file, so sync has to wait. Check that you can open the file, then try again.".to_string(),
+            }
+        })?;
     let existed = SyncStore::exists(&db)?;
     let mut loaded = SyncStore::load(&db)?;
-    let loaded_text = serde_json::to_string(&loaded).ok();
+    let loaded_text = loaded.saved_text().ok();
     // Forget old values and undo actions together. Leaving a baseline would export a deletion.
     use super::categories::is_permission_setting;
     loaded.entries.retain(|key, _| !is_permission_setting(key));
@@ -87,18 +94,27 @@ pub(super) fn with_engine<T>(
         spaces_named_apart: false,
         settings_patch: serde_json::Map::new(),
         retry_keys: std::collections::BTreeSet::new(),
+        fresh_report: false,
     };
+    engine.meet_settings_file();
+    engine.start_with_unsend();
+    engine.keep_going_back();
     engine.decide_starting_switches(existed);
     let result = step(&mut engine)?;
     // Skills make the stored row a few megabytes; a step that changed nothing doesn't rewrite it.
-    if serde_json::to_string(&engine.store).ok() != loaded_text {
+    let told = [engine.what_to_tell(), engine.not_seen_to_tell()];
+    if engine.store.saved_text().ok() != loaded_text {
         engine.store.save(&db)?;
     }
+    super::main_computer::note_main_computer(state, &db, &engine.store.entries);
     send_settings_patch(
         state,
         std::mem::take(&mut engine.settings_patch),
         &engine.retry_keys,
     );
+    for note in told.into_iter().flatten() {
+        state.event_hub.broadcast(note);
+    }
     Ok(result)
 }
 
@@ -151,17 +167,37 @@ fn send_settings_patch(
         .chain((!own.is_empty()).then_some((own, false)))
         .chain((!retry.is_empty()).then_some((retry, true)))
         .collect();
-    let _ = app_patch_queue(state).send(patches);
+    let _ = app_patch_queue(state).send(ForTheApp::Patches(patches));
 }
 
 /// How long a hold an open app took waits for the file gxserver reads to say its value.
 const HOLD_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// What the queue takes: patches in order, each flagged when it only retries a held value.
+/// Patches in order, each flagged when it only retries a held value.
 type PatchBatch = Vec<(serde_json::Map<String, Value>, bool)>;
 
+/// What the queue takes.
+pub(crate) enum ForTheApp {
+    Patches(PatchBatch),
+    /// Told once the app has had everything before it.
+    Had(tokio::sync::oneshot::Sender<()>),
+}
+
 /// The queue of one gxserver ([`app_patch_queue`]), made with its first patch.
-pub(crate) type AppPatchQueue = OnceLock<tokio::sync::mpsc::UnboundedSender<PatchBatch>>;
+pub(crate) type AppPatchQueue = OnceLock<tokio::sync::mpsc::UnboundedSender<ForTheApp>>;
+
+/// How long a call waits for the app to have every patch: less than the app waits for the call.
+const APP_HAS_ALL: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Waits until the app has had every patch made so far; `false` when that takes too long. Without
+/// an app there is nothing to wait for.
+pub(super) async fn app_has_had_all(state: &AppState) -> bool {
+    let (had, told) = tokio::sync::oneshot::channel();
+    let _ = app_patch_queue(state).send(ForTheApp::Had(had));
+    tokio::time::timeout(APP_HAS_ALL, told)
+        .await
+        .is_ok_and(|told| told.is_ok())
+}
 
 /// One task hands the patches to the app, in the order they were made.
 ///
@@ -172,13 +208,20 @@ pub(crate) type AppPatchQueue = OnceLock<tokio::sync::mpsc::UnboundedSender<Patc
 /// values still held when its turn comes, and is dropped when none is; new values from sync always
 /// go. The queue lives on [`AppState`]: a process-wide one handed every patch to the app of the
 /// first state that sent any, so a second gxserver state in the process (the tests) reached none.
-fn app_patch_queue(state: &AppState) -> &tokio::sync::mpsc::UnboundedSender<PatchBatch> {
+fn app_patch_queue(state: &AppState) -> &tokio::sync::mpsc::UnboundedSender<ForTheApp> {
     state.settings_patch_queue.get_or_init(|| {
-        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<PatchBatch>();
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<ForTheApp>();
         let hub = state.event_hub.clone();
         let paths = state.paths.clone();
         tokio::spawn(async move {
-            while let Some(patches) = receive.recv().await {
+            while let Some(next) = receive.recv().await {
+                let patches = match next {
+                    ForTheApp::Patches(patches) => patches,
+                    ForTheApp::Had(had) => {
+                        let _ = had.send(());
+                        continue;
+                    }
+                };
                 for (patch, retry) in patches {
                     // A retry hands over only the values still held (`held_part`).
                     let patch = if retry {
@@ -205,7 +248,9 @@ fn app_patch_queue(state: &AppState) -> &tokio::sync::mpsc::UnboundedSender<Patc
                             10_000,
                         )
                         .await
-                        .is_ok();
+                        .is_ok_and(|result| {
+                            result.get("ok").and_then(Value::as_bool) != Some(false)
+                        });
                     // The open app took it: the hold ends once the file gxserver reads says it (on
                     // Windows with WSL the app's copy arrives a moment later), or, when it never
                     // does, after a few seconds, as the app's own file counts (held_settings.rs).
@@ -339,6 +384,10 @@ impl Engine<'_> {
         self.welcome(&server_id, &name);
         self.take_over_when_picked();
         self.export_values()?;
+        self.say_how_unsend_started();
+        self.say_unsend_is_on();
+        self.report_own_values()?;
+        self.offer_everything_else();
         self.sync_flow_lanes()?;
         if !self.enabled("spaces/") {
             return Ok(());
@@ -453,6 +502,7 @@ impl Engine<'_> {
             path.display()
         );
         write_local_spaces(self.state, self.db, &repaired.spaces, &repaired.collections)?;
+        crate::server::inbox_http::publish_mutes(self.state);
         let moved = self.describe_moves(spaces_moves(
             &read.spaces,
             &read.collections,
@@ -544,6 +594,7 @@ impl Engine<'_> {
             .entries
             .get(&tag_list_key)
             .and_then(|entry| entry.value.clone());
+        let dropped = self.settings_dropped_by(&incoming);
         let outcome = merge_entries(&mut self.store.entries, incoming);
         if outcome.changed.contains(&tag_list_key) {
             self.keep_status_entries_merged(tag_list_before);
@@ -555,7 +606,8 @@ impl Engine<'_> {
         }
         self.take_over_late(&outcome.changed);
         let at_ms = now_ms();
-        let conflicts = self.settle_for_primary(outcome.conflicts);
+        let conflicts = self.keep_dropped_settings(dropped, outcome.conflicts);
+        let conflicts = self.settle_for_primary(conflicts);
         let notes = conflicts
             .into_iter()
             // A value a computer only seeded (CDXC:SettingsSync in categories.rs) was never an edit
@@ -581,10 +633,11 @@ impl Engine<'_> {
     pub(super) fn import(&mut self) -> Result<(), DomainStateError> {
         self.export()?;
         let patch = self.import_values()?;
-        self.back_up_before_following(&patch);
+        self.back_up_before_following(&patch)?;
         // A new value from this step is no retry.
         for key in patch.keys() {
             self.retry_keys.remove(key);
+            self.stop_going_back(key);
         }
         self.settings_patch.extend(patch);
         self.apply_spaces()
@@ -613,6 +666,8 @@ impl Engine<'_> {
                 self.store.spaces_backed_up = true;
             }
             write_local_spaces(self.state, self.db, &applied.spaces, &applied.collections)?;
+            // Another computer muted a Space, or moved a project into or out of a muted one.
+            crate::server::inbox_http::publish_mutes(self.state);
             // CDXC:SettingsSync 2026-11-08 WHY:
             // #488: a sync that moved 14 projects at once left no trace but the backup file. One sync step moving several projects now leaves a line in Settings > Sync saying which went where, and when.
             let moves = spaces_moves(

@@ -21,6 +21,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use ghostex_paths::git_safety::AskedBy;
 use rand::RngExt;
 use serde_json::{json, Map, Value};
 
@@ -103,8 +104,8 @@ pub fn is_managed_worktree_branch(branch: &str) -> bool {
 }
 
 /// The folder a new worktree of the project at `source_path` is made in: beside the project,
-/// unless Settings > Projects > Global Defaults > Worktrees folder (`globalWorktreesFolder`) is
-/// set, then that project's own subfolder there (`<folder>/<project folder name>`).
+/// unless Settings > Projects > For every project > New worktrees go in (`globalWorktreesFolder`)
+/// is set, then that project's own subfolder there (`<folder>/<project folder name>`).
 ///
 /// CDXC:Worktrees 2026-12-14 WHY: one computer's home disk filled to 100% with ~150 thread
 /// worktrees and their build output beside the project; the user asked for every new thread's
@@ -176,13 +177,11 @@ pub fn is_in_worktrees_folder(candidate: &Path) -> bool {
 pub fn is_existing_worktree_place_of(source_path: &Path, candidate: &Path) -> bool {
     // Bounded (a stalled git must not hold the request) and on the live PATH, as typed git
     // commands are.
-    let mut command = std::process::Command::new("git");
-    command
-        .arg("-C")
-        .arg(source_path)
-        .args(["worktree", "list", "--porcelain"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let mut command = crate::platform::git_program::git_command(
+        source_path,
+        &["worktree", "list", "--porcelain"],
+    );
+    command.stdin(Stdio::null()).stderr(Stdio::null());
     if let Some(path) = crate::typed_operations::values::typed_operation_path() {
         command.env("PATH", path);
     }
@@ -650,6 +649,12 @@ pub fn plan_removed_worktree_move(
     if Path::new(cwd).exists() {
         return None;
     }
+    // On a drive that isn't connected it was not removed: the session waits for the drive.
+    if ghostex_paths::missing_folder::diagnose_missing_folder(cwd).is_some_and(|diagnosis| {
+        diagnosis.cause == ghostex_paths::missing_folder::MissingFolderCause::Drive
+    }) {
+        return None;
+    }
     // A coordinator's thread cleaned up for its merged PR stays where it was: in the project's
     // folder it would run on the user's own checkout (crate::work_mode::cleaned_thread_wake_refusal).
     if crate::work_mode::cleaned_thread_holds_place(session) {
@@ -773,10 +778,18 @@ fn run_worktree_git_process(
     if cwd.trim().is_empty() || !Path::new(cwd).is_dir() {
         return None;
     }
-    let mut command = std::process::Command::new(worktree_git_program(args));
+    // The rename pass runs by itself; a fetch or submodule update is part of what the user started.
+    let asked_by = match args {
+        ["branch", "-m", ..] => AskedBy::Ghostex,
+        _ => AskedBy::User,
+    };
+    let mut command = crate::platform::git_program::git_command_with(
+        asked_by,
+        &worktree_git_program(args),
+        Path::new(cwd),
+        args,
+    );
     command
-        .args(args)
-        .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())

@@ -112,16 +112,17 @@ pub(crate) enum DocsFileKind {
 }
 
 /// CDXC:Docs 2026-09-27 DECISION:
-/// User: video and audio play in the Files view's embedded browser "to keep it simple", and formats that browser cannot play open in the system app. Ghostex's CEF is the standard build without licensed codecs, so H.264 and AAC (most `.mp4`, `.mov`, `.m4v`, `.m4a`, `.aac`) cannot play there; PDFs wait for a later change ("pdf we'll think about later", since answered below).
+/// User: video and audio play in the Files view's embedded browser "to keep it simple", and formats that browser cannot play open in the system app. Since 2026-12-27 ("Please do the MP4. I need the MP4 to be working") Ghostex's CEF has the H.264 and AAC decoders (cef-distribution.json), so `.mp4`, `.m4v`, `.mov`, `.m4a` and `.aac` play there too; PDFs wait for a later change ("pdf we'll think about later", since answered below).
 ///
 /// CDXC:Docs 2026-10-17 DECISION:
 /// User picked, on the Files view formats page: PDF "browser viewer" (Q222), AVIF "in browser" with HEIC and JPEG XL staying in the system app (Q227), and fonts "preview page" (Q228). PDFs, AVIF pictures and font files show in the Files view's embed page (`apps/desktop/views/manage/embed.tsx`); `.heic`, `.heif`, `.jxl`, `.jp2` and `.apng` keep opening in the system app.
-const BROWSER_VIDEO_EXTENSIONS: &[&str] = &["webm", "ogv"];
-const BROWSER_AUDIO_EXTENSIONS: &[&str] = &["mp3", "ogg", "oga", "opus", "wav", "flac"];
+const BROWSER_VIDEO_EXTENSIONS: &[&str] = &["webm", "ogv", "mp4", "m4v", "mov"];
+const BROWSER_AUDIO_EXTENSIONS: &[&str] =
+    &["mp3", "ogg", "oga", "opus", "wav", "flac", "m4a", "aac"];
 /// Media the embedded browser cannot decode, and images neither GPUI nor the browser can draw.
 const SYSTEM_APP_EXTENSIONS: &[&str] = &[
-    "mp4", "m4v", "mov", "avi", "mkv", "wmv", "flv", "3gp", "3g2", "mpeg", "mpg", "m2ts", "mts",
-    "vob", "asf", "ogm", "m4a", "aac", "aif", "aiff", "wma", "heic", "heif", "apng", "jp2", "jxl",
+    "avi", "mkv", "wmv", "flv", "3gp", "3g2", "mpeg", "mpg", "m2ts", "mts", "vob", "asf", "ogm",
+    "aif", "aiff", "wma", "heic", "heif", "apng", "jp2", "jxl",
 ];
 /// Pictures the embed page shows because GPUI cannot decode them.
 pub(super) const BROWSER_IMAGE_EXTENSIONS: &[&str] = &["avif"];
@@ -246,7 +247,7 @@ impl DocsFileKind {
             "CMakeLists.txt" => return "cmake",
             "Gemfile" | "Rakefile" => return "ruby",
             ".bashrc" | ".zshrc" | ".profile" | ".bash_profile" | ".envrc" => return "bash",
-            // Comment-and-pattern files read best as shell (CDXC:Docs 2026-10-17, grammars.rs).
+            // Comment-and-pattern files read best as shell (CDXC:Docs 2026-10-17, code_grammars.rs).
             ".gitignore" | ".dockerignore" | ".npmignore" | ".prettierignore" | ".eslintignore"
             | ".gitattributes" | ".gitmodules" | ".npmrc" | ".env" => return "bash",
             ".editorconfig" | ".gitconfig" => return "toml",
@@ -407,7 +408,7 @@ pub(crate) struct DocsDocument {
     /// Bumped by Reload so the browser area loads the file again.
     pub(crate) embed_revision: u64,
     /// The agent session this document was opened from; its notes go back there.
-    pub(crate) origin_session: Option<crate::TerminalSessionId>,
+    pub(crate) origin_session: Option<ghostex_gx_core::SessionKey>,
     /// A published page (`DocsFileKind::Page`): where it is served from.
     pub(crate) page: Option<super::published_page::DocsPageSource>,
     /// An agent reply under review: the session it came from, by title.
@@ -499,6 +500,10 @@ impl DocsDocument {
 
 #[derive(Default)]
 pub(crate) struct NativeDocsState {
+    /// The view Files is drawn in inside the side panel (`host.rs`).
+    pub(crate) host: Option<gpui::Entity<super::host::NativeDocsHost>>,
+    /// How often a scroll to the caret was asked for (`native_docs_keep_caret_visible`).
+    pub(crate) caret_follows: u64,
     pub(crate) project: Option<DocsProjectKey>,
     /// Bumped on every project change; answers for an older project are dropped.
     pub(crate) generation: u64,
@@ -547,15 +552,14 @@ pub(crate) struct NativeDocsState {
     /// shown file's tab moving, without undoing a scroll by hand.
     pub(crate) tab_scroll: ScrollHandle,
     pub(crate) tab_revealed: Option<(String, usize)>,
-    /// What the browser area last showed (file, revision).
-    #[allow(clippy::type_complexity)]
-    pub(crate) browser_area_key: Option<Option<(SharedString, u64)>>,
+    /// What the browser area last synced for (file, revision, waiting on kept draft).
+    pub(crate) browser_area_key: Option<super::browser_area::DocsBrowserAreaKey>,
     /// The poll that watches the open file and the files list.
     pub(crate) watch_task: Option<Task<()>>,
     pub(crate) stat_in_flight: bool,
     /// The agent session the next opened file or reply came from (a chat link or Reply by
     /// Annotating); taken by that open.
-    pub(crate) pending_origin: Option<crate::TerminalSessionId>,
+    pub(crate) pending_origin: Option<ghostex_gx_core::SessionKey>,
     /// A file asked for before Docs synced to the current project.
     pub(crate) pending_open: Option<String>,
     /// Remote files outside the project that a session's chat linked to, by their absolute path:
@@ -569,11 +573,14 @@ pub(crate) struct NativeDocsState {
     /// browser that shows pages.
     pub(crate) page_dictation: Option<crate::app::page_dictation::PageDictation>,
     /// Pages whose copy kept from before is being sent; their browser waits (page_kept_draft.rs).
+    /// App-wide: moves with the state across project switches (`carry_app_wide_from`).
     pub(crate) page_drafts_sending: std::collections::HashSet<String>,
     /// Reads what the page browser's page has not saved yet (page_kept_draft.rs).
     pub(crate) page_draft_watch: Option<gpui::Task<()>>,
-    /// The browser that shows pages, for the header ⋯ menu's Dark and Light (page_theme_menu.rs).
+    /// The browser that shows pages, for the header ⋯ menu's theme row (page_theme_menu.rs).
     pub(crate) page_surface: Option<gpui::WeakEntity<crate::app::element::CefSurface>>,
+    /// The open page's "Ask for changes" box, under it (app/page_change_box.rs).
+    pub(crate) change_box: crate::app::page_change_box::ChangeBoxSlot,
     /// Open File was asked for before Files drew; its next draw shows the search box.
     pub(crate) open_file_prompt: bool,
     /// The Rename item dialog, while open.
@@ -760,10 +767,18 @@ impl NativeDocsState {
         remote_chat_files.extend(std::mem::take(&mut self.remote_chat_files));
         self.remote_chat_files = remote_chat_files;
         self.pending_page = from.pending_page.take();
+        // CDXC:Docs 2026-12-29 WHY:
+        // A Live page's kept-draft send runs in the background while the reader can switch projects, which swaps this state; left behind on the old project's state, the send removed the key from the new state instead, leaving it stuck in the old project's `page_drafts_sending` so that page stayed on "Loading file" until Ghostex restarted. Each key names its computer and page id, so the in-flight set is app-wide.
+        let mut page_drafts_sending = std::mem::take(&mut from.page_drafts_sending);
+        page_drafts_sending.extend(std::mem::take(&mut self.page_drafts_sending));
+        self.page_drafts_sending = page_drafts_sending;
         self.open_file_prompt = std::mem::take(&mut from.open_file_prompt);
         self.pending_origin = from.pending_origin.take();
         self.watch_task = from.watch_task.take();
         self.drawer = from.drawer.take();
+        // CDXC:Docs 2026-12-30 WHY:
+        // The large picture lies over the whole main window and closes through this handle; left behind on the old project's state, the close button, Escape and a click beside the picture did nothing until Files came back to that project.
+        self.picture_viewer = from.picture_viewer.take();
         self.format_bar_window = std::mem::take(&mut from.format_bar_window);
         self.notes_windows = std::mem::take(&mut from.notes_windows);
         self.drawer_opening = from.drawer_opening;
@@ -783,5 +798,79 @@ impl NativeDocsState {
 
     pub(crate) fn active_document(&self) -> Option<&DocsDocument> {
         self.document(self.active.as_deref()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(id: &str) -> DocsProjectKey {
+        DocsProjectKey {
+            project_id: id.to_string(),
+            project_path: std::path::PathBuf::from(format!("/tmp/{id}")),
+            drawings: None,
+        }
+    }
+
+    #[test]
+    fn project_switch_carries_page_drafts_sending_so_completion_clears_it() {
+        let mut state = NativeDocsState {
+            project: Some(project("alpha")),
+            ..NativeDocsState::default()
+        };
+        let key = "ghostex.visualPage.keptDraft.local\u{1f}page-1".to_string();
+        state.page_drafts_sending.insert(key.clone());
+
+        let mut parked_alpha = state.reset_for_project(project("beta"));
+        parked_alpha.strip_for_parking();
+        assert!(!parked_alpha.page_drafts_sending.contains(&key));
+        assert!(state.page_drafts_sending.contains(&key));
+
+        // The background send finishes while beta is active.
+        assert!(state.page_drafts_sending.remove(&key));
+
+        let parked_beta = state.restore_parked(parked_alpha);
+        assert!(!state.page_drafts_sending.contains(&key));
+        assert!(!parked_beta.page_drafts_sending.contains(&key));
+    }
+
+    #[test]
+    fn project_switch_carries_the_open_large_picture_so_it_can_be_closed() {
+        let mut state = NativeDocsState {
+            project: Some(project("alpha")),
+            picture_viewer: Some(gpui::WindowHandle::new(gpui::WindowId::from(7u64))),
+            ..NativeDocsState::default()
+        };
+
+        let mut parked_alpha = state.reset_for_project(project("beta"));
+        parked_alpha.strip_for_parking();
+        assert!(parked_alpha.picture_viewer.is_none());
+
+        // Closed while beta is active: going back to alpha must not bring the handle back.
+        assert!(state.picture_viewer.take().is_some());
+        state.restore_parked(parked_alpha);
+        assert!(state.picture_viewer.is_none());
+    }
+
+    #[test]
+    fn switching_back_while_draft_still_sending_keeps_waiting_until_done() {
+        let mut state = NativeDocsState {
+            project: Some(project("alpha")),
+            ..NativeDocsState::default()
+        };
+        let key = "ghostex.visualPage.keptDraft.local\u{1f}page-2".to_string();
+        state.page_drafts_sending.insert(key.clone());
+
+        let mut parked_alpha = state.reset_for_project(project("beta"));
+        parked_alpha.strip_for_parking();
+        assert!(state.page_drafts_sending.contains(&key));
+
+        let parked_beta = state.restore_parked(parked_alpha);
+        assert!(state.page_drafts_sending.contains(&key));
+        assert!(!parked_beta.page_drafts_sending.contains(&key));
+
+        assert!(state.page_drafts_sending.remove(&key));
+        assert!(!state.page_drafts_sending.contains(&key));
     }
 }

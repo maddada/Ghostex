@@ -69,16 +69,22 @@ impl GhostexGpuiApp {
     /// Where a launch from `group_id` is remembered, or from the active project when it names no
     /// group (New Agent Session, the New Thread picker, the command palette).
     pub(crate) fn gx_store_agent_choice_place(&self, group_id: Option<&str>) -> AgentChoicePlace {
-        let view = self.gx_store.sidebar_list.view();
         match group_id {
-            Some(group_id) => AgentChoicePlace::for_group_id(view, group_id),
+            Some(group_id) => {
+                let mut place =
+                    AgentChoicePlace::for_group_id(self.gx_store.sidebar_list.view(), group_id);
+                place.on_github = place.on_github
+                    || ProjectKey::parse_sidebar_group_id(group_id)
+                        .is_some_and(|project| self.gx_store_project_on_github(&project));
+                place
+            }
             None => self
                 .gx_store
                 .core
                 .focus()
                 .active_project
                 .as_ref()
-                .map(|project| AgentChoicePlace::for_project(view, project))
+                .map(|project| self.gx_store_project_agent_choice_place(project))
                 .unwrap_or_default(),
         }
     }
@@ -88,6 +94,23 @@ impl GhostexGpuiApp {
         &self,
         project: &ProjectKey,
     ) -> AgentChoicePlace {
-        AgentChoicePlace::for_project(self.gx_store.sidebar_list.view(), project)
+        let mut place = AgentChoicePlace::for_project(self.gx_store.sidebar_list.view(), project);
+        // A project the list doesn't draw is in the store all the same.
+        place.on_github = place.on_github || self.gx_store_project_on_github(project);
+        place
+    }
+
+    fn gx_store_project_on_github(&self, project: &ProjectKey) -> bool {
+        self.gx_store
+            .core
+            .presentation()
+            .machine(&project.machine)
+            .and_then(|machine| machine.loaded())
+            .and_then(|loaded| loaded.project(&project.project_id))
+            .is_some_and(|row| {
+                ghostex_gx_core::is_github_remote(
+                    row.git_remote_origin_url.value().map(String::as_str),
+                )
+            })
     }
 }

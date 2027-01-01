@@ -17,6 +17,7 @@ difference.
 mod attach_metadata;
 mod cli_session;
 mod command;
+mod flow_lanes;
 mod human_list;
 mod icon_refs;
 mod inventory;
@@ -29,15 +30,17 @@ mod summary_memo;
 pub use attach_metadata::*;
 use cli_session::*;
 pub use command::*;
+pub(crate) use flow_lanes::apply_flow_lanes_from_snapshot;
+use flow_lanes::*;
 use human_list::*;
-pub(crate) use icon_refs::swap_icons_for_refs;
 use icon_refs::*;
+pub(crate) use icon_refs::{swap_chosen_icons_for_refs, swap_icons_for_refs};
 pub use inventory::*;
 pub(crate) use js_values::*;
 pub use mobile_summary::*;
 use persisted::*;
+pub(crate) use summary_memo::note_gxserver_request;
 use summary_memo::*;
-pub(crate) use summary_memo::{database_stamp, note_gxserver_request};
 
 // Moved bodies reach sibling modules of the parent through `super::<module>::…`
 // paths; these imports keep those paths resolving from inside this directory.

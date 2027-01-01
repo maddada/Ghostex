@@ -18,22 +18,29 @@
 
 use std::time::Duration;
 
+use ghostex_gx_core::protocol::{LifecycleState, SessionKind};
 use ghostex_gx_core::{
     ActiveGroup, CloseAnswer, CloseFollowUp, CloseRequest, Event, FocusOptions, ForkFollowUp,
     ForkRequest, Intent, LifecycleAnswer, LifecycleCall, LifecycleFollowUp, LifecycleRequest,
-    SessionKey, apply_close_answer, apply_fork_answer, apply_lifecycle_answer,
-    close_as_claude_cloud_sleep, close_optimistic_follow_ups, owns_close_message,
-    owns_fork_message, owns_lifecycle_message, plan_close_request, plan_fork_request,
-    plan_lifecycle_request, session_is_restorable_on_close,
+    SessionKey, SessionPatch, apply_close_answer, apply_fork_answer, apply_lifecycle_answer,
+    close_as_claude_cloud_sleep, close_optimistic_follow_ups, failed_sessions_from_response,
+    kept_open_sessions_from_response, owns_close_message, owns_fork_message,
+    owns_lifecycle_message, plan_close_request, plan_fork_request, plan_lifecycle_request,
+    session_is_restorable_on_close,
 };
 use serde_json::Value;
 
+use super::AskedFrom;
 use super::host::now_ms;
-use super::rpc::gxserver_rpc_result_task;
+use super::rpc::{gx_rpc_with_timeout, gxserver_rpc_result_task};
 use crate::GhostexGpuiApp;
 use crate::app::model::{
     GpuiLocalWorkspaceSessionKey, GpuiPreferredAgentInterface,
     GpuiSidebarWorkspaceTerminalFocusMessage,
+};
+use crate::app::remote_conn::sidebar_rpc::gpui_remote_sidebar_rpc_failure_reason;
+use crate::app::window::toast::{
+    GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastLevel,
 };
 
 /// The same bound the app's other wake uses (`session_chat_fork_branches.rs`): a wake starts a
@@ -89,6 +96,73 @@ pub(crate) struct SidebarLifecycleCounters {
     pub(crate) remounts: u64,
 }
 
+/// The sidebar action a failure toast names (a Close has `gx_store_say_close_failed`).
+#[derive(Clone, Copy)]
+pub(super) enum FailedStep {
+    Sleep,
+    Wake,
+    Reload,
+}
+
+/// Keeps what a failed call said in the support log; the toasts say it in plain words.
+pub(super) fn log_failed_call(path: &str, error: &str) {
+    crate::support_logs::append_always(
+        crate::support_logs::GpuiSupportLog::SidebarRefresh,
+        "sidebarActionFailed",
+        serde_json::json!({ "path": path, "error": error }),
+    );
+}
+
+/// A Close that did not happen.
+struct CloseFailure {
+    session: SessionKey,
+    terminal: bool,
+    last_at: web_time::Instant,
+}
+
+/// Failed Closes of one computer this close together are one notice with their number: closing a
+/// group of chats of a computer that is off is one failure to the user, not twenty.
+const CLOSE_FAILURES_TOGETHER: Duration = Duration::from_millis(GPUI_APP_TOAST_DEFAULT_DURATION_MS);
+
+thread_local! {
+    static CLOSE_FAILURES: std::cell::RefCell<Vec<CloseFailure>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A Close that worked at the second try is no longer one that failed.
+pub(super) fn close_went_through(session: &SessionKey) {
+    CLOSE_FAILURES.with(|failures| {
+        failures
+            .borrow_mut()
+            .retain(|failure| failure.session != *session);
+    });
+}
+
+/// Closes a session of this computer. One it no longer has is closed.
+pub(super) async fn close_local_session(params: Value) -> Result<Value, String> {
+    const PATH: &str = "/api/transitionSession";
+    match gx_rpc_with_timeout(None, PATH, params, LIFECYCLE_RPC_TIMEOUT).await {
+        Ok(value) => Ok(value),
+        Err(error) if error.code.as_deref() == Some("notFound") => Ok(Value::Null),
+        Err(error) => {
+            log_failed_call(PATH, &error.message);
+            Err(error.message)
+        }
+    }
+}
+
+/// Closes a batch of sessions on this computer atomically in one `presentation_write` transaction.
+pub(super) async fn close_local_sessions_batch(params: Value) -> Result<Value, String> {
+    const PATH: &str = "/api/closeSessions";
+    match gx_rpc_with_timeout(None, PATH, params, LIFECYCLE_RPC_TIMEOUT).await {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            log_failed_call(PATH, &error.message);
+            Err(error.message)
+        }
+    }
+}
+
 impl GhostexGpuiApp {
     /// Answers a `setSessionSleeping` command in Rust when the store owns it. Returns whether it
     /// did, in which case the command must NOT also be sent to the old runtime, which would call
@@ -113,10 +187,189 @@ impl GhostexGpuiApp {
         }
         match self.gx_store_start_lifecycle(message, cx) {
             Some(task) => {
-                task.detach();
+                let step = match message.get("sleeping").and_then(Value::as_bool) {
+                    Some(true) => FailedStep::Sleep,
+                    _ => FailedStep::Wake,
+                };
+                let session = message
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .and_then(SessionKey::parse_sidebar_session_id);
+                let task = self.gx_store_say_sleep_or_wake(message, task, cx);
+                cx.spawn(async move |this, cx| {
+                    if task.await == LifecycleAnswer::Failed {
+                        let _ = this.update(cx, |this, cx| {
+                            this.gx_store_show_lifecycle_failure(step, session.as_ref(), cx);
+                        });
+                    }
+                })
+                .detach();
                 true
             }
             None => false,
+        }
+    }
+
+    pub(super) fn gx_store_show_lifecycle_failure(
+        &mut self,
+        step: FailedStep,
+        session: Option<&SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let terminal = session
+            .and_then(|key| self.gx_store.core.presentation().session(key))
+            .is_some_and(|row| row.kind == SessionKind::Terminal);
+        let title = match (step, terminal) {
+            (FailedStep::Sleep, false) => ghostex_i18n::tr("Couldn't put the chat to sleep"),
+            (FailedStep::Sleep, true) => ghostex_i18n::tr("Couldn't put the terminal to sleep"),
+            (FailedStep::Wake, false) => ghostex_i18n::tr("Couldn't wake the chat"),
+            (FailedStep::Wake, true) => ghostex_i18n::tr("Couldn't wake the terminal"),
+            (FailedStep::Reload, false) => ghostex_i18n::tr("Couldn't reload the chat"),
+            (FailedStep::Reload, true) => ghostex_i18n::tr("Couldn't reload the terminal"),
+        };
+        let description = match step {
+            FailedStep::Reload => ghostex_i18n::tr(
+                "It may be asleep now. Click it in the sidebar to wake it, then try again.",
+            ),
+            FailedStep::Sleep | FailedStep::Wake => {
+                ghostex_i18n::tr("Try again. If it keeps happening, restart Ghostex.")
+            }
+        };
+        self.dispatch_gpui_sidebar_toast("error", title, description, cx);
+    }
+
+    /// Says that a Close did not happen, once its row is back: which computer did not do it and why.
+    /// `reached` is whether there was a connection to send it over.
+    ///
+    /// CDXC:Sessions 2026-12-30 WHY:
+    /// User, on a terminal of another computer: "i cant close this terminal keeps opening by itself". Its Close never got there. A Close from a tab or a Flow pane put the row back without a word, and the sidebar's said "Closed" with an Undo while the row stayed. Every Close that fails, on this computer or another, ends here now.
+    pub(super) fn gx_store_say_close_failed(
+        &mut self,
+        session: &SessionKey,
+        reached: bool,
+        error: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.sidebar_undo_drop_close(session, cx);
+        let terminal = (self.gx_store.core.presentation().session(session))
+            .is_some_and(|row| row.kind == SessionKind::Terminal);
+        let failed = CLOSE_FAILURES.with(|failures| {
+            let mut failures = failures.borrow_mut();
+            failures.retain(|failure| failure.last_at.elapsed() < CLOSE_FAILURES_TOGETHER);
+            failures.retain(|failure| failure.session != *session);
+            failures.push(CloseFailure {
+                session: session.clone(),
+                terminal,
+                last_at: web_time::Instant::now(),
+            });
+            let mut here = 0;
+            let mut terminals = 0;
+            for failure in failures.iter_mut() {
+                if failure.session.machine == session.machine {
+                    failure.last_at = web_time::Instant::now();
+                    here += 1;
+                    terminals += usize::from(failure.terminal);
+                }
+            }
+            (here, terminals)
+        });
+        let title = match failed {
+            (1, 1) => ghostex_i18n::tr("Couldn't close the terminal").to_string(),
+            (1, _) => ghostex_i18n::tr("Couldn't close the chat").to_string(),
+            (count, terminals) if count == terminals => ghostex_i18n::tr_args(
+                "Couldn't close {count} terminals",
+                &[("count", &count.to_string())],
+            ),
+            (count, _) => ghostex_i18n::tr_args(
+                "Couldn't close {count} chats",
+                &[("count", &count.to_string())],
+            ),
+        };
+        let description = match session.machine.remote_id() {
+            None if failed.0 == 1 => ghostex_i18n::tr(
+                "It's back in the sidebar. Try again, or restart Ghostex if it keeps happening.",
+            )
+            .to_string(),
+            None => ghostex_i18n::tr(
+                "They're back in the sidebar. Try again, or restart Ghostex if it keeps happening.",
+            )
+            .to_string(),
+            Some(machine_id) => {
+                log_failed_call("/api/killSession", error);
+                let machines = &self.gx_store.sidebar_list.last_inputs.host.machines;
+                let computer = machines
+                    .iter()
+                    .find(|tab| tab.machine_id == machine_id)
+                    .map(|tab| tab.label.clone())
+                    .unwrap_or_else(|| ghostex_i18n::tr("The other computer").to_string());
+                if reached {
+                    // Its own reason when it refused, else there was no answer.
+                    let silent = ghostex_i18n::tr_args(
+                        "{who} didn't answer. Try again in a moment.",
+                        &[("who", &computer)],
+                    );
+                    gpui_remote_sidebar_rpc_failure_reason(error, &silent)
+                } else {
+                    ghostex_i18n::tr_args(
+                        "{computer} isn't connected right now. Try again once it is.",
+                        &[("computer", &computer)],
+                    )
+                }
+            }
+        };
+        self.upsert_gpui_sidebar_toast(
+            GpuiAppToast {
+                // One notice per computer, whose count grows.
+                id: format!("close-failed-{:?}", session.machine),
+                level: GpuiAppToastLevel::Error,
+                title,
+                description: Some(description),
+                copy_text: None,
+                action: None,
+                loading: false,
+                persistent: false,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
+    /// A Close that did not happen: the row shows again as it was, and a notice says why.
+    /// `showed_asleep` is a Claude cloud row, which Close leaves in the list asleep.
+    pub(crate) fn gx_store_take_back_close(
+        &mut self,
+        session: &SessionKey,
+        showed_asleep: bool,
+        reached: bool,
+        error: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let session_key = session.clone();
+        let intent = if showed_asleep {
+            // Its time is not compared: only the value it showed goes.
+            Intent::TakeBackSessionPatch {
+                session: session_key,
+                refused: SessionPatch::lifecycle(LifecycleState::Sleeping, 0),
+            }
+        } else {
+            Intent::UnhideSession {
+                session: session_key,
+            }
+        };
+        self.gx_store_tab_lifecycle_intent(intent, cx);
+        self.gx_store_say_close_failed(session, reached, error, cx);
+    }
+
+    pub(crate) fn gx_store_tab_lifecycle_intent(
+        &mut self,
+        intent: Intent,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            self.gx_store_update_sidebar_list(cx);
         }
     }
 
@@ -207,9 +460,9 @@ impl GhostexGpuiApp {
 
     /// Answers a `forkSession` command in Rust when the store owns it.
     ///
-    /// Nothing local happens until the daemon has made the session, so there is no optimistic
-    /// half here and nothing to take back: the only thing that moves before the call is which
-    /// group is active, and a failed fork leaves the user looking at the row they clicked
+    /// The copy's row shows at once, marked as being made (gx_store/row_work.rs), and goes again
+    /// when the daemon could not make it. No pane moves before the daemon has made the session, so
+    /// a failed fork leaves the user looking at the row they clicked
     /// (packages/gx-core/src/sidebar_actions/fork.rs).
     ///
     /// The source group is the ROW's, so a fork from inside a user-made group activates that group
@@ -256,6 +509,8 @@ impl GhostexGpuiApp {
                 self.gx_store_update_sidebar_list(cx);
             }
         }
+        let asked = self.gx_store_asked_from();
+        let copy = self.gx_store_show_copy_being_made(&request.session, cx);
         let path = request.rpc_path;
         let params = request.rpc_params.clone();
         let background = cx.background_executor().clone();
@@ -265,7 +520,7 @@ impl GhostexGpuiApp {
                 gxserver_rpc_result_task(&background, path, params, LIFECYCLE_RPC_TIMEOUT).await;
             let round_trip_ms = started.elapsed().as_millis() as u64;
             let _ = this.update(cx, |this, cx| {
-                this.gx_store_apply_fork_answer(&request, result, round_trip_ms, cx);
+                this.gx_store_apply_fork_answer(&request, copy, asked, result, round_trip_ms, cx);
             });
         })
         .detach();
@@ -275,6 +530,8 @@ impl GhostexGpuiApp {
     fn gx_store_apply_fork_answer(
         &mut self,
         request: &ForkRequest,
+        copy: Option<SessionKey>,
+        asked: AskedFrom,
         result: Result<Value, String>,
         round_trip_ms: u64,
         cx: &mut gpui::Context<Self>,
@@ -283,6 +540,14 @@ impl GhostexGpuiApp {
             let document = self.gx_store.workspace_groups.sync.document();
             apply_fork_answer(document, request, result.as_ref().map_err(String::as_str))
         };
+        let made = follow_ups.iter().find_map(|follow_up| match follow_up {
+            ForkFollowUp::PlacePane { session, .. } => Some(session.clone()),
+            _ => None,
+        });
+        let asked = self.gx_store_asked_for_row(copy.as_ref(), asked);
+        if self.gx_store_chat_was_made(copy, made.as_ref(), cx) {
+            return;
+        }
         let mut placed = false;
         for follow_up in follow_ups {
             match follow_up {
@@ -294,6 +559,11 @@ impl GhostexGpuiApp {
                     session,
                     placement_target,
                 } => {
+                    // It waits in the sidebar for a user who went elsewhere (create/asked_from.rs).
+                    if !self.gx_store_still_where_asked(&asked, &session) {
+                        continue;
+                    }
+                    self.gx_store_opens_where_asked(&asked, &session);
                     placed = true;
                     self.gx_store.sidebar_lifecycle.forks_placed += 1;
                     self.gx_store_place_local_workspace_session(
@@ -309,7 +579,7 @@ impl GhostexGpuiApp {
                     let description = result.as_ref().err().cloned().unwrap_or_else(|| {
                         "gxserver did not return the forked session.".to_string()
                     });
-                    self.dispatch_gpui_app_modal_toast(level.as_str(), &title, &description, cx);
+                    self.dispatch_gpui_sidebar_toast(level.as_str(), &title, &description, cx);
                 }
             }
         }
@@ -348,7 +618,21 @@ impl GhostexGpuiApp {
         if let Some(sleep) = close_as_claude_cloud_sleep(&self.gx_store.core, message) {
             return match self.gx_store_start_lifecycle(&sleep, cx) {
                 Some(task) => {
-                    task.detach();
+                    let session = (sleep["sessionId"].as_str())
+                        .and_then(SessionKey::parse_sidebar_session_id);
+                    let task = self.gx_store_say_sleep_or_wake(&sleep, task, cx);
+                    cx.spawn(async move |this, cx| {
+                        if task.await == LifecycleAnswer::Failed {
+                            let _ = this.update(cx, |this, cx| {
+                                this.gx_store_show_lifecycle_failure(
+                                    FailedStep::Sleep,
+                                    session.as_ref(),
+                                    cx,
+                                );
+                            });
+                        }
+                    })
+                    .detach();
                     true
                 }
                 None => false,
@@ -363,15 +647,18 @@ impl GhostexGpuiApp {
         }
         self.gx_store_untrack_untouched_draft(&request.session);
         let restorable = session_is_restorable_on_close(&self.gx_store.core, &request.session);
+        let cross_machine_cascade: Vec<SessionKey> = request
+            .cascade_sessions
+            .iter()
+            .filter(|key| key.machine != request.session.machine)
+            .cloned()
+            .collect();
         self.gx_store.sidebar_lifecycle.closes += 1;
         self.gx_store_run_close_follow_ups(close_optimistic_follow_ups(&request), cx);
-        let path = request.rpc_path;
         let params = request.rpc_params.clone();
-        let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let started = web_time::Instant::now();
-            let result =
-                gxserver_rpc_result_task(&background, path, params, LIFECYCLE_RPC_TIMEOUT).await;
+            let result = close_local_session(params).await;
             let elapsed = started.elapsed();
             // A call that spent the whole timeout and came back with an error never answered; the
             // distinction changes no follow-up and is kept because it is the one case the two
@@ -383,29 +670,148 @@ impl GhostexGpuiApp {
                 (CloseAnswer::Failed, true) => CloseAnswer::NeverAnswered,
                 (answer, _) => answer,
             };
+            let mut kept_open = result
+                .as_ref()
+                .ok()
+                .map(|response| {
+                    kept_open_sessions_from_response(&request.session.machine, response)
+                })
+                .unwrap_or_default();
+            if let Ok(response) = result.as_ref() {
+                for (failed_key, _) in
+                    failed_sessions_from_response(&request.session.machine, response)
+                {
+                    if !kept_open.contains(&failed_key) {
+                        kept_open.push(failed_key);
+                    }
+                }
+            }
             let _ = this.update(cx, |this, cx| {
                 if answer == CloseAnswer::Accepted && restorable {
                     this.gx_store_record_closed_session(request.session.clone());
                 }
-                this.gx_store_apply_close_answer(&request, answer, elapsed.as_millis() as u64, cx);
+                this.gx_store_apply_close_answer(
+                    &request,
+                    answer,
+                    &kept_open,
+                    elapsed.as_millis() as u64,
+                    cx,
+                );
+                if answer == CloseAnswer::Accepted && !cross_machine_cascade.is_empty() {
+                    this.gx_store_schedule_remote_cascade_unhide(cross_machine_cascade, cx);
+                }
             });
         })
         .detach();
         true
     }
 
+    /// Safety net for cross-machine remote threads optimistically hidden when a coordinator closes:
+    /// if the remote computer closed them, its removal delta already cleared `hidden_sessions`; if
+    /// it did not (e.g. `agent_access` off or disconnected), unhide them after 3 s so no hidden ID
+    /// is ever leaked.
+    pub(crate) fn gx_store_schedule_remote_cascade_unhide(
+        &mut self,
+        remote_sessions: Vec<SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if remote_sessions.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store_unhide_sessions_atomically(&remote_sessions, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Hides `sessions` in one pass and rebuilds the sidebar once so parent and children vanish
+    /// together on the same frame. Returns whether any session changed visibility.
+    pub(crate) fn gx_store_hide_sessions_atomically(
+        &mut self,
+        sessions: &[SessionKey],
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let now = now_ms();
+        let mut moved = false;
+        for session in sessions {
+            let output = self.gx_store.core.handle(
+                Event::Intent(Intent::HideSession {
+                    session: session.clone(),
+                }),
+                now,
+            );
+            if !output.changes.is_empty() {
+                moved = true;
+                self.gx_store.sidebar_list.note_changes(&output.changes);
+            }
+        }
+        if moved {
+            self.gx_store_update_sidebar_list(cx);
+            #[cfg(not(ghostex_web))]
+            self.gx_store_publish_workspace_focus(cx);
+        }
+        moved
+    }
+
+    /// Unhides `sessions` in one pass and rebuilds the sidebar once.
+    pub(crate) fn gx_store_unhide_sessions_atomically(
+        &mut self,
+        sessions: &[SessionKey],
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let now = now_ms();
+        let mut moved = false;
+        for session in sessions {
+            let output = self.gx_store.core.handle(
+                Event::Intent(Intent::UnhideSession {
+                    session: session.clone(),
+                }),
+                now,
+            );
+            if !output.changes.is_empty() {
+                moved = true;
+                self.gx_store.sidebar_list.note_changes(&output.changes);
+            }
+        }
+        if moved {
+            self.gx_store_update_sidebar_list(cx);
+            #[cfg(not(ghostex_web))]
+            self.gx_store_publish_workspace_focus(cx);
+        }
+        moved
+    }
+
     fn gx_store_apply_close_answer(
         &mut self,
         request: &CloseRequest,
         answer: CloseAnswer,
+        kept_open: &[SessionKey],
         round_trip_ms: u64,
         cx: &mut gpui::Context<Self>,
     ) {
         match answer {
-            CloseAnswer::Accepted => self.gx_store.sidebar_lifecycle.closes_accepted += 1,
+            CloseAnswer::Accepted => {
+                self.gx_store.sidebar_lifecycle.closes_accepted += 1;
+                close_went_through(&request.session);
+            }
             _ => self.gx_store.sidebar_lifecycle.closes_restored += 1,
         }
-        self.gx_store_run_close_follow_ups(apply_close_answer(request, answer), cx);
+        let mut follow_ups = apply_close_answer(request, answer);
+        if answer == CloseAnswer::Accepted {
+            for session in kept_open {
+                follow_ups.push(CloseFollowUp::Unhide {
+                    session: session.clone(),
+                });
+            }
+        }
+        self.gx_store_run_close_follow_ups(follow_ups, cx);
+        if answer != CloseAnswer::Accepted {
+            // The row came back; without a word that looks like a click that did nothing.
+            self.gx_store_say_close_failed(&request.session, true, "", cx);
+        }
         self.gx_store.diagnostics.sidebar_close_ran(
             answer.as_str(),
             round_trip_ms,
@@ -470,6 +876,9 @@ impl GhostexGpuiApp {
         round_trip_ms: u64,
         cx: &mut gpui::Context<Self>,
     ) -> LifecycleAnswer {
+        if let Err(error) = &result {
+            log_failed_call(request.rpc_path, error);
+        }
         let answer = LifecycleAnswer::read(result.as_ref().map_err(String::as_str));
         match answer {
             LifecycleAnswer::Accepted => self.gx_store.sidebar_lifecycle.accepted += 1,
@@ -544,7 +953,7 @@ impl GhostexGpuiApp {
 
     /// Hands the focus of a session that closed or went to sleep to the one picked to follow it:
     /// the ordinary selection, never a remount and never a wake intent.
-    pub(super) fn gx_store_focus_replacement_session(
+    pub(crate) fn gx_store_focus_replacement_session(
         &mut self,
         session: &SessionKey,
         cx: &mut gpui::Context<Self>,
@@ -568,10 +977,6 @@ impl GhostexGpuiApp {
         placement_target: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
-        #[cfg(not(ghostex_web))]
-        if let Some(source) = placement_target {
-            self.gx_store_flow_chat_forked(source, session);
-        }
         self.swap_agents_workspace_to_project_id(Some(session.project_id.clone()), cx);
         // The store's focus takes the fork (held until its row arrives), so no publish before the
         // attach returns pulls the workspace back to the source's project (focus_publish.rs).

@@ -1,7 +1,21 @@
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::ffi::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::copy_picture::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::native_event_queue::*;
+use crate::app::helpers::os_cli::sound_volume::*;
+#[cfg(target_os = "windows")]
+use crate::app::helpers::os_cli::windows_notifications::*;
+use crate::app::helpers::project::menu_bar_status::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GpuiMacOSNotificationAuthorizationStatus {
@@ -184,6 +198,20 @@ pub(crate) fn gpui_sound_preview_status_message(ok: bool, message: &str) -> serd
     })
 }
 
+/// How the sounds' part is doing, for the mark Settings > Notifications shows in place of Play
+/// meanwhile (settings_modal/fields/media.rs). `sound` is the one that was asked for.
+pub(crate) fn gpui_sounds_download_message(
+    sound: &str,
+    mark: Option<&crate::app::window::native_modal_kit::PartMark>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "failed": mark.is_some_and(|mark| mark.failed),
+        "says": mark.map(|mark| mark.says.as_str()),
+        "sound": sound,
+        "type": "soundsDownload",
+    })
+}
+
 pub(crate) fn gpui_ghostex_folder_stats_error_message(message: &str) -> serde_json::Value {
     serde_json::json!({
         "errorMessage": message,
@@ -208,11 +236,20 @@ pub(crate) fn gpui_play_completion_sound_at(
     GPUI sound preview may play only validated bundled completion sound filenames from the app bundle/sidebar resources or the repository media directory used by local GPUI runs. The command never accepts a path from React and falls back to an explicit unsupported status when the sound asset or platform playback command is unavailable.
     */
     let file_name = gpui_completion_sound_file_name(sound);
-    let Some(sound_path) = gpui_completion_sound_path(file_name) else {
+    // A picked sound that isn't here yet (picked on another computer, or offline) downloads now;
+    // this once the default plays, because a sound that comes late says the wrong thing.
+    let sound_path = gpui_completion_sound_path(file_name).or_else(|| {
+        crate::app::first_use::parts().want(crate::app::first_use::SOUNDS);
+        gpui_completion_sound_path(GPUI_DEFAULT_SOUND_FILE_NAME)
+    });
+    let Some(sound_path) = sound_path else {
         return Err("Ghostex couldn't find a bundled completion sound asset.".to_string());
     };
     gpui_spawn_completion_sound_player(&sound_path, volume)
 }
+
+/// Always in the app (`ALWAYS` in tooling/first-use-parts/sounds.mjs).
+const GPUI_DEFAULT_SOUND_FILE_NAME: &str = "two-tone-1.mp3";
 
 pub(crate) const GPUI_COPY_SOUND_FILE_NAME: &str = "copy.mp3";
 
@@ -227,6 +264,13 @@ pub(crate) const GPUI_NOT_MOVING_SOUND_FILE_NAME: &str = "not-moving.mp3";
 /// it is ours to ship. It plays unless agent sounds are off (Agent finished sound set to Off with
 /// Agent needs you sound also Off or following it, or the older `completionBellEnabled` false),
 /// whichever finished sound is picked, since it means something else.
+pub(crate) fn gpui_play_not_moving_sound_at(volume: SoundVolume) -> Result<(), String> {
+    let Some(sound_path) = gpui_completion_sound_path(GPUI_NOT_MOVING_SOUND_FILE_NAME) else {
+        return Err("Ghostex couldn't find the bundled not-moving sound asset.".to_string());
+    };
+    gpui_spawn_completion_sound_player(&sound_path, volume)
+}
+
 pub(crate) fn gpui_play_not_moving_sound() {
     let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
     let settings = settings_snapshot.object();
@@ -247,10 +291,7 @@ pub(crate) fn gpui_play_not_moving_sound() {
     {
         return;
     }
-    let Some(sound_path) = gpui_completion_sound_path(GPUI_NOT_MOVING_SOUND_FILE_NAME) else {
-        return;
-    };
-    let _ = gpui_spawn_completion_sound_player(&sound_path, SoundVolume::from_settings());
+    let _ = gpui_play_not_moving_sound_at(SoundVolume::from_settings());
 }
 
 /// CDXC:Clipboard 2026-09-15 DECISION:
@@ -297,6 +338,35 @@ pub(crate) fn gpui_copy_to_clipboard(item: gpui::ClipboardItem, cx: &mut gpui::A
     }
     cx.write_to_clipboard(item);
     gpui_copy_feedback(cx);
+}
+
+/// The same for text whose menu row says what it is (a session's Copy menu): the notice names it.
+pub(crate) fn gpui_copy_named_to_clipboard(
+    item: gpui::ClipboardItem,
+    name: &str,
+    cx: &mut gpui::App,
+) {
+    cx.write_to_clipboard(item);
+    gpui_play_copy_sound();
+    crate::app::window::copied_indicator::show_copied_name_indicator(name, cx);
+}
+
+/// The same for the path of a file or folder: the notice names the other computer it is on
+/// (CDXC:RemoteMachines 2026-12-28 in packages/gx-core/src/copy_path.rs).
+pub(crate) fn gpui_copy_path_to_clipboard(
+    path: String,
+    computer: Option<&str>,
+    cx: &mut gpui::App,
+) {
+    let item = gpui::ClipboardItem::new_string(path);
+    match ghostex_gx_core::copy_path::copied_path_notice(computer) {
+        Some(notice) => {
+            cx.write_to_clipboard(item);
+            gpui_play_copy_sound();
+            crate::app::window::copied_indicator::show_copied_notice(notice, cx);
+        }
+        None => gpui_copy_to_clipboard(item, cx),
+    }
 }
 
 #[cfg(target_os = "macos")]

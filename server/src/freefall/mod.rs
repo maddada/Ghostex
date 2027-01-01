@@ -13,6 +13,7 @@
 //! SEE-ALSO: packages/settings-catalog/src/pages/freefall.rs (the settings), apps/desktop/src/app/freefall/ (rail button, panel, driver), server/src/freefall/driver/ (the Swift driver's source).
 
 mod brain;
+mod cua_driver;
 mod feature;
 mod http;
 mod install;

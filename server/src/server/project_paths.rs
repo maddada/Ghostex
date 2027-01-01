@@ -453,13 +453,14 @@ pub(crate) fn resolve_git_root_for_existing_directory(
     home_dir: &Path,
 ) -> std::result::Result<Option<String>, ProjectPathHttpError> {
     let cwd = normalize_existing_directory_path(input, "path", home_dir)?;
-    let output = match crate::platform::process::background_command("git")
-        .args(["-C", cwd.as_str(), "rev-parse", "--show-toplevel"])
-        .output()
-    {
-        Ok(output) => output,
-        Err(_) => return Ok(None),
-    };
+    let folder = ghostex_paths::git_safety::folder_to_ask(Path::new(&cwd));
+    let output =
+        match crate::platform::git_program::git_command(&folder, &["rev-parse", "--show-toplevel"])
+            .output()
+        {
+            Ok(output) => output,
+            Err(_) => return Ok(None),
+        };
     if !output.status.success() {
         return Ok(None);
     }

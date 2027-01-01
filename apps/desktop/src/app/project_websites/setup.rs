@@ -19,6 +19,12 @@ pub(crate) struct WebsiteHomeEditor {
     _subscription: Subscription,
 }
 
+impl WebsiteHomeEditor {
+    pub(crate) fn is_for(&self, id: ExtensionId, project_id: &str) -> bool {
+        self.view_id == id && self.project_id == project_id
+    }
+}
+
 impl GhostexGpuiApp {
     pub(crate) fn open_website_home_editor(
         &mut self,
@@ -49,25 +55,29 @@ impl GhostexGpuiApp {
                 .placeholder(provider.placeholder.clone())
                 .default_value(initial)
         });
+        let pane = self.view_scope().cloned();
+        let project = project_id.clone();
         let subscription = cx.subscribe_in(
             &input,
             window,
-            |this, _, event: &InputEvent, window, cx| match event {
+            move |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Focus => {
                     this.pending_keyboard_handoff = None;
                     this.reclaim_gpui_root_for_chrome_input_focus();
                 }
                 InputEvent::Change => {
-                    if let Some(editor) = this.project_views.website_editor.as_mut() {
-                        editor.error = None;
-                    }
-                    cx.notify();
+                    this.website_editor_failed(id, &project, None, cx);
                 }
-                InputEvent::PressEnter { .. } => this.save_website_home(window, cx),
+                InputEvent::PressEnter { .. } => {
+                    this.in_view_scope(pane.as_ref(), |this| {
+                        this.save_website_home(id, window, cx);
+                    });
+                }
                 _ => {}
             },
         );
-        self.project_views.website_editor = Some(WebsiteHomeEditor {
+        self.close_website_editor(id, &project_id);
+        self.project_views.website_editors.push(WebsiteHomeEditor {
             view_id: id,
             project_id,
             input: input.clone(),
@@ -75,6 +85,12 @@ impl GhostexGpuiApp {
             error: None,
             _subscription: subscription,
         });
+        // A pane that shows it for want of an address is on screen already, and may not have the
+        // focus.
+        if self.view_scope().is_some() {
+            cx.notify();
+            return;
+        }
         self.open_view_tab(TitlebarMode::Extension(id), window, cx);
         self.pending_keyboard_handoff = None;
         self.update_project_workarea_runtime_cef_surface_visibility(cx);
@@ -92,13 +108,45 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    fn close_website_editor(&mut self, id: ExtensionId, project_id: &str) {
+        self.project_views
+            .website_editors
+            .retain(|editor| !editor.is_for(id, project_id));
+    }
+
+    fn website_editor_mut(
+        &mut self,
+        id: ExtensionId,
+        project_id: &str,
+    ) -> Option<&mut WebsiteHomeEditor> {
+        self.project_views
+            .website_editors
+            .iter_mut()
+            .find(|editor| editor.is_for(id, project_id))
+    }
+
+    fn website_editor_failed(
+        &mut self,
+        id: ExtensionId,
+        project_id: &str,
+        error: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(editor) = self.website_editor_mut(id, project_id) {
+            editor.error = error;
+        }
+        cx.notify();
+    }
+
     fn choose_website_home(
         &mut self,
+        id: ExtensionId,
         url: Option<String>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let Some(editor) = self.project_views.website_editor.as_mut() {
+        let project_id = self.active_project_id_for_view_scope().unwrap_or_default();
+        if let Some(editor) = self.website_editor_mut(id, &project_id) {
             editor.follow_parent = url.is_none();
             editor.error = None;
             if let Some(url) = url {
@@ -111,18 +159,21 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    fn save_website_home(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        let Some(editor) = self.project_views.website_editor.as_ref() else {
+    fn save_website_home(
+        &mut self,
+        id: ExtensionId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(project_id) = self.active_project_id_for_view_scope() else {
             return;
         };
-        if self.active_project_id_for_view_scope().as_deref() != Some(&editor.project_id) {
-            return;
-        }
-        let Some(provider) = website_provider(editor.view_id) else {
+        let Some(editor) = self.project_views.website_editor(id, &project_id) else {
             return;
         };
-        let project_id = editor.project_id.clone();
-        let id = editor.view_id;
+        let Some(provider) = website_provider(id) else {
+            return;
+        };
         let home = editor.input.read(cx).value().trim().to_string();
         let following =
             editor.follow_parent && self.website_parent_project_id(&project_id).is_some();
@@ -132,13 +183,12 @@ impl GhostexGpuiApp {
                 .and_then(|parent| self.website_home(provider, &parent))
                 .is_none()
         {
-            self.project_views.website_editor.as_mut().unwrap().error = Some("The parent project has no home yet. Choose a home for this worktree or set up the parent first.".into());
-            cx.notify();
+            let error = "The parent project has no home yet. Choose a home for this worktree or set up the parent first.";
+            self.website_editor_failed(id, &project_id, Some(error.into()), cx);
             return;
         }
         if !following && let Err(error) = provider.workspace(&home) {
-            self.project_views.website_editor.as_mut().unwrap().error = Some(error);
-            cx.notify();
+            self.website_editor_failed(id, &project_id, Some(error), cx);
             return;
         }
         let mut settings = shared_settings::shared_sidebar_settings_snapshot()
@@ -177,16 +227,15 @@ impl GhostexGpuiApp {
             entry["workspaces"] = json!(previous);
         }
         if let Err(error) = shared_settings::write_shared_sidebar_settings_object(settings) {
-            self.project_views.website_editor.as_mut().unwrap().error =
-                Some(format!("Could not save the home URL: {error:?}"));
-            cx.notify();
+            let error = format!("Could not save the home URL: {error:?}");
+            self.website_editor_failed(id, &project_id, Some(error), cx);
             return;
         }
         let previous_home = self
             .custom_project_view_status(id)
             .and_then(|status| status["url"].as_str())
             .map(str::to_string);
-        self.project_views.website_editor = None;
+        self.close_website_editor(id, &project_id);
         self.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
         self.update_project_workarea_runtime_cef_surface_visibility(cx);
         if let Some(home) = self.website_home(provider, &project_id)
@@ -199,7 +248,9 @@ impl GhostexGpuiApp {
                 .surface
                 .update(cx, |surface, _| surface.load_url(&home));
         }
-        self.focus_project_editor_surface(TitlebarMode::Extension(id), window, cx);
+        if self.view_scope().is_none() {
+            self.focus_project_editor_surface(TitlebarMode::Extension(id), window, cx);
+        }
         cx.notify();
     }
 
@@ -212,7 +263,8 @@ impl GhostexGpuiApp {
         if !self.website_home_editor_is_open(id) {
             self.open_website_home_editor(id, window, cx);
         }
-        let Some(editor) = self.project_views.website_editor.as_ref() else {
+        let project_id = self.active_project_id_for_view_scope().unwrap_or_default();
+        let Some(editor) = self.project_views.website_editor(id, &project_id) else {
             return div().into_any_element();
         };
         let provider = website_provider(id).expect("website setup provider");
@@ -304,8 +356,8 @@ impl GhostexGpuiApp {
                             .border_color(border)
                             .bg(card)
                             .rounded(px(8.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.choose_website_home(None, window, cx)
+                            .on_click(self.view_listener(cx, move |this, _, window, cx| {
+                                this.choose_website_home(id, None, window, cx)
                             })),
                     )
                     .child(
@@ -318,14 +370,13 @@ impl GhostexGpuiApp {
                             .border_color(border)
                             .bg(card)
                             .rounded(px(8.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let value = this
-                                    .project_views
-                                    .website_editor
-                                    .as_ref()
+                            .on_click(self.view_listener(cx, move |this, _, window, cx| {
+                                let project = this.active_project_id_for_view_scope();
+                                let value = project
+                                    .and_then(|project| this.website_editor_mut(id, &project))
                                     .map(|editor| editor.input.read(cx).value().to_string())
                                     .unwrap_or_default();
-                                this.choose_website_home(Some(value), window, cx);
+                                this.choose_website_home(id, Some(value), window, cx);
                             })),
                     ),
             );
@@ -345,8 +396,8 @@ impl GhostexGpuiApp {
                     let home = url.to_string();
                     choices = choices.child(
                         control(format!("website-workspace-{index}"), label, cx).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.choose_website_home(Some(home.clone()), window, cx)
+                            self.view_listener(cx, move |this, _, window, cx| {
+                                this.choose_website_home(id, Some(home.clone()), window, cx)
                             }),
                         ),
                     );
@@ -419,8 +470,9 @@ impl GhostexGpuiApp {
         if can_cancel {
             actions = actions.child(
                 footer_button(control("website-cancel".into(), "Cancel".into(), cx)).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.project_views.website_editor = None;
+                    self.view_listener(cx, move |this, _, _, cx| {
+                        let project_id = this.active_project_id_for_view_scope();
+                        this.close_website_editor(id, &project_id.unwrap_or_default());
                         this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
                         this.update_project_workarea_runtime_cef_surface_visibility(cx);
                         cx.notify();
@@ -436,7 +488,9 @@ impl GhostexGpuiApp {
                     cx,
                 ))
                 .bg(p.selected)
-                .on_click(cx.listener(|this, _, window, cx| this.save_website_home(window, cx))),
+                .on_click(self.view_listener(cx, move |this, _, window, cx| {
+                    this.save_website_home(id, window, cx);
+                })),
             ),
         );
         div()

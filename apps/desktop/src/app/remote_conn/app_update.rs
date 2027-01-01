@@ -9,14 +9,20 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::app::helpers::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::app::window::update_available_modal::EndingSessions;
+use crate::prelude::*;
 use crate::{GhostexGpuiApp, shared_settings};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const FOLLOW_POLL: Duration = Duration::from_secs(2);
 /// An install is followed this long, through the machine's restart, before it is given up on.
 const FOLLOW_LIMIT: Duration = Duration::from_secs(20 * 60);
+/// A gxserver waits this long for its app to take an install and records it only then (`ACTION_TIMEOUT_MS` in server/src/app_update/status.rs), so until then "nothing runs" isn't the last word on an install whose answer got lost.
+const LOST_INSTALL_WAIT: Duration = Duration::from_secs(16);
 /// How often a connected machine's version and update are read again.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30 * 60);
 /// A read that failed (the machine was restarting, its tunnel was replaced) is tried again after this long, not after `REFRESH_INTERVAL`, so the version shown never outlives the next answer by half an hour.
@@ -32,7 +38,48 @@ pub(crate) struct RemoteAppUpdate {
     pub(crate) busy: bool,
     /// An install is being followed through the restart.
     pub(crate) following: bool,
+    /// Its question before an update that ends what runs there (app_update_question.rs), since the update was last asked for.
+    pub(crate) question: Option<UpdateQuestion>,
     refreshed_at: Option<Instant>,
+}
+
+impl RemoteAppUpdate {
+    /// A request failed. `starts_update`: it was one of an update's own and that update didn't start, as far as we know. Without the note, a computer that lost its connection at the yes read as "Updating…" for good once it was back, since only `error` said otherwise and the next good read clears that.
+    fn request_failed(&mut self, error: String, starts_update: bool) {
+        self.error = Some(error);
+        if starts_update {
+            self.question = Some(UpdateQuestion::Declined);
+        }
+    }
+}
+
+/// Where the question before a computer's update stands. An answered yes leaves none: the update runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UpdateQuestion {
+    Open,
+    /// Not updated: a Cancel, or the update couldn't be started there.
+    Declined,
+}
+
+impl UpdateQuestion {
+    /// An update item's `question` (Settings > Updates).
+    pub(crate) fn wire(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Declined => "declined",
+        }
+    }
+}
+
+/// What follows a request that was answered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AfterRequest {
+    Nothing,
+    /// The check or the install is followed until it is over.
+    Follow,
+    /// The install, once the user knows what it ends; with what they were already told
+    /// (app_update_question.rs).
+    AskThenInstall(EndingSessions),
 }
 
 /// Every workspace window and the Settings window read the same machines.
@@ -44,6 +91,10 @@ fn with_updates<T>(f: impl FnOnce(&mut HashMap<String, RemoteAppUpdate>) -> T) -
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     f(&mut updates)
+}
+
+pub(super) fn set_update_question(machine_id: &str, question: Option<UpdateQuestion>) {
+    with_updates(|updates| updates.entry(machine_id.to_string()).or_default().question = question);
 }
 
 pub(crate) fn remote_app_update(machine_id: &str) -> Option<RemoteAppUpdate> {
@@ -160,6 +211,22 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
             }
             _ if available.is_some() && !supported => text(status, "unsupportedReason")
                 .map(|reason| format!("{} is out. {reason}", available.unwrap_or_default())),
+            _ if phase == "ready"
+                && available.is_some()
+                && status.get("autoUpdate").and_then(Value::as_bool) == Some(true) =>
+            {
+                Some(format!(
+                    "Ghostex {} is downloaded; waits until you're away",
+                    available.unwrap_or_default()
+                ))
+            }
+            // updates/ends_sessions.rs
+            _ if available.is_some() && text(status, "platform") == Some("windows") => {
+                Some(format!(
+                    "Ghostex {} is available. Updating ends the terminals and agents running there.",
+                    available.unwrap_or_default()
+                ))
+            }
             _ if available.is_some() => Some(format!(
                 "Ghostex {} is available",
                 available.unwrap_or_default()
@@ -192,37 +259,54 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
         "progress": progress,
         "autoUpdate": supported.then(|| status.get("autoUpdate").and_then(Value::as_bool).unwrap_or(false)),
         "updateAvailable": available.is_some() && supported && !in_progress,
+        "platform": text(status, "platform"),
     })
 }
 
-/// The machine's answer, or why there is none in words for the user.
+/// Why a request brought no status, in words for the user.
+struct RequestFailure {
+    message: String,
+    /// No answer came at all: what was asked may still have happened there.
+    lost: bool,
+}
+
+/// The machine's answer, or why there is none.
 fn remote_app_update_request(
     target: &GpuiRemoteGxserverRequestTarget,
     path: &str,
     params: &Value,
-) -> Result<Value, String> {
+) -> Result<Value, RequestFailure> {
+    let failure = |message: String, lost| RequestFailure { message, lost };
     let (status_code, body) =
-        gpui_remote_gxserver_post_typed_operation(target, path, params, REQUEST_TIMEOUT)?;
+        gpui_remote_gxserver_post_typed_operation(target, path, params, REQUEST_TIMEOUT)
+            .map_err(|message| failure(message, true))?;
     let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
     if (200..300).contains(&status_code) {
         return parsed
             .get("result")
             .and_then(|result| result.get("status"))
             .cloned()
-            .ok_or_else(|| "The machine sent an unreadable update status.".to_string());
+            .ok_or_else(|| {
+                failure(
+                    "The machine sent an unreadable update status.".to_string(),
+                    true,
+                )
+            });
     }
     // A gxserver from before these endpoints does not know the path.
     if status_code == 404 {
-        return Err(
+        return Err(failure(
             "This computer's Ghostex is too old to update from here; update it there once."
                 .to_string(),
-        );
+            false,
+        ));
     }
-    Err(parsed
+    let message = parsed
         .get("message")
         .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| "The machine did not accept the update request.".to_string()))
+        .unwrap_or("The machine did not accept the update request.");
+    // 502 is the relay's own answer when that computer's got lost (server/src/connected_computers/relay.rs).
+    Err(failure(message.to_string(), status_code == 502))
 }
 
 pub(crate) fn remote_machine_name(machine_id: &str) -> String {
@@ -254,7 +338,7 @@ impl GhostexGpuiApp {
             machine_id,
             "/api/appUpdateStatus",
             json!({}),
-            false,
+            AfterRequest::Nothing,
             cx,
         );
     }
@@ -280,6 +364,14 @@ impl GhostexGpuiApp {
                 "type": "remoteMachineConnectStates",
                 "states": states,
                 "thisComputer": this_computer,
+                // The computers whose macOS permissions can be looked at from here
+                // (window/settings_modal/tabs/mac_permissions.rs).
+                "macs": self
+                    .remote_machine_systems()
+                    .into_iter()
+                    .filter(|(_, system)| *system == "macos")
+                    .map(|(machine_id, _)| machine_id)
+                    .collect::<Vec<_>>(),
                 "messages": self.remote_machine_status_messages,
                 // The connected computers with Remote screen on: their dialog shows Open screen.
                 "remoteScreen": self
@@ -355,30 +447,26 @@ impl GhostexGpuiApp {
                 machine_id,
                 "/api/appUpdateStatus",
                 json!({}),
-                false,
+                AfterRequest::Nothing,
                 cx,
             ),
             Some("check") => self.run_remote_app_update_request(
                 machine_id,
                 "/api/appUpdateCheck",
                 json!({}),
-                true,
+                AfterRequest::Follow,
                 cx,
             ),
-            Some("install") => self.run_remote_app_update_request(
-                machine_id,
-                "/api/appUpdateInstall",
-                json!({}),
-                true,
-                cx,
-            ),
+            Some("install") => {
+                self.start_remote_app_update(machine_id, EndingSessions::None, cx);
+            }
             Some("setAuto") => {
                 let enabled = command.get("enabled").and_then(Value::as_bool) == Some(true);
                 self.run_remote_app_update_request(
                     machine_id,
                     "/api/appUpdateSetAuto",
                     json!({ "enabled": enabled }),
-                    false,
+                    AfterRequest::Nothing,
                     cx,
                 )
             }
@@ -386,20 +474,30 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn run_remote_app_update_request(
+    pub(super) fn run_remote_app_update_request(
         &mut self,
         machine_id: String,
         path: &'static str,
         params: Value,
-        follow: bool,
+        after: AfterRequest,
         cx: &mut gpui::Context<Self>,
     ) {
+        let starts_update =
+            path == "/api/appUpdateInstall" || matches!(after, AfterRequest::AskThenInstall(_));
         let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) else {
             with_updates(|updates| {
-                let entry = updates.entry(machine_id.clone()).or_default();
-                entry.error = Some("Connect to this machine first.".to_string());
+                updates
+                    .entry(machine_id.clone())
+                    .or_default()
+                    .request_failed("Connect to this machine first.".to_string(), starts_update);
             });
             self.publish_remote_app_update(&machine_id, cx);
+            if starts_update {
+                let app = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = app.update(cx, |app, cx| app.publish_updates(cx));
+                });
+            }
             return;
         };
         with_updates(|updates| updates.entry(machine_id.clone()).or_default().busy = true);
@@ -409,7 +507,11 @@ impl GhostexGpuiApp {
             let result = background
                 .spawn(async move { remote_app_update_request(&target, path, &params) })
                 .await;
-            let follow = follow && result.is_ok();
+            let answered = result.is_ok();
+            // The install may run there although its answer got lost: following it finds out.
+            let install = path == "/api/appUpdateInstall";
+            let lost_install = install && result.as_ref().is_err_and(|failure| failure.lost);
+            let follow = after == AfterRequest::Follow && (answered || lost_install);
             with_updates(|updates| {
                 let entry = updates.entry(machine_id.clone()).or_default();
                 entry.busy = false;
@@ -419,8 +521,8 @@ impl GhostexGpuiApp {
                         entry.status = Some(status);
                         entry.error = None;
                     }
-                    Err(error) => {
-                        entry.error = Some(error);
+                    Err(failure) => {
+                        entry.request_failed(failure.message, starts_update && !lost_install);
                         // The version kept from before this failed read is only a guess; read again soon.
                         entry.refreshed_at =
                             Instant::now().checked_sub(REFRESH_INTERVAL - ERROR_RETRY);
@@ -433,7 +535,11 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, cx| {
                 this.publish_remote_app_update(&machine_id, cx);
                 if follow {
-                    this.follow_remote_app_update(machine_id, path == "/api/appUpdateInstall", cx);
+                    this.follow_remote_app_update(machine_id, install, answered, cx);
+                } else if let (AfterRequest::AskThenInstall(said), true) = (after, answered) {
+                    this.ask_then_install_remote_app_update(machine_id, said, cx);
+                } else if starts_update {
+                    this.publish_updates(cx);
                 }
             });
         })
@@ -445,9 +551,12 @@ impl GhostexGpuiApp {
         &mut self,
         machine_id: String,
         install: bool,
+        answered: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         let started = Instant::now();
+        // An install whose answer got lost is only known to run once that computer says so.
+        let mut ran = answered;
         let from_version = remote_app_update(&machine_id)
             .and_then(|update| update.status)
             .and_then(|status| remote_running_version(&status).map(str::to_string));
@@ -482,11 +591,14 @@ impl GhostexGpuiApp {
                 let pending = status
                     .get("pendingInstall")
                     .is_some_and(|pending| !pending.is_null());
-                let done = !pending
-                    && !matches!(
-                        phase.as_str(),
-                        "checking" | "downloading" | "installing" | "restarting"
-                    );
+                let updating = pending
+                    || matches!(phase.as_str(), "downloading" | "installing" | "restarting");
+                ran |= updating
+                    || (from_version.is_some()
+                        && remote_running_version(&status) != from_version.as_deref());
+                let done = !updating
+                    && phase != "checking"
+                    && (ran || started.elapsed() >= LOST_INSTALL_WAIT);
                 with_updates(|updates| {
                     let entry = updates.entry(machine_id.clone()).or_default();
                     entry.status = Some(status.clone());
@@ -496,7 +608,7 @@ impl GhostexGpuiApp {
                         entry.following = false;
                     }
                 });
-                let finished = (done && install).then(|| status.clone());
+                let finished = (done && install && ran).then(|| status.clone());
                 let machine = machine_id.clone();
                 let from = from_version.clone();
                 let _ = this.update(cx, |this, cx| {
@@ -517,10 +629,16 @@ impl GhostexGpuiApp {
             with_updates(|updates| {
                 if let Some(entry) = updates.get_mut(&machine_id) {
                     entry.following = false;
+                    // It is over, so an update still offered there isn't running. A question asked meanwhile keeps its own word.
+                    if install {
+                        entry.question.get_or_insert(UpdateQuestion::Declined);
+                    }
                 }
             });
             let _ = this.update(cx, |this, cx| {
-                this.publish_remote_app_update(&machine_id, cx)
+                this.publish_remote_app_update(&machine_id, cx);
+                // Settings > Updates is only read every few seconds while an update runs, so without this it kept "Updating…" for up to five minutes after the end.
+                this.publish_updates(cx);
             });
         })
         .detach();
@@ -539,10 +657,13 @@ impl GhostexGpuiApp {
         let installed = result.is_some_and(|result| text(result, "outcome") == Some("installed"))
             || (from_version.is_some() && version != from_version);
         if installed {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "success",
-                "Ghostex updated",
-                &format!("{name} now runs Ghostex {}.", version.unwrap_or_default()),
+                ghostex_i18n::tr("Ghostex updated"),
+                &ghostex_i18n::tr_args(
+                    "{name} now runs Ghostex {version}.",
+                    &[("name", &name), ("version", &version.unwrap_or_default())],
+                ),
                 cx,
             );
         } else if let Some(message) = result
@@ -554,10 +675,10 @@ impl GhostexGpuiApp {
                     .flatten()
             })
         {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
-                "Update did not finish",
-                &format!("{name}: {message}"),
+                ghostex_i18n::tr("Update did not finish"),
+                &format!("{name}: {}", ghostex_i18n::tr_sent(message)),
                 cx,
             );
         }
@@ -702,7 +823,10 @@ pub(crate) fn remote_update_notice_button(
     let id = gpui_normalize_remote_machine_id(machine_id).unwrap_or_else(|| machine_id.to_string());
     let Some(update) = remote_app_update(&id) else {
         return RemoteUpdateNoticeButton {
-            action: Some((format!("Check {name} for updates"), "check")),
+            action: Some((
+                ghostex_i18n::tr_args("Check {name} for updates", &[("name", name)]),
+                "check",
+            )),
             busy: false,
             detail: None,
         };
@@ -721,8 +845,8 @@ pub(crate) fn remote_update_notice_button(
             _ => return None,
         };
         let label = match op {
-            "install" => format!("Update {name}"),
-            "check" => format!("Check {name} for updates"),
+            "install" => ghostex_i18n::tr_args("Update {name}", &[("name", name)]),
+            "check" => ghostex_i18n::tr_args("Check {name} for updates", &[("name", name)]),
             _ => "Try again".to_string(),
         };
         Some((label, op))
@@ -747,8 +871,27 @@ pub(crate) fn with_remote_update_action(
     let card = card.detail(button.detail);
     match button.action {
         Some((label, op)) => card.action(NoticeAction::primary(label, press(op)).busy(button.busy)),
-        None if button.busy => card
-            .action(NoticeAction::primary(format!("Updating {name}"), press("refresh")).busy(true)),
+        None if button.busy => card.action(
+            NoticeAction::primary(
+                ghostex_i18n::tr_args("Updating {name}", &[("name", name)]),
+                press("refresh"),
+            )
+            .busy(true),
+        ),
         None => card,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_that_could_not_start_is_not_running() {
+        let mut update = RemoteAppUpdate::default();
+        update.request_failed("No answer.".to_string(), false);
+        assert_eq!(update.question, None);
+        update.request_failed("No answer.".to_string(), true);
+        assert_eq!(update.question, Some(UpdateQuestion::Declined));
     }
 }

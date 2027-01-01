@@ -5,12 +5,15 @@
 //! SEE-ALSO: apps/desktop/src/app/remote_conn/project_browse_and_add.rs (the one gxserver route
 //! every clone call takes, with its remote refresh and lost-answer watch).
 
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::config::*;
 use crate::app::window::add_project_modal::{
     AddProjectCloneJobState, describe_add_project_error, read_add_project_clone_handle,
     read_add_project_clone_job,
 };
 use crate::app::window::jobs_popover_view::JobStatus;
-use crate::*;
 
 use super::{BackgroundJob, JobWork};
 
@@ -242,12 +245,7 @@ impl GhostexGpuiApp {
                     Some(machine) => format!("{name} is in your projects on {machine}."),
                     None => format!("{name} is in your projects."),
                 };
-                self.dispatch_gpui_workspace_action_toast(
-                    "success",
-                    "Repository cloned",
-                    &description,
-                    cx,
-                );
+                self.dispatch_gpui_sidebar_toast("success", "Repository cloned", &description, cx);
                 self.background_jobs_changed(cx);
             }
         }
@@ -279,7 +277,7 @@ impl GhostexGpuiApp {
                     if let Some(job) = app.background_jobs.get_mut(id) {
                         job.status = JobStatus::Running;
                     }
-                    app.dispatch_gpui_workspace_action_toast_with_details(
+                    app.dispatch_gpui_sidebar_toast_with_details(
                         "error",
                         "Couldn't cancel the clone",
                         "It is still running. Try Cancel again.",

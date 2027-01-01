@@ -3,7 +3,7 @@
 //!
 //! The bot's chat (a new one, the sender's standing chat with that bot, or one the sender opened
 //! before) is linked to the sender as a coordinator thread, so the supervisor
-//! (server/coordinator_runtime.rs) forwards its final message, its waiting questions, stalls and
+//! (server/coordinator_runtime/) forwards its final message, its waiting questions, stalls and
 //! closing with no delivery code of its own. A `gbots_assignments` row (assignments.rs) adds what a
 //! thread does not know: work or question, the chain it is part of, and its reworks. The sender's
 //! call returns at once; the report wakes it later, headed "Researcher reports on A12".
@@ -759,5 +759,40 @@ pub(crate) fn settle_report(state: &AppState, project_id: &str, session_id: &str
         .unwrap_or(false);
     if opened_for_it {
         let _ = super::session::close_chat(state, project_id, session_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_the_work_and_not_ghostexs_rules() {
+        let mut assignment = Assignment {
+            assignment_id: "A7".to_string(),
+            root_id: "A7".to_string(),
+            parent_id: None,
+            depth: 0,
+            from_session_key: FROM_USER.to_string(),
+            bot_id: "B1".to_string(),
+            chat_session_key: "P1:G1".to_string(),
+            mode: "work".to_string(),
+            brief: "Compare the two vendors.".to_string(),
+            done_when: "a table".to_string(),
+            reworks: 0,
+            status: "open".to_string(),
+            created_at: String::new(),
+            settled_at: None,
+        };
+        for mode in ["work", "consult"] {
+            assignment.mode = mode.to_string();
+            for reports_back in [false, true] {
+                shows(
+                    &assignment_text(&assignment, reports_back),
+                    "Compare the two vendors.\n\nDone when: a table",
+                );
+            }
+        }
     }
 }

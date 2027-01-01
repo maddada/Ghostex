@@ -24,21 +24,26 @@
 //!
 //! SEE-ALSO: packages/gx-core/src/project_docs/, apps/desktop/src/app/gx_store/project_docs.rs.
 
+use ghostex_gx_protocol::presentation::PresentationProject;
 use serde_json::{json, Value};
 
 use crate::core::Core;
-use crate::keys::MachineId;
+use crate::keys::{MachineId, ProjectKey};
 use crate::project_docs::{
     create_collection, keep_spaces_across_collection_edit, move_members_to_space,
     move_projects_to_collection, move_projects_with_worktrees, reorder_collection_projects,
     reorder_spaces, toggle_space_member, CollectionsDocument, DropPosition, SpaceMemberKind,
     SpacesDocument,
 };
+use crate::sidebar_view::gbots::bot_stands_at_home;
+use crate::sidebar_view::home_space::{stands_at_home, HOME_SPACE_ID};
 use crate::sidebar_view::machine_spaces::section_spaces_enabled;
-use crate::sidebar_view::spaces::resolve_selected_space;
+use crate::sidebar_view::spaces::{resolve_selected_space, space_claims_project, SpacesState};
 use crate::sidebar_view::{SidebarInputs, OTHER_SPACE_ID};
 
-use super::project_inventory::{project_section, selected_machine, ProjectSection};
+use super::project_inventory::{
+    project_section, selected_machine, ProjectGroupRow, ProjectSection,
+};
 
 /// The payload types this file answers.
 pub const PROJECT_MOVE_COMMAND_TYPES: &[&str] = &[
@@ -61,8 +66,13 @@ pub enum ProjectWrite {
     EditSpaces { document: SpacesDocument },
     /// `sidebarStore.setState({ groupOrder })` plus `post({ type: 'syncGroupOrder', groupIds })`.
     /// The order goes into the store so the rows move under the user's finger, and the message is
-    /// what edits the workspace session groups document's `projectOrder`.
-    GroupOrder { group_ids: Vec<String> },
+    /// what edits the workspace session groups document's `projectOrder`. `placed` (the message's
+    /// `placedGroupIds`) are the rows whose bots get a place by it when they have none: a bot
+    /// nobody has put anywhere stands before every row with a place, also before the dropped one.
+    GroupOrder {
+        group_ids: Vec<String>,
+        placed: Vec<String>,
+    },
     /// The one list's order after a drag there (`merged_project_move.rs`): `group_ids` as the list
     /// draws them, for the drop line, and `project_ids`, every computer's projects by workspace
     /// project id, for this computer's own project order
@@ -103,7 +113,7 @@ impl ProjectWrite {
             Self::EditSpaces { document } => {
                 json!({ "write": "editSpaces", "wire": document.to_wire_json() })
             }
-            Self::GroupOrder { group_ids } => {
+            Self::GroupOrder { group_ids, .. } => {
                 json!({ "write": "groupOrder", "groupIds": group_ids })
             }
             Self::MergedGroupOrder {
@@ -260,6 +270,23 @@ pub fn plan_project_move(
     // The Space follow-up of a Project Groups edit reads the document WITHOUT the setting's gate:
     // the document outlives the setting, and gxserver carries the same membership either way
     // (`keep_spaces_across_collection_edit`).
+    if moves_what_home_has(core, &machine, command) {
+        return Some(ProjectMovePlan::refused("staysHome"));
+    }
+    if command.get("type").and_then(Value::as_str) == Some("moveToSpace") {
+        let space_id = command.get("spaceId").and_then(Value::as_str);
+        let is_gbot = moved_project(core, &machine, command)
+            .is_some_and(|project| project.gbots_bot.is_some());
+        // A bot that no Space names is at Home (gbots.rs), so Other can't have one.
+        let refused = match space_id {
+            Some(OTHER_SPACE_ID) => is_gbot,
+            Some(HOME_SPACE_ID) => !is_gbot,
+            _ => false,
+        };
+        if refused {
+            return Some(ProjectMovePlan::refused("notThere"));
+        }
+    }
     let plan = match command.get("type").and_then(Value::as_str)? {
         "moveGroup" => plan_move_group(&section, collections, spaces, command),
         "moveSpace" => plan_move_space(spaces, command),
@@ -317,7 +344,10 @@ fn plan_move_group(
         target_group_id,
         &next,
     );
-    writes.push(ProjectWrite::GroupOrder { group_ids: next });
+    writes.push(ProjectWrite::GroupOrder {
+        placed: from_row_on(&next, group_id),
+        group_ids: next,
+    });
     Some(ProjectMovePlan::of(writes))
 }
 
@@ -364,6 +394,27 @@ fn collection_writes(
         writes.push(ProjectWrite::EditSpaces { document });
     }
     writes
+}
+
+/// Whether the command drags what Home has (`sidebar_view/home_space.rs`): Ghostex AI and the chats
+/// without a project have one place, in Home and at the top of every list.
+fn moves_what_home_has(core: &Core, machine: &crate::keys::MachineId, command: &Value) -> bool {
+    moved_project(core, machine, command).is_some_and(stands_at_home)
+}
+
+/// The project a command drags.
+fn moved_project<'a>(
+    core: &'a Core,
+    machine: &crate::keys::MachineId,
+    command: &Value,
+) -> Option<&'a PresentationProject> {
+    let group = ["groupId", "sourceId"]
+        .into_iter()
+        .find_map(|key| command.get(key)?.as_str());
+    group
+        .and_then(ProjectKey::parse_sidebar_group_id)
+        .zip(core.presentation().loaded(machine))
+        .and_then(|(key, loaded)| loaded.project(&key.project_id))
 }
 
 /// A project or group dropped onto a Space of another workspace than its own, which this row
@@ -433,7 +484,8 @@ fn plan_move_to_space(
     let Some(spaces) = spaces else {
         return Some(ProjectMovePlan::refused("noSpacesDocument"));
     };
-    if space_id != OTHER_SPACE_ID && !spaces.state.spaces.contains_key(space_id) {
+    let is_saved = ![OTHER_SPACE_ID, HOME_SPACE_ID].contains(&space_id);
+    if is_saved && !spaces.state.spaces.contains_key(space_id) {
         return Some(ProjectMovePlan::refused("unknownSpace"));
     }
     let (kind, member_ids) = match from_collection {
@@ -451,9 +503,7 @@ fn plan_move_to_space(
             document: move_projects_to_collection(collections, &member_ids, None),
         });
     }
-    writes.push(ProjectWrite::EditSpaces {
-        document: move_members_to_space(spaces, space_id, kind, &member_ids),
-    });
+    let document = move_members_to_space(spaces, space_id, kind, &member_ids);
     // The moved groups go to the FRONT of the order, which is what puts a project the user just
     // filed at the top of the Space they filed it into.
     let remaining: Vec<String> = section
@@ -461,9 +511,46 @@ fn plan_move_to_space(
         .into_iter()
         .filter(|id| !moved_group_ids.contains(id))
         .collect();
+    // The new bots of that Space go under them, so what was dropped is at its top.
+    let in_space = rows_in_space(section, collections, &document.state, space_id);
+    let placed = moved_group_ids.iter().cloned().chain(in_space).collect();
+    writes.push(ProjectWrite::EditSpaces { document });
     let group_ids: Vec<String> = moved_group_ids.into_iter().chain(remaining).collect();
-    writes.push(ProjectWrite::GroupOrder { group_ids });
+    writes.push(ProjectWrite::GroupOrder { group_ids, placed });
     Some(ProjectMovePlan::of(writes))
+}
+
+/// The rows of a section in a Space where a GBot can be; Other has none.
+fn rows_in_space(
+    section: &ProjectSection,
+    collections: &CollectionsDocument,
+    spaces: &SpacesState,
+    space_id: &str,
+) -> Vec<String> {
+    let folders = section.collection_id_by_project(collections);
+    let is_in = |row: &&ProjectGroupRow| {
+        let Some(project_id) = row.project_id.as_deref() else {
+            return false;
+        };
+        let mut folders = folders.iter();
+        let folder = folders.find(|(project, _)| project == project_id);
+        let folder = folder.map(|(_, folder)| folder.as_str());
+        match space_id {
+            HOME_SPACE_ID => bot_stands_at_home(spaces, project_id, folder),
+            space_id => spaces.spaces.get(space_id).is_some_and(|space| {
+                let parent = row.parent_project_id.as_deref();
+                space_claims_project(space, project_id, folder, parent)
+            }),
+        }
+    };
+    let rows = section.rows.iter().filter(is_in);
+    rows.map(|row| row.group_id.clone()).collect()
+}
+
+/// `row` and every row under it.
+fn from_row_on(group_ids: &[String], row: &str) -> Vec<String> {
+    let rows = group_ids.iter().skip_while(|id| *id != row);
+    rows.cloned().collect()
 }
 
 /// `runNativeProjectDrop`'s `moveToCollection` arm: the family joins the named collection, or
@@ -530,6 +617,7 @@ fn plan_move_collection(
     };
     let mut group_ids = remaining;
     let at = at.min(group_ids.len());
+    let first = moved_group_ids.first().cloned().unwrap_or_default();
     for (offset, group_id) in moved_group_ids.into_iter().enumerate() {
         group_ids.insert(at + offset, group_id);
     }
@@ -537,6 +625,7 @@ fn plan_move_collection(
     // raw group order and posts it, so a collection dropped between a project and its worktree
     // really does land there until the next projection rebuilds the order.
     Some(ProjectMovePlan::of(vec![ProjectWrite::GroupOrder {
+        placed: from_row_on(&group_ids, &first),
         group_ids,
     }]))
 }

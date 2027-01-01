@@ -60,7 +60,7 @@ impl GhostexGpuiApp {
     /// The Automate scope for the sidebar's active project: no Automate feature, a projectless
     /// context, or missing identity leaves the static placeholder.
     fn native_automate_scope(&self) -> Option<AutomateScope> {
-        let snapshot = self.latest_sidebar_project_snapshot.as_ref()?;
+        let snapshot = self.view_project_snapshot()?;
         native_automate_scope_from_snapshot(
             snapshot,
             self.sidebar_runtime_settings_snapshot
@@ -70,9 +70,11 @@ impl GhostexGpuiApp {
 
     /// A GBot routine card's Edit (session_chat/host_actions.rs): the Automate view with routine
     /// `automation_id` selected, when `project_id` (the GBot's project) is the active project, as it
-    /// is while its chat shows. False when it isn't, so the caller opens GBot Settings instead.
+    /// is while its chat shows, and an automation the search found (quick_access/open_found.rs).
+    /// False when it isn't, so the caller opens GBot Settings, or waits for the project.
     pub(crate) fn open_native_automate_for_routine(
         &mut self,
+        remote_machine_id: Option<&str>,
         project_id: &str,
         automation_id: &str,
         window: &mut Window,
@@ -80,7 +82,7 @@ impl GhostexGpuiApp {
     ) -> bool {
         let in_scope = self.native_automate_scope().is_some_and(|scope| {
             !scope.all_projects
-                && scope.remote_machine_id.is_none()
+                && scope.remote_machine_id.as_deref() == remote_machine_id
                 && scope.project_id == project_id
         });
         if !in_scope || !self.titlebar_mode_available(TitlebarMode::Automate) {
@@ -165,9 +167,7 @@ impl GhostexGpuiApp {
         let mut context = if scope.all_projects {
             None
         } else {
-            project_board_bridge_runtime_context_from_snapshot(
-                self.latest_sidebar_project_snapshot.as_ref(),
-            )
+            project_board_bridge_runtime_context_from_snapshot(self.view_project_snapshot())
         };
         if let Some(context) = context.as_mut()
             && let Some(remote_machine_id) = context.remote_machine_id.as_deref()
@@ -175,9 +175,8 @@ impl GhostexGpuiApp {
             context.remote_target = self.gpui_remote_gxserver_request_target(remote_machine_id);
         }
         let host = AutomateHostInfo {
-            #[cfg(target_os = "linux")]
+            #[cfg(not(target_os = "macos"))]
             window: window.window_handle(),
-            #[cfg(target_os = "macos")]
             main_window_native_view: self.parent_ns_view,
             main_window_bounds: self.main_window_bounds,
             display_id: self.main_window_display_id,

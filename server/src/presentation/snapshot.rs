@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
@@ -46,6 +46,219 @@ impl DbFileStamp {
     }
 }
 
+/// SQLite tables read (directly or transitively) by `read_presentation_snapshot`.
+///
+/// CDXC:StateSync 2026-12-27 WHY:
+/// `PresentationSnapshotCacheKey` previously held `DbFileStamp` (mtime + size of `state.db` and
+/// `state.db-wal`), so every unrelated WAL write (chat resources, message numbers, send ledgers,
+/// message deliveries, session handovers, WAL checkpoints) invalidated the snapshot cache even
+/// when nothing in `/api/readPresentationSnapshot` could have changed. Tracking pooled writes
+/// strictly on these 15 presentation-relevant tables via SQLite's `update_hook` keeps the cache
+/// warm across unrelated WAL writes while immediately invalidating even for non-broadcasting
+/// writers to any snapshot input.
+pub(crate) fn is_presentation_snapshot_table(table: &str) -> bool {
+    matches!(
+        table,
+        "sessions"
+            | "projects"
+            | "metadata"
+            | "notification_feed"
+            | "delayed_sends"
+            | "coordinators"
+            | "coordinator_threads"
+            | "coordinator_work_items"
+            | "coordinator_remote_threads"
+            | "lead_links"
+            | "subworker_links"
+            | "session_chat_queued_prompts"
+            | "session_chat_drafts"
+            | "session_agent_notes"
+            | "stashed_prompts"
+    )
+}
+
+/// Per-database SQLite write tracking for presentation snapshot caching.
+///
+/// Keyed by SQLite's resolved `db.path()` so pooled connections hold an `Arc` directly (zero
+/// mutex locks or map lookups in `update_hook` / `release_marks`) and distinct databases never
+/// interfere with one another.
+pub(crate) struct PresentationDbWriteTrack {
+    presentation_write_gen: AtomicU64,
+    presentation_active_writers: AtomicUsize,
+    global_sidebar_commands_write_gen: AtomicU64,
+    global_sidebar_commands_active_writers: AtomicUsize,
+    any_pooled_write_gen: AtomicU64,
+    revision_write_gen: AtomicU64,
+}
+
+impl PresentationDbWriteTrack {
+    fn new() -> Self {
+        Self {
+            presentation_write_gen: AtomicU64::new(1),
+            presentation_active_writers: AtomicUsize::new(0),
+            global_sidebar_commands_write_gen: AtomicU64::new(1),
+            global_sidebar_commands_active_writers: AtomicUsize::new(0),
+            any_pooled_write_gen: AtomicU64::new(1),
+            revision_write_gen: AtomicU64::new(1),
+        }
+    }
+
+    pub(crate) fn note_any_pooled_write(&self) {
+        self.any_pooled_write_gen.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn note_presentation_write_started(&self) {
+        self.presentation_active_writers
+            .fetch_add(1, Ordering::AcqRel);
+        self.presentation_write_gen.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn note_presentation_written(&self) {
+        self.presentation_write_gen.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn note_presentation_write_finished(&self) {
+        self.presentation_write_gen.fetch_add(1, Ordering::Release);
+        self.presentation_active_writers
+            .fetch_sub(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn note_global_sidebar_commands_write_started(&self) {
+        self.global_sidebar_commands_active_writers
+            .fetch_add(1, Ordering::AcqRel);
+        self.global_sidebar_commands_write_gen
+            .fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn note_global_sidebar_commands_written(&self) {
+        self.global_sidebar_commands_write_gen
+            .fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn note_global_sidebar_commands_write_finished(&self) {
+        self.global_sidebar_commands_write_gen
+            .fetch_add(1, Ordering::Release);
+        self.global_sidebar_commands_active_writers
+            .fetch_sub(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn presentation_write_gen(&self) -> u64 {
+        self.presentation_write_gen.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn active_writers(&self) -> usize {
+        self.presentation_active_writers.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn global_sidebar_commands_write_gen(&self) -> u64 {
+        self.global_sidebar_commands_write_gen
+            .load(Ordering::Acquire)
+    }
+
+    pub(crate) fn global_sidebar_commands_active_writers(&self) -> usize {
+        self.global_sidebar_commands_active_writers
+            .load(Ordering::Acquire)
+    }
+
+    pub(crate) fn any_pooled_write_gen(&self) -> u64 {
+        self.any_pooled_write_gen.load(Ordering::Acquire)
+    }
+
+    /// Moves with every presentation revision this process wrote to this database.
+    /// `presentation_revision_write_generation` moves with every database's.
+    pub(crate) fn revision_write_gen(&self) -> u64 {
+        self.revision_write_gen.load(Ordering::Acquire)
+    }
+}
+
+pub(crate) fn presentation_db_write_track(db_path: &str) -> Arc<PresentationDbWriteTrack> {
+    static TRACKS: OnceLock<Mutex<HashMap<String, Arc<PresentationDbWriteTrack>>>> =
+        OnceLock::new();
+    let mut tracks = TRACKS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(
+        tracks
+            .entry(db_path.to_string())
+            .or_insert_with(|| Arc::new(PresentationDbWriteTrack::new())),
+    )
+}
+
+/// RAII guard for whole-database maintenance (`VACUUM`) on a `state.db` file: keeps
+/// `presentation_active_writers` non-zero until dropped strictly after maintenance finishes.
+pub(crate) struct PresentationSnapshotDbWriteGuard {
+    track: Option<Arc<PresentationDbWriteTrack>>,
+}
+
+impl PresentationSnapshotDbWriteGuard {
+    pub(crate) fn new(db: &Connection) -> Self {
+        let track = db
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(presentation_db_write_track);
+        if let Some(track) = track.as_ref() {
+            track.note_any_pooled_write();
+            track.note_presentation_write_started();
+        }
+        Self { track }
+    }
+}
+
+impl Drop for PresentationSnapshotDbWriteGuard {
+    fn drop(&mut self) {
+        if let Some(track) = self.track.as_ref() {
+            track.note_presentation_write_finished();
+            track.note_any_pooled_write();
+        }
+    }
+}
+
+/// Non-SQLite / in-memory overlays read during `read_presentation_snapshot` whose writers may not
+/// broadcast a presentation event or write a tracked SQLite table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PresentationSnapshotOverlays {
+    coordinator_live_gen: u64,
+    thread_screen_waits_gen: u64,
+    stuck_sessions_gen: u64,
+    pending_switch_gen: u64,
+    host_mode_switching_gen: u64,
+    gave_up_gen: u64,
+    close_after_done_deadlines_gen: u64,
+    presented_bots_gen: u64,
+    owner_asks_gen: u64,
+    secret_requests_gen: u64,
+    autopilot_gen: u64,
+    dismissed_cards_gen: u64,
+    mutes_gen: u64,
+    gbots_shown: bool,
+    gx_air_enabled: bool,
+    worker_alerts: crate::worker_alerts::WorkerAlerts,
+}
+
+impl PresentationSnapshotOverlays {
+    pub(crate) fn read() -> Self {
+        Self {
+            coordinator_live_gen: crate::coordinators::live_generation(),
+            thread_screen_waits_gen: crate::coordinators::thread_screen_waits_generation(),
+            stuck_sessions_gen: crate::coordinators::stuck_sessions_generation(),
+            pending_switch_gen: crate::acp::pending_switch::generation(),
+            host_mode_switching_gen: crate::acp::host_mode_switching::changes(),
+            gave_up_gen: crate::session_self_heal::gave_up_generation(),
+            close_after_done_deadlines_gen: crate::close_after_done::deadlines_generation(),
+            presented_bots_gen: crate::gbots::presented_bots_generation(),
+            owner_asks_gen: crate::owner_asks::generation(),
+            secret_requests_gen: crate::secret_requests::generation(),
+            autopilot_gen: crate::autopilot::presentation_generation(),
+            dismissed_cards_gen: crate::coordinators::dismissed_cards_generation(),
+            mutes_gen: crate::inbox_list::mutes_generation(),
+            gbots_shown: crate::gbots::gbots_shown(),
+            gx_air_enabled: crate::coordinators::gx_air_on(),
+            worker_alerts: crate::worker_alerts::worker_alerts(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PresentationSnapshotCacheKey {
     db_path: String,
@@ -55,8 +268,33 @@ pub(crate) struct PresentationSnapshotCacheKey {
     sidebar_v2_selected: bool,
     sidebar_spaces_enabled: bool,
     workspaces_enabled: bool,
-    db_stamp: DbFileStamp,
+    presentation_db_write_gen: u64,
+    overlays: PresentationSnapshotOverlays,
     presentation_changes: u64,
+}
+
+impl PresentationSnapshotCacheKey {
+    pub(crate) fn db_path(&self) -> &str {
+        &self.db_path
+    }
+
+    #[cfg(test)]
+    pub(crate) fn presentation_db_write_gen(&self) -> u64 {
+        self.presentation_db_write_gen
+    }
+
+    #[cfg(test)]
+    pub(crate) fn overlays(&self) -> PresentationSnapshotOverlays {
+        self.overlays
+    }
+}
+
+#[cfg(test)]
+static SNAPSHOT_CACHE_FIFO_EVICTIONS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn snapshot_cache_fifo_evictions() -> u64 {
+    SNAPSHOT_CACHE_FIFO_EVICTIONS.load(Ordering::Acquire)
 }
 
 pub(crate) struct CachedPresentationSnapshot {
@@ -104,6 +342,10 @@ impl CachedPresentationSnapshot {
                 Arc::new(crate::server::strip_snapshot_icons_to_refs(&self.snapshot))
             }),
         )
+    }
+
+    pub(crate) fn revision(&self) -> i64 {
+        self.revision
     }
 
     pub(crate) fn ws_event(
@@ -166,6 +408,14 @@ fn build_presentation_snapshot_ws_event(
 
 struct SnapshotCacheEntry {
     key: PresentationSnapshotCacheKey,
+    /// The `SnapshotBuildTurn` that built it.
+    build: u64,
+    /// `any_pooled_write_gen` captured before `db_stamp` when this entry was built. While
+    /// unchanged, a `db_stamp` mismatch proves an unpooled or external SQLite writer modified
+    /// `state.db`, invalidating the cache immediately without coupling it to unrelated pooled WAL
+    /// writes.
+    any_pooled_write_gen: u64,
+    db_stamp: DbFileStamp,
     cached_at: Instant,
     entry: Arc<CachedPresentationSnapshot>,
 }
@@ -206,46 +456,175 @@ pub(crate) fn presentation_snapshot_cache_key(
     sidebar_v2_selected: bool,
     sidebar_spaces_enabled: bool,
     presentation_changes: u64,
-) -> Option<PresentationSnapshotCacheKey> {
-    let db_path = db.path().filter(|path| !path.is_empty())?;
-    if !db.is_autocommit() {
-        return None;
+) -> (Option<PresentationSnapshotCacheKey>, u64) {
+    let Some(db_path) = db.path().filter(|path| !path.is_empty()) else {
+        return (None, 0);
+    };
+    if crate::storage::kept_rows::view(db) != Some(crate::storage::kept_rows::View::Latest) {
+        return (None, 0);
     }
-    Some(PresentationSnapshotCacheKey {
-        db_path: db_path.to_string(),
-        server_id: server_id.to_string(),
-        revision,
-        auto_settle_bits: auto_settle_after_days.map(f64::to_bits),
-        sidebar_v2_selected,
-        sidebar_spaces_enabled,
-        workspaces_enabled: crate::workspaces::workspaces_feature_enabled(),
-        db_stamp: DbFileStamp::read(db_path),
-        presentation_changes,
-    })
+    let track = presentation_db_write_track(db_path);
+    if track.active_writers() != 0 {
+        return (None, 0);
+    }
+    let presentation_db_write_gen = track.presentation_write_gen();
+    let any_pooled_write_gen = track.any_pooled_write_gen();
+    // Re-check after reading the generations so an in-flight writer that started between the two
+    // loads can never hand a mid-transaction generation to a reader.
+    if track.active_writers() != 0 {
+        return (None, 0);
+    }
+    let overlays = PresentationSnapshotOverlays::read();
+    (
+        Some(PresentationSnapshotCacheKey {
+            db_path: db_path.to_string(),
+            server_id: server_id.to_string(),
+            revision,
+            auto_settle_bits: auto_settle_after_days.map(f64::to_bits),
+            sidebar_v2_selected,
+            sidebar_spaces_enabled,
+            workspaces_enabled: crate::workspaces::workspaces_feature_enabled(),
+            presentation_db_write_gen,
+            overlays,
+            presentation_changes,
+        }),
+        any_pooled_write_gen,
+    )
 }
 
 pub(crate) fn get_cached_presentation_snapshot(
     key: &PresentationSnapshotCacheKey,
+    any_pooled_write_gen: u64,
 ) -> Option<Arc<CachedPresentationSnapshot>> {
-    let (hit, expired) = {
+    let (candidate, expired) = {
         let mut cache = snapshot_cache().lock().ok()?;
         let now = Instant::now();
         let expired = drain_expired_entries(&mut cache.entries, now);
-        let hit = cache.entries.iter().find_map(|item| {
+        let candidate = cache.entries.iter().find_map(|item| {
             if item.key == *key {
-                Some(Arc::clone(&item.entry))
+                let verify_external_stamp = (item.any_pooled_write_gen == any_pooled_write_gen)
+                    .then(|| item.db_stamp.clone());
+                Some((Arc::clone(&item.entry), verify_external_stamp, item.build))
             } else {
                 None
             }
         });
-        (hit, expired)
+        (candidate, expired)
     };
     drop(expired);
-    hit
+    let (entry, verify_external_stamp, build) = candidate?;
+    if let Some(expected_stamp) = verify_external_stamp {
+        if DbFileStamp::read(&key.db_path) != expected_stamp {
+            evict_cached_presentation_snapshot(&key.db_path, build);
+            return None;
+        }
+    }
+    Some(entry)
+}
+
+fn evict_cached_presentation_snapshot(db_path: &str, build: u64) {
+    let mut evicted = Vec::new();
+    if let Ok(mut cache) = snapshot_cache().lock() {
+        let mut kept = VecDeque::with_capacity(cache.entries.len());
+        for item in cache.entries.drain(..) {
+            if item.key.db_path == db_path && item.build == build {
+                evicted.push(item);
+            } else {
+                kept.push_back(item);
+            }
+        }
+        cache.entries = kept;
+    }
+    drop(evicted);
+}
+
+#[derive(Default)]
+struct SnapshotBuilds {
+    started: u64,
+    running: bool,
+}
+
+fn snapshot_builds() -> &'static (Mutex<SnapshotBuilds>, Condvar) {
+    static BUILDS: OnceLock<(Mutex<SnapshotBuilds>, Condvar)> = OnceLock::new();
+    BUILDS.get_or_init(Default::default)
+}
+
+/// The right to build the full snapshot, held by one caller at a time and given back on drop.
+pub(crate) struct SnapshotBuildTurn {
+    build: u64,
+}
+
+impl Drop for SnapshotBuildTurn {
+    fn drop(&mut self) {
+        let (builds, finished) = snapshot_builds();
+        builds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .running = false;
+        finished.notify_all();
+    }
+}
+
+pub(crate) enum SnapshotBuild {
+    Mine(SnapshotBuildTurn),
+    Shared(Arc<CachedPresentationSnapshot>),
+}
+
+/// CDXC:StateSync 2026-12-26 WHY:
+/// Any write to the database changes the cache key, so with many agents at work nearly every
+/// reader missed the cache and built the whole list itself, one after another. A reader may share
+/// a list whose build started after it asked: that build saw everything the reader could have
+/// expected to see, its own writes included. So a burst of readers costs at most two builds,
+/// and nobody gets an older list than if they had built it themselves.
+///
+/// The builder must not take the presentation event sequencer: subscribers wait here holding it.
+pub(crate) fn join_presentation_snapshot_build(db_path: &str, server_id: &str) -> SnapshotBuild {
+    let (builds, finished) = snapshot_builds();
+    let mut state = builds
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let asked_after = state.started;
+    loop {
+        if state.started > asked_after {
+            if let Some(shared) = snapshot_built_after(db_path, server_id, asked_after) {
+                return SnapshotBuild::Shared(shared);
+            }
+        }
+        if !state.running {
+            state.running = true;
+            state.started += 1;
+            return SnapshotBuild::Mine(SnapshotBuildTurn {
+                build: state.started,
+            });
+        }
+        state = finished
+            .wait(state)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+}
+
+fn snapshot_built_after(
+    db_path: &str,
+    server_id: &str,
+    asked_after: u64,
+) -> Option<Arc<CachedPresentationSnapshot>> {
+    let cache = snapshot_cache().lock().ok()?;
+    cache
+        .entries
+        .iter()
+        .find(|item| {
+            item.build > asked_after
+                && item.key.db_path == db_path
+                && item.key.server_id == server_id
+        })
+        .map(|item| Arc::clone(&item.entry))
 }
 
 pub(crate) fn put_cached_presentation_snapshot(
+    turn: &SnapshotBuildTurn,
     key: PresentationSnapshotCacheKey,
+    any_pooled_write_gen: u64,
+    db_stamp: DbFileStamp,
     snapshot: Value,
 ) -> Arc<CachedPresentationSnapshot> {
     let entry = Arc::new(CachedPresentationSnapshot::new(snapshot));
@@ -264,11 +643,16 @@ pub(crate) fn put_cached_presentation_snapshot(
         cache.entries = kept;
         while cache.entries.len() >= MAX_CACHED_SNAPSHOT_DATABASES {
             if let Some(oldest) = cache.entries.pop_front() {
+                #[cfg(test)]
+                SNAPSHOT_CACHE_FIFO_EVICTIONS.fetch_add(1, Ordering::AcqRel);
                 evicted.push(oldest);
             }
         }
         cache.entries.push_back(SnapshotCacheEntry {
             key,
+            build: turn.build,
+            any_pooled_write_gen,
+            db_stamp,
             cached_at: now,
             entry: Arc::clone(&entry),
         });
@@ -365,7 +749,7 @@ pub fn read_presentation_snapshot(
     let attention_event_ids = stored_attention_event_ids(&sessions);
     let revision = read_presentation_revision(db)?;
     let mut background_sessions = std::collections::HashSet::new();
-    let mut snapshot = repository.with_project_metadata(|projects| {
+    let (mut snapshot, raw_sessions) = repository.with_project_metadata(|projects| {
         let supervisor_projects: std::collections::HashSet<&str> = projects
             .iter()
             .filter(|project| crate::autopilot::is_supervisor_project(project))
@@ -385,7 +769,13 @@ pub fn read_presentation_snapshot(
                 }
             }
         }
-        project_snapshot_with_families(projects, sessions, &families, revision, sidebar_v2_selected)
+        project_snapshot_with_families_and_raw(
+            projects,
+            sessions,
+            &families,
+            revision,
+            sidebar_v2_selected,
+        )
     })?;
     insert_attention_notification_ids_presentation_payload(
         &mut snapshot,
@@ -394,8 +784,19 @@ pub fn read_presentation_snapshot(
     )?;
     insert_delayed_send_presentation_payload(db, &mut snapshot)?;
     crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
-    crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
+    crate::coordinators::insert_coordinator_presentation_payload_with_raw_sessions(
+        &mut snapshot,
+        db,
+        &repository,
+        Some(&raw_sessions),
+    );
+    drop(raw_sessions);
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
+    crate::agents::subworker_links::insert_subworker_presentation_payload(
+        &mut snapshot,
+        db,
+        &repository,
+    );
     crate::chief::insert_chief_presentation_payload(&mut snapshot, db);
     // After the coordinator fields: the verdict reads the session's role from them.
     insert_attention_alerts_presentation_payload(&mut snapshot, &background_sessions);
@@ -409,6 +810,7 @@ pub fn read_presentation_snapshot(
     insert_sidebar_spaces_presentation_payload(&mut snapshot, db)?;
     insert_sidebar_workspaces_presentation_payload(&mut snapshot, db)?;
     insert_sidebar_spaces_enabled_presentation_payload(&mut snapshot, sidebar_spaces_enabled);
+    insert_manual_session_order_presentation_payload(&mut snapshot, db)?;
     insert_custom_session_tags_presentation_payload(&mut snapshot, db)?;
     Ok(snapshot)
 }
@@ -439,6 +841,7 @@ pub fn read_sessions_only_presentation_snapshot(
     let families = read_session_fork_families(db, server_id)?;
     let attention_event_ids = stored_attention_event_ids(&sessions);
     let mut background_sessions = std::collections::HashSet::new();
+    let mut raw_sessions: HashMap<(String, String), Value> = HashMap::new();
     let mut snapshot = repository.with_project_metadata(|projects| {
         let mut sessions_by_project: HashMap<Option<String>, Vec<Value>> = HashMap::new();
         for session in sessions {
@@ -484,6 +887,7 @@ pub fn read_sessions_only_presentation_snapshot(
                     string_field(&session, "sessionId"),
                 ) {
                     families.insert_fork_fields(&session_id, output);
+                    raw_sessions.insert((project_id.clone(), session_id), session);
                 }
                 presentation_sessions.push(presentation_session);
             }
@@ -504,8 +908,19 @@ pub fn read_sessions_only_presentation_snapshot(
     )?;
     insert_delayed_send_presentation_payload(db, &mut snapshot)?;
     crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
-    crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
+    crate::coordinators::insert_coordinator_presentation_payload_with_raw_sessions(
+        &mut snapshot,
+        db,
+        &repository,
+        Some(&raw_sessions),
+    );
+    drop(raw_sessions);
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
+    crate::agents::subworker_links::insert_subworker_presentation_payload(
+        &mut snapshot,
+        db,
+        &repository,
+    );
     crate::chief::insert_chief_presentation_payload(&mut snapshot, db);
     insert_attention_alerts_presentation_payload(&mut snapshot, &background_sessions);
     insert_session_chat_queue_presentation_payload(&mut snapshot, db);
@@ -595,7 +1010,7 @@ pub fn list_previous_sessions_with_chat_matches(
     let threads = crate::coordinators::ThreadSessions::read(db);
     let is_hidden_thread = |session: &Value| {
         string_field(session, "sessionId").as_deref() != Some(id_query.as_str())
-            && (threads.contains(session) || crate::flow_agent::is_flow_chat(session))
+            && (threads.left_out_of_search(session) || crate::flow_agent::is_flow_chat(session))
     };
     let hidden_keys = sessions
         .iter()
@@ -669,6 +1084,85 @@ pub fn list_previous_sessions_with_chat_matches(
     Ok(result)
 }
 
+/// Whether a chat from outside Ghostex still has the folder and the transcript it needs to open.
+fn outside_chat_opens(session: &Value) -> bool {
+    let path = |pointer: &str| session.pointer(pointer).and_then(Value::as_str);
+    path("/cwd").is_some_and(|path| std::path::Path::new(path).is_dir())
+        && path("/runtimeSettings/agentSessionPath")
+            .is_some_and(|path| std::path::Path::new(path).is_file())
+}
+
+/// Every closed chat Previous Sessions lists, newest first, as the rows of `/api/readSearchNames`
+/// (search_names.rs).
+pub(crate) fn closed_chat_names(
+    db: &Connection,
+    server_id: &str,
+    outside_chats: bool,
+) -> Result<Vec<Value>, DomainStateError> {
+    let repository = DomainRepository::new(db, server_id);
+    let sessions = repository.list_session_search_rows()?;
+    let families = SessionForkFamilies::build(&sessions);
+    let threads = crate::coordinators::ThreadSessions::read(db);
+    repository.try_with_project_metadata(|projects| {
+        let projects_by_id = search_projects_by_id(projects);
+        let mut named: Vec<(String, Value)> = sessions
+            .iter()
+            .filter(|session| {
+                is_previous_session_history_candidate(session)
+                    && (outside_chats || !crate::agent_data_access::is_imported_session(session))
+                    && !threads.left_out_of_search(session)
+                    && !crate::flow_agent::is_flow_chat(session)
+            })
+            .filter_map(|session| {
+                let session_id = string_field(session, "sessionId")?;
+                if families.is_superseded(&session_id) {
+                    return None;
+                }
+                let project = projects_by_id
+                    .get(&session.get("projectId").and_then(Value::as_str))
+                    .copied();
+                let titles = project_session_title(session);
+                let title = ["displayTitle", "primaryTitle", "title"]
+                    .into_iter()
+                    .find_map(|key| {
+                        titles
+                            .get(key)
+                            .and_then(Value::as_str)
+                            .filter(|title| !title.trim().is_empty())
+                            .map(str::to_string)
+                    })
+                    .or_else(|| string_field(session, "title"))?;
+                let closed_at = previous_session_closed_at(session);
+                let row = json!([
+                    session["projectId"],
+                    session_id,
+                    title,
+                    closed_at,
+                    session_agent_icon(project, session)
+                        .or_else(|| string_field(session, "agentId"))
+                        .unwrap_or_default(),
+                    project
+                        .and_then(|project| string_field(project, "name"))
+                        .unwrap_or_default(),
+                    match crate::agent_data_access::is_imported_session(session) {
+                        false => 0,
+                        true if outside_chat_opens(session) => 1,
+                        true => 2,
+                    },
+                    session
+                        .get("sessionTag")
+                        .and_then(Value::as_str)
+                        .filter(|tag| !tag.is_empty())
+                        .unwrap_or(if is_favorite(session) { "favorite" } else { "" }),
+                ]);
+                Some((closed_at, row))
+            })
+            .collect();
+        named.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(named.into_iter().map(|(_, row)| row).collect())
+    })
+}
+
 pub fn build_presentation_project_delta(
     repository: &DomainRepository<'_>,
     project_id: &str,
@@ -686,9 +1180,11 @@ pub fn build_presentation_project_delta(
             "type": "projectRemoved",
         }));
     }
+    let mut row = project_presentation_project(&project);
+    crate::settings_sync::insert_main_computer(&mut row, repository.connection());
     Ok(json!({
         "domainProject": project,
-        "project": project_presentation_project(&project),
+        "project": row,
         "type": delta_type,
     }))
 }
@@ -752,6 +1248,11 @@ pub(crate) fn session_delta_with_families(
         &session,
     );
     crate::agents::lead_links::insert_lead_session_projection(&mut presentation_session, db);
+    crate::agents::subworker_links::insert_subworker_session_projections(
+        std::slice::from_mut(&mut presentation_session),
+        db,
+        repository,
+    );
     crate::chief::insert_chief_session_projection(&mut presentation_session, db);
     let is_background = crate::worker_alerts::is_background_session_in_project(
         crate::autopilot::is_supervisor_project(&project),
@@ -838,6 +1339,11 @@ pub(crate) fn reserve_presentation_revisions(
             message: format!("SQLite presentation error: {error}"),
         })?;
     PRESENTATION_REVISION_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
+    if let Some(db_path) = db.path().filter(|path| !path.is_empty()) {
+        presentation_db_write_track(db_path)
+            .revision_write_gen
+            .fetch_add(1, Ordering::AcqRel);
+    }
     invalidate_presentation_snapshot_cache(db);
     Ok(revision)
 }
@@ -898,6 +1404,15 @@ pub(crate) fn open_project_inventory(
             by_project.entry(id).or_default().push(session);
         }
     }
+    let mut listed: Vec<(String, String)> = Vec::new();
+    for (project_id, sessions) in by_project {
+        for session in select_presentation_sessions(sessions) {
+            if let Some(session_id) = string_field(&session, "sessionId") {
+                listed.push((project_id.clone(), session_id));
+            }
+        }
+    }
+    let counts = crate::coordinators::own_session_counts(repository, &listed)?;
     repository.with_project_metadata(|projects| {
         let mut visible: Vec<_> = projects
             .iter()
@@ -910,10 +1425,7 @@ pub(crate) fn open_project_inventory(
             .map(|p| {
                 let mut row = project_presentation_project_with_mounts(p, mounts.as_deref());
                 let id = string_field(p, "projectId").unwrap_or_default();
-                row["sessionCount"] = json!(by_project
-                    .remove(&id)
-                    .map(select_presentation_sessions)
-                    .map_or(0, |sessions| sessions.len()));
+                row["sessionCount"] = json!(counts.get(&id).copied().unwrap_or(0));
                 row
             })
             .collect();
@@ -921,6 +1433,7 @@ pub(crate) fn open_project_inventory(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn project_snapshot_with_families(
     projects: &[Value],
     sessions: Vec<Value>,
@@ -928,6 +1441,23 @@ pub(crate) fn project_snapshot_with_families(
     revision: i64,
     sidebar_v2_selected: bool,
 ) -> Value {
+    project_snapshot_with_families_and_raw(
+        projects,
+        sessions,
+        families,
+        revision,
+        sidebar_v2_selected,
+    )
+    .0
+}
+
+fn project_snapshot_with_families_and_raw(
+    projects: &[Value],
+    sessions: Vec<Value>,
+    families: &SessionForkFamilies,
+    revision: i64,
+    sidebar_v2_selected: bool,
+) -> (Value, HashMap<(String, String), Value>) {
     let generated_at = now_iso();
     /*
     CDXC:StateSync 2026-11-10 WHY:
@@ -958,6 +1488,7 @@ pub(crate) fn project_snapshot_with_families(
     let mut presentation_projects = Vec::new();
     let mut groups = Vec::new();
     let mut presentation_sessions = Vec::new();
+    let mut raw_sessions: HashMap<(String, String), Value> = HashMap::new();
     // Take one live kernel mount-table snapshot for this projection pass so projecting hundreds of
     // projects does not re-read `getmntinfo`/`/proc/self/mounts` per project and never reuses a
     // stale cross-pass table.
@@ -990,6 +1521,7 @@ pub(crate) fn project_snapshot_with_families(
                     string_field(&session, "sessionId"),
                 ) {
                     families.insert_fork_fields(&session_id, output);
+                    raw_sessions.insert((project_id.clone(), session_id), session);
                 }
                 presentation_session
             })
@@ -1010,14 +1542,17 @@ pub(crate) fn project_snapshot_with_families(
         ));
         presentation_sessions.extend(project_presentation_sessions);
     }
-    json!({
-        "capabilities": presentation_capabilities(sidebar_v2_selected),
-        "generatedAt": generated_at,
-        "groups": groups,
-        "projects": presentation_projects,
-        "revision": revision,
-        "sessions": presentation_sessions,
-    })
+    (
+        json!({
+            "capabilities": presentation_capabilities(sidebar_v2_selected),
+            "generatedAt": generated_at,
+            "groups": groups,
+            "projects": presentation_projects,
+            "revision": revision,
+            "sessions": presentation_sessions,
+        }),
+        raw_sessions,
+    )
 }
 
 /*
@@ -1040,6 +1575,8 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         `awaitingAnswer` promises that this daemon publishes `awaitingAnswer` on a running session holding a question card, so a client may read its absence as "no card". Without the flag the client cannot tell "no card" from "too old to say".
         */
         "awaitingAnswer": true,
+        // `/api/draftWorktree` looks into a draft before it closes one that was left as unused.
+        "unusedDrafts": true,
         /*
         CDXC:Git 2026-07-29-00:00:
         `sessionGitStatus` promises the `gitStatus` FIELD exists on this
@@ -1076,6 +1613,13 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         SEE-ALSO: apps/mobile/app/src/settingsSync/sidebarOrganization.ts (`takesProjectSessionOrder`).
         */
         "projectSessionOrder": true,
+        // Mutes hide dots here and a Space can be muted (inbox_list/mutes.rs): a phone offers neither
+        // Mute for an older computer.
+        "mutes": true,
+        // This computer says when the user made a coordinator main (coordinators/main_coordinator.rs).
+        // Where none of a project's computers does, a phone keeps one gold crown per computer: Make
+        // Main could not move a joined one (apps/mobile/app/src/contract/oneMainCoordinator.ts).
+        "oneMainCoordinator": true,
         /*
         CDXC:Spaces 2026-08-27:
         `spaces` promises `/api/readSidebarSpaces` and `/api/updateSidebarSpaces`
@@ -1109,6 +1653,9 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         Native announcement on older remote servers instead of offering a switch they cannot run.
         */
         "nativeModeSwitch": true,
+        // `/api/deleteSession` and `/api/undoDeleteSession` exist here (server/session_delete_http.rs).
+        // Clients offer no Delete for a chat on a computer without them: it would have no Undo.
+        "deleteSession": true,
     })
 }
 

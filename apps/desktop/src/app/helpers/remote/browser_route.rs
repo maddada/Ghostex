@@ -28,7 +28,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use url::Url;
 
-use crate::app::helpers::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::shared_settings;
 
 /// Name endings that never name a public site: loopback (`.localhost`), multicast DNS (`.local`)

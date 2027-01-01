@@ -6,7 +6,7 @@
 //! (`Ask`, `Auto-edits`, `Auto`, `Full permissions`) plus `--read-only`, supports interactive
 //! questions (`select`, `input`, `editor` including custom follow-up prompts), `/compact`,
 //! local image attachments, models and thinking levels, live streaming/thinking/tool/compaction
-//! progress, token usage, rewind (`fork`), `gxserver` reload survival inside `zmx`, and Switch
+//! progress, token usage, rewind (`fork`), Fork and side chats (`--fork`), `gxserver` reload survival inside `zmx`, and Switch
 //! to Terminal (`pi --session <file>`).
 
 mod events;
@@ -35,6 +35,7 @@ use super::host::{
     LIVE_STREAM_MAX_CHARS, POLL_RETRY_DELAY,
 };
 use super::spec::{build_acp_server_argv, transcript_path_for_session, AcpAgentSpec};
+use crate::session_chat_send::one_value;
 
 use events::spawn_pi_stdout_reader;
 use extension::materialize_pi_extension;
@@ -89,7 +90,7 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         .map(super::child_lifetime::ChildRecordTarget::from_endpoint);
 
     let (initial_session_args, used_existing_session_flag) =
-        resolve_pi_launch_session_args(parsed.resume_session_id.as_deref());
+        resolve_pi_launch_session_args(parsed.resume_session_id.as_deref(), parsed.fork_session);
 
     // Keep default (no `--approval-level`): Pi has no approvals of its own, so it runs every
     // tool as it does in Terminal-based (CDXC:NativeApprovals 2026-11-25 in `acp/cli_default.rs`).
@@ -300,8 +301,14 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
         if state.lock().unwrap_or_else(|p| p.into_inner()).child_exited {
             println!("\r\n[Native] Pi process exited.");
+            crate::acp::out_of_memory::ending(&mut child).report(
+                endpoint.as_ref(),
+                spec.family,
+                crate::acp::out_of_memory::Next::WaitsForMessage,
+            );
             break;
         }
+        crate::acp::out_of_memory::look();
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));
             continue;
@@ -520,6 +527,14 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
                             rpiv_custom_option,
                             ..
                         } => {
+                            let picked = first_idx.and_then(|idx| options.get(idx));
+                            // Words beside a pick go through the typed row with its label.
+                            let (first_idx, other_text) = match (picked, other_text) {
+                                (Some(picked), Some(words)) if rpiv_custom_option.is_some() => {
+                                    (None, Some(one_value(picked, &words)))
+                                }
+                                (_, words) => (first_idx, words),
+                            };
                             if let Some(idx) = first_idx {
                                 if let Some(chosen) = options.get(idx) {
                                     json!({ "value": chosen })

@@ -39,6 +39,7 @@ pub const SETTING_KEYS: &[&str] = &[
     TINT_KEY,
     "sidebarSpaceSwitchBehavior",
     "sidebarSpaceFollowActiveSession",
+    crate::swipe_keys::SPACES_KEY,
 ];
 
 /// The hotkeys that are listed and fire only while Spaces is on.

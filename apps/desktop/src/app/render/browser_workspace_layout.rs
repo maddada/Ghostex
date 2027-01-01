@@ -18,12 +18,16 @@ use gpui_component::h_flex;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::element::window_corner_pane::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::project::colors::*;
 use crate::app::media_permission_bar::media_permission_bar;
-use crate::app::model::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::resize_drag_state::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::render::resize_rail::*;
 use crate::app::render::view_instance_tabs::with_view_instance_tab_row;
-use crate::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_browser_workspace(

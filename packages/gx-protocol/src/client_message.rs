@@ -34,6 +34,10 @@ pub enum ClientMessage {
         /// every `rendererCommand`. Send it only when ready to handle them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         renderer_commands: Option<bool>,
+        /// `true` asks for each project icon once (`PresentationSnapshot::icons_by_ref`) instead
+        /// of inside every project that has it. An older daemon ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon_refs: Option<bool>,
     },
     /// No acknowledgement frame exists: the reply is the next `sessionChatSnapshot` (or
     /// `sessionChatResumed` plus missed frames when `resume` matches the current generation), and

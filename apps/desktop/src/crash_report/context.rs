@@ -4,8 +4,7 @@
 //!
 //! A panic or an uncaught exception reads it from here as it saves its record. A native crash
 //! (a bad memory access in AppKit, CEF or Ghostty) runs no Ghostex code, so on macOS the same
-//! facts also go into the scope of the crash handler the terminal library runs (Sentry native,
-//! see native.rs): it saves its tags and breadcrumbs with the crash file, and native.rs reads them
+//! facts also go into the scope of the crash catcher (Sentry native, see catcher.rs): it saves its tags and breadcrumbs with the crash file, and native.rs reads them
 //! back at the next open.
 //!
 //! CDXC:CrashReports 2026-11-18 WHY:
@@ -290,8 +289,7 @@ pub(crate) fn clock_text(at_ms: u64) -> String {
         .unwrap_or_default()
 }
 
-/// The terminal library's crash handler (Sentry native, linked from the GhosttyKit archive on
-/// macOS only; see apps/desktop/build.rs). Its scope is locked inside Sentry, so these may be
+/// The crash catcher (Sentry native, catcher.rs), macOS only. Its scope is locked inside Sentry, so these may be
 /// called from any thread, and before it starts they are simply dropped.
 #[cfg(target_os = "macos")]
 mod handler {

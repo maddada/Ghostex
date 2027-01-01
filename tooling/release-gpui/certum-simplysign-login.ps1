@@ -23,7 +23,8 @@
 # Inputs (environment): CERTUM_SIMPLYSIGN_EMAIL, CERTUM_SIMPLYSIGN_TOTP (the
 # full otpauth:// URI from the activation QR code, or its bare base32 secret),
 # GHOSTEX_CERTUM_CERT_SHA1 (the certificate's SHA-1 thumbprint),
-# GHOSTEX_CERTUM_LOGIN_SLOT (optional: "even" or "odd"; see Wait-LoginWindow).
+# GHOSTEX_CERTUM_LOGIN_SLOT (optional: "even", "odd", or "<index>/<total>"
+# such as "3/8" with 0 <= index < total; see Wait-LoginWindow).
 # Nothing here ever prints the seed or a code; both are masked as well.
 param(
     [switch]$Install,
@@ -113,7 +114,11 @@ function Test-Totp {
     }
     $Base32 = Get-Base32Bytes "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
     if ([Text.Encoding]::ASCII.GetString($Base32) -ne "12345678901234567890") { throw "Base32 self-test failed" }
-    Write-Host "TOTP self-test passed (RFC 6238 SHA-1, SHA-256 and SHA-512 vectors, base32)."
+    if (-not (Test-LoginSlotMatches "" 7)) { throw "Empty login slot self-test failed" }
+    if (-not (Test-LoginSlotMatches "even" 4) -or (Test-LoginSlotMatches "even" 5)) { throw "Even login slot self-test failed" }
+    if (-not (Test-LoginSlotMatches "odd" 5) -or (Test-LoginSlotMatches "odd" 4)) { throw "Odd login slot self-test failed" }
+    if (-not (Test-LoginSlotMatches "3/8" 11) -or (Test-LoginSlotMatches "3/8" 12)) { throw "k/N login slot self-test failed" }
+    Write-Host "TOTP and login-slot self-test passed (RFC 6238 SHA-1, SHA-256 and SHA-512 vectors, base32, slots)."
 }
 
 function Add-Mask([string]$Value) {
@@ -352,16 +357,27 @@ function Send-Text([string]$Text) {
 # the x64 and ARM64 jobs, which log in to the same account at about the same
 # time, use alternate windows (GHOSTEX_CERTUM_LOGIN_SLOT even/odd) and can never
 # type the same code.
+function Test-LoginSlotMatches([string]$Slot, [long]$Counter) {
+    if (-not $Slot) { return $true }
+    if ($Slot -eq "even") { return ($Counter % 2 -eq 0) }
+    if ($Slot -eq "odd") { return ($Counter % 2 -eq 1) }
+    if ($Slot -match '^(\d+)/(\d+)$') {
+        $Index = [long]$Matches[1]
+        $Total = [long]$Matches[2]
+        if ($Total -lt 1 -or $Index -lt 0 -or $Index -ge $Total) {
+            throw "Invalid GHOSTEX_CERTUM_LOGIN_SLOT '$Slot': expected 'even', 'odd', or '<index>/<total>' with 0 <= index < total"
+        }
+        return ($Counter % $Total -eq $Index)
+    }
+    throw "Invalid GHOSTEX_CERTUM_LOGIN_SLOT '$Slot': expected 'even', 'odd', or '<index>/<total>'"
+}
+
 function Wait-LoginWindow([int]$Period) {
     while ($true) {
         $Now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $Counter = [long][Math]::Floor($Now / $Period)
         $Remaining = $Period - ($Now % $Period)
-        $SlotOk = switch ($env:GHOSTEX_CERTUM_LOGIN_SLOT) {
-            "even" { $Counter % 2 -eq 0 }
-            "odd" { $Counter % 2 -eq 1 }
-            default { $true }
-        }
+        $SlotOk = Test-LoginSlotMatches $env:GHOSTEX_CERTUM_LOGIN_SLOT $Counter
         if ($SlotOk -and $Remaining -ge 15) { return $Counter }
         Start-Sleep -Seconds ([Math]::Max(1, $Remaining))
     }

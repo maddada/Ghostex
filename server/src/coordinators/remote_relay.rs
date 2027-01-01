@@ -16,7 +16,7 @@ use super::records::SessionKey;
 use super::remote_threads::RemoteThreadKey;
 use super::state::{
     classify_thread_session, thread_needs_user_approval, thread_wait_info, ThreadProgress,
-    ThreadState,
+    ThreadState, TurnAfterCard,
 };
 use crate::domain::{DomainRepository, DomainStateError};
 
@@ -71,7 +71,7 @@ fn peer_watches() -> &'static Mutex<HashMap<SessionKey, PeerWatch>> {
 }
 
 /// The threads here another computer's coordinator asked about lately: the screen-wait pass reads
-/// their screens as it reads this computer's own threads (server/coordinator_runtime.rs).
+/// their screens as it reads this computer's own threads (server/coordinator_runtime/).
 pub fn watched_peer_threads() -> Vec<SessionKey> {
     let now = now_ms();
     let mut watches = peer_watches()
@@ -104,15 +104,25 @@ pub(crate) fn started_by_peer_coordinator(
     server_id: &str,
     coordinator: &SessionKey,
 ) -> bool {
-    !server_id.is_empty()
-        && super::remote_coordinator_of_session(session).is_some_and(|started_by| {
-            started_by
-                == crate::ids::create_global_session_ref(server_id, &coordinator.0, &coordinator.1)
-        })
+    crate::agents::subworker_links::is_subworker_of_computer(session, server_id)
+        || !server_id.is_empty()
+            && super::remote_coordinator_of_session(session).is_some_and(|started_by| {
+                started_by
+                    == crate::ids::create_global_session_ref(
+                        server_id,
+                        &coordinator.0,
+                        &coordinator.1,
+                    )
+            })
 }
 
 /// The card this computer would relay for `session` now, when it waits on one.
 pub(crate) fn peer_thread_card(session: &Value) -> Option<Value> {
+    card_and_turn(session).0
+}
+
+/// [`peer_thread_card`], and what is known of the turn of the session's agent.
+pub(super) fn card_and_turn(session: &Value) -> (Option<Value>, TurnAfterCard) {
     let state = classify_thread_session(
         Some(session),
         ThreadProgress {
@@ -122,9 +132,10 @@ pub(crate) fn peer_thread_card(session: &Value) -> Option<Value> {
         &crate::presentation::now_iso(),
         false,
     );
-    (state == ThreadState::Waiting)
+    let card = (state == ThreadState::Waiting)
         .then(|| super::relay::relay_card(session))
-        .flatten()
+        .flatten();
+    (card, TurnAfterCard::of(session, state))
 }
 
 /*
@@ -159,7 +170,7 @@ fn answered_lately(thread: &SessionKey) -> bool {
 }
 
 /// `/api/readRemoteThreadWait`, from the coordinator's computer (`senderServerId`, set by gxserver
-/// from the peer's token): `{ state, wait, needsApproval, card }` for a thread its coordinator
+/// from the peer's token): `{ state, wait, needsApproval, card, jobRuns }` for a thread its coordinator
 /// started here, read the way the coordinator's panel reads a thread on its own computer.
 pub fn read_remote_thread_wait(
     repository: &DomainRepository<'_>,
@@ -179,8 +190,18 @@ pub fn read_remote_thread_wait(
     if !started_by_peer_coordinator(&session, &sender, &coordinator) {
         return Err(not_a_thread());
     }
+    super::dismissed_cards::note_peer(&sender, &thread, params);
+    let mut read = peer_read(thread.clone(), &session);
+    super::remote_agent_change::insert_agent_change(&mut read, &thread, params);
+    Ok(read)
+}
+
+/// What another computer reads of the session `thread` it started here (a coordinator's thread, or a
+/// subworker, agents/subworker_links/remote.rs): its state, its wait and the card to show there, which is
+/// watched from then on.
+pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
     let state = classify_thread_session(
-        Some(&session),
+        Some(session),
         ThreadProgress {
             resolved: false,
             has_run: true,
@@ -188,7 +209,7 @@ pub fn read_remote_thread_wait(
         &crate::presentation::now_iso(),
         false,
     );
-    let wait = thread_wait_info(&session, state).map(|info| {
+    let wait = thread_wait_info(session, state).map(|info| {
         json!({
             "kind": info.kind.as_str(),
             "summary": info.summary,
@@ -197,9 +218,16 @@ pub fn read_remote_thread_wait(
             "needsUser": info.needs_user,
         })
     });
-    let card = (state == ThreadState::Waiting && !answered_lately(&thread))
-        .then(|| super::relay::relay_card(&session))
+    let mut card = (state == ThreadState::Waiting && !answered_lately(&thread))
+        .then(|| super::relay::relay_card_to_show(session))
         .flatten();
+    // Snoozed here, so its coordinator's chat puts it off too (session_snoozed_waits.rs).
+    if let (Some(card), Some(back)) = (
+        card.as_mut(),
+        crate::session_snoozed_waits::thread_back_at(session),
+    ) {
+        card["snoozedUntil"] = json!(back);
+    }
     peer_watches()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -213,12 +241,18 @@ pub fn read_remote_thread_wait(
                     .map(str::to_string),
             },
         );
-    Ok(json!({
+    json!({
         "state": state.as_str(),
+        "turnIsOver": TurnAfterCard::of(session, state).is_over(),
         "wait": wait,
-        "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(&session),
+        "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(session),
         "card": card,
-    }))
+        // Its background job still runs, so its coordinator's computer does not remind it of it.
+        "jobRuns": crate::presentation::session_background_work_detected_at(session).is_some()
+            || crate::session_details::agent_job_runs(session),
+        // A script it started outside its agent's list, which only its words can tie to its wait.
+        "scriptRuns": state != ThreadState::Working && super::idle_wait::own_script_runs(session),
+    })
 }
 
 /// `/api/repointRemoteCoordinatorThread`, from the coordinator's computer (`senderServerId`, set
@@ -309,11 +343,39 @@ fn remote_reads() -> &'static Mutex<HashMap<RemoteThreadKey, (Value, i64)>> {
     READS.get_or_init(Default::default)
 }
 
+/// Which card it is and whether it is snoozed there: what a coordinator's chat is told of at once.
+pub(crate) fn card_state(card: &Value) -> [Value; 2] {
+    [card["key"].clone(), card["snoozedUntil"].clone()]
+}
+
+/// `read` as its computer sent it, with a key of this computer's own on its card, so no two threads'
+/// cards share one here. Its computer still gets the key it knows (`peerKey`,
+/// `RelayedAnswer::peer_relay`). Once per read, where it comes in: what is kept here is compared with
+/// the next one ([`card_state`]).
+pub(crate) fn with_own_key(thread: &RemoteThreadKey, mut read: Value) -> Value {
+    if let Some(card) = read.get_mut("card").and_then(Value::as_object_mut) {
+        if let Some(theirs) = card.get("key").and_then(Value::as_str).map(str::to_string) {
+            let (server, project, session) = thread;
+            let own = super::relay::short_hash(&format!("{server}:{project}:{session}:{theirs}"));
+            card.insert("key".into(), json!(own));
+            card.insert("peerKey".into(), json!(theirs));
+        }
+    }
+    read
+}
+
 /// Records the supervisor's read of the thread `key` (`None`: nothing to show from it).
 pub fn note_remote_thread_read(key: &RemoteThreadKey, read: Option<Value>) {
     let mut reads = remote_reads()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    let card = |read: Option<&Value>| {
+        read.map(|read| card_state(&read["card"]))
+            .unwrap_or_default()
+    };
+    if card(reads.get(key).map(|(read, _)| read)) != card(read.as_ref()) {
+        super::card_wake::thread_card_changed();
+    }
     match read {
         Some(read) => {
             reads.insert(key.clone(), (read, now_ms()));
@@ -349,6 +411,26 @@ pub fn remote_thread_read(key: &RemoteThreadKey) -> Option<Value> {
         .unwrap_or_else(PoisonError::into_inner);
     reads.retain(|_, (_, at)| now - *at < HOLD_MS);
     reads.get(key).map(|(read, _)| read.clone())
+}
+
+/// The threads on other computers whose card shows here.
+pub(crate) fn remote_threads_with_cards() -> std::collections::HashSet<RemoteThreadKey> {
+    remote_reads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(_, (read, _))| read["card"].is_object())
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// Whether a thread's card from another computer is snoozed there, which hardly ever is so.
+pub(crate) fn any_remote_card_snoozed() -> bool {
+    remote_reads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .any(|(read, _)| read["card"]["snoozedUntil"].is_i64())
 }
 
 /// The card the thread `key` on another computer waits on, from the supervisor's last read.
@@ -390,6 +472,11 @@ pub fn remote_read_due(key: &RemoteThreadKey, idle: bool) -> bool {
 fn unsupported() -> &'static Mutex<HashMap<RemoteThreadKey, i64>> {
     static UNSUPPORTED: OnceLock<Mutex<HashMap<RemoteThreadKey, i64>>> = OnceLock::new();
     UNSUPPORTED.get_or_init(Default::default)
+}
+
+/// Whether the last read of the subworker `key` said it waits for an approval.
+pub(crate) fn remote_subworker_waits(key: &RemoteThreadKey) -> bool {
+    remote_thread_read(key).is_some_and(|read| read["needsApproval"] == true)
 }
 
 /// Whether the supervisor leaves the thread `key` unread for now.
@@ -512,4 +599,25 @@ pub(crate) fn send_relayed_answer(
             unreachable()
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cards_of_older_computers_get_keys_of_their_own() {
+        let read = || json!({"card": {"key": "same", "kind": "permission"}});
+        let on = |server: &str, session: &str| {
+            with_own_key(&(server.into(), "P1".into(), session.into()), read())["card"].clone()
+        };
+        let cards = [on("S-a", "G1"), on("S-a", "G2"), on("S-b", "G1")];
+        assert!(cards[0]["key"] != cards[1]["key"] && cards[0]["key"] != cards[2]["key"]);
+        assert!(cards.iter().all(|card| card["peerKey"] == "same"));
+        let none = with_own_key(
+            &("S-a".into(), "P1".into(), "G1".into()),
+            json!({"card": null}),
+        );
+        assert!(none["card"].is_null());
+    }
 }

@@ -5,8 +5,18 @@ use std::{
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::status_indicator_fields::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::os_cli::sound_volume::*;
+use crate::app::helpers::os_cli::spawn_reaped::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs::*;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn gpui_menu_bar_status_action_c_string(ptr: *const std::ffi::c_char) -> Option<String> {
@@ -97,6 +107,23 @@ pub(crate) fn queue_gpui_sparkle_update_available_changed(available: bool) {
         .spawn(async move {
             let _ = app.update_in(&mut async_app, |this, _window, cx| {
                 this.set_gpui_update_available(available, cx);
+            });
+        })
+        .detach();
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn queue_gpui_sparkle_show_update_window() {
+    let Some(target) = gpui_sparkle_updater_callback_target() else {
+        return;
+    };
+    let app = target.app.clone();
+    let mut async_app = target.async_app.clone();
+    let foreground = target.async_app.foreground_executor().clone();
+    foreground
+        .spawn(async move {
+            let _ = app.update_in(&mut async_app, |this, window, cx| {
+                this.open_mac_update_modal(Some(window), cx);
             });
         })
         .detach();
@@ -213,9 +240,13 @@ unsafe extern "C" {
     ) -> i32;
     pub(crate) fn GhostexGpuiSparkleUpdaterStart() -> i32;
     pub(crate) fn GhostexGpuiSparkleCheckForUpdates();
+    pub(crate) fn GhostexGpuiSparkleOwnWindowPossible() -> i32;
+    pub(crate) fn GhostexGpuiSparkleInstallChosen(version: *const std::ffi::c_char);
     pub(crate) fn GhostexGpuiSparkleProbeForUpdateInformation();
     pub(crate) fn GhostexGpuiSparkleSetAutomaticChecks(enabled: i32, interval_seconds: f64);
-    pub(crate) fn GhostexGpuiSparkleInstallUnattended() -> i32;
+    pub(crate) fn GhostexGpuiSparkleInstallUnattended(hold_at_ready: i32) -> i32;
+    pub(crate) fn GhostexGpuiSparkleCancelPendingInstall();
+    pub(crate) fn GhostexGpuiSparkleResetDowngradeInProgress();
     pub(crate) fn GhostexGpuiShowStandardAboutPanel();
     pub(crate) fn GhostexGpuiSetLidSleepPreventionEnabled(
         enabled: i32,
@@ -263,6 +294,10 @@ pub(crate) fn gpui_set_lid_sleep_prevention_enabled(
     enabled: bool,
     install_if_needed: bool,
 ) -> bool {
+    // The switch belongs to the whole Mac: a test copy leaves it as the user's own app set it.
+    if ghostex_owner_keys::opted_in_to_file_store() {
+        return !enabled;
+    }
     unsafe {
         GhostexGpuiSetLidSleepPreventionEnabled(enabled as i32, install_if_needed as i32) == 1
     }
@@ -296,6 +331,14 @@ pub(crate) fn gpui_completion_sound_path(file_name: &str) -> Option<PathBuf> {
             if gpui_is_file(&candidate) {
                 return Some(candidate);
             }
+        }
+    }
+
+    // The sounds a package leaves out (tooling/first-use-parts/sounds.mjs).
+    if let Some(folder) = crate::app::first_use::installed(crate::app::first_use::SOUNDS) {
+        let candidate = folder.join(file_name);
+        if gpui_is_file(&candidate) {
+            return Some(candidate);
         }
     }
 
@@ -364,11 +407,9 @@ pub(crate) fn gpui_completion_sound_file_name(sound: &str) -> &'static str {
         "shamisenreverb" => "shamisenreverb.mp3",
         "arcadeboost" => "arcadeboost.mp3",
         "confirmation-001" => "confirmation-001.mp3",
-        "confirmation-002" => "confirmation-002.mp3",
+        "confirmation-002" | "notification-pop" => "confirmation-002.mp3",
         "confirmation-003" => "confirmation-003.mp3",
-        "confirmation-004" => "confirmation-004.mp3",
-        "notification-pop" => "notification-pop.mp3",
-        "success-chime" => "success-chime.mp3",
+        "confirmation-004" | "success-chime" => "confirmation-004.mp3",
         "high-up" => "high-up.mp3",
         "high-down" => "high-down.mp3",
         "low-three-tone" => "low-three-tone.mp3",

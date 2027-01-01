@@ -13,11 +13,18 @@ fn row(startup_send: bool, age_hours: i64) -> SessionChatQueuedPrompt {
         wait_reason: None,
         wait_label: None,
         send_now: false,
+        slow_start: None,
         created_at: created.clone(),
         updated_at: created,
         version: None,
         paused: false,
+        comes_back: false,
+        send_request_id: None,
         compact_reason: None,
+        after_restart: false,
+        suggestions: Vec::new(),
+        suggestion_edited: false,
+        hold_until: String::new(),
     }
 }
 
@@ -161,10 +168,7 @@ fn a_message_sent_during_an_omp_tool_approval_waits_for_the_answer() {
         // The row says the agent waits for the user, not that its input box is unreadable,
         // and the input-box ladder (redraws, "send anyway", the five-minute "box gone"
         // words and the watchdog) leaves it alone.
-        assert_eq!(
-            reason.text(),
-            "Waiting for you to answer the agent's question."
-        );
+        assert_eq!(reason.text(), "Answer the agent’s question first.");
         assert!(!reason.is_input_box());
         assert!(!reason.escalates());
     }
@@ -209,4 +213,26 @@ fn a_question_card_holds_the_queue_until_the_screen_shows_the_input_box() {
         .remove("sessionChatPrompt");
     assert!(!question_card_left_standing(&bare, &input_box));
     assert!(!crate::session_approval::session_awaits_answer(&bare));
+}
+
+#[test]
+fn account_recovery_waiting_holds_while_account_switch_is_switching_or_resuming() {
+    for phase in ["switching", "resuming"] {
+        let session = serde_json::json!({
+            "runtimeSettings": { "accountSwitch": { "phase": phase } }
+        });
+        assert!(
+            account_recovery_waiting(&session),
+            "phase {phase} must hold queued rows until the new agent starts"
+        );
+    }
+    for phase in ["continuing", "success", "failed", "cancelled"] {
+        let session = serde_json::json!({
+            "runtimeSettings": { "accountSwitch": { "phase": phase } }
+        });
+        assert!(
+            !account_recovery_waiting(&session),
+            "phase {phase} without accountRecovery should not hold queued rows"
+        );
+    }
 }

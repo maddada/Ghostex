@@ -2,8 +2,16 @@
 //! (app/titlebar/updates_menu_rows.rs) and the Start menu's rows use
 //! (app/titlebar/actions_menu_rows.rs), so the demo draws those rows from the app's own files.
 //! Colours are the app's dark-theme values.
+#[path = "../../app/app_zoom.rs"]
+pub(crate) mod app_zoom;
+pub(crate) mod element {
+    pub(crate) use super::count_badge::*;
+    pub(crate) use super::on_screen::*;
+}
 #[path = "../../app/element/count_badge.rs"]
-pub(crate) mod element;
+mod count_badge;
+#[path = "../../app/element/on_screen.rs"]
+mod on_screen;
 #[allow(dead_code)]
 #[path = "../../app/native_storage/format.rs"]
 pub(crate) mod storage_format;
@@ -50,13 +58,6 @@ pub(crate) mod native_chat {
 
 /// The chat host's computer icons (`app/gx_chat/session_directory.rs`): the preview has no
 /// computers, so every one wears the plain computer.
-// The Agents Hub editor warms the Files grammars; the preview colours with the bundled ones only.
-pub(crate) mod native_docs {
-    pub(crate) mod grammars {
-        pub(crate) fn register() {}
-    }
-}
-
 pub(crate) mod gx_chat {
     /// The lineup Ghostex ships, so Settings > Agents' Default model rows draw.
     pub(crate) fn current_model_catalog()
@@ -74,8 +75,20 @@ pub(crate) mod gx_chat {
     }
 
     pub(crate) mod session_directory {
-        pub(crate) fn machine_icon(_machine_id: &str) -> &'static str {
-            "titlebar/device-desktop.svg"
+        pub(crate) fn machine_icon(_machine_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
+        }
+
+        pub(crate) fn place_icon(_machine_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
+        }
+
+        pub(crate) fn computer_icon(_server_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
+        }
+
+        pub(crate) fn this_computer_icon() -> Option<crate::native_modal_kit::ComputerGlyph> {
+            None
         }
     }
 }
@@ -139,7 +152,23 @@ pub(crate) mod consts {
 #[path = "../../app/helpers/indicator_animation.rs"]
 mod indicator_animation;
 
+/// A menu's key column, as the app draws it.
+#[allow(dead_code)]
+#[path = "../../app/helpers/menu_letters.rs"]
+pub(crate) mod menu_letters;
+// How the app writes a time of day; the preview opens no settings, so it is `1:30 PM`.
+#[allow(dead_code)]
+#[path = "../../app/helpers/clock.rs"]
+pub(crate) mod clock;
+
 pub(crate) mod helpers {
+    pub(crate) use super::{clock, menu_letters};
+
+    /// The preview's Mac (os_cli/spaceo_status.rs reads the real one's).
+    pub(crate) fn gpui_macos_version() -> Option<ghostex_gx_protocol::remote_screen::MacosVersion> {
+        ghostex_gx_protocol::remote_screen::MacosVersion::parse("27.3")
+    }
+
     /// The app's read also logs a slow one (helpers/clipboard_read.rs).
     pub(crate) fn gpui_read_clipboard(
         cx: &gpui::App,
@@ -775,6 +804,9 @@ pub(crate) mod titlebar {
 
     /// app/titlebar/in_window_popup.rs: the preview's usage pop-up is always its own window.
     pub(crate) mod in_window_popup {
+        pub(crate) const IN_WINDOW_POPUP_PRIORITY: usize = 25;
+        pub(crate) const IN_WINDOW_POPUP_MENU_PRIORITY: usize = IN_WINDOW_POPUP_PRIORITY + 1;
+
         pub(crate) fn titlebar_popup_viewport_height(window: &gpui::Window) -> gpui::Pixels {
             window.viewport_size().height
         }
@@ -783,8 +815,13 @@ pub(crate) mod titlebar {
 
 /// The link menu (app/link_menu.rs), which the previews leave out.
 pub(crate) mod link_menu {
-    pub(crate) fn text_view_link_menu()
-    -> impl Fn(&str, gpui::Modifiers, &mut gpui::Window, &mut gpui::App) + Send + Sync + 'static
+    pub(crate) fn open_link(url: &str, _computer: Option<String>, cx: &mut gpui::App) {
+        cx.open_url(url);
+    }
+
+    pub(crate) fn text_view_link_menu(
+        _computer: Option<String>,
+    ) -> impl Fn(&str, gpui::Modifiers, &mut gpui::Window, &mut gpui::App) + Send + Sync + 'static
     {
         |_, _, _, _| {}
     }
@@ -809,7 +846,14 @@ pub(crate) mod render {
 }
 
 pub(crate) mod window {
-    pub(crate) use crate::native_modal_kit;
+    pub(crate) use crate::{
+        menu_press, native_modal_kit, popup_dismissal, settings_modal, space_editor_modal,
+    };
+
+    /// app/window/window_name.rs: a preview's window keeps the title it opened with.
+    pub(crate) mod window_name {
+        pub(crate) fn name_window(_: &mut gpui::Window, _: &str, _: &mut gpui::App) {}
+    }
 
     /// app/window/popup_frame.rs without its open animation: a preview shows the settled pop-up.
     pub(crate) mod popup_frame {
@@ -889,6 +933,13 @@ pub(crate) mod window {
     }
 }
 
+/// The line a phone's pairing card gets from the app that signs for this computer (app/owner_security).
+pub(crate) mod owner_security {
+    pub(crate) fn pairing_also_lets(_approval_id: &str) -> Option<String> {
+        Some("It can also use studio and laptop, and computers you add later.".to_owned())
+    }
+}
+
 /// gxserver's calls (app/gx_store): the demo has no gxserver. Only the onboarding's Import step
 pub(crate) mod model {
     #[derive(Clone, Debug)]
@@ -954,7 +1005,7 @@ pub(crate) mod gx_store {
         }))
     }
 
-    /// app/gx_store/language_files.rs, which Settings > Experience reads for the Language row's
+    /// app/gx_store/language_files.rs, which Settings > General reads for the Language row's
     /// status line. The preview asks no gxserver for a language file, so nothing is ever
     /// downloading or failed and the row shows no status line.
     pub(crate) mod language_files {
@@ -985,16 +1036,30 @@ pub(crate) mod gx_store {
     }
 }
 
+/// The ⋯ menu's Commit numbers, as the app draws them.
+#[allow(dead_code)]
+#[path = "../../app/native_sidebar/commit_lines.rs"]
+pub(crate) mod commit_lines;
+
 /// The sidebar items Settings reads (app/native_sidebar): the Ask Ghostex AI flower icon
 /// (Settings > Extensions) and the 4pt corner dot an account with an issue wears (Settings >
-/// Accounts). The demo already compiles the chief row's own file, so that one is the app's.
+/// Accounts). The demo already compiles the chief row's and the project icons' own files, so those
+/// are the app's.
 pub(crate) mod native_sidebar {
-    pub(crate) use crate::chief_row_view;
+    pub(crate) use super::commit_lines;
+    pub(crate) use crate::{chief_row_view, project_tile};
 
     /// The import card's note that an import ran (app/native_sidebar/import_card.rs), which the
     /// onboarding's Import step sends; the demo has no sidebar card to hide.
     pub(crate) mod import_card {
         pub(crate) fn note_imported() {}
+    }
+
+    /// The Connect dialog notes here who added a computer; the preview connects none.
+    pub(crate) mod device_checks {
+        pub(crate) mod mesh_saved {
+            pub(crate) fn connected_here(_machine: &str, _cx: &gpui::App) {}
+        }
     }
 
     pub(crate) mod status {
@@ -1028,6 +1093,13 @@ pub(crate) mod native_sidebar {
 /// The notice cards' update button for an older computer (app/remote_conn/app_update.rs): the
 /// preview has no computers, so the button only checks for updates.
 pub(crate) mod remote_conn {
+    /// Settings > Media Gen's "Sign In…" on another computer (app/remote_conn/connected_computers.rs).
+    pub(crate) mod connected_computers {
+        pub(crate) fn gpui_remote_machine_for_server_id(_server_id: &str) -> Option<String> {
+            None
+        }
+    }
+
     pub(crate) mod app_update {
         use crate::app::window::native_modal_kit::{BoundPress, NoticeAction, NoticeCard};
 
@@ -1064,6 +1136,14 @@ pub(crate) mod screenshot_mode {
 
     pub(crate) fn masked_string(text: impl Into<String>) -> String {
         text.into()
+    }
+
+    pub(crate) fn masked_markdown(text: &str) -> (String, Option<String>) {
+        (text.to_string(), None)
+    }
+
+    pub(crate) fn real_href(_shown: &str, _real: Option<&str>, href: &str) -> String {
+        href.to_string()
     }
 
     pub(crate) fn tooltip(
@@ -1122,10 +1202,14 @@ pub(crate) mod broadcast_cover {
 pub(crate) mod remote_screen_state {
     pub(crate) fn remote_screen_permission_hint(_machine_id: &str, name: &str) -> Option<String> {
         let state = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_STATE").unwrap_or_default();
-        ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
+        let permissions = ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
             screen_recording: true,
             accessibility: state != "remote-screen-machine-permission",
-        }
-        .hint(name)
+        };
+        crate::app::window::settings_modal::tabs::remote::still_needs(
+            permissions,
+            crate::app::helpers::gpui_macos_version(),
+            name,
+        )
     }
 }

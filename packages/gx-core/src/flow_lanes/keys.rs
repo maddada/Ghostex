@@ -16,6 +16,9 @@ pub(super) const INTO: &str = "into";
 pub(super) const COORDINATOR: &str = "coordinator";
 pub(super) const HIDDEN: &str = "hidden";
 pub(super) const PROJECT: &str = "project";
+/// A lane that is one chat's own, and where it stands (`own_lanes.rs`).
+pub(super) const OWN: &str = "own";
+pub(super) const BESIDE: &str = "beside";
 pub(super) const CHAT: &str = "chat";
 pub(super) const EDITS: &str = "edits";
 pub(super) const ACCOUNTS: &str = "accounts";
@@ -99,6 +102,12 @@ impl FlowProjectIdentity {
     fn repository(&self) -> RepoIdentity {
         repo_identity(self.origin_url.as_deref(), &self.path, None, &self.title)
     }
+
+    /// Its key when it is only itself, as a folder with no git origin is.
+    pub(super) fn key_of_its_own(&self) -> String {
+        let folder = repo_identity(None, &self.path, None, &self.title).key;
+        format!("{folder}@{}#{}", self.server_id, self.project_id)
+    }
 }
 
 /// How each repository key is spelled in this list, for [`flow_project_key`]: one spelling per
@@ -151,7 +160,7 @@ fn is_plain_folder(key: &str) -> bool {
 pub fn flow_project_key(project: &FlowProjectIdentity, repos: &BTreeMap<String, String>) -> String {
     let repository = project.repository().key;
     if is_plain_folder(&repository) {
-        return format!("{repository}@{}#{}", project.server_id, project.project_id);
+        return project.key_of_its_own();
     }
     let folder = folder_in_repository(&project.path, project.repository_root_path.as_deref());
     project_repo_key(

@@ -18,7 +18,10 @@ use ghostex_gx_chat_core::transcript::prose::prose_markdown;
 use rusqlite::{params, Connection};
 use serde_json::Value;
 
-use super::store::{self, TranscriptRow};
+use super::pass::Pass;
+use super::rebuild;
+use super::session_rows::{listed_sessions, SessionRow};
+use super::store::{self, IndexedWords, NewMessage, TranscriptRow};
 use crate::domain::DomainRepository;
 use crate::presentation::DbFileStamp;
 use crate::server::{read_runtime_text, AppState};
@@ -54,17 +57,19 @@ const RESOLVE_COMMIT_EVERY: usize = 200;
 /// took (at most [`MAX_FILE_PAUSE`]), so the backfill uses at most about half of one core.
 const BATCH_PAUSE: Duration = Duration::from_millis(20);
 const MAX_FILE_PAUSE: Duration = Duration::from_millis(500);
+/// A message this much older than the newest one in the index was added out of order.
+const LATE_AFTER_MS: i64 = 24 * 60 * 60 * 1_000;
 
 /// What the index knows about a session row, so an unchanged row is never read again.
-struct KnownSession {
-    updated_at: String,
-    transcript: Option<(i64, PathBuf, SessionChatTranscriptAgent)>,
+pub(super) struct KnownSession {
+    pub(super) updated_at: String,
+    pub(super) transcript: Option<(i64, PathBuf, SessionChatTranscriptAgent)>,
 }
 
 /// Change-detection stamp for `state.db`'s agent session list: when unchanged, sweeps skip
 /// opening `state.db`, scanning/JSON-filtering `sessions`, resolving rows, and pruning deletions.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct SessionRowsStamp {
+pub(super) struct SessionRowsStamp {
     db_path: String,
     db_stamp: DbFileStamp,
     sessions_write_gen: u64,
@@ -73,7 +78,7 @@ struct SessionRowsStamp {
 
 /// Cached progress for one transcript id so unchanged `catch_up` checks avoid querying
 /// `chat-search.sqlite3` or formatting identity strings on Unix.
-struct CachedTranscript {
+pub(super) struct CachedTranscript {
     row: TranscriptRow,
     #[cfg(unix)]
     unix_dev_ino: Option<(u64, u64)>,
@@ -131,13 +136,13 @@ struct SweepOutcome {
 
 pub(super) struct Indexer {
     state: Arc<AppState>,
-    db: Connection,
+    pub(super) db: Connection,
     /// Known sessions indexed by `project_id -> session_id` so lookups borrow `&str` without cloning.
-    sessions: HashMap<String, HashMap<String, KnownSession>>,
+    pub(super) sessions: HashMap<String, HashMap<String, KnownSession>>,
     /// Cached `transcripts` table rows by transcript id (sole writer is this thread).
-    transcripts: HashMap<i64, CachedTranscript>,
+    pub(super) transcripts: HashMap<i64, CachedTranscript>,
     /// Last `state.db` session list stamp and rows, avoiding full `sessions` scans while unchanged.
-    rows_stamp: Option<SessionRowsStamp>,
+    pub(super) rows_stamp: Option<SessionRowsStamp>,
     rows_checked_at: Option<Instant>,
     cached_rows: Vec<SessionRow>,
     /// Indices into `cached_rows` whose `live` flag is true (running or sleeping/Native chats).
@@ -149,19 +154,105 @@ pub(super) struct Indexer {
     missing_transcripts: HashMap<i64, MissingTranscript>,
     /// Open readers of recently active transcripts, keyed by transcript id with last-used instant
     /// so idle readers are evicted instead of accumulating indefinitely.
-    readers: HashMap<i64, (SessionChatIncrementalState, Instant)>,
+    pub(super) readers: HashMap<i64, (SessionChatIncrementalState, Instant)>,
     /// Transcripts whose stored read position was checked against the file this run.
-    verified: HashSet<i64>,
+    pub(super) verified: HashSet<i64>,
+    /// Set while several chats are read in one transaction (pass.rs).
+    pub(super) pass: Option<Pass>,
     last_full: Option<Instant>,
+    /// The time of the newest message in the index: ones a day older than it that arrive now are
+    /// out of order (store.rs `create`).
+    pub(super) newest_at: i64,
+    /// Numbering the rows again failed (a full disk, a locked file): not tried again this run.
+    renumber_failed: bool,
+    words: IndexedWords,
+    stop: Stop,
+}
+
+/// Whether gxserver is shutting down.
+struct Stop {
     shutdown: tokio::sync::broadcast::Receiver<()>,
     /// Latched once a shutdown signal is observed so subsequent checkpoints never miss an already
     /// consumed broadcast message while `AppState` still holds the sender.
     stopped: bool,
 }
 
+impl Stop {
+    fn requested(&mut self) -> bool {
+        if !self.stopped
+            && !matches!(
+                self.shutdown.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            )
+        {
+            self.stopped = true;
+        }
+        self.stopped
+    }
+}
+
+/// `db`, or the index built again from it when it [`store::needs_rebuild`].
+fn rebuilt_if_needed(
+    state: &AppState,
+    db: Connection,
+    stop: &mut Stop,
+) -> rusqlite::Result<Connection> {
+    let file = store::database_file(&state.paths);
+    rebuild::remove_unfinished(&file);
+    if !store::needs_rebuild(&db) {
+        return Ok(db);
+    }
+    let started = Instant::now();
+    if !rebuild::build(&file, &db, &mut || stop.requested())? {
+        return Ok(db);
+    }
+    let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    drop(db);
+    let swapped = super::while_no_search_reads(state, || rebuild::swap(&file));
+    if let Err(error) = swapped {
+        rebuild::remove_unfinished(&file);
+        eprintln!("[chat-search] the new index could not take its place: {error}");
+    } else {
+        eprintln!("[chat-search] index rebuilt in {:?}", started.elapsed());
+    }
+    store::open(&file)
+}
+
 impl Indexer {
     pub(super) fn new(state: Arc<AppState>) -> rusqlite::Result<Self> {
-        let db = store::open(&store::database_file(&state.paths))?;
+        lower_thread_priority();
+        let mut stop = Stop {
+            shutdown: state.shutdown_tx.subscribe(),
+            stopped: false,
+        };
+        let file = store::database_file(&state.paths);
+        let db = store::open(&file)?;
+        let already_current_schema =
+            store::version(&db).is_ok_and(|version| version == store::SCHEMA_VERSION);
+        let mut renumber_failed = false;
+        let db = match rebuilt_if_needed(&state, db, &mut stop) {
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if matches!(
+                    error.code,
+                    rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+                ) =>
+            {
+                // Nothing to rebuild from: every chat is read again.
+                super::while_no_search_reads(&state, || store::remove(&file));
+                store::open(&file)?
+            }
+            Err(error) if already_current_schema => {
+                // Full disk or transient I/O error during an optional compaction/renumber rebuild:
+                // keep serving and indexing on the healthy existing v3 DB instead of killing the
+                // indexer thread.
+                eprintln!("[chat-search] skipping rebuild on existing index: {error}");
+                rebuild::remove_unfinished(&file);
+                renumber_failed = true;
+                store::open(&file)?
+            }
+            opened => opened?,
+        };
+        store::reclaim_and_optimize(&db);
         let mut sessions: HashMap<String, HashMap<String, KnownSession>> = HashMap::new();
         {
             let mut statement = db.prepare(
@@ -201,6 +292,9 @@ impl Indexer {
             .map(|(id, row)| (id, CachedTranscript::from_row(row)))
             .collect();
         Ok(Self {
+            newest_at: store::newest_message_at(&db)?,
+            renumber_failed,
+            words: IndexedWords::default(),
             db,
             sessions,
             transcripts,
@@ -212,9 +306,9 @@ impl Indexer {
             missing_transcripts: HashMap::new(),
             readers: HashMap::new(),
             verified: HashSet::new(),
+            pass: None,
             last_full: None,
-            shutdown: state.shutdown_tx.subscribe(),
-            stopped: false,
+            stop,
             state,
         })
     }
@@ -222,7 +316,6 @@ impl Indexer {
     /// Runs until gxserver shuts down. Driven by dirty notifications with adaptive idle backoff
     /// so an idle server does not repeatedly query SQLite or scan historical transcripts.
     pub(super) fn run(mut self) {
-        lower_thread_priority();
         let mut seen_gen = super::dirty_generation();
         let mut last_sweep = Instant::now();
         let mut cold_interval = COLD_FALLBACK;
@@ -246,6 +339,9 @@ impl Indexer {
                 if full && outcome.completed {
                     self.last_full = Some(started);
                     super::note_full_sweep(started.elapsed());
+                    if !self.renumber_failed && store::needs_rebuild(&self.db) && !self.renumber() {
+                        return;
+                    }
                 }
                 if outcome.rows_changed || outcome.indexed_any {
                     cold_interval = COLD_FALLBACK;
@@ -299,16 +395,28 @@ impl Indexer {
     }
 
     fn shutting_down(&mut self) -> bool {
-        if self.stopped {
+        self.stop.requested()
+    }
+
+    /// Numbers the rows by time again after many old messages were added (store.rs `create`).
+    /// `false` when the index cannot be opened any more.
+    fn renumber(&mut self) -> bool {
+        let Ok(placeholder) = Connection::open_in_memory() else {
             return true;
+        };
+        let db = std::mem::replace(&mut self.db, placeholder);
+        let file = store::database_file(&self.state.paths);
+        match rebuilt_if_needed(&self.state, db, &mut self.stop).or_else(|_| store::open(&file)) {
+            Ok(db) => {
+                self.db = db;
+                self.renumber_failed = store::needs_rebuild(&self.db);
+            }
+            Err(error) => {
+                eprintln!("[chat-search] index unavailable: {error}");
+                return false;
+            }
         }
-        if !matches!(
-            self.shutdown.try_recv(),
-            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-        ) {
-            self.stopped = true;
-        }
-        self.stopped
+        true
     }
 
     fn current_rows_stamp(&self) -> SessionRowsStamp {
@@ -360,7 +468,7 @@ impl Indexer {
             let Ok(domain) = open_gxserver_database(&self.state.paths) else {
                 return outcome;
             };
-            let Some(rows) = self.session_rows(&domain, stamp.outside_chats) else {
+            let Some(rows) = listed_sessions(&domain, stamp.outside_chats) else {
                 return outcome;
             };
             let rows_differ = self.cached_rows != rows;
@@ -398,6 +506,7 @@ impl Indexer {
             let mut visited: Vec<usize> = Vec::with_capacity(candidate_count);
             visited.extend(changed_indices);
             visited.extend(self.live_indices.iter().copied());
+            let mut chats = Vec::with_capacity(visited.len());
             for idx in visited {
                 let Some(transcript) = self.cached_rows.get(idx).and_then(|row| {
                     self.known_session(&row.project_id, &row.session_id)
@@ -405,14 +514,11 @@ impl Indexer {
                 }) else {
                     continue;
                 };
-                let (id, path, agent) = transcript;
-                if !done.insert(id) {
-                    continue;
-                }
-                if self.catch_up(id, &path, agent) {
-                    outcome.indexed_any = true;
+                if done.insert(transcript.0) {
+                    chats.push(transcript);
                 }
             }
+            outcome.indexed_any = self.catch_up_together(chats);
             outcome.completed = true;
             return outcome;
         }
@@ -457,49 +563,17 @@ impl Indexer {
 
     /// Reads what the live sessions' transcripts gained.
     fn catch_up_live(&mut self) -> bool {
-        let mut indexed_any = false;
-        let live_indices = self.live_indices.clone();
-        for idx in live_indices {
-            let Some((id, path, agent)) = self.cached_rows.get(idx).and_then(|row| {
-                self.known_session(&row.project_id, &row.session_id)
-                    .and_then(|known| known.transcript.clone())
-            }) else {
-                continue;
-            };
-            if self.catch_up(id, &path, agent) {
-                indexed_any = true;
-            }
-        }
-        indexed_any
-    }
-
-    /// Every agent session row, newest first, with only the columns the sweep compares. While Read
-    /// chats from outside Ghostex is off, conversations imported from outside Ghostex are left out
-    /// (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs). Returns `None` if any row fails
-    /// to read so a partial scan is never cached or used to prune deletions.
-    fn session_rows(&self, db: &Connection, outside_chats: bool) -> Option<Vec<SessionRow>> {
-        let mut statement = db
-            .prepare_cached(
-                "SELECT projectId, sessionId, updatedAt, lifecycleState FROM sessions
-                 WHERE kind = 'agent'
-                   AND (?1 OR json_type(runtimeSettingsJson, '$.externalSession') IS NOT 'true')
-                 ORDER BY updatedAt DESC",
-            )
-            .ok()?;
-        let rows = statement
-            .query_map([outside_chats], |row| {
-                let lifecycle: String = row.get(3)?;
-                Ok(SessionRow {
-                    project_id: row.get(0)?,
-                    session_id: row.get(1)?,
-                    updated_at: row.get(2)?,
-                    live: matches!(lifecycle.as_str(), "running" | "sleeping"),
-                })
+        let chats = self
+            .live_indices
+            .iter()
+            .filter_map(|&idx| {
+                let row = self.cached_rows.get(idx)?;
+                self.known_session(&row.project_id, &row.session_id)?
+                    .transcript
+                    .clone()
             })
-            .ok()?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .ok()?;
-        Some(rows)
+            .collect();
+        self.catch_up_together(chats)
     }
 
     /// Resolves every row in `self.cached_rows` that is new or changed since the last sweep and
@@ -649,6 +723,7 @@ impl Indexer {
                 return false;
             }
         }
+        store::reclaim_and_optimize(&self.db);
         for (project_id, session_id) in &gone {
             if let Some(by_session) = self.sessions.get_mut(project_id) {
                 by_session.remove(session_id);
@@ -702,7 +777,12 @@ impl Indexer {
     }
 
     /// Indexes what `path` gained since the last read. Returns whether it read anything.
-    fn catch_up(&mut self, id: i64, path: &Path, agent: SessionChatTranscriptAgent) -> bool {
+    pub(super) fn catch_up(
+        &mut self,
+        id: i64,
+        path: &Path,
+        agent: SessionChatTranscriptAgent,
+    ) -> bool {
         if let Some(missing) = self.missing_transcripts.get(&id) {
             if missing.checked_at.elapsed() < MISSING_RECHECK_INTERVAL
                 && dir_mtime(&missing.parent) == missing.parent_mtime
@@ -787,13 +867,15 @@ impl Indexer {
         // One transaction per stretch of rows: committing often is what a background thread's
         // throttled disk writes make slow. A crash mid-way leaves rows a later read writes again
         // under the same ids.
-        let db = &self.db;
-        if db.execute_batch("BEGIN").is_err() {
+        let gained = version
+            .size
+            .saturating_sub(if rewritten { 0 } else { row.read_to });
+        if !self.begin(id, gained, agent) {
             return false;
         }
         if rewritten {
-            if store::clear_messages(db, id).is_err() {
-                let _ = db.execute_batch("ROLLBACK");
+            if store::clear_messages(&self.db, id).is_err() {
+                self.roll_back();
                 return false;
             }
             self.readers.remove(&id);
@@ -808,19 +890,47 @@ impl Indexer {
         if agent == SessionChatTranscriptAgent::OpenCode {
             crate::session_chat_opencode::refresh_for_path(path);
         }
+        let db = &self.db;
         let mut last_at = 0i64;
+        let mut late = 0i64;
+        let late_before = self.newest_at - LATE_AFTER_MS;
+        let words = &mut self.words;
         let mut pending = 0usize;
+        // A full disk ends the transaction: nothing may be written outside of one, least of all how
+        // far the transcript was read.
         let mut write = |messages: Vec<SessionChatMessage>| {
+            if db.is_autocommit() {
+                return;
+            }
             for message in &messages {
                 if let Some((role, text)) = indexed_text(message) {
                     let at = message.timestamp.unwrap_or(0);
                     last_at = last_at.max(at);
-                    let _ = store::insert_message(db, id, &message.id, role, at, &text);
+                    let new = store::insert_message(
+                        db,
+                        words,
+                        &NewMessage {
+                            transcript_id: id,
+                            message_id: &message.id,
+                            role,
+                            at_ms: at,
+                            text: &text,
+                        },
+                    );
+                    // Without this message, how far the transcript was read must not be stored.
+                    if new.as_ref().is_err_and(could_not_be_written) {
+                        let _ = db.execute_batch("ROLLBACK");
+                        return;
+                    }
+                    late += i64::from(at < late_before && matches!(new, Ok(true)));
                     pending += 1;
                 }
             }
             if pending >= COMMIT_EVERY {
-                let _ = db.execute_batch("COMMIT");
+                if db.execute_batch("COMMIT").is_err() {
+                    let _ = db.execute_batch("ROLLBACK");
+                    return;
+                }
                 std::thread::sleep(BATCH_PAUSE);
                 let _ = db.execute_batch("BEGIN");
                 pending = 0;
@@ -841,7 +951,7 @@ impl Indexer {
                 if rewritten {
                     self.verified.remove(&id);
                 }
-                let _ = db.execute_batch("COMMIT");
+                let _ = self.commit();
                 return false;
             }
         }
@@ -857,26 +967,30 @@ impl Indexer {
             size: version.size,
             mtime_ms,
         };
-        let saved_ok = store::save_progress(db, id, &saved, last_at).is_ok();
-        let commit_ok = db.execute_batch("COMMIT").is_ok();
+        let saved_ok = !db.is_autocommit()
+            && store::save_progress(db, id, &saved, last_at).is_ok()
+            && (late == 0 || store::add_late_messages(db, late).is_ok());
+        let commit_ok = self.commit();
         if saved_ok && commit_ok {
+            self.newest_at = self.newest_at.max(last_at);
             self.transcripts
                 .insert(id, CachedTranscript::from_row(saved));
+            self.readers.insert(id, (reader, Instant::now()));
         } else {
             self.transcripts.remove(&id);
             self.verified.remove(&id);
         }
-        self.readers.insert(id, (reader, Instant::now()));
         true
     }
 }
 
-#[derive(PartialEq, Eq)]
-struct SessionRow {
-    project_id: String,
-    session_id: String,
-    updated_at: String,
-    live: bool,
+/// A full or failing disk, not something about the message.
+fn could_not_be_written(error: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DiskFull, OutOfMemory, SystemIoFailure};
+    matches!(
+        error.sqlite_error_code(),
+        Some(DiskFull | SystemIoFailure | OutOfMemory)
+    )
 }
 
 /// The transcript a session's chat reads, as the open-questions ledger finds it.
@@ -943,7 +1057,7 @@ fn indexed_text(message: &SessionChatMessage) -> Option<(i64, String)> {
 
 /// Puts this thread in the background band: macOS throttles its CPU and disk use while anything
 /// else wants them; Linux gives it the lowest nice value.
-fn lower_thread_priority() {
+pub(crate) fn lower_thread_priority() {
     #[cfg(target_os = "macos")]
     unsafe {
         libc::setpriority(libc::PRIO_DARWIN_THREAD, 0, libc::PRIO_DARWIN_BG);

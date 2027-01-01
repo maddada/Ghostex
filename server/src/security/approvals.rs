@@ -2,6 +2,9 @@
 //! approval on the one call it was made for. Saved in `gxserver/auth/approval-requests.json`, so a
 //! request still waiting after a gxserver restart keeps its id, words and expiry.
 
+mod askers;
+mod mesh;
+
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -11,8 +14,9 @@ use std::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 pub use ghostex_gx_protocol::approval::{expired_message, GONE_MESSAGE};
 use ghostex_gx_protocol::approval::{
-    ApprovalRequest, ApprovalRequester, ApprovalStatus, SensitiveAction,
+    ApprovalChoice, ApprovalRequest, ApprovalRequester, ApprovalStatus, MeshChange, SensitiveAction,
 };
+use ghostex_gx_protocol::pairing::short_pairing_pin;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,7 +27,7 @@ use super::{approver_keys::ApproverKeyError, Principal};
 /// How long a request waits for the owner.
 pub const PENDING_TTL_MS: u64 = 10 * 60 * 1000;
 /// How long a PIN-verified pairing or owner-key request waits (CDXC:Security 2026-12-17, Q1837:
-/// tightened from 10 minutes to 3 minutes alongside 4-character PINs).
+/// tightened from 10 minutes to 3 minutes alongside PINs).
 pub const PAIRING_PENDING_TTL_MS: u64 = 3 * 60 * 1000;
 /// How long an approval stays spendable once signed.
 pub const APPROVED_TTL_MS: u64 = 2 * 60 * 1000;
@@ -54,8 +58,19 @@ pub struct ActionRequest {
     pub replaces: Option<String>,
     /// The request's nonce when the asker made it ([`ActionRequest::nonce`]); random otherwise.
     pub nonce: Option<String>,
-    /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837).
+    /// The match PIN as the device that asks shows it.
     pub pin: Option<String>,
+    /// What a phone asks to change in the mesh, for the app's card.
+    pub mesh_change: Option<MeshChange>,
+    /// Until when a paired phone answers this itself ([`ActionRequest::phone_answers_until`]).
+    pub phone_answers_until_ms: Option<u64>,
+    /// [`ActionRequest::choices`].
+    pub choices: Vec<ApprovalChoice>,
+    pub approve_label: Option<String>,
+    /// [`ActionRequest::resume`].
+    pub resume: Option<(&'static str, Value)>,
+    /// The pairing key a computer asks to connect with ([`ApprovalRequest::asking_key`]).
+    pub asking_key: Option<String>,
 }
 
 impl ActionRequest {
@@ -71,13 +86,61 @@ impl ActionRequest {
             replaces: None,
             nonce: None,
             pin: None,
+            mesh_change: None,
+            phone_answers_until_ms: None,
+            choices: Vec::new(),
+            approve_label: None,
+            resume: None,
+            asking_key: None,
         }
     }
 
-    /// Sets the 4-character match PIN shown on both screens.
+    /// The card's plain Approve says `approve`, and beside it stands one more way to say yes.
+    pub fn choice(mut self, approve: &str, id: &str, label: &str) -> Self {
+        self.approve_label = Some(approve.to_string());
+        self.choices.push(ApprovalChoice {
+            id: id.to_string(),
+            label: label.to_string(),
+        });
+        self
+    }
+
+    /// Kept with the request from the start, as [`ApprovalStore::attach`] does later.
+    pub fn resume(mut self, kind: &'static str, data: Value) -> Self {
+        self.resume = Some((kind, data));
+        self
+    }
+
+    /// A phone's ask to change the mesh.
+    pub fn mesh_change(mut self, change: MeshChange) -> Self {
+        self.params = serde_json::to_value(&change).unwrap_or_default();
+        self.mesh_change = Some(change);
+        self
+    }
+
+    /// A paired phone that is connecting two computers answers this one itself until `until_ms`:
+    /// a hint for the desktop's card, never part of what is approved or by whom.
+    pub fn phone_answers_until(mut self, until_ms: Option<u64>) -> Self {
+        self.phone_answers_until_ms = until_ms;
+        self
+    }
+
+    /// Sets the match PIN, as the device that asks shows it.
     pub fn pin(mut self, pin: impl Into<String>) -> Self {
         self.pin = Some(pin.into());
         self
+    }
+
+    /// [`ApprovalRequest::pin`]: what an app that knows four characters shows.
+    pub fn short_pin(&self) -> Option<String> {
+        self.pin
+            .as_deref()
+            .map(|pin| short_pairing_pin(pin).to_string())
+    }
+
+    /// [`ApprovalRequest::full_pin`]: only when the device that asks shows all of it.
+    pub fn full_pin(&self) -> Option<String> {
+        self.pin.clone().filter(|pin| short_pairing_pin(pin) != pin)
     }
 
     /// The request gets `nonce` (random, made by the asker), which words on its card come from.
@@ -216,6 +279,9 @@ struct StoredRequest {
     /// Why it was withdrawn before anyone answered ([`ApprovalStore::withdraw_by`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ended: Option<String>,
+    /// The user was alerted about it ([`ApprovalStore::note_announced`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    announced: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -243,6 +309,8 @@ pub struct Created {
     pub request: ApprovalRequest,
     /// `false`: the asker's identical request was still waiting and is given back.
     pub is_new: bool,
+    /// The asker joined one that others wait for ([`ApprovalRequest::also_asked_by`]).
+    pub joined: bool,
     /// The asker's older requests for the same thing this one replaced (now `expired`).
     pub replaced: Vec<ApprovalRequest>,
 }
@@ -345,15 +413,21 @@ impl ApprovalStore {
             stored.request.status == ApprovalStatus::Pending
                 && (stored.requester == *requester || (action.shared && stored.shared))
         };
-        if let Some(existing) = requests.values().find(|stored| {
+        if let Some(existing) = requests.values_mut().find(|stored| {
             same_asker(stored)
                 && stored.request.action == action.action
                 && stored.request.target == action.target
                 && stored.request.params_digest == digest
         }) {
+            let joined = askers::join(existing, requested_by, now_ms);
+            let request = existing.request.clone();
+            if joined {
+                self.save(&requests);
+            }
             return Created {
-                request: existing.request.clone(),
+                request,
                 is_new: false,
+                joined,
                 replaced: Vec::new(),
             };
         }
@@ -366,6 +440,7 @@ impl ApprovalStore {
             params_digest: digest,
             nonce: action.nonce.clone().unwrap_or_else(|| random_b64(32)),
             requested_by,
+            also_asked_by: Vec::new(),
             created_at_ms: now_ms,
             expires_at_ms: now_ms + action.pending_ttl_ms.unwrap_or(PENDING_TTL_MS),
             status: ApprovalStatus::Pending,
@@ -374,7 +449,15 @@ impl ApprovalStore {
             replaced_by: None,
             decided_by_kind: None,
             decided_understanding: Vec::new(),
-            pin: action.pin.clone(),
+            pin: action.short_pin(),
+            full_pin: action.full_pin(),
+            mesh_change: action.mesh_change.clone(),
+            phone_answers_until_ms: action.phone_answers_until_ms,
+            choices: action.choices.clone(),
+            approve_label: action.approve_label.clone(),
+            decided_choice: None,
+            not_needed: false,
+            asking_key: action.asking_key.clone(),
         };
         let mut replaced = Vec::new();
         if replace_key.is_some() {
@@ -395,14 +478,19 @@ impl ApprovalStore {
                 requester: requester.clone(),
                 shared: action.shared,
                 replace_key,
-                resume: None,
+                resume: action.resume.as_ref().map(|(kind, data)| Resume {
+                    kind: kind.to_string(),
+                    data: data.clone(),
+                }),
                 ended: None,
+                announced: false,
             },
         );
         self.save(&requests);
         Created {
             request,
             is_new: true,
+            joined: false,
             replaced,
         }
     }
@@ -540,11 +628,11 @@ impl ApprovalStore {
         now_ms: u64,
         own_ok: bool,
     ) -> Result<ApprovalRequest, ApprovalError> {
-        self.approve_plain_understanding(id, by, now_ms, own_ok, &[])
+        self.approve_plain_understanding(id, by, now_ms, own_ok, &[], None)
     }
 
     /// [`ApprovalStore::approve_plain_as`], noting what the approving app's card worded in its own
-    /// way (`understands`, GitHub #674's review).
+    /// way (`understands`, GitHub #674's review) and which of the card's choices was taken.
     pub fn approve_plain_understanding(
         &self,
         id: &str,
@@ -552,8 +640,9 @@ impl ApprovalStore {
         now_ms: u64,
         own_ok: bool,
         understands: &[String],
+        choice: Option<&str>,
     ) -> Result<ApprovalRequest, ApprovalError> {
-        self.decide(id, by, now_ms, own_ok, understands, None)
+        self.decide(id, by, now_ms, own_ok, understands, choice, None)
     }
 
     /// Only the live card whose signature the server verified may be approved this way.
@@ -563,9 +652,10 @@ impl ApprovalStore {
         by: &Principal,
         now_ms: u64,
     ) -> Result<ApprovalRequest, ApprovalError> {
-        self.decide(&verified.id, by, now_ms, false, &[], Some(verified))
+        self.decide(&verified.id, by, now_ms, false, &[], None, Some(verified))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn decide(
         &self,
         id: &str,
@@ -573,6 +663,7 @@ impl ApprovalStore {
         now_ms: u64,
         own_ok: bool,
         understands: &[String],
+        choice: Option<&str>,
         verified: Option<&ApprovalRequest>,
     ) -> Result<ApprovalRequest, ApprovalError> {
         let mut requests = self.lock();
@@ -582,6 +673,9 @@ impl ApprovalStore {
             ApprovalStatus::Pending => {}
             ApprovalStatus::Expired => return Err(lapsed(stored)),
             other => return Err(ApprovalError::NotPending(other.clone())),
+        }
+        if stored.request.action == SensitiveAction::MeshChange {
+            return Err(ApprovalError::BadPayload(mesh::SIGNED_ONLY.to_string()));
         }
         if stored.request.action.is_executor_setup() {
             if verified != Some(&stored.request)
@@ -594,6 +688,14 @@ impl ApprovalStore {
         }
         if stored.requester == *by && !own_ok {
             return Err(ApprovalError::OwnRequest);
+        }
+        if let Some(choice) = choice {
+            if !stored.request.choices.iter().any(|one| one.id == choice) {
+                return Err(ApprovalError::BadPayload(
+                    "This request doesn't offer that choice.".to_string(),
+                ));
+            }
+            stored.request.decided_choice = Some(choice.to_string());
         }
         stored.request.status = ApprovalStatus::Approved;
         stored.request.decided_at_ms = Some(now_ms);
@@ -760,6 +862,10 @@ impl ApprovalStore {
         let mut requests = self.lock();
         let mut withdrawn = Vec::new();
         for stored in requests.values_mut() {
+            // Others may wait for the same answer ([`ApprovalStore::drop_asker`]).
+            if stored.request.action.is_made_on_approval() {
+                continue;
+            }
             if stored.requester == *requester && stored.request.status == ApprovalStatus::Pending {
                 stored.request.status = ApprovalStatus::Expired;
                 stored.request.decided_at_ms = Some(now_ms);

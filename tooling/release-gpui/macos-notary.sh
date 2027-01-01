@@ -102,11 +102,13 @@ poll)
 		exit 1
 	}
 	# CDXC:Release 2026-10-19 WHY: stapling fetches the ticket from Apple's CloudKit, and a dropped connection there ("The network connection was lost.", Error 68) failed 10.27.0's macOS job (run 39185640979) after notarization had already been accepted. The classified retry repeats only network errors (failure-classification.mjs, rule apple-network).
-	release_gpui_retry 3 15 -- xcrun stapler staple "$DMG"
-	release_gpui_retry 3 15 -- xcrun stapler validate "$DMG"
+	# A zip can't hold a ticket, so a first-use part names the app inside it (tooling/first-use-parts/build-part.sh).
+	STAPLE="${5:-$DMG}"
+	release_gpui_retry 3 15 -- xcrun stapler staple "$STAPLE"
+	release_gpui_retry 3 15 -- xcrun stapler validate "$STAPLE"
 	;;
 *)
-	echo "Usage: macos-notary.sh submit <version> <dmg> <submission-json> | poll <version> <dmg> <submission-id>" >&2
+	echo "Usage: macos-notary.sh submit <version> <dmg> <submission-json> | poll <version> <dmg> <submission-id> [<staple this instead>]" >&2
 	exit 2
 	;;
 esac

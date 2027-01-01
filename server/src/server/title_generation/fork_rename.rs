@@ -87,6 +87,182 @@ pub(crate) fn fork_initial_rename_target(
     })
 }
 
+enum ForkRenameStageOutcome {
+    Abort,
+    Queued(
+        tokio::sync::oneshot::Receiver<Result<(), crate::session_chat_send::SessionChatSendError>>,
+    ),
+    NotQueued,
+}
+
+fn load_fork_rename_session_blocking(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Option<Value> {
+    let db = open_gxserver_database(&state.paths).ok()?;
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    repository
+        .get_session(project_id, session_id)
+        .ok()
+        .flatten()
+}
+
+fn stage_fork_initial_rename_blocking(
+    state: &AppState,
+    target: &ForkInitialRenameTarget,
+    mut session: Value,
+    command: &str,
+    resume_staged_command: bool,
+) -> ForkRenameStageOutcome {
+    if target.agent_name == "codex" && !resume_staged_command {
+        let Ok(db) = open_gxserver_database(&state.paths) else {
+            return ForkRenameStageOutcome::Abort;
+        };
+        let Ok(transaction) =
+            rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
+        else {
+            return ForkRenameStageOutcome::Abort;
+        };
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let Ok(Some(current)) = repository.get_session(&target.project_id, &target.session_id)
+        else {
+            return ForkRenameStageOutcome::Abort;
+        };
+        if !fork_initial_rename_is_current(&current, &target.title)
+            || read_runtime_text(&current, "firstUserMessage")
+                != read_runtime_text(&session, "firstUserMessage")
+        {
+            return ForkRenameStageOutcome::Abort;
+        }
+        let Ok(result) = crate::agents::request_session_rename(
+            &repository,
+            &crate::agents::LifecycleParams {
+                project_id: target.project_id.clone(),
+                session_id: target.session_id.clone(),
+            },
+            json!({"title": target.title, "titleSource": "placeholder"})
+                .as_object()
+                .expect("rename parameters"),
+            &state.paths.home_dir,
+        ) else {
+            return ForkRenameStageOutcome::Abort;
+        };
+        if transaction.commit().is_err() {
+            return ForkRenameStageOutcome::Abort;
+        }
+        let Some(current) = result.get("session").cloned() else {
+            return ForkRenameStageOutcome::Abort;
+        };
+        session = current;
+        if !fork_initial_rename_is_current(&session, &target.title) {
+            let _ = schedule_presentation_session_delta(
+                state,
+                &db,
+                &repository,
+                &target.project_id,
+                &target.session_id,
+            );
+            return ForkRenameStageOutcome::Abort;
+        }
+    }
+    // CDXC:SessionChat 2026-08-23: see the auto-title dispatch.
+    crate::session_chat_app_command::record_session_chat_app_command(
+        &target.project_id,
+        &target.session_id,
+        command,
+    );
+    let mut steps = crate::session_chat_send::build_session_chat_message_steps(
+        Some(&target.agent_name),
+        command,
+        &[],
+        false,
+    );
+    if target.agent_name == "codex" {
+        let guard =
+            |expected_composer| crate::session_chat_send::SessionChatSendStep::GuardForkRename {
+                agent: target.agent_name.clone(),
+                title: target.title.clone(),
+                state_db_file: state.paths.state_db_file.clone(),
+                server_id: state.metadata.server_id.clone(),
+                first_user_message: read_runtime_text(&session, "firstUserMessage"),
+                rename_requested_at: read_runtime_text(
+                    &session,
+                    "pendingAgentTitleRequestRequestedAt",
+                ),
+                expected_composer,
+            };
+        if resume_staged_command {
+            let paste = crate::session_chat_send::build_session_chat_paste_bytes(command);
+            steps.retain(|step| step.written_payload() != Some(paste.as_str()));
+        }
+        for step in &mut steps {
+            if matches!(
+                step,
+                crate::session_chat_send::SessionChatSendStep::ClearComposer { .. }
+            ) {
+                *step = guard(resume_staged_command.then(|| command.to_string()));
+            }
+        }
+        steps.insert(steps.len() - 1, guard(Some(command.to_string())));
+    }
+    match crate::session_chat_send::enqueue_session_write_sequence_with_completion(
+        &session,
+        &target.project_id,
+        &target.session_id,
+        "fork-title-command",
+        steps,
+        None,
+    ) {
+        Ok(rx) => ForkRenameStageOutcome::Queued(rx),
+        Err(_) => ForkRenameStageOutcome::NotQueued,
+    }
+}
+
+fn finish_fork_initial_rename_blocking(
+    state: &AppState,
+    target: &ForkInitialRenameTarget,
+    status: &str,
+) -> bool {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return false;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let Ok(Some(latest_session)) = repository.get_session(&target.project_id, &target.session_id)
+    else {
+        return false;
+    };
+    if !fork_initial_rename_is_current(&latest_session, &target.title) {
+        return false;
+    }
+    let mut runtime_settings = latest_session
+        .get("runtimeSettings")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    runtime_settings.insert("gxserverForkInitialRenameStatus".to_string(), json!(status));
+    runtime_settings.insert(
+        "gxserverForkInitialRenameUpdatedAt".to_string(),
+        json!(now_iso()),
+    );
+    let mut update = Map::new();
+    update.insert("projectId".to_string(), json!(target.project_id.clone()));
+    update.insert("sessionId".to_string(), json!(target.session_id.clone()));
+    update.insert(
+        "runtimeSettings".to_string(),
+        Value::Object(runtime_settings),
+    );
+    let _ = repository.update_session(&update);
+    let _ = schedule_presentation_session_delta(
+        state,
+        &db,
+        &repository,
+        &target.project_id,
+        &target.session_id,
+    );
+    status == "applied" && target.agent_name == "codex"
+}
+
 /// CDXC:SessionFork 2026-09-23 WHY:
 /// The generic 150ms text/Enter path left Windows Codex fork renames in the composer and marked them applied before delivery.
 /// Use the chat sender's composer and paste verification, and await its completion inside this background task before reporting the rename applied.
@@ -132,16 +308,16 @@ pub(crate) fn schedule_fork_initial_rename(state: AppState, target: ForkInitialR
             },
         )
         .await;
-        let mut session = {
-            let Ok(db) = open_gxserver_database(&state.paths) else {
-                return;
-            };
-            let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-            let Ok(Some(session)) = repository.get_session(&target.project_id, &target.session_id)
-            else {
-                return;
-            };
-            session
+        let load_state = state.clone();
+        let load_project_id = target.project_id.clone();
+        let load_session_id = target.session_id.clone();
+        let Some(session) = tokio::task::spawn_blocking(move || {
+            load_fork_rename_session_blocking(&load_state, &load_project_id, &load_session_id)
+        })
+        .await
+        .ok()
+        .flatten() else {
+            return;
         };
         if !fork_initial_rename_is_current(&session, &target.title) {
             return;
@@ -176,103 +352,25 @@ pub(crate) fn schedule_fork_initial_rename(state: AppState, target: ForkInitialR
             crate::session_chat_composer::SessionChatComposerWait::Ready
                 | crate::session_chat_composer::SessionChatComposerWait::Unknown
         ) {
-            if target.agent_name == "codex" && !resume_staged_command {
-                let Ok(db) = open_gxserver_database(&state.paths) else {
-                    return;
-                };
-                let Ok(transaction) = rusqlite::Transaction::new_unchecked(
-                    &db,
-                    rusqlite::TransactionBehavior::Immediate,
-                ) else {
-                    return;
-                };
-                let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-                let Ok(Some(current)) =
-                    repository.get_session(&target.project_id, &target.session_id)
-                else {
-                    return;
-                };
-                if !fork_initial_rename_is_current(&current, &target.title)
-                    || read_runtime_text(&current, "firstUserMessage")
-                        != read_runtime_text(&session, "firstUserMessage")
-                {
-                    return;
-                }
-                let Ok(result) = crate::agents::request_session_rename(
-                    &repository,
-                    &crate::agents::LifecycleParams {
-                        project_id: target.project_id.clone(),
-                        session_id: target.session_id.clone(),
-                    },
-                    json!({"title": target.title, "titleSource": "placeholder"})
-                        .as_object()
-                        .expect("rename parameters"),
-                    &state.paths.home_dir,
-                ) else {
-                    return;
-                };
-                if transaction.commit().is_err() {
-                    return;
-                }
-                let Some(current) = result.get("session").cloned() else {
-                    return;
-                };
-                session = current;
-                if !fork_initial_rename_is_current(&session, &target.title) {
-                    schedule_delta_for_ids(&state, &target.project_id, &target.session_id);
-                    return;
-                }
+            let stage_state = state.clone();
+            let stage_target = target.clone();
+            let stage_command = command.clone();
+            match tokio::task::spawn_blocking(move || {
+                stage_fork_initial_rename_blocking(
+                    &stage_state,
+                    &stage_target,
+                    session,
+                    &stage_command,
+                    resume_staged_command,
+                )
+            })
+            .await
+            .unwrap_or(ForkRenameStageOutcome::Abort)
+            {
+                ForkRenameStageOutcome::Abort => return,
+                ForkRenameStageOutcome::Queued(rx) => Some(rx),
+                ForkRenameStageOutcome::NotQueued => None,
             }
-            // CDXC:SessionChat 2026-08-23: see the auto-title dispatch.
-            crate::session_chat_app_command::record_session_chat_app_command(
-                &target.project_id,
-                &target.session_id,
-                &command,
-            );
-            let mut steps = crate::session_chat_send::build_session_chat_message_steps(
-                Some(&target.agent_name),
-                &command,
-                &[],
-                false,
-            );
-            if target.agent_name == "codex" {
-                let guard = |expected_composer| {
-                    crate::session_chat_send::SessionChatSendStep::GuardForkRename {
-                        agent: target.agent_name.clone(),
-                        title: target.title.clone(),
-                        state_db_file: state.paths.state_db_file.clone(),
-                        server_id: state.metadata.server_id.clone(),
-                        first_user_message: read_runtime_text(&session, "firstUserMessage"),
-                        rename_requested_at: read_runtime_text(
-                            &session,
-                            "pendingAgentTitleRequestRequestedAt",
-                        ),
-                        expected_composer,
-                    }
-                };
-                if resume_staged_command {
-                    let paste = crate::session_chat_send::build_session_chat_paste_bytes(&command);
-                    steps.retain(|step| step.written_payload() != Some(paste.as_str()));
-                }
-                for step in &mut steps {
-                    if matches!(
-                        step,
-                        crate::session_chat_send::SessionChatSendStep::ClearComposer { .. }
-                    ) {
-                        *step = guard(resume_staged_command.then(|| command.clone()));
-                    }
-                }
-                steps.insert(steps.len() - 1, guard(Some(command.clone())));
-            }
-            crate::session_chat_send::enqueue_session_write_sequence_with_completion(
-                &session,
-                &target.project_id,
-                &target.session_id,
-                "fork-title-command",
-                steps,
-                None,
-            )
-            .ok()
         } else {
             None
         };
@@ -286,43 +384,19 @@ pub(crate) fn schedule_fork_initial_rename(state: AppState, target: ForkInitialR
             }
             _ => "failed",
         };
-        let Ok(db) = open_gxserver_database(&state.paths) else {
-            return;
-        };
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let Ok(Some(latest_session)) =
-            repository.get_session(&target.project_id, &target.session_id)
-        else {
-            return;
-        };
-        if !fork_initial_rename_is_current(&latest_session, &target.title) {
-            return;
-        }
-        let mut runtime_settings = latest_session
-            .get("runtimeSettings")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        runtime_settings.insert("gxserverForkInitialRenameStatus".to_string(), json!(status));
-        runtime_settings.insert(
-            "gxserverForkInitialRenameUpdatedAt".to_string(),
-            json!(now_iso()),
-        );
-        let mut update = Map::new();
-        update.insert("projectId".to_string(), json!(target.project_id.clone()));
-        update.insert("sessionId".to_string(), json!(target.session_id.clone()));
-        update.insert(
-            "runtimeSettings".to_string(),
-            Value::Object(runtime_settings),
-        );
-        let _ = repository.update_session(&update);
-        if status == "applied" && target.agent_name == "codex" {
+        let finish_state = state.clone();
+        let finish_target = target.clone();
+        let should_check_metadata = tokio::task::spawn_blocking(move || {
+            finish_fork_initial_rename_blocking(&finish_state, &finish_target, status)
+        })
+        .await
+        .unwrap_or(false);
+        if should_check_metadata {
             schedule_agent_title_metadata_check(
                 state.clone(),
                 target.project_id.clone(),
                 target.session_id.clone(),
             );
         }
-        schedule_delta_for_ids(&state, &target.project_id, &target.session_id);
     });
 }

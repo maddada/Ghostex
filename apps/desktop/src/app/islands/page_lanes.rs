@@ -1,7 +1,7 @@
-//! Which lane a page is in. The sidebar's lanes know nothing of pages, so a page is where it was
-//! opened, and goes along when that chat or terminal gets into another lane: dragged there in the
-//! sidebar or in the strip, or because its lane was merged into another. The strip never has a lane
-//! by name that the sidebar doesn't list because pages are left in it.
+//! Which strip a page is in. The sidebar knows nothing of pages, so a page is where it was opened, and
+//! goes along when that chat or terminal gets into another strip: dragged there in the sidebar or in
+//! the overview. The strip never has a project by name that the sidebar doesn't list because pages
+//! are left in it.
 
 use ghostex_islands_core::{ContentId, Lane, Lanes, Row};
 use gpui::App;
@@ -23,7 +23,7 @@ impl GhostexGpuiApp {
         let mut left = Vec::new();
         let mut stays = false;
         for id in lane.contents().map(|content| content.id) {
-            if contents.page(id).is_none() {
+            if contents.page(id).is_none() && contents.view(id).is_none() {
                 // Nobody can say yet where this session goes, so its lane stays as it is.
                 stays |= row_of(id).is_none();
                 continue;
@@ -39,21 +39,16 @@ impl GhostexGpuiApp {
             rows[row].contents.push(id);
             rows[row].along.push((id, with));
         }
-        if left.is_empty() || stays {
+        // One of another workspace keeps its place, like those with chats.
+        if left.is_empty() || stays || self.strip_is_elsewhere(lane) {
             return;
         }
-        // Its chats went to the lane it was merged into. One that was deleted, or whose project or
-        // computer is away, leaves its pages ungrouped until it is back.
-        let flow = self.islands.lanes.flow(lane.id);
-        let now = flow.and_then(|flow| self.gx_store_flow_lane_now(flow));
-        let now = now.and_then(|flow| self.islands.lanes.lane(&flow));
-        match rows.iter_mut().find(|row| Some(row.lane) == now) {
-            Some(row) => row.contents.extend(left),
-            None => rows.push(Row {
-                contents: left,
-                ..Row::new(lane.id, true)
-            }),
-        }
+        // The strip of a project that was removed, or whose computer is away, leaves its pages by
+        // themselves until it is back.
+        rows.push(Row {
+            contents: left,
+            ..Row::new(lane.id, true)
+        });
     }
 
     /// The user took these to other lanes in the strip. A page that is no longer with its chat was

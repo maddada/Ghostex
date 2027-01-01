@@ -53,9 +53,15 @@ const ZMX_IPC_CAPTURE_BYTES: usize = 8;
 /// `util.HistoryFormat.plain`.
 #[cfg(unix)]
 pub(super) const ZMX_IPC_HISTORY_FORMAT_PLAIN: u8 = 0;
+/// `util.HistoryFormat.vt`.
+#[cfg(unix)]
+pub(super) const ZMX_IPC_HISTORY_FORMAT_VT: u8 = 1;
 /// Matches the 5s poll `zmx history` uses before it gives up on the daemon.
 #[cfg(unix)]
 pub(super) const ZMX_SCREEN_CAPTURE_TIMEOUT: Duration = Duration::from_millis(5_000);
+/// How long the check that a daemon still takes connections waits for its listen queue.
+#[cfg(unix)]
+const ZMX_SOCKET_CHECK_TIMEOUT: Duration = Duration::from_millis(1_000);
 /// Maximum retained text on bounded and legacy captures. Oversized captures
 /// retain their newest tail (the live screen) without unbounded memory growth.
 const ZMX_SCREEN_CAPTURE_TAIL_BYTES: usize = 256 * 1024;
@@ -166,7 +172,12 @@ pub(crate) fn zmx_present_session_sockets() -> Option<std::collections::HashSet<
 
 #[cfg(unix)]
 pub(crate) fn zmx_socket_accepts_connection(session_name: &str) -> bool {
-    match std::os::unix::net::UnixStream::connect(zmx_session_socket_path(session_name)) {
+    // A full listen queue (a live daemon that stopped accepting) ends at the deadline as
+    // `TimedOut`, which counts as accepting: a daemon still holds the socket.
+    match super::unix_client::connect_unix_with_deadline(
+        std::path::Path::new(&zmx_session_socket_path(session_name)),
+        std::time::Instant::now() + ZMX_SOCKET_CHECK_TIMEOUT,
+    ) {
         Ok(_) => true,
         Err(error) => !matches!(
             error.kind(),
@@ -232,7 +243,11 @@ pub(crate) fn read_zmx_session_screen_capture(zmx_name: &str) -> Result<ZmxHisto
 pub(crate) fn read_zmx_session_screen_capture_vt(
     zmx_name: &str,
 ) -> Result<ZmxHistoryCapture, String> {
-    read_zmx_session_screen_capture_format(zmx_name, 1, ZMX_SCREEN_CAPTURE_SCROLLBACK_ROWS)
+    read_zmx_session_screen_capture_format(
+        zmx_name,
+        ZMX_IPC_HISTORY_FORMAT_VT,
+        ZMX_SCREEN_CAPTURE_SCROLLBACK_ROWS,
+    )
 }
 
 /// The live grid alone, as plain text: no scrollback rows, so the daemon
@@ -241,6 +256,14 @@ pub(crate) fn read_zmx_session_screen_capture_vt(
 #[cfg(unix)]
 pub(crate) fn read_zmx_session_grid_capture(zmx_name: &str) -> Result<ZmxHistoryCapture, String> {
     read_zmx_session_screen_capture_format(zmx_name, ZMX_IPC_HISTORY_FORMAT_PLAIN, 0)
+}
+
+/// The same with its styles, which ends with the cursor's place.
+#[cfg(unix)]
+pub(crate) fn read_zmx_session_grid_capture_vt(
+    zmx_name: &str,
+) -> Result<ZmxHistoryCapture, String> {
+    read_zmx_session_screen_capture_format(zmx_name, ZMX_IPC_HISTORY_FORMAT_VT, 0)
 }
 
 #[cfg(unix)]
@@ -263,7 +286,15 @@ pub(super) fn request_zmx_session_screen_capture(
     scrollback_rows: u32,
 ) -> Result<std::os::unix::net::UnixStream, String> {
     let socket_path = zmx_session_socket_path(zmx_name);
-    let mut stream = std::os::unix::net::UnixStream::connect(&socket_path).map_err(|error| {
+    /*
+    CDXC:ServerDaemon 2026-12-24 WHY:
+    A plain connect has no time limit, and on Linux it waits for good once a session daemon that is alive but no longer accepts (stopped, spinning, stuck on a disk) has a full listen queue. Every capture that gave up after its five seconds left one more connection in that queue, and after it filled each later probe of that one session pinned a blocking thread for ever, until the pool was empty and gxserver answered nobody.
+    */
+    let mut stream = super::unix_client::connect_unix_with_deadline(
+        std::path::Path::new(&socket_path),
+        std::time::Instant::now() + ZMX_SCREEN_CAPTURE_TIMEOUT,
+    )
+    .map_err(|error| {
         if error.kind() == std::io::ErrorKind::ConnectionRefused {
             // Same hygiene as `zmx history`: a refused connect means the daemon
             // is gone and only its socket file is left behind.

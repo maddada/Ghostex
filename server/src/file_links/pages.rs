@@ -73,6 +73,11 @@ if (blocks.length) {{
 /// (apps/desktop/views/manage/preview/excalidraw-editor.tsx `validateManageExcalidrawEmbed`);
 /// YouTube, Vimeo, Figma and the other embeds Excalidraw allows load from their own sites as before
 /// (`undefined` keeps Excalidraw's own list).
+///
+/// CDXC:Docs 2026-12-24 SEE-ALSO:
+/// apps/mobile/app/src/docs/drawingPage.ts opens this page on the phone with Excalidraw's tools hidden until its pencil is
+/// tapped, by answering the page's `?raw=1` read and `PUT` save on their way. Keep those two requests, the `<head>` tag
+/// and Excalidraw's own Alt+R shortcut; without them the phone shows the drawing with its tools, as a browser does.
 pub(super) fn drawing(file: &Path) -> String {
     format!(
         r#"<!doctype html>

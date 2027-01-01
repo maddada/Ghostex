@@ -1,0 +1,11 @@
+# Read with `cargo build --config` by the Mac's release builds of gxserver (apps/desktop/scripts/prepare-macos-runtime.sh), never by a local start.
+# SEE-ALSO: local-start/ (what local starts read instead).
+
+# CDXC:Build 2026-12-27 DECISION: shorter crash tables on the Mac, picked by the user on the "Heaviest features" page (Q10, "tables").
+# WHY: rustc also describes how each function's exit code unwinds, which Apple's compact unwind format has no room for, so 9 of 10 functions carried a long DWARF record as well: 3.5 MB of the 14.2.0 download. Without the forced tables a function that can panic keeps its compact record (panics are caught and traced as before) and one that never can has none. The second flag gives functions with a Rust cleanup the compact form too; LLVM keeps the long one for them otherwise.
+# WHY not for local starts: their freeze detector walks a thread stopped anywhere, also inside a function that has no record now. Crash reports walk by frame pointer (apps/desktop/src/crash_report/native.rs) and don't read these tables.
+# WHY a link can fail on it: compact records allow three cleanup routines in one program, and the app has three (Rust, C++, Objective-C). A library that brings a fourth stops the link with "too many personality routines".
+# Mac only: Linux and Windows have no compact form.
+# SEE-ALSO: apps/desktop/release-size.toml has the same block.
+[target.aarch64-apple-darwin]
+rustflags = ["-Cforce-unwind-tables=no", "-Cllvm-args=-emit-compact-unwind-non-canonical"]

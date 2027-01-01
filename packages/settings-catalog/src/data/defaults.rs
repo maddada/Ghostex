@@ -8,6 +8,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Languages 2026-12-03 DECISION: the user picked "English until you pick one" (Q5831):
     // Ghostex starts in English whatever the computer's language is (packages/i18n).
     ("language", J::Str("en")),
+    // CDXC:TimeFormat 2026-12-31 SEE-ALSO: `1:30 PM` for everyone until they pick `13:30`
+    // (packages/i18n/src/clock.rs, where the user's decision is).
+    ("timeFormat", J::Str("12h")),
     ("gpuiTitlebarActionCommandByProject", J::Obj(&[])),
     ("gpuiTitlebarOpenTargetByProject", J::Obj(&[])),
     // CDXC:GhostexCapture 2026-09-30 WHY:
@@ -75,7 +78,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("backgroundModelNameBoardItems", J::Bool(true)),
     ("backgroundModelGbotMemory", J::Bool(true)),
     ("backgroundModelCommitMessages", J::Bool(true)),
-    ("backgroundModelFlowLanes", J::Bool(true)),
     // CDXC:Navigation 2026-07-02-13:05:
     // In-app link routing is the default so cmd-clicked web links land in the
     // project Browser view unless the user opts back into the system browser in
@@ -102,9 +104,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("grokWebLogins", J::Arr(&[])),
     // The sidebar ⋯ menu's links, each `{ "id", "name", "url" }` (packages/gx-core/src/custom_links.rs). In no Settings > Sync category: a localhost link points at the computer it was added on.
     ("customLinks", J::Arr(&[])),
-    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs (what each value shows). The default is Badge (2026-10-27: "and also please make the sidebar show as badge by default"), which replaces the 2026-10-24 Always default.
+    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs (what each value shows). The default is Off (2026-12-28), which replaces the 2026-10-27 Badge default.
     ("showCoordinatorLinks", J::Bool(false)),
-    ("sidebarSessionLinks", J::Str("badge")),
+    ("sidebarSessionLinks", J::Str("off")),
     // CDXC:SessionLinks 2026-10-24 SEE-ALSO: native_sidebar/links_list.rs; the links list's folded groups, kept app-wide (Merged or closed and Removed folded until opened).
     (
         "sessionLinksFoldedGroups",
@@ -146,7 +148,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "settingsModalNavigation",
         J::Obj(&[
-            ("activeTab", J::Str("settings")),
+            ("activeTab", J::Str("experience")),
             ("extensionsGroupOpen", J::Bool(false)),
             ("scrollTopByTab", J::Obj(&[])),
             ("version", J::Num(1.0)),
@@ -177,8 +179,11 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("docsViewTabHidden", J::Bool(false)),
     ("changesViewTabHidden", J::Bool(false)),
     ("terminalViewTabHidden", J::Bool(false)),
+    ("issuesViewTabHidden", J::Bool(false)),
     ("storybookViewTabHidden", J::Bool(false)),
     ("canvasViewTabHidden", J::Bool(false)),
+    // Saved on for a new install only, with Storybook, Jira and Canvas off (new_views.rs).
+    (crate::new_views::NEW_VIEWS_KEY, J::Bool(false)),
     ("linearViewTabHidden", J::Bool(false)),
     ("jiraViewTabHidden", J::Bool(false)),
     ("githubViewTabHidden", J::Bool(false)),
@@ -214,6 +219,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("devServersTitlebarButtonHidden", J::Bool(false)),
     ("extensionsTitlebarButtonHidden", J::Bool(false)),
     ("gitActionsTitlebarButtonHidden", J::Bool(false)),
+    ("workTitlebarButtonHidden", J::Bool(false)),
     // CDXC:Extensions 2026-10-01 DECISION: Actions is off by default (built_in_extensions.rs).
     ("actionsHidden", J::Bool(true)),
     // CDXC:CloudBoxes 2026-11-02 DECISION: Cloud Boxes is on by default everywhere (D11, official_extensions.rs); `cloudBoxesEnabled` replaces `cloudBoxesHidden`, whose saved `true` default would have kept it off.
@@ -264,6 +270,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Extensions 2026-10-19 DECISION: Connectors, OS Integration and Debugging are on by default; their old gates still apply (official_extensions.rs).
     // Off by default since Experimental features became one switch each (2026-11-09).
     ("connectorsHidden", J::Bool(true)),
+    // CDXC:Connectors 2026-12-28 DECISION: User (Q3443, "build"): Start connectors only when used puts a relay in front of an agent's own local connectors (server/src/connectors/agent/when_used.rs). The list names the ones that start with every chat all the same.
+    // CDXC:Connectors 2026-12-29 DECISION: User (Q3531, "default-on" on "Native chat: saving memory on connectors"): Start connectors only when used is on by default (supersedes Q3443's off-by-default). Existing settings files get turned on once (`apps/desktop/src/shared_settings/connectors_when_used_default.rs`).
+    ("connectorsStartWhenUsed", J::Bool(true)),
+    ("connectorsStartWithEveryChat", J::Arr(&[])),
     ("osIntegrationHidden", J::Bool(true)),
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user sees it in Settings > Power & Sleep and the sidebar menu; `keepAwakeEnabled` is retired and ignored.
     ("allAutomationsEnabled", J::Bool(false)),
@@ -273,7 +283,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("voiceAgentHidden", J::Bool(false)),
     // CDXC:Chief 2026-11-24 DECISION: User: "disable turning off main hub please make it always on thingy ppl can just keep it collapsed". Main Hub is always on and cannot be turned off; `mainHubHidden` is retired and ignored (supersedes the 2026-11-08 and 2026-11-21 Main Hub switch decisions).
     // CDXC:Chief 2026-11-08 DECISION: User (Q1910): New Chat asks first, with a Don't ask again box that turns this off.
-    // CDXC:Chief 2026-11-08 DECISION: User: the home row "should remain top of the space that it's a part of ... not show on top of all spaces like we have now (make this a setting, default off, 'Show on all spaces')".
+    // CDXC:Chief 2026-12-24 DECISION: User (Q56, Q57): Ghostex AI stands at Home, the first Space, which replaces "should remain top of the space that it's a part of" of 2026-11-08; showing it on top of all Spaces stays a setting, off by default.
     ("chiefShowOnAllSpaces", J::Bool(false)),
     // CDXC:Chief 2026-11-08 DECISION: User (Q1915): agents Ghostex starts in the home folder are kept out of secret folders (server/src/agents/home_secret_folders.rs). Paths start with ~/ or are absolute; a missing one costs nothing.
     (
@@ -356,6 +366,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("defaultProjectsFolder", J::Str("")),
     // Empty keeps No project chats starting in the home folder, as before the setting existed.
     ("noProjectChatsFolder", J::Str("")),
+    // Empty is ~/Agents (packages/paths/src/agents_folder.rs).
+    ("agentsFolder", J::Str("")),
     // CDXC:Git 2026-05-15-14:33:
     // Project-header git stats should hide the changed-file count by default and
     // show only added/removed line counts. Users can opt back into the file
@@ -385,8 +397,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("showNotificationOnTerminalBell", J::Bool(false)),
     ("createSessionOnSidebarDoubleClick", J::Bool(false)),
     ("sidebarSessionCycleSkipsSleeping", J::Bool(false)),
-    // CDXC:Sessions 2026-09-10 DECISION:
-    // User: enable parking by default, but keep sleep on park disabled by default.
+    // CDXC:Sessions 2026-12-27 DECISION:
+    // User: "please make park enabled by defualt in ghostex settings i had disabled it before but i think it's useful actually so let's bring it back". Parking is on unless someone turned it off themselves. A parked session also sleeps by default since the settings review of 2026-11-22; both supersede the 2026-09-10 wording.
     ("enableSessionParking", J::Bool(true)),
     ("sleepSessionWhenParking", J::Bool(true)),
     // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs: tidy idle chats.
@@ -440,6 +452,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarShowNewSessionButton", J::Bool(true)),
     // CDXC:Sidebar 2026-12-07 DECISION in apps/desktop native_sidebar/project_header.rs (#1353): off by default, a header's new-session buttons show on hover as before.
     ("sidebarHeaderNewSessionAlwaysShown", J::Bool(false)),
+    ("sidebarProjectClickOpens", J::Bool(true)),
     // CDXC:Sessions 2026-06-13-15:42
     // Recommended is the default sidebar style and hides session-card Last Active
     // timestamps by default. Settings still owns an explicit toggle for users who
@@ -454,6 +467,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("screenshotMode", J::Bool(false)),
     ("screenshotModeAuto", J::Str("")),
     ("broadcastAutoOn", J::Bool(true)),
+    // CDXC:ScreenshotMode 2026-12-27 DECISION in server/src/agents/picture_rule.rs: off by default.
+    ("agentsHideInPictures", J::Bool(false)),
     // CDXC:AgentDataAccess 2026-11-29 DECISION in server/src/agent_data_access.rs: the sign-ins
     // choice (`{}` until someone picks Allow or Don't allow, then `{choice, computer, at}`) and the
     // Read chats from outside Ghostex switch, on by default; both sync to every computer.
@@ -593,6 +608,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:DesignSystem 2026-12-05 DECISION in the desktop's native_modal_kit/app_scrollbar.rs: starts on System.
     ("scrollbars", J::Str("system")),
     ("closeSidePanelWithLastTab", J::Bool(true)),
+    // CDXC:Browser 2026-12-27 DECISION in the desktop's app/open_outside.rs: off by default.
+    ("keepPageOpenWhenOpenedOutside", J::Bool(false)),
+    // CDXC:Settings 2026-12-28 DECISION in general/theme.rs.
+    ("popUpSeconds", J::Num(super::DEFAULT_POP_UP_SECONDS)),
     ("sidebarTooltipDelayMs", J::Num(600.0)),
     // CDXC:Sidebar 2026-06-05-04:40:
     // First-run reset target is 275px, but users can change this Settings
@@ -603,13 +622,16 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarSpacesEnabled", J::Bool(true)),
     ("sidebarSpaceSwitchBehavior", J::Str("restore")),
     ("sidebarView", J::Str("project")),
-    // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Usage, at the rail's foot over the Account usage switch since 2026-12-03); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
+    // CDXC:Sidebar 2026-12-24 DECISION in apps/desktop sidebar_rail/closed.rs: hidden by default.
+    ("sidebarWhenClosed", J::Str("hidden")),
+    // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Docs and Usage, last among the upper icons since 2026-12-27); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
     (
         "sidebarRailPins",
         J::Arr(&[
+            J::Str("flow"),
+            J::Str("allPanes"),
             J::Str("search"),
-            J::Str("mainHub"),
-            J::Str("agentsHub"),
+            J::Str("heyGhostex"),
             J::Str("allAutomations"),
             J::Str("hermes"),
             J::Str("autopilot"),
@@ -626,12 +648,16 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailKept",
         J::Arr(&[
+            J::Str("flow"),
+            J::Str("allPanes"),
             J::Str("search"),
-            J::Str("mainHub"),
-            J::Str("agentsHub"),
             J::Str("settings"),
         ]),
     ),
+    // CDXC:Sidebar 2026-12-27 SEE-ALSO: gx-core sidebar_rail_off.rs: what the x in the rail's ⋯ menu turned off, by key. Per computer, like the pins.
+    ("sidebarRailOff", J::Obj(&[])),
+    // Saved on for a new install only (new_rail.rs).
+    (crate::new_rail::NEW_RAIL_KEY, J::Bool(false)),
     // One-time desktop first-launch modal announcing Native mode (`""` | `"pending"` | `"done"`).
     ("nativeModeIntro", J::Str("")),
     ("unifiedWorkingSection", J::Bool(true)),
@@ -677,6 +703,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("syncKeybindings", J::Bool(false)),
     ("syncCoordinator", J::Bool(false)),
     ("syncAutopilot", J::Bool(false)),
+    ("syncEverythingElse", J::Bool(false)),
     ("projectSwitchKeepAliveMinutes", J::Num(10.0)),
     ("sidebarSpaceFollowActiveSession", J::Bool(true)),
     // CDXC:Spaces 2026-11-12 DECISION in packages/settings-catalog/src/spaces.rs: Active projects is on by default.
@@ -701,23 +728,29 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("filesZoomPercent", J::Num(100.0)),
     ("sessionChatCustomTranscriptWidthEnabled", J::Bool(false)),
     ("sessionChatTranscriptWidthPercent", J::Num(75.0)),
-    // CDXC:SessionChat 2026-11-02 DECISION: User: "in settings i think we have setting for verbose, make that about defaulting to detailed view but make sure it's in advanced". Off, new chats open Normal (supersedes 2026-09-27's Simple mode by default, which this inherits as the off state); a saved `sessionChatVerboseMode` true or `sessionChatSimpleMode` false reads as on (`migrate_chat_view_default`).
+    // CDXC:SessionChat 2026-11-02 DECISION: User: "in settings i think we have setting for verbose, make that about defaulting to detailed view but make sure it's in advanced". Off, new chats open Normal (supersedes 2026-09-27's Simple mode by default, which this inherits as the off state); a saved `sessionChatVerboseMode` true or `sessionChatSimpleMode` false reads as on (`migrate_chat_view_default`). `false` is Normal, `true` Detailed and the word `summary` Summary (new_chats_open_in.rs).
     ("sessionChatDetailedView", J::Bool(false)),
     ("sessionChatFileEditPreviews", J::Bool(false)),
-    // CDXC:Experience 2026-11-15 SEE-ALSO: the chat box switches and Chill's Quiet View that Settings > Experience sets (packages/settings-catalog/src/experience.rs, where the user's decisions are). On by default except the calm Quiet View, so nothing moves on update (Q3287).
+    // CDXC:Experience 2026-12-27 SEE-ALSO: agents_in_terminal.rs. Empty reads as Daily until the setup, the update step or the user answers.
+    ("agentsInTerminal", J::Str("")),
     // CDXC:SessionChat 2026-12-23 DECISION: User, on whether the two-row chat box with the mode in the model list should be a setting: "No, change it for everyone". `chatComposerModePicker` (Mode in the chat box) is retired; a saved value is ignored.
     ("chatComposerTerminalButton", J::Bool(true)),
     ("chatComposerContextRing", J::Bool(true)),
     ("chatComposerMaximize", J::Bool(true)),
-    ("chatQuietViewCalm", J::Bool(false)),
+    (
+        "chatComposerMinLines",
+        J::Num(super::DEFAULT_CHAT_COMPOSER_MIN_LINES),
+    ),
     ("chatVariedWorkingWords", J::Bool(false)),
-    // CDXC:Settings 2026-11-27: the Experience level last picked for the whole app; Advanced shows
-    // the Power User Flags (power_user_flags.rs). Empty until a level is picked.
+    // CDXC:Experience 2026-12-27 WHY: Chill, Regular and Advanced are gone and nothing here reads
+    // this; it stays saved so a person who goes back to an older version finds their level.
     ("experienceLevel", J::Str("")),
     // CDXC:SessionChat 2026-10-16 DECISION: User, on a tester's request to draw the agent's thinking grey and its output white as terminals do: "Sure please do it as a toggle (disabled by default) so we can check how it looks." Off keeps the unified look; on, thinking takes the theme's muted text colour and replies its full foreground, in the desktop, web and phone chats.
     ("sessionChatMutedThinking", J::Bool(true)),
     ("sessionChatConfirmEscapeInterrupt", J::Bool(true)),
     ("chatTabQueues", J::Bool(true)),
+    ("chatTabIndents", J::Bool(false)),
+    ("chatTabIndentsTwoSpaces", J::Bool(false)),
     // CDXC:SessionChat 2026-12-09 SEE-ALSO: Auto List, off by default (the user's words are in packages/gx-chat-core/src/composer/auto_list.rs).
     ("chatAutoList", J::Bool(false)),
     // CDXC:Coordinators 2026-12-09 SEE-ALSO: Work item topics, off by default (the user's words are in apps/desktop/src/app/native_chat/work_topic.rs).
@@ -733,6 +766,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("backgroundCompactionEnabled", J::Bool(true)),
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the tips card under a new chat's headline (packages/gx-chat-core/src/extras/new_chat_tips.rs, where the user's decision is); on by default, off from the card's Hide tips.
     ("newChatTips", J::Bool(true)),
+    // CDXC:Onboarding 2026-12-27 SEE-ALSO: whether the new chat tip is open or folded to one line, remembered from its last click; no Settings row (apps/desktop/src/app/native_chat/new_chat_tips.rs, where the user's decision is).
+    ("newChatTipsOpen", J::Bool(false)),
     ("sessionDetailsClaudeTaskTools", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-14 SEE-ALSO: Claude Code's own idle compaction and prompt cache length, set per launch (server/src/agents/claude_idle_compaction.rs, where the user's decision is). Claude's defaults: on, 200K, its automatic cache length.
     ("claudeIdleCompaction", J::Bool(true)),
@@ -766,10 +801,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Freefall 2026-12-15 SEE-ALSO: Freefall's settings (pages/freefall.rs; gxserver reads them in server/src/freefall/brain.rs). Off by default, on a Mac, Linux and Windows; it starts in Live (the user's Q1656) and acts in Background, so it never moves the real pointer until Allow Drive is on. The keys are not settings.
     ("freefallEnabled", J::Bool(false)),
     ("freefallStartIn", J::Str("live")),
-    ("freefallLiveModel", J::Str("gemini-live:gemini-4-live")),
+    ("freefallLiveModel", J::Str("gemini-live:gemini-live-1")),
     (
         "freefallModel",
-        J::Str("openrouter:google/gemini-3.1-flash-lite"),
+        J::Str("openrouter:anthropic/claude-haiku-5.5"),
     ),
     ("freefallCustomModel", J::Str("")),
     ("freefallDecider", J::Str("openai:gpt-6-luna")),
@@ -797,6 +832,20 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("dictateHotkeyMode", J::Str("auto")),
     ("dictateMicrophone", J::Str("")),
     ("dictateInsertSpacing", J::Bool(true)),
+    ("heyGhostexEnabled", J::Bool(false)),
+    ("heyGhostexShortcutOn", J::Bool(false)),
+    (
+        "heyGhostexShortcut",
+        J::Str(crate::help::HEY_GHOSTEX_SHORTCUT),
+    ),
+    (
+        crate::help::HEY_GHOSTEX_PAUSE.0,
+        J::Str(crate::help::HEY_GHOSTEX_PAUSE.1),
+    ),
+    (
+        crate::help::HEY_GHOSTEX_PICKED_WAIT.0,
+        J::Str(crate::help::HEY_GHOSTEX_PICKED_WAIT.1),
+    ),
     // Read aloud's Voice (empty is the system voice) and Speed, on Settings > Chat. Auto-read has no
     // saved value: CDXC:VoiceMode 2026-10-21 DECISION in packages/gx-chat-core/src/read_aloud/events.rs.
     ("readAloudVoice", J::Str("")),
@@ -804,9 +853,13 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default" and "make it an advanced setting". Picking an answer sends a one-question card only while this is on.
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
-    // CDXC:SessionChat 2026-12-23 DECISION: User: "let's please add it set to 3 seconds enabled by default" (packages/gx-chat-core/src/composer/unsend.rs).
-    ("chatUnsend", J::Bool(true)),
-    ("chatUnsendSeconds", J::Num(3.0)),
+    // CDXC:SessionChat 2026-12-24 DECISION: User: "looks great make it 5s by default", replacing the 3 seconds of 2026-12-23; on by default as before (packages/gx-chat-core/src/composer/unsend.rs). Everybody has it, new or not, and is asked once whether to keep it (unsend.rs).
+    (crate::unsend::SWITCH_KEY, J::Bool(true)),
+    ("chatUnsendSeconds", J::Num(5.0)),
+    ("chatSkipUnsendKey", J::Bool(false)),
+    (crate::unsend::ASKED_KEY, J::Bool(false)),
+    (crate::unsend::STARTED_OFF_KEY, J::Bool(false)),
+    (crate::unsend::WAITS_KEY, J::Num(0.0)),
     ("chatQueueWhileWorking", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
     ("chatTypeToReply", J::Bool(true)),
@@ -824,6 +877,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatPageZoomLevel", J::Num(0.0)),
     // CDXC:SessionChat 2026-11-26 SEE-ALSO: the Inbox reply arrow opens the reply form unless set to Reply in the chat; the user decision is on `open_row_reply` in apps/desktop/src/app/native_chat/row_reply.rs.
     ("chatInboxReplyArrow", J::Str("form")),
+    // CDXC:SessionChat 2026-12-29 SEE-ALSO: a tapped answer is sent unless set to Put in chat; the user decision is in packages/gx-chat-core/src/questions/box_answers.rs.
+    ("chatAnswerTap", J::Str("send")),
     // CDXC:SessionChat 2026-12-12 SEE-ALSO: a plain model pick saves the agent's default unless set to This chat only; the user decision is on `model_pick_scope` in packages/gx-chat-core/src/menus/picker/model_picker.rs.
     ("chatModelPickScope", J::Str("default")),
     // CDXC:SessionChat 2026-11-07 SEE-ALSO: the chat look settings (Message layout, Your messages, Status line in the chat) are opt-in; Agent work and Tool call cards are retired (`migrate_retired_chat_looks` in lib.rs), all Default; the user decisions are in packages/gx-chat-core/src/transcript/chat_look.rs.
@@ -837,25 +892,23 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatComposerMatchesTranscriptWidth", J::Bool(false)),
     // CDXC:SessionChat 2026-11-07 SEE-ALSO: Message spacing's user decision is in packages/gx-chat-core/src/transcript/chat_look.rs.
     ("chatMessageSpacing", J::Str("default")),
-    // CDXC:SessionChat 2026-11-13 SEE-ALSO: Quiet View's user decisions are in packages/gx-chat-core/src/transcript/quiet_view.rs: coordinators on (2026-11-11), and since the chat modes page (Q2771, Q2776) every other chat and the expanded last turn on too, for new users and for anyone who never saved these.
-    ("chatQuietViewCoordinators", J::Bool(true)),
-    // CDXC:Coordinators 2026-12-07 SEE-ALSO: "Use Coordinator v2" is off by default for everyone; the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs.
-    ("coordinatorUseV2", J::Bool(false)),
+    // CDXC:SessionChat 2026-11-13 SEE-ALSO: `chatQuietViewExpandLast`'s user decisions are in packages/gx-chat-core/src/transcript/quiet_view.rs.
+    // CDXC:Coordinators 2026-12-27 SEE-ALSO: every new coordinator starts on v2; `coordinatorUseV2` is retired and ignored (the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs).
     ("coordinatorContinueWorkersAfterRestart", J::Bool(false)),
+    // CDXC:Coordinators 2026-12-30 SEE-ALSO: Coordinator control panel UI button gate, off by default (the user decision is in packages/settings-catalog/src/data/official_extensions.rs and apps/desktop/src/app/native_chat/first_message_card.rs).
+    ("coordinatorControlPanelEnabled", J::Bool(false)),
+    // CDXC:Coordinators 2026-12-24 SEE-ALSO: finished workers close by themselves unless this is turned off; the user decision is in server/src/coordinators/finished_workers.rs.
+    ("closeFinishedWorkers", J::Bool(true)),
     // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).
     ("coordinatorChecksByProject", J::Obj(&[])),
-    ("chatQuietViewChats", J::Bool(true)),
-    ("chatQuietViewExpandLast", J::Bool(true)),
-    // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board.rs in gx-chat-core).
-    ("coordinatorBoardView", J::Str("list")),
-    // CDXC:Coordinators 2026-11-10 DECISION: the board's columns view collapses any column to its strip; Finished today starts collapsed (apps/desktop/src/app/native_chat/coordinator_board.rs `board_columns_body`).
-    ("coordinatorBoardCollapsedColumns", J::Str("done")),
+    ("chatQuietViewExpandLast", J::Bool(false)),
     // CDXC:AgentGuide 2026-11-02 DECISION: User (Q1066): the short Ghostex note goes to every agent session Ghostex starts, "on by default (with a setting to turn it off)".
     ("agentGhostexNote", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: Lean Codex workers, off by default (server/src/agents/codex_lean.rs).
     ("leanCodexWorkers", J::Bool(false)),
-    // CDXC:AgentProviders 2026-11-29 SEE-ALSO: Antigravity's private profile for Native chats, off until the user turns it on (server/src/acp/antigravity_profile.rs).
-    ("antigravityPrivateProfile", J::Bool(false)),
+    ("codexShowGhostexChats", J::Bool(true)),
+    // CDXC:AgentProviders 2026-12-29 SEE-ALSO: off for everyone, new and existing (server/src/acp/codex_share/identity.rs, `SHARE_SETTING`).
+    ("codexSharedByNativeChats", J::Bool(false)),
     ("readAgentLiveStatus", J::Bool(true)),
     // CDXC:AgentGuide 2026-11-02 DECISION: User (#263): "if user asks for browser we ask which the user prefers (internal ghostex browser, or external browser)", and (Q1069) the answer is kept in this setting, which the note and `ghostex agent-guide` then state so agents stop asking. Ask until the user picks.
     ("agentPreviewBrowser", J::Str("ask")),
@@ -1002,10 +1055,18 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // precision/discrete mouse scrolling.
     ("terminalCursorStyle", J::Str("bar")),
     ("terminalCursorStyleBlink", J::Bool(true)),
-    // macOS Metal terminal effect; ordinary rendering remains the default.
-    ("terminalShadersEnabled", J::Bool(false)),
-    // Ghostex Flow and its two rail buttons (macOS).
-    ("islandsEnabled", J::Bool(false)),
+    // Ghostex Flow (`READY_ON` in flow.rs). A new install there saves it on: flow.rs, which says why this stays off.
+    (crate::flow::SWITCH_KEY, J::Bool(false)),
+    (crate::flow::OPENS_WINDOWS_KEY, J::Bool(false)),
+    (crate::flow::WAY_BACK_SHOWN_KEY, J::Bool(false)),
+    // Flow's Back and Forward buttons (pages/flow.rs).
+    (crate::pages::FLOW_BACK_FORWARD, J::Bool(false)),
+    // The X in the window's corner asks first (pages/flow.rs).
+    (crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE, J::Bool(true)),
+    ("gxAirEnabled", J::Bool(false)),
+    ("gxAirShowBig", J::Str("ghost")),
+    ("gxAirOpenPages", J::Str("popup")),
+    ("gxAirArchiveAfter", J::Str("3")),
     // CDXC:PlatformSupport 2026-09-14 DECISION: User: make PowerShell the default Windows environment.
     ("windowsTerminalBackend", J::Str("powershell")),
     ("windowsWslDistribution", J::Str("")),
@@ -1056,6 +1117,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:PromptEditor 2026-06-30-00:08:
     // Settings must expose only Monaco and the user's machine default editor. Removed gte and custom selections migrate to inherit so Ctrl+G stops injecting a Ghostex-owned editor command when users choose the machine default path.
     ("promptEditorBackend", J::Str("monaco")),
+    // The keys held to swipe or scroll around (swipe_keys.rs).
+    (crate::swipe_keys::FLOW_KEY, J::Str("alt")),
+    (crate::swipe_keys::FLOW_SIDEWAYS_KEY, J::Str("alt+shift")),
+    (crate::swipe_keys::SPACES_KEY, J::Str("cmd+ctrl+shift")),
     (
         "hotkeys",
         J::Obj(&[
@@ -1084,6 +1149,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("createAgentSession", J::Str("cmd+n")),
             ("createSession", J::Str("cmd+shift+t")),
             ("reopenClosedSession", J::Str("")),
+            ("openSearch", J::Str("cmd+k")),
             ("openCommandPalette", J::Str("cmd+shift+p")),
             ("openSessionSearchPalette", J::Str("cmd+p")),
             ("openProjectSearchPalette", J::Str("cmd+alt+shift+o")),
@@ -1279,6 +1345,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("customViewTemplates", J::Arr(&[])),
     ("viewScopes", J::Obj(&[])),
     ("titlebarViewOrder", J::Arr(&[])),
+    ("builtInViewOrder", J::Arr(&[])),
     // CDXC:Titlebar 2026-05-11-00:22
     // The titlebar Open In menu is configurable: built-in editor targets can be
     // hidden and user-defined command targets can be appended without changing
@@ -1308,7 +1375,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("workspacePaneGap", J::Num(6.0)),
     ("remoteMachines", J::Arr(&[])),
     ("remoteTailscaleEnabled", J::Bool(true)),
-    // CDXC:RemoteScreen 2026-11-26: off until the person turns it on (server/src/remote_screen/gate.rs).
+    // CDXC:RemoteScreen 2026-12-28: off until the person turns it on or another of their computers connects (server/src/remote_screen/switch.rs, `byDefault`). A default of `true` here would also share the screen of a computer nobody connected to.
     ("remoteScreenEnabled", J::Bool(false)),
     ("remoteScreenSound", J::Bool(true)),
     // CDXC:RemoteScreen 2026-12-22: big moves at up to 60 frames a second on a fast connection, else 30 (server/src/remote_screen/gate.rs `Quality`).
@@ -1319,6 +1386,11 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteScreenLockOnEnd", J::Bool(false)),
     ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
+    // CDXC:RemoteScreen 2026-12-27: only the person's own choices are kept, by "macos>linux" (apps/desktop/src/app/window/remote_screen/key_map.rs has the standard ones).
+    ("remoteScreenKeys", J::Obj(&[])),
+    ("remoteScreenShareClipboard", J::Bool(true)),
+    ("remoteScreenReverseMouseScroll", J::Bool(false)),
+    ("remoteScreenReverseTrackpadScroll", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),
     ("commandsPanelSide", J::Str("bottom")),
     ("commandsPanelAutoMinimize", J::Bool(true)),

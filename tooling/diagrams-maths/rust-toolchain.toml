@@ -1,0 +1,3 @@
+# The desktop's toolchain (apps/desktop/rust-toolchain.toml).
+[toolchain]
+channel = "1.101.0"

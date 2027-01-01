@@ -25,6 +25,31 @@ use crate::wire::{ChatRpcMethod, RpcOutcome};
 struct PageCardVisual {
     /// The waits between asks while a picture is on its way; the last one repeats.
     retry_delays_ms: Vec<u64>,
+    /// The wait while gxserver is making the picture.
+    coming_delay_ms: u64,
+    /// The wait after a gxserver refused the read (one without the call).
+    refused_delay_ms: u64,
+}
+
+/// What a card without a picture shows.
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Missing {
+    /// A calm empty area: the picture is on its way.
+    Loading,
+    /// The page icon: there is no picture to be had for now.
+    None,
+    /// The page was deleted, which the card says.
+    Gone,
+}
+
+/// Whether a failed read is the other gxserver's no to the call itself (an older one without it),
+/// not a connection that is down or a gxserver that is starting.
+fn is_refusal(code: Option<&str>) -> bool {
+    matches!(
+        code,
+        Some("notFound" | "forbidden" | "badRequest" | "agentAccessOff" | "notTakenOverLink")
+    )
 }
 
 static VISUAL: LazyLock<PageCardVisual> = LazyLock::new(|| {
@@ -97,13 +122,16 @@ fn answered_check(state: &mut ChatState, page_id: &str) -> Vec<Effect> {
 
 /// The answer to a `load`, as the `pageThumbnail` host action; `None` when `request_id` is not one.
 ///
-/// `{pageId, png, capturedAt, settled, retryInMs, backgroundPicture, theme, transparent}`: `png`
-/// is base64 or null; `settled` means this is the page's current picture (or the page is gone) and
-/// nothing more will come, otherwise the renderer asks again after `retryInMs`. `backgroundPicture`
-/// (gxserver's own answer) says the page has no picture and may be pictured without being opened,
-/// which the desktop does for a card it draws (apps/desktop/src/app/visual_page_background_pictures.rs).
-/// A refused read (an older gxserver without the call) is settled with no picture, and never
-/// reaches the composer's error line.
+/// `{pageId, png, capturedAt, settled, retryInMs, missing, backgroundPicture, theme, transparent}`:
+/// `png` is base64 or null; `settled` means this is the page's current picture (or the page is
+/// gone) and nothing more will come, otherwise the renderer asks again after `retryInMs`, while the
+/// card is drawn. `missing` says what a card without a picture shows ([`Missing`]).
+/// `backgroundPicture` (gxserver's own answer) says the page has no picture and the desktop may take
+/// it without the page being opened (apps/desktop/src/app/visual_page_background_pictures.rs).
+/// A failed read never reaches the composer's error line.
+///
+/// CDXC:LivePages 2026-12-27 WHY:
+/// User: "how come we stopped loading the preview here for these live pages pls?" A failed read used to settle the card with no picture for as long as the chat stayed open. Since 2026-12-14 a chat on another computer is drawn before the connection to it is up, so after an app start the reads of its cards failed and none asked again. A failed read is now asked again like a missing picture.
 pub fn settle_rpc(
     state: &mut ChatState,
     request_id: u64,
@@ -119,6 +147,9 @@ pub fn settle_rpc(
         outcome,
         RpcOutcome::Ok { result } if result.get("backgroundPicture").and_then(Value::as_bool) == Some(true)
     );
+    let flag = |key: &str| matches!(outcome, RpcOutcome::Ok { result } if result.get(key).and_then(Value::as_bool) == Some(true));
+    let (coming, failed, gone) = (flag("pictureComing"), flag("pictureFailed"), flag("gone"));
+    let refused = matches!(outcome, RpcOutcome::Err { code, .. } if is_refusal(code.as_deref()));
     let (png, format, captured_at, settled, resolved_theme, transparent) = match outcome {
         RpcOutcome::Ok { result } => {
             let png = result
@@ -132,7 +163,6 @@ pub fn settle_rpc(
                 .filter(|format| matches!(*format, "png" | "webp"))
                 .unwrap_or("png");
             let stale = result.get("stale").and_then(Value::as_bool) != Some(false);
-            let gone = result.get("gone").and_then(Value::as_bool) == Some(true);
             let resolved_theme = result
                 .get("theme")
                 .and_then(Value::as_str)
@@ -151,8 +181,9 @@ pub fn settle_rpc(
                 transparent,
             )
         }
-        RpcOutcome::Err { .. } => (None, "png", Value::Null, true, None, false),
+        RpcOutcome::Err { .. } => (None, "png", Value::Null, false, None, false),
     };
+    let mut asks = 0;
     let retry_in_ms = if settled {
         state.transcript_view.page_thumbnail_attempts.remove(&key);
         Value::Null
@@ -163,13 +194,27 @@ pub fn settle_rpc(
             .entry(key.clone())
             .or_insert(0);
         let delays = &VISUAL.retry_delays_ms;
-        let delay = delays
+        let waited = delays
             .get(*attempts as usize)
             .or(delays.last())
             .copied()
             .unwrap_or(30_000);
+        asks = *attempts as usize;
         *attempts = attempts.saturating_add(1);
-        json!(delay)
+        json!(if refused {
+            VISUAL.refused_delay_ms
+        } else if coming && asks < delays.len() * 2 {
+            VISUAL.coming_delay_ms
+        } else {
+            waited
+        })
+    };
+    let missing = if gone {
+        Missing::Gone
+    } else if refused || failed || asks >= VISUAL.retry_delays_ms.len() && !coming {
+        Missing::None
+    } else {
+        Missing::Loading
     };
     Some(vec![Effect::HostAction {
         action: "pageThumbnail".to_string(),
@@ -180,6 +225,7 @@ pub fn settle_rpc(
             "capturedAt": captured_at,
             "settled": settled,
             "retryInMs": retry_in_ms,
+            "missing": missing,
             "backgroundPicture": background_picture,
             "theme": resolved_theme.as_deref().or(requested_theme.as_deref()),
             "transparent": transparent,

@@ -12,11 +12,12 @@ use serde_json::Value;
 use super::super::host::{
     append_bounded, end_live_segment, now_iso_rfc3339, now_ms, SpoolWriter, LIVE_STREAM_MAX_CHARS,
 };
-use super::approvals::{asked_form_fields, handle_incoming_form, handle_incoming_permission};
+use super::approvals::{handle_incoming_form, handle_incoming_permission};
 use super::http::{is_auth_error, readable_provider_error_message, OpenCodeHttp};
 use super::mirror::{extract_usage_from_messages, sync_child_mirror, tokens_total};
-use super::state::{extract_model_from_info_or_messages, OpenCodeActivityReporter, OpenCodeState};
+use super::state::{OpenCodeActivityReporter, OpenCodeState};
 use super::{HTTP_TIMEOUT, INTERRUPTED_TEXT_READ_INTERVAL, MIRROR_DELTA_DEBOUNCE};
+use crate::session_chat_opencode::GLOBAL_SESSION;
 
 pub(super) fn reconcile_session(
     http: &OpenCodeHttp,
@@ -24,12 +25,11 @@ pub(super) fn reconcile_session(
     activity: &OpenCodeActivityReporter,
     sync_children: bool,
 ) {
-    let Some(sid) = state
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .session_id
-        .clone()
-    else {
+    let (sid, picks_before) = {
+        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+        (s.session_id.clone(), s.model_picks)
+    };
+    let Some(sid) = sid else {
         return;
     };
 
@@ -53,6 +53,23 @@ pub(super) fn reconcile_session(
         .ok()
         .and_then(|v| v.get("data").and_then(Value::as_array).cloned())
         .unwrap_or_default();
+    let cwd = state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .cwd
+        .to_string_lossy()
+        .to_string();
+    // The forms this server's MCP servers ask, which name no session.
+    let global_forms = http
+        .request_in(
+            "GET",
+            &format!("/api/session/{GLOBAL_SESSION}/form"),
+            &cwd,
+            None,
+            HTTP_TIMEOUT,
+        )
+        .ok()
+        .and_then(|v| v.get("data").and_then(Value::as_array).cloned());
     let children_arr = http
         .request(
             "GET",
@@ -100,13 +117,7 @@ pub(super) fn reconcile_session(
                 .collect();
             s.running_shells = running_shells;
         }
-        let (detected_model, detected_variant) =
-            extract_model_from_info_or_messages(&s.session_info, &s.messages);
-        if let Some(m) = detected_model {
-            s.current_model = Some(m);
-            s.current_effort = detected_variant;
-            s.update_window_for_current_model();
-        }
+        s.follow_reported_model(picks_before);
         for child in &children_arr {
             if let Some(cid) = child.get("id").and_then(Value::as_str) {
                 s.child_sessions.insert(cid.to_string(), child.clone());
@@ -142,8 +153,12 @@ pub(super) fn reconcile_session(
                 open_perm_ids.contains(req.request_id.as_str())
             }
         });
-        if forms.iter().all(|f| asked_form_fields(f).is_some()) {
-            s.external_form_url = None;
+        if let Some(global) = global_forms.as_ref() {
+            s.pending_requests.retain(|req| {
+                req.session_id != GLOBAL_SESSION
+                    || req.directory.as_deref() != Some(cwd.as_str())
+                    || global.iter().any(|form| form["id"] == req.request_id)
+            });
         }
         s.write_mirror_now();
     }
@@ -152,7 +167,11 @@ pub(super) fn reconcile_session(
         handle_incoming_permission(http, state, activity, p, &sid, false);
     }
     for f in &forms {
-        handle_incoming_form(state, activity, f, &sid, false);
+        handle_incoming_form(http, state, activity, f, &sid, None, false);
+    }
+    for f in global_forms.iter().flatten() {
+        let folder = Some(cwd.as_str());
+        handle_incoming_form(http, state, activity, f, GLOBAL_SESSION, folder, false);
     }
 
     if sync_children {
@@ -180,7 +199,7 @@ pub(super) fn reconcile_session(
                     .into_iter()
                     .flatten()
                 {
-                    handle_incoming_form(state, activity, f, cid, true);
+                    handle_incoming_form(http, state, activity, f, cid, None, true);
                 }
             }
         }
@@ -325,7 +344,10 @@ fn handle_sse_event(
         return;
     };
     let is_main = event_sid == Some(main_sid.as_str());
-    if !is_main && !is_child {
+    // This server runs for this chat alone, so a form no session asked for (an MCP server's) is
+    // the chat's to answer.
+    let is_global_form = event_sid == Some(GLOBAL_SESSION) && kind.starts_with("form.");
+    if !is_main && !is_child && !is_global_form {
         return;
     }
 
@@ -375,7 +397,7 @@ fn handle_sse_event(
             }
             "form.created" => {
                 let form = data.get("form").unwrap_or(data);
-                handle_incoming_form(state, activity, form, cid, true);
+                handle_incoming_form(http, state, activity, form, cid, None, true);
             }
             "form.replied" | "form.cancelled" => {
                 if let Some(req_id) = data
@@ -469,7 +491,7 @@ fn handle_sse_event(
             let msg = if msg.is_empty() {
                 "OpenCode failed to complete the turn.".to_string()
             } else {
-                msg
+                crate::session_chat_opencode::with_neon_setup_help(msg)
             };
             {
                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -649,6 +671,7 @@ fn handle_sse_event(
             if let Some(err) = data.get("error").filter(|v| !v.is_null()) {
                 let (code, msg) = readable_provider_error_message(err);
                 let is_abort = is_opencode_abort_error(code.as_deref());
+                let msg = crate::session_chat_opencode::with_neon_setup_help(msg);
                 if !msg.is_empty() && !is_abort {
                     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                     if !s.last_turn_interrupted {
@@ -734,7 +757,15 @@ fn handle_sse_event(
         }
         "form.created" => {
             let form = data.get("form").unwrap_or(data);
-            handle_incoming_form(state, activity, form, &main_sid, false);
+            let (asked_by, folder) = if is_global_form {
+                (
+                    GLOBAL_SESSION,
+                    event.pointer("/location/directory").and_then(Value::as_str),
+                )
+            } else {
+                (main_sid.as_str(), None)
+            };
+            handle_incoming_form(http, state, activity, form, asked_by, folder, false);
         }
         "form.replied" | "form.cancelled" => {
             if let Some(req_id) = data

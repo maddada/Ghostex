@@ -7,6 +7,7 @@ pub(crate) mod download;
 pub(crate) mod endpoint;
 pub(crate) mod flight;
 pub(crate) mod hex;
+pub(crate) mod hex_setup;
 #[cfg(test)]
 mod hex_tests;
 pub(crate) mod homebrew;
@@ -16,6 +17,7 @@ pub(crate) mod node;
 pub(crate) mod paths;
 pub(crate) mod platform;
 pub(crate) mod powershell;
+pub(crate) mod probe_cache;
 #[cfg(all(test, unix))]
 mod probe_tests;
 pub(crate) mod run;

@@ -82,7 +82,7 @@ use crate::state::{Name as StateName, State};
 use crate::subtokenize::Subresult;
 use crate::tokenizer::Tokenizer;
 use crate::util::char::{
-    after_index as char_after_index, before_index as char_before_index, classify_opt,
+    after_index as char_after_index, before_index as char_before_index, classify_opt, is_cjk,
     Kind as CharacterKind,
 };
 use alloc::{vec, vec::Vec};
@@ -243,13 +243,21 @@ fn get_sequences(tokenizer: &mut Tokenizer) -> Vec<Sequence> {
                 let before = classify_opt(before_char);
                 let after_char = char_after_index(tokenizer.parse_state.bytes, exit.point.index);
                 let after = classify_opt(after_char);
+                // Ghostex patch: Chinese, Japanese and Korean put no spaces
+                // between words, so for `*` punctuation next to such text
+                // doesn’t stop a sequence from opening or closing:
+                // `**注意：**请先保存`.
+                let cjk = marker == b'*'
+                    && (before_char.map_or(false, is_cjk) || after_char.map_or(false, is_cjk));
                 let open = after == CharacterKind::Other
+                    || (cjk && after == CharacterKind::Punctuation)
                     || (after == CharacterKind::Punctuation && before != CharacterKind::Other)
                     // For regular attention markers (not strikethrough), the
                     // other attention markers can be used around them
                     || (marker != b'~' && matches!(after_char, Some('*' | '_')))
                     || (marker != b'~' && tokenizer.parse_state.options.constructs.gfm_strikethrough && matches!(after_char, Some('~')));
                 let close = before == CharacterKind::Other
+                    || (cjk && before == CharacterKind::Punctuation)
                     || (before == CharacterKind::Punctuation && after != CharacterKind::Other)
                     || (marker != b'~' && matches!(before_char, Some('*' | '_')))
                     || (marker != b'~'

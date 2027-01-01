@@ -1139,7 +1139,7 @@ impl NativeBotFeedView {
                             crate::app::screenshot_mode::masked_string(job.name.clone()).into(),
                         ))
                     })
-                    .child(meta(run_clock(&run.run_at).to_string().into()))
+                    .child(meta(run_clock(&run.run_at).into()))
                     .when(run.failed, |header| {
                         header.child(
                             div()
@@ -1169,19 +1169,23 @@ impl NativeBotFeedView {
                                     // (`masked_markdown`); a link opens and copies its real address.
                                     .on_link_click({
                                         let (shown, real) = (shown.clone(), real.clone());
-                                        move |href, event, _, _| {
+                                        move |href, event, _, cx| {
                                             if event.standard_click() {
                                                 let href = crate::app::screenshot_mode::real_href(
                                                     &shown,
                                                     real.as_deref(),
                                                     href,
                                                 );
-                                                let _ = gpui_open_external_http_url(&href);
+                                                if !crate::app::slack_links::open_clicked(
+                                                    &href, None, cx,
+                                                ) {
+                                                    let _ = gpui_open_external_http_url(&href);
+                                                }
                                             }
                                         }
                                     })
                                     .on_link_secondary_click({
-                                        let menu = crate::app::link_menu::text_view_link_menu();
+                                        let menu = crate::app::link_menu::text_view_link_menu(None);
                                         move |href, modifiers, window, cx| {
                                             let href = crate::app::screenshot_mode::real_href(
                                                 &shown,

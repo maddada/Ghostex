@@ -22,6 +22,11 @@ use super::draft::{
 /// server/src/ghostex_cli/feedback.rs (`ghostex feedback send`, the feedback agent's door).
 const FEEDBACK_RELAY_URL: &str = "https://feedback.ghostex.dev";
 const FEEDBACK_RELAY_URL_ENV: &str = "GHOSTEX_FEEDBACK_RELAY_URL";
+/// Opt-in that lets a test copy post feedback to a local or made-up `GHOSTEX_FEEDBACK_RELAY_URL`
+/// (never to the real feedback service).
+pub const FEEDBACK_ALLOW_TEST_SEND_ENV: &str = "GHOSTEX_FEEDBACK_ALLOW_TEST_SEND";
+/// RPC error code when a test copy is prevented from posting feedback publicly.
+pub const TEST_COPY_FEEDBACK_BLOCKED_CODE: &str = "testCopyFeedbackBlocked";
 /// The relay's `X-Ghostex-App-Key`. Not a secret: it ships inside every build and only lets the
 /// relay turn away generic bots and cut off an old client by removing its key.
 const FEEDBACK_RELAY_APP_KEY: &str = "gxfb_300d19442e7005ed9fdda519";
@@ -32,6 +37,76 @@ const FEEDBACK_RELAY_HEALTH_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(super) const FEEDBACK_MAX_IMAGES: usize = 5;
 pub(super) const FEEDBACK_IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
+
+/// Why a post did not go through, and whether the same post may go out again later (outbox.rs).
+pub(super) struct RelayFailure {
+    /// The sentence the user reads when nothing is kept for later.
+    pub(super) message: String,
+    pub(super) again: Again,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Again {
+    /// Trying again changes nothing: the relay or GitHub refused the text itself.
+    Never,
+    /// Nothing was posted; it can go out after this many seconds.
+    After(u64, Hold),
+    /// The answer got lost, so it may have been posted. Only a relay that knows submission ids may
+    /// get it again.
+    Unsure,
+}
+
+/// What a report waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Hold {
+    /// Ghostex takes no more reports today.
+    DayFull,
+    /// This network has sent its share today.
+    OwnDayFull,
+    /// Too soon after the last one.
+    Minute,
+    /// The service can't be reached, or it or GitHub has a problem.
+    Service,
+}
+
+const OFFLINE_RETRY_SECONDS: u64 = 5 * 60;
+const SERVICE_RETRY_SECONDS: u64 = 15 * 60;
+
+impl RelayFailure {
+    fn never(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            again: Again::Never,
+        }
+    }
+
+    fn transport(error: &ureq::Error) -> Self {
+        Self {
+            message: format!(
+                "Could not reach the feedback service. Check your internet connection and try again. ({error})"
+            ),
+            again: if crate::http_agent::never_connected(error) {
+                Again::After(OFFLINE_RETRY_SECONDS, Hold::Service)
+            } else {
+                Again::Unsure
+            },
+        }
+    }
+
+    pub(super) fn unreadable() -> Self {
+        Self {
+            message: String::from("The feedback service sent an unreadable answer."),
+            again: Again::Unsure,
+        }
+    }
+}
+
+impl From<String> for RelayFailure {
+    fn from(message: String) -> Self {
+        Self::never(message)
+    }
+}
 
 /// The issue the relay filed (or, for another report of a known crash, commented on).
 pub(super) struct FiledIssue {
@@ -131,7 +206,7 @@ impl FeedbackSubmission {
     }
 
     /// The relay request body.
-    fn payload(&self) -> Value {
+    pub(super) fn payload(&self) -> Value {
         let mut payload = json!({
             "title": self.title,
             "body": self.body,
@@ -177,35 +252,39 @@ impl FeedbackSubmission {
         json!({ "dryRun": true, "url": relay_feedback_url(), "payload": payload })
     }
 
-    /// Posts the issue and returns it.
-    pub(super) fn send(&self) -> Result<FiledIssue, String> {
-        if !self.attachments.is_empty() {
-            require_relay_feature(
-                "attachments",
-                "The feedback service can't take attached files yet. Send it without the files, or link them in the description.",
-            )?;
-        }
-        let answer = post_to_relay(&relay_feedback_url(), self.payload())?;
-        let number = answer["issueNumber"].as_u64();
-        let url = answer["issueUrl"]
-            .as_str()
-            .filter(|url| url.starts_with("https://"));
-        match (number, url) {
-            (Some(number), Some(url)) => Ok(FiledIssue {
-                number,
-                url: url.to_string(),
-                follow_up_token: answer["followUpToken"].as_str().map(str::to_string),
-            }),
-            _ => Err(String::from(
-                "The feedback service did not say which issue it created.",
-            )),
-        }
+    pub(super) fn title(&self) -> &str {
+        &self.title
     }
 }
 
-/// Posts `payload` to a relay route and returns its JSON answer, or the sentence the user reads
-/// when the relay refused it or could not be reached.
-pub(super) fn post_to_relay(url: &str, payload: Value) -> Result<Value, String> {
+/// Posts an issue's `payload` and returns the issue.
+pub(super) fn post_issue(payload: &Value) -> Result<FiledIssue, RelayFailure> {
+    if payload["attachments"].is_array() {
+        require_relay_feature(
+            "attachments",
+            "The feedback service can't take attached files yet. Send it without the files, or link them in the description.",
+        )?;
+    }
+    let answer = post_to_relay(&relay_feedback_url(), payload)?;
+    let number = answer["issueNumber"].as_u64();
+    let url = answer["issueUrl"]
+        .as_str()
+        .filter(|url| url.starts_with("https://"));
+    match (number, url) {
+        (Some(number), Some(url)) => Ok(FiledIssue {
+            number,
+            url: url.to_string(),
+            follow_up_token: answer["followUpToken"].as_str().map(str::to_string),
+        }),
+        _ => Err(RelayFailure::unreadable()),
+    }
+}
+
+/// Posts `payload` to a relay route and returns its JSON answer, or why it did not go through.
+pub(super) fn post_to_relay(url: &str, payload: &Value) -> Result<Value, RelayFailure> {
+    if let Some(reason) = feedback_send_blocked_reason() {
+        return Err(reason.into());
+    }
     let response = crate::http_agent::answering_agent()
         .post(url)
         .header("X-Ghostex-App-Key", FEEDBACK_RELAY_APP_KEY)
@@ -219,14 +298,51 @@ pub(super) fn post_to_relay(url: &str, payload: Value) -> Result<Value, String> 
             let retry_after = crate::http_agent::header(&response, "Retry-After")
                 .and_then(|value| value.trim().parse::<u64>().ok());
             let answer: Value = crate::http_agent::read_json(response).unwrap_or(Value::Null);
-            Err(relay_error_message(status, &answer["error"], retry_after))
+            let error = &answer["error"];
+            Err(RelayFailure {
+                message: relay_error_message(status, error, retry_after),
+                again: again_after_refusal(status, error, retry_after),
+            })
         }
-        Ok(response) => crate::http_agent::read_json(response)
-            .map_err(|_| String::from("The feedback service sent an unreadable answer.")),
-        Err(transport) => Err(format!(
-            "Could not reach the feedback service. Check your internet connection and try again. ({transport})"
-        )),
+        Ok(response) => {
+            crate::http_agent::read_json(response).map_err(|_| RelayFailure::unreadable())
+        }
+        Err(transport) => Err(RelayFailure::transport(&transport)),
     }
+}
+
+/// Whether a refused post may go out later. The relay's own trouble (500, or an answer that isn't
+/// the relay's) says nothing about whether the issue was filed before it broke.
+fn again_after_refusal(status: u16, error: &Value, retry_after: Option<u64>) -> Again {
+    let seconds = error["retryAfterSeconds"].as_u64().or(retry_after);
+    match (status, error["code"].as_str().unwrap_or_default()) {
+        (429, _) | (_, "rate_limited") => {
+            let hold = match error["limit"].as_str() {
+                Some("daily_global") => Hold::DayFull,
+                Some("daily_ip") => Hold::OwnDayFull,
+                _ => Hold::Minute,
+            };
+            Again::After(seconds.unwrap_or(60).max(1), hold)
+        }
+        (_, "not_configured") => Again::After(SERVICE_RETRY_SECONDS, Hold::Service),
+        (_, "github_error") => match error["githubStatus"].as_u64() {
+            Some(status) if status == 429 || github_is_rate_limiting(error) => {
+                Again::After(SERVICE_RETRY_SECONDS, Hold::Service)
+            }
+            Some(status) if status < 500 => Again::Never,
+            _ => Again::Unsure,
+        },
+        (500.., _) => Again::Unsure,
+        _ => Again::Never,
+    }
+}
+
+fn github_is_rate_limiting(error: &Value) -> bool {
+    let said = error["githubMessage"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    said.contains("rate limit") || said.contains("abuse")
 }
 
 /// CDXC:Feedback 2026-12-11 WHY:
@@ -234,29 +350,36 @@ pub(super) fn post_to_relay(url: &str, payload: Value) -> Result<Value, String> 
 /// files (it ignores unknown fields) or answer 404 for a follow-up, so gxserver asks the relay's
 /// health check which `features` it has before sending either, and says so in plain words when it
 /// lacks one. Older Ghostex versions never send them, so they keep working with any relay.
-pub(super) fn require_relay_feature(feature: &str, missing: &str) -> Result<(), String> {
+pub(super) fn require_relay_feature(feature: &str, missing: &str) -> Result<(), RelayFailure> {
+    if relay_has_feature(feature)? {
+        Ok(())
+    } else {
+        Err(RelayFailure::never(missing))
+    }
+}
+
+/// Asks the relay's health check. It posts nothing, so a failure here is never unsure.
+pub(super) fn relay_has_feature(feature: &str) -> Result<bool, RelayFailure> {
+    if let Some(reason) = feedback_send_blocked_reason() {
+        return Err(reason.into());
+    }
     let url = format!("{}/v1/health", relay_base_url());
-    let answer: Value = crate::http_agent::answering_agent()
+    let certain = |failure: RelayFailure| RelayFailure {
+        again: Again::After(OFFLINE_RETRY_SECONDS, Hold::Service),
+        ..failure
+    };
+    let response = crate::http_agent::answering_agent()
         .get(&url)
         .config()
         .timeout_global(Some(FEEDBACK_RELAY_HEALTH_TIMEOUT))
         .build()
         .call()
-        .map_err(|transport| {
-            format!("Could not reach the feedback service. Check your internet connection and try again. ({transport})")
-        })
-        .and_then(|response| {
-            crate::http_agent::read_json(response)
-                .map_err(|_| String::from("The feedback service sent an unreadable answer."))
-        })?;
-    let has = answer["features"]
+        .map_err(|error| certain(RelayFailure::transport(&error)))?;
+    let answer: Value =
+        crate::http_agent::read_json(response).map_err(|_| certain(RelayFailure::unreadable()))?;
+    Ok(answer["features"]
         .as_array()
-        .is_some_and(|features| features.iter().any(|item| item.as_str() == Some(feature)));
-    if has {
-        Ok(())
-    } else {
-        Err(missing.to_string())
-    }
+        .is_some_and(|features| features.iter().any(|item| item.as_str() == Some(feature))))
 }
 
 /// CDXC:CrashReports 2026-11-17 WHY:
@@ -301,6 +424,78 @@ fn crash_from_params(params: &serde_json::Map<String, Value>) -> Result<Option<V
         "version": version,
         "location": location,
     })))
+}
+
+/// CDXC:Feedback 2026-12-27 DECISION:
+/// User (S793, after a test copy clicked Send report in the crash window and filed public issue #2756): a copy that runs as a test (`GHOSTEX_OWNER_KEYS_STORE=file` with its own absolute `GHOSTEX_HOME`, `ghostex_owner_keys::opted_in_to_file_store`) never posts a crash report, bug report, feedback or follow-up comment publicly.
+/// Real installs (normal installs, local dev-signed builds, a moved `GHOSTEX_HOME`, Linux without a keyring, WSL) never set `GHOSTEX_OWNER_KEYS_STORE=file`, so sending stays on for every real user.
+/// Testing the send itself from a test copy stays possible only with `GHOSTEX_FEEDBACK_ALLOW_TEST_SEND=1` and `GHOSTEX_FEEDBACK_RELAY_URL` pointing at a local loopback or RFC 2606/6761 reserved test address.
+/// SEE-ALSO: server/src/feedback/http.rs, server/src/ghostex_cli/feedback.rs, apps/desktop/src/crash_report/mod.rs, apps/desktop/src/app/window/crash_report_modal.rs.
+pub fn feedback_send_blocked_reason() -> Option<String> {
+    feedback_send_blocked_reason_for(
+        ghostex_owner_keys::opted_in_to_file_store(),
+        std::env::var(FEEDBACK_ALLOW_TEST_SEND_ENV).ok().as_deref(),
+        std::env::var(FEEDBACK_RELAY_URL_ENV).ok().as_deref(),
+    )
+}
+
+pub fn feedback_send_blocked_reason_for(
+    is_test_copy: bool,
+    allow_test_send: Option<&str>,
+    relay_url_override: Option<&str>,
+) -> Option<String> {
+    if !is_test_copy {
+        return None;
+    }
+    let explicitly_allowed = allow_test_send
+        .map(str::trim)
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    if explicitly_allowed && relay_url_override.is_some_and(is_made_up_relay_url) {
+        return None;
+    }
+    if explicitly_allowed {
+        return Some(
+            "This is a test copy of Ghostex. Testing feedback sending requires a local or made-up GHOSTEX_FEEDBACK_RELAY_URL."
+                .to_string(),
+        );
+    }
+    Some("This is a test copy of Ghostex, so feedback is not posted publicly.".to_string())
+}
+
+/// Whether `raw_url` points at a loopback or RFC 2606/6761 reserved test address rather than a
+/// real public host such as `feedback.ghostex.dev`.
+pub fn is_made_up_relay_url(raw_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    match parsed.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+        Some(url::Host::Domain(domain)) => {
+            let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+            domain == "localhost"
+                || domain.ends_with(".localhost")
+                || domain == "test"
+                || domain.ends_with(".test")
+                || domain == "invalid"
+                || domain.ends_with(".invalid")
+                || domain == "example"
+                || domain.ends_with(".example")
+                || matches!(
+                    domain.as_str(),
+                    "example.com" | "example.net" | "example.org"
+                )
+                || domain.ends_with(".example.com")
+                || domain.ends_with(".example.net")
+                || domain.ends_with(".example.org")
+        }
+        None => false,
+    }
 }
 
 pub(super) fn relay_base_url() -> String {
@@ -510,5 +705,83 @@ fn sniff_image_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
         Some(("image/webp", "webp"))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn made_up_relay_url_allows_only_loopback_and_reserved_test_hosts() {
+        for allowed in [
+            "http://127.0.0.1:8787",
+            "https://127.0.0.1:8443/prefix",
+            "http://127.1.2.3:9999",
+            "http://[::1]:8787",
+            "http://localhost:8787",
+            "http://mock.localhost:8787",
+            "https://feedback.test",
+            "https://feedback.invalid",
+            "https://feedback.example",
+            "https://example.com",
+            "https://relay.example.org/v1",
+        ] {
+            assert!(is_made_up_relay_url(allowed), "expected allowed: {allowed}");
+        }
+
+        for rejected in [
+            "",
+            "   ",
+            "https://feedback.ghostex.dev",
+            "https://feedback.ghostex.dev/",
+            "https://FEEDBACK.GHOSTEX.DEV:443",
+            "http://127.0.0.1.feedback.ghostex.dev",
+            "http://localhost.feedback.ghostex.dev",
+            "http://0.0.0.0:8787",
+            "https://github.com/maddada/Ghostex",
+            "https://1.1.1.1",
+            "file:///tmp/relay",
+            "not-a-url",
+        ] {
+            assert!(
+                !is_made_up_relay_url(rejected),
+                "expected rejected: {rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn feedback_send_blocked_only_for_test_copies_without_made_up_opt_in() {
+        assert_eq!(feedback_send_blocked_reason_for(false, None, None), None);
+        assert_eq!(
+            feedback_send_blocked_reason_for(false, None, Some("https://feedback.ghostex.dev")),
+            None
+        );
+
+        // Test copy without opt-in is always blocked, even with a loopback relay override.
+        assert!(feedback_send_blocked_reason_for(true, None, None).is_some());
+        assert!(
+            feedback_send_blocked_reason_for(true, None, Some("http://127.0.0.1:8787")).is_some()
+        );
+
+        // Test copy with opt-in stays blocked for default or public relay addresses.
+        assert!(feedback_send_blocked_reason_for(true, Some("1"), None).is_some());
+        assert!(feedback_send_blocked_reason_for(
+            true,
+            Some("1"),
+            Some("https://feedback.ghostex.dev")
+        )
+        .is_some());
+
+        // Explicit opt-in plus a made-up/local address is allowed.
+        assert_eq!(
+            feedback_send_blocked_reason_for(true, Some("1"), Some("http://127.0.0.1:8787")),
+            None
+        );
+        assert_eq!(
+            feedback_send_blocked_reason_for(true, Some("true"), Some("https://feedback.test")),
+            None
+        );
     }
 }

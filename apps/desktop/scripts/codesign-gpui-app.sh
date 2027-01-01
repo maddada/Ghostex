@@ -18,6 +18,10 @@ SIGN_TARGET="${1:-}"
 if [[ "$SIGN_TARGET" == "--cef-framework" ]]; then
 	SIGN_MODE="cef-framework"
 	SIGN_TARGET="${2:-}"
+elif [[ "$SIGN_TARGET" == "--part" ]]; then
+	# A folder with one first-use part (tooling/first-use-parts/build-part.sh), signed as it was inside the app.
+	SIGN_MODE="part"
+	SIGN_TARGET="${2:-}"
 fi
 CODE_SIGN_IDENTITY="${GHOSTEX_GPUI_SIGN_IDENTITY:--}"
 CODE_SIGN_TIMESTAMP_FLAG="${GHOSTEX_GPUI_SIGN_TIMESTAMP_FLAG:---timestamp}"
@@ -25,7 +29,7 @@ HELPER_APP_GLOB="${GHOSTEX_GPUI_HELPER_APP_GLOB:-Ghostex Helper*.app}"
 LID_SLEEP_HELPER_LABEL="${GHOSTEX_GPUI_LID_SLEEP_HELPER_LABEL:-}"
 
 if [[ -z "$SIGN_TARGET" ]]; then
-	echo "Usage: $0 /path/to/Ghostex.app | $0 --cef-framework /path/to/Chromium\\ Embedded\\ Framework.framework" >&2
+	echo "Usage: $0 /path/to/Ghostex.app | $0 --cef-framework /path/to/Chromium\\ Embedded\\ Framework.framework | $0 --part /path/to/folder" >&2
 	exit 2
 fi
 if [[ ! -d "$SIGN_TARGET" ]]; then
@@ -403,6 +407,7 @@ require_screen_profile_team() {
 # notarization needs its executable and then the bundle signed before the outer
 # app. It is a plain WKWebView Swift app: no V8/JIT entitlements.
 GHOSTEX_EDITOR_APP="$APP_PATH/Contents/Resources/GhostexEditor.app"
+[[ "$SIGN_MODE" != "part" ]] || GHOSTEX_EDITOR_APP="$SIGN_TARGET/GhostexEditor.app"
 if [[ -d "$GHOSTEX_EDITOR_APP" ]] && ! reuse_signature "$GHOSTEX_EDITOR_APP"; then
 	if [[ -x "$GHOSTEX_EDITOR_APP/Contents/MacOS/GhostexEditor" ]]; then
 		sign_code \
@@ -443,9 +448,31 @@ if [[ -d "$GHOSTEX_MICROPHONE_DRIVER" ]] && ! reuse_signature "$GHOSTEX_MICROPHO
 		"$GHOSTEX_MICROPHONE_DRIVER"
 fi
 
+if [[ "$SIGN_MODE" == "part" ]]; then
+	sign_nested_resource_code "$SIGN_TARGET"
+	sign_gxserver_bundles "$SIGN_TARGET"
+	for bundle in "$SIGN_TARGET"/*.app; do
+		[[ ! -d "$bundle" ]] || codesign --verify --deep --strict --verbose=2 "$bundle"
+	done
+	exit 0
+fi
+
 sign_nested_resource_code "$APP_PATH/Contents/Resources/Web"
 sign_gxserver_bundles "$APP_PATH/Contents/Resources/Web/gxserver"
 sign_nested_resource_code "$APP_PATH/Contents/Resources/CLI"
+
+# The session host app is signed with the app's entitlements, as the whole copy of the app that sessions ran from before it was.
+SESSION_HOST_APP="$APP_PATH/Contents/Helpers/GhostexSessionHost.app"
+if [[ -d "$SESSION_HOST_APP" ]]; then
+	sign_gxserver_bundles "$SESSION_HOST_APP/Contents/Resources/Web/gxserver"
+	sign_code \
+		--force \
+		--options runtime \
+		--entitlements "$CEF_ENTITLEMENTS" \
+		"$CODE_SIGN_TIMESTAMP_FLAG" \
+		--sign "$CODE_SIGN_IDENTITY" \
+		"$SESSION_HOST_APP"
+fi
 
 LAUNCH_SERVICES_PATH="$APP_PATH/Contents/Library/LaunchServices"
 if [[ -d "$LAUNCH_SERVICES_PATH" ]]; then
@@ -500,6 +527,15 @@ fi
 # Local starts skip this: `cargo xtask start` deep-verifies the installed copy right after the sync and re-signs it if that fails.
 if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then
 	codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+fi
+
+# macOS gives sessions the app's privacy grants only while the session host app meets the app's own designated requirement (CDXC:Zmx in session-host-app.sh).
+if [[ -d "$SESSION_HOST_APP" ]]; then
+	app_requirement="$(codesign -d -r- "$APP_PATH" 2>/dev/null | sed -n 's/^#* *designated => //p')"
+	if [[ -z "$app_requirement" ]] || ! codesign --verify --strict -R="$app_requirement" "$SESSION_HOST_APP"; then
+		echo "The session host app's signature does not match the app's, so sessions would lose the app's privacy grants: $SESSION_HOST_APP" >&2
+		exit 1
+	fi
 fi
 
 # Verify the nested helper retains its V8 entitlements after sealing the outer app.

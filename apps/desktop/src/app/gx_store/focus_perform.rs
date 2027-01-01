@@ -64,6 +64,9 @@ pub(crate) struct RowFocusOptions {
     /// Select a sleeping session without waking it (shows its wake placeholder while Click to Wake
     /// Sleeping Panes is on).
     pub(crate) keep_sleeping: bool,
+    /// Opened in Chat to be read: a sleeping one stays asleep whatever Click to Wake says, and the
+    /// next message sent to it wakes it.
+    pub(crate) to_read: bool,
     /// The view to open the session in; `None` is the agent's Default Agent View.
     pub(crate) preferred_interface: Option<GpuiPreferredAgentInterface>,
     /// Keep the session's attention unacknowledged (used when clicking a notification row in the
@@ -183,8 +186,14 @@ impl GhostexGpuiApp {
             }
             ProjectWindowRoute::Other(app) => {
                 let row_id = row_id.to_string();
+                #[cfg(not(ghostex_web))]
+                let clicked = self.row_open.take();
                 cx.defer(move |cx| {
                     let _ = app.update(cx, |app, cx| {
+                        #[cfg(not(ghostex_web))]
+                        {
+                            app.row_open = clicked;
+                        }
                         if app.gx_store_focus_session_row(&row_id, options, cx) {
                             app.close_device_checks(cx);
                         }
@@ -234,8 +243,9 @@ impl GhostexGpuiApp {
                 .core
                 .presentation()
                 .is_native_chat_local_session(&session.project_id, &session.session_id);
-        let keep_sleeping =
-            (options.keep_sleeping && click_to_wake && sleeping) || native_chat_stays_released;
+        let keep_sleeping = ((options.keep_sleeping && click_to_wake || options.to_read)
+            && sleeping)
+            || native_chat_stays_released;
         let wake_sleeping = sleeping && !keep_sleeping;
         if wake_sleeping {
             /*
@@ -260,8 +270,7 @@ impl GhostexGpuiApp {
         }
         // A row click's reaction already selected the session with the exact rendered set; the
         // focus is only moved here when nothing has selected it yet.
-        if self.gx_store.core.focus().focused_session.as_ref() != Some(&session) || changes_project
-        {
+        if self.gx_store.session_in_front() != Some(&session) || changes_project {
             self.gx_store_select_opened_session(&session, cx);
         }
         self.gx_store_persist_remembered_sessions(cx);
@@ -397,7 +406,7 @@ impl GhostexGpuiApp {
     }
 
     /// A project or group focus intent on the store, with the list following it.
-    pub(super) fn gx_store_focus_intent(&mut self, intent: Intent, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn gx_store_focus_intent(&mut self, intent: Intent, cx: &mut gpui::Context<Self>) {
         let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
         self.gx_store.focus_publish.unplaced = None;
         self.gx_store.local_focus.drawn_focus = super::local_focus::DrawnFocus::Store;
@@ -523,9 +532,8 @@ impl GhostexGpuiApp {
             .and_then(GpuiPreferredAgentInterface::from_str)
     }
 
-    /// The workspace focus request, as the bridge's `WorkspaceTerminalFocus` entry performed it: a
-    /// launch placeholder the session takes over, then the project switch coalescer, then the
-    /// open.
+    /// The workspace focus request, as the bridge's `WorkspaceTerminalFocus` entry performed it:
+    /// the project switch coalescer, then the open.
     pub(crate) fn gx_store_request_workspace_focus(
         &mut self,
         message: GpuiSidebarWorkspaceTerminalFocusMessage,
@@ -534,7 +542,6 @@ impl GhostexGpuiApp {
         if self.islands_take_workspace_focus(&message, cx) {
             return;
         }
-        self.adopt_agent_launch_placeholder(&message, cx);
         /*
         CDXC:Navigation 2026-07-29:
         The focus state goes out before this imperative focus request, so when that state is collapsed into the trailing switch this request must ride with it. Running it now would attach the session into the outgoing project's workspace, which the trailing swap would then tear down.
@@ -638,6 +645,7 @@ mod tests {
         assert!(turns_claude_off(RowFocusOptions {
             keep_view: false,
             keep_sleeping: true,
+            to_read: false,
             preferred_interface: Some(GpuiPreferredAgentInterface::Chat),
             skip_acknowledge_attention: false,
         }));

@@ -5,7 +5,8 @@
 
 #![allow(unused_imports)]
 
-use crate::*;
+use crate::prelude::*;
+use crate::windows_terminal_backend;
 
 #[cfg(target_os = "windows")]
 #[derive(Clone, Debug, PartialEq, Eq)]

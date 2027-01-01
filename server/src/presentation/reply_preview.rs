@@ -21,7 +21,7 @@ const WORD_BREAK_LOOKBACK_CHARS: usize = 28;
 /// body, or `None` if no readable text remains.
 pub(crate) fn format_reply_preview(raw: &str) -> Option<String> {
     let cleaned = ghostex_gx_chat_core::transcript::page_change::preview_line(
-        &ghostex_gx_chat_core::session::appended_notes::without_notes(raw),
+        &ghostex_gx_chat_core::session::appended_notes::without_added_notes(raw),
     );
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {

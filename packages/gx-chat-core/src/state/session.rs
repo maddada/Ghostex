@@ -55,6 +55,10 @@ pub struct SessionState {
     /// (`composer/quote_pills.rs`); only then does the chat put pills in the chat box. False until
     /// a frame says so, which an older gxserver never does.
     pub quote_pills: bool,
+    /// True when this computer's gxserver honours `paused: true` on `queueSessionChatPrompt`
+    /// (Stash, Q3826) and keeps a queued row's pictures on `removeSessionChatQueuedPrompt` with
+    /// `edit: true`. False until a frame says so, which an older gxserver never does.
+    pub queue_paused: bool,
     /// True while a Terminal -> Native switch is queued until the active reply finishes (`Q4771`).
     pub switch_to_native_queued: bool,
     /// What that queued switch waits on, as gxserver words it (`"reply"`, `"background"`,
@@ -62,6 +66,8 @@ pub struct SessionState {
     pub switch_to_native_wait: Option<String>,
     /// True when this session's gxserver supports Terminal -> Native switching (`Q4772`).
     pub native_mode_switch_capable: bool,
+    /// Skip permissions still checks delete commands on the chat's computer (`deletesChecked`).
+    pub deletes_checked: Option<bool>,
     /// Whether this computer's `agentSessionMode` already enables Native for this session's agent.
     pub native_default_for_agent: Option<bool>,
     /// Whether the user dismissed the "Switch to Native" strip chip for this session's agent.
@@ -111,6 +117,9 @@ pub struct SessionState {
     /// How this chat's secret requests ended (`secretLines`, `transcript/secret_lines.rs`), oldest
     /// first; `None` from a gxserver that does not send them, whose chats keep the closed cards.
     pub secret_lines: Option<Vec<ghostex_gx_protocol::SecretLine>>,
+    /// What this chat's threads sent to its Inbox (`inboxDeliveries`,
+    /// `transcript/inbox_deliveries.rs`), oldest first.
+    pub inbox_deliveries: std::sync::Arc<Vec<ghostex_gx_protocol::InboxDelivery>>,
     /// The transcript family, for example `claude` or `codex`.
     pub agent: Option<String>,
     pub agent_session_id: Option<String>,
@@ -118,6 +127,11 @@ pub struct SessionState {
     pub session_agent_id: Option<String>,
     /// A draft session's agent choices, carried by reads alone; an omission promotes the draft.
     pub available_agents: Option<Value>,
+    /// The agents a started chat can go on with in the same chat (`menus/chat_switch.rs`), reads
+    /// alone.
+    pub chat_agents: Option<Value>,
+    /// The chat can't go to another project or computer (`extras/chat_move.rs`), reads alone.
+    pub chat_stays: bool,
     /// The same-family accounts a prompted session can resume under, reads alone.
     pub switchable_agents: Option<Value>,
     /// The session runs on its own login (its command sets the profile or runs a wrapper), so it
@@ -147,6 +161,8 @@ pub struct SessionState {
     pub app_commands: Vec<Value>,
     /// The prompt the agent handed back after an Escape. Unchanged on omission.
     pub returned_prompt: Option<Value>,
+    /// The new chat a safety check card opened (`questions::model_switch::open_new_chat`).
+    pub opened_chat: Option<Value>,
     /// A coordinator's threads (`{ threads }`); present only for a coordinator.
     /// Unchanged on omission.
     pub coordinator_threads: crate::state::Stamped<Option<crate::document::SharedValue>>,
@@ -155,12 +171,23 @@ pub struct SessionState {
     /// remembers sending this socket even when a read set `coordinator_threads` meanwhile. Shared
     /// with the frame it came in (`document::SharedValue`), so it is no copy of its own.
     pub coordinator_threads_wire: Option<crate::document::SharedValue>,
+    /// True after a `coordinatorThreadsPatch` failed to apply and we already emitted
+    /// `Effect::Reconnect` + `resubscribe` to request a fresh snapshot, so remaining buffered
+    /// patched `sessionChatState` frames already in flight on the socket are ignored instead of
+    /// triggering a reconnect/resubscribe storm. Cleared when a `Snapshot`/`Replaced` frame or a
+    /// full `coordinatorThreads` frame arrives.
+    pub coordinator_threads_resync_in_flight: bool,
     /// This session's side chats (`[{ projectId, sessionId, title, ... }]`); unchanged on omission.
     pub side_chats: Option<Value>,
     /// For a side chat, its main session (`{ sessionId, title }`); unchanged on omission.
     pub side_chat_of: Option<Value>,
     /// The session's secret requests (`extras::secret_requests`); unchanged on omission.
     pub secret_requests: Option<Value>,
+    /// Which waits are snoozed, on any chat (`extras::row_snooze`); unchanged on omission, `None`
+    /// with a gxserver from before it.
+    pub snoozed_waits: Option<Value>,
+    /// What only the user may allow (`extras::owner_asks`); unchanged on omission.
+    pub owner_asks: Option<Value>,
     pub can_attach_secret: bool,
     /// The session's Needs you to-dos (`extras::needs_you`); unchanged on omission.
     pub needs_you: Option<Value>,
@@ -272,9 +299,11 @@ impl Default for SessionState {
             connectors_reload: Default::default(),
             non_cli_mode: None,
             quote_pills: false,
+            queue_paused: false,
             switch_to_native_queued: false,
             switch_to_native_wait: None,
             native_mode_switch_capable: false,
+            deletes_checked: None,
             native_default_for_agent: None,
             native_switch_dismissed: None,
             preferred_chat_first: None,
@@ -292,10 +321,13 @@ impl Default for SessionState {
             forked_at: None,
             agent_restarted_at: Vec::new(),
             secret_lines: None,
+            inbox_deliveries: Default::default(),
             agent: None,
             agent_session_id: None,
             session_agent_id: None,
             available_agents: None,
+            chat_agents: None,
+            chat_stays: false,
             switchable_agents: None,
             uses_own_login: false,
             enabled_agent_icons: None,
@@ -309,11 +341,15 @@ impl Default for SessionState {
             workflows: None,
             app_commands: Vec::new(),
             returned_prompt: None,
+            opened_chat: None,
             coordinator_threads: Default::default(),
             coordinator_threads_wire: None,
+            coordinator_threads_resync_in_flight: false,
             side_chats: None,
             side_chat_of: None,
             secret_requests: None,
+            snoozed_waits: None,
+            owner_asks: None,
             can_attach_secret: false,
             needs_you: None,
             branch_change: None,

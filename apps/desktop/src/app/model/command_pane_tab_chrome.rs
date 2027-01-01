@@ -3,7 +3,18 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::actions::*;
+use crate::app::consts::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::sidebar_chrome::*;
+use crate::app::model::tab_groups::*;
+use crate::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommandPaneMode {

@@ -51,7 +51,7 @@ impl Computer {
             key: self.0.owner_key.clone().unwrap(),
             note: MeshNote {
                 mesh: known.map(|mesh| mesh.id().to_owned()),
-                wanted: vec![],
+                ..Default::default()
             },
         };
         Shown::new(status, Ok(own))
@@ -79,6 +79,22 @@ fn it_shows_and_changes_only_records_that_check_out() {
     status["mesh"]["records"]["records"][0]["signature"] = json!("AAAA");
     let shown = Shown::new(status, shown.own);
     assert!(shown.unreadable && !shown.may_change());
+}
+
+#[test]
+fn a_page_remembers_no_addresses_and_nobody_who_waits() {
+    let one = Computer::new(1);
+    let mut shown = one.sees(&one.mesh(), None);
+    shown.status["easy"] = json!({"on":true,"doors":{"S2":{"address":"tc1-door"}}});
+    shown.status["phones"] = json!({"takes":true,"waiting":["phone-key"]});
+    let panel = Panel {
+        shown: Some(shown),
+        ..Default::default()
+    };
+    let kept = panel.known().shown.unwrap();
+    assert!(kept.mesh.is_some() && kept.status["easy"]["on"] == true);
+    let all = kept.status.to_string();
+    assert!(!all.contains("tc1-door") && !all.contains("phone-key"));
 }
 
 #[test]
@@ -140,10 +156,136 @@ fn a_wish_counts_only_for_the_mesh_it_was_made_in() {
         on: false,
         removed: 0,
         mesh: mesh.map(|mesh| mesh.id().to_owned()),
+        ..Default::default()
     };
     let mut shown = a.sees(&mine, Some(&mine));
     let own = shown.own.as_mut().unwrap();
     own.note.wanted = vec![wish(Some(&mine)), wish(Some(&other)), wish(None)];
     assert_eq!(shown.wanted(), [&wish(Some(&mine)), &wish(None)]);
     assert!(!wish(Some(&mine)).is_for(None));
+}
+
+/// A computer's answer to "status", with whom its group lists and whether it heard from them.
+fn answer(of: &Computer, mesh: &Mesh, blocked: Value) -> Value {
+    json!({"serverId":of.0.end.server_id,"blocked":blocked,"mesh":{
+        "me":of.0.id(),"records":mesh.bundle(),"members":{"x":{"online":true}}}})
+}
+
+#[test]
+fn a_computer_with_others_only_comes_over_when_that_was_said() {
+    let alone = json!({});
+    let group = json!({"mesh":{"members":{"x":{"online":true}}}});
+    let connected = Wanted::default();
+    let asked = Wanted {
+        approved: true,
+        ..Default::default()
+    };
+    let told = Wanted {
+        moves: true,
+        ..Default::default()
+    };
+    assert_eq!(way(&group, &group, &connected), Way::Asks);
+    assert_eq!(way(&group, &group, &told), Way::Here);
+    assert_eq!(way(&group, &alone, &connected), Way::Here);
+    // One that joined that group after the click wasn't on the card.
+    let behind = |server: &str| Behind {
+        server: server.into(),
+        name: "C".into(),
+    };
+    let saw = Wanted {
+        saw: vec!["S2".into()],
+        ..told.clone()
+    };
+    assert!(!unseen(&[behind("S2")], &saw));
+    assert!(unseen(&[behind("S2"), behind("S3")], &saw));
+    // Both apps answer the same for one connecting, seen from their own side.
+    for (ours, theirs) in [(&group, &alone), (&alone, &group), (&alone, &alone)] {
+        let sides = (way(ours, theirs, &connected), way(theirs, ours, &asked));
+        assert!(matches!(
+            sides,
+            (Way::Here, Way::There) | (Way::There, Way::Here)
+        ));
+    }
+}
+
+#[test]
+fn what_a_computer_took_out_or_switched_off_stays_shut_for_it() {
+    let (a, b, c, d) = (
+        Computer::new(1),
+        Computer::new(2),
+        Computer::new(3),
+        Computer::new(4),
+    );
+    let mut mesh = a.mesh();
+    a.add(&mut mesh, &b);
+    a.add(&mut mesh, &c);
+    a.add(&mut mesh, &d);
+    // S9 comes over: it took S2 out of its own group, and keeps S3 off.
+    let new = Computer::new(9);
+    let mut theirs = new.mesh();
+    new.add(&mut theirs, &b);
+    let out = theirs.remove(&new.0.id(), &b.0.id(), 0).unwrap();
+    theirs.merge(&new.sign(&out));
+    let status = answer(&new, &theirs, json!([{"serverId":"S3","why":"off"}]));
+    let mut shut: Vec<_> = keep_shut(&mesh, &a.0.id(), &status)
+        .unwrap()
+        .into_iter()
+        .map(|record| match record {
+            Record::Switch { who, on: false, .. } => who,
+            _ => panic!("not a switch that goes off"),
+        })
+        .collect();
+    let mut expected = vec![b.0.id(), c.0.id()];
+    (shut.sort(), expected.sort());
+    assert_eq!(shut, expected);
+}
+
+#[test]
+fn a_wish_ends_after_a_month_or_with_its_connection() {
+    let day = 24 * 60 * 60 * 1000;
+    let now = 100 * day;
+    let wish = |machine: &str, at: u64| Wanted {
+        machine: Some(machine.into()),
+        at,
+        ..Default::default()
+    };
+    let mut note = MeshNote {
+        wanted: vec![
+            wish("kept", now - 29 * day),
+            wish("old", now - 31 * day),
+            wish("gone", now),
+            wish("undated", 0),
+        ],
+        ..Default::default()
+    };
+    let saved = ["kept", "old", "undated"].map(String::from).into();
+    note.drop_old(now, Some(&saved));
+    assert_eq!(
+        note.wanted,
+        [wish("kept", now - 29 * day), wish("undated", now)]
+    );
+}
+
+#[test]
+fn a_read_that_began_earlier_brings_no_computer_back() {
+    let (a, b) = (Computer::new(1), Computer::new(2));
+    let alone = a.mesh();
+    let mut both = a.mesh();
+    a.add(&mut both, &b);
+    let has_b = |panel: &Panel| panel.shown.as_ref().unwrap().has("S2");
+    let mut panel = Panel::default();
+    panel.keep(a.sees(&both, Some(&both)));
+
+    // Taken out on the page while Settings' read was on its way, and the page left again.
+    let turn = panel.begin_ahead();
+    panel.keep(a.sees(&alone, Some(&alone)));
+    let mut panel = panel.known();
+    panel.end_ahead(turn, a.sees(&both, Some(&both)));
+    assert!(!has_b(&panel));
+
+    // Two reads: the one that began last counts, whichever ends first.
+    let (first, last) = (panel.begin_ahead(), panel.begin_ahead());
+    panel.end_ahead(last, a.sees(&both, Some(&both)));
+    panel.end_ahead(first, a.sees(&alone, Some(&alone)));
+    assert!(has_b(&panel));
 }

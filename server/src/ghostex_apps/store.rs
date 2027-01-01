@@ -17,6 +17,7 @@ use rand::TryRng;
 use serde_json::{json, Map, Value};
 
 use super::manifest::Power;
+use crate::platform::kept_file::read_json_to_change;
 
 /// The largest prepared app gxserver stores, like a Live page.
 pub(crate) const APP_MAX_BYTES: usize = crate::visual_pages::VISUAL_PAGE_MAX_BYTES;
@@ -522,7 +523,7 @@ fn change_data_locked(
     if read_record(state_dir, id).is_none() {
         return Err("No such app.".to_string());
     }
-    let mut data = read_data(state_dir, id);
+    let mut data: Map<String, Value> = read_json_to_change(&data_path(state_dir, id))?;
     change(&mut data);
     if data.len() > DATA_MAX_KEYS {
         return Err(format!("An app may keep at most {DATA_MAX_KEYS} keys."));

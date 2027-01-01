@@ -158,10 +158,13 @@ fn retries_off() -> Value {
     json!({ "enabled": true, "atLimit": "wait", "priority": "soonestReset", "retryErrors": false })
 }
 
+const CONVERSATION: &str = "e9150de0-0000-4000-8000-000000000001";
+
 /// A session on a saved account with a conversation to resume, so a switch onto the default login
-/// changes its account without a fresh launch.
+/// changes its account without a fresh launch. `Run::new` writes the conversation's file: without
+/// one the switch is refused, since the chat would start there with nothing to go on with.
 fn switched_session() -> Value {
-    json!({ "accountId": "episode-account-old", "agentSessionId": "episode-claude-session" })
+    json!({ "accountId": "episode-account-old", "agentSessionId": CONVERSATION })
 }
 
 fn minutes_ago(minutes: i64) -> String {
@@ -929,6 +932,12 @@ impl Run {
             .entry("agentActivity".to_string())
             .or_insert(json!({ "activity": "idle" }));
         runtime.insert("agentName".to_string(), json!(case.agent));
+        if runtime.get("agentSessionId") == Some(&json!(CONVERSATION)) {
+            let folder = ghostex_paths::agent_homes::claude_default_home(&state.paths.home_dir)
+                .join("projects/episodes");
+            std::fs::create_dir_all(&folder).expect("history folder");
+            std::fs::write(folder.join(format!("{CONVERSATION}.jsonl")), "{}\n").expect("history");
+        }
         let session = repository
             .create_session(
                 json!({

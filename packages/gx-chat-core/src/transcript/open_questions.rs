@@ -13,7 +13,7 @@
 //! User (Q81 = C, Q82): a "Previous question" pill beside Scroll to bottom steps through the unanswered question forms and question pages, and Q-tags (Q80, Q81…) in the agent's messages are links to the form or page that asked that tag (the latest one, answered or not). Questions the agent marks obsolete drop off the count: a later form or page asking the same tags supersedes the earlier one, and a later ```questions block can withdraw tags with `"withdraw": ["Q40"]`.
 //!
 //! CDXC:SessionChat 2026-10-14 SEE-ALSO:
-//! questions/open_questions.rs steps the pill and lands the jumps (the document's `openQuestions`); apps/desktop/src/app/native_chat/open_questions.rs and apps/mobile/app/src/chat/native/transcript/OpenQuestions.tsx draw the pill and the highlight; server/src/ghostex_cli/show.rs writes a page block's `"questions"`; server/src/ghostex_cli/visual_guide.md teaches tags and `withdraw`. Change them together.
+//! questions/open_questions/ steps the pill and lands the jumps (the document's `openQuestions`); apps/desktop/src/app/native_chat/open_questions.rs and apps/mobile/app/src/chat/native/transcript/OpenQuestions.tsx draw the pill and the highlight; server/src/ghostex_cli/show.rs writes a page block's `"questions"`; server/src/ghostex_cli/visual_guide.md teaches tags and `withdraw`. Change them together.
 
 use crate::state::ChatRow;
 use std::collections::{HashMap, HashSet};
@@ -113,7 +113,7 @@ pub struct Asker {
     /// [`tags_answered_in_words`]), or answered on another form or page that asks the same tag
     /// ([`share_answers`]); once every tag it still asks here is among them, it is answered.
     pub said: Vec<String>,
-    /// What the questions list (`questions/open_questions.rs`) calls it: a page's title, or a
+    /// What the questions list (`questions/open_questions/`) calls it: a page's title, or a
     /// form's first question (its title is often just "Open questions").
     pub title: String,
     /// When the reply that holds it arrived (epoch ms), if the transcript says.
@@ -146,6 +146,13 @@ pub struct Asker {
 }
 
 impl Asker {
+    /// Whether the chat draws what asks, so "Show in chat" has somewhere to go. A thread's page
+    /// that waits stands only in the Inbox.
+    pub fn in_chat(&self) -> bool {
+        !self.message_id.is_empty()
+            && !crate::transcript::published_pages::waits_in_the_inbox(&self.message_id)
+    }
+
     /// How many of its questions still wait on the reader here while it is unanswered: a form's
     /// questions (given `form`, the form it is) and a page's tags, less those superseded, at least
     /// one. A form without its parsed questions counts its tags.
@@ -315,18 +322,7 @@ pub fn asker_entries<'a>(
             }
             let text = prose_markdown(&message.blocks);
             let (envelopes, _) = crate::transcript::page_answers::split_all_page_answers(&text);
-            let user_envelopes: Vec<_> = envelopes
-                .iter()
-                .filter(|answers| !answers.outside)
-                .cloned()
-                .collect();
-            let said = if envelopes.is_empty() {
-                said_in(message)
-            } else if user_envelopes.is_empty() {
-                Vec::new()
-            } else {
-                tags_answered_in_envelopes(&user_envelopes)
-            };
+            let said = said_in(message);
             if !said.is_empty() {
                 found.push(Found::Said(said));
             }
@@ -484,7 +480,7 @@ pub fn asker_entries<'a>(
                 Asker {
                     id: id.to_string(),
                     kind: AskerKind::Page,
-                    message_id: message.id.clone(),
+                    message_id: crate::transcript::published_pages::drawn_row_id(&message.id),
                     tags,
                     answered: false,
                     obsolete: false,
@@ -528,24 +524,38 @@ pub fn asker_entries<'a>(
 /// answered everywhere, the ? pill's count, the coordinator board's Needs you, the sidebar's
 /// question dot and the Q-tag pills, by the same rules the board's items use: written after the
 /// question was asked, not a quoted line, not a thread's report. Supersedes, in part, the
-/// SessionStatus 2026-10-20 rule (server/src/session_chat_open_questions.rs) that only a form's,
+/// SessionStatus 2026-10-20 rule (server/src/session_chat_open_questions/) that only a form's,
 /// a page's or queued answers, a withdrawal or the same tags asked again clear a question.
+///
+/// CDXC:SessionStatus 2026-12-31 WHY:
+/// A page with two open questions left the user's Inbox as answered, twice, and nobody had answered: its thread's report listed them ("- Q12: Which colour? I recommend blue."), and gxserver had put its `<ghostex-system>` note under the report, so the text no longer ended in the sender block that marks another agent's message. Whose message it is, and what it answers, is read without Ghostex's notes.
 pub fn said_in(message: &ChatMessage) -> Vec<String> {
     if crate::transcript::page_answers::is_unsent_or_failed(message) {
         return Vec::new();
     }
-    let text = prose_markdown(&message.blocks);
-    let (envelopes, _) = crate::transcript::page_answers::split_all_page_answers(&text);
+    let sent = prose_markdown(&message.blocks);
+    let text = crate::session::appended_notes::without_added_notes(&sent);
+    let from_agent = crate::transcript::turns::is_agent_conversation(message);
+    let (envelopes, around) = crate::transcript::page_answers::split_all_page_answers(&text);
     if !envelopes.is_empty() {
+        let all = envelopes.len();
         let user_envelopes: Vec<_> = envelopes
             .into_iter()
             .filter(|answers| !answers.outside)
             .collect();
-        return tags_answered_in_envelopes(&user_envelopes);
+        let mut tags = tags_answered_in_envelopes(&user_envelopes);
+        // Answers collected in the chat box go with a card's in one message, as pills under it
+        // (`questions/box_answers.rs`). Not when another agent passes such a message on.
+        if user_envelopes.len() == all && !from_agent {
+            tags.extend(crate::questions::answer_pills::answered_tags(&around));
+            tags.sort();
+            tags.dedup();
+        }
+        return tags;
     }
-    if !text.bytes().any(|byte| byte.is_ascii_digit())
-        || text.trim_start().starts_with('<')
-        || crate::transcript::agent_message::parse_inter_agent_message(&text).is_some()
+    if from_agent
+        || sent.trim_start().starts_with('<')
+        || !text.bytes().any(|byte| byte.is_ascii_digit())
     {
         return Vec::new();
     }
@@ -570,7 +580,7 @@ fn tags_answered_in_envelopes(
 ///
 /// CDXC:SessionStatus 2026-11-08 WHY:
 /// The coordinator's sidebar row and the floating button's list showed the pink asking dot with no ? pill in its chat. Its open question was Q1277, a one-click question asked on 2026-11-05 and answered then; 804a8118c (2026-11-07) moved a one-click question's asking line from the sub-bullet holding its links to the tagged bullet above, which changed the question's id, so the answer's envelope (sent under the old id) no longer matched and gxserver's sweep, which reads the whole transcript, counted it open again. The chat's pill missed it only because the reply was older than the rows it had loaded. An envelope's keys name the tags it answers, so they answer those tags as typed words do ([`Found::Said`]) whatever id the asker gets now.
-/// SEE-ALSO: transcript/inline_answers.rs (`asking_line`, `form_body`), server/src/session_chat_open_questions.rs (`Ledger::observe`, `SAVED_LEDGER_FORMAT`).
+/// SEE-ALSO: transcript/inline_answers.rs (`asking_line`, `form_body`), server/src/session_chat_open_questions/chat_ledger.rs (`Ledger::observe`, `SAVED_LEDGER_FORMAT`).
 fn tags_answered_in_envelope(answers: &Value) -> Vec<String> {
     use crate::transcript::question_forms::SKIPPED;
     let Some(values) = answers.as_object() else {
@@ -633,7 +643,7 @@ fn is_tag(word: &str) -> bool {
 /// (server/src/session_chat_history.rs), so the ? pill, a Q-tag link and Resources reach its card.
 ///
 /// CDXC:SessionChat 2026-11-02 WHY:
-/// The ? pill counted a question its click could not show: an agent that asks in a form and then keeps working (tool calls, then a last "done") ended its turn with the form among the folded work, so gxserver left it out of history pages and the snapshot until the fold opened, and the chat drew it inside the closed "Previous turn". The pill's jump and "Go to chat" then landed on a fold or on nothing. Such a reply now stays like an AskUserQuestion call and an image do, as summary mode already draws it in full (`turns::content_rows`).
+/// The ? pill counted a question its click could not show: an agent that asks in a form and then keeps working (tool calls, then a last "done") ended its turn with the form among the folded work, so gxserver left it out of history pages and the snapshot until the fold opened, and the chat drew it inside the closed "Previous turn". The pill's jump and "Go to chat" then landed on a fold or on nothing. Such a reply now stays like an AskUserQuestion call and an image do.
 /// SEE-ALSO: server/src/session_chat_history.rs (`Turn::push`), transcript/turns.rs (`partition_completed_work`).
 pub fn asks_questions(message: &ChatMessage) -> bool {
     message.role == ChatRole::Assistant
@@ -770,7 +780,7 @@ pub fn settle_askers(found: &[Found], answered: &[String]) -> Vec<Asker> {
 ///
 /// CDXC:SessionChat 2026-11-07 DECISION:
 /// User, of a one-click question (Q1652) the coordinator asked in two messages and the reader answered on the first copy, whose later copy still drew the ? chip, the open pill and a count: "why this showing as unanswered even tho i did answer". A tag answered anywhere is answered everywhere: every copy of it, in any message, earlier or later than the one answered, shows as answered, and the ? pill's count, "Previous question" and gxserver's sidebar count drop it. Refines the 2026-10-14 superseding rule for answers: asking a tag again still moves where it waits, but no longer reopens it once answered.
-/// SEE-ALSO: questions/inline_answers.rs `owner` (which copy a one-click pill follows), server/src/session_chat_open_questions.rs.
+/// SEE-ALSO: questions/inline_answers.rs `owner` (which copy a one-click pill follows), server/src/session_chat_open_questions/.
 pub fn share_answers(askers: &mut [Asker]) {
     // Each answered tag, ASCII-lowercased as `same_tag` compares: where it was answered and whether
     // it was skipped there.
@@ -1284,7 +1294,7 @@ fn link_line(line: &str, tags: &[QuestionTag], here: &[String], out: &mut String
 }
 
 /// What a Q-tag link's address ends with when the pill sits on the question it names, which a
-/// click answers in place instead of jumping (`questions/open_questions.rs`, `jump_to_tag`).
+/// click answers in place instead of jumping (`questions/open_questions/jumps.rs`, `jump_to_tag`).
 pub const HERE_SUFFIX: &str = ";here";
 
 /// Calls `line_fn` with each line of prose outside fenced code.
@@ -1556,6 +1566,39 @@ mod tests {
 
     fn user(id: &str, text: &str) -> crate::state::ChatRow {
         std::sync::Arc::new(user_message(id, text))
+    }
+
+    /// Collected in the chat box, a card's answers and tapped ones go in one message: the pills
+    /// under the card's answers must not stay open. A visitor's answers never answer for the reader.
+    #[test]
+    fn pills_under_a_cards_answers_answer_their_questions_too() {
+        const PAGE: &str = "0123456789abcdef0123456789abcdef";
+        let pills = "[Which side?](answering:Q1) Left\n[Merge it?](answering:Q2) Not yet";
+        let card = |by: &str| {
+            format!("<ghostex-page-answers page=\"{PAGE}\"{by} title=\"Launch\">\n{{\"Q3\": \"B\"}}\n</ghostex-page-answers>\n{pills}")
+        };
+        assert_eq!(said_in(&user_message("u1", &card(""))), ["Q1", "Q2", "Q3"]);
+        let visitor = card(" outside=\"true\" by=\"Sam\"");
+        let (read, _) = crate::transcript::page_answers::split_all_page_answers(&visitor);
+        assert!(read[0].outside);
+        assert!(said_in(&user_message("u2", &visitor)).is_empty());
+    }
+
+    /// Ghostex's note under the reader's own answer takes nothing from it, and nothing in the note
+    /// answers: a held message of another session is no answer of the reader's.
+    #[test]
+    fn a_note_under_the_readers_answer_leaves_it_an_answer() {
+        const PAGE: &str = "0123456789abcdef0123456789abcdef";
+        let held = "Q9: yes\n\nMessage from another agent\nAgent: Claude\nSession: Thread\nSession ID: G1\nAgent ID: claude\nAgent Session ID: x\nReply to: S1:P1:G1";
+        let held = crate::session::appended_notes::held_notes_note(&[held]).expect("a held note");
+        let noted = |text: &str, note: &str| {
+            let text = crate::session::appended_notes::with_system_notes(text, &[note]);
+            said_in(&user_message("u", &text))
+        };
+        assert_eq!(noted("Q12: yes", "- W1 now: waits"), ["Q12"]);
+        assert_eq!(noted("Q12: yes", &held), ["Q12"]);
+        let card = format!("<ghostex-page-answers page=\"{PAGE}\" title=\"Launch\">\n{{\"Q3\": \"B\"}}\n</ghostex-page-answers>\n[Merge it?](answering:Q2) Not yet");
+        assert_eq!(noted(&card, "- W1 now: waits"), ["Q2", "Q3"]);
     }
 
     /// A question answered in the reader's own words after it was asked is answered everywhere the

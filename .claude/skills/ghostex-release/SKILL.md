@@ -34,7 +34,9 @@ marked **(unverified)** were inferred and not confirmed from that evidence.
    Android + iOS TestFlight) between `<!-- ghostex-downloads:start/end -->`
    markers, then the CHANGELOG section. Later stages amend the release and
    regenerate that block from the live assets. A failed platform does not hold
-   back the others.
+   back the others. GitHub's **Latest** mark comes last: the stage that completes
+   the desktop (macOS, Windows and Linux, both architectures) sets it. Until then
+   `releases/latest` stays on the previous version.
 4. The macOS stage pushes `chore: release X.Y.Z` (author `github-actions[bot]`,
    changes `appcast.xml` only) to `main`. Releases do not touch Homebrew:
    Homebrew's autobump bot (BrewTestBot) opens the official
@@ -96,8 +98,8 @@ the `gh` checks in step 8 instead.
 When everything to ship is phone JavaScript (`apps/mobile/app`, React Native
 screens, copy, logic) and nothing on the desktop, gxserver or the CLI changed
 that users need, don't cut a release. `bun run release:ota` publishes main's
-phone JavaScript over the air to the apps phones already have, for Android and
-iOS on the production channel, and does nothing else: no desktop builds, no
+phone JavaScript over the air to the apps phones already have, for Android
+(the direct download and the Google Play app) and iOS on the production channel, and does nothing else: no desktop builds, no
 Sparkle appcast, no version bump, no CHANGELOG section, no tag and no GitHub
 release (user decision 2026-10-28, after 10.38.1 was cut as a full release
 only to get a phone JavaScript fix out).
@@ -117,10 +119,14 @@ only to get a phone JavaScript fix out).
 3. `bun run release:ota` runs `release:test`, checks the OTA secrets exist and
    dispatches `.github/workflows/release-mobile-ota.yml` with the checked commit.
    Watch it with `gh run watch`. The run refuses if main moved since the
-   dispatch. Options: `--platform android|ios` (one platform only), `--force`
+   dispatch. Options: `--platform android|android-play|ios` (`android` is both
+   Android apps, `android-play` only the Google Play one), `--force`
    (publish although nothing changed in the phone app), `--skip-local-tests`.
 4. Verify with `curl https://ota.ghostex.dev/v1/status/production/<platform>/<runtime>`:
-   its `createdAt` is the run's. Phones take it at their next launch or
+   its `createdAt` is the run's. Check three runtimes: the iPhone's, the direct
+   download's, and Google Play's (`playRuntime` in
+   `tooling/release-mobile/play-store/production.json`, platform `android`).
+   Phones take it at their next launch or
    foreground check; Settings › Updates shows it.
 5. Tell the coordinator's work items: `ghostex coordinator item delivered ota`
    (add `--coordinator <ref>` from a thread). It lists the items that waited on
@@ -137,9 +143,22 @@ not native: it rides in the update as WebAssembly, so a core-only change
 ships with `release:ota`.
 An update can't carry native code, so that change needs a full release
 (`release:actions`). The refusal lists the native files changed since the
-newest release tag. A runtime that was rolled back (`ota-publish.mjs
+newest release tag. Google Play has its own rule: its phones get the update only
+while `playRuntime` in `production.json` is this checkout's Play runtime.
+Otherwise the others still get theirs and the plan warns "Google Play phones get
+NO update": send a new Play version (step 8, "Google Play") or, if it is already
+there, commit its runtime. A runtime that was rolled back (`ota-publish.mjs
 rollback-to-embedded`) is still live: an OTA-only release replaces the rollback
 and says so.
+
+**Move the phone update card.** After a full release with a new phone runtime,
+once that release's apps are live in the App Store and as the Android download,
+set `IPHONE_UPDATES_SINCE` and `ANDROID_UPDATES_SINCE` in
+`apps/desktop/src/app/native_sidebar/phone_card.rs` to that release (only the
+platform whose runtime changed), and the version in the "From a phone" part of
+`server/src/ghostex_cli/guide/features.md`. It ships with the next computer
+release: the "Update Ghostex on your phone" card then reaches everyone whose
+app gets no more over-the-air updates.
 
 The workflow's `dry_run` input (Actions UI only) exports, checks and signs but
 uploads nothing. Publishing goes through
@@ -198,8 +217,8 @@ tree:
 3. Commit and push every sub-repo with pending work (`apps/mobile/app`,
    `.dependencies/zmx`, `.dependencies/wmx`, ...), each on its own branch as
    usual. Then commit their pointer bumps in Ghostex.
-4. Commit all pending Ghostex work, following AGENTS.md (formatting pass when
-   quiet, no dropped hunks), then `git pull --rebase` and `git push origin main`.
+4. Commit all pending Ghostex work, formatted, leaving out nothing and changing
+   nothing someone else wrote, then `git pull --rebase` and `git push origin main`.
    Other machines push to the same repo, so pull right before pushing.
 5. Clear what remains in `git status --porcelain --untracked-files=all`:
    - ` M .dependencies/code-server` with an **unchanged** pointer (no `+` in
@@ -283,6 +302,13 @@ House style, from 10.7.0 through 10.9.1:
   an item for it ("Linux gets everything from 10.7.0 in this release").
 - Don't show the section to the user first: write it, commit it, and release.
 
+A release with something new to show also gets `whats-new/X.Y.Z/` (pictures, one
+sentence for each, up to five lines of summary), which the What's New window shows
+after the update. `whats-new/README.md` has the format and the picture rules. It
+has to be in before the tag: each build carries the words, and the app fetches the
+pictures from the tag. A release with only fixes needs none; the window then shows
+its changelog.
+
 Before the prepare commit, make sure generated files are current and the
 typecheck passes. Run it after the section is in `CHANGELOG.md`, never
 before: its format check (oxfmt) wants a blank line after each `###` heading,
@@ -305,10 +331,10 @@ is line endings, it is a Windows artifact: restore that file and say so in the
 report (unverified whether Windows output is byte-identical to macOS output).
 
 Then set `"version": "X.Y.Z"` in `package.json`, and commit and push only
-these two files. This commit is the release point:
+these two files (and `whats-new/X.Y.Z/`, when there is one). This commit is the release point:
 
 ```bash
-git add package.json CHANGELOG.md
+git add package.json CHANGELOG.md whats-new
 git commit -m "chore: prepare X.Y.Z" -m "Co-Authored-By: <the attribution line from your instructions>"
 git pull --rebase && git push origin main
 git rev-parse HEAD        # record: the release point
@@ -333,7 +359,10 @@ page and the chat box, the Settings pages an extension hides (5.5: Shared
 Chats and Default Apps are hidden on a fresh home by design, so a release's
 smoke brief never lists them among the pages Settings shows), a model change
 on both, and (once their text lands) a phone step and a Windows and Linux
-pass. On a test server, Claude runs on one of the user's saved cswap accounts
+pass. **On m7-arch, `scripts/linux/screens-check.py` is required for every
+release** (step 8.1, user decision 2026-12-29): it runs the built Linux app on
+hidden Hyprland and KDE desktops with two screens and stops the release when a
+Live page or Settings opens out of sight. On a test server, Claude runs on one of the user's saved cswap accounts
 through `scripts/cswap-bridge.sh` (user decision 2026-12-08). It may restart the app itself. A
 crash or a typing failure **stops** the release (fix, rebuild, run every step
 again); every other failed step is a **warning** in the report, and a warning
@@ -390,6 +419,47 @@ concurrency group, so it never queues behind a real release. Example:
 the `release-linux-cef-component-arm64` artifact through
 `GHOSTEX_ON_DEMAND_BASE_URL` (`<base>/<downloadTag>/<asset>`), because the CEF
 asset is not on the components repository until a real run publishes it.
+
+`--hold-publish` is for a release somebody has to look at before anybody gets it. The run builds,
+signs and notarizes everything as usual and uploads the app's on-demand components, then every
+publish stage is skipped: no tag, no release, no Sparkle entry on main, no store, no AUR. Each
+platform's artifact is there as soon as its own build ends, so the Mac can be looked at while Windows
+still builds. When the looks are good and the whole run is green (publishing doesn't check `gates` and
+`linux_check` again), publish exactly those files, one stage after the other:
+
+```sh
+bun run release:actions:publish -- X.Y.Z --source-run-id <run> --stage android
+```
+
+Then `macos`, `linux`, `linux-arm64`, `windows-x64` and `windows-arm64`. Android goes first because it
+creates the release with the tag on exactly the commit the files were built from; `macos` as the first
+stage would put the tag on its own Sparkle commit. The macos stage moves main, so pull before the next
+stage. Use the script, not the form on GitHub, whose defaults are a prerelease without Sparkle. Nothing
+else goes onto main from the start of the held run until the last stage is done. The artifacts expire,
+so don't leave a held run lying. The phone's update that ends a normal run is skipped too; send it with
+the OTA-only release. A `--build-only` run can never be published.
+
+While one platform is still missing (15.1.0: Windows followed hours after the others):
+
+- **The download page has to work.** Right after the first stage, open all eight links of
+  `https://ghostex.dev/download/<platform>` (`windows-x64`, `windows-arm64`, `macos-arm64`,
+  `linux-appimage-x64`, `linux-appimage-arm64`, `linux-deb-x64`, `linux-rpm-x64`, `linux-tar-x64`)
+  and follow each to its file. A missing file falls back to `LAST_COMPLETE_VERSION` in
+  `src/routes/download/$platform.tsx` of `maddada/maddada-com`; raise it once a release is complete.
+- **Linux isn't offered the version yet,** because it asks `releases/latest`, which is marked only once
+  every desktop platform is out. macOS and Windows are, as soon as their own stage is through. If a
+  platform is given up for this version, mark it by hand with
+  `gh release edit vX.Y.Z --repo maddada/Ghostex --latest`, but never without Windows x64: Linux reads
+  the version from `releases.win-x64-stable.json`. Don't add that file by hand: Windows reads it too.
+  Mark it by hand as well when `release-amend-existing.yml` added the last missing platform: only the
+  publish stages set the mark.
+- **The README's Android link needs the APK on the Latest release.** The mark doesn't wait for Android,
+  so if the desktop is complete first, that link is dead until the Android stage is through.
+- **Look at the mark once after the second stage:** `gh api repos/maddada/Ghostex/releases/latest --jq .tag_name`
+  must still name the previous version.
+- **The publish command stops at the second stage** when `build/release-gpui/source-run-<run>/release-plan.json`
+  is still there from the first. Delete that one file before each stage. A `--dry-run` of every stage
+  before the first real one finds such things.
 
 The tag is created at the dispatched commit, which is HEAD at dispatch and not
 necessarily the prepare commit (v10.9.0 is at 9f8d3bb6e, two commits after
@@ -459,16 +529,11 @@ the release after 10.14.0; watch that one closely):
   every redispatch restores the same entry, so ask the user before deleting it
   (`gh cache delete <key> -R maddada/Ghostex`, key from the restore step's log),
   then redispatch; the next run builds and stores it fresh.
-- The macOS job builds GhosttyKit with `-Doptimize=ReleaseSafe` (releases
-  through 11.9.0 shipped a Debug kit; crash #653) and restores it from
-  `warm-ghosttykit-macos-arm64-zig0.17.1-releasesafe-<ghostty sha>`. The first
-  release after a Ghostty bump or a key change builds it with Zig in "Prepare
-  references and GhosttyKit" (a few minutes); the summary says hit or miss.
 - Each macOS run keeps a private symbol map, the Actions artifact
   `ghostex-symbols-X.Y.Z-macos-arm64-<build id>` (90 days, never on the
   release). The build id is the one a crash report prints. It holds
-  `ghostex-gpui.map` (ld64's link map: every function's address, GhosttyKit's
-  included) and a README on reading a frame against it:
+  `ghostex-gpui.map` (ld64's link map: every function's address, the C
+  libraries' included) and a README on reading a frame against it:
   `gh run download <run> -R maddada/Ghostex -n ghostex-symbols-…`. "Keep the
   symbol map of this build" only warns when no map matches the shipped binary;
   then nothing is uploaded, and the release goes on.
@@ -572,17 +637,23 @@ while any other exit `0` means only that a job changed state.
   and `*.nupkg` assets on the GitHub release (`windows-update-feed.mjs`).
 - **Android**: `ghostex-android.apk` on the GitHub release, built from the
   `apps/mobile/app` submodule at the dispatched commit.
+- **Phone runtimes**: when the release ships a new iPhone or Android runtime
+  (`ota-runtime-version.js`, below), replace the row in the table at the
+  top of `ai/phone-apps.md`. Every phone change is checked against that table
+  before it lands.
 - **Google Play: only when the Android native side changed** (user decision
   2026-12-17: "we shouldn't release all apk versions to play store, only when
   we have a change on the native side that needs new release on play store
   (since we do RN"). Play users get JavaScript changes over the air like every
-  other phone, so a new Play build is needed only when the Android runtime
+  other phone (since 2026-12-25, `tooling/release-mobile/ota-server/README.md`,
+  "The Google Play app"), so a new Play build is needed only when the Android runtime
   changed. The Play build is a separate workflow, "Release mobile Android to
   Google Play" (`release-mobile-android-play.yml`), which builds
   `ghostex-android-play.aab` without the self-updater. After every stable
-  release, compare the release's Android runtime
-  (`node apps/mobile/app/scripts/ota-runtime-version.js android` in the
-  released checkout) with `androidRuntime` in
+  release, compare the release's Play runtime
+  (`GHOSTEX_ANDROID_SELF_UPDATE=0 node apps/mobile/app/scripts/ota-runtime-version.js android`
+  in the released checkout; without the variable it prints the direct
+  download's, which is always different) with `playRuntime` in
   `tooling/release-mobile/play-store/production.json`, the last build on
   Play's production track:
   - **Same runtime**: skip Play and say so in the report in one line ("Play:
@@ -590,7 +661,11 @@ while any other exit `0` means only that a job changed state.
   - **Different runtime**: upload to production without asking:
     `gh workflow run release-mobile-android-play.yml --ref vX.Y.Z -f version=X.Y.Z -f track=production -f release_status=completed`,
     watch the run (its log ends "Committed: X.Y.Z is on the production track"),
-    then commit `production.json` with the new version and runtime. Google then
+    then commit the `production.json` its last step prints (also in the run's
+    summary). Until that is on main, Google Play phones get no updates. It has no
+    `liveVersion` yet: add it with the version once
+    `curl -s 'https://play.google.com/store/apps/details?id=io.ghostex&hl=en' | grep -oE '\[\[\["[0-9.]+"\]\]'`
+    prints it. Play phones offer a newer app only for `liveVersion`. Google then
     reviews it (Play Console > Publishing overview shows "Changes in review";
     managed publishing is off, so it goes live by itself once approved).
   Never send a stable release to the `internal` track only: until 17 Dec 2026
@@ -609,7 +684,7 @@ while any other exit `0` means only that a job changed state.
 - **AUR (`ghostex-bin`)**: automatic (user decision Q2160, 10 Nov 2026). The
   Linux x64 stage's publish job pushes the package as a co-maintainer a minute
   or two after it uploads the Linux assets (stable releases only, and only
-  when this release is the latest). It never fails or holds the release: the
+  when no newer release is out). It never fails or holds the release: the
   AUR steps continue on error and stop after 5 minutes. Don't push the AUR by
   hand during a release. After the release, check it:
   - `curl -s "https://aur.archlinux.org/rpc/v5/info?arg[]=ghostex-bin" | jq -r '.results[0].Version'`
@@ -730,6 +805,19 @@ must print `Serial : 0436C352E3CB5E9769206A31B40CE463`,
 `Timestamp Server Signature verification: ok` and `Succeeded`. Put the
 result for both architectures in the report. An unsigned or invalid file is a
 release defect: report it at once.
+
+### 8a. Website docs
+
+Merge the draft pull requests in `maddada/maddada-com` whose feature is in this
+release, deploy with `vp run deploy` in that repository, and check that each
+page loads at `https://ghostex.dev/docs/<section>/<page>`.
+
+### 8b. The small Mac installer, when it is wanted
+
+A second, smaller Mac download made from the release that is already out. It is no part of the release: a failure
+here changes nothing that is published, and the release is done without it. Start it only when the whole release run
+has finished. The steps (build and check, test, publish, `release:verify`) are in `ai/mac-installer.md`, "For each
+release". Never publish one that wasn't tested.
 
 ### 9. Announce in Discord #announcements
 

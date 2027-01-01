@@ -18,7 +18,7 @@ pub(super) fn is_clear_command(text: &str, images: &[String]) -> bool {
 /// the same folder, approvals, sandbox, profile and instructions the session started with, and each
 /// turn still names the model and effort picked in the chat. The new thread id reaches gxserver
 /// through the next activity sync, like a resume does. The chat's own title is kept.
-/// SEE-ALSO: server/src/server/session_clear_http.rs (the route), driver_claude.rs (Claude's own
+/// SEE-ALSO: server/src/server/session_clear_http.rs (the route), driver_claude/ (Claude's own
 /// `/clear` over stream-json needs nothing from the host).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start_new_thread(

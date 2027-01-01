@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 use ghostex_gx_cloud::http::ProviderError;
 use ghostex_gx_cloud::metadata::BoxMetadata;
 use ghostex_gx_cloud::provider::{ExecOutput, ProviderMachine, ProviderSnapshot};
-use ghostex_gx_cloud::{boat, instabox, local};
+use ghostex_gx_cloud::{agent37, agentbox, boat, instabox, local};
 use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
 
 use super::http::call;
 use super::local_provider;
+use crate::agentbox::run_boxes::Engine;
 use crate::paths::GxserverPaths;
 
 /// How long a create or resume may take before Ghostex gives up on it.
@@ -27,9 +28,22 @@ pub(super) struct Target {
 /// A provider with its key, ready to call.
 #[derive(Clone)]
 pub(super) enum Ops {
-    Local { home: PathBuf },
-    Instabox { key: String },
-    Boat { key: String },
+    Local {
+        home: PathBuf,
+    },
+    Instabox {
+        key: String,
+    },
+    Boat {
+        key: String,
+    },
+    Agent37 {
+        key: String,
+    },
+    /// Boxes for commands only (`runs/`).
+    AgentBox {
+        engine: Engine,
+    },
 }
 
 fn err(error: ProviderError) -> String {
@@ -56,8 +70,17 @@ impl Ops {
             CloudProviderId::Instabox => Ok(Ops::Instabox {
                 key: super::connect::provider_key(paths, provider)?,
             }),
+            CloudProviderId::Agent37 => Ok(Ops::Agent37 {
+                key: super::connect::provider_key(paths, provider)?,
+            }),
             CloudProviderId::Boat => Ok(Ops::Boat {
                 key: super::connect::provider_key(paths, provider)?,
+            }),
+            other if agentbox::is(other) => Ok(Ops::AgentBox {
+                engine: agentbox::place(other)
+                    .ok_or_else(|| "Say agentbox, or agentbox:<server>.".to_string())
+                    .and_then(|place| Engine::at(paths, &place))
+                    .map_err(crate::domain::DomainStateError::bad_request)?,
             }),
             CloudProviderId::Other(other) => Err(crate::domain::DomainStateError::bad_request(
                 format!("\"{other}\" is not a Cloud Box provider."),
@@ -69,7 +92,9 @@ impl Ops {
         match self {
             Ops::Local { .. } => CloudProviderId::Local,
             Ops::Instabox { .. } => CloudProviderId::Instabox,
+            Ops::Agent37 { .. } => CloudProviderId::Agent37,
             Ops::Boat { .. } => CloudProviderId::Boat,
+            Ops::AgentBox { .. } => CloudProviderId::Other(agentbox::PROVIDER.to_string()),
         }
     }
 
@@ -99,6 +124,11 @@ impl Ops {
                     }
                 }
             }
+            // Its boxes are never a session's.
+            Ops::AgentBox { .. } => Ok((Vec::new(), 0.0)),
+            Ops::Agent37 { key } => call(agent37::list(key), agent37::parse_list)
+                .map(|m| (m, 0.0))
+                .map_err(err),
             Ops::Boat { key } => {
                 let mut all = Vec::new();
                 let mut deleted = 0.0;
@@ -127,6 +157,9 @@ impl Ops {
             Ops::Local { home } => Ok(local_provider::find_container(home, &target.box_id)?
                 .as_ref()
                 .map(local_machine)),
+            Ops::AgentBox { engine } => Ok(engine
+                .state(&target.provider_box_id)?
+                .map(|state| agentbox_machine(&target.provider_box_id, &state))),
             Ops::Instabox { key } => match call(
                 instabox::get_machine_request(key, &target.provider_box_id),
                 instabox::parse_machine,
@@ -134,6 +167,14 @@ impl Ops {
                 Ok(machine) => Ok(Some(machine)),
                 Err(error) if gone(&error) => Ok(None),
                 Err(error) => Err(err(error)),
+            },
+            Ops::Agent37 { key } => match call(
+                agent37::get(key, &target.provider_box_id),
+                agent37::parse_machine,
+            ) {
+                Ok(m) => Ok(Some(m)),
+                Err(e) if gone(&e) => Ok(None),
+                Err(e) => Err(err(e)),
             },
             Ops::Boat { key } => match call(
                 boat::get_sandbox_request(key, &target.provider_box_id),
@@ -174,6 +215,9 @@ impl Ops {
                     local_provider::install_package(home, &meta.box_id, package)?;
                 }
                 Ok(id)
+            }
+            Ops::AgentBox { .. } => {
+                Err("An AgentBox box here runs commands only. For a chat in one, pick it under More providers in the new chat's Cloud Box picker.".to_string())
             }
             Ops::Instabox { key } => {
                 let operation = call(
@@ -216,6 +260,45 @@ impl Ops {
                 }
                 Ok(machine_id)
             }
+            Ops::Agent37 { key } => {
+                let size = ghostex_gx_cloud::prices::size_or_default(
+                    &CloudProviderId::Agent37,
+                    Some(size_id),
+                )
+                .ok_or("Unknown Agent 37 size.")?;
+                let request = agent37::create(
+                    key,
+                    meta,
+                    provider_snapshot_id,
+                    &size,
+                    idle_minutes.unwrap_or(30),
+                );
+                let created = call(request.clone(), agent37::parse_machine)
+                    .or_else(|e| {
+                        if e.status != 0 && !e.retryable {
+                            return Err(e);
+                        }
+                        // A lost reply can hide a billed instance. Reuse the same idempotency key.
+                        call(request, agent37::parse_machine).or_else(|e| {
+                            self.list()
+                                .ok()
+                                .and_then(|(machines, _)| {
+                                    machines.into_iter().find(|m| {
+                                        m.metadata.as_ref().is_some_and(|x| x.box_id == meta.box_id)
+                                    })
+                                })
+                                .ok_or(e)
+                        })
+                    })
+                    .map_err(err)?;
+                on_machine(&created.provider_box_id);
+                let target = Target {
+                    box_id: meta.box_id.clone(),
+                    provider_box_id: created.provider_box_id,
+                };
+                self.wait_running(&target)?;
+                Ok(target.provider_box_id)
+            }
             Ops::Boat { key } => {
                 let created = call(
                     boat::create_sandbox_request(
@@ -239,7 +322,11 @@ impl Ops {
         }
     }
 
-    fn wait_operation(&self, key: &str, mut operation: instabox::Operation) -> Result<(), String> {
+    pub(super) fn wait_operation(
+        &self,
+        key: &str,
+        mut operation: instabox::Operation,
+    ) -> Result<(), String> {
         let started = Instant::now();
         while !operation.is_done() {
             if started.elapsed() > MACHINE_WAIT {
@@ -264,7 +351,7 @@ impl Ops {
     }
 
     /// Polls until the box runs (Boat and `local`, whose calls answer before it is up).
-    fn wait_running(&self, target: &Target) -> Result<(), String> {
+    pub(super) fn wait_running(&self, target: &Target) -> Result<(), String> {
         let started = Instant::now();
         loop {
             match self.get(target)? {
@@ -293,6 +380,10 @@ impl Ops {
                 local_provider::start(home, &target.box_id)?;
                 self.wait_running(target)
             }
+            Ops::AgentBox { engine } => {
+                engine.start(&target.provider_box_id)?;
+                self.wait_running(target)
+            }
             Ops::Instabox { key } => {
                 let action = if *state == CloudBoxState::Paused {
                     "resume"
@@ -311,6 +402,14 @@ impl Ops {
                 .map_err(err)?;
                 self.wait_operation(key, operation)
             }
+            Ops::Agent37 { key } => {
+                call(
+                    agent37::action(key, &target.provider_box_id, "start"),
+                    agent37::read,
+                )
+                .map_err(err)?;
+                self.wait_running(target)
+            }
             Ops::Boat { key } => {
                 call(
                     boat::sandbox_action_request(key, &target.provider_box_id, "resume"),
@@ -326,6 +425,7 @@ impl Ops {
     pub(super) fn stop(&self, target: &Target) -> Result<(), String> {
         match self {
             Ops::Local { home } => local_provider::stop(home, &target.box_id),
+            Ops::AgentBox { engine } => engine.stop(&target.provider_box_id),
             Ops::Instabox { key } => {
                 let operation = call(
                     instabox::machine_action_request(
@@ -339,6 +439,12 @@ impl Ops {
                 .map_err(err)?;
                 self.wait_operation(key, operation)
             }
+            Ops::Agent37 { key } => call(
+                agent37::action(key, &target.provider_box_id, "stop"),
+                agent37::read,
+            )
+            .map(|_| ())
+            .map_err(err),
             Ops::Boat { key } => call(
                 boat::sandbox_action_request(key, &target.provider_box_id, "stop"),
                 |response| ghostex_gx_cloud::http::json_or_error(response, "Boat"),
@@ -356,6 +462,7 @@ impl Ops {
         };
         match self {
             Ops::Local { home } => local_provider::delete(home, &target.box_id),
+            Ops::AgentBox { engine } => engine.delete(&target.provider_box_id),
             Ops::Instabox { key } => gone_ok(call(
                 instabox::delete_machine_request(
                     key,
@@ -363,6 +470,10 @@ impl Ops {
                     &idempotency(&target.box_id, "delete"),
                 ),
                 |response| ghostex_gx_cloud::http::json_or_error(response, "Instabox"),
+            )),
+            Ops::Agent37 { key } => gone_ok(call(
+                agent37::action(key, &target.provider_box_id, "delete"),
+                agent37::read,
             )),
             Ops::Boat { key } => gone_ok(call(
                 boat::delete_sandbox_request(key, &target.provider_box_id),
@@ -381,9 +492,27 @@ impl Ops {
     ) -> Result<ExecOutput, String> {
         match self {
             Ops::Local { home } => local_provider::exec(home, &target.box_id, argv, stdin),
+            Ops::AgentBox { engine } => engine
+                .exec(
+                    &target.provider_box_id,
+                    argv,
+                    stdin.map(str::as_bytes),
+                    Duration::from_secs(timeout_seconds),
+                )
+                .map(|output| ExecOutput {
+                    exit_code: output.exit_code.map_or(-1, i64::from),
+                    stdout: output.stdout,
+                    stderr: output.stderr,
+                    timed_out: false,
+                }),
             Ops::Instabox { key } => call(
                 instabox::exec_request(key, &target.provider_box_id, argv, stdin, timeout_seconds),
                 instabox::parse_exec,
+            )
+            .map_err(err),
+            Ops::Agent37 { key } => call(
+                agent37::exec(key, &target.provider_box_id, argv, stdin, timeout_seconds),
+                agent37::parse_exec,
             )
             .map_err(err),
             Ops::Boat { key } => call(
@@ -403,12 +532,45 @@ impl Ops {
     ) -> Result<(), String> {
         match self {
             Ops::Local { home } => local_provider::write_file(home, &target.box_id, path, bytes),
+            Ops::AgentBox { engine } => {
+                let write = ["bash", "-c", "umask 077; cat >\"$1\"", "bash", path];
+                let output = engine.exec(
+                    &target.provider_box_id,
+                    &write,
+                    Some(bytes),
+                    Duration::from_secs(600),
+                )?;
+                output
+                    .success
+                    .then_some(())
+                    .ok_or_else(|| output.failure_message())
+            }
             Ops::Instabox { key } => call(
                 instabox::write_file_request(key, &target.provider_box_id, path, bytes.to_vec()),
                 |response| ghostex_gx_cloud::http::json_or_error(response, "Instabox"),
             )
             .map(|_| ())
             .map_err(err),
+            Ops::Agent37 { key } => {
+                let write = |request| call(request, agent37::parse_write).map(|_| ()).map_err(err);
+                let mut chunks = bytes.chunks(agent37::CHUNK_SIZE);
+                write(agent37::write(
+                    key,
+                    &target.provider_box_id,
+                    path,
+                    chunks.next().unwrap_or_default(),
+                ))?;
+                for chunk in chunks {
+                    write(agent37::write_chunk(
+                        key,
+                        &target.provider_box_id,
+                        path,
+                        chunk,
+                        true,
+                    ))?;
+                }
+                Ok(())
+            }
             Ops::Boat { key } => call(
                 boat::write_file_request(key, &target.provider_box_id, path, bytes),
                 |response| ghostex_gx_cloud::http::json_or_error(response, "Boat"),
@@ -439,6 +601,7 @@ impl Ops {
                     error: None,
                 })
             }
+            Ops::AgentBox { .. } => Err("AgentBox boxes can't be saved from Ghostex".to_string()),
             Ops::Instabox { key } => call(
                 instabox::create_snapshot_request(
                     key,
@@ -447,6 +610,11 @@ impl Ops {
                     &idempotency(snapshot_id, "snapshot"),
                 ),
                 instabox::parse_snapshot,
+            )
+            .map_err(err),
+            Ops::Agent37 { key } => call(
+                agent37::snapshot(key, &target.provider_box_id, snapshot_id),
+                agent37::parse_snapshot,
             )
             .map_err(err),
             Ops::Boat { key } => call(
@@ -470,9 +638,14 @@ impl Ops {
             Ops::Local { home } => {
                 return local_provider::snapshot_exists(home, provider_snapshot_id)
             }
+            Ops::AgentBox { .. } => return Ok(None),
             Ops::Instabox { key } => call(
                 instabox::get_snapshot_request(key, provider_snapshot_id),
                 instabox::parse_snapshot,
+            ),
+            Ops::Agent37 { key } => call(
+                agent37::template(key, provider_snapshot_id, false),
+                agent37::parse_snapshot,
             ),
             Ops::Boat { key } => call(
                 boat::get_snapshot_request(key, provider_snapshot_id),
@@ -491,6 +664,7 @@ impl Ops {
             Ops::Local { home } => {
                 return local_provider::delete_snapshot_image(home, provider_snapshot_id)
             }
+            Ops::AgentBox { .. } => return Ok(()),
             Ops::Instabox { key } => call(
                 instabox::delete_snapshot_request(
                     key,
@@ -498,6 +672,10 @@ impl Ops {
                     &idempotency(provider_snapshot_id, "delete"),
                 ),
                 |response| ghostex_gx_cloud::http::json_or_error(response, "Instabox"),
+            ),
+            Ops::Agent37 { key } => call(
+                agent37::template(key, provider_snapshot_id, true),
+                agent37::read,
             ),
             Ops::Boat { key } => call(
                 boat::delete_snapshot_request(key, provider_snapshot_id),
@@ -569,6 +747,29 @@ pub(super) fn instabox_limit_text(
         );
     }
     words.join(" ")
+}
+
+/// An AgentBox box as a provider machine, from Docker's word for its state.
+fn agentbox_machine(name: &str, state: &str) -> ProviderMachine {
+    ProviderMachine {
+        provider_box_id: name.to_string(),
+        state: match state {
+            "running" => CloudBoxState::Running,
+            "paused" => CloudBoxState::Paused,
+            "removing" => CloudBoxState::Deleting,
+            "dead" => CloudBoxState::Failed,
+            "restarting" => CloudBoxState::Booting,
+            _ => CloudBoxState::Stopped,
+        },
+        metadata: None,
+        created_at: None,
+        started_at: None,
+        stopped_at: None,
+        cost_month_usd: None,
+        size: None,
+        error: None,
+        operation_id: None,
+    }
 }
 
 /// A `local` container as a provider machine.

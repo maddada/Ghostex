@@ -142,6 +142,13 @@ pub fn offscreen_modifiers(
     flags
 }
 
+/// Strips Control and Alt flags from a Windows AltGr `CHAR` event so Blink inserts the translated
+/// character instead of treating Control as a shortcut modifier.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn offscreen_altgr_char_modifiers(modifiers: u32) -> u32 {
+    modifiers & !(EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN)
+}
+
 /// The drag operations a page may do with what is dragged onto it from outside (files).
 fn every_drag_operation() -> DragOperationsMask {
     cef::sys::cef_drag_operations_mask_t::DRAG_OPERATION_EVERY.into()
@@ -394,9 +401,15 @@ pub trait OffscreenPageInput {
         }
     }
 
-    /// An input method's text being composed (`text`, with the caret or selection at
-    /// `selection` in UTF-16 units inside it).
-    fn ime_set_composition(&self, text: &str, selection: Option<std::ops::Range<usize>>) {
+    /// An input method's text being composed (`text`, optionally replacing `replacement_range` in
+    /// UTF-16 document offsets, with the caret or selection at `selection` in UTF-16 units inside
+    /// `text`).
+    fn ime_set_composition(
+        &self,
+        text: &str,
+        replacement_range: Option<std::ops::Range<usize>>,
+        selection: Option<std::ops::Range<usize>>,
+    ) {
         let Some(host) = self.page_host() else {
             return;
         };
@@ -423,10 +436,7 @@ pub trait OffscreenPageInput {
             ..Default::default()
         };
         // An invalid replacement range (u32::MAX) replaces the current composition.
-        let replace = cef::Range {
-            from: u32::MAX,
-            to: u32::MAX,
-        };
+        let replace = cef_replacement_range(replacement_range);
         host.ime_set_composition(
             Some(&CefString::from(text)),
             Some(&[underline]),
@@ -435,15 +445,13 @@ pub trait OffscreenPageInput {
         );
     }
 
-    /// The input method's text is final.
-    fn ime_commit(&self, text: &str) {
+    /// The input method's text is final, optionally replacing `replacement_range` in UTF-16
+    /// document offsets (e.g. macOS Press-and-Hold replacing the base letter with an accented one).
+    fn ime_commit(&self, text: &str, replacement_range: Option<std::ops::Range<usize>>) {
         let Some(host) = self.page_host() else {
             return;
         };
-        let replace = cef::Range {
-            from: u32::MAX,
-            to: u32::MAX,
-        };
+        let replace = cef_replacement_range(replacement_range);
         host.ime_commit_text(Some(&CefString::from(text)), Some(&replace), 0);
     }
 
@@ -544,6 +552,21 @@ pub trait OffscreenPageInput {
         host.drag_source_ended_at(x, y, drag.operation);
         host.drag_source_system_drag_ended();
     }
+}
+
+/// Converts an optional UTF-16 replacement range to CEF's `Range` (`u32::MAX` means invalid /
+/// replace the current composition or selection).
+fn cef_replacement_range(range: Option<std::ops::Range<usize>>) -> cef::Range {
+    range.map_or(
+        cef::Range {
+            from: u32::MAX,
+            to: u32::MAX,
+        },
+        |range| cef::Range {
+            from: range.start as u32,
+            to: range.end as u32,
+        },
+    )
 }
 
 #[cfg(all(test, target_os = "macos"))]

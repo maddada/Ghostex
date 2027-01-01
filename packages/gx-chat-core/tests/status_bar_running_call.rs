@@ -1,9 +1,10 @@
-//! The status bar above the chat box names the running call only where the transcript leaves its
+//! The chat's status line names the running call only where the transcript leaves its
 //! words out (`extras/working_card.rs`): it follows the folds the reader opened or closed under
 //! every Agent work look, and keeps naming the call when a background task ends mid-call.
 
+use ghostex_gx_chat_core::extras::working_card::working_card;
 use ghostex_gx_chat_core::transcript::chat_look::ChatLookSettings;
-use ghostex_gx_chat_core::{ChatContext, ChatState};
+use ghostex_gx_chat_core::{ChatContext, ChatState, WorkingStrip};
 use ghostex_gx_protocol::{ChatMessage, TurnLifecycle, TurnLifecycleState};
 use serde_json::{json, Value};
 
@@ -193,25 +194,13 @@ fn default_follows_the_folds_the_reader_opened_or_closed() {
         Some("Build the project"),
         "a closed fold leaves the words to the bar"
     );
-    // Summary view: the running turn's Active work starts open and draws as Quiet View does, the
-    // calls folded behind the agent's sentence (2026-11-12, Q2767), so the bar names the call.
+    // Summary view draws the running turn as Normal does (2026-12-28, `reply_folds.rs`).
     let mut state = chat("default", running_turn());
+    items(&mut state, T0 + 6_500);
+    let normal = status_bar(&state);
     state.transcript_view.summary_mode = true;
-    let list = items(&mut state, T0 + 6_500);
-    assert_eq!(status_bar(&state).as_deref(), Some("Build the project"));
-    let summary = list
-        .iter()
-        .rev()
-        .find(|item| item["kind"] == "summary")
-        .and_then(|item| item["id"].as_str())
-        .expect("a summary turn")
-        .to_string();
-    report_folds(&mut state, &[], &[format!("active-work:{summary}")]);
-    assert_eq!(
-        status_bar(&state).as_deref(),
-        Some("Build the project"),
-        "a closed Active work leaves the words to the bar"
-    );
+    items(&mut state, T0 + 6_500);
+    assert_eq!(status_bar(&state), normal);
 }
 
 /// Agent work Quiet: a background command that ends while a foreground call still runs reaches the
@@ -230,4 +219,37 @@ fn a_background_task_ending_mid_call_keeps_the_running_call_named() {
             "{agent_work}"
         );
     }
+}
+
+#[test]
+fn a_live_thought_the_chat_already_has_is_not_said_twice() {
+    let thought = "I need both price lists side by side.";
+    let strip = |label: &str| WorkingStrip {
+        label: Some("Thinking\u{2026}".into()),
+        presentation: Some(json!({"kind": "cursor-thinking", "label": label})),
+        ..Default::default()
+    };
+    let mut state = chat("default", running_turn());
+    let said = |state: &ChatState, label: &str| {
+        let card = working_card(state, &strip(label), &[]);
+        (card.label, card.label_kind)
+    };
+    let word = Some("word".to_string());
+    assert_eq!(said(&state, thought), (Some(thought.into()), word));
+    let mut rows = running_turn();
+    let at = rows
+        .last()
+        .and_then(|row| row.timestamp)
+        .unwrap_or_default()
+        + 1_000;
+    rows.push(row(
+        "thought",
+        "reasoning",
+        at,
+        json!([{"type": "text", "text": thought}]),
+    ));
+    set_rows(&mut state, rows);
+    let (label, kind) = said(&state, "I need both price lists");
+    assert_ne!(label.as_deref(), Some("I need both price lists"));
+    assert_ne!(kind.as_deref(), Some("activity"));
 }

@@ -6,8 +6,8 @@
 //! server/src/server/route_http/workspaces.rs (the document and its routes),
 //! apps/desktop/src/app/workspace_windows/window_workspace.rs (saving it with the window).
 
-use ghostex_gx_core::MachineId;
 use ghostex_gx_core::protocol::{SidebarWorkspace, SidebarWorkspacesState};
+use ghostex_gx_core::{MachineId, ProjectKey};
 use serde_json::{Value, json};
 
 use super::rpc::gxserver_rpc_result_task;
@@ -165,6 +165,20 @@ impl GhostexGpuiApp {
         let project = loaded.project(project_id)?;
         (!project.every_workspace)
             .then(|| ghostex_gx_core::project_workspace_id(state, loaded, project).to_string())
+    }
+
+    /// The workspace of this computer that another computer's project is in, when the window shows
+    /// another one.
+    pub(crate) fn gx_store_foreign_workspace_of_remote_project(
+        &self,
+        project: &ProjectKey,
+    ) -> Option<String> {
+        let store = self.gx_store.core.presentation();
+        let inputs = &self.gx_store.sidebar_list.last_inputs;
+        let window = ghostex_gx_core::remote_window_workspace(store, inputs, &project.machine)?;
+        let loaded = store.loaded(&project.machine)?;
+        let of = window.project_workspace_id(loaded, loaded.project(&project.project_id)?);
+        (of != window.workspace_id).then(|| of.to_string())
     }
 
     /// The window that shows an existing project opened from outside (a folder or terminal from
@@ -341,7 +355,7 @@ impl GhostexGpuiApp {
             else {
                 continue;
             };
-            row["suffix"] = Value::from(label);
+            row["keyLabel"] = Value::from(label);
         }
         Some(menu)
     }
@@ -462,7 +476,7 @@ impl GhostexGpuiApp {
             .await;
             if let Err(message) = result {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Couldn't move the project",
                         &message,
@@ -494,7 +508,7 @@ impl GhostexGpuiApp {
             .await;
             if let Err(message) = result {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Couldn't move the machine",
                         &message,
@@ -531,7 +545,7 @@ impl GhostexGpuiApp {
             .await;
             if let Err(message) = result {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Couldn't move the project",
                         &message,
@@ -607,7 +621,7 @@ impl GhostexGpuiApp {
                     .map(str::to_string),
                 Err(message) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.dispatch_gpui_workspace_action_toast(
+                        this.dispatch_gpui_sidebar_toast(
                             "error",
                             "Couldn't create the workspace",
                             &message,
@@ -627,7 +641,7 @@ impl GhostexGpuiApp {
                 .await;
                 if let Err(message) = moved {
                     let _ = this.update(cx, |this, cx| {
-                        this.dispatch_gpui_workspace_action_toast(
+                        this.dispatch_gpui_sidebar_toast(
                             "error",
                             "Couldn't move the project",
                             &message,

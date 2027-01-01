@@ -41,32 +41,61 @@ fn heard() -> MutexGuard<'static, BTreeMap<String, Heard>> {
 }
 
 /// Whether an error says the other gxserver has no such endpoint: refused by its own list, not
-/// known at all, or left out of what an older approved pair may ask.
+/// known at all, or not taken by an older computer over an approved link.
 fn is_older(error: &str) -> bool {
     error.contains(super::READ_ENDPOINT)
         && (error.contains("can't use") || error.contains("No gxserver endpoint"))
         || error.contains("isn't available over a computer pair")
+        || crate::connected_computers::asks_for_update(error)
 }
 
-/// Asks one computer and keeps what it says. No answer keeps what it said last.
-async fn ask(state: Arc<AppState>, server_id: String, name: String) {
+/// Asks one computer and keeps what it says. No answer keeps its last reading, but not that it needs
+/// an update: it may be off now.
+#[crate::one_copy]
+async fn ask(state: Arc<AppState>, server_id: String, name: String, probe: bool) {
     let path = format!(
         "{}{}",
         crate::connected_computers::relay_base_url("", &server_id),
         super::READ_ENDPOINT
     );
+    let params = if probe {
+        json!({ "probe": true })
+    } else {
+        json!({})
+    };
     let answer = tokio::time::timeout(
         ANSWER_WITHIN,
-        crate::server::internal_rpc(&state, &path, json!({})),
+        crate::server::internal_rpc(&state, &path, params),
     )
     .await;
     let said = match answer {
         Ok(Ok(answer)) if answer["reading"].is_object() => Said::Reading(answer["reading"].clone()),
         Ok(Err(error)) if is_older(&error) => Said::OlderGhostex,
-        _ => return,
+        _ => {
+            let mut heard = heard();
+            if heard
+                .get(&server_id)
+                .is_some_and(|heard| matches!(heard.said, Said::OlderGhostex))
+            {
+                heard.remove(&server_id);
+            }
+            return;
+        }
     };
+    if let Said::Reading(reading) = &said {
+        crate::agent_controls::wake::remember(&state, &server_id, &name, reading);
+    }
     let at = now_ms();
     heard().insert(server_id, Heard { name, said, at });
+}
+
+/// Whether the computer answers now, an older Ghostex included.
+pub(crate) async fn answers(state: &Arc<AppState>, server_id: &str, name: &str) -> bool {
+    let since = now_ms();
+    ask(state.clone(), server_id.to_string(), name.to_string(), true).await;
+    heard()
+        .get(server_id)
+        .is_some_and(|heard| heard.at >= since)
 }
 
 /// Asks every connected computer agents may use, all at once.
@@ -77,6 +106,10 @@ async fn ask_all(state: &Arc<AppState>) {
         if computer.server_id == state.metadata.server_id
             || !computer.agent_access
             || computer.waiting_message().is_some()
+            || crate::connected_computers::relay_in_cooldown(
+                &computer.server_id,
+                super::READ_ENDPOINT,
+            )
         {
             continue;
         }
@@ -86,12 +119,15 @@ async fn ask_all(state: &Arc<AppState>) {
         {
             continue;
         }
-        asked.spawn(ask(state.clone(), computer.server_id, computer.name));
+        asked.spawn(ask(state.clone(), computer.server_id, computer.name, false));
     }
     while asked.join_next().await.is_some() {}
 }
 
 /// Asks one computer unless it said something in the last few seconds.
+///
+/// Called from the pre-start admission gate (`start.rs::relay_refusal`), so it probes even during
+/// background read cooldown to avoid stale or missing readings blocking or bypassing start rules.
 pub(super) async fn ask_if_old(state: &Arc<AppState>, server_id: &str) {
     let fresh = heard()
         .get(server_id)
@@ -102,6 +138,7 @@ pub(super) async fn ask_if_old(state: &Arc<AppState>, server_id: &str) {
             state.clone(),
             server_id.to_string(),
             name.unwrap_or_default(),
+            true,
         )
         .await;
     }
@@ -127,7 +164,7 @@ pub(super) fn seen_reading(reading: &Value) -> Seen {
     Seen::Reading {
         state: Use::from_word(reading["state"].as_str().unwrap_or_default()),
         since: reading["since"].as_i64(),
-        memory_free: reading["memoryFreeBytes"].as_u64().unwrap_or(0),
+        memory_free: reading["memoryFreeBytes"].as_u64(),
         storage_free: reading["storageFreeBytes"].as_u64(),
     }
 }

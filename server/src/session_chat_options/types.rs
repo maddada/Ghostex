@@ -4,11 +4,6 @@ use super::*;
 /// within the last ~6 lines; 15 leaves headroom for an on-screen picker.
 pub const SESSION_CHAT_OPTION_SCAN_LINES: usize = 15;
 
-/// Bounded transcript tail used to find the latest structured model record.
-/// Two maximum-sized chat records still leave room for the preceding
-/// assistant/turn-context metadata row.
-pub(super) const SESSION_CHAT_OPTION_TRANSCRIPT_SCAN_BYTES: u64 = 6 * 1024 * 1024;
-
 /// Detection spawns a process, so every trigger goes through a short cache.
 pub const SESSION_CHAT_OPTION_CACHE_TTL: Duration = Duration::from_secs(5);
 
@@ -184,7 +179,7 @@ pub struct SessionChatDetectedSelection {
     /// Session-local provider inventory supplied by agents with a model API.
     pub model_catalog: Option<Value>,
     /// A Native Claude chat's guess at the user's next message, until the next turn starts
-    /// (CDXC:SessionChat 2026-12-03 in acp/driver_claude.rs).
+    /// (CDXC:SessionChat 2026-12-03 in acp/driver_claude/launch.rs).
     pub prompt_suggestion: Option<String>,
     /// Claude's Ultracode switch as its input box shows it: `Some(true)` on, `Some(false)` off,
     /// `None` when no input box is on screen (asleep, a dialog, an approval, a turn running), which

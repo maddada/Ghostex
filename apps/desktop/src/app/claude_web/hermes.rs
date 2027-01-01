@@ -4,8 +4,12 @@ use gpui_component::h_flex;
 
 use super::place::WebPlace;
 use super::view::HERMES_WEB_URL;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::prelude::*;
 
 /// The one-use sign-in link `hermes webapp --no-open` prints, when `text` is exactly one: the local
 /// gateway's own address (`HERMES_WEB_URL`, so no other host or port), its launch path and a
@@ -27,30 +31,35 @@ impl GhostexGpuiApp {
     /// CDXC:Extensions 2026-12-13 WHY:
     /// Running Hermes Webapp can restart the user's gateway. Let the user launch it and supply the short-lived link explicitly. Keep the ticket out of the saved view definition.
     fn paste_hermes_launch_link(&mut self, cx: &mut gpui::Context<Self>) {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
-        let Some(link) = text.as_deref().and_then(hermes_launch_link) else {
-            self.dispatch_gpui_workspace_action_toast(
-                "warning",
-                "Copy a local Hermes sign-in link",
-                "Run hermes webapp --no-open and copy the one-use link for 127.0.0.1 on port 9120.",
-                cx,
-            );
-            return;
-        };
-        let slot = ProjectWorkareaCefSurfaceSlotKey::Extension(WebPlace::Hermes.view_id());
-        let Some(entry) = self.project_workarea_runtime_cef_surfaces.get(&slot) else {
-            self.dispatch_gpui_workspace_action_toast(
-                "warning",
-                "Hermes Web is still opening",
-                "Try pasting the link again in a moment.",
-                cx,
-            );
-            return;
-        };
-        entry
-            .surface
-            .update(cx, |surface, _| surface.load_url(link));
-        cx.notify();
+        let read = crate::app::helpers::clipboard_read::gpui_read_clipboard(cx, "hermesLaunchLink");
+        cx.spawn(async move |this, cx| {
+            let text = read.await.and_then(|item| item.text());
+            let _ = this.update(cx, |this, cx| {
+                let Some(link) = text.as_deref().and_then(hermes_launch_link) else {
+                    this.dispatch_gpui_workspace_action_toast(
+                        "warning",
+                        "Copy a local Hermes sign-in link",
+                        "Run hermes webapp --no-open and copy the one-use link for 127.0.0.1 on port 9120.",
+                        cx,
+                    );
+                    return;
+                };
+                let Some(entry) = this.web_place_page(WebPlace::Hermes) else {
+                    this.dispatch_gpui_workspace_action_toast(
+                        "warning",
+                        "Hermes Web is still opening",
+                        "Try pasting the link again in a moment.",
+                        cx,
+                    );
+                    return;
+                };
+                entry
+                    .surface
+                    .update(cx, |surface, _| surface.load_url(link));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The bar above the Hermes Web page: Hermes' logo and name, Paste sign-in link and the command

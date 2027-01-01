@@ -92,6 +92,8 @@ pub(crate) fn prepare_delete_worktree_project_plan(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    // Asked before the folder goes, not only when the project's row does.
+    crate::coordinator_move::check_removal(&db, &params.project_id, None)?;
     let projects = repository.list_projects()?;
     let worktree_project = repository.get_project(&params.project_id)?.ok_or_else(|| {
         DomainStateError::not_found(format!("Project {} does not exist.", params.project_id))
@@ -188,6 +190,8 @@ pub(crate) async fn delete_worktree_project_from_plan(
 /// Deletes a session folder: each repo's worktree (uncommitted files too: the dialog listed them
 /// per repo), the links and the folder, then each repo's branch and its remote branch when asked.
 /// A branch that will not go is a warning, as for a single worktree.
+///
+/// CDXC:MultiRepo 2026-12-24 WHY: the removal is forced, so nothing after this point protects uncommitted files. When git can't say what a repo holds (a damaged index, a repo too slow to answer), the dialog could not have listed it either, and the whole delete stops before the first repo goes, as it does for a single worktree.
 async fn delete_session_folder(
     state: &AppState,
     plan: &DeleteWorktreeProjectPlan,
@@ -200,6 +204,18 @@ async fn delete_session_folder(
     let remote_name = plan.params.remote_name.clone();
     let warnings = tokio::task::spawn_blocking(move || {
         let mut warnings: Vec<Value> = Vec::new();
+        if let Some(repo) = crate::multi_repo::session_folder::repo_states(&root, &record)
+            .into_iter()
+            .find(|repo| repo.uncommitted.is_none())
+        {
+            return Err(DomainStateError {
+                code: "changesUnreadable",
+                message: format!(
+                    "Couldn't check {} for uncommitted changes, so nothing was deleted. Make sure Git works in its folder, then try again.",
+                    repo.name
+                ),
+            });
+        }
         crate::multi_repo::session_folder::remove(&root, false, true)
             .map_err(DomainStateError::bad_request)?;
         for repo in &record.repos {
@@ -526,6 +542,7 @@ pub(crate) fn remove_worktree_project_row(
     crate::session_chat_queue::forget_session_chat_queue(&db, project_id, None)?;
     crate::chat_message_numbers::forget(&db, project_id, None);
     crate::chat_compactions::forget(&db, project_id, None);
+    crate::connectors::remove_project_connector_answers(&state.paths, project_id);
     crate::session_chat_queue_attachments::sweep(&state.paths, &db);
     Ok(project)
 }

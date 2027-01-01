@@ -5,7 +5,6 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
@@ -623,62 +622,44 @@ impl MuseActivityReporter {
         };
         let (tx, rx) = mpsc::channel::<()>();
         thread::spawn(move || {
-            let read_state = || {
-                let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                let front = s.pending.front().map(MusePending::to_pending_permission);
-                let act = if front.is_some() {
-                    "attention"
-                } else if s.working || s.is_compacting {
-                    "working"
-                } else {
-                    "idle"
-                };
-                let stop_err = (!s.working && !s.is_compacting && front.is_none())
-                    .then(|| s.last_error.clone())
-                    .flatten();
-                (
-                    act,
-                    s.native_session_id.clone(),
-                    s.transcript_path_string(),
-                    front,
-                    s.last_turn_interrupted,
-                    stop_err,
-                )
-            };
-            while rx.recv().is_ok() {
-                while rx.try_recv().is_ok() {}
-                let (act, sid, path, perm, interrupted, stop_err) = read_state();
-                let mut ok = ep.report_activity_with_error(
-                    "muse",
-                    act,
-                    sid.as_deref(),
-                    path.as_deref(),
-                    perm.as_ref(),
-                    interrupted,
-                    stop_err.as_deref(),
-                );
-                for delay_ms in [500u64, 1_000, 2_000] {
-                    if ok {
-                        break;
-                    }
-                    match rx.recv_timeout(Duration::from_millis(delay_ms)) {
-                        Ok(()) => break,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let (act, sid, path, perm, interrupted, stop_err) = read_state();
-                            ok = ep.report_activity_with_error(
-                                "muse",
-                                act,
-                                sid.as_deref(),
-                                path.as_deref(),
-                                perm.as_ref(),
-                                interrupted,
-                                stop_err.as_deref(),
-                            );
-                        }
-                    }
-                }
-            }
+            crate::acp::activity_report::deliver_reports(
+                &rx,
+                &crate::acp::activity_report::RETRY_DELAYS,
+                crate::acp::activity_report::newest,
+                |()| {
+                    let (act, sid, path, perm, interrupted, stop_err) = {
+                        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        let front = s.pending.front().map(MusePending::to_pending_permission);
+                        let act = if front.is_some() {
+                            "attention"
+                        } else if s.working || s.is_compacting {
+                            "working"
+                        } else {
+                            "idle"
+                        };
+                        let stop_err = (!s.working && !s.is_compacting && front.is_none())
+                            .then(|| s.last_error.clone())
+                            .flatten();
+                        (
+                            act,
+                            s.native_session_id.clone(),
+                            s.transcript_path_string(),
+                            front,
+                            s.last_turn_interrupted,
+                            stop_err,
+                        )
+                    };
+                    ep.report_activity_with_error(
+                        "muse",
+                        act,
+                        sid.as_deref(),
+                        path.as_deref(),
+                        perm.as_ref(),
+                        interrupted,
+                        stop_err.as_deref(),
+                    )
+                },
+            );
         });
         Self { tx: Some(tx) }
     }

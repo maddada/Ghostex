@@ -21,7 +21,8 @@ pub enum Action {
     NextTab,
     PrevTab,
     SelectTab(TileId, usize),
-    CloseTab(TileId, usize),
+    /// Named by its id: a click can come before the bar is drawn without the tab closed before it.
+    CloseTab(TileId, TabId),
     /// Closes the focused island's active tab, and the island with its last one.
     Close,
     CloseTile(TileId),
@@ -35,4 +36,6 @@ pub enum Action {
     /// By its place from the top.
     Lane(usize),
     LaneById(LaneId),
+    /// Takes a lane with nothing open out of the strip.
+    DropLane(LaneId),
 }

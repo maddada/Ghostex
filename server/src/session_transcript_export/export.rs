@@ -65,7 +65,7 @@ pub struct SessionTranscriptTurnCounts {
 pub fn count_session_transcript(
     request: &SessionTranscriptExportRequest<'_>,
 ) -> Result<SessionTranscriptTurnCounts, SessionTranscriptExportError> {
-    let loaded = load_transcript(request)?;
+    let loaded = load_transcript(request, crate::session_chat::DecodePictures::ExistingOnly)?;
     let parts = render_parts(&loaded.title, &loaded.transcript, loaded.selection);
     Ok(SessionTranscriptTurnCounts {
         turns: parts.turn_count(),
@@ -80,7 +80,7 @@ pub fn count_session_transcript(
 pub(crate) fn export_transcript_turn_prompts(
     request: &SessionTranscriptExportRequest<'_>,
 ) -> Result<Vec<String>, SessionTranscriptExportError> {
-    let loaded = load_transcript(request)?;
+    let loaded = load_transcript(request, crate::session_chat::DecodePictures::ExistingOnly)?;
     let parts = render_parts(&loaded.title, &loaded.transcript, loaded.selection);
     Ok(parts.prompts().to_vec())
 }
@@ -90,7 +90,7 @@ pub(crate) fn export_transcript_turn_prompts(
 pub(crate) fn extract_transcript_turns(
     request: &SessionTranscriptExportRequest<'_>,
 ) -> Result<Vec<(String, Option<String>)>, SessionTranscriptExportError> {
-    let loaded = load_transcript(request)?;
+    let loaded = load_transcript(request, crate::session_chat::DecodePictures::ExistingOnly)?;
     Ok(extract_turn_pairs(&loaded.transcript, loaded.selection))
 }
 
@@ -257,6 +257,7 @@ pub(super) fn cli_name_beside_family(agent: Option<&str>) -> Option<&'static str
 
 fn load_transcript<'a>(
     request: &SessionTranscriptExportRequest<'a>,
+    pictures: crate::session_chat::DecodePictures,
 ) -> Result<LoadedTranscript<'a>, SessionTranscriptExportError> {
     let agent = resolve_session_chat_transcript_agent(request.agent).ok_or_else(|| {
         SessionTranscriptExportError::UnsupportedAgent {
@@ -275,15 +276,32 @@ fn load_transcript<'a>(
         .agent_session_path
         .map(str::trim)
         .filter(|value| !value.is_empty());
+    let selection = request.selection.unwrap_or(&DEFAULT_SELECTION);
+    // A joined chat is more than its current agent's transcript (server/src/joined_chat/).
+    if let Some(path) = joined_chat_file(
+        agent,
+        agent_session_id,
+        agent_session_path,
+        request.session_id,
+    ) {
+        let rows =
+            crate::joined_chat::rows_with_pictures(agent, &path, true, pictures).map_err(|_| {
+                SessionTranscriptExportError::TranscriptUnreadable { path: path.clone() }
+            })?;
+        return load_chat_rows(request, agent, path, rows);
+    }
     if agent_session_id.is_none() && agent_session_path.is_none() {
         return Err(SessionTranscriptExportError::MissingSessionReference);
     }
 
-    let selection = request.selection.unwrap_or(&DEFAULT_SELECTION);
     let (source_path, mut transcript) = match selection.up_to_message_id.as_deref() {
-        Some(target_id) => {
-            load_transcript_up_to_message(agent, agent_session_id, agent_session_path, target_id)?
-        }
+        Some(target_id) => load_transcript_up_to_message(
+            agent,
+            agent_session_id,
+            agent_session_path,
+            target_id,
+            pictures,
+        )?,
         None => {
             let source_path =
                 resolve_export_transcript_path(agent, agent_session_id, agent_session_path)
@@ -296,7 +314,7 @@ fn load_transcript<'a>(
                     path: source_path.clone(),
                 }
             })?;
-            let transcript = parse_transcript(agent, &source_path, &lines);
+            let transcript = parse_transcript(agent, &source_path, &lines, pictures);
             (source_path, transcript)
         }
     };
@@ -327,6 +345,80 @@ fn load_transcript<'a>(
         selection,
         title,
     })
+}
+
+/// The file a joined chat's rows are read from: its current agent's transcript, or its saved
+/// history while that agent has not written anything. `None` for every other chat.
+fn joined_chat_file(
+    agent: SessionChatTranscriptAgent,
+    agent_session_id: Option<&str>,
+    agent_session_path: Option<&str>,
+    session_id: &str,
+) -> Option<PathBuf> {
+    if agent_session_id.is_some() || agent_session_path.is_some() {
+        if let Some(path) =
+            resolve_session_chat_transcript_path(agent, agent_session_id, agent_session_path)
+        {
+            return crate::joined_chat::registry::for_file(&path).map(|_| path);
+        }
+    }
+    crate::joined_chat::registry::history_of(session_id)
+}
+
+/// An export built from the chat's own rows instead of one agent's raw transcript.
+fn load_chat_rows<'a>(
+    request: &SessionTranscriptExportRequest<'a>,
+    agent: SessionChatTranscriptAgent,
+    source_path: PathBuf,
+    mut rows: Vec<crate::session_chat::SessionChatMessage>,
+) -> Result<LoadedTranscript<'a>, SessionTranscriptExportError> {
+    let selection = request.selection.unwrap_or(&DEFAULT_SELECTION);
+    if let Some(target_id) = selection.up_to_message_id.as_deref() {
+        let at = rows
+            .iter()
+            .position(|row| row.id == target_id)
+            .ok_or(SessionTranscriptExportError::MessageNotFound)?;
+        if !is_forkable_chat_message(&rows[at]) {
+            return Err(SessionTranscriptExportError::MessageNotForkable);
+        }
+        rows.truncate(at + 1);
+    }
+    let mut builder = TranscriptBuilder::new();
+    for row in rows {
+        parse_normalized_record(&mut builder, row);
+    }
+    let mut transcript = builder.finish();
+    transcript.meta.agent = agent;
+    transcript.meta.agent_name = cli_name_beside_family(request.agent);
+    transcript.meta.source_path = source_path.clone();
+    transcript.meta.agent_session_id = request.agent_session_id.map(str::to_string);
+    let has_conversation = transcript.entries.iter().any(|entry| {
+        entry.section != TranscriptExportSection::SessionMeta && selection.includes(entry.section)
+    });
+    if !has_conversation {
+        return Err(SessionTranscriptExportError::EmptyTranscript { path: source_path });
+    }
+    let title = export_title(request.session_title, &transcript);
+    Ok(LoadedTranscript {
+        agent,
+        source_path,
+        transcript,
+        selection,
+        title,
+    })
+}
+
+/// Writes the Markdown export of `rows`, a chat's own rows from the file `source_path`.
+pub(crate) fn export_chat_rows(
+    request: &SessionTranscriptExportRequest<'_>,
+    agent: SessionChatTranscriptAgent,
+    source_path: &Path,
+    rows: Vec<crate::session_chat::SessionChatMessage>,
+) -> Result<SessionTranscriptExportOutcome, SessionTranscriptExportError> {
+    write_export(
+        request,
+        load_chat_rows(request, agent, source_path.to_path_buf(), rows)?,
+    )
 }
 
 /// Decodes a single transcript line the same way chat view does, returning all messages produced
@@ -396,6 +488,7 @@ fn load_transcript_up_to_message(
     agent_session_id: Option<&str>,
     agent_session_path: Option<&str>,
     target_id: &str,
+    pictures: crate::session_chat::DecodePictures,
 ) -> Result<(PathBuf, ParsedTranscript), SessionTranscriptExportError> {
     // Grok's chat view follows live `updates.jsonl` (whose message ids are byte offsets into that
     // file), whereas whole-session export reads `chat_history.jsonl`. For a message-anchored fork,
@@ -446,7 +539,7 @@ fn load_transcript_up_to_message(
             }
         }
         combined.extend(kept_lines);
-        let transcript = parse_transcript(agent, &source_path, &combined);
+        let transcript = parse_transcript(agent, &source_path, &combined, pictures);
         return Ok((source_path, transcript));
     }
 
@@ -459,7 +552,7 @@ fn load_transcript_up_to_message(
                 truncate_file_lines_through_message(agent, &ancestor, target_id)?
             {
                 combined.extend(kept_lines);
-                let transcript = parse_transcript(agent, &ancestor, &combined);
+                let transcript = parse_transcript(agent, &ancestor, &combined, pictures);
                 return Ok((ancestor, transcript));
             }
             if let Some(ancestor_lines) = read_lines_lossy(&ancestor) {
@@ -478,13 +571,23 @@ static DEFAULT_SELECTION: std::sync::LazyLock<SessionTranscriptExportSelection> 
 pub fn export_session_transcript(
     request: &SessionTranscriptExportRequest<'_>,
 ) -> Result<SessionTranscriptExportOutcome, SessionTranscriptExportError> {
+    write_export(
+        request,
+        load_transcript(request, crate::session_chat::DecodePictures::Save)?,
+    )
+}
+
+fn write_export(
+    request: &SessionTranscriptExportRequest<'_>,
+    loaded: LoadedTranscript<'_>,
+) -> Result<SessionTranscriptExportOutcome, SessionTranscriptExportError> {
     let LoadedTranscript {
         agent,
         source_path,
         transcript,
         selection,
         title,
-    } = load_transcript(request)?;
+    } = loaded;
     let rendered_entries = transcript
         .entries
         .iter()

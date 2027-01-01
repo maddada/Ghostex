@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_chat/words_arrow.rs

@@ -117,6 +117,33 @@ pub(crate) fn record_send_recovery(
     persist(state, &entry);
 }
 
+/// How many of the screen's last lines a styled tail keeps, and how much of each.
+const STYLED_TAIL_LINES: usize = 20;
+const STYLED_TAIL_LINE_CHARS: usize = 2_000;
+
+/// The end of a styled capture with its colours, for a log line about an input box Ghostex read
+/// wrongly: GitHub #2347's example text could only be told from a draft by its colour, and the log
+/// had none.
+pub(crate) fn styled_screen_tail(screen: &str) -> Vec<String> {
+    let lines: Vec<&str> = screen
+        .lines()
+        .filter(|line| {
+            !crate::session_chat_options::strip_ansi_sgr(line)
+                .trim()
+                .is_empty()
+        })
+        .collect();
+    lines[lines.len().saturating_sub(STYLED_TAIL_LINES)..]
+        .iter()
+        .map(|line| {
+            line.trim_end()
+                .chars()
+                .take(STYLED_TAIL_LINE_CHARS)
+                .collect()
+        })
+        .collect()
+}
+
 /// A model change that failed or kept failing, with the reason and the terminal screen it met, so
 /// the red sidebar dot it raised can be explained from the log alone.
 pub(crate) async fn record_model_selection_failure(

@@ -1,5 +1,5 @@
 //! Keyboard zoom for the text of a file open in Files: Cmd+= / Cmd+- / Cmd+0 (Ctrl on Windows and
-//! Linux) step the saved `filesZoomPercent` (Settings > Interface > Default files zoom), the way
+//! Linux) step the saved `filesZoomPercent` (Settings > General > More size options > Files zoom), the way
 //! the chat's chords step its zoom (`native_chat/zoom.rs`).
 //!
 //! The zoom scales `ui_fonts::files_text_size()` and `files_line_number_size()`, so the Markdown

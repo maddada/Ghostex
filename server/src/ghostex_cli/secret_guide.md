@@ -1,9 +1,9 @@
 # Asking the user for a secret
 
-Ghostex shows the user a private card above the chat box; what they type goes
-to an owner-only file that your commands can read. In a coordinator worker
-thread, the card also forwards directly onto the coordinator's main chat so the
-user can answer it there without switching threads. The value never appears in
+Ghostex shows the user a private card at the top of the Pings in the chat's
+Inbox; what they type goes to an owner-only file that your commands can read. In
+a coordinator worker thread, the card also shows in the coordinator's Pings, so
+the user can answer it there without switching threads. The value never appears in
 the chat, the transcript or your context, as long as you never print it.
 
 ## Ask
@@ -25,6 +25,12 @@ The command waits for the answer and prints JSON:
 - `{"status":"saved","file":"<path>","keep":"…","next":"…"}`: the value is in
   that file (owner-only). The user picks how long it is kept on the card: no
   expiry (the default), 1 week or 1 month; `keep` and `next` say which.
+- `{"status":"replied","reply":"…","id":"…"}` with exit code 1: the user wrote
+  back instead ("where do I find this?", "use the old one"). Nothing is saved or
+  declined and the card is still open. Act on the reply. If you still need the
+  secret, run the same request again with the same `--label` to go on waiting on
+  that card, and answer their question in `--reason`: the card then shows the new
+  text. If you no longer need it, run `ghostex secret withdraw <id>`.
 - `{"status":"declined"|"timedOut"|"cancelled",…}` with exit code 1: the user
   chose not to, did not answer in time, or the request ended. After
   `declined`, do not ask again unless the user says so.
@@ -56,6 +62,23 @@ command's arguments where it would be printed, never write it into the
 project, a commit, a config file you did not mean to create, or the chat, and
 never repeat it in your reply. If a tool prints its credentials back, pipe its
 output through something that drops them.
+
+## What a saved secret is for
+
+Ghostex keeps your `--label` and `--reason` with the file for as long as it
+exists, so write them for someone who finds the file in a month: name the
+service, and say what the user wants it used for, in their words.
+
+- `ghostex secret about '<file>'`: what the secret in a file you were given is
+  for, when it was saved and in which chat.
+- `ghostex secret list`: all saved secrets. Yours and your coordinator's in
+  this project come with their file; for another one, ask with
+  `ghostex secret request`.
+- `ghostex secret describe '<file>' --label "…" --reason "…"`: names an older
+  file that has no name. One saved by a much older Ghostex can't be named and is
+  deleted soon: ask for it again with `ghostex secret request`.
+
+None of them shows a value.
 
 ## A sudo password
 

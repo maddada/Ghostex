@@ -3,13 +3,16 @@
 //! folder and follows it as a background clone (clone.rs).
 //!
 //! The folder is the one Add Project's clone starts in on that machine: Settings > Projects >
-//! Default projects folder on this computer, else the home folder; the home folder on another
+//! New projects go in on this computer, else the home folder; the home folder on another
 //! machine. The new folder is named after the repository, or `<name>-2` … `<name>-9` when that
 //! name is taken there.
 
 use serde_json::Value;
 
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::shared_settings;
 
 /// How many numbered names are tried after the repository's own.
 const FREE_NAME_TRIES: u32 = 9;
@@ -63,7 +66,7 @@ impl GhostexGpuiApp {
                 .gpui_remote_gxserver_request_target(&machine_id)
                 .is_none()
         {
-            self.dispatch_gpui_workspace_action_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "error",
                 &format!("{machine_name} isn't connected"),
                 "Connect it, then pick Clone on again.",
@@ -114,7 +117,7 @@ impl GhostexGpuiApp {
                     .chain((2..=FREE_NAME_TRIES + 1).map(|index| format!("{name}-{index}")))
                     .find(|candidate| !taken.contains(&candidate.to_lowercase()));
                 let Some(folder) = free else {
-                    app.dispatch_gpui_workspace_action_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "error",
                         "No free folder name",
                         &format!(

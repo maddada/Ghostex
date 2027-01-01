@@ -224,12 +224,8 @@ impl crate::GhostexGpuiApp {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let view = self
-            .native_chat_views
-            .iter()
-            .find(|(id, _)| id.0 == session)
-            .map(|(_, view)| view.clone());
-        if let Some(view) = view {
+        let session = crate::TerminalSessionId(session);
+        if let Some(view) = self.native_chat_view_for_shell_session(session) {
             view.update(cx, |view, cx| view.dictation_hotkey_step(false, window, cx));
         }
     }

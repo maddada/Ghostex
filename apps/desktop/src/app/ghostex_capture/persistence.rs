@@ -9,13 +9,25 @@ use serde::{Deserialize, Serialize};
 use super::model::DockEdge;
 use crate::app::helpers::ghostex_state_root;
 
-/// The icon's place on one screen, relative to that screen's top-left corner.
+/// The icon's place on one screen, relative to that screen's top-left corner, in its own points
+/// (app/window/screen_points.rs).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SavedPlacement {
     pub(crate) x: f32,
     pub(crate) y: f32,
     #[serde(default)]
     pub(crate) dock: Option<DockEdge>,
+}
+
+impl SavedPlacement {
+    /// The same spot in points of another size.
+    pub(crate) fn times(self, by: f32) -> Self {
+        Self {
+            x: self.x * by,
+            y: self.y * by,
+            ..self
+        }
+    }
 }
 
 /// The last area captured: the screen it was on and the box in points from that screen's corner.

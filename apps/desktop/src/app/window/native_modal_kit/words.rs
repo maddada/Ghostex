@@ -1,4 +1,4 @@
-//! Ghostex's own words in the language picked in Settings > Experience (`ghostex_i18n`).
+//! Ghostex's own words in the language picked in Settings > General (`ghostex_i18n`).
 //!
 //! CDXC:Languages 2026-12-03 WHY:
 //! The shared pieces that draw Ghostex's own words (Settings rows, sections, buttons and notes,
@@ -12,12 +12,18 @@ use gpui::SharedString;
 /// `text` in the current language, or `text` itself when it has no translation.
 pub(crate) fn tr_text(text: impl Into<SharedString>) -> SharedString {
     let text: SharedString = text.into();
-    match ghostex_i18n::language() {
+    let text = match ghostex_i18n::language() {
         ghostex_i18n::Language::English => text,
         language => match ghostex_i18n::lookup(language, text.as_ref()) {
             Some(translated) => SharedString::new_static(translated),
             None => text,
         },
+    };
+    // A hotkey written in the text draws as its icons (settings-catalog key_icons.rs).
+    if text.contains('+') {
+        crate::hotkey_label::text_with_key_icons(&text).into()
+    } else {
+        text
     }
 }
 

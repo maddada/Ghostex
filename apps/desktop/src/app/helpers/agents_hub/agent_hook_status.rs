@@ -12,8 +12,17 @@ use std::time::Duration;
 
 use gpui::{Hsla, rgb};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::cli_install::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+#[cfg(any(target_os = "windows", test))]
+use crate::app::helpers::project::open_target_scan::*;
+use crate::app::helpers::sidebar::command_id_helpers::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::helpers::sidebar::sidebar_defaults_types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::shared_settings;
 
 pub(crate) const GPUI_AGENT_HOOK_PRIORITY_STATUS_AGENT_IDS: [&str; 4] =
     ["codex", "claude", "opencode", "pi"];
@@ -338,9 +347,7 @@ pub(crate) fn gpui_is_probably_ghostex_command(path: &Path, command: &str) -> bo
 pub(crate) fn gpui_preferred_agent_interface_from_settings(
     settings: &serde_json::Map<String, serde_json::Value>,
 ) -> GpuiPreferredAgentInterface {
-    settings
-        .get("preferredAgentInterface")
-        .and_then(serde_json::Value::as_str)
+    ghostex_settings_catalog::agents_in_terminal::default_view(settings)
         .and_then(GpuiPreferredAgentInterface::from_str)
         .unwrap_or(GpuiPreferredAgentInterface::Chat)
 }
@@ -353,9 +360,7 @@ pub(crate) fn gpui_preferred_agent_interface_override_from_settings(
     settings: &serde_json::Map<String, serde_json::Value>,
     agent_id: &str,
 ) -> Option<GpuiPreferredAgentInterface> {
-    settings
-        .get("preferredAgentInterfaceOverrides")
-        .and_then(serde_json::Value::as_object)?
+    ghostex_settings_catalog::agents_in_terminal::view_overrides(settings)?
         .get(agent_id)
         .and_then(serde_json::Value::as_str)
         .and_then(GpuiPreferredAgentInterface::from_str)

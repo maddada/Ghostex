@@ -29,7 +29,7 @@ pub fn storage_check_command() -> Command {
     bun(["tooling/client-storage/check.mjs"])
 }
 
-/// The root gate: the storage lint, the generated Help files, the desktop's smallest text size (min_text_size.rs), the Annotate bundle's pinned commit, the coordinator version check, the root tsconfig, the release scripts and the formatting of
+/// The root gate: the storage lint, the generated Help files, the desktop's smallest text size (min_text_size.rs), times of day written past the shared formatter (clock_times.rs), the Annotate bundle's pinned commit, the coordinator version check, the length of AGENTS.md (agents_md.rs), the root tsconfig, the release scripts and the formatting of
 /// app-owned files. The format check runs in the background alongside the others and reports last.
 pub fn typecheck(args: &[String]) -> Res<i32> {
     no_arguments("typecheck", args)?;
@@ -40,9 +40,17 @@ pub fn typecheck(args: &[String]) -> Res<i32> {
     }
     crate::agentation::check_pinned()?;
     crate::coordinator_versions::check()?;
+    let rules = crate::agents_md::check()?;
+    if rules != 0 {
+        return Ok(rules);
+    }
     let floor = crate::min_text_size::check()?;
     if floor != 0 {
         return Ok(floor);
+    }
+    let times = crate::clock_times::check()?;
+    if times != 0 {
+        return Ok(times);
     }
     let code = steps(vec![
         storage_check_command(),
@@ -82,6 +90,7 @@ pub fn help_check(args: &[String]) -> Res<i32> {
 /// vitest over the repository; extra arguments go to vitest (a file filter, `--watch`, ...).
 pub fn test(args: &[String]) -> Res<i32> {
     let mut vitest = bun_x("vitest", ["run"]);
+    let _isolated = crate::test_env::isolate_command(&mut vitest)?;
     vitest.args(args);
     status_code(&mut vitest)
 }
@@ -267,6 +276,7 @@ pub fn web_test(args: &[String]) -> Res<i32> {
         bail!("web-test runs on macOS and Linux: on Windows the web crate's native build has no libghostty-vt (the desktop builds it there with Zig in apps/desktop/build.rs).");
     }
     let mut test = command("cargo");
+    let _isolated = crate::test_env::isolate_command(&mut test)?;
     test.current_dir(root().join("apps/gpui-web"))
         .args(["test", "--lib"])
         .args(args);
@@ -317,14 +327,30 @@ fn web_wasm_mode(name: &str, args: &[String]) -> Res<bool> {
     }
 }
 
-/// Compiles apps/gpui-web to wasm (building libghostty-vt for wasm first when missing) and runs wasm-bindgen into www/src/wasm.
+/// Compiles apps/gpui-web to wasm (building libghostty-vt for wasm first when missing or from another Ghostty pin) and runs wasm-bindgen into www/src/wasm.
 fn build_wasm(release: bool) -> Res {
     let web = root().join("apps/gpui-web");
     if cfg!(windows) {
         restore_windows_shared_source_links()?;
     }
     let prefix = web.join("target/libghostty-vt-wasm");
-    if !prefix.join("lib/libghostty-vt.a").exists() {
+    // Which Ghostty the archive was built from, pin and patches: an older one links, but answers differently.
+    let mut series: Vec<_> = fs::read_dir(root().join(".dependencies/ghostty-patches"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()?;
+    series.retain(|path| {
+        path.extension()
+            .is_none_or(|extension| extension == "patch")
+    });
+    series.sort();
+    let mut upstream = String::new();
+    for path in &series {
+        upstream += &fs::read_to_string(path)?;
+    }
+    let stamp = prefix.join("UPSTREAM");
+    if !prefix.join("lib/libghostty-vt.a").exists()
+        || fs::read_to_string(&stamp).ok().as_deref() != Some(upstream.as_str())
+    {
         let ghostty = root().join(".dependencies/ghostty");
         let zon = fs::read_to_string(ghostty.join("build.zig.zon"))?;
         let Some(version) = zig_zon_version(&zon) else {
@@ -346,6 +372,7 @@ fn build_wasm(release: bool) -> Res {
                 ])
                 .arg(&prefix),
         )?;
+        fs::write(&stamp, &upstream)?;
     }
     let mut cargo = Command::new("cargo");
     cargo

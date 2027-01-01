@@ -25,11 +25,38 @@ use gpui::WindowKind;
 use gpui::WindowOptions;
 use gpui_component::menu::PopupMenu;
 
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::window::titlebar_panels::*;
+use crate::app::window::titlebar_popup_chrome::*;
+use crate::prelude::*;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
+    /// Closes the dropdown hanging from the button being pressed, whichever dropdown that is: the
+    /// header's ⋯ also holds up Commit, Open and Share while their buttons are hidden, and the
+    /// sidebar's menu button the panels its rows open. `true` when it closed one, and the click
+    /// then opens nothing (window/menu_press.rs).
+    pub(crate) fn close_titlebar_popup_of_pressed_button(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        use crate::app::window::menu_press::{left_press, pressed_on};
+        let hangs_from_it = left_press()
+            && self
+                .titlebar_popup_menu
+                .as_ref()
+                .is_some_and(|state| pressed_on(state.trigger_bounds, window));
+        if hangs_from_it {
+            self.close_gpui_titlebar_popup(None, window, cx);
+        }
+        hangs_from_it
+    }
+
     /// CDXC:Titlebar 2026-09-14 DECISION:
     /// User: clicking another dropdown's trigger closes the current dropdown and opens the clicked dropdown in the same click.
     pub(crate) fn set_gpui_titlebar_popup_open(
@@ -45,10 +72,15 @@ impl GhostexGpuiApp {
             self.close_gpui_titlebar_popup(Some(kind), window, cx);
             return;
         }
-        if self.titlebar_popup_menu_open(kind) {
+        if self.titlebar_popup_menu_open(kind)
+            || self.close_titlebar_popup_of_pressed_button(window, cx)
+        {
             return;
         }
 
+        if matches!(kind, GpuiTitlebarPopupKind::HeaderMore) && self.header_more_has_commit() {
+            self.git_refresh_for_header_menu(cx);
+        }
         if let GpuiTitlebarPopupKind::AccountUsage(id) = kind
             && self.titlebar_accounts.iter().any(|row| {
                 row["titlebarKey"] == id.as_str()
@@ -87,7 +119,13 @@ impl GhostexGpuiApp {
                 .expect("context menu supplied before opening")
                 .content_width(window)
         } else {
-            titlebar_popup_menu_width(kind)
+            match kind {
+                GpuiTitlebarPopupKind::HeaderMore => self.header_more_popup_width(window),
+                GpuiTitlebarPopupKind::OpenTargets => {
+                    self.titlebar_open_targets_popup_width(window)
+                }
+                _ => titlebar_popup_menu_width(kind),
+            }
         };
         let popup_bounds = titlebar_popup_window_bounds_for_trigger_bounds(
             kind,
@@ -239,6 +277,7 @@ impl GhostexGpuiApp {
         let owner_window = self
             .main_window_handle
             .unwrap_or_else(|| gpui::Window::window_handle(window));
+        let picks = self.titlebar_menu_picks(kind);
         match cx.open_window(options, {
             let content = content.clone();
             move |popup_window, cx| {
@@ -260,6 +299,7 @@ impl GhostexGpuiApp {
                     owner_window,
                     kind,
                     content,
+                    picks,
                     popup_window,
                     cx,
                 )
@@ -410,6 +450,52 @@ impl GhostexGpuiApp {
         });
     }
 
+    /// Gives an open Notifications dropdown the size and place it would open with now: the zoom
+    /// keys and Settings' Scale change both while it is open. Called as the window draws.
+    pub(crate) fn fit_open_notifications_dropdown(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let kind = GpuiTitlebarPopupKind::Notifications;
+        let scale = crate::app::native_chat::zoom::chat_scale();
+        let bell = self.titlebar_notification_bell_bounds.get();
+        let Some(state) = self
+            .titlebar_popup_menu
+            .as_mut()
+            .filter(|state| state.kind == kind)
+        else {
+            self.notifications_dropdown_fitted = None;
+            return;
+        };
+        // The bell it hangs from grows with the sidebar.
+        if let Some(bell) = bell.filter(|bell| bell.intersects(&state.trigger_bounds)) {
+            state.trigger_bounds = bell;
+        }
+        let trigger_bounds = state.trigger_bounds;
+        let now = (scale, trigger_bounds);
+        let before = self.notifications_dropdown_fitted.replace(now);
+        if before.is_none_or(|before| before == now) {
+            return;
+        }
+        let bounds = titlebar_popup_window_bounds_for_trigger_bounds(
+            kind,
+            trigger_bounds,
+            self.titlebar_popup_content_height(kind),
+            titlebar_popup_menu_width(kind),
+            window,
+        );
+        let place = Bounds::new(bounds.origin - window.bounds().origin, bounds.size);
+        if self.place_titlebar_popup_in_window(kind, place, cx) {
+            return;
+        }
+        if let Some(popup) = self.titlebar_popup_window {
+            cx.defer(move |cx| {
+                let _ = popup.update(cx, |_, popup, _| popup.resize(bounds.size));
+            });
+        }
+    }
+
     pub(crate) fn close_gpui_titlebar_popup(
         &mut self,
         kind: Option<GpuiTitlebarPopupKind>,
@@ -510,6 +596,8 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.refresh_header_more_commit_row(window, cx);
+        self.refresh_island_button_menu(cx);
         if !self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Git) {
             return;
         }

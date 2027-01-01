@@ -32,28 +32,28 @@ pub(super) async fn route_prompts_http(
             )
         }
         "/api/scheduleDelayedSend" | "/api/cancelDelayedSend" | "/api/postponeDelayedSend" => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 handle_delayed_send_http(&state, endpoint.path, request_id, &body_json)
             })
             .await
         }
         "/api/savePinnedPrompt" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| repository.save_pinned_prompt(params),
+                body_json,
+                move |repository, _, params, _| repository.save_pinned_prompt(params),
             )
             .await
         }
         "/api/saveStashedPrompt" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let result = repository.save_stashed_prompt(params)?;
                     // A re-save of the same text (`created: false`) is not a new saved prompt.
                     if result.get("created").and_then(Value::as_bool) == Some(true) {
@@ -84,21 +84,21 @@ pub(super) async fn route_prompts_http(
         }
         "/api/listStashedPrompts" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| repository.list_stashed_prompts(params),
+                body_json,
+                move |repository, _, params, _| repository.list_stashed_prompts(params),
             )
             .await
         }
         "/api/deleteStashedPrompt" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let result = repository.delete_stashed_prompt(params)?;
                     if let Some((project_id, session_id)) = result
                         .get("projectId")
@@ -122,31 +122,31 @@ pub(super) async fn route_prompts_http(
         */
         "/api/saveStashedPromptTag" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| repository.save_stashed_prompt_tag(params),
+                body_json,
+                move |repository, _, params, _| repository.save_stashed_prompt_tag(params),
             )
             .await
         }
         "/api/deleteStashedPromptTag" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| repository.delete_stashed_prompt_tag(params),
+                body_json,
+                move |repository, _, params, _| repository.delete_stashed_prompt_tag(params),
             )
             .await
         }
         "/api/setStashedPromptTags" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| repository.set_stashed_prompt_tags(params),
+                body_json,
+                move |repository, _, params, _| repository.set_stashed_prompt_tags(params),
             )
             .await
         }
@@ -159,11 +159,11 @@ pub(super) async fn route_prompts_http(
         */
         "/api/saveSessionAgentNote" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let result = repository.save_session_agent_note(params)?;
                     /*
                     Delta targets come from the repository result (the canonical
@@ -198,11 +198,11 @@ pub(super) async fn route_prompts_http(
         }
         "/api/readSessionAgentNote" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| repository.read_session_agent_note(params),
+                body_json,
+                move |repository, _, params, _| repository.read_session_agent_note(params),
             )
             .await
         }
@@ -210,7 +210,7 @@ pub(super) async fn route_prompts_http(
         // and reports `prompt_find` `opened` itself (ghostex_cli/launchers.rs).
         "/api/searchAgentPrompts" => {
             // Scans every agent's prompt history on disk: off the async workers.
-            let response = crate::server::blocking_section(|| {
+            let response = crate::server::blocking_section(move || {
                 handle_search_agent_prompts_http(&state, endpoint.path, request_id, &body_json)
             })
             .await;
@@ -224,13 +224,13 @@ pub(super) async fn route_prompts_http(
             response
         }
         "/api/readAgentPromptText" => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 handle_read_agent_prompt_text_http(&state, endpoint.path, request_id, &body_json)
             })
             .await
         }
         "/api/toggleAgentPromptFavorite" => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 handle_toggle_agent_prompt_favorite_http(
                     &state,
                     endpoint.path,
@@ -241,7 +241,7 @@ pub(super) async fn route_prompts_http(
             .await
         }
         "/api/resolveAgentPromptLaunch" => {
-            let response = crate::server::blocking_section(|| {
+            let response = crate::server::blocking_section(move || {
                 handle_resolve_agent_prompt_launch_http(
                     &state,
                     endpoint.path,

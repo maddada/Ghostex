@@ -54,7 +54,8 @@ impl NativeChatView {
     /// the question card's row sizes (`choice_row`) with its number at the start, filled on the
     /// row the terminal highlights, the name on one line (whole on hover), a muted suffix and
     /// detail, and the row's stats and shortcut at the end. `answer` is `None` for the "More" row,
-    /// which `on_more` opens instead.
+    /// which `on_more` opens instead. `number_hidden` leaves the number's place empty while the
+    /// number keys do nothing (`number_keys_answer` in keyboard.rs).
     pub(super) fn dialog_choice(
         &self,
         id: String,
@@ -62,6 +63,7 @@ impl NativeChatView {
         shortcut: Option<String>,
         disabled: bool,
         regular_label: bool,
+        number_hidden: bool,
         answer: Option<Value>,
         on_more: Option<Box<dyn Fn(&mut Self, &mut Context<Self>)>>,
         p: &ChatAppearance,
@@ -106,7 +108,9 @@ impl NativeChatView {
                             .text_color(p.card_muted),
                     )
                 } else {
-                    badge.child(number.clone())
+                    badge
+                        .when(number_hidden, |badge| badge.invisible())
+                        .child(number.clone())
                 }
             });
         let suffix = text(choice, "suffix");

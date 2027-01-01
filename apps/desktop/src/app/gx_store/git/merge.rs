@@ -21,6 +21,7 @@ use super::review::GitReviewConfirm;
 use super::scope::GitScope;
 use super::toasts::{ToastOptions, new_toast_id};
 use crate::GhostexGpuiApp;
+use crate::app::gx_store::AskedFrom;
 
 const MERGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -174,6 +175,7 @@ impl GhostexGpuiApp {
         }
         let target = scope.remote.clone();
         let project_id = scope.project_id();
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let result = async {
                 if let Some(commit) = commit {
@@ -201,6 +203,7 @@ impl GhostexGpuiApp {
                     worktree_name.as_deref(),
                     agent_id.as_deref(),
                     delete_after,
+                    asked,
                     cx,
                 )
             });
@@ -231,6 +234,7 @@ impl GhostexGpuiApp {
         worktree_name: Option<&str>,
         agent_id: Option<&str>,
         delete_after: bool,
+        asked: AskedFrom,
         cx: &mut gpui::Context<Self>,
     ) -> Option<gpui::Task<()>> {
         let remote = scope.is_remote();
@@ -291,6 +295,7 @@ impl GhostexGpuiApp {
                     branch,
                     worktree_name,
                     agent_id,
+                    asked,
                     cx,
                 );
             }
@@ -387,6 +392,7 @@ impl GhostexGpuiApp {
     }
 
     /// `launchMergeConflictAgent`: a prompt agent on the parent project, resolving the conflicts.
+    #[allow(clippy::too_many_arguments)]
     fn git_start_merge_conflict_agent(
         &mut self,
         scope: &GitScope,
@@ -394,6 +400,7 @@ impl GhostexGpuiApp {
         branch: Option<&str>,
         worktree_name: Option<&str>,
         agent_id: Option<&str>,
+        asked: AskedFrom,
         cx: &mut gpui::Context<Self>,
     ) {
         let parent_key = ProjectKey {
@@ -421,6 +428,7 @@ impl GhostexGpuiApp {
                 title: Some(agent_workflow_title("Merge Conflicts")),
                 ..PromptAgentLaunch::default()
             },
+            asked,
             cx,
         )
         .detach();

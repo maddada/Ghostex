@@ -136,6 +136,17 @@ impl GhostexGpuiApp {
         let Ok(message) = serde_json::from_str::<serde_json::Value>(payload) else {
             return;
         };
+        // Dictation's Allow, on a card that says macOS blocks the microphone.
+        if message.get("type").and_then(serde_json::Value::as_str) == Some("allowMacPermission") {
+            if let Some(id) = message
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .and_then(ghostex_gx_protocol::mac_permissions::MacPermissionId::from_id)
+            {
+                self.allow_mac_permission_here(id, cx);
+            }
+            return;
+        }
         /*
         Composer option-pill failures post the shared app-toast request over
         this same shim. The chat surface's handler otherwise ignores anything
@@ -143,7 +154,7 @@ impl GhostexGpuiApp {
         would vanish instead of appearing in the workspace toast window.
         */
         if message.get("type").and_then(serde_json::Value::as_str) == Some("toast") {
-            // A chat's Undo toast (native_chat/work_cards.rs `sync_inbox_undo_toast`): its Undo
+            // A chat's Undo toast (native_chat/work_cards/header.rs `sync_inbox_undo_toast`): its Undo
             // runs in this session's chat view.
             if message
                 .get("chatUndo")
@@ -178,11 +189,16 @@ impl GhostexGpuiApp {
         // CDXC:Settings 2026-09-06 WHY: The chat bridge previously dropped Settings opens as unknown chat actions, so the account settings shortcut did nothing. Route this modal through the existing native modal owner.
         // CDXC:SessionChat 2026-09-06 WHY:
         // Transcript diagrams use the shared modal launcher; their expand requests must reach the native diagram window instead of being discarded as unknown chat actions.
-        // A page card's Export: this computer's gxserver builds the file and it is saved here
+        // A page card's Export or Send to Claude: this computer's gxserver builds the file and it is saved here
         // (visual_page_modal_lifecycle.rs `export_session_chat_visual_page`).
-        if message.get("type").and_then(serde_json::Value::as_str) == Some("exportVisualPage") {
+        let to_claude = match message.get("type").and_then(serde_json::Value::as_str) {
+            Some("exportVisualPage") => Some(false),
+            Some("sendVisualPageToClaude") => Some(true),
+            _ => None,
+        };
+        if let Some(to_claude) = to_claude {
             if let Some(url) = message.get("url").and_then(serde_json::Value::as_str) {
-                self.export_session_chat_visual_page(session_id, url, cx);
+                self.export_session_chat_visual_page(session_id, url, to_claude, cx);
             }
             return;
         }
@@ -198,6 +214,18 @@ impl GhostexGpuiApp {
                     session_id, url, external, window, cx,
                 );
             }
+            return;
+        }
+        // Import answers in the menu of a page's row (native_chat/work_cards/row_parts.rs).
+        if message.get("type").and_then(serde_json::Value::as_str) == Some("importPageAnswers") {
+            let remote = self
+                .remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(
+                    session_id,
+                ))
+                .and_then(|project| {
+                    self.gpui_remote_gxserver_request_target(&project.remote_machine_id)
+                });
+            self.import_answers_to_page(remote, cx);
             return;
         }
         if message.get("type").and_then(serde_json::Value::as_str) == Some("shareVisualPage") {
@@ -227,6 +255,7 @@ impl GhostexGpuiApp {
                         title,
                     },
                     remote,
+                    Some(gpui::Window::window_handle(window)),
                     cx,
                 );
             }
@@ -288,6 +317,35 @@ impl GhostexGpuiApp {
                 }),
                 cx,
             );
+            return;
+        }
+        // "Always use this view" in the chat's View menu (native_chat/actions.rs).
+        if action == crate::app::native_chat::actions::ALWAYS_USE_VIEW {
+            use ghostex_settings_catalog::new_chats_open_in::{SETTING_KEY, saved};
+            if let Some(view) = message.get("opensIn").and_then(serde_json::Value::as_str) {
+                self.handle_gpui_app_modal_update_settings_patch_message(
+                    &serde_json::json!({
+                        "patch": { SETTING_KEY: saved(view) },
+                        "source": "chat:view",
+                        "type": "updateSettingsPatch",
+                    }),
+                    cx,
+                );
+            }
+            return;
+        }
+        if action == "setNewChatTipsOpen" {
+            if let Some(open) = message.get("open").and_then(serde_json::Value::as_bool) {
+                self.handle_gpui_app_modal_update_settings_patch_message(
+                    &serde_json::json!({
+                        "patch": { "newChatTipsOpen": open },
+                        "source": "chat:newChatTips",
+                        "type": "updateSettingsPatch",
+                    }),
+                    cx,
+                );
+                cx.refresh_windows();
+            }
             return;
         }
         if action == "hideNewChatTips" {
@@ -386,10 +444,6 @@ impl GhostexGpuiApp {
             self.convert_coordinator_to_v2(session_id, cancel, cx);
             return;
         }
-        if action == "inboxCatchUpNext" {
-            self.go_on_inbox_tour(cx);
-            return;
-        }
         if action == "openCoordinatorV2Intro" {
             let busy_note = message
                 .get("busyNote")
@@ -404,47 +458,12 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // The coordinator board's view switch (native_chat/coordinator_board.rs): the Board pill
-        // opens that view until it is switched again, on every chat and every computer.
-        if action == "setCoordinatorBoardView" {
-            if let Some(view) = message
-                .get("view")
-                .and_then(serde_json::Value::as_str)
-                .filter(|view| matches!(*view, "list" | "columns"))
-            {
-                self.handle_gpui_app_modal_update_settings_patch_message(
-                    &serde_json::json!({
-                        "patch": { "coordinatorBoardView": view },
-                        "source": "chat:coordinatorBoard",
-                        "type": "updateSettingsPatch",
-                    }),
-                    cx,
-                );
-            }
+        if action == "answerOwnerAsk" {
+            self.answer_owner_ask_of_chat(session_id, &message, cx);
             return;
         }
-        // The columns the coordinator board's columns view keeps collapsed to their strip
-        // (native_chat/coordinator_board.rs `toggle_board_column`), on every chat and computer.
-        if action == "setCoordinatorBoardCollapsed" {
-            if let Some(columns) = message.get("columns").and_then(serde_json::Value::as_str) {
-                let columns: Vec<&str> = columns
-                    .split(',')
-                    .filter(|id| {
-                        matches!(
-                            *id,
-                            "needs" | "blocked" | "moving" | "hold" | "later" | "done"
-                        )
-                    })
-                    .collect();
-                self.handle_gpui_app_modal_update_settings_patch_message(
-                    &serde_json::json!({
-                        "patch": { "coordinatorBoardCollapsedColumns": columns.join(",") },
-                        "source": "chat:coordinatorBoard",
-                        "type": "updateSettingsPatch",
-                    }),
-                    cx,
-                );
-            }
+        if action == "skipPermissionsOnThisComputer" {
+            self.skip_permissions_on_this_computer(session_id, &message, cx);
             return;
         }
         // The offline-computer card (remote_conn/chat_computers.rs): a message to the chat's
@@ -479,6 +498,19 @@ impl GhostexGpuiApp {
                     self.close_hidden_visual_page(key, cx);
                 }
             }
+            return;
+        }
+        // Gx Air's details panel (native_chat/session_details/air.rs).
+        #[cfg(not(ghostex_web))]
+        if action == "nameAndFace" {
+            if let Some(group_id) = message.get("groupId").and_then(serde_json::Value::as_str) {
+                self.open_name_and_face(group_id, cx);
+            }
+            return;
+        }
+        #[cfg(not(ghostex_web))]
+        if action == "talk" {
+            self.gx_air_talk(session_id, window, cx);
             return;
         }
         // The working card's Links pill (native_chat/links_pill.rs) opens the session's links list.
@@ -755,9 +787,6 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        if self.receive_session_chat_image_save_action(session_id, action, &message, cx) {
-            return;
-        }
         /*
         CDXC:SessionChat 2026-08-03:
         Conversation links open in the app's own surfaces: a web URL goes to
@@ -786,7 +815,12 @@ impl GhostexGpuiApp {
             {
                 self.open_session_chat_visual_page(
                     session_id,
-                    &serde_json::json!({ "type": "open", "modal": "visualPage", "url": url }),
+                    &serde_json::json!({
+                        "type": "open",
+                        "modal": "visualPage",
+                        "url": url,
+                        "step": message["step"],
+                    }),
                     window,
                     cx,
                 );
@@ -800,6 +834,14 @@ impl GhostexGpuiApp {
                 window,
                 cx,
             );
+            return;
+        }
+        // Open in Slack on a link's menu: the click again, which may ask for the workspace.
+        if action == "openInSlack" {
+            if let Some(url) = message.get("url").and_then(serde_json::Value::as_str) {
+                crate::app::slack_links::ask_again(url);
+                self.open_session_chat_link(url, Some(session_id), false, false, window, cx);
+            }
             return;
         }
         // A "GBot added" card's Open settings (native_chat/gbot_card.rs): the bot's GBot Settings
@@ -838,7 +880,7 @@ impl GhostexGpuiApp {
             let local = machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
             if local
                 && !project_id.is_empty()
-                && self.open_native_automate_for_routine(&project_id, &routine_id, window, cx)
+                && self.open_native_automate_for_routine(None, &project_id, &routine_id, window, cx)
             {
                 return;
             }
@@ -902,6 +944,16 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // The where pill of a Ghostex AI chat: another computer's Ghostex AI, or this chat's own
+        // computer's (native_chat/where_pill.rs).
+        if action == "openGhostexAi" {
+            if let Some(machine_id) = message.get("machineId").and_then(serde_json::Value::as_str) {
+                let command =
+                    serde_json::json!({ "type": "chief", "op": "open", "machineId": machine_id });
+                self.run_native_sidebar_chief_command(&command, window, cx);
+            }
+            return;
+        }
         // The pill strip's Remote screen button (native_chat/remote_screen_pill.rs): the rail menu's
         // own open, whose window says why a screen can't open.
         if action == "openRemoteScreen" {
@@ -915,6 +967,12 @@ impl GhostexGpuiApp {
                 return;
             };
             self.locate_session_chat_file(session_id, path, cx);
+            return;
+        }
+        if action == "downloadFile" {
+            if let Some(path) = message.get("path").and_then(serde_json::Value::as_str) {
+                self.download_session_chat_file(session_id, path, near_folders(&message), cx);
+            }
             return;
         }
         if action == "openInBrowser" {
@@ -959,22 +1017,16 @@ impl GhostexGpuiApp {
                 Some(_) => return,
                 None => None,
             };
-            // Folders of files the chat's tool calls named (GitHub #1583,
-            // `transcript::touched_folders` in gx-chat-core).
-            let near: Vec<std::path::PathBuf> = message
-                .get("near")
-                .and_then(serde_json::Value::as_array)
-                .map(|folders| {
-                    folders
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(std::path::PathBuf::from)
-                        .collect()
-                })
-                .unwrap_or_default();
+            let near = near_folders(&message);
             self.open_session_chat_file_near(
                 session_id, path, line, column, view, near, window, cx,
             );
+            return;
+        }
+        // The chat goes on in its worktree. That comes by itself, not from a click in the chat, so
+        // the keyboard stays where the user has it.
+        if action == "openAgentSession" && message["inPlace"] == true {
+            self.select_session_chat_fork_branch(session_id, &message, cx);
             return;
         }
         // The chat surface is only interactive as a rendered pane's active
@@ -1067,26 +1119,22 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        if action == "handoffToModel" {
-            let text = |key: &str| {
-                message
-                    .get(key)
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::trim)
-            };
-            let (Some(provider), Some(model)) = (
-                text("provider").filter(|provider| !provider.is_empty()),
-                text("model").filter(|model| !model.is_empty()),
-            ) else {
-                return;
-            };
-            let _ = self.dispatch_gpui_workspace_terminal_handoff_to_model(
-                session_id,
-                provider,
-                model,
-                text("effort").unwrap_or_default(),
-                cx,
-            );
+        // The where pill's project and computer lists (gx_store/chat_move.rs).
+        if action == "moveChat" {
+            if let Some(session) = self.workspace_terminal_session_key(session_id) {
+                // Held until the answer: a chat that moved has closed its view by then.
+                let chat = self.native_chat_view_for_shell_session(session_id);
+                self.gx_store_move_chat(
+                    session,
+                    &message,
+                    move |_, answer, cx| {
+                        if let Some(chat) = chat {
+                            chat.update(cx, |chat, cx| chat.invoke(answer, cx));
+                        }
+                    },
+                    cx,
+                );
+            }
             return;
         }
         // CDXC:Coordinators 2026-10-08 WHY: a row of a coordinator's Threads panel opens that thread the way a fork branch opens, by focusing and revealing it in the sidebar; gxserver already resumed it when it was closed (server/src/server/coordinator_open_http.rs), so the action carries no lifecycleState and nothing is woken here. Supersedes the 2026-09-30 note that this host woke it.
@@ -1096,6 +1144,34 @@ impl GhostexGpuiApp {
             || action == "openAgentSession"
         {
             self.select_session_chat_fork_branch(session_id, &message, cx);
+            return;
+        }
+        if action == "backToInboxItem" {
+            self.back_to_inbox_item(&message, cx);
+            return;
+        }
+        // Sign in again on the card of a coordinator's thread on another computer than this one.
+        if action == "openAccountsSettings" {
+            let Some(session) = self.workspace_terminal_session_key(session_id) else {
+                return;
+            };
+            let (title, detail) = ghostex_gx_chat_core::extras::relayed_approvals::sign_in_there(
+                message["computer"].as_str().unwrap_or_default(),
+            );
+            self.open_accounts_of_thread_computer(
+                session.machine,
+                &message,
+                move |this, cx| {
+                    this.dispatch_gpui_app_modal_toast("warning", &title, &detail, cx);
+                },
+                cx,
+            );
+            return;
+        }
+        // A link to a project (gx_store/chat_follow.rs).
+        if action == "openProject" {
+            let id = |key: &str| message[key].as_str().unwrap_or_default();
+            self.gx_store_open_linked_project(id("serverId"), id("projectId"), cx);
             return;
         }
         // A coordinator's View playbook: the page its sidebar menu row opens
@@ -1196,4 +1272,16 @@ fn session_links_anchor(message: &serde_json::Value) -> Option<gpui::Bounds<gpui
         gpui::point(number("x")?, number("y")?),
         gpui::size(number("width")?, number("height")?),
     ))
+}
+
+/// Folders of files the chat's tool calls named (GitHub #1583, `transcript::touched_folders` in
+/// gx-chat-core), where a relative path is looked for too.
+fn near_folders(message: &serde_json::Value) -> Vec<std::path::PathBuf> {
+    let folders = message.get("near").and_then(serde_json::Value::as_array);
+    folders
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(std::path::PathBuf::from)
+        .collect()
 }

@@ -132,7 +132,20 @@ pub(super) fn clock(at: i64, context: &ChatContext) -> String {
         .to_string()
 }
 
-/// An open ask's buttons: its one-click answers, or Mark done for a task. Each records the answer
+/// Whether an ask with no answers is a question the user answers in words, not a step they do.
+///
+/// CDXC:Coordinators 2026-12-25 DECISION:
+/// User, of Inbox cards that asked something with only a Done button ("again another card that
+/// starts weird.. i dont get this issue"): Done is only for something the user does by hand, never
+/// the only answer to a question. A question with no choices (`--free-text`) has Reply alone.
+pub(crate) fn asks_a_question(title: &str) -> bool {
+    title
+        .trim()
+        .trim_end_matches(['"', '\'', ')', '*', '_', '`', ' '])
+        .ends_with(['?', '\u{ff1f}'])
+}
+
+/// An open ask's buttons: its one-click answers, or Done for a step the user does. Each records the answer
 /// with gxserver once and then tells the coordinator ("W3 Q2: Now"), as a board card's answer
 /// does (`coordinator_board::answer`).
 ///
@@ -167,6 +180,9 @@ fn ask_buttons(item: &Value, ask: &Value, key: &str, picked: Option<&str>) -> Ve
     };
     let answers = ask["answers"].as_array().cloned().unwrap_or_default();
     if answers.is_empty() {
+        if asks_a_question(text(ask, "text")) {
+            return Vec::new();
+        }
         return vec![button("Done", false)];
     }
     answers
@@ -211,8 +227,11 @@ pub(crate) fn done_answer_key(item: &Value) -> Option<String> {
         && text(item, "status") == "needs"
         && !asks_open
         && !thread_waiting
-        && !already_done)
-        .then(|| format!("work-done:{}", text(item, "ref")))
+        && !already_done
+        // An older gxserver's 24 hour reminder of a question: the question's own card reminds
+        // (server/src/coordinators/question_waits.rs).
+        && text(item, "escalatedAsk").is_empty())
+    .then(|| format!("work-done:{}", text(item, "ref")))
 }
 
 /// A Needs you item's Done button (`done_answer_key`), as an ask's answer buttons are built.
@@ -447,20 +466,25 @@ pub(crate) fn item_version_for_key(state: &ChatState, key: &str) -> String {
             .unwrap_or_default();
     }
     if let Some(rest) = key.strip_prefix("work-ask:") {
-        if let Some((reference, tag)) = rest.split_once(':') {
-            return work_of(state)
-                .and_then(|work| work["items"].as_array())
-                .and_then(|items| items.iter().find(|item| text(item, "ref") == reference))
-                .and_then(|item| item["asks"].as_array())
-                .and_then(|asks| {
-                    asks.iter()
-                        .find(|ask| text(ask, "tag") == tag && ask["open"] == true)
-                })
+        if rest.contains(':') {
+            return open_ask(state, key)
                 .map(|ask| text(ask, "askedAt").to_string())
                 .unwrap_or_default();
         }
     }
     String::new()
+}
+
+/// The open ask a `work-ask:W3:Q2` card key names.
+pub(crate) fn open_ask<'a>(state: &'a ChatState, key: &str) -> Option<&'a Value> {
+    let (reference, tag) = key.strip_prefix("work-ask:")?.split_once(':')?;
+    work_of(state)?["items"]
+        .as_array()?
+        .iter()
+        .find(|item| text(item, "ref") == reference)?["asks"]
+        .as_array()?
+        .iter()
+        .find(|ask| text(ask, "tag") == tag && ask["open"] == true)
 }
 
 /// Whether an open ask or to-do is snoozed now: gxserver's `snoozedUntil`, or a snooze/unsnooze
@@ -493,7 +517,7 @@ pub(crate) fn snoozed(ask: &Value, key: &str, state: &ChatState, now_ms: i64) ->
 /// Whether an open work ask or to-do is only a reminder: gxserver marked it `reminder: true`
 /// (Ghostex re-filed it, or its snooze ended), or a snooze on it ended by the clock before
 /// gxserver's next frame. Its row carries `reminder: true` and every Inbox draws a clock in place
-/// of its question or page mark (desktop work_cards.rs `row_mark`, phone WorkCards.tsx).
+/// of its question or page mark (desktop work_cards/look.rs `row_mark`, phone WorkCards.tsx).
 /// An Unsnooze sent from here brings a row back as it was, not as a reminder.
 ///
 /// CDXC:Coordinators 2026-12-07 DECISION:
@@ -615,7 +639,7 @@ pub(super) fn ask_card(
         "key": key,
         "item": reference,
         "ask": tag,
-        "label": "Dismissed",
+        "label": "Discarded",
     });
     // Mark answered in its ⋯ menu: answered in the chat box already, so it closes as a Reply
     // does, with words that say where (the CDXC:Coordinators 2026-11-16 DECISION on
@@ -639,7 +663,7 @@ pub(super) fn ask_card(
         "ref": reference,
         "title": text(ask, "text"),
         // Its longer explanation under the short title (`item ask --detail`), "" for none.
-        "body": crate::transcript::native_markdown::ask_markdown(text(ask, "detail")),
+        "body": crate::transcript::native_markdown::ask_markdown(&super::without_live_page_line(text(ask, "detail"))),
         "status": ask_status,
         "statusLabel": status_label(ask_status),
         "tag": tag,

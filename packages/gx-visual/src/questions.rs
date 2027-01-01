@@ -46,8 +46,8 @@ pub fn is_other_choice(value: &str) -> bool {
 }
 /// The answer a skipped question sends, whatever kind of question it is.
 ///
-/// CDXC:SessionChat 2026-10-16 DECISION:
-/// User: "i want a way to skip answering a question (maybe we send the agent something simple like "user skipped q155" ?? not sure u tell me about this one what's best options", then picked "Per-question Skip + Skip all", and later (2026-10-16): "i think we don't need a separate Skip option for each one of the question. if i send and that one is not answered consider it skipped". There is no Skip row on a question: Send answers sends the form with any question left blank marked skipped, and a "Skip all" button beside it sends at once with every question marked skipped and no notes, whatever was picked or typed (2026-10-20, user: "i picked an option for Q355 and then clicked on skip all but it went ahead and sent what i had picked.. this is wrong pls fix", superseding the earlier rule that answered questions keep their answers under Skip all). This supersedes the per-question Skip row the first choice had. The agent reads `"skipped"` under the question's key and moves on without asking again unless it blocks the work; a skipped question counts as answered, and its tag turns grey. Both buttons carry no keycap: Ctrl+Enter (Send answers) and Ctrl+Shift+Enter (Skip all) show in a quick tooltip, and Skip all wears Send's colours a shade darker (2026-10-16).
+/// CDXC:SessionChat 2026-12-24 DECISION:
+/// User: "i want a way to skip answering a question (maybe we send the agent something simple like "user skipped q155" ?? not sure u tell me about this one what's best options", then picked "Per-question Skip + Skip all", and later (2026-10-16): "i think we don't need a separate Skip option for each one of the question. if i send and that one is not answered consider it skipped". There is no Skip row on a question: Send answers sends the form with any question left blank marked skipped. The "Skip all" button that stood beside it is gone from Live pages and question forms, on the computer and the phone (2026-12-24, user: "let's please fully remove the "skip all" action i think it's useless. (for desktop and mobile)", and for the chat's forms "Remove it there too"). The agent reads `"skipped"` under the question's key and moves on without asking again unless it blocks the work; a skipped question counts as answered, and its tag turns grey. Send answers carries no keycap: Ctrl+Enter shows in a quick tooltip.
 pub const SKIPPED: &str = "skipped";
 /// How a question's note is keyed in the answers.
 pub const NOTE_SUFFIX: &str = " (note)";
@@ -57,6 +57,9 @@ pub const NOTES_KEY: &str = "Additional notes";
 
 const MAX_QUESTIONS: usize = 20;
 const MAX_CHOICES: usize = 26;
+
+/// What a form without a `title` is called.
+pub const DEFAULT_FORM_TITLE: &str = "Ghostex form";
 
 /// Whether a fence's language names a questions block.
 pub fn is_questions_language(language: &str) -> bool {
@@ -619,7 +622,7 @@ pub fn check_form(body: &str) -> (QuestionForm, Vec<String>) {
             id: id.clone(),
             title: Some(string(object.get("title")))
                 .filter(|title| !title.is_empty())
-                .unwrap_or_else(|| "Ghostex form".to_string()),
+                .unwrap_or_else(|| DEFAULT_FORM_TITLE.to_string()),
             submit: Some(string(object.get("submit")))
                 .filter(|label| !label.is_empty())
                 .unwrap_or_else(|| "Send answers".to_string()),
@@ -632,7 +635,7 @@ pub fn check_form(body: &str) -> (QuestionForm, Vec<String>) {
     };
     let form = read().unwrap_or_else(|error| QuestionForm {
         id: id.clone(),
-        title: "Ghostex form".to_string(),
+        title: DEFAULT_FORM_TITLE.to_string(),
         error,
         ..QuestionForm::default()
     });
@@ -860,7 +863,7 @@ fn valid_tag_word(tag: &str) -> bool {
         })
 }
 
-fn escape_title(title: &str) -> String {
+pub fn escape_title(title: &str) -> String {
     let mut escaped = String::with_capacity(title.len());
     for (at, character) in title.char_indices() {
         match character {

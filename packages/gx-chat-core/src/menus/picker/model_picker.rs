@@ -188,7 +188,8 @@ pub fn model_picker_provider(icon: Option<&str>) -> Option<ModelPickerProvider> 
         "cursor-cli" | "cursor" => Some(ModelPickerProvider::Cursor),
         "grok-build" | "grok" => Some(ModelPickerProvider::Grok),
         "antigravity-cli" | "antigravity" => Some(ModelPickerProvider::Antigravity),
-        "opencode" => Some(ModelPickerProvider::OpenCode),
+        // Neon Hub: it runs OpenCode, and `agent_tabs::offered_entries` narrows its rows.
+        "opencode" | "neon" | "neon-hub" => Some(ModelPickerProvider::OpenCode),
         "hermes-agent" => Some(ModelPickerProvider::Hermes),
         "pi" => Some(ModelPickerProvider::Pi),
         "omp" => Some(ModelPickerProvider::Omp),

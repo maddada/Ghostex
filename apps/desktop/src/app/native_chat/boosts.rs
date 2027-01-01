@@ -1,8 +1,7 @@
 //! Boosts in the chat (gx-chat-core `extras/boosts.rs` has the user's decisions and the rules): the
 //! Boost pill at the right of the pill strip; its menu, one 460px list in Show, Actions, Work and
 //! Custom sections with section chips and Edit at its bottom, and a preview card beside it; the
-//! one-time hint chip inside the composer's top-right corner on a new chat; the chat box Boost
-//! pills' hover, double click (expand into the prompt's text) and right-click menu (Expand, Edit
+//! chat box Boost pills' hover, double click (expand into the prompt's text) and right-click menu (Expand, Edit
 //! Boost, Remove); and Save as Boost. Editing is Settings > Boosts
 //! (window/settings_modal/tabs/boosts.rs), which the menu's Edit button, a pill's Edit Boost and
 //! Save as Boost open.
@@ -16,9 +15,6 @@
 //! before Links, and never folds into "+N" (it is the one way in). The preview is a panel of the
 //! menu one level down (option_menu's side panel, as the model menu's lists are), so it opens beside
 //! the menu on the side with room.
-//! CDXC:Boosts 2026-11-24 DECISION:
-//! The one-time Boost hint sits inside the composer at its top-right corner as a small dismissible
-//! chip with an x (`boost_hint_chip`), superseding the floating frosted callout window.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/boosts.rs, server/src/boosts.rs.
 
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
@@ -146,7 +142,7 @@ pub(super) fn boost_id(href: &str) -> Option<String> {
 
 /// How many lines `text` takes in a menu row.
 impl NativeChatView {
-    fn boosts(&self) -> Option<&Value> {
+    pub(super) fn boosts(&self) -> Option<&Value> {
         let boosts = &self.snapshot["boosts"];
         boosts.is_object().then_some(boosts)
     }
@@ -365,7 +361,7 @@ impl NativeChatView {
                 .h(px(super::chat_pills::PILL_HEIGHT * s))
                 .px(px(8.0 * s))
                 .py(px(2.0 * s))
-                .rounded_full()
+                .rounded(px(super::chat_pills::PILL_RADIUS * s))
                 .border(px(s))
                 .border_color(p.foreground.opacity(0.1))
                 .text_size(px(13.0 * s))
@@ -391,7 +387,14 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(p.card_muted),
                 )
-                .child(text(pill, "label"))
+                .children(self.band_label(
+                    super::pills_strip::SQUEEZE_BOOST,
+                    &text(pill, "label"),
+                    gpui::FontWeight::NORMAL,
+                    13.0,
+                    p,
+                    cx,
+                ))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.open_boost_menu(bounds.get(), window, cx);
@@ -410,153 +413,14 @@ impl NativeChatView {
         )
     }
 
-    /// The one-time Boost suggestion chip inside the composer's top-right corner: a small neutral
-    /// pill like the strip's Boosts pill, with sparkles, label, and an x.
-    ///
-    /// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Glow and colour: tone these down?" on the
-    /// UI consistency page ("New: Boosts chip: amber fill, amber border, amber text → neutral
-    /// chip"): the hint chip takes the strip pill's hairline, grey text and the one hover wash, no
-    /// gold. Boost chips inside sent messages keep their gold (CDXC:Boosts 2026-11-20 on `accent`). Clicking the chip opens Boosts and dismisses it; clicking
-    /// the x dismisses it. Reuses `boosts.hint` and `dismissBoostHint`.
-    pub(super) fn boost_hint_chip(
-        &self,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if self.collab_guest() || self.list.item_count() > 0 || self.pending_send {
-            return None;
-        }
-        let boosts = self.boosts()?;
-        let hint = &boosts["hint"];
-        if !boost_hint_visible(hint) {
-            return None;
-        }
-        let s = p.scale;
-        let tone = p.card_muted;
-        let wash = p
-            .foreground
-            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA);
-        let title = text(hint, "title");
-        let body = text(hint, "text");
-        let label = if !title.trim().is_empty() {
-            title.clone()
-        } else {
-            "Try Boosts".to_string()
-        };
-        let aria = if !body.trim().is_empty() {
-            format!("{label}. {body}")
-        } else {
-            label.clone()
-        };
-        let tip = if !body.trim().is_empty() {
-            body
-        } else {
-            "Open Boosts".to_string()
-        };
-        let chip_bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
-        let measured = chip_bounds.clone();
-        let pill_bounds = self.boost_pill_bounds.clone();
-        Some(
-            div()
-                .id("boost-hint-chip")
-                .relative()
-                .role(gpui::Role::Button)
-                .aria_label(aria)
-                .flex()
-                .items_center()
-                .flex_shrink_0()
-                .h(px(24.0 * s))
-                .gap(px(5.0 * s))
-                .pl(px(8.0 * s))
-                .pr(px(4.0 * s))
-                .rounded_full()
-                .border_1()
-                .border_color(p.foreground.opacity(0.1))
-                .text_size(px(12.0 * s))
-                .line_height(px(16.0 * s))
-                .font_weight(FontWeight::MEDIUM)
-                .whitespace_nowrap()
-                .text_color(tone)
-                .chat_cursor_pointer()
-                .hover(move |style| style.bg(wash))
-                .tooltip(move |window, cx| {
-                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
-                })
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
-                })
-                .child(
-                    svg()
-                        .path("titlebar/sparkles.svg")
-                        .size(px(13.0 * s))
-                        .flex_shrink_0()
-                        .text_color(tone),
-                )
-                .child(label)
-                .child(
-                    div()
-                        .id("boost-hint-chip-dismiss")
-                        .role(gpui::Role::Button)
-                        .aria_label("Dismiss Boosts hint")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(18.0 * s))
-                        .rounded_full()
-                        .text_color(tone)
-                        .hover(move |style| style.bg(wash))
-                        .child(
-                            svg()
-                                .path("titlebar/x.svg")
-                                .size(px(11.0 * s))
-                                .text_color(tone.opacity(0.8)),
-                        )
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation();
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.invoke(json!({"type": "dismissBoostHint"}), cx);
-                        })),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    let pill = pill_bounds.get();
-                    let anchor = if pill.size.width > px(0.0) {
-                        pill
-                    } else {
-                        chip_bounds.get()
-                    };
-                    this.open_boost_menu(anchor, window, cx);
-                }))
-                .child(
-                    canvas(
-                        move |bounds, _, _| {
-                            measured.set(bounds);
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// Opens (or shuts) the Boost menu against the pill, and reads the Boosts again: Settings may
-    /// have changed them since this chat opened. Opening it also dismisses the first-time hint.
+    /// have changed them since this chat opened.
     pub(super) fn open_boost_menu(
         &mut self,
         pill: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .boosts()
-            .is_some_and(|boosts| boost_hint_visible(&boosts["hint"]))
-        {
-            self.invoke(json!({"type": "dismissBoostHint"}), cx);
-        }
         self.boost_preview = None;
         self.boost_menu_closed();
         self.boost_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
@@ -1276,6 +1140,46 @@ impl NativeChatView {
         }
     }
 
+    /// Watches the chat's frame for the press that closes the chat box's right-click menu. Draw it
+    /// after `watch_presses`, which counts the presses.
+    ///
+    /// CDXC:SessionChat 2026-12-29 WHY: The text selected in the chat box has to stay selected and highlighted after a click beside its menu, as with a system menu and in every other text field (`layer_element` in window/text_field_menu.rs). So such a press only closes the menu, while a click on another menu's button still opens that one at once. It listens on the window because the chat box hides the chat's root from the pointer. A session pop-up on Linux tells the menu of no press, so the menu is closed here.
+    pub(super) fn watch_composer_menu_presses(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::Styled as _;
+        let chat = cx.weak_entity();
+        gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+                    if phase != gpui::DispatchPhase::Capture
+                        || event.button != gpui::MouseButton::Left
+                        || !bounds.contains(&event.position)
+                    {
+                        return;
+                    }
+                    let closes = chat.update(cx, |chat, cx| {
+                        if chat.chat_menu_is_open(COMPOSER_MENU_TRIGGER) {
+                            if let Some(menu) = chat.option_menu.clone() {
+                                // It tells the chat, which is busy here.
+                                cx.defer(move |cx| menu.update(cx, |menu, cx| menu.dismiss(cx)));
+                            }
+                            return true;
+                        }
+                        chat.menu_toggle.just_dismissed(COMPOSER_MENU_TRIGGER)
+                    });
+                    if closes.unwrap_or(false) {
+                        crate::app::window::menu_press::press_only_closes_menu(window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
     /// A pick of Cut, Copy, Paste or Select All in the chat box's right-click menu: the field's
     /// own action, dispatched from the field as a key binding or the system menu would.
     pub(super) fn composer_edit_command(
@@ -1302,12 +1206,6 @@ impl NativeChatView {
             focus.dispatch_action(action.as_ref(), window, cx);
         });
     }
-}
-
-/// Whether `hint` carries visible copy (`title` or `text`). Never draw an empty hint chip.
-pub(super) fn boost_hint_visible(hint: &Value) -> bool {
-    hint.is_object()
-        && (!text(hint, "title").trim().is_empty() || !text(hint, "text").trim().is_empty())
 }
 
 /// A small picture of what a Boost sends back, in the chat's own colours: shapes only, no words but
@@ -1686,18 +1584,28 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                 ),
             )
             .into_any_element(),
-        "balance" => div()
+        "balance" | "cloud" | "claude-cloud" => div()
             .size_full()
             .flex()
             .gap(px(6.0 * s))
             .p(px(7.0 * s))
             .children(
-                [
-                    ("Mac Studio", 0.78_f32, false),
-                    ("Linux box", 0.24_f32, true),
-                ]
+                match kind {
+                    "balance" => [
+                        ("Mac Studio", 0.78_f32, false, "Busy"),
+                        ("Linux box", 0.24_f32, true, "Next thread"),
+                    ],
+                    "claude-cloud" => [
+                        ("This computer", 0.24_f32, false, "Checks, report"),
+                        ("Claude's cloud", 0.78_f32, true, "Writes the code"),
+                    ],
+                    _ => [
+                        ("This computer", 0.12_f32, false, "Your agent"),
+                        ("Cloud box", 0.92_f32, true, "Builds, tests"),
+                    ],
+                }
                 .into_iter()
-                .map(|(name, load, pick)| {
+                .map(|(name, load, pick, state)| {
                     tile()
                         .when(pick, |tile| tile.border(px(s)).border_color(tone))
                         .child(small(name, p.foreground))
@@ -1716,10 +1624,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                                 ),
                         )
                         .child(div().flex_1())
-                        .child(small(
-                            if pick { "Next thread" } else { "Busy" },
-                            if pick { tone } else { p.card_muted },
-                        ))
+                        .child(small(state, if pick { tone } else { p.card_muted }))
                 }),
             )
             .into_any_element(),

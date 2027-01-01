@@ -1,6 +1,7 @@
 //! A Unified sidebar card: the project and the status on top, the title, then the branch, the pull
 //! request and the agent.
 
+use crate::app::native_sidebar::project_tile::project_icon_element;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -18,10 +19,9 @@ use super::pinned_drag::{PINNED_TARGET, pinned_scope};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::chrome_color;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
-use crate::app::native_sidebar::drag::{
-    SidebarDrag, SidebarDragPreview, SidebarDropTarget as _, drop_line,
-};
+use crate::app::native_sidebar::drag::{SidebarDrag, SidebarDragPreview, SidebarDropTarget as _};
 use crate::app::native_sidebar::drag_source::SidebarDragSource as _;
+use crate::app::native_sidebar::drop_lines::LineRow;
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
 use crate::app::native_sidebar::row_drag::{RowDragIdentity, RowDragPreview};
 use crate::app::native_sidebar::status::{self, FAILED_COLOR, QUESTION_COLOR, WORKING_COLOR};
@@ -90,7 +90,9 @@ pub(super) fn status_slot(
             }
         }
         (Some(UnifiedStatus::Approval), _) => Some(UnifiedStatus::Approval),
-        (_, Some(count)) if count > 0 && !card.row.is_worker() => Some(UnifiedStatus::Question),
+        (_, Some(count)) if count > 0 && !card.row.is_worker() && !card.row.muted => {
+            Some(UnifiedStatus::Question)
+        }
         (other, _) => other,
     }?;
     let scale = appearance.scale;
@@ -191,18 +193,12 @@ pub(super) fn repo_tile(
     show_icon: bool,
     dim: bool,
 ) -> AnyElement {
-    let tile = match card.repo_icon.clone().filter(|_| show_icon) {
-        Some(icon) => gpui::img(icon)
-            .size(px(16.0 * appearance.scale))
-            .flex_shrink_0()
-            .into_any_element(),
-        None => crate::app::native_sidebar::project_header::letter_tile(
-            &card.repo_label,
-            appearance.muted.opacity(0.12),
-            appearance.muted,
-            appearance.scale,
-        ),
-    };
+    let tile = project_icon_element(
+        card.repo_icon.as_ref().filter(|_| show_icon),
+        &card.repo_label,
+        appearance.light,
+        appearance.scale,
+    );
     if dim {
         div().opacity(0.5).child(tile).into_any_element()
     } else {
@@ -266,6 +262,7 @@ impl GhostexGpuiApp {
                 appearance: appearance.clone(),
                 width: px(0.0),
                 pointer_x: px(0.0),
+                count: 0,
             }),
             id: session_id.clone(),
             title: card.session.title().to_owned(),
@@ -274,6 +271,7 @@ impl GhostexGpuiApp {
             hint: Default::default(),
             // A local card kept the pinned drop it always had (`unified_pinned_drop_command` says
             // whether it takes it); a card of another computer that only drags to panes takes none.
+            selection: Default::default(),
             panes_only: !reorders
                 && !card
                     .row
@@ -344,6 +342,7 @@ impl GhostexGpuiApp {
                 return;
             };
             view.update(app, |this, cx| {
+                this.native_sidebar.hint_rows.note(&bounds_id, bounds);
                 if this.native_sidebar.session_card_bounds.get(&bounds_id) != Some(&bounds) {
                     this.native_sidebar
                         .session_card_bounds
@@ -375,16 +374,13 @@ impl GhostexGpuiApp {
                     return;
                 }
                 app.close_sidebar_extension_view(window, cx);
+                app.note_row_click(&session_id, modifiers.alt);
                 app.dispatch_native_sidebar_ui(
                     json!({"type": "selectSession", "sessionId": session_id, "mode": "focus"}),
                     cx,
                 );
                 let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
-                app.reveal_floating_sessions(cx);
-                // Option-click (Alt) opens it in its own window too (app/session_popup/).
-                if modifiers.alt {
-                    app.open_session_popup_for_row(&session_id, cx);
-                }
+                app.reveal_opened_session(&session_id, cx);
             }),
         )
         .on_mouse_down(
@@ -460,11 +456,17 @@ impl GhostexGpuiApp {
         let project = crate::app::screenshot_mode::masked_string(card.repo_label.clone());
         let one_line = one_line_cards(hud);
         let title_line_only = card.in_group || one_line;
+        // What is being done to the chat now takes the slot, also under the pointer that asked.
+        let work = card.row.work_in_progress;
         // The strip of the Unified sidebar, or the status when the user turned every button off.
-        let strip = hovered
+        let strip = (hovered && work.is_none())
             .then(|| self.render_unified_card_strip(card, appearance, cx))
             .flatten();
-        let right: AnyElement = if let Some(strip) = strip {
+        let right: AnyElement = if let Some(work) = work {
+            crate::app::native_sidebar::sessions::session_time_label(work.label(), false, scale)
+                .flex_shrink_0()
+                .into_any_element()
+        } else if let Some(strip) = strip {
             strip
         } else {
             super::threads::folded_slot(card, appearance)
@@ -492,7 +494,11 @@ impl GhostexGpuiApp {
                     card.row.is_coordinator,
                 )
             })
-            .and_then(|work| work.pull_request.as_ref());
+            .and_then(|work| work.pull_request.as_ref())
+            .filter(|pull_request| {
+                self.native_session_links_display()
+                    .shows_card_pull_request(&pull_request.state)
+            });
         let pull_request_badge = || {
             pull_request.map(|pull_request| {
                 let color: Hsla = match pull_request.state.as_str() {
@@ -556,10 +562,15 @@ impl GhostexGpuiApp {
         User: "the dot that indicates working/status is shifted to the left a bit and not center aligned with the icon below it". The agent icon sits in the status dot's own slot (`status::STATUS_SLOT_WIDTH`, centred), so the card's right column has one fixed width and every dot, a question's overlapped pair included, is centred over the agent icon, whatever the timer to its left says. Since 2026-11-11 a coordinator card's hat sits at the card's start (CDXC:Sidebar 2026-11-11 in gx-core unified_sidebar/tree.rs), so its slot shows the agent's own logo, like every other card.
         */
         let coordinator = crate::app::native_sidebar::threads::is_coordinator(session);
-        let lead_fold = (!coordinator)
+        let from_ghostex_ai = crate::app::native_sidebar::gbots_rows::opened_by_ghostex_ai(session);
+        // A GBot's own chat has no crown (icons.rs), and its agent's logo already ends the card, so
+        // like a Lead it starts with the fold chevron while it has threads, else with its title.
+        let plain_bot_chat =
+            crate::app::native_sidebar::gbots_rows::is_gbots_chat(session) && !from_ghostex_ai;
+        let crownless_fold = (!coordinator || plain_bot_chat)
             .then(|| crate::app::native_sidebar::threads::coordinator_fold_state(session))
             .flatten();
-        let has_identity = coordinator || lead_fold.is_some();
+        let has_identity = (coordinator && !plain_bot_chat) || crownless_fold.is_some();
         let agent = || {
             div()
                 .w(px(status::STATUS_SLOT_WIDTH * scale))
@@ -570,9 +581,14 @@ impl GhostexGpuiApp {
                 .child(if coordinator {
                     crate::app::native_sidebar::icons::session_agent_logo(session, hud, appearance)
                 } else {
-                    crate::app::native_sidebar::icons::session_icon(
+                    let icon = crate::app::native_sidebar::icons::session_icon(
                         session, hud, appearance, false, false,
-                    )
+                    );
+                    // One with a mark before its title turns there.
+                    match has_identity {
+                        true => icon,
+                        false => self.icon_or_waiting(session, icon, appearance),
+                    }
                 })
         };
         let title_color = if needs_you || focused {
@@ -586,6 +602,7 @@ impl GhostexGpuiApp {
             self.session_computer_name(session)
                 .map(|name| format!("On {name}")),
             card.row.menu_facts.branch.clone(),
+            from_ghostex_ai.then(|| ghostex_i18n::tr("Opened by Ghostex AI").to_string()),
         ]
         .into_iter()
         .flatten()
@@ -649,29 +666,30 @@ impl GhostexGpuiApp {
                     .h(px(CARD_TITLE_LINE * scale))
                     .gap(px(6.0 * scale))
                     // The Project sidebar's hat for coordinators (turns into the fold chevron on
-                    // hover), or the fold chevron for a Lead with linked workers (no crown, and no
+                    // hover), or the fold chevron for a Lead or a GBot's own chat (no crown, and no
                     // duplicate agent icon on multi-line cards).
                     .when(has_identity, |line| {
-                        let base_icon = if let Some(collapsed) = lead_fold.filter(|_| !one_line) {
-                            crate::app::native_sidebar::threads::coordinator_fold_chevron(
-                                collapsed, appearance,
-                            )
-                        } else {
-                            crate::app::native_sidebar::icons::session_icon(
-                                session, hud, appearance, false, hovered,
-                            )
-                        };
+                        let base_icon =
+                            if let Some(collapsed) = crownless_fold.filter(|_| !one_line) {
+                                crate::app::native_sidebar::threads::coordinator_fold_chevron(
+                                    collapsed, appearance,
+                                )
+                            } else {
+                                crate::app::native_sidebar::icons::session_icon(
+                                    session, hud, appearance, false, hovered,
+                                )
+                            };
                         line.child(self.render_native_session_identity(
                             session, base_icon, hovered, appearance, cx,
                         ))
                     })
                     // A one-line card's agent icon leads its title, as the Settings preview draws it.
                     .when(one_line && !has_identity, |line| {
-                        line.child(div().flex_shrink_0().opacity(0.75).child(
-                            crate::app::native_sidebar::icons::session_icon(
-                                session, hud, appearance, false, hovered,
-                            ),
-                        ))
+                        let icon = crate::app::native_sidebar::icons::session_icon(
+                            session, hud, appearance, false, hovered,
+                        );
+                        let icon = self.icon_or_waiting(session, icon, appearance);
+                        line.child(div().flex_shrink_0().opacity(0.75).child(icon))
                     })
                     .when(title_line_only && session.is_pinned, |line| {
                         line.child(pin())
@@ -739,10 +757,10 @@ impl GhostexGpuiApp {
                 )
             })
             // The line a pinned drag draws where this card would take it (pinned_drag.rs).
-            .children(
-                self.unified_pinned_drop_line(&session.session_id)
-                    .map(|position| drop_line(position, scale)),
-            )
+            .when(cx.has_active_drag(), |row| {
+                let card = LineRow::UnifiedCard(session.session_id.clone());
+                row.child(self.native_sidebar.drop_lines.note(card, scale, 0.0, 0.0))
+            })
             .when(focused, |row| {
                 mark_active(
                     row,

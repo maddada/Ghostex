@@ -2,8 +2,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::websocket_presentation::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_postpone_delayed_send_command(
@@ -20,11 +23,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_sidebar_host_message(Value::Object(command.clone()), cx);
             return;
         }
-        let Some(session_id) = self.gpui_agents_delayed_send_session_id_from_command(command)
-        else {
-            return;
-        };
-        let Some(key) = self.local_workspace_key_for_shell_session(session_id) else {
+        let Some((key, _)) = self.gpui_delayed_send_session_from_command(command) else {
             return;
         };
         let params = json!({
@@ -81,8 +80,10 @@ impl GhostexGpuiApp {
             self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
         });
         let local_key = if remote.is_none() {
-            self.gpui_titlebar_resource_shell_session_id(session_id)
-                .and_then(|session_id| self.local_workspace_key_for_shell_session(session_id))
+            let command = message.as_object();
+            command
+                .and_then(|command| self.gpui_delayed_send_session_from_command(command))
+                .map(|(key, _)| key)
         } else {
             None
         };
@@ -103,7 +104,7 @@ impl GhostexGpuiApp {
                 }
                 let snapshot = if remote.is_some() {
                     let target = remote_target.ok_or_else(|| "The remote computer is disconnected.".to_string())?;
-                    gpui_remote_gxserver_rpc_result(&target, "/api/readPresentationSnapshot", &json!({}), Duration::from_secs(10))?
+                    gpui_remote_gxserver_rpc_result(&target, "/api/readPresentationSnapshot", &json!({ "iconRefs": true }), Duration::from_secs(10))?
                         .get("snapshot").cloned().ok_or_else(|| "Could not read agent sessions.".to_string())?
                 } else {
                     gpui_live_or_read_gxserver_presentation_snapshot(live_snapshot)?

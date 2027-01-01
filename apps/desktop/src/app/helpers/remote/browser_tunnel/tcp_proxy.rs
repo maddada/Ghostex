@@ -23,12 +23,12 @@ use crate::app::helpers::{GPUI_GXSERVER_PROTOCOL_VERSION, RemoteBrowserRoute};
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
 const FRAME_BYTES: usize = 64 * 1024;
-const CONNECTION_LIMIT: usize = 64;
+pub(super) const CONNECTION_LIMIT: usize = 64;
 /// How long opening a connection may take, here or through the remote route (an Easy Connect
 /// relay answers its first byte in about a second).
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// SOCKS5 replies (RFC 1928 section 6).
-const REPLY_SUCCEEDED: u8 = 0;
+pub(super) const REPLY_SUCCEEDED: u8 = 0;
 const REPLY_GENERAL_FAILURE: u8 = 1;
 const REPLY_NETWORK_UNREACHABLE: u8 = 3;
 const REPLY_HOST_UNREACHABLE: u8 = 4;
@@ -228,7 +228,7 @@ async fn serve_from_this_computer(mut browser: TcpStream, host: &str, port: u16)
 }
 
 /// Connects to `127.0.0.1:port` and immediately drops any TCP self-connection.
-async fn connect_loopback(port: u16) -> io::Result<TcpStream> {
+pub(super) async fn connect_loopback(port: u16) -> io::Result<TcpStream> {
     let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
     if matches!((stream.local_addr(), stream.peer_addr()), (Ok(local), Ok(peer)) if local == peer) {
         if let Ok(std_stream) = stream.into_std() {

@@ -93,6 +93,9 @@ struct ScopeHistory {
     entries: Vec<NavigationHistoryEntry>,
     /// Index of the entry the user is on. Meaningless while `entries` is empty.
     cursor: usize,
+    /// Where the cursor was before the last walk, until a visit says the user is somewhere. The
+    /// user is still there when the client reports that the stop it was given is gone.
+    walked_from: Option<usize>,
 }
 
 impl ScopeHistory {
@@ -132,6 +135,7 @@ impl ScopeHistory {
     /// somewhere new, so the client marks it as a replacement and the forward
     /// branch it just walked away from survives.
     fn visit(&mut self, entry: NavigationHistoryEntry, replace_current: bool) {
+        self.walked_from = None;
         if let Some(current) = self.entries.get_mut(self.cursor) {
             if replace_current || current.key() == entry.key() {
                 *current = entry;
@@ -152,40 +156,65 @@ impl ScopeHistory {
         self.cursor = self.entries.len().saturating_sub(1);
     }
 
-    /// Drop entries the client reported as unresolvable (its project or session
-    /// is gone) and keep the cursor pointing at the same place in the trail.
-    fn forget(&mut self, keys: &[String]) {
+    /// Drop entries the client reported as unresolvable (its project or session is gone) and keep
+    /// the cursor pointing at the same place in the trail. A walk is on the entry it is told to
+    /// drop, so that puts the cursor back on the stop the walk began at, where the user still is,
+    /// also when it went past other stops on the way. With that one gone as well it is the nearest
+    /// that stays, first on the side the walk came from. Two visits to one stop that are neighbours
+    /// now become one, or the next press would go nowhere.
+    fn forget(&mut self, keys: &[String], back: bool) {
         if keys.is_empty() || self.entries.is_empty() {
             return;
         }
-        let mut kept: Vec<NavigationHistoryEntry> = Vec::with_capacity(self.entries.len());
-        let mut next_cursor = 0usize;
-        for (index, entry) in self.entries.iter().enumerate() {
-            if keys.iter().any(|key| key == &entry.key()) {
+        let entries = std::mem::take(&mut self.entries);
+        let gone = |entry: &NavigationHistoryEntry| keys.contains(&entry.key());
+        let stays = |index: &usize| !gone(&entries[*index]);
+        let cursor = self.walked_from.take().unwrap_or(self.cursor);
+        let cursor = cursor.min(entries.len() - 1);
+        let at = if back {
+            (cursor..entries.len())
+                .find(stays)
+                .or_else(|| (0..cursor).rev().find(stays))
+        } else {
+            (0..=cursor)
+                .rev()
+                .find(stays)
+                .or_else(|| (cursor..entries.len()).find(stays))
+        };
+        self.cursor = 0;
+        for (index, entry) in entries.iter().enumerate() {
+            if gone(entry) {
                 continue;
             }
-            if index < self.cursor {
-                next_cursor += 1;
+            let last = self.entries.last();
+            if last.is_none_or(|last| last.key() != entry.key()) {
+                self.entries.push(entry.clone());
             }
-            kept.push(entry.clone());
+            if at == Some(index) {
+                self.cursor = self.entries.len() - 1;
+            }
         }
-        self.entries = kept;
-        self.cursor = next_cursor.min(self.entries.len().saturating_sub(1));
     }
 
-    fn go(&mut self, back: bool) -> Option<NavigationHistoryEntry> {
-        if back {
-            if self.entries.is_empty() || self.cursor == 0 {
-                return None;
-            }
-            self.cursor -= 1;
+    /// The next stop that way. With `skip` it goes past the stops whose session id starts with it,
+    /// and past the stop the user is on: chat, page, chat again has that chat on both sides of the
+    /// page, and a walk to its other visit would go nowhere. With none left the cursor stays.
+    fn go(&mut self, back: bool, skip: Option<&str>) -> Option<NavigationHistoryEntry> {
+        let here = self.entries.get(self.cursor)?.key();
+        let skipped = |entry: &NavigationHistoryEntry| {
+            let session = entry.session_id.as_deref().unwrap_or_default();
+            skip.is_some_and(|skip| session.starts_with(skip) || entry.key() == here)
+        };
+        let stop = if back {
+            let before = self.entries.get(..self.cursor)?;
+            before.iter().rposition(|entry| !skipped(entry))?
         } else {
-            if self.cursor + 1 >= self.entries.len() {
-                return None;
-            }
-            self.cursor += 1;
-        }
-        self.entries.get(self.cursor).cloned()
+            let after = self.entries.get(self.cursor + 1..)?;
+            self.cursor + 1 + after.iter().position(|entry| !skipped(entry))?
+        };
+        self.walked_from = Some(self.cursor);
+        self.cursor = stop;
+        self.entries.get(stop).cloned()
     }
 }
 
@@ -275,6 +304,9 @@ pub fn record_navigation_visit(params: &Map<String, Value>) -> Result<Value, Dom
 /// `forgetKeys` carries entries the client just failed to resolve, so a killed
 /// session or a removed project is dropped from the trail on the retry instead
 /// of parking Back on a stop that can never be reached again.
+///
+/// `skipSessionPrefix` goes past the stops whose session id starts with it: the desktop's hotkeys do
+/// not stop on the web pages of Ghostex Flow, its buttons do.
 pub fn navigate_history(params: &Map<String, Value>) -> Result<Value, DomainStateError> {
     let scope_id = normalize_scope_id(params.get("scopeId").and_then(Value::as_str));
     let direction = params
@@ -302,9 +334,14 @@ pub fn navigate_history(params: &Map<String, Value>) -> Result<Value, DomainStat
         })
         .unwrap_or_default();
 
+    let skip = bounded_string(
+        params.get("skipSessionPrefix").and_then(Value::as_str),
+        MAX_ID_CHARS,
+    );
+
     let (target, state) = with_scope(&scope_id, |history| {
-        history.forget(&forget_keys);
-        let target = history.go(back);
+        history.forget(&forget_keys, back);
+        let target = history.go(back, skip.as_deref());
         (target, history.state())
     });
 

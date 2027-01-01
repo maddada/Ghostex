@@ -4,8 +4,12 @@
 
 use gpui::{AnyWindowHandle, Window};
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::model::command_pane_docks::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn terminal_view_on_screen(&self) -> bool {

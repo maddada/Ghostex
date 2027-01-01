@@ -1,6 +1,7 @@
 //! `ghostex autopilot`: turn Autopilot on and off, read what it did, and take a project or a
 //! session out of it (`/api/autopilot`, server/src/server/autopilot_http.rs).
 
+use ghostex_agent_tools::session_token;
 use serde_json::{json, Value};
 
 use super::args::Flags;
@@ -12,7 +13,8 @@ const HELP: &str =
 Autopilot keeps sessions going while you are away: it carries on a session that stopped while its
 background job finished or mid-task, interrupts and carries on one stuck on a hung command, reloads
 one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose
-terminal ended. Every decision is logged. Settings > Autopilot has every choice.
+terminal ended. Every decision is logged. The choices are in Settings > Autopilot; GitHub commands,
+allowed folders and read-only threads are in Settings > Agent Permissions.
 
   ghostex autopilot                        Whether it is on, what it covers, and what it did
   ghostex autopilot on | off               Turn it on or off for everything it covers. Only
@@ -62,12 +64,19 @@ terminal ended. Every decision is logged. Settings > Autopilot has every choice.
                                            protected inside them. Only you add one: an
                                            agent's call is refused. Removing is open
   ghostex autopilot decide <project-id> <session-id> --answer <pick> [--answer ...]
-                         | --message <text> | --reload | --leave <note>
+                         | --message <text> | --reload | --leave <note> | --fine <note>
+                         | --ask <question> --choice <answer> --choice <answer>
+                           [--choice ...] --recommended <answer>
                          | --check <id> (--approve | --decline <what to do instead>)
                                            The supervisor's decision for one session: answer
                                            its open questions (one --answer per question, in
                                            order), tell it how to carry on, reload it on its own
-                                           conversation, or leave it for you. --approve and
+                                           conversation, leave a card that waits for you to
+                                           you, or say it needs nothing (it isn't looked at
+                                           again until it changes). --ask hands over what only
+                                           you can decide: to the thread's coordinator, else as
+                                           one card in your Inbox under that chat's name. Only
+                                           the supervisor and you can use it. --approve and
                                            --decline answer a card Autopilot handed the
                                            supervisor to check (a removal Claude flagged as
                                            dangerous, a GitHub command);
@@ -111,13 +120,12 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
         };
         // Turning the check-up on is the user's, like every verb that lets Autopilot do more
         // (the refusal below, for an agent in a session pane that dropped its token).
-        let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
-            .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
+        let holds_session_token = session_token::held().is_token();
         if minutes > 0
             && !holds_session_token
             && crate::agent_hooks::caller_ancestry().in_session_pane
         {
-            return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
+            return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN_FILE), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
         }
         let answer = call(json!({
             "op": "set",
@@ -161,10 +169,9 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
             | (Some("allowed-folders"), Some("add"))
     ) || (word(0) == Some("project") && word(2) == Some("on"))
         || (word(0) == Some("session") && word(3) == Some("on"));
-    let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
-        .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
+    let holds_session_token = session_token::held().is_token();
     if turns_on && !holds_session_token && crate::agent_hooks::caller_ancestry().in_session_pane {
-        return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
+        return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN_FILE), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
     }
     let answer = match words.first().map(|word| word.as_str()) {
         None | Some("status") => call(json!({ "op": "read", "limit": 5 }))?,
@@ -409,12 +416,16 @@ fn checkup_words(config: &Value) -> String {
 }
 
 /// `ghostex autopilot decide <project-id> <session-id> --answer … | --message … | --reload |
-/// --leave …`.
+/// --leave … | --fine …`.
 fn decide(args: &[String], json_out: bool) -> CliResult<()> {
     let mut positional = Vec::new();
     let mut answers = Vec::new();
     let mut message = None;
     let mut leave = None;
+    let mut fine = None;
+    let mut ask = None;
+    let mut choices = Vec::new();
+    let mut recommended = None;
     let mut reload = false;
     let mut approve = false;
     let mut decline = None;
@@ -430,6 +441,10 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
             "--answer" => answers.push(value(&mut rest)?),
             "--message" => message = Some(value(&mut rest)?),
             "--leave" => leave = Some(value(&mut rest)?),
+            "--fine" => fine = Some(value(&mut rest)?),
+            "--ask" => ask = Some(value(&mut rest)?),
+            "--choice" => choices.push(value(&mut rest)?),
+            "--recommended" => recommended = Some(value(&mut rest)?),
             "--reload" => reload = true,
             "--approve" => approve = true,
             "--decline" => decline = Some(value(&mut rest)?),
@@ -450,6 +465,10 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
         "answers": answers,
         "message": message,
         "leave": leave,
+        "fine": fine,
+        "ask": ask,
+        "choices": choices,
+        "recommended": recommended,
         "reload": reload,
         "approve": approve,
         "decline": decline,

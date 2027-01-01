@@ -25,6 +25,9 @@ Options:
   --include-missing-folders     Also import chats whose folder is gone, as read-only history
   --no-skip-duplicates          Refresh chats imported before (titles, read-only copies' messages)
   --refresh                     Read the apps again instead of the last minute's read
+  --confirm <server>:<chats>    From inside a Ghostex session, run stops first and says which
+                                Ghostex it would change and with how many chats; repeat it
+                                with this, only when the user asked for that import
   --json                        Print JSON"
 }
 
@@ -60,6 +63,9 @@ fn filters(args: &[String], flags: &Flags) -> Value {
         json!(!flags.truthy("noSkipDuplicates")),
     );
     params.insert("refresh".into(), json!(flags.truthy("refresh")));
+    if let Some(confirm) = flags.string_value("confirm") {
+        params.insert("confirm".into(), json!(confirm));
+    }
     if let Some(layout) = flags.string_value("osLayout") {
         params.insert("osLayout".into(), json!(layout));
     }

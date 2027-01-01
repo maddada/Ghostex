@@ -1,17 +1,19 @@
 //! The pieces every library view is drawn from, in the Connectors page's shape (one scrolling
 //! page, sections of hairline cards, rows that open the next view, "‹ <previous>" to go back)
 //! with the Hub's own tokens.
-use super::super::native_modal_kit::{hsla, rgba_of};
+use super::super::native_modal_kit::{hsla, rgba_of, ui_focus_ring_inset};
 use super::palette::HubPalette;
 use super::widgets::{ICON_CHEVRON_RIGHT, agent_logo, icon};
 use super::window::GpuiAgentsHubModalWindow;
+use crate::app::element::on_screen;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
 use gpui_component::{h_flex, v_flex};
 
+pub(crate) const ICON_HOME: &str = "titlebar/home.svg";
 pub(crate) const ICON_BACK: &str = "modals/settings/chevron-left.svg";
 pub(crate) const ICON_BOLT: &str = "modals/settings/bolt.svg";
 pub(crate) const ICON_ROBOT: &str = "modals/settings/robot.svg";
@@ -21,7 +23,8 @@ pub(crate) const ICON_TRASH: &str = "modals/settings/trash.svg";
 pub(crate) const ICON_PENCIL: &str = "modals/settings/pencil.svg";
 
 /// The widest the library column grows; wider windows centre it.
-const PAGE_MAX_WIDTH: f32 = 860.0;
+pub(crate) const PAGE_MAX_WIDTH: f32 = 860.0;
+pub(crate) const PAGE_SIDE: f32 = 28.0;
 const ROW_MIN_HEIGHT: f32 = 52.0;
 
 /// A masked copy of text that can hold paths, account names or file contents (Broadcast mode).
@@ -35,7 +38,7 @@ pub(crate) fn page_column() -> gpui::Div {
         .w_full()
         .max_w(px(PAGE_MAX_WIDTH))
         .mx_auto()
-        .px(px(28.0))
+        .px(px(PAGE_SIDE))
         .pt(px(22.0))
         .pb(px(36.0))
         .gap(px(8.0))
@@ -328,25 +331,57 @@ pub(crate) fn plain_row(hp: &HubPalette, parts: RowParts) -> AnyElement {
     row_body(hp, parts).into_any_element()
 }
 
-/// A row that opens another view: the whole row is the button, with a chevron at its end.
-pub(crate) fn nav_row(
-    hp: &HubPalette,
-    id: impl Into<SharedString>,
-    parts: RowParts,
-    open: impl Fn(&mut GpuiAgentsHubModalWindow, &mut Window, &mut Context<GpuiAgentsHubModalWindow>)
-    + 'static,
-    cx: &mut Context<GpuiAgentsHubModalWindow>,
-) -> AnyElement {
-    let hover = hsla(hp.raised_hover);
-    let parts = parts.right(icon(ICON_CHEVRON_RIGHT, 16.0, hp.muted));
-    div()
-        .id(id.into())
-        .w_full()
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| open(this, window, cx)))
-        .child(row_body(hp, parts))
-        .into_any_element()
+impl GpuiAgentsHubModalWindow {
+    /// A row that opens another view: the whole row is the button, with a chevron at its end.
+    ///
+    /// Tab reaches every row and brings it into view; Enter and Space open it. The Hub keeps each
+    /// row's focus handle, so Back puts the keyboard on the row that was opened, by mouse too.
+    pub(crate) fn nav_row(
+        &self,
+        id: impl Into<SharedString>,
+        parts: RowParts,
+        open: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hp = self.hp;
+        let id = id.into();
+        let focus = self
+            .row_focus
+            .borrow_mut()
+            .entry(id.clone())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone();
+        let hover = hsla(hp.raised_hover);
+        let ring = ui_focus_ring_inset(hp.modal.focus_border);
+        // What `row_body` comes to: one line, or a title over a line.
+        let height = px(if parts.sub.is_some() {
+            60.0
+        } else {
+            ROW_MIN_HEIGHT
+        });
+        let parts = parts.right(icon(ICON_CHEVRON_RIGHT, 16.0, hp.muted));
+        let row = div()
+            .id(id)
+            .w_full()
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .track_focus(&focus)
+            .focus_visible(move |row| row.shadow(ring))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                focus.focus(window, cx);
+                open(this, window, cx)
+            }))
+            .child(row_body(&hp, parts))
+            .into_any_element();
+        let row = on_screen(height, move |_, _| row).always(true);
+        // A dialog's rows aren't in the page.
+        if self.dialog.is_some() {
+            return row.into_any_element();
+        }
+        row.follows_focus(&self.page_scroll, &self.follows_focus)
+            .into_any_element()
+    }
 }
 
 /// A muted value on the right of a row.
@@ -444,8 +479,13 @@ pub(crate) fn info_strip(hp: &HubPalette, text: impl Into<String>) -> AnyElement
         .into_any_element()
 }
 
-/// The library's frame: the Hub's panel (or the main window's backdrop), scrolling as one page.
-pub(crate) fn page_frame(hp: &HubPalette) -> gpui::Div {
+/// A page beside the strip.
+pub(crate) fn page_frame() -> gpui::Div {
+    v_flex().relative().flex_1().size_full().min_w_0().min_h_0()
+}
+
+/// The Hub's panel, or the main window's backdrop.
+pub(crate) fn hub_frame(hp: &HubPalette) -> gpui::Div {
     let frame = match hp.backdrop {
         Some(backdrop) => backdrop.panel(12.0),
         None => div()

@@ -2,7 +2,7 @@
 //!
 //! Keys are `<category>/setting/<settings key>` for a value of the settings file (Sidebar
 //! organization's settings: `spaces/setting/<settings key>`; Keybindings:
-//! `keybindings/setting/<os>/hotkeys`), `agents/modelPin/<agent>` for an agent's remembered
+//! `keybindings/setting/<os>/hotkeys` and the keys held to swipe), `agents/modelPin/<agent>` for an agent's remembered
 //! default model and effort, `coordinator/playbook/overrides` for the user's playbook overrides,
 //! and `coordinator/playbook/all` or `coordinator/playbook/project/<repo>` for a full copy of the
 //! coordinator playbook saved before overrides.
@@ -12,7 +12,8 @@
 
 use std::collections::BTreeMap;
 
-use ghostex_settings_catalog::{general_sections, Platform, ToJson};
+use ghostex_settings_catalog::availability::default_value_on;
+use ghostex_settings_catalog::{general_sections, swipe_keys, Platform, ToJson};
 use serde_json::Value;
 
 use super::entries::{SyncConflict, SyncEntry};
@@ -92,10 +93,15 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
 /// the phone follow the switch", superseding the 2026-11-20 "never synced to other computers".
 /// The phone reads and writes both as `always/setting/<key>` (apps/desktop/src/app/screenshot_mode.rs).
 /// Turn on Broadcast mode automatically (`broadcastAutoOn`, 2026-12-19) follows the switch it belongs to.
+/// CDXC:SessionChat 2026-12-28 WHY: the answer to the sidebar's question about Unsend (`chatUnsendAsked`) follows the switch it is about, so nobody is asked on each of their computers.
+/// Agents hide private things in pictures (`agentsHideInPictures`, 2026-12-27) stands on the same page and syncs with it.
+/// CDXC:TimeFormat 2026-12-31 WHY: how times are written (`timeFormat`) belongs to the person, and the
+/// phone reads and writes it as `always/setting/timeFormat`, so it can't wait for the Appearance switch.
 pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "screenshotMode",
     "screenshotModeAuto",
     "broadcastAutoOn",
+    "agentsHideInPictures",
     "memoryGuardEnabled",
     "memoryGuardNotify",
     "grokBotSends",
@@ -104,11 +110,14 @@ pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "chatQueueWhileWorking",
     "chatUnsend",
     "chatUnsendSeconds",
+    "chatSkipUnsendKey",
+    "chatUnsendAsked",
     "chatAutoList",
     "workItemTopics",
     "agentSignIns",
     "readChatsOutsideGhostex",
     "quietPhoneWhileActive",
+    "timeFormat",
 ];
 
 /// Sidebar organization: the settings that change how the sidebar is organized, synced with the
@@ -139,10 +148,8 @@ pub const SIDEBAR_ORGANIZATION_KEYS: &[&str] = &[
     "sidebarSessionTagListItems",
 ];
 
-const COORDINATOR_KEYS: &[&str] = &["coordinatorBoardView"];
-
 /// This computer's system, as the Keybindings keys name it.
-fn os_name() -> &'static str {
+pub fn os_name() -> &'static str {
     match Platform::current() {
         Platform::MacOs => "macos",
         Platform::Windows => "windows",
@@ -160,11 +167,13 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
             .collect()
     };
     match prefix {
-        // The rail's Interface pages, one catalog section each (CDXC:Settings 2026-11-18 in the
-        // settings catalog's general/theme.rs).
+        // Themes, and the font, size and window rows on General (CDXC:Settings 2026-12-28 in the
+        // settings catalog's layout.rs).
         "appearance" => ["theming", "textFonts", "sizeZoom", "windowLayout"]
             .into_iter()
             .flat_map(section)
+            // The terminal's look, on Settings > Terminal since 2026-12-27.
+            .chain(ghostex_settings_catalog::terminal_look::look_keys())
             .filter(|key| !APPEARANCE_LEFT_OUT.contains(key))
             .chain(APPEARANCE_WITHOUT_ROWS.iter().copied())
             .collect(),
@@ -173,8 +182,11 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
             .filter(|key| !ALWAYS_SYNCED_KEYS.contains(key))
             .collect(),
         "agents" => AGENT_DEFAULT_KEYS.to_vec(),
-        "keybindings" => vec!["hotkeys"],
-        "coordinator" => COORDINATOR_KEYS.to_vec(),
+        // The keys held to swipe go with the hotkeys, each kind of system by itself.
+        "keybindings" => std::iter::once("hotkeys")
+            .chain(swipe_keys::SETTING_KEYS)
+            .collect(),
+        super::EVERYTHING_ELSE_CATEGORY => super::everything_else::everything_else_keys().to_vec(),
         "spaces" => SIDEBAR_ORGANIZATION_KEYS.to_vec(),
         super::ALWAYS_CATEGORY => ALWAYS_SYNCED_KEYS.to_vec(),
         // Settings > Sync's own switches, shared while a primary computer is set (primary.rs).
@@ -206,8 +218,13 @@ pub fn category_setting_values(
     let mut defaults = Vec::new();
     for setting in category_setting_keys(prefix) {
         let key = setting_sync_key(prefix, setting);
-        let default =
-            ghostex_settings_catalog::default_value(setting).map(|j| j.to_json().to_value());
+        // The keybindings are this system's own, so their default is too.
+        let default = if prefix == "keybindings" {
+            default_value_on(Platform::current(), setting)
+        } else {
+            ghostex_settings_catalog::default_value(setting)
+        }
+        .map(|j| j.to_json().to_value());
         let saved = settings.and_then(|settings| settings.get(setting)).cloned();
         // Only what the app's settings patch can carry (a list or an empty value can't).
         let value = match (saved, default) {
@@ -252,9 +269,9 @@ pub fn describe_setting_key(conflict: &SyncConflict) -> Option<String> {
         return Some(format!(
             "{} is {} from {}, replacing {} from {}.",
             setting_title(setting),
-            show(&kept.value),
+            show_setting(setting, &kept.value),
             kept.origin_name,
-            show(&lost.value),
+            show_setting(setting, &lost.value),
             lost.origin_name,
         ));
     }
@@ -312,7 +329,7 @@ pub fn describe_setting_key(conflict: &SyncConflict) -> Option<String> {
 
 /// The setting's title in Settings, else the Help catalog's title for a value without a row of its
 /// own (the custom colours' depths and some agent defaults), else its key.
-fn setting_title(setting: &str) -> String {
+pub fn setting_title(setting: &str) -> String {
     general_sections(Platform::current())
         .into_iter()
         .flat_map(|section| section.settings)
@@ -326,6 +343,11 @@ fn setting_title(setting: &str) -> String {
                 .map(|entry| entry.title)
         })
         .unwrap_or_else(|| setting.to_string())
+}
+
+fn show_setting(setting: &str, value: &Option<Value>) -> String {
+    let named = |value| ghostex_settings_catalog::new_chats_open_in::named(setting, value);
+    show(&value.clone().map(named))
 }
 
 fn show(value: &Option<Value>) -> String {

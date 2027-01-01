@@ -45,15 +45,8 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        #[cfg(not(ghostex_web))]
-        let lane = (kind == super::flow::LANE_NAME)
-            .then(|| Some(self.gx_store_flow_list()?.lane(id)?.name.clone()))
-            .flatten();
-        #[cfg(ghostex_web)]
-        let lane = None;
         let snapshot = self.native_sidebar.snapshot.as_ref();
-        let title = lane.or_else(|| {
-            let snapshot = snapshot?;
+        let title = snapshot.and_then(|snapshot| {
             if kind == "collection" {
                 snapshot
                     .collections
@@ -164,19 +157,11 @@ impl GhostexGpuiApp {
             return;
         };
         let title = editor.input.read(cx).value().trim().to_owned();
-        #[cfg(not(ghostex_web))]
-        if editor.kind == super::flow::LANE_NAME {
-            self.finish_flow_lane_name(&editor.id, save.then_some(title), cx);
-            cx.notify();
-            return;
-        }
         if save && !title.is_empty() {
             if editor.kind.starts_with("extension") {
                 self.finish_native_panel_item_editor(editor.kind, &editor.id, &title, cx);
             } else if editor.kind == "collection" {
                 self.dispatch_native_sidebar_ui(json!({"type": "collectionAction", "action": "rename", "collectionId": editor.id, "value": title}), cx);
-            } else if editor.kind == "project" {
-                self.rename_native_sidebar_project(&editor.id, title, cx);
             } else {
                 self.dispatch_native_sidebar_command(
                     json!({"type": "renameGroup", "groupId": editor.id, "title": title}),
@@ -187,65 +172,16 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// Saves a project's new name through gxserver (`/api/renameProject`, on the computer the
-    /// project is on), which publishes the renamed project to every client; only the name changes.
-    fn rename_native_sidebar_project(
-        &mut self,
-        group_id: &str,
-        title: String,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Ok(scope) = self.git_scope_for_group(group_id) else {
-            return self.gx_store_create_toast(
-                "error",
-                "Could not rename project",
-                Some("Its computer isn't connected right now. Try again once it is."),
-                cx,
-            );
-        };
-        if scope.title == title {
-            return;
-        }
-        let params = json!({ "projectId": scope.project_id(), "newName": title });
-        let remote = scope.remote.clone();
-        cx.spawn(async move |this, cx| {
-            let result = crate::app::gx_store::git::calls::call(
-                remote,
-                "/api/renameProject",
-                params,
-                None,
-            )
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    // An older gxserver there answers "No gxserver endpoint for POST /api/renameProject".
-                    let description = if error.message.contains("/api/renameProject") {
-                        "That computer's Ghostex is too old to rename projects. Update it, then try again.".to_string()
-                    } else {
-                        error.message
-                    };
-                    this.gx_store_create_toast(
-                        "error",
-                        "Could not rename project",
-                        Some(&description),
-                        cx,
-                    );
-                }
-            });
-        })
-        .detach();
-    }
-
     pub(crate) fn native_sidebar_input_owns_focus(&self, window: &Window, cx: &gpui::App) -> bool {
         #[cfg(not(ghostex_web))]
-        if let Some(lane) = &self.native_sidebar.flow.new_lane
-            && lane.input.focus_handle(cx).is_focused(window)
+        if let Some(panel) = &self.native_sidebar.flow.space_panel
+            && panel.focus.is_focused(window)
         {
             return true;
         }
         #[cfg(not(ghostex_web))]
-        if let Some(panel) = &self.native_sidebar.flow.space_panel
-            && panel.focus.is_focused(window)
+        if let Some(maker) = &self.native_sidebar.space_start.maker
+            && maker.input.read(cx).focus_handle(cx).is_focused(window)
         {
             return true;
         }

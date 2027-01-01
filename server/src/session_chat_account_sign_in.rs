@@ -19,6 +19,7 @@ use crate::session_chat_notice::{
     SessionChatTerminalNoticeActionKind, SessionChatTerminalNoticeSeverity,
     SESSION_CHAT_NOTICE_ACTION_RECONNECT,
 };
+use crate::session_chat_sign_in_words::{sign_in_words, Hidden, Step, Which};
 use crate::storage::open_gxserver_database;
 
 const LABEL: &str = "Sign in again";
@@ -31,12 +32,68 @@ const SIGN_IN_WAIT: Duration = Duration::from_secs(30 * 60);
 /// A Reconnect started from a session's card, by `projectId:sessionId`.
 struct SignIn {
     job_id: Option<String>,
+    account_id: String,
     /// The account as the card names it.
     label: String,
     error: Option<String>,
 }
 
 static SIGN_INS: LazyLock<Mutex<HashMap<String, SignIn>>> = LazyLock::new(Default::default);
+static RESTARTING_ACCOUNTS: LazyLock<Mutex<HashMap<String, usize>>> =
+    LazyLock::new(Default::default);
+
+struct AccountRestartGuard {
+    account_id: String,
+}
+
+impl AccountRestartGuard {
+    fn new(account_id: &str) -> Self {
+        if let Ok(mut map) = RESTARTING_ACCOUNTS.lock() {
+            *map.entry(account_id.to_string()).or_insert(0) += 1;
+        }
+        Self {
+            account_id: account_id.to_string(),
+        }
+    }
+}
+
+impl Drop for AccountRestartGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = RESTARTING_ACCOUNTS.lock() {
+            if let Some(count) = map.get_mut(&self.account_id) {
+                if *count <= 1 {
+                    map.remove(&self.account_id);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
+}
+
+/// Whether a chat-card or Settings sign-in for `account_id` is currently running or restarting
+/// its sessions, so the recovery pass must leave running chats on that account to it.
+pub(crate) fn sign_in_in_progress(state: &AppState, account_id: &str, provider: Provider) -> bool {
+    if RESTARTING_ACCOUNTS
+        .lock()
+        .is_ok_and(|map| map.get(account_id).copied().unwrap_or(0) > 0)
+    {
+        return true;
+    }
+    if SIGN_INS.lock().is_ok_and(|sign_ins| {
+        sign_ins
+            .values()
+            .any(|sign_in| sign_in.job_id.is_some() && sign_in.account_id == account_id)
+    }) {
+        return true;
+    }
+    crate::accounts::setup::active_for_account(state, account_id, provider)
+}
+
+#[cfg(test)]
+pub(crate) fn hold_sign_in_for_test(account_id: &str) -> impl Drop {
+    AccountRestartGuard::new(account_id)
+}
 
 fn key(project_id: &str, session_id: &str) -> String {
     format!("{project_id}:{session_id}")
@@ -49,19 +106,30 @@ fn invalid(message: impl Into<String>) -> DomainStateError {
     }
 }
 
-/// The saved account a session runs on, or `None` for a session on its own login.
+/// The saved account a session actually runs on, or `None` for a session on the computer's own
+/// login. Uses [`crate::accounts::session_identity::running_account_id`], never
+/// `display_account_id`, so a plain `claude` chat on `~/.claude` is not mistaken for a saved slot.
 pub(crate) fn session_account(
     db: &rusqlite::Connection,
     provider: Provider,
     session: &Value,
 ) -> Option<SavedAccount> {
+    let home = crate::resume_lookup::home_dir();
+    session_account_in(db, provider, session, &home)
+}
+
+pub(crate) fn session_account_in(
+    db: &rusqlite::Connection,
+    provider: Provider,
+    session: &Value,
+    home: &std::path::Path,
+) -> Option<SavedAccount> {
     if crate::accounts::launch::session_uses_own_login(provider, session) {
         return None;
     }
     let registry = crate::accounts::store::read(db).ok()?;
-    let home = crate::resume_lookup::home_dir();
     let id =
-        crate::accounts::session_identity::display_account_id(&registry, provider, session, &home)?
+        crate::accounts::session_identity::running_account_id(&registry, provider, session, home)?
             .to_string();
     registry
         .accounts
@@ -81,7 +149,7 @@ fn account_email(account: &SavedAccount) -> Option<String> {
     match account.provider {
         Provider::Claude => crate::session_chat_notice::claude_slot_email(&account.selector)
             .or_else(|| Some(account.name.clone())),
-        Provider::Codex => Some(account.name.clone()),
+        Provider::Codex | Provider::Grok => Some(account.name.clone()),
     }
     .filter(|email| email.contains('@'))
 }
@@ -103,8 +171,28 @@ pub(crate) fn enrich_notice(
     session_id: &str,
     notice: &mut SessionChatTerminalNotice,
 ) {
+    let home = crate::resume_lookup::home_dir();
+    enrich_notice_in(repository, &home, project_id, session_id, notice);
+}
+
+pub(crate) fn enrich_notice_in(
+    repository: &DomainRepository<'_>,
+    home: &std::path::Path,
+    project_id: &str,
+    session_id: &str,
+    notice: &mut SessionChatTerminalNotice,
+) {
     // A chat on the computer's own login signs its agent in from the card itself.
-    if crate::session_chat_agent_sign_in::decorate(repository, project_id, session_id, notice) {
+    if crate::session_chat_agent_sign_in::decorate_in(
+        repository, home, project_id, session_id, notice,
+    ) {
+        return;
+    }
+    // A chat bound to a saved account removed from Ghostex offers "Use this computer's login"
+    // instead of a broken sign-in or /login action (CDXC:AgentProviders 2026-12-30, Q3646).
+    if crate::accounts::removed_account::decorate_notice_in(
+        repository, project_id, session_id, notice,
+    ) {
         return;
     }
     if !notice.sign_in_error() && !notice.account_disabled() {
@@ -116,10 +204,10 @@ pub(crate) fn enrich_notice(
     ) else {
         return;
     };
-    let Some(provider) = crate::accounts::launch::provider(&project, &session) else {
+    let Some(provider) = crate::accounts::launch::account_provider(&project, &session) else {
         return;
     };
-    let Some(account) = session_account(repository.db, provider, &session) else {
+    let Some(account) = session_account_in(repository.db, provider, &session, home) else {
         if provider == Provider::Claude
             && notice.sign_in_error()
             && !crate::acp::session_is_acp(&session)
@@ -142,8 +230,17 @@ pub(crate) fn enrich_notice(
     let agent = match provider {
         Provider::Claude => "Claude Code",
         Provider::Codex => "Codex",
+        Provider::Grok => "Grok Build",
     };
-    let name = card_name(&account);
+    let email = account_email(&account);
+    let computer = crate::connected_computers::this_computer_name();
+    let which = Which {
+        agent,
+        selector: &account.selector,
+        name: &account.name,
+        email: email.as_deref(),
+        computer: &computer,
+    };
     let running = SIGN_INS.lock().ok().and_then(|sign_ins| {
         sign_ins.get(&key(project_id, session_id)).map(|sign_in| {
             (
@@ -154,29 +251,24 @@ pub(crate) fn enrich_notice(
         })
     });
     // CDXC:AgentProviders 2026-11-03 DECISION: User picked the simpler card text (Q1102 to Q1104): "<account> is signed out" with what happened and what to do; while the browser sign-in is open the card is a wait ("Finish signing in") without its sign-in button; after a failed one it says "Sign-in didn't finish" and offers Try again. The account is named as Settings > Accounts names it (`card_account_name`).
-    let (title, detail, button) = match running {
+    let (step, button) = match &running {
         Some((true, _, _)) => {
             notice.severity = SessionChatTerminalNoticeSeverity::Warning;
-            (
-                "Finish signing in".to_string(),
-                format!("Finish signing in to {name} in your browser. The chat continues as soon as you're done."),
-                None,
-            )
+            (Step::InBrowser, None)
         }
-        Some((false, _, Some(error))) => (
-            "Sign-in didn't finish".to_string(),
-            format!("{name} is still signed out. {error} Try again, or switch to another account."),
-            Some("Try again"),
-        ),
-        _ => (
-            format!("{name} is signed out"),
-            format!("{agent}'s login for this account expired. Sign in again, or switch this chat to another account. Queued messages wait until then."),
-            Some(LABEL),
-        ),
+        Some((false, _, Some(error))) => (Step::Failed(error), Some("Try again")),
+        _ => (Step::SignedOut, Some(LABEL)),
     };
+    let (title, detail) = sign_in_words(&which, step, Hidden::now());
     notice.title = title;
     notice.detail = Some(detail);
     if let Some(button) = button {
+        // One Try again on the card: this one signs in and then starts the agent again itself.
+        if button == "Try again" {
+            notice.actions.retain(|action| {
+                action.id != crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RETRY_START
+            });
+        }
         notice.actions.insert(
             0,
             SessionChatTerminalNoticeAction {
@@ -187,6 +279,16 @@ pub(crate) fn enrich_notice(
             },
         );
     }
+}
+
+/// A Reconnect of this chat: `None` inside while its browser sign-in is open, else why it failed.
+pub(crate) fn progress(project_id: &str, session_id: &str) -> Option<Option<String>> {
+    let sign_ins = SIGN_INS.lock().ok()?;
+    let sign_in = sign_ins.get(&key(project_id, session_id))?;
+    Some(match sign_in.job_id {
+        Some(_) => None,
+        None => Some(sign_in.error.clone().unwrap_or_default()),
+    })
 }
 
 /// What a Reconnect signs in to.
@@ -204,11 +306,12 @@ fn plan(state: &AppState, project_id: &str, session_id: &str) -> Result<Plan, Do
     let project = repository
         .get_project(project_id)?
         .ok_or_else(|| invalid("This session's project no longer exists."))?;
-    let provider = crate::accounts::launch::provider(&project, &session)
+    let provider = crate::accounts::launch::account_provider(&project, &session)
         .ok_or_else(|| invalid("This agent has no Ghostex account to sign in to."))?;
-    let account = session_account(&db, provider, &session).ok_or_else(|| {
-        invalid("This session uses its own login, not a saved account. Open the terminal and sign in there.")
-    })?;
+    let account =
+        session_account_in(&db, provider, &session, &state.paths.home_dir).ok_or_else(|| {
+            invalid("This chat uses the agent's own login, not a saved account. Sign in to the agent on that computer, then try again.")
+        })?;
     Ok(Plan { provider, account })
 }
 
@@ -231,8 +334,11 @@ fn proven_plan(
     Ok(crate::accounts::login_expired::proven_since(&plan.account, since).then_some(plan))
 }
 
+/// How the setup job of a sign-in that began on a chat's card names its owner.
+pub(crate) const CARD_OWNER_PREFIX: &str = "sessionChat:";
+
 fn owner(project_id: &str, session_id: &str) -> String {
-    format!("sessionChat:{project_id}:{session_id}")
+    format!("{CARD_OWNER_PREFIX}{project_id}:{session_id}")
 }
 
 /// One setup-job operation for this Reconnect's owner; the jobs it returns.
@@ -245,7 +351,20 @@ fn setup(state: &AppState, params: Value) -> Result<Vec<Value>, DomainStateError
         .unwrap_or_default())
 }
 
-async fn lifecycle(state: &AppState, project_id: &str, session_id: &str, path: &str) -> bool {
+#[crate::one_copy]
+pub(crate) async fn lifecycle(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    path: &str,
+) -> bool {
+    #[cfg(test)]
+    if let Some(ok) =
+        crate::accounts::login_expired::test_lifecycle::invoke(project_id, session_id, path)
+    {
+        crate::session_chat_options::forget_session_chat_options(state, project_id, session_id);
+        return ok;
+    }
     let body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
     let ok = crate::server::handle_zmx_lifecycle_http(
         state,
@@ -263,6 +382,7 @@ async fn lifecycle(state: &AppState, project_id: &str, session_id: &str, path: &
 
 /// Reconnect on a sign-in error card: starts the account's Settings sign-in, then restarts the
 /// session once the login is saved (`finish`).
+#[crate::one_copy]
 pub(crate) async fn reconnect(
     state: &AppState,
     params: &Map<String, Value>,
@@ -287,6 +407,7 @@ pub(crate) async fn reconnect(
             session_key.clone(),
             SignIn {
                 job_id: Some(String::new()),
+                account_id: String::new(),
                 label: String::new(),
                 error: None,
             },
@@ -314,9 +435,12 @@ pub(crate) async fn reconnect(
             ),
             &[],
         );
+        let guard = AccountRestartGuard::new(&plan.account.id);
         let state = state.clone();
         tokio::spawn(async move {
-            restart_sessions(&state, &project_id, &session_id, &plan, false).await
+            restart_sessions(&state, &project_id, &session_id, &plan, false).await;
+            drop(guard);
+            state.accounts.recovery.wake_all();
         });
         return Ok(());
     }
@@ -335,6 +459,7 @@ pub(crate) async fn reconnect(
             session_key,
             SignIn {
                 job_id: Some(job_id.clone()),
+                account_id: plan.account.id.clone(),
                 label: account_label(&plan.account),
                 error: None,
             },
@@ -449,6 +574,9 @@ async fn finish(
             _ => {}
         }
     };
+    let restart_guard = outcome
+        .is_ok()
+        .then(|| AccountRestartGuard::new(&plan.account.id));
     let owned = state.clone();
     let params = json!({"operation": "setupAcknowledge", "owner": owner, "jobId": job_id});
     let _ = tokio::task::spawn_blocking(move || setup(&owned, params)).await;
@@ -458,7 +586,14 @@ async fn finish(
             if let Ok(mut sign_ins) = SIGN_INS.lock() {
                 sign_ins.remove(&session_key);
             }
+            // Its chats ran on the long-lasting token: they all go over to the sign-in there.
+            if crate::accounts::long_token::night_cover::moves_chats(&plan.account.id) {
+                drop(restart_guard);
+                return;
+            }
             restart_sessions(state, project_id, session_id, &plan, slept).await;
+            drop(restart_guard);
+            state.accounts.recovery.wake_all();
         }
         Err(error) => {
             if slept {
@@ -469,6 +604,7 @@ async fn finish(
                     session_key,
                     SignIn {
                         job_id: None,
+                        account_id: plan.account.id.clone(),
                         label: account_label(&plan.account),
                         error: Some(error.clone()),
                     },
@@ -490,19 +626,20 @@ async fn finish(
     }
 }
 
-/// The running sessions on `account` whose card still shows the sign-in error, the clicked one first.
+/// The running sessions on `account` whose card still shows the sign-in error, the clicked one (if
+/// the sign-in began on a card) first.
 fn sessions_to_restart(
     state: &AppState,
-    project_id: &str,
-    session_id: &str,
+    clicked: Option<(String, String)>,
     account: &SavedAccount,
 ) -> Vec<(String, String)> {
-    let mut sessions = vec![(project_id.to_string(), session_id.to_string())];
+    let mut sessions: Vec<_> = clicked.into_iter().collect();
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return sessions;
     };
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
-    let home = crate::resume_lookup::home_dir();
+    let home = &state.paths.home_dir;
+    let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
     let Ok(registry) = crate::accounts::store::read(&db) else {
         return sessions;
     };
@@ -511,18 +648,29 @@ fn sessions_to_restart(
         else {
             continue;
         };
-        if (pid, sid) == (project_id, session_id)
+        if sessions
+            .first()
+            .is_some_and(|(project, id)| (pid, sid) == (project.as_str(), id.as_str()))
             || session["lifecycleState"].as_str() != Some("running")
-            || crate::accounts::session_identity::display_account_id(
+            || crate::accounts::login_expired::session_in_turn(&session)
+            || crate::accounts::session_identity::running_account_id(
                 &registry,
                 account.provider,
                 &session,
-                &home,
+                home,
             ) != Some(account.id.as_str())
-            || !crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
-                .is_some_and(|notice| notice.sign_in_error())
         {
             continue;
+        }
+        // Saving the login forgot what these chats show (accounts/endpoint.rs, `register`).
+        if !crate::accounts::login_expired::holds_login_expired(&session) {
+            let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
+            detector.detect_blocking(pid, sid, agent.as_deref(), false);
+            if !crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
+                .is_some_and(|notice| notice.sign_in_error())
+            {
+                continue;
+            }
         }
         sessions.push((pid.to_string(), sid.to_string()));
     }
@@ -537,25 +685,95 @@ async fn restart_sessions(
     slept: bool,
 ) {
     let owned = state.clone();
-    let (pid, sid, account) = (
-        project_id.to_string(),
-        session_id.to_string(),
-        plan.account.clone(),
-    );
+    let clicked = (project_id.to_string(), session_id.to_string());
+    let (first, account) = (clicked.clone(), plan.account.clone());
     let sessions =
-        tokio::task::spawn_blocking(move || sessions_to_restart(&owned, &pid, &sid, &account))
+        tokio::task::spawn_blocking(move || sessions_to_restart(&owned, Some(first), &account))
             .await
-            .unwrap_or_else(|_| vec![(project_id.to_string(), session_id.to_string())]);
+            .unwrap_or_else(|_| vec![clicked]);
+    restart(state, sessions, &plan.account, slept).await;
+}
+
+/// A saved account signed in again from Settings > Accounts here, on this computer's own window or
+/// from the user's app elsewhere: the chats that wait on it go on, as after a sign-in from a card.
+///
+/// CDXC:AgentProviders 2026-12-27 WHY: Sign in again on the card of a coordinator's thread on another computer opens Settings > Accounts of that computer, because only the user's own app may sign in there. Without this the account worked again while the thread stayed on "signed out", and its card asked for the same sign-in once more.
+pub(crate) fn signed_in_from_settings(state: &AppState, account_id: &str) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let guard = AccountRestartGuard::new(account_id);
+    let (state, account_id) = (state.clone(), account_id.to_string());
+    runtime.spawn(async move {
+        let owned = state.clone();
+        let waiting = tokio::task::spawn_blocking(move || {
+            let db = open_gxserver_database(&owned.paths).ok()?;
+            let account = crate::accounts::store::read(&db)
+                .ok()?
+                .accounts
+                .into_iter()
+                .find(|account| account.id == account_id)?;
+            let sessions = sessions_to_restart(&owned, None, &account);
+            Some((sessions, account))
+        })
+        .await;
+        if let Ok(Some((sessions, account))) = waiting {
+            restart(&state, sessions, &account, false).await;
+        }
+        drop(guard);
+        state.accounts.recovery.wake_all();
+    });
+}
+
+#[cfg(test)]
+pub(crate) async fn restart_for_test(
+    state: &AppState,
+    clicked: Option<(String, String)>,
+    account: &SavedAccount,
+) {
+    let guard = AccountRestartGuard::new(&account.id);
+    let owned = state.clone();
+    let acc = account.clone();
+    let sessions = tokio::task::spawn_blocking(move || sessions_to_restart(&owned, clicked, &acc))
+        .await
+        .unwrap_or_default();
+    restart(state, sessions, account, false).await;
+    drop(guard);
+}
+
+/// Restarts `sessions` on their own conversations; `slept` when the first already sleeps.
+async fn restart(
+    state: &AppState,
+    sessions: Vec<(String, String)>,
+    account: &SavedAccount,
+    slept: bool,
+) {
     // Every one sleeps before any wakes: claude-swap seeds an account's shared session profile
     // from the new login only once no Claude runs on it.
     for (index, (pid, sid)) in sessions.iter().enumerate() {
         if index == 0 && slept {
             continue;
         }
+        let switch_lock = crate::acp::channel::session_switch_lock(pid, sid);
+        let _switch_guard = switch_lock.lock().await;
         lifecycle(state, pid, sid, "/api/sleepSession").await;
     }
     for (pid, sid) in &sessions {
+        let switch_lock = crate::acp::channel::session_switch_lock(pid, sid);
+        let _switch_guard = switch_lock.lock().await;
+        let owned = state.clone();
+        let (p, s) = (pid.clone(), sid.clone());
+        let cleared = tokio::task::spawn_blocking(move || {
+            crate::accounts::login_expired::clear_hold(&owned, &p, &s)
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(false);
         let woke = lifecycle(state, pid, sid, "/api/wakeSession").await;
+        if woke && cleared {
+            crate::session_chat_queue_runtime::kick_session_chat_queue();
+        }
         crate::session_chat_send_diagnostics::record_send_recovery(
             state,
             if woke {
@@ -566,8 +784,8 @@ async fn restart_sessions(
             pid,
             sid,
             &format!(
-                "{} signed in again from the chat's card; {} the agent on its own conversation.",
-                account_label(&plan.account),
+                "{} signed in again; {} the agent on its own conversation.",
+                account_label(account),
                 if woke {
                     "restarted"
                 } else {

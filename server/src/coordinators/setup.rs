@@ -171,7 +171,7 @@ pub fn handle_coordinator_setup_endpoint(
             .get("default")
             .filter(|value| !value.is_null())
             .cloned();
-        // An agent may save the setup (`setup weekly-cap`), never the rules that hold it
+        // An agent may save the setup (an older CLI does), never the rules that hold it
         // (settings.rs `apply_change`): what the user chose stays in it.
         if !own {
             let saved = setup_default(db)?.unwrap_or_default();

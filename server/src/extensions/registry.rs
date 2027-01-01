@@ -45,6 +45,11 @@ pub(crate) struct ExtensionRegistry {
     recent_catalog: Arc<Mutex<Option<(Instant, ExtensionCatalogSnapshot)>>>,
     /// Script extensions' engines, slots and dev folders (script/).
     scripts: super::script::ScriptHost,
+    /// Monotonic generation per extension bumped on install, re-enable, or live reload so open
+    /// sidebar web pages reload cleanly without restarting Ghostex.
+    page_generations: Arc<Mutex<HashMap<String, u64>>>,
+    /// `ghostex extensions dev` folders of sidebar extensions by id (sidebar_dev.rs).
+    dev_sidebars: Arc<Mutex<HashMap<String, PathBuf>>>,
 }
 
 /*
@@ -88,6 +93,8 @@ impl ExtensionRegistry {
             agent_home: paths.agent_config_home_dir().to_path_buf(),
             taps: Arc::default(),
             scripts: super::script::ScriptHost::new(),
+            page_generations: Arc::new(Mutex::new(HashMap::new())),
+            dev_sidebars: Arc::default(),
         };
         for id in super::RETIRED_OFFICIAL_EXTENSIONS {
             let payload_dir = registry.installed_dir().join(id);
@@ -142,6 +149,11 @@ impl ExtensionRegistry {
         let snapshot = fetch_catalog(&self.extensions_dir)?;
         *recent = Some((Instant::now(), snapshot.clone()));
         Ok(snapshot)
+    }
+
+    /// The catalog of the last read that worked, at once and without the network.
+    pub(crate) fn cached_catalog(&self) -> ExtensionResult<ExtensionCatalogSnapshot> {
+        super::catalog::cached_catalog(&self.extensions_dir)
     }
 
     /// The catalog read in the last [`RECENT_CATALOG_TTL`], or a fresh read that the next Store
@@ -203,10 +215,36 @@ impl ExtensionRegistry {
         source: &Path,
         approval: Option<&ExtensionInstallApproval>,
     ) -> ExtensionResult<InstalledExtension> {
-        let _guard = self.lock()?;
         let (work_dir, staged_payload, manifest) =
             stage_local_payload(&self.extensions_dir, source)?;
-        let result = self.activate_install(&staged_payload, manifest, approval);
+        let result = (|| {
+            let _guard = self.lock()?;
+            self.activate_install(&staged_payload, manifest, approval)
+        })();
+        let _ = fs::remove_dir_all(work_dir);
+        result
+    }
+
+    /// Puts a changed folder over the sidebar extension `id`, without an approval (sidebar_dev.rs).
+    /// Whether it is still installed is looked up under the lock, so a save never brings back one
+    /// that was just uninstalled.
+    pub(super) fn reinstall_sidebar(
+        &self,
+        id: &str,
+        source: &Path,
+    ) -> ExtensionResult<InstalledExtension> {
+        let _guard = self.lock()?;
+        self.sidebar_extension(id)?;
+        let (work_dir, staged_payload, manifest) =
+            stage_local_payload(&self.extensions_dir, source)?;
+        let result = if manifest.name == id {
+            self.activate_install(&staged_payload, manifest, None)
+        } else {
+            Err(ExtensionError::bad_request(format!(
+                "The folder's extension is now called {:?}, not {id:?}.",
+                manifest.name
+            )))
+        };
         let _ = fs::remove_dir_all(work_dir);
         result
     }
@@ -218,7 +256,6 @@ impl ExtensionRegistry {
     ) -> ExtensionResult<InstalledExtension> {
         validate_extension_id(id)?;
         let snapshot = self.catalog()?;
-        let _guard = self.lock()?;
         let entry = snapshot
             .catalog
             .extensions
@@ -230,7 +267,7 @@ impl ExtensionRegistry {
                 ))
             })?;
         let zip_url = catalog_zip_url(&snapshot.url, &entry.zip)?;
-        self.install_zip_locked(id, &zip_url, &entry.sha256, approval)
+        self.install_zip(id, &zip_url, &entry.sha256, approval)
     }
 
     pub(crate) fn install_zip(
@@ -240,15 +277,21 @@ impl ExtensionRegistry {
         expected_sha256: &str,
         approval: Option<&ExtensionInstallApproval>,
     ) -> ExtensionResult<InstalledExtension> {
-        let _guard = self.lock()?;
-        self.install_zip_locked(id, url, expected_sha256, approval)
+        let (work_dir, staged_payload, manifest) =
+            stage_zip_payload(&self.extensions_dir, id, url, expected_sha256)?;
+        let result = (|| {
+            let _guard = self.lock()?;
+            self.activate_install(&staged_payload, manifest, approval)
+        })();
+        let _ = fs::remove_dir_all(work_dir);
+        result
     }
 
     pub(crate) fn uninstall(&self, id: &str) -> ExtensionResult<()> {
         validate_extension_id(id)?;
+        let _guard = self.lock()?;
         self.stop_servers(id)?;
         self.runtime.forget_page_token(id);
-        let _guard = self.lock()?;
         let destination = self.installed_dir().join(id);
         let metadata = fs::symlink_metadata(&destination).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -397,6 +440,8 @@ impl ExtensionRegistry {
         if !state.enabled {
             self.stop_servers(id)?;
             self.runtime.forget_page_token(id);
+        } else if !was_enabled {
+            self.bump_page_generation(id);
         }
         let installed = InstalledExtension {
             runtime: self.runtime_status(id, &manifest, state),
@@ -479,20 +524,6 @@ impl ExtensionRegistry {
         ))
     }
 
-    fn install_zip_locked(
-        &self,
-        id: &str,
-        url: &str,
-        expected_sha256: &str,
-        approval: Option<&ExtensionInstallApproval>,
-    ) -> ExtensionResult<InstalledExtension> {
-        let (work_dir, staged_payload, manifest) =
-            stage_zip_payload(&self.extensions_dir, id, url, expected_sha256)?;
-        let result = self.activate_install(&staged_payload, manifest, approval);
-        let _ = fs::remove_dir_all(work_dir);
-        result
-    }
-
     fn activate_install(
         &self,
         staged_payload: &Path,
@@ -529,6 +560,7 @@ impl ExtensionRegistry {
         }
         store.insert(id.clone(), state.clone());
         write_store(&self.store_file, &store)?;
+        self.bump_page_generation(&id);
         Ok(InstalledExtension {
             runtime: self.runtime_status(&id, &manifest, &state),
             badge: self.runtime.badge(&id),
@@ -539,8 +571,8 @@ impl ExtensionRegistry {
         })
     }
 
-    /// The listing itself. Callers that must not wait behind an install (it holds the gate through
-    /// its download) call it without the gate: every write it could see is an atomic rename.
+    /// The listing itself. Reads without `gate` so listing never waits behind an install or
+    /// update: every write it could see is an atomic rename.
     pub(super) fn scan_installed(&self) -> ExtensionResult<Vec<InstalledExtension>> {
         let installed_dir = self.installed_dir();
         match fs::create_dir_all(&installed_dir) {
@@ -625,6 +657,36 @@ impl ExtensionRegistry {
 
     pub(crate) fn extensions_dir(&self) -> &Path {
         &self.extensions_dir
+    }
+
+    pub(crate) fn page_generation(&self, id: &str) -> u64 {
+        self.page_generations
+            .lock()
+            .ok()
+            .and_then(|generations| generations.get(id).copied())
+            .unwrap_or(0)
+    }
+
+    pub(super) fn dev_sidebar(&self, id: &str) -> Option<PathBuf> {
+        self.dev_sidebars.lock().ok()?.get(id).cloned()
+    }
+
+    /// Sets or, with `None`, ends the folder a sidebar reloads from. Returns the one it had.
+    pub(super) fn set_dev_sidebar(&self, id: &str, folder: Option<PathBuf>) -> Option<PathBuf> {
+        let mut folders = self.dev_sidebars.lock().ok()?;
+        match folder {
+            Some(folder) => folders.insert(id.to_string(), folder),
+            None => folders.remove(id),
+        }
+    }
+
+    pub(crate) fn bump_page_generation(&self, id: &str) -> u64 {
+        let Ok(mut generations) = self.page_generations.lock() else {
+            return 0;
+        };
+        let entry = generations.entry(id.to_string()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        *entry
     }
 
     pub(super) fn installed_dir(&self) -> PathBuf {
@@ -747,44 +809,50 @@ impl ExtensionRegistry {
                 "Storybook is now a built-in view.",
             ));
         }
-        let _guard = self.lock()?;
-        let payload_dir = self.installed_dir().join(id);
-        let manifest = read_manifest(&payload_dir, Some(id)).map_err(|error| {
-            if payload_dir.exists() {
-                error
-            } else {
-                ExtensionError::not_found(format!("Extension {id:?} is not installed."))
+        let handle = {
+            let _guard = self.lock()?;
+            let payload_dir = self.installed_dir().join(id);
+            let manifest = read_manifest(&payload_dir, Some(id)).map_err(|error| {
+                if payload_dir.exists() {
+                    error
+                } else {
+                    ExtensionError::not_found(format!("Extension {id:?} is not installed."))
+                }
+            })?;
+            if super::is_retired_official_extension(id, &manifest.author) {
+                return Err(ExtensionError::bad_request(format!(
+                    "The {id} extension was retired."
+                )));
             }
-        })?;
-        if super::is_retired_official_extension(id, &manifest.author) {
-            return Err(ExtensionError::bad_request(format!(
-                "The {id} extension was retired."
-            )));
-        }
-        // CDXC:Extensions 2026-11-08 DECISION:
-        // GitHub #495 follow-up (Q1860, "settings only"): only an extension installed through
-        // Ghostex has a store entry, so a payload put into the extensions folder some other way is
-        // never started, whoever asks. The owner installs it from Settings > Extensions.
-        let state = read_store(&self.store_file)?.get(id).cloned().ok_or_else(|| {
-            ExtensionError::bad_request(format!(
-                "Extension {id:?} wasn't installed through Ghostex, so it can't start. Install it in Settings > Extensions."
-            ))
-        })?;
-        if !state.enabled {
-            return Err(ExtensionError::bad_request(format!(
-                "Extension {id:?} is disabled."
-            )));
-        }
-        // The badge belongs to the run that set it (`panel_entry` in sidebar.rs).
-        if super::sidebar::runs_command_server(&manifest)
-            && manifest.sidebar.is_some()
-            && !self.runtime.is_running(id)?
-        {
-            if let Err(error) = self.panels.drop_badge(&manifest, &payload_dir) {
-                eprintln!("Could not clear the old badge of extension {id}: {error}");
+            // CDXC:Extensions 2026-11-08 DECISION:
+            // GitHub #495 follow-up (Q1860, "settings only"): only an extension installed through
+            // Ghostex has a store entry, so a payload put into the extensions folder some other way is
+            // never started, whoever asks. The owner installs it from Settings > Extensions.
+            let state = read_store(&self.store_file)?.get(id).cloned().ok_or_else(|| {
+                ExtensionError::bad_request(format!(
+                    "Extension {id:?} wasn't installed through Ghostex, so it can't start. Install it in Settings > Extensions."
+                ))
+            })?;
+            if !state.enabled {
+                return Err(ExtensionError::bad_request(format!(
+                    "Extension {id:?} is disabled."
+                )));
             }
-        }
-        self.runtime.start(&payload_dir, &manifest, context)
+            // The badge belongs to the run that set it (`panel_entry` in sidebar.rs).
+            if super::sidebar::runs_command_server(&manifest)
+                && manifest.sidebar.is_some()
+                && !self.runtime.is_running(id)?
+            {
+                if let Err(error) = self.panels.drop_badge(&manifest, &payload_dir) {
+                    eprintln!("Could not clear the old badge of extension {id}: {error}");
+                }
+            }
+            // Register the process under `registry.gate` so a concurrent disable, uninstall or
+            // update sees it in `stop_servers`, then release `registry.gate` before waiting on
+            // readiness so one slow extension boot does not block every other extension.
+            self.runtime.begin_start(&payload_dir, &manifest, context)?
+        };
+        self.runtime.wait_started(handle)
     }
 
     pub(crate) fn stop(&self, id: &str) -> ExtensionResult<ExtensionRuntimeStatus> {

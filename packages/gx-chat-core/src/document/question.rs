@@ -18,6 +18,10 @@ pub struct QuestionCard {
     pub busy: bool,
     /// The saved answers are still being read back.
     pub loading: bool,
+    /// A question that asks for the user's permission: its card has the approvals' red shield and
+    /// "Needs your approval" over what it asks for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permission: bool,
     /// An approval card's question, worded for its tool ("Allow this edit?"); empty for a question.
     #[serde(default)]
     pub approval_ask: String,
@@ -31,6 +35,9 @@ pub struct QuestionCard {
     /// when the agent only offered a saved allow option).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub approval_reason: String,
+    /// Which level asked, "Stop asking in this chat" and its notice (`questions/approval_why.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_why: Option<serde_json::Value>,
     /// Processed approval display spans (hidden/bidi/control/escape markers + start/end shortening
     /// for long commands), while `prompt.summary` keeps the exact original text for copy and RPCs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,7 +74,7 @@ pub struct QuestionDraft {
     /// the typed answer text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub other_picked: bool,
-    /// A question form's question was skipped (Skip all, or left blank when the form was sent): it is sent as `"skipped"`.
+    /// A question form's question was skipped (left blank when the form was sent): it is sent as `"skipped"`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skipped: bool,
 }

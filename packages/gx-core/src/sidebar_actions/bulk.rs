@@ -33,10 +33,12 @@
 //!
 //! SEE-ALSO: apps/desktop/src/app/gx_store/sidebar_bulk.rs.
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::{json, Map, Value};
 
 use crate::core::Core;
-use crate::keys::{ProjectKey, SessionKey};
+use crate::keys::{MachineId, ProjectKey, SessionKey};
 
 use super::resolve::text_field;
 
@@ -259,10 +261,12 @@ pub fn plan_bulk_request(core: &Core, message: &Value) -> Option<BulkRequest> {
             let coordinator =
                 SessionKey::parse_sidebar_session_id(text_field(message, "sessionId")?)?;
             core.presentation().loaded_live(&coordinator.machine)?;
-            let ids = coordinator_thread_keys(core, &coordinator, is_inactive)
-                .iter()
-                .map(SessionKey::to_sidebar_session_id)
-                .collect();
+            let ids = coordinator_thread_keys(core, &coordinator, |row| {
+                is_inactive(row) && !has_busy_threads(core, &coordinator.machine, row)
+            })
+            .iter()
+            .map(SessionKey::to_sidebar_session_id)
+            .collect();
             Some(bulk(
                 BulkAction::Sleep,
                 ids,
@@ -319,11 +323,18 @@ pub fn plan_bulk_request(core: &Core, message: &Value) -> Option<BulkRequest> {
                 ),
                 "sleepInactiveProjectSessions" => (
                     BulkAction::Sleep,
-                    project_rows(core, &project, |row| is_inactive(row) && !row.non_cli_mode),
+                    project_rows(core, &project, |row| {
+                        is_inactive(row)
+                            && !row.non_cli_mode
+                            && !has_busy_threads(core, &project.machine, row)
+                    }),
                 ),
-                "closeInactiveProjectSessions" => {
-                    (BulkAction::Close, project_rows(core, &project, is_inactive))
-                }
+                "closeInactiveProjectSessions" => (
+                    BulkAction::Close,
+                    project_rows(core, &project, |row| {
+                        is_inactive(row) && !has_busy_threads(core, &project.machine, row)
+                    }),
+                ),
                 _ => return None,
             };
             let ids = rows
@@ -425,6 +436,105 @@ pub(super) fn is_inactive(row: &ghostex_gx_protocol::PresentationSession) -> boo
         && row.coordinator_thread_state.as_deref() != Some("working")
 }
 
+/// Whether work is left under `row`: a thread of its or a subworker it opened, or one under those,
+/// works, waits on the user, runs a background process or stands still with a red dot
+/// (`blockedSince`). True as well for any chat that stands still itself.
+///
+/// CDXC:SessionSleep 2026-12-27 DECISION:
+/// User, asked whether Close Inactive and Sleep Inactive leave a coordinator alone while something runs under it (and chats that stopped with a red dot): "yea it should leave coordinator that has working workers or sub workers alone for sure. working or has bg process then let's please leave it".
+/// The thread state alone does not tell: it calls a thread quiet while only a background process runs or its question is a form in the chat, and done once it was marked done, even mid-turn. Of a thread on another computer only `coordinator_remote_threads` is known here. Closing a stopped chat would drop the card that continues it. Close and Sleep on the row itself still go through.
+/// SEE-ALSO: server/src/server/coordinator_close.rs (what a close takes along), server/src/coordinators/auto_sleep.rs (the automatic sleep's own rule), server/src/coordinators/sleep_threads.rs (this test's twin in gxserver), apps/mobile/app/src/screens/sessions-screen/inactive-sessions.ts (the phone's).
+pub(crate) fn has_busy_threads(
+    core: &Core,
+    machine: &MachineId,
+    row: &ghostex_gx_protocol::PresentationSession,
+) -> bool {
+    let active = |state: Option<&str>| matches!(state, Some("working" | "waiting"));
+    let Some(loaded) = core.presentation().loaded_live(machine) else {
+        return false;
+    };
+    let mut openers = vec![row];
+    let mut next = 0;
+    while let Some(row) = openers.get(next).copied() {
+        next += 1;
+        if row.blocked_since.is_some() && row.lifecycle_state != LifecycleState::Stopped {
+            return true;
+        }
+        if has_busy_remote_threads(row) {
+            return true;
+        }
+        // Only these have rows under them, so the others never walk the list.
+        if row.coordinator_role.as_deref() != Some("coordinator") && !row.is_lead {
+            continue;
+        }
+        let opener = SessionKey {
+            machine: machine.clone(),
+            project_id: row.project_id.clone(),
+            session_id: row.session_id.clone(),
+        };
+        for thread in loaded
+            .server_sessions()
+            .filter(|thread| is_thread_of(thread, &opener) || is_subworker_of(thread, &opener))
+        {
+            // Of the sleeping rows only a coordinator's still counts what waits on the user, and any
+            // still shows what only the user may allow.
+            if thread.has_question() || thread.awaiting_approval {
+                return true;
+            }
+            if thread.lifecycle_state == LifecycleState::Running
+                && (thread.activity == SessionActivity::Working
+                    || thread.background_work_detected_at.is_some()
+                    || active(thread.coordinator_thread_state.as_deref()))
+            {
+                return true;
+            }
+            if !openers.iter().any(|seen| std::ptr::eq(*seen, thread)) {
+                openers.push(thread);
+            }
+        }
+    }
+    false
+}
+
+/// The message that puts to sleep (or closes) the ones of `sessions` that a project's Sleep Inactive
+/// (or Close Inactive) would, for a set of chats that is no project, as a lane of Ghostex Flow.
+/// `None` when there is none.
+pub fn inactive_sessions_message(
+    core: &Core,
+    sessions: impl Iterator<Item = SessionKey>,
+    action: BulkAction,
+) -> Option<Value> {
+    let inactive = |key: &SessionKey| {
+        // Refused on a computer that is out of reach, like a project's.
+        let live = core.presentation().loaded_live(&key.machine).is_some();
+        let row = core.presentation().session(key).filter(|_| live);
+        row.is_some_and(|row| {
+            is_inactive(&row)
+                && !has_busy_threads(core, &key.machine, &row)
+                && (action == BulkAction::Close || !row.non_cli_mode)
+        })
+    };
+    let ids: Vec<String> = sessions
+        .filter(inactive)
+        .map(|key| key.to_sidebar_session_id())
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    Some(match action {
+        BulkAction::Close => json!({
+            "type": "closeSessions",
+            "sessionIds": ids,
+            "closeSource": "closeInactive",
+        }),
+        _ => json!({
+            "type": "setSessionsSleeping",
+            "sessionIds": ids,
+            "sleeping": action == BulkAction::Sleep,
+        }),
+    })
+}
+
 /// The project's rows that pass a test, in the daemon's own array order.
 ///
 /// The order is rebuilt from `sortKey` rather than read off a list, for the reason
@@ -453,11 +563,38 @@ pub(super) fn project_rows(
         .collect()
 }
 
-/// Whether a row is one of this orchestrator's own threads (not a thread of one of its threads).
-fn is_thread_of(row: &ghostex_gx_protocol::PresentationSession, coordinator: &SessionKey) -> bool {
-    row.coordinator_session_id.as_deref() == Some(coordinator.session_id.as_str())
+/// Whether a row is one of this orchestrator's own threads (not a thread of one of its threads, nor
+/// one it only stands in for while the thread's own coordinator is closed: closing it or Sleep
+/// Inactive Threads leaves that one alone, CDXC:Coordinators 2026-12-30 DECISION in
+/// server/src/coordinators/left_workers.rs).
+pub(super) fn is_thread_of(
+    row: &ghostex_gx_protocol::PresentationSession,
+    coordinator: &SessionKey,
+) -> bool {
+    !row.coordinator_stands_in
+        && row.coordinator_session_id.as_deref() == Some(coordinator.session_id.as_str())
         && row.coordinator_project_id.as_deref() == Some(coordinator.project_id.as_str())
         && !(row.session_id == coordinator.session_id && row.project_id == coordinator.project_id)
+}
+
+/// Whether one of the row's own threads or subworkers on other computers has work left.
+fn has_busy_remote_threads(row: &ghostex_gx_protocol::PresentationSession) -> bool {
+    row.coordinator_remote_threads
+        .iter()
+        .flatten()
+        .any(|thread| {
+            !thread.coordinator_stands_in
+                && (thread.background_work
+                    || matches!(thread.thread_state.as_deref(), Some("working" | "waiting")))
+        })
+}
+
+/// Whether an agent in the session `opener` opened `row` (server/src/agents/subworker_links/).
+fn is_subworker_of(row: &ghostex_gx_protocol::PresentationSession, opener: &SessionKey) -> bool {
+    row.is_subworker
+        && row.lead_session_id.as_deref() == Some(opener.session_id.as_str())
+        && row.lead_project_id.as_deref() == Some(opener.project_id.as_str())
+        && !(row.session_id == opener.session_id && row.project_id == opener.project_id)
 }
 
 /// An orchestrator's threads that pass a test, in the daemon's own array order (see
@@ -465,6 +602,7 @@ fn is_thread_of(row: &ghostex_gx_protocol::PresentationSession, coordinator: &Se
 ///
 /// CDXC:Coordinators 2026-10-13 DECISION:
 /// User: "right click on orchestrator and sleep", "Should just be sleep inactive not park". An orchestrator row's menu offers Sleep Inactive Threads, which sleeps the orchestrator's own threads that the project menu's Sleep Inactive would sleep (`is_inactive`: awake, not working, not waiting on a question or approval, no background work). The orchestrator itself, its threads' own threads and every other session are left alone, and nothing is parked.
+/// User, 2026-12-27: "leave coordinator that has working workers or sub workers alone for sure" (`has_busy_threads`), so a thread with work left under it, or stopped with a red dot, is left alone here too.
 /// SEE-ALSO: sidebar_menu/session.rs (the row), sidebar_menu/menus.rs (`coordinators_with_inactive_threads` decides whether it is enabled).
 pub(crate) fn coordinator_thread_keys(
     core: &Core,
@@ -488,8 +626,179 @@ pub(crate) fn coordinator_thread_keys(
         .collect()
 }
 
+/// Single-pass `O(S)` index over a live machine's sessions for sidebar menu predicates
+/// (`takes_nothing` and `coordinators_with_inactive_threads`), replacing per-project `O(P * S)`
+/// and per-coordinator `O(P * C * S)` scans with exact `has_busy_threads` semantics.
+///
+/// CDXC:Sidebar 2026-12-28 WHY: `SidebarMenus::new` previously called `plan_bulk_request` twice per project that looked inactive, scanning every session on the machine per project and re-scanning every session per coordinator/lead in `has_busy_threads`. On a 600-project / 2,500-session store that did millions of session checks on every sidebar install. Indexing parent -> child edges once per live machine computes the exact same project and coordinator sets in a single pass.
+pub(crate) struct MachineBulkSummary {
+    projects_with_sleep_inactive: HashSet<String>,
+    projects_with_close_inactive: HashSet<String>,
+    coordinators_with_inactive: HashSet<SessionKey>,
+}
+
+impl MachineBulkSummary {
+    /// Builds the summary for `machine` when its rows are live (`loaded_live`), or `None` when
+    /// the machine is not live (offline or `last_seen`), matching `plan_bulk_request`'s refusal.
+    pub(crate) fn build(core: &Core, machine: &MachineId) -> Option<Self> {
+        let loaded = core.presentation().loaded_live(machine)?;
+        let sessions: Vec<&ghostex_gx_protocol::PresentationSession> =
+            loaded.server_sessions().collect();
+        let count = sessions.len();
+        let mut key_to_idx: HashMap<(&str, &str), usize> = HashMap::with_capacity(count);
+        for (idx, row) in sessions.iter().enumerate() {
+            key_to_idx.insert((row.project_id.as_str(), row.session_id.as_str()), idx);
+        }
+
+        // Only coordinators and leads can have rows nested under them (same guard as
+        // `has_busy_threads`).
+        let is_opener = |row: &ghostex_gx_protocol::PresentationSession| {
+            row.coordinator_role.as_deref() == Some("coordinator") || row.is_lead
+        };
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for (child_idx, row) in sessions.iter().enumerate() {
+            let mut thread_parent = None;
+            if let (Some(cp), Some(cs)) = (
+                row.coordinator_project_id.as_deref(),
+                row.coordinator_session_id.as_deref(),
+            ) {
+                let own = !row.coordinator_stands_in; // `is_thread_of`
+                if own && (cp != row.project_id.as_str() || cs != row.session_id.as_str()) {
+                    if let Some(&parent_idx) = key_to_idx.get(&(cp, cs)) {
+                        if is_opener(sessions[parent_idx]) {
+                            children[parent_idx].push(child_idx);
+                            thread_parent = Some(parent_idx);
+                        }
+                    }
+                }
+            }
+            if row.is_subworker {
+                if let (Some(lp), Some(ls)) = (
+                    row.lead_project_id.as_deref(),
+                    row.lead_session_id.as_deref(),
+                ) {
+                    if lp != row.project_id.as_str() || ls != row.session_id.as_str() {
+                        if let Some(&parent_idx) = key_to_idx.get(&(lp, ls)) {
+                            if is_opener(sessions[parent_idx]) && thread_parent != Some(parent_idx)
+                            {
+                                children[parent_idx].push(child_idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let active = |state: Option<&str>| matches!(state, Some("working" | "waiting"));
+        let mut seen_stamp: Vec<u32> = vec![0; count];
+        let mut current_stamp: u32 = 0;
+        let mut queue: Vec<usize> = Vec::new();
+        let mut has_busy = |root_idx: usize| -> bool {
+            let root = sessions[root_idx];
+            if (root.blocked_since.is_some() && root.lifecycle_state != LifecycleState::Stopped)
+                || has_busy_remote_threads(root)
+            {
+                return true;
+            }
+            if !is_opener(root) || children[root_idx].is_empty() {
+                return false;
+            }
+            current_stamp = current_stamp.wrapping_add(1);
+            if current_stamp == 0 {
+                seen_stamp.fill(0);
+                current_stamp = 1;
+            }
+            queue.clear();
+            queue.push(root_idx);
+            seen_stamp[root_idx] = current_stamp;
+            let mut head = 0;
+            while let Some(&node_idx) = queue.get(head) {
+                head += 1;
+                let node = sessions[node_idx];
+                if head > 1
+                    && ((node.blocked_since.is_some()
+                        && node.lifecycle_state != LifecycleState::Stopped)
+                        || has_busy_remote_threads(node))
+                {
+                    return true;
+                }
+                if !is_opener(node) {
+                    continue;
+                }
+                for &child_idx in &children[node_idx] {
+                    let thread = sessions[child_idx];
+                    if thread.has_question() || thread.awaiting_approval {
+                        return true;
+                    }
+                    if thread.lifecycle_state == LifecycleState::Running
+                        && (thread.activity == SessionActivity::Working
+                            || thread.background_work_detected_at.is_some()
+                            || active(thread.coordinator_thread_state.as_deref()))
+                    {
+                        return true;
+                    }
+                    if seen_stamp[child_idx] != current_stamp {
+                        seen_stamp[child_idx] = current_stamp;
+                        queue.push(child_idx);
+                    }
+                }
+            }
+            false
+        };
+
+        let mut projects_with_sleep_inactive = HashSet::new();
+        let mut projects_with_close_inactive = HashSet::new();
+        let mut coordinators_with_inactive = HashSet::new();
+
+        for (idx, row) in sessions.iter().enumerate() {
+            if !is_inactive(row) || has_busy(idx) {
+                continue;
+            }
+            if !projects_with_close_inactive.contains(row.project_id.as_str()) {
+                projects_with_close_inactive.insert(row.project_id.clone());
+            }
+            if !row.non_cli_mode && !projects_with_sleep_inactive.contains(row.project_id.as_str())
+            {
+                projects_with_sleep_inactive.insert(row.project_id.clone());
+            }
+            if let (Some(cp), Some(cs)) = (
+                row.coordinator_project_id.as_deref(),
+                row.coordinator_session_id.as_deref(),
+            ) {
+                let own = !row.coordinator_stands_in; // `is_thread_of`
+                if own && (cp != row.project_id.as_str() || cs != row.session_id.as_str()) {
+                    coordinators_with_inactive.insert(SessionKey {
+                        machine: machine.clone(),
+                        project_id: cp.to_string(),
+                        session_id: cs.to_string(),
+                    });
+                }
+            }
+        }
+
+        Some(Self {
+            projects_with_sleep_inactive,
+            projects_with_close_inactive,
+            coordinators_with_inactive,
+        })
+    }
+
+    pub(crate) fn has_sleep_inactive(&self, project_id: &str) -> bool {
+        self.projects_with_sleep_inactive.contains(project_id)
+    }
+
+    pub(crate) fn has_close_inactive(&self, project_id: &str) -> bool {
+        self.projects_with_close_inactive.contains(project_id)
+    }
+
+    pub(crate) fn take_coordinators_with_inactive(&mut self) -> HashSet<SessionKey> {
+        std::mem::take(&mut self.coordinators_with_inactive)
+    }
+}
+
 /// The orchestrators on a machine that have at least one thread Sleep Inactive Threads would
-/// sleep, so their menu row is enabled. The same `is_inactive` the click resolves with.
+/// sleep, so their menu row is enabled. The same test the click resolves with.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn coordinators_with_inactive_threads(
     core: &Core,
     machine: &crate::keys::MachineId,
@@ -499,7 +808,11 @@ pub(crate) fn coordinators_with_inactive_threads(
     };
     loaded
         .server_sessions()
-        .filter(|row| is_inactive(row))
+        .filter(|row| {
+            row.coordinator_session_id.is_some()
+                && is_inactive(row)
+                && !has_busy_threads(core, machine, row)
+        })
         .filter_map(|row| {
             let coordinator = SessionKey {
                 machine: machine.clone(),
@@ -540,6 +853,7 @@ pub fn bulk_request_summary(request: &BulkRequest) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ghostex_gx_protocol::GXSERVER_PROTOCOL_VERSION;
 
     #[test]
     fn open_question_card_is_not_inactive_without_async_questions() {
@@ -557,5 +871,117 @@ mod tests {
         }))
         .expect("presentation session");
         assert!(!is_inactive(&row));
+    }
+
+    #[test]
+    fn machine_bulk_summary_matches_plan_bulk_request_and_coordinators() {
+        let mut core = Core::new();
+        let projects: Vec<Value> = (1..=9)
+            .map(|i| {
+                let p = format!("p{i}");
+                json!({
+                    "projectId": p, "title": p, "path": format!("/s/{p}"),
+                    "pathState": "available", "groupIds": [format!("{p}:active")], "sortKey": p,
+                    "createdAt": "2026-12-27T01:00:00.000Z", "updatedAt": "2026-12-27T02:00:00.000Z",
+                })
+            })
+            .collect();
+        let sess = |p: &str, s: &str, mut extra: Map<String, Value>| {
+            let mut obj = json!({
+                "projectId": p, "sessionId": s, "groupId": format!("{p}:active"),
+                "kind": "agent", "surface": "workspace", "title": s,
+                "lifecycleState": "running", "activity": "idle", "sortKey": s,
+                "createdAt": "2026-12-27T01:00:00.000Z", "updatedAt": "2026-12-27T02:00:00.000Z",
+            })
+            .as_object()
+            .unwrap()
+            .clone();
+            obj.append(&mut extra);
+            Value::Object(obj)
+        };
+        let mut sessions = vec![
+            // p1: plain idle terminal
+            sess("p1", "s1", Map::new()),
+            // p2: working terminal
+            sess("p2", "s2", json!({"activity": "working"}).as_object().unwrap().clone()),
+            // p3: native chat (non_cli_mode: closeable, not sleepable)
+            sess("p3", "s3", json!({"nonCliMode": true}).as_object().unwrap().clone()),
+            // p4: running blocked chat (neither sleep nor close)
+            sess("p4", "s4", json!({"blockedSince": "2026-12-27T01:30:00.000Z"}).as_object().unwrap().clone()),
+            // p5: coordinator with working subworker -> busy
+            sess("p5", "coord-busy", json!({"coordinatorRole": "coordinator"}).as_object().unwrap().clone()),
+            sess("p5", "sub-work", json!({"isSubworker": true, "leadProjectId": "p5", "leadSessionId": "coord-busy", "activity": "working"}).as_object().unwrap().clone()),
+            // p6: coordinator whose inactive thread lives in p7
+            sess("p6", "coord-ok", json!({"coordinatorRole": "coordinator"}).as_object().unwrap().clone()),
+            sess("p7", "thread-idle", json!({"coordinatorProjectId": "p6", "coordinatorSessionId": "coord-ok"}).as_object().unwrap().clone()),
+            // p8: coordinator with active remote thread -> busy
+            sess("p8", "coord-rem", json!({
+                "coordinatorRole": "coordinator",
+                "coordinatorRemoteThreads": [{"machineId": "rem1", "threadState": "working", "backgroundWork": false}]
+            }).as_object().unwrap().clone()),
+            // p9: 2-node lead/subworker cycle with neither busy
+            sess("p9", "cyc-a", json!({"isLead": true, "isSubworker": true, "leadProjectId": "p9", "leadSessionId": "cyc-b"}).as_object().unwrap().clone()),
+            sess("p9", "cyc-b", json!({"isLead": true, "isSubworker": true, "leadProjectId": "p9", "leadSessionId": "cyc-a"}).as_object().unwrap().clone()),
+        ];
+        // Also test a lastSeen-only remote machine returns None.
+        let snapshot = json!({
+            "revision": 1, "generatedAt": "2026-12-27T02:00:00.000Z",
+            "projects": projects, "groups": [], "sessions": sessions.drain(..).collect::<Vec<_>>(),
+        });
+        let raw_snap: ghostex_gx_protocol::PresentationSnapshot =
+            serde_json::from_value(snapshot.clone()).unwrap();
+        let remote = MachineId::Remote("rem-offline".into());
+        core.seed_last_seen_presentation(&remote, raw_snap);
+        assert!(MachineBulkSummary::build(&core, &remote).is_none());
+
+        let frame = json!({
+            "type": "presentationSnapshot",
+            "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+            "serverId": "Sloc",
+            "revision": 1,
+            "snapshot": snapshot,
+        })
+        .to_string();
+        core.handle_raw_frame(MachineId::Local, &frame, 1_766_800_000_000)
+            .expect("live frame");
+
+        let mut summary =
+            MachineBulkSummary::build(&core, &MachineId::Local).expect("live summary");
+        for i in 1..=9 {
+            let pid = format!("p{i}");
+            let gid = ProjectKey {
+                machine: MachineId::Local,
+                project_id: pid.clone(),
+            }
+            .to_sidebar_group_id();
+            let exp_sleep = !plan_bulk_request(
+                &core,
+                &json!({"type": "sleepInactiveProjectSessions", "groupId": gid}),
+            )
+            .unwrap()
+            .messages
+            .is_empty();
+            let exp_close = !plan_bulk_request(
+                &core,
+                &json!({"type": "closeInactiveProjectSessions", "groupId": gid}),
+            )
+            .unwrap()
+            .messages
+            .is_empty();
+            assert_eq!(
+                summary.has_sleep_inactive(&pid),
+                exp_sleep,
+                "sleep mismatch on {pid}"
+            );
+            assert_eq!(
+                summary.has_close_inactive(&pid),
+                exp_close,
+                "close mismatch on {pid}"
+            );
+        }
+        assert_eq!(
+            summary.take_coordinators_with_inactive(),
+            coordinators_with_inactive_threads(&core, &MachineId::Local),
+        );
     }
 }

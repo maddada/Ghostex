@@ -107,17 +107,15 @@ pub fn hold_words(state: &SendGate) -> Option<&'static str> {
         return None;
     }
     if state.account_switch_busy {
-        return Some("Waiting for the account switch to finish. It sends by itself then.");
+        return Some("Sends when the account changes.");
     }
     if state.terminal_choice_pending {
-        return Some(
-            "Waiting for the agent's terminal to close the dialog it shows. It sends by itself then.",
-        );
+        return Some("Sends when the dialog in Terminal view closes.");
     }
     if state.session_option_switching {
-        return Some("Waiting for the agent to finish switching mode. It sends by itself then.");
+        return Some("Sends when the agent changes mode.");
     }
-    send_blocked_reason(state).map(|_| "Waiting for the agent to take messages again.")
+    send_blocked_reason(state).map(|_| "Sends when the agent is ready.")
 }
 
 /// Why a send is refused outright, or `None` when it may go (at once or once the gate clears).

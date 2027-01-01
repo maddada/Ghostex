@@ -16,13 +16,14 @@
 //! and whether it holds it up; a row in Moving says who is on it, its steps and how many things
 //! it asks of the user. Chores never show (Q2094). Rows keep the board's group ids (`hold` is
 //! Waiting, `done` Finished) so the renderers' glyphs and colours carry over.
-//! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_board.rs (the wording, folds and menus),
+//! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_board/ (the wording, folds and menus),
 //! packages/gx-chat-core/src/extras/work_cards/cards.rs (the same items as cards in the chat).
 
 use ghostex_gx_protocol::snooze;
 use serde_json::{json, Map, Value};
 
 use crate::extras::work_cards::{owner_words, waits_line_in};
+use crate::transcript::reference_words::{pieces_value, reference_pieces, words_of};
 
 /// One constant for the group name of items waiting on the user.
 pub const ASKS_GROUP_NAME: &str = "Pings";
@@ -32,15 +33,35 @@ pub const ASKS_GROUP_PLURAL: &str = "pings";
 pub const INBOX_NAME: &str = "Inbox";
 pub const INBOX_FULL_NAME: &str = "Session Inbox";
 
-/// An Inbox row (`work_cards::dock`'s `rows`) the Work panel lists too: a work item's ask, an item
-/// waiting on the user, a blocked item. While the panel is docked beside the chat the Inbox leaves
-/// these to it, and Catch up and the Inbox's keys skip them (CDXC:Coordinators 2026-12-09 in
-/// apps/desktop/src/app/native_chat/work_cards.rs `render_work_dock`). A to-do is an `ask` row too,
-/// marked `needsYou`; the panel never lists it.
-pub fn lists_inbox_row(row: &Value) -> bool {
-    match row.get("kind").and_then(Value::as_str) {
-        Some("ask") => row["needsYou"] != true,
-        Some("item" | "blocked") => true,
+/// The one fold at the panel's bottom that holds the groups the user has no part in, by the id its
+/// open state is kept under (`toggleCoordinatorBoardGroup`).
+///
+/// CDXC:Coordinators 2026-12-30 DECISION:
+/// User, of the Work panel beside the chat: "please let's show eveyrting in the inbox inside this
+/// work panel and collapse to hide the stuff at the bottom like not being worked on waiting later
+/// those are more for the agent". The docked panel's top is the whole Inbox (`in_inbox` says which
+/// groups it already lists; apps/desktop/src/app/native_chat/work_cards/panel_inbox.rs draws it),
+/// and these groups sit under it in one line, folded until clicked, each still folded inside.
+/// Supersedes 2026-12-09, which left the asks and blocked work to the panel's own cards and the
+/// rest of the Inbox on the chat box.
+pub const AGENT_FOLD: &str = "agent";
+pub const AGENT_FOLD_LABEL: &str = "For the agent";
+
+/// Whether `group` sits inside the bottom fold ([`AGENT_FOLD`]).
+pub fn in_agent_fold(group: &str) -> bool {
+    matches!(group, "idle" | "hold" | "later" | "done")
+}
+
+/// Whether the Inbox lists everything `group` holds, so a panel that shows the Inbox leaves the
+/// group out: what waits on the user and blocked work are pings. What is in progress is there only
+/// when gxserver sends it (`beingBuilt`), which it does for a coordinator, not for an ordinary
+/// session's own items.
+pub fn in_inbox(group: &str, work: &Value) -> bool {
+    match group {
+        "needs" | "blocked" => true,
+        "moving" => work["beingBuilt"]
+            .as_array()
+            .is_some_and(|entries| !entries.is_empty()),
         _ => false,
     }
 }
@@ -245,16 +266,6 @@ fn item_chips(
             }));
         }
     }
-    // Q634 Option A: 24h unanswered question wait promoted into Pings.
-    let escalated = text(item, "escalatedAsk");
-    if status == "needs" && !escalated.is_empty() {
-        chips.push(json!({
-            "kind": "waitTarget",
-            "label": format!("{escalated} · 24h+"),
-            "tone": "",
-            "title": format!("Waiting on your pick on question {escalated} for over 24 hours"),
-        }));
-    }
     // Q636 Option A (compact card): earlier-ask note & linked request progress pills.
     let asked_before = text(item, "askedBefore");
     if !asked_before.is_empty() && !matches!(status, "finished" | "dropped") {
@@ -349,10 +360,6 @@ fn item_row(
             line = crate::extras::work_cards::strip_waiting_prefix_cap(&line);
         }
     }
-    let escalated_ask = text(item, "escalatedAsk");
-    if status == "needs" && !escalated_ask.is_empty() {
-        line = format!("Waiting on your pick on question {escalated_ask} for over 24 hours.");
-    }
     let landed_line = if status == "finished" {
         format_landed_line(item)
     } else {
@@ -396,6 +403,7 @@ fn item_row(
         row["threadWait"] = json!(true);
         row["waitKind"] = json!(wait_kind_str);
         row["openLabel"] = json!(open_label);
+        row["waitThread"] = json!(waiting_thread);
     }
     for key in [
         "reason",
@@ -410,12 +418,25 @@ fn item_row(
         "parent",
         "parentTitle",
         "children",
-        "escalatedAsk",
         "landed",
         "awaitingRebuild",
     ] {
         if let Some(value) = item.get(key).filter(|value| !value.is_null()) {
             row[key] = value.clone();
+        }
+    }
+    // The user's words as they read; gxserver's stored rows keep each link's address for agents.
+    for request in row
+        .pointer_mut("/requests/rows")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        let words = reference_pieces(text(request, "text"));
+        request["text"] = json!(words_of(&words));
+        let pieces = pieces_value(&words);
+        if !pieces.is_null() {
+            request["pieces"] = pieces;
         }
     }
     if !landed_line.is_empty() {
@@ -471,13 +492,15 @@ fn item_row(
 }
 
 /// An open ask's row: what the user is asked, under the work it belongs to, with its answers (or
-/// Done for a task). Its key is its chat card's, so an answer given in either place locks both.
+/// Done for a step). Its key is its chat card's, so an answer given in either place locks both.
 fn ask_row(items: &[&Value], item: &Value, ask: &Value, is_snoozed: bool) -> Value {
     let reference = text(item, "ref");
     let tag = text(ask, "tag");
     let holds = ask["holds"] == true;
     let answers = match ask["answers"].as_array() {
         Some(answers) if !answers.is_empty() => Value::Array(answers.clone()),
+        // Answered in words: only Reply (`asks_a_question`).
+        _ if crate::extras::work_cards::asks_a_question(text(ask, "text")) => json!([]),
         _ => json!([{ "label": "Done", "recommended": false }]),
     };
     let mut detail = text(item, "title").to_string();
@@ -561,6 +584,7 @@ fn thread_row(item: &Value, group: &str, now_ms: i64) -> Value {
         row["threadWait"] = json!(true);
         row["waitKind"] = json!(wait_kind_str);
         row["openLabel"] = json!(open_label);
+        row["waitThread"] = thread.clone();
     } else if !matches!(group, "done" | "needs") && text(&thread, "waitKind") == "usageLimit" {
         let (label, tone, tip) = crate::extras::work_cards::usage_limit_pill(&thread, now_ms);
         row["workChips"] = json!([{
@@ -794,4 +818,27 @@ fn work_board_inner(work: &Value, state: Option<&crate::state::ChatState>, now_m
         board["tagOptions"] = options.clone();
     }
     board
+}
+
+#[cfg(test)]
+mod request_words_tests {
+    use serde_json::{json, Value};
+
+    #[test]
+    fn a_cards_requests_read_as_words_and_a_card_without_any_gains_none() {
+        let item = json!({
+            "key": "a", "ref": "W1", "kind": "item", "title": "One", "status": "moving",
+            "requests": { "done": 0, "total": 1, "rows": [
+                { "id": "R1", "text": "[Image #1](/i/1.png) fix [Pricing](page:0123456789abcdef0123456789abcdef)" }
+            ] },
+        });
+        let plain =
+            json!({ "key": "b", "ref": "W2", "kind": "item", "title": "Two", "status": "moving" });
+        let row = |item: &Value| super::item_row(&[item], item, "moving", "moving", 0, 0);
+        assert_eq!(
+            row(&item)["requests"]["rows"][0]["text"],
+            "Image #1 fix Pricing"
+        );
+        assert!(row(&plain).get("requests").is_none());
+    }
 }

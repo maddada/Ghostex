@@ -36,7 +36,6 @@ impl GxRpcError {
     }
 
     /// A call that got no answer from gxserver at all.
-    #[cfg_attr(ghostex_web, allow(dead_code))] // the web transport cannot tell
     pub(crate) fn unanswered(path: &str, message: impl Into<String>) -> Self {
         Self {
             unanswered: true,

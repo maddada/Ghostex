@@ -4,6 +4,7 @@
 //! CDXC:Sidebar 2026-10-31 DECISION:
 //! User (Q880, "chips"): the row that held the Search sessions box is a bar that always shows what is filtered, so you can see which project is picked. Each pick is a chip with its own X, then a count that opens the menu; with nothing picked it reads All sessions. Session text search moved into the filter dropdown's field: a "Search sessions for" row comes first while typing, and Enter on it makes the text a chip like the rest, narrowing the list from then on. The chip's text isn't saved across restarts (`UnifiedSavedState`). This supersedes Q854's search field in the header.
 
+use crate::app::native_sidebar::project_tile::project_icon_element;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -216,18 +217,12 @@ impl GhostexGpuiApp {
             let label = chip.label.clone();
             let tooltip = chip.label.clone();
             let tile = chip.repo_key.as_ref().map(|key| {
-                match unified.repo_icons.get(key).cloned().filter(|_| show_icons) {
-                    Some(icon) => gpui::img(icon)
-                        .size(px(16.0 * scale))
-                        .flex_shrink_0()
-                        .into_any_element(),
-                    None => crate::app::native_sidebar::project_header::letter_tile(
-                        &chip.label,
-                        appearance.muted.opacity(0.12),
-                        appearance.muted,
-                        scale,
-                    ),
-                }
+                project_icon_element(
+                    unified.repo_icons.get(key).filter(|_| show_icons),
+                    &chip.label,
+                    appearance.light,
+                    scale,
+                )
             });
             open_on_click(
                 ("native-unified-filter-chip", index).into(),

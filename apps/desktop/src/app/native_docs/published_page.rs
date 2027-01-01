@@ -13,8 +13,20 @@ use gpui::{Context, Entity};
 use serde_json::{Value, json};
 
 use super::state::{DocsDocument, DocsDocumentLoad, DocsFileKind};
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::open_link_outside::LinkIn;
+use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
+use crate::app::pending_actions::PageSentFrom;
+use crate::cef;
+use crate::prelude::*;
 
 /// Where page documents live; never read from or written to disk.
 pub(crate) const PAGE_DOCUMENT_ROOT: &str = ".ghostex-page";
@@ -38,7 +50,31 @@ pub(crate) struct DocsPendingPage {
     pub(crate) source: DocsPageSource,
     pub(crate) title: String,
     /// The chat whose card opened it.
-    pub(crate) origin: Option<TerminalSessionId>,
+    pub(crate) origin: Option<ghostex_gx_core::SessionKey>,
+}
+
+impl PageChangeHost for GhostexGpuiApp {
+    fn change_box(&mut self) -> &mut ChangeBoxSlot {
+        &mut self.native_docs.change_box
+    }
+
+    fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>) {
+        if let Some(surface) = self
+            .native_docs
+            .page_surface
+            .as_ref()
+            .and_then(gpui::WeakEntity::upgrade)
+        {
+            surface.update(cx, |surface, _| {
+                surface.execute_app_owned_script(&state.script())
+            });
+        }
+    }
+
+    fn close_asked_page(&mut self, cx: &mut Context<Self>) {
+        let url = self.native_docs.change_box.page_url().to_string();
+        self.native_docs_close_asked_page(&url, cx);
+    }
 }
 
 impl GhostexGpuiApp {
@@ -220,7 +256,7 @@ impl GhostexGpuiApp {
             let app = cx.weak_entity();
             let async_cx = cx.to_async();
             let foreground = cx.foreground_executor().clone();
-            Rc::new(move |requested_url, _| {
+            Rc::new(move |requested_url, placement| {
                 let app = app.clone();
                 let remote_project = remote_project.clone();
                 let mut async_cx = async_cx.clone();
@@ -228,6 +264,15 @@ impl GhostexGpuiApp {
                 foreground
                     .spawn(async move {
                         let _ = app.update(&mut async_cx, |this, cx| {
+                            if placement == cef::BrowserPopupPlacement::DefaultBrowser {
+                                this.open_page_link_outside(
+                                    LinkIn::App,
+                                    &requested_url,
+                                    remote_project.as_ref(),
+                                    cx,
+                                );
+                                return;
+                            }
                             this.open_visual_page_link(requested_url, remote_project, cx);
                         });
                     })
@@ -287,28 +332,132 @@ impl GhostexGpuiApp {
                 )
             })
             .unwrap_or_default();
+        let change_sent: Rc<dyn Fn(&mut App)> = {
+            let app = cx.weak_entity();
+            let url = page_url.clone();
+            Rc::new(move |cx| {
+                let _ = app.update(cx, |this, cx| this.native_docs_close_asked_page(&url, cx));
+            })
+        };
+        let show_again: Rc<dyn Fn(&mut App)> = {
+            let app = cx.weak_entity();
+            let (url, machine_id) = (page_url.clone(), page_machine_id.clone());
+            Rc::new(move |cx| {
+                let _ = app.update(cx, |this, cx| {
+                    this.native_docs_show_page_again(&url, machine_id.clone(), cx)
+                });
+            })
+        };
+        let ask_changes: Rc<dyn Fn(&serde_json::Value, &mut gpui::App)> = {
+            let app = cx.weak_entity();
+            let url = page_url.clone();
+            Rc::new(move |message, cx| {
+                let _ = app.update(cx, |this, cx| {
+                    this.native_docs_take_change_box_message(&url, message, cx)
+                });
+            })
+        };
         self.native_docs.page_dictation = crate::app::page_dictation::PageDictation::attach(
             &surface,
             shown,
             page_url,
             page_machine_id,
+            change_sent,
+            show_again,
+            ask_changes,
             cx,
         );
         Ok(surface)
     }
 
-    /// Opens the open page in the reader's browser (the header's Open in browser).
-    pub(crate) fn native_docs_open_page_in_browser(&mut self, cx: &mut Context<Self>) {
-        let Some(url) = self.native_docs_page_browser_area_url() else {
+    /// The open page's "Ask for changes" (app/page_change_box.rs).
+    fn native_docs_take_change_box_message(
+        &mut self,
+        url: &str,
+        message: &serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self
+            .native_docs_active_page()
+            .filter(|page| page.url == url)
+            .cloned()
+        else {
             return;
         };
-        if let Err(error) = gpui_open_external_http_url(&url) {
-            self.dispatch_gpui_app_modal_toast(
-                "warning",
-                "The page could not be opened in your browser",
-                &error,
-                cx,
-            );
+        let Some(id) = crate::app::window::visual_page_modal::page_id(&page.url) else {
+            return;
+        };
+        let machine_id = page
+            .remote_project
+            .as_ref()
+            .map(|remote| remote.remote_machine_id.clone());
+        let title = message["title"].as_str().map(str::trim).unwrap_or_default();
+        let page = ChangePage {
+            id,
+            url: page.url.clone(),
+            remote: machine_id
+                .as_deref()
+                .and_then(|machine_id| self.gpui_remote_gxserver_request_target(machine_id)),
+            machine_id,
+            title: if title.is_empty() { "Page" } else { title }.to_string(),
+            sent_from: self.native_docs_page_sent_from(&page.url, page.remote_project.as_ref(), cx),
+        };
+        crate::app::page_change_box::take_page_message(self, page, message, cx);
+    }
+
+    fn native_docs_page_sent_from(
+        &self,
+        url: &str,
+        remote: Option<&GpuiRemoteProjectReference>,
+        cx: &Context<Self>,
+    ) -> PageSentFrom {
+        let app = cx.weak_entity();
+        let url = url.to_string();
+        let machine_id = remote.map(|remote| remote.remote_machine_id.clone());
+        PageSentFrom::Page(Rc::new(move |cx| {
+            let _ = app.update(cx, |this, cx| {
+                this.native_docs_show_page_again(&url, machine_id.clone(), cx)
+            });
+        }))
+    }
+
+    /// Undo on what the page at `url` sent: it opens again, or is loaded again where it is still
+    /// open, as it says there that it was sent.
+    fn native_docs_show_page_again(
+        &mut self,
+        url: &str,
+        machine_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .native_docs_active_page()
+            .is_some_and(|page| page.url == url)
+            && let Some(surface) = self
+                .native_docs
+                .page_surface
+                .as_ref()
+                .and_then(|page| page.upgrade())
+        {
+            surface.update(cx, |surface, _| surface.reload());
+            return;
+        }
+        let remote = machine_id.map(|remote_machine_id| GpuiRemoteProjectReference {
+            remote_machine_id,
+            project_id: String::new(),
+        });
+        self.open_linked_visual_page(url.to_string(), remote, cx);
+    }
+
+    /// Closes the page at `url`, which the reader just asked to be changed.
+    fn native_docs_close_asked_page(&mut self, url: &str, cx: &mut Context<Self>) {
+        let open = self
+            .native_docs
+            .documents
+            .iter()
+            .find(|document| document.page.as_ref().is_some_and(|page| page.url == url))
+            .map(|document| document.path.to_string());
+        if let Some(path) = open {
+            self.native_docs_close(&path, cx);
         }
     }
 }

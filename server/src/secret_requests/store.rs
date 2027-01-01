@@ -9,7 +9,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Condvar, LazyLock, Mutex, MutexGuard,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -20,6 +20,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use super::lines::ChatSecretLine;
+use super::saved::{About, SavedRecord};
 use crate::paths::GxserverPaths;
 
 /// How long a request waits for the user unless the agent asks for another limit.
@@ -36,11 +37,14 @@ const KEEP_RECORD_SUFFIX: &str = ".keep";
 /// The waiting CLI asks again at least this often; a request nobody has asked about for longer
 /// belongs to an agent that was interrupted or killed, and its card closes.
 pub(crate) const HEARTBEAT_GRACE: Duration = Duration::from_secs(75);
+/// A reply gives the agent at least this long to act on it and ask again before the card times out.
+const AFTER_REPLY: Duration = Duration::from_secs(10 * 60);
 /// Answered requests stay listed this long so a second client sees the card close, not vanish
 /// mid-typing without a word.
 const ANSWERED_LINGER: Duration = Duration::from_secs(30);
 const MAX_LABEL_CHARS: usize = 120;
 const MAX_REASON_CHARS: usize = 1000;
+const MAX_REPLY_CHARS: usize = 4000;
 const MAX_PLACEHOLDER_CHARS: usize = 120;
 pub(crate) const MAX_SECRET_BYTES: usize = 64 * 1024;
 const MAX_PENDING_PER_SESSION: usize = 4;
@@ -124,6 +128,9 @@ pub(crate) struct ForwardedSecretTarget {
     pub(crate) coordinator_session_id: String,
     pub(crate) thread_title: String,
     pub(crate) global_ref: String,
+    /// When the user dismissed it there: it waits on in the thread's own chat, unanswered
+    /// (CDXC:Coordinators 2026-12-27 in coordinators/dismissed_cards.rs).
+    pub(crate) dismissed_at_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -147,6 +154,32 @@ struct SecretRequest {
     /// The user closed the saved card: no chat lists it any more, though the waiting CLI can
     /// still collect its file.
     dismissed: bool,
+    /// The newest words the user wrote back, for the card.
+    last_reply: Option<String>,
+    /// Those words on their way to the agent, and whether a waiting CLI took them. They stay after
+    /// that for a CLI that lost its connection, until the agent asks again.
+    reply_out: Option<String>,
+    reply_handed: bool,
+    /// The user wrote back, and no CLI has waited since: the agent reads the reply and asks again,
+    /// so its silence does not close the card.
+    asks_again: bool,
+    /// A CLI got the answer.
+    collected: bool,
+}
+
+impl SecretRequest {
+    /// Saved or declined while the agent was off reading a reply, and it has not heard of it yet.
+    fn answered_unheard(&self) -> bool {
+        matches!(
+            self.status,
+            SecretRequestStatus::Saved | SecretRequestStatus::Declined
+        ) && self.asks_again
+            && !self.collected
+    }
+
+    fn declined_unheard(&self) -> bool {
+        self.status == SecretRequestStatus::Declined && self.answered_unheard()
+    }
 }
 
 /// What a chat client draws: never the value, never the file path.
@@ -175,6 +208,13 @@ pub(crate) struct SecretRequestView {
     /// A saved request's choice, so the card can say how long it is kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) keep: Option<SecretKeep>,
+    /// This gxserver takes `answer: {type: "reply", text}` for the open card; a client that sees no
+    /// field is talking to an older gxserver and offers no Reply.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) can_reply: bool,
+    /// What the user last wrote back about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_reply: Option<String>,
     /// Set when this card is forwarded onto a coordinator's main chat from one of its worker
     /// threads. Additive: older clients (v11.2.1+ phones) ignore these and still render and answer
     /// the card directly on the main thread.
@@ -186,6 +226,12 @@ pub(crate) struct SecretRequestView {
     pub(crate) from_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) from_global_ref: Option<String>,
+    /// The coordinator's chat can put this card away without answering it (`put_away`), and when
+    /// the user did.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) can_dismiss: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) dismissed_at_ms: Option<i64>,
 }
 
 /// What the waiting CLI gets back.
@@ -194,6 +240,8 @@ pub(crate) struct WaitOutcome {
     pub(crate) status: SecretRequestStatus,
     pub(crate) file: Option<PathBuf>,
     pub(crate) kept: Option<KeepRecord>,
+    /// The user wrote back; the request is still open.
+    pub(crate) reply: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -359,6 +407,18 @@ pub(crate) fn put_lines_back(mut lines: Vec<ChatSecretLine>) {
 static REGISTRY: LazyLock<(Mutex<Registry>, Condvar)> =
     LazyLock::new(|| (Mutex::new(Registry::default()), Condvar::new()));
 
+static SECRET_REQUESTS_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped whenever pending secret requests or their coordinator
+/// put-away/repoint state change in memory.
+pub(crate) fn generation() -> u64 {
+    SECRET_REQUESTS_GEN.load(Ordering::Acquire)
+}
+
+fn bump_generation() {
+    SECRET_REQUESTS_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
 fn registry() -> MutexGuard<'static, Registry> {
     REGISTRY
         .0
@@ -406,7 +466,9 @@ fn settle(registry: &mut Registry, now: i64) -> bool {
                 request.answered_at_ms = Some(now);
                 queue_lines(lines, request, now);
                 changed = true;
-            } else if now - request.last_heard_ms > HEARTBEAT_GRACE.as_millis() as i64 {
+            } else if !request.asks_again
+                && now - request.last_heard_ms > HEARTBEAT_GRACE.as_millis() as i64
+            {
                 request.status = SecretRequestStatus::Cancelled;
                 request.answered_at_ms = Some(now);
                 queue_lines(lines, request, now);
@@ -418,7 +480,8 @@ fn settle(registry: &mut Registry, now: i64) -> bool {
                 .answered_at_ms
                 .is_some_and(|at| now - at <= ANSWERED_LINGER.as_millis() as i64)
             // An answered request the CLI has not collected yet stays until its own deadline.
-            || (request.status == SecretRequestStatus::Saved && now < request.expires_at_ms);
+            || ((request.status == SecretRequestStatus::Saved || request.declined_unheard())
+                && now < request.expires_at_ms);
         if !keep {
             changed = true;
         }
@@ -427,6 +490,9 @@ fn settle(registry: &mut Registry, now: i64) -> bool {
     registry
         .recent_saves
         .retain(|save| now - save.saved_at_ms <= SAVED_REUSE_WINDOW.as_millis() as i64);
+    if changed {
+        bump_generation();
+    }
     changed
 }
 
@@ -486,7 +552,7 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<CreatedSecretRequest, Se
     let key = label_key(&label);
     let deadline = now + timeout.as_millis() as i64;
     if let Some(open) = registry.requests.values_mut().find(|request| {
-        request.status == SecretRequestStatus::Pending
+        (request.status == SecretRequestStatus::Pending || request.answered_unheard())
             && request.project_id == input.project_id
             && request.session_id == input.session_id
             && label_key(&request.label) == key
@@ -494,6 +560,16 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<CreatedSecretRequest, Se
         // The earlier caller may be gone (stopped or killed); this one keeps the card alive.
         open.last_heard_ms = now;
         open.expires_at_ms = open.expires_at_ms.max(deadline);
+        // Back after the user's reply: the card says what the agent says now, which is where it
+        // answers them ("where do I find this?").
+        if open.asks_again {
+            open.reason = reason;
+            open.placeholder = placeholder;
+        }
+        if open.reply_handed {
+            open.reply_out = None;
+            open.reply_handed = false;
+        }
         return Ok(CreatedSecretRequest {
             id: open.id.clone(),
             reused: Some(SecretReuse::Pending),
@@ -544,6 +620,11 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<CreatedSecretRequest, Se
                 kept: Some(kept),
                 // No card: only the waiting CLI collects it.
                 dismissed: true,
+                last_reply: None,
+                reply_out: None,
+                reply_handed: false,
+                asks_again: false,
+                collected: false,
             },
         );
         return Ok(CreatedSecretRequest {
@@ -583,8 +664,14 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<CreatedSecretRequest, Se
             file: None,
             kept: None,
             dismissed: false,
+            last_reply: None,
+            reply_out: None,
+            reply_handed: false,
+            asks_again: false,
+            collected: false,
         },
     );
+    bump_generation();
     Ok(CreatedSecretRequest { id, reused: None })
 }
 
@@ -623,6 +710,9 @@ pub(crate) fn repoint_coordinator(
             }
         }
     }
+    if moved {
+        bump_generation();
+    }
     moved
 }
 
@@ -642,6 +732,8 @@ fn view_of(
         dismissible: request.status == SecretRequestStatus::Saved,
         keep_choice: true,
         keep: request.kept.map(|kept| kept.keep),
+        can_reply: request.status == SecretRequestStatus::Pending,
+        last_reply: request.last_reply.clone(),
         from_thread_title: forwarded.map(|target| target.thread_title.clone()),
         from_project_id: forwarded.map(|_| request.project_id.clone()),
         from_session_id: forwarded.map(|_| request.session_id.clone()),
@@ -649,20 +741,60 @@ fn view_of(
             .map(|target| target.global_ref.trim())
             .filter(|value| !value.is_empty())
             .map(str::to_string),
+        can_dismiss: forwarded.is_some() && request.status == SecretRequestStatus::Pending,
+        dismissed_at_ms: forwarded.and_then(|target| target.dismissed_at_ms),
     }
+}
+
+/// Puts the open request `id` away in the coordinator's chat it is forwarded to, or back. `false`
+/// when no such request waits there. It stays open and unanswered: the thread's own chat keeps it.
+pub(crate) fn put_away(id: &str, coordinator: &(String, String), away: bool) -> bool {
+    let mut registry = registry();
+    if settle(&mut registry, now_ms()) {
+        REGISTRY.1.notify_all();
+    }
+    let Some(target) = registry
+        .requests
+        .get_mut(id)
+        .filter(|request| request.status == SecretRequestStatus::Pending)
+        .and_then(|request| request.forwarded_to.as_mut())
+        .filter(|target| {
+            target.coordinator_project_id == coordinator.0
+                && target.coordinator_session_id == coordinator.1
+        })
+    else {
+        return false;
+    };
+    target.dismissed_at_ms = away.then(now_ms);
+    bump_generation();
+    true
+}
+
+/// Whether the user dismissed the request in the coordinator's chat it shows in.
+pub(crate) fn is_put_away(id: &str) -> bool {
+    (registry().requests.get(id))
+        .and_then(|request| request.forwarded_to.as_ref())
+        .is_some_and(|target| target.dismissed_at_ms.is_some())
 }
 
 /// The requests a session's chat shows, oldest first: its own requests plus any open or lingering
 /// requests forwarded from its open worker threads.
 pub(crate) fn list_for_session(project_id: &str, session_id: &str) -> Vec<SecretRequestView> {
+    let now = now_ms();
     let mut registry = registry();
-    if settle(&mut registry, now_ms()) {
+    if settle(&mut registry, now) {
         REGISTRY.1.notify_all();
     }
     let mut views: Vec<SecretRequestView> = registry
         .requests
         .values()
         .filter(|request| !request.dismissed)
+        .filter(|request| {
+            !request.declined_unheard()
+                || request
+                    .answered_at_ms
+                    .is_some_and(|at| now - at <= ANSWERED_LINGER.as_millis() as i64)
+        })
         .filter_map(|request| {
             if request.project_id == project_id && request.session_id == session_id {
                 Some(view_of(request, None))
@@ -776,7 +908,14 @@ pub(crate) fn answer(
             request.status = SecretRequestStatus::Declined;
         }
         SecretAnswer::Save(value, keep) => {
-            let (file, kept) = save_file(paths, &request.id, &value, keep)?;
+            let about = About {
+                label: request.label.clone(),
+                reason: request.reason.clone(),
+                project_id: request.project_id.clone(),
+                session_id: request.session_id.clone(),
+                saved_at_ms: now,
+            };
+            let (file, kept) = save_file(paths, &request.id, &value, keep, about)?;
             remembered = Some(RecentSave {
                 project_id: request.project_id.clone(),
                 session_id: request.session_id.clone(),
@@ -802,21 +941,99 @@ pub(crate) fn answer(
         queue_lines(lines, request, now);
     }
     recent_saves.extend(remembered);
+    bump_generation();
     drop(registry);
     REGISTRY.1.notify_all();
     Ok(())
 }
 
+/// The user wrote back about an open request: it stays open, and the agent's waiting CLI gets the
+/// words (`wait` with `takes_reply`), or [`take_unheard_reply`] does when none is there to.
+pub(crate) fn reply(
+    project_id: &str,
+    session_id: &str,
+    id: &str,
+    text: &str,
+) -> Result<(), SecretRequestError> {
+    let text = clean_text(text, MAX_REPLY_CHARS);
+    if text.is_empty() {
+        return Err(SecretRequestError::Invalid("Write a reply first."));
+    }
+    let now = now_ms();
+    let mut registry = registry();
+    settle(&mut registry, now);
+    let request = registry
+        .requests
+        .get_mut(id)
+        .filter(|request| request.project_id == project_id && request.session_id == session_id)
+        .ok_or(SecretRequestError::NotFound)?;
+    match request.status {
+        SecretRequestStatus::Pending => {}
+        SecretRequestStatus::Saved | SecretRequestStatus::Declined => {
+            return Err(SecretRequestError::AlreadyAnswered)
+        }
+        SecretRequestStatus::TimedOut | SecretRequestStatus::Cancelled => {
+            return Err(SecretRequestError::Ended)
+        }
+    }
+    request.expires_at_ms = request
+        .expires_at_ms
+        .max(now + AFTER_REPLY.as_millis() as i64);
+    request.last_reply = Some(text.clone());
+    // One still on its way to the agent goes with this one.
+    let earlier = request.reply_out.take().filter(|_| !request.reply_handed);
+    request.reply_out =
+        Some(earlier.map_or(text.clone(), |earlier| format!("{earlier}\n\n{text}")));
+    request.reply_handed = false;
+    request.asks_again = true;
+    drop(registry);
+    REGISTRY.1.notify_all();
+    Ok(())
+}
+
+/// The label and the words of a reply no waiting CLI took, once.
+pub(crate) fn take_unheard_reply(id: &str) -> Option<(String, String)> {
+    let mut registry = registry();
+    let request = registry.requests.get_mut(id)?;
+    if request.reply_handed {
+        return None;
+    }
+    let text = request.reply_out.take()?;
+    Some((request.label.clone(), text))
+}
+
+/// Puts back what [`take_unheard_reply`] gave when it did not reach the agent.
+pub(crate) fn return_unheard_reply(id: &str, text: String) {
+    if let Some(request) = registry().requests.get_mut(id) {
+        let later = request.reply_out.take();
+        request.reply_out = Some(later.map_or(text.clone(), |later| format!("{text}\n\n{later}")));
+        request.reply_handed = false;
+    }
+    REGISTRY.1.notify_all();
+}
+
+/// The label of a request that was saved or declined while its agent was off reading a reply, and
+/// how it ended, as long as no CLI has come back for it.
+pub(crate) fn unheard_answer(id: &str) -> Option<(String, SecretRequestStatus)> {
+    let registry = registry();
+    let request = registry.requests.get(id)?;
+    request
+        .answered_unheard()
+        .then(|| (request.label.clone(), request.status))
+}
+
 /// Waits up to `max_wait` for an answer and counts as the CLI still being there. A saved
 /// request's file goes to every wait for 30 seconds after the first one gets it, then the request
 /// is dropped; `caller_waiting` going false (the HTTP call that asked is gone) returns without
-/// handing anything over.
+/// handing anything over. `takes_reply`: the CLI knows what to do with the user's reply, and gets it
+/// with the request still pending.
 ///
 /// CDXC:Secrets 2026-11-30 WHY:
 /// The review of #913 found a secret saved right after the agent's CLI was killed went to nobody: the dead CLI's last wait was still parked here, took the file's path when the save woke it and sent it to a closed connection, so the agent's next wait got "saved" with no file. A wait now hands over only while its caller is still waiting, and the path stays on the request, so a CLI that retries after a dropped connection gets it again.
 pub(crate) fn wait(
     id: &str,
     max_wait: Duration,
+    takes_reply: bool,
     caller_waiting: &AtomicBool,
 ) -> Result<WaitOutcome, SecretRequestError> {
     let deadline = std::time::Instant::now() + max_wait;
@@ -826,6 +1043,7 @@ pub(crate) fn wait(
             status: SecretRequestStatus::Pending,
             file: None,
             kept: None,
+            reply: None,
         };
         if !caller_waiting.load(Ordering::SeqCst) {
             return Ok(pending);
@@ -838,6 +1056,7 @@ pub(crate) fn wait(
             .ok_or(SecretRequestError::NotFound)?;
         request.last_heard_ms = now;
         if request.status != SecretRequestStatus::Pending {
+            request.collected = true;
             if request.status == SecretRequestStatus::Saved {
                 // Collected: it now only lingers so other clients see the card close, and a CLI
                 // that lost this reply can ask again.
@@ -849,8 +1068,17 @@ pub(crate) fn wait(
                 status: request.status,
                 file: request.file.clone(),
                 kept: request.kept,
+                reply: None,
             });
         }
+        if let Some(text) = request.reply_out.as_ref().filter(|_| takes_reply) {
+            request.reply_handed = true;
+            return Ok(WaitOutcome {
+                reply: Some(text.clone()),
+                ..pending
+            });
+        }
+        request.asks_again = false;
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return Ok(pending);
@@ -885,6 +1113,7 @@ pub(crate) fn cancel(id: &str) -> bool {
     let now = now_ms();
     request.answered_at_ms = Some(now);
     queue_lines(lines, request, now);
+    bump_generation();
     drop(registry);
     REGISTRY.1.notify_all();
     true
@@ -900,8 +1129,27 @@ pub(crate) fn attach(
     paths: &GxserverPaths,
     value: &str,
     keep: SecretKeep,
+    mut about: About,
 ) -> Result<PathBuf, SecretRequestError> {
-    save_file(paths, &random_id(), value, keep).map(|(file, _)| file)
+    about.saved_at_ms = now_ms();
+    about.label = clean_text(&about.label, MAX_LABEL_CHARS);
+    save_file(paths, &random_id(), value, keep, about).map(|(file, _)| file)
+}
+
+/// A label and a reason as a card would keep them.
+pub(super) fn clean_about(label: &str, reason: &str) -> (String, String) {
+    (
+        clean_text(label, MAX_LABEL_CHARS),
+        clean_text(reason, MAX_REASON_CHARS),
+    )
+}
+
+pub(super) fn written_at_ms(file: &Path) -> i64 {
+    fs::metadata(file)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_millis() as i64)
 }
 
 fn save_file(
@@ -909,6 +1157,7 @@ fn save_file(
     id: &str,
     value: &str,
     keep: SecretKeep,
+    about: About,
 ) -> Result<(PathBuf, KeepRecord), SecretRequestError> {
     if value.trim().is_empty() {
         return Err(SecretRequestError::Invalid("Enter the secret, or decline."));
@@ -924,20 +1173,24 @@ fn save_file(
             .lifetime()
             .map(|lifetime| now_ms() + lifetime.as_millis() as i64),
     };
-    let file = write_private_file(&files_dir(paths), id, value, &kept)
+    let record = SavedRecord {
+        kept,
+        about: Some(about),
+    };
+    let file = write_private_file(&files_dir(paths), id, value, &record)
         .map_err(|_| SecretRequestError::StoreFailed)?;
 
     Ok((file, kept))
 }
 
-/// Writes `value` to `<dir>/<id>` and how long it is kept to `<dir>/<id>.keep`: the folder is 0700,
+/// Writes `value` to `<dir>/<id>` and how long it is kept and what for to `<dir>/<id>.keep`: the folder is 0700,
 /// the files 0600 and created fresh, never through an existing path. Expired files are swept first.
 /// The record goes first, so the sweep never finds the secret without it.
 fn write_private_file(
     dir: &Path,
     id: &str,
     value: &str,
-    kept: &KeepRecord,
+    record: &SavedRecord,
 ) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     #[cfg(unix)]
@@ -947,9 +1200,8 @@ fn write_private_file(
     }
     crate::platform::owner_only::restrict_dir_or_fail(dir).map_err(std::io::Error::other)?;
     sweep_expired_files(dir);
-    let record = serde_json::to_vec(kept).map_err(std::io::Error::other)?;
     let record_file = dir.join(format!("{id}{KEEP_RECORD_SUFFIX}"));
-    write_fresh(dir, &format!("{id}{KEEP_RECORD_SUFFIX}"), &record)?;
+    write_saved_record(dir, id, record)?;
     let file = dir.join(id);
     if let Err(error) = write_fresh(dir, id, value.as_bytes()) {
         let _ = fs::remove_file(&record_file);
@@ -958,11 +1210,21 @@ fn write_private_file(
     Ok(file)
 }
 
-/// Writes `bytes` to `<dir>/<name>` through a fresh owner-only `<name>.partial`.
+pub(super) fn write_saved_record(
+    dir: &Path,
+    id: &str,
+    record: &SavedRecord,
+) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(record).map_err(std::io::Error::other)?;
+    write_fresh(dir, &format!("{id}{KEEP_RECORD_SUFFIX}"), &bytes)
+}
+
+/// Writes `bytes` to `<dir>/<name>` through a fresh owner-only `<name>.<random>.partial`: two that name
+/// one secret at the same moment never write into each other's file.
 fn write_fresh(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     let file = dir.join(name);
-    let partial = dir.join(format!("{name}.partial"));
-    let _ = fs::remove_file(&partial);
+    let once = uuid::Uuid::new_v4().simple().to_string();
+    let partial = dir.join(format!("{name}.{}.partial", &once[..8]));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -990,17 +1252,17 @@ enum SweptName<'a> {
     Secret(&'a str),
     /// `<id>.keep`: how long that secret is kept.
     Record(&'a str),
-    /// `<id>.partial` or `<id>.keep.partial`: a write that never finished.
+    /// `<id>….partial`: a write that never finished.
     Partial,
 }
 
-fn is_request_id(id: &str) -> bool {
+pub(super) fn is_request_id(id: &str) -> bool {
     id.len() == 32 && id.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
 fn swept_name(name: &str) -> Option<SweptName<'_>> {
     if let Some(rest) = name.strip_suffix(".partial") {
-        let id = rest.strip_suffix(KEEP_RECORD_SUFFIX).unwrap_or(rest);
+        let id = rest.split('.').next().unwrap_or(rest);
         return is_request_id(id).then_some(SweptName::Partial);
     }
     if let Some(id) = name.strip_suffix(KEEP_RECORD_SUFFIX) {
@@ -1023,6 +1285,12 @@ pub(crate) fn read_keep_record(dir: &Path, id: &str) -> Option<KeepRecord> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// The same record with what the secret is for.
+pub(super) fn read_saved_record(dir: &Path, id: &str) -> Option<SavedRecord> {
+    let bytes = fs::read(dir.join(format!("{id}{KEEP_RECORD_SUFFIX}"))).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// Deletes saved files whose keep record says they expired (a file kept with no expiry stays), and
 /// files with no record once they are a day old (an older gxserver wrote them and promised a day).
 /// Runs before every write and when gxserver starts.
@@ -1040,6 +1308,8 @@ pub(crate) fn sweep_expired_files(dir: &Path) -> usize {
             None => continue,
             Some(SweptName::Secret(id)) => match read_keep_record(dir, id) {
                 Some(record) => record.expires_at_ms.is_some_and(|at| now >= at),
+                // A record that is there but can't be read says nothing about how long: keep it.
+                None if dir.join(format!("{id}{KEEP_RECORD_SUFFIX}")).exists() => false,
                 None => older_than(&path, LEGACY_FILE_TTL),
             },
             Some(SweptName::Record(id)) => {

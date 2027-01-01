@@ -80,6 +80,17 @@ pub(super) async fn handle_ask_permissions(
     Ok(status_json(state))
 }
 
+pub(super) fn handle_download_helper(state: &AppState, caller: &Principal) -> EndpointResult {
+    if !may_manage_screen(caller) {
+        return Err(Refusal::forbidden(
+            "forbidden",
+            "Only this computer can download its own screen sharing part.",
+        ));
+    }
+    helper::download_helper_again();
+    Ok(status_json(state))
+}
+
 pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
     let raw_session = helper::current();
     // Background agent screenshot / display-list warm helpers hold no viewer lease, so they never
@@ -94,10 +105,14 @@ pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
         .as_ref()
         .is_some_and(|info| info.agent_controlling);
     let last_stop = helper::last_stop();
+    let stop_problem = raw_session
+        .is_none()
+        .then(|| helper::stop_problem(&state.paths))
+        .flatten();
     let mut status = json!({
         "enabled": snap.enabled,
         "sharingEpoch": snap.sharing_epoch,
-        "helperInstalled": helper::helper_binary().is_some(),
+        "helperInstalled": helper::helper_available(),
         "running": session.is_some(),
         "locked": watch::locked(),
         // Every viewer may control; the field stays for clients that knew it.
@@ -130,6 +145,9 @@ pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
         "lockOnEndEnabled": gate::remote_screen_lock_on_end_enabled(&state.paths),
         "idleTimeoutSecs": gate::remote_screen_idle_timeout_secs(&state.paths),
         "lastStopReason": last_stop.map(|(reason, _)| reason),
+        // The helper ended by itself: what to tell whoever watched, and when that was.
+        "stopProblem": stop_problem.as_ref().map(|(problem, _)| problem.json()),
+        "stopProblemAtMs": stop_problem.as_ref().map(|(_, at)| at),
         "scope": session
             .or_else(|| raw_session.as_ref().filter(|info| info.agent_active))
             .and_then(|info| info.scope.clone()),
@@ -148,6 +166,14 @@ pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
     });
     // Added after the literal, which is at the `json!` macro's recursion limit.
     if let Some(fields) = status.as_object_mut() {
+        // While the screen helper is not here yet: how far its download is, or why it failed.
+        if let Some(download) = helper::helper_download() {
+            fields.insert("helperDownload".into(), json!(download));
+        }
+        fields.insert(
+            "neverChosen".into(),
+            json!(gate::remote_screen_never_chosen(&state.paths)),
+        );
         // This Mac's macOS version (`27.3`), null elsewhere: the phone names what macOS 15 and
         // later may be asking at the Mac when the picture does not come.
         fields.insert("macosVersion".into(), json!(gate::macos_product_version()));

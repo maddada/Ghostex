@@ -51,6 +51,9 @@ export ORG_GRADLE_PROJECT_ghostexReleaseStoreFile="$KS" ORG_GRADLE_PROJECT_ghost
 VERSION="${TAG#v}"
 export GHOSTEX_RELEASE_VERSION="$VERSION" GHOSTEX_RELEASE_APPLICATION_ID=io.ghostex GHOSTEX_ANDROID_SELF_UPDATE=0 \
   GHOSTEX_RELEASE_SOURCE_KIND=react-native-mobile
+# Emulator smoke APKs must never post to the public feedback service (S793); callers testing a mock
+# relay can still override EXPO_PUBLIC_GHOSTEX_FEEDBACK_RELAY_URL explicitly.
+export EXPO_PUBLIC_GHOSTEX_FEEDBACK_RELAY_URL="${EXPO_PUBLIC_GHOSTEX_FEEDBACK_RELAY_URL:-http://127.0.0.1:9}"
 export GRADLE_USER_HOME="$GX_ANDROID_ROOT/gradle-home"
 cd "$WORK/repo/apps/mobile/app"
 bunx expo prebuild --platform android --no-install

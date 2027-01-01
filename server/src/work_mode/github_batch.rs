@@ -211,7 +211,17 @@ pub(crate) fn refresh_github_reads(reads: &[GithubRead], budget: usize) -> usize
                 continue;
             };
             for (index, read) in chunk.iter().enumerate() {
-                if !store_batch_node(read, repository.get(alias(index))) {
+                let node = repository.get(alias(index)).map(|node| {
+                    let mut node = node.clone();
+                    if let Some(fields) = node.as_object_mut() {
+                        fields.insert(
+                            "viewerPermission".to_string(),
+                            repository["viewerPermission"].clone(),
+                        );
+                    }
+                    node
+                });
+                if !store_batch_node(read, node.as_ref()) {
                     alone.push(read);
                 }
             }
@@ -255,8 +265,10 @@ pub(crate) fn batch_query(owner: &str, name: &str, reads: &[&GithubRead]) -> Str
         let alias = alias(index);
         if read.pull_request {
             fields.push_str(&format!(
-                "{alias}: pullRequest(number: {}) {{ number state isDraft url title reviewDecision headRefName \
-                 baseRefName mergeable reviews {{ totalCount }} comments {{ totalCount }} \
+                "{alias}: pullRequest(number: {}) {{ number state isDraft url title reviewDecision headRefName headRefOid \
+                 baseRefName mergeable author {{ login }} \
+                 reviews(last: 20) {{ totalCount nodes {{ author {{ login }} state submittedAt createdAt }} }} \
+                 comments(last: 20) {{ totalCount nodes {{ author {{ login }} createdAt }} }} \
                  reviewRequests(first: 20) {{ nodes {{ requestedReviewer {{ ... on User {{ login }} \
                  ... on Team {{ slug }} }} }} }} assignees(first: 20) {{ nodes {{ login }} }} \
                  closingIssuesReferences(first: 20) {{ nodes {{ url }} }} \
@@ -272,7 +284,7 @@ pub(crate) fn batch_query(owner: &str, name: &str, reads: &[&GithubRead]) -> Str
             ));
         }
     }
-    format!("query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ {fields}}} }}")
+    format!("query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ viewerPermission {fields}}} }}")
 }
 
 /// A GraphQL PR in the shape `gh pr view --json` gives, for `parse_pull_request_value`.
@@ -301,8 +313,11 @@ pub(crate) fn pull_request_value_of_node(node: &Value) -> Value {
         "title": node.get("title"),
         "reviewDecision": node.get("reviewDecision"),
         "headRefName": node.get("headRefName"),
+        "headRefOid": node.get("headRefOid"),
         "baseRefName": node.get("baseRefName"),
         "mergeable": node.get("mergeable"),
+        // The repository's own field, put on each node by `refresh_github_reads`.
+        "viewerPermission": node.get("viewerPermission"),
         // Reviews and comments together; Watch only needs to see that the number grew.
         "activity": node
             .pointer("/reviews/totalCount")
@@ -310,6 +325,28 @@ pub(crate) fn pull_request_value_of_node(node: &Value) -> Value {
             .zip(node.pointer("/comments/totalCount").and_then(Value::as_u64))
             .map(|(reviews, comments)| reviews + comments),
         "statusCheckRollup": rollup,
+        "author": node.get("author"),
+        // The latest reviews and comments and whose they are, for Watch (issue #2372).
+        "acts": node
+            .pointer("/reviews/nodes")
+            .and_then(Value::as_array)
+            .zip(node.pointer("/comments/nodes").and_then(Value::as_array))
+            .map(|(reviews, comments)| {
+                reviews
+                    .iter()
+                    .chain(comments)
+                    .map(|act| {
+                        json!({
+                            "by": act.pointer("/author/login"),
+                            "at": act
+                                .get("submittedAt")
+                                .filter(|at| at.is_string())
+                                .or_else(|| act.get("createdAt")),
+                            "state": act.get("state"),
+                        })
+                    })
+                    .collect::<Vec<Value>>()
+            }),
         // Who is asked to review it and who it is assigned to, for Watch (issue #1736).
         "reviewers": node.pointer("/reviewRequests/nodes").and_then(Value::as_array).map(|nodes| {
             nodes
@@ -570,6 +607,9 @@ pub(crate) fn seed_github_read(read: &GithubRead, snapshot: &Map<String, Value>)
             head_sha: None,
             reviewers: None,
             assignees: None,
+            viewer_can_merge: None,
+            head_commit: None,
+            people: Default::default(),
         };
         cache.pull_requests.insert(
             key,

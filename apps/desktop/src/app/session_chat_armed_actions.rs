@@ -1,6 +1,10 @@
 use serde_json::Value;
 
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 
 impl GhostexGpuiApp {
     /// The armed Delayed Send / Close After Done labels for a chat's session, from the native sidebar clock.
@@ -28,11 +32,13 @@ impl GhostexGpuiApp {
     pub(crate) fn sync_session_chat_armed_actions(&mut self, cx: &mut gpui::Context<Self>) {
         let views = self
             .native_chat_views
-            .iter()
-            .map(|(session_id, view)| (*session_id, view.clone()))
+            .values()
+            .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
+            .cloned()
             .collect::<Vec<_>>();
-        for (session_id, view) in views {
-            let actions = self.session_chat_armed_actions(session_id);
+        for view in views {
+            let actions = self.session_chat_armed_actions(view.read(cx).config.shell_session_id);
             view.update(cx, |view, cx| {
                 if view.armed_actions != actions {
                     view.armed_actions = actions;

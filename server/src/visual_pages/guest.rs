@@ -16,6 +16,7 @@ use super::{
     prepare::{inline_local_images, PAGE_CONTENT_SECURITY_POLICY},
     serve::{with_page_state, with_read_only},
     store::{read_page, read_record, VISUAL_PAGE_MAX_BYTES},
+    videos::inside::{local_film, pictures_inside},
 };
 
 /// The note on a page a guest may read but not answer.
@@ -133,8 +134,11 @@ fn page_with_state(
     } else {
         with_read_only(page, NOT_THIS_CHAT_NOTE)
     };
+    // Nor can it ask for the pictures kept beside the page.
+    let html = String::from_utf8(page).ok()?;
+    let mut room = VISUAL_PAGE_MAX_BYTES.saturating_sub(html.len()) as u64 * 3 / 4;
     Some(GuestPage {
-        html: String::from_utf8(page).ok()?,
+        html: pictures_inside(html, &mut room, &local_film),
         title,
         page_id: Some(id.to_string()),
         answerable,
@@ -184,7 +188,7 @@ pub(crate) fn save_guest_answers(
     let key = submission_id.unwrap_or_else(uuid::Uuid::new_v4).to_string();
     let mut delivery = super::delivery::Delivery::new(message, false);
     delivery.collab = true;
-    let answered_at = super::store::store_outside_answers(
+    let (answered_at, _) = super::store::store_outside_answers(
         &state.paths.root_dir,
         page_id,
         guest,
@@ -193,6 +197,7 @@ pub(crate) fn save_guest_answers(
         &delivery,
     )
     .map_err(|_| "The answers could not be saved.".to_string())?;
+    super::outside_carry::forward_late(&state.paths.root_dir, page_id);
     {
         let mut details = serde_json::Map::new();
         details.insert("pageId".to_string(), serde_json::json!(page_id));

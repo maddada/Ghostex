@@ -11,6 +11,7 @@ use super::values::{
     typed_result, ProcessCommand, TypedOperationContext, TypedOperationError,
 };
 
+#[crate::one_copy]
 pub(crate) async fn run_worktree_action(
     params: &Map<String, Value>,
     context: &TypedOperationContext,

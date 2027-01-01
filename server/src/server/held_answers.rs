@@ -60,9 +60,23 @@ const MAX_HELD: usize = 256;
 
 type Key = [u8; 32];
 
+/// What a waiting answer is to: its session, and the row of that chat's Inbox (`item`, empty from
+/// an older client).
+#[derive(PartialEq, Eq)]
+struct HeldFor {
+    project_id: String,
+    session_id: String,
+    item: String,
+}
+
+/// The param that names the Inbox row a call dismisses together with others.
+const UNLESS_ANSWERED_PARAM: &str = "unlessAnswered";
+/// The refusal's code: clients put the row back and say nothing (gx-chat-core dispatch/events.rs).
+const ANSWERED_ELSEWHERE: &str = "answeredElsewhere";
+
 enum Held {
     /// Waiting; the task's own number, so a cancelled hold's task finds itself replaced.
-    Waiting(u64),
+    Waiting(u64, HeldFor),
     /// The copy is going out, or went out: its answer once there is one.
     Sent {
         answer: watch::Receiver<Option<Arc<KeptAnswer>>>,
@@ -83,7 +97,7 @@ fn locked() -> std::sync::MutexGuard<'static, HashMap<Key, Held>> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     holds.retain(|_, held| match held {
-        Held::Waiting(_) => true,
+        Held::Waiting(..) => true,
         Held::Sent { at, .. } => at.elapsed() < KEPT_FOR,
         Held::Dropped(at) => at.elapsed() < DROPPED_FOR,
     });
@@ -107,13 +121,137 @@ fn key(headers: &HeaderMap, id: &str) -> Option<Key> {
     Some(hasher.finalize().into())
 }
 
+/// Sends the copy named `key` with `send` once `wait` is over, unless it was dropped before. The same
+/// hold a second time changes nothing.
+fn send_after(
+    key: Key,
+    held_for: HeldFor,
+    wait: Duration,
+    send: impl std::future::Future<Output = KeptAnswer> + Send + 'static,
+) -> Result<(), &'static str> {
+    let number = {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    };
+    {
+        let mut holds = locked();
+        if holds.contains_key(&key) {
+            return Ok(());
+        }
+        let waiting = (holds.values())
+            .filter(|held| matches!(held, Held::Waiting(..)))
+            .count();
+        if waiting >= MAX_HELD {
+            return Err("Too many answers are waiting.");
+        }
+        holds.insert(key, Held::Waiting(number, held_for));
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(wait.min(MAX_WAIT)).await;
+        let sender = {
+            let mut holds = locked();
+            if !matches!(holds.get(&key), Some(Held::Waiting(waiting, _)) if *waiting == number) {
+                return;
+            }
+            let (sender, answer) = watch::channel(None);
+            holds.insert(
+                key,
+                Held::Sent {
+                    answer,
+                    at: Instant::now(),
+                },
+            );
+            sender
+        };
+        let _ = sender.send(Some(Arc::new(send.await)));
+    });
+    Ok(())
+}
+
+/// Undo: drops the copy named `key`. `false` when it went out already.
+fn drop_copy(key: Key) -> bool {
+    let mut holds = locked();
+    if matches!(holds.get(&key), Some(Held::Sent { .. })) {
+        return false;
+    }
+    holds.insert(key, Held::Dropped(Instant::now()));
+    true
+}
+
+/// The copies of what was sent from a Live page (visual_pages/held.rs). They are the page's, not a
+/// caller's: the page's id is what lets its routes in.
+pub(crate) mod pages {
+    use super::*;
+
+    /// How many can wait for one page: its script reaches the route without a token.
+    const MAX_PER_PAGE: usize = 4;
+
+    fn key(page_id: &str, hold_id: &str) -> Key {
+        let mut hasher = Sha256::new();
+        for part in ["visual page", page_id, hold_id] {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part.as_bytes());
+        }
+        hasher.finalize().into()
+    }
+
+    fn held_for(page_id: &str, route: &str) -> HeldFor {
+        HeldFor {
+            project_id: String::new(),
+            session_id: page_id.to_string(),
+            item: route.to_string(),
+        }
+    }
+
+    /// Keeps what `send` posts to the page's `route` until `wait` is over.
+    pub(crate) fn hold(
+        (page_id, hold_id, route): (&str, &str, &str),
+        wait: Duration,
+        send: impl std::future::Future<Output = axum::response::Response<Body>> + Send + 'static,
+    ) -> Result<(), &'static str> {
+        let waiting = (locked().values())
+            .filter(|held| {
+                matches!(held, Held::Waiting(_, to) if to.project_id.is_empty() && to.session_id == page_id)
+            })
+            .count();
+        if waiting >= MAX_PER_PAGE {
+            return Err("Too much is waiting for this page.");
+        }
+        let send = async move { keep(send.await).await };
+        send_after(key(page_id, hold_id), held_for(page_id, route), wait, send)
+    }
+
+    /// Undo: `false` when it went out already.
+    ///
+    /// CDXC:LivePages 2026-12-28 WHY: a page's script reaches this route without a token, so what it cancels without end is not remembered without end. Past that number an Undo that overtook its own hold is forgotten, which the app's own wait survives: it never sends what was taken back, and its cancel is only for the copy.
+    pub(crate) fn cancel(page_id: &str, hold_id: &str) -> bool {
+        let key = key(page_id, hold_id);
+        let full = {
+            let holds = locked();
+            !holds.contains_key(&key) && holds.len() >= 4 * MAX_HELD
+        };
+        full || drop_copy(key)
+    }
+
+    /// The page took what its client sent itself, so no copy for the same `route` goes out.
+    pub(crate) fn landed(page_id: &str, route: &str) {
+        let to = held_for(page_id, route);
+        for held in locked().values_mut() {
+            if matches!(held, Held::Waiting(_, waiting) if *waiting == to) {
+                *held = Held::Dropped(Instant::now());
+            }
+        }
+    }
+}
+
 /// `{op: "hold", holdId, forMs, method, body, then?}` keeps a copy of an answer; `{op: "cancel",
 /// holdId}` (Undo) drops it, and says `sent` when it was too late; `{op: "check", holdId,
 /// sendRequestId}` says whether that message went out (`sent`) or still may (`waiting`), and drops
 /// a hold that did neither, so it cannot go after the client took the message back. `body` is the held call's own
 /// params; its session is the outer one, which the client's host stamps on every call. `then` is
 /// the message that follows a board answer, which the client itself sends only once the answer is
-/// recorded: it goes after the copy, unless gxserver already took the answer to a thread.
+/// recorded: it goes after the copy, unless gxserver already took the answer to a thread. With
+/// `leaves` the Inbox of every project leaves the answered row (`item`) out while it waits.
 pub(super) fn handle(
     state: &Arc<AppState>,
     headers: &HeaderMap,
@@ -140,29 +278,27 @@ pub(super) fn handle(
         )
     };
     if text("op") == "cancel" {
-        let mut holds = locked();
-        let sent = matches!(holds.get(&key), Some(Held::Sent { .. }));
-        if !sent {
-            holds.insert(key, Held::Dropped(Instant::now()));
+        let cancelled = drop_copy(key);
+        if cancelled {
+            crate::inbox_list::put_back(&key);
         }
-        return done(json!({ "cancelled": !sent, "sent": sent }));
+        return done(json!({ "cancelled": cancelled, "sent": !cancelled }));
     }
     if text("op") == "check" {
+        let send = crate::session_chat_send_requests::SendRequestKey::new(
+            text("projectId"),
+            text("sessionId"),
+            text("sendRequestId"),
+        );
+        // A chat closed right after Enter and opened again asks while its message is still being
+        // typed: "not sent" there would hand the words back for a second send.
         let waiting = match locked().get(&key) {
-            Some(Held::Waiting(_)) => true,
+            Some(Held::Waiting(..)) => true,
             Some(Held::Sent { answer, .. }) => answer.borrow().is_none(),
             _ => false,
-        };
+        } || crate::session_chat_send_requests::in_flight(&send);
         let sent = !waiting
-            && crate::session_chat_send_requests::stored_send_result(
-                &state.paths,
-                &crate::session_chat_send_requests::SendRequestKey::new(
-                    text("projectId"),
-                    text("sessionId"),
-                    text("sendRequestId"),
-                ),
-            )
-            .is_some();
+            && crate::session_chat_send_requests::stored_send_result(&state.paths, &send).is_some();
         if !waiting && !sent {
             locked().insert(key, Held::Dropped(Instant::now()));
         }
@@ -181,45 +317,21 @@ pub(super) fn handle(
             body.insert(name.to_string(), params[name].clone());
         }
     }
-    let wait = Duration::from_millis(params["forMs"].as_u64().unwrap_or(0)).min(MAX_WAIT);
+    let noted = inner.get("note").is_some_and(Value::is_string);
+    let wait = Duration::from_millis(params["forMs"].as_u64().unwrap_or(0));
     let Some(request) = request_for(headers, method, body_json, inner) else {
         return refused("holdSessionChatAnswer could not keep this answer.");
     };
     let then =
         then.and_then(|message| request_for(headers, "sendSessionChatMessage", body_json, message));
-    let number = {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    let held_for = HeldFor {
+        project_id: text("projectId").to_string(),
+        session_id: text("sessionId").to_string(),
+        item: text("item").to_string(),
     };
-    {
-        let mut holds = locked();
-        if holds.contains_key(&key) {
-            return done(json!({ "held": true }));
-        }
-        if holds.len() >= MAX_HELD {
-            return refused("Too many answers are waiting.");
-        }
-        holds.insert(key, Held::Waiting(number));
-    }
     let state = state.clone();
-    let then_state = state.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(wait).await;
-        let sender = {
-            let mut holds = locked();
-            if !matches!(holds.get(&key), Some(Held::Waiting(waiting)) if *waiting == number) {
-                return;
-            }
-            let (sender, answer) = watch::channel(None);
-            holds.insert(
-                key,
-                Held::Sent {
-                    answer,
-                    at: Instant::now(),
-                },
-            );
-            sender
-        };
+    let send = async move {
+        let then_state = state.clone();
         let response = match super::http_dispatch::handle_http_request_inner(state, request).await {
             Ok(response) => response,
             Err(never) => match never {},
@@ -228,12 +340,29 @@ pub(super) fn handle(
         // Before the answer is given to a late request of the client's own, so the message that
         // client then sends is a repeat of this one (its `sendRequestId`).
         if let Some((then, result)) = then.zip(answer.result()) {
-            if result["forwardedToThread"] != true {
+            // As the client itself decides it (gx-chat-core coordinator_board/answers.rs `note_lost`).
+            if result["forwardedToThread"] != true || (noted && result["noteKept"] != true) {
                 let _ = super::http_dispatch::handle_http_request_inner(then_state, then).await;
             }
         }
-        let _ = sender.send(Some(Arc::new(answer)));
-    });
+        answer
+    };
+    // Before the hold: an Undo that comes right behind it finds the row to put back.
+    if params["leaves"] == true {
+        let item = (
+            held_for.project_id.clone(),
+            held_for.session_id.clone(),
+            held_for.item.clone(),
+        );
+        crate::inbox_list::leave_out(key, item, wait);
+    }
+    let kept = send_after(key, held_for, wait, send);
+    if !matches!(locked().get(&key), Some(Held::Waiting(..))) {
+        crate::inbox_list::put_back(&key);
+    }
+    if let Err(full) = kept {
+        return refused(full);
+    }
     done(json!({ "held": true }))
 }
 
@@ -263,6 +392,44 @@ pub(super) fn request_for(
     Some(request)
 }
 
+/// A dismissal sent together with others (`unlessAnswered` names its Inbox row) is refused while an
+/// answer to that row waits out its Undo here, from any device.
+///
+/// CDXC:Inbox 2026-12-25 WHY: Dismiss all sends its calls eight seconds after the press. The user
+/// asked that an answer sent from the phone meanwhile wins, and one still waiting out its own Undo
+/// lost: the dismissal got here first and the answer was refused after it.
+/// SEE-ALSO: packages/gx-chat-core/src/extras/inbox_dismiss_all.rs `tick`,
+/// apps/desktop/src/app/gx_store/inbox/dismiss_all.rs, the phone's src/inbox/dismissAll.ts.
+pub(super) fn answered_elsewhere(
+    endpoint_path: &str,
+    request_id: &str,
+    body_json: &mut Value,
+) -> Option<RoutedResponse> {
+    let params = body_json.get_mut("params")?.as_object_mut()?;
+    let item = params.remove(UNLESS_ANSWERED_PARAM)?.as_str()?.to_string();
+    let text = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or_default();
+    let held_for = HeldFor {
+        project_id: text("projectId").to_string(),
+        session_id: text("sessionId").to_string(),
+        item,
+    };
+    let waits =
+        crate::inbox_list::is_answering(&held_for.project_id, &held_for.session_id, &held_for.item)
+            || (locked().values())
+                .any(|held| matches!(held, Held::Waiting(_, to) if *to == held_for));
+    waits.then(|| {
+        routed_json(
+            Some(endpoint_path.to_string()),
+            StatusCode::CONFLICT,
+            rpc_error(
+                ANSWERED_ELSEWHERE,
+                "An answer from another device is on its way.",
+                Some(request_id.to_string()),
+            ),
+        )
+    })
+}
+
 /// The client's own request took over from its copy: takes `heldAs` out of its params, drops the
 /// waiting copy and answers `None`, so the request runs as usual. When the copy already went out
 /// (a slow link), its answer is this request's answer instead of a second send.
@@ -282,6 +449,7 @@ pub(super) async fn claim(
             Some(Held::Sent { answer, .. }) => answer.clone(),
             _ => {
                 holds.insert(key, Held::Dropped(Instant::now()));
+                crate::inbox_list::let_land(&key);
                 return None;
             }
         }

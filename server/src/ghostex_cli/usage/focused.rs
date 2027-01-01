@@ -44,7 +44,8 @@ Usage:
 
 Behavior:
   Unlocked only when the user invokes the *Lead Boost or asks for `ghostex lead`
-  (\"use ghostex leads command\"). Stays a regular chat where you discuss and
+  (\"use ghostex leads command\"), or enabled leads for the project in Settings >
+  Projects. Stays a regular chat where you discuss and
   build directly with the user while spinning up workers whose final results,
   approvals, secret cards and Live pages route back to you.
   `ghostex leads` is an alias for `ghostex lead`.
@@ -67,7 +68,8 @@ Commands:
   state <id> [--set k=v] [--json]       Read or update extension state
   panel get|set|patch|events <id>       Read, write or follow a sidebar extension's panel
                                         (ghostex extensions panel --help)
-  message <id> <name> [<json>|-]        Inside an agent: send the extension a message about
+  message <id> <name> [<file.json>|-] [--data <json>]
+                                        Inside an agent: send the extension a message about
                                         this session and print its answer
   open <id> [--session <ref>] [--placement view] [--background] [--json]
                                         Open or focus an installed extension's view in the
@@ -76,8 +78,10 @@ Commands:
                                         first, unless they let agents open pages without
                                         asking; --background adds the tab without showing it
   dev <folder> [--json]                 Run a script extension's folder in place, marked Dev;
-                                        it reloads when you save (from your own terminal)
-  dev --stop <id>                       Stop running that folder
+                                        it reloads when you save (from your own terminal).
+                                        A sidebar extension has to be installed first, and keeps
+                                        what you allowed it
+  dev --stop <id>                       Stop following that folder
   logs <id> [--follow] [--json]         A script extension's console (console.log and errors)
   builtin [<id> [on|off]] [--computer <name>] [--json]
                                         Read or turn on/off a computer's CLIProxyAPI and GBots
@@ -110,7 +114,8 @@ Commands:
                         version, the phase and progress of an install, and the auto switch
   check                 Ask the app to check for an update now and print the status
   install [--wait]      Download and install the update with the app's own updater, then
-                        restart Ghostex there; sessions and their agents keep running.
+                        restart Ghostex there; sessions and their agents keep running,
+                        but in native Windows running terminals and agents end.
                         --wait follows it through the restart and prints how it ended
   auto on|off           Keep this computer up to date: install updates on their own while
                         no agent there is working
@@ -463,7 +468,7 @@ Commands:
 Lifecycle:
   gxserver is the Ghostex background control plane for projects, sessions,
   zmx lifecycle, auth, local APIs, logs, and remote/headless access.
-  Closing the macOS app does not stop gxserver.
+  Closing the Ghostex app does not stop gxserver.
   gx server stop stops only the control plane; it does not kill zmx, tmux,
   zellij, shell, or agent sessions.
   gx server stop-all kills gxserver-tracked zmx sessions, marks killed
@@ -600,23 +605,26 @@ ghostex agents guide (Rename a session) has the rules.
 }
 
 pub fn guide_usage() -> String {
-    "Ghostex Help - the built-in guide that explains and configures Ghostex
+    "Ghostex guide - installed-release local guide and doc entry points
 
 Usage:
-  gx guide                       Show where to search the downloaded Markdown guide
+  gx guide                       Show doc entry points and where to search the downloaded guide
   gx guide <chapter>             Print one chapter: overview, features, settings, hotkeys, connectors
-  gx guide list                  List the chapters
+  gx guide list                  List installed chapters
   gx guide --help
 
-Answering for the user:
-  An agent asked how Ghostex works, or asked to change a setting, follows
-  ghostex help guide: read ghostex guide (and the settings or hotkeys
-  chapter) before answering, find the exact key with ghostex settings list or
-  get, confirm the change with the user, apply it with ghostex settings set,
-  and verify with settings get. Settings agents may not write are opened for
-  the user with settings open.
+Doc entry points:
+  ghostex docs                   Public ghostex.dev/docs (search, read, export, open; includes For Agents pages)
+  ghostex guide <chapter>        Installed-release local guide matching this binary
+  ghostex help guide             Ghostex Help prompt (answering user questions, editing settings/themes/hotkeys)
+  ghostex agent-guide            Compact quickstart for agents running inside Ghostex
+
+Changing settings for the user:
+  Find keys with `ghostex settings list` / `get`, apply with `ghostex settings set`
+  or `ghostex features on|off <name>`, and open owner-only rows with `ghostex settings open`.
 
 Related commands:
+  ghostex docs --help
   ghostex help guide
   ghostex settings --help
 "
@@ -644,6 +652,7 @@ Usage:
 Keys:
   Keys are the camelCase settings keys from the built-in catalog (ghostex guide
   settings). list prints every key with its current value; get explains one.
+  Settings commands only run on this computer and refuse `--computer <name>`.
 
 Values:
   boolean   true or false (also on/off, yes/no)
@@ -689,8 +698,12 @@ Export and import:
   shortcuts from another system are skipped and counted.
 
 Tabs (for --tab):
-  settings integrations extensions osIntegration remote projects agents
-  accounts actions openTargets beads hotkeys debugging about
+  settings updates experience chat sidebar terminal notifications tools browser
+  system theme interface flow broadcastMode
+  integrations browserUse computerUse grokBot voiceAgent voice dictation
+  connectors collab sharing workspaces cloudBoxes extensions osIntegration
+  remote sync projects agents accounts coordinators autopilot boosts secrets
+  security actions openTargets beads hotkeys debugging about
 "
     .to_string()
 }
@@ -717,6 +730,7 @@ Usage:
   gx visual --help
   gx visual check <file.json|-> [--width N] [--light] [--out file.png]
   gx visual check <page.html> [--width N] [--text-scale P] [--light] [--screens] [--out file.png]
+  gx visual parts [name ...]
   gx visual build <spec.json> [--out page.html]
   gx visual build --example
   gx visual export <file.html|page id|page URL> [--out file.html] [--json]
@@ -726,19 +740,18 @@ Usage:
 
 Guide:
   `gx visual guide pages` (or visuals, forms) prints the whole guide to that
-  kind: what to write, the layout, the look, how to check and publish it.
-  Read it once per conversation before you make one; it always matches this
-  Ghostex. `gx visual guide example` prints a complete Live page to copy the
-  shape of. `gx visual build` writes an options or report page from a short
-  JSON spec, with the Pick buttons and the layout already right.
+  kind. Read it once per conversation before you make one; it always matches
+  this Ghostex. `gx visual parts` lists the ready-made parts of a Live page
+  (galleries, graphs, mockups, choices), and `gx visual build` or `gx show`
+  makes the page from a short JSON list of them, right on every screen.
 
 Boosts:
   A Boost is a pill the user adds to a chat message (Live page, Chart it,
   Options, Map it, Ask me in a form; Browser use, Computer use, Embedded
   Browser use, Fix and prove, Second opinion; Triage, Image Gen, Video Gen,
-  Lead, Plan with workers, Swarm, Auto balance, Try it in a worktree, Ship
-  it, Save to Docs, Steps for me, Add to Pings, Inbox it!, Schedule it,
-  Tell me when done; or their own).
+  Lead, Plan with workers, Swarm, Auto balance, Try it in a worktree, Heavy
+  work on a box, Ship it, Save to Docs, Steps for me, Add to Pings,
+  Inbox it!, Schedule it, Tell me when done; or their own).
   Ghostex adds its prompt under that message in a <ghostex-system> block; do
   what it asks in your answer, after reading the guide it names.
   `gx visual boosts` lists them and edits or resets their prompts.
@@ -824,7 +837,7 @@ Exported pages:
   reads Export answers and gives the answers as JSON (copy or download). The
   user drops or pastes that JSON into the chat, and it reaches you as the
   page's usual <ghostex-page-answers> message, keyed the same way. The page
-  card and page window have an Export button; `gx visual export` writes the
+  card has Export page in its ⋯ menu (the page window has it under More); `gx visual export` writes the
   same file (default name: the page's title, in this folder). An exported
   page makes no requests; only what the page itself loads from https (a CDN
   library, a web font) needs the internet, so a self-contained page also
@@ -854,6 +867,7 @@ check:
   pill over text or a control with the page scrolled to its end, and what
   Ghostex had to fit for the phone (columns stacked, pills kept on one line,
   blocks scrolling sideways), with how to fix the page. It exits with an error while anything overflows or overlaps.
+  You don't need it before `ghostex show`, which runs the same check itself and refuses a broken page; use it when you want to see the page first.
 "
     .to_string()
 }
@@ -990,6 +1004,8 @@ pub fn feedback_usage() -> String {
   ghostex feedback send --title <text> --body <text> --github-user <name>
   ghostex feedback comment --issue <number> --body-file <file> [--github-user <name>] [--image <file>]... [--attach <file>]... [--token <key>] [--dry-run] [--json]
   ghostex feedback brief --github-user <name> [--image <file>]... [--json]
+  ghostex feedback waiting [--json]
+  ghostex feedback cancel <id> [--json]
 
 Files a Ghostex bug or feedback issue on the Ghostex GitHub through the Ghostex feedback relay,
 the same way Send Bug / Feedback does. The issue starts with "Reported by @<name>" so GitHub
@@ -998,6 +1014,11 @@ up to five PNG, JPEG or WebP screenshots of 5 MB each with --image, and up to th
 2 MB each with --attach: .txt, .log, .md, .jsonl, .json or .zip (zip anything else); the issue
 links them under Attachments. Everything you attach is public, like the issue. --dry-run prints
 the exact request (images and files shown by size) without posting it.
+
+When a report or follow-up can't go out now (the day's reports are full, no connection), Ghostex
+keeps it and sends it by itself, also after a restart, and send says when. That is a success: don't
+send it again and don't set a timer. waiting lists what is kept and the links of what went out;
+cancel takes one back and prints its text.
 
 comment posts a follow-up on an issue you sent earlier (more detail, a new log, an answer to a
 question on the issue) as a comment there, with the same --image and --attach. It works on
@@ -1068,8 +1089,12 @@ did it.
 pub fn needs_you_usage() -> String {
     r#"Usage:
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
-  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--details <markdown>] [--availability <text>] [--checkpoint] [--session <alias|id|title>]
-  ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--details <markdown>] [--session <alias|id|title>]
+  ghostex needs-you connect github-claude [--account <email|number|id>] [--repo <owner/name>] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--look-only] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--review "<what to check>"] [--session <alias|id|title>]
+  ghostex needs-you suggest "<what is wrong, one line>" --priority <P0|P1|P2|P3> --type "<save time|bug|risk|save usage|clean up|idea>" [--detail <what happened>] [--see <how to see it again>] [--cost <what it cost>]
+  ghostex needs-you suggest S<n> --same <ref> | --belongs <ref> | --new ["<what is different now>"]
+  ghostex needs-you suggest S<n> --priority <P0|P1|P2|P3>
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
@@ -1083,7 +1108,10 @@ the part that needs their hands (Touch ID or fingerprint, clicking Approve, sign
 browser window that opened). It takes the session's next Q tag and stays until the user presses
 Done or you clear it, even if the chat is cleared. The user reads it with nothing else on screen,
 often in another chat: its title names what it is about ("Run the signing setup on this computer"),
-never "it", "this" or "that" without the thing. --command shows as a chip the user clicks to copy.
+never "it", "this" or "that" without the thing. --command shows as a chip the user clicks to copy;
+one of several lines can be read in full on the opened card. --command and --detail take up to
+2,000 characters each and more is refused: save a longer command as a script file and give the
+line that runs it.
 --window <id|app>: on a Mac, when the step happens in another window on this computer (a browser
 sign-in, system prompt or app dialog), pass that window's numeric id or app name (if an app has
 several windows open, pass its numeric id). Tapping the notification on the phone
@@ -1091,7 +1119,7 @@ then opens only that window (and offers the chat if it closed); approvals and qu
 Ghostex keep opening the chat.
 --detail says what it is about and why, always, and holds everything the user needs to do it: the
 text to paste or post somewhere else (in a ``` block, which gets a Copy button), the link, the
-code, the steps. The row above the chat shows the title only; the detail is in Details.
+code, the steps. The row above the chat shows the title only; the detail is on the card it opens.
 For a local file in a to-do or status, write [Report](</absolute/path with spaces/report.html>).
 Bare paths such as /absolute/path/report.html also link, as in chat. A to-do
 whose title starts with paste, post, copy, send, reply, run, type, enter, sign in or open is
@@ -1109,14 +1137,44 @@ user answers in their own words ("Tell me the tester count"), so no answers are 
 its content) under Needs you in your reply. The user's answer arrives as a message: "Q61: Done" (or the answer they picked, or their
 own words). Inside a coordinator's thread the to-do goes to the coordinator's Needs you list,
 and the user's answer still reaches you.
+connect: the user has to connect one service to an account of another, which only they can do on
+those services' own pages. They get a card made for it, in Ghostex's words: the account, each step
+with a button for its page, and a check that closes it when it works. github-claude lets Claude's
+cloud read a GitHub repository; without --account and --repo it is the account a cloud session of
+this project starts on, and the project's own repository. Never describe such a step in an add.
 status: a short report that asks nothing ("Settings search fixed and pushed"), shown under
-Statuses in the Inbox with the to-do's row and card and a Seen button. It never pings, plays no
+Review or Finished in the Inbox with the to-do's row and card and a Seen button. It never pings, plays no
 sound and never counts as Needs you. --detail is Markdown (text, bullets, links, ``` blocks), up to
 4000 characters, no pictures. In an ordinary chat send one only when the user asked for it, and
 answer in the chat otherwise, however long; a coordinator uses it for a short status without
 pictures and a Live page (`ghostex visual guide`) for a long report, a mockup, pictures or anything
 that asks. It takes its own id (S3); the user's Seen reaches you with your next message. Inside a coordinator's thread it
 goes to the coordinator's Inbox, named by the thread.
+--review "<what to check>": the user should look at this one, not only read it. It waits under Review
+in the Inbox, above Finished, with your words on its card; say in one or two sentences what to look
+at and where. A Live page that asks nothing, a report with pictures and work whose pull request
+is not merged go there by themselves, so leave the flag out for those. The user marks it Seen, which
+is no yes to anything. Leave it out for plain news.
+A pull request the user may merge asks by itself: once it is ready (open, no draft, no
+failing checks, no changes asked for), the status or finished item that links it becomes a ping
+"Merge?" with Merge and Not yet, and the answer reaches you as a message. So link it and don't ask a second time. --look-only: this
+one asks for no merge, because someone else merges it or it isn't time yet. Any other yes you wait
+for is a question too, never a status: needs-you add "Merge <the thing>?" --answer "Merge it"
+--answer "Not yet", and its row says Merge?.
+suggest: something you came across that is worth fixing but is not your task. It goes quietly under
+Suggestions in the Inbox (from a thread, its coordinator's Inbox) and nothing starts until the user
+presses Handle it, so don't fix it yourself. When a task is done, two at most, the worst ones; most
+tasks have none. No praise, no guesses, nothing your report already says. --type: save time (it
+slowed the work: a flaky test, a broken script, a wrong instruction), bug, risk (works today but could break or lose
+something), save usage (tokens or money for nothing), clean up (old, unused or doubled), idea.
+--priority: how much it counts; the user reads the list from the top, so when in doubt take the
+lower one. A P0 needs --detail. The last form rates one you already sent. What the user picks stays.
+{ratings}
+It is compared with everything the project already has: cards, dismissed ones, reports and work. If
+some are close, yours is saved and you are shown them: answer with --same S12 (the same thing, also
+when yours is another example of it), --belongs S12 (one fix or one decision covers both) or --new.
+Joining loses nothing, the card keeps your words. One the user dismissed stays away unless you say
+what is different now.
 list: the open to-dos and unseen statuses (--all adds the to-dos settled lately and how).
 done: you saw it happen yourself (the port answers now), so it leaves the user's list.
 drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake).
@@ -1124,7 +1182,10 @@ drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake
 the variables every Ghostex pane exports, or, when the agent hides them (a Codex whose
 shell_environment_policy is inherit = "core"), from the Ghostex session the agent runs in, Native
 chats included."#
-        .to_string()
+        .replace(
+            "{ratings}",
+            &ghostex_gx_protocol::suggestion_ratings::guide("  "),
+        )
 }
 
 pub fn message_usage() -> String {
@@ -1170,6 +1231,10 @@ pub fn secret_usage() -> String {
     r#"Usage:
   ghostex secret guide              How to ask for a secret and use it safely (sudo, 1Password)
   ghostex secret request --label <text> --reason <text> [--placeholder <text>] [--timeout-minutes N] [--ask-again] [--session <alias|id|title>]
+  ghostex secret withdraw <id>      Close a card you no longer need after the user wrote back
+  ghostex secret list               What each saved secret is for (never its value)
+  ghostex secret about <file>       What the secret in this file is for
+  ghostex secret describe <file> --label <text> [--reason <text>]
   ghostex secret providers [list]
   ghostex secret providers add --name <text> --account <1Password account>
   ghostex secret providers remove <id>
@@ -1179,6 +1244,7 @@ request: shows a private card in the calling session's chat (or --session's) ask
 (a password, API key or token) and waits for the answer (10 minutes unless --timeout-minutes,
 at most 60). The value never enters the chat, the transcript or your context. Prints JSON:
   {"status":"saved","file":"<owner-only file>","next":"…"}   read it inside the command
+  {"status":"replied","reply":"…","id":"…","next":"…"}       exit code 1; the user wrote back, the card is still open
   {"status":"declined"|"timedOut"|"cancelled","next":"…"}    exit code 1
 The file has no expiry unless the user picked 1 week or 1 month when answering (its "next" says
 which). Asking again for the same --label while its card is open waits on that card (no second
@@ -1191,11 +1257,15 @@ For a sudo password: once `sudo -n <command>` fails for lack of a password, run
 Never print, echo, copy or commit the value. The user may answer with a 1Password reference
 (op://vault/item/field) when a 1Password provider is set up; Ghostex reads it for them.
 
+list, about, describe: Ghostex keeps the label and the reason of every secret with its file, and
+the chat that asked. list shows them all, and the file of those you may use: your own and your
+coordinator's in this project. Older files may have no name; describe gives one its name,
+except the oldest, which are deleted soon and have to be asked for again.
+
 providers: the 1Password accounts Ghostex reads saved keys and tokens from (Settings >
-Secrets). They need the 1Password CLI (op) signed in on this computer. Only the user adds,
-changes or removes one, in Settings > Secrets; add and remove are refused here. check reads one
+Secrets). They need the 1Password CLI (op) signed in on this computer. check reads one
 reference (1Password may ask to unlock) and says only whether it worked; only the user can
-run it, from Settings > Secrets, so the CLI is refused. Only the user answers a secret
+run it, in Settings > Secrets or a terminal outside Ghostex. Only the user answers a secret
 request, from Ghostex on their computer or phone."#
         .to_string()
 }

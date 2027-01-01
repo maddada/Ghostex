@@ -206,15 +206,16 @@ pub(crate) fn copy_command<V: 'static>(
         .into_any_element()
 }
 
-/// The account's mark as its sessions show it: the provider's logo in full colour with the badge
-/// label beside it (Codex in `#7db8fb`); a `-` indicator shows the logo alone.
+/// `.gx-account-mark` with its indicator: the provider logo at 30% under the badge label (Codex in
+/// `#7db8fb`); a `-` indicator shows the plain logo. `scale` 1.0 is the sidebar's 19.2px mark.
 ///
-/// CDXC:AgentProviders 2026-12-23 DECISION:
-/// User (Q2389 A, the calmer accounts list): the letters sit beside the logo, not on top of it.
-/// Account icons use original provider colors and labels the chat indicator's monospace font.
-/// Sidebar icons and account menus have no indicator. Labels accept up to two letters or digits; -
-/// hides the label and an empty setting uses the slot number. Supersedes the 2026-09-09 label
-/// centred over a larger, faded logo.
+/// CDXC:AgentProviders 2026-12-24 DECISION:
+/// User: "we moved the number/letters outside of the icon and it's not nice. same in the bottom of sidebar". The
+/// letters are centred on a larger, faded logo, here as in the chat box and on the sidebar's tiles.
+/// Account icons use original provider colors and labels the chat indicator's monospace font; Codex
+/// uses #7db8fb. Sidebar icons and account menus have no indicator. Labels accept up to two letters
+/// or digits; - hides the label and an empty setting uses the slot number. Supersedes the letters
+/// beside the logo of 2026-12-23 (Q2389 A).
 pub(crate) fn account_mark(
     p: &SettingsPalette,
     provider: &str,
@@ -224,25 +225,18 @@ pub(crate) fn account_mark(
     if indicator == "-" {
         return account_logo(p, provider, 21.0 * scale);
     }
-    h_flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap(px(3.0 * scale))
-        .child(account_logo(p, provider, 12.0 * scale))
-        .child(
-            div()
-                .font_family(MODAL_MONO_FONT)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_size(px(11.0 * scale))
-                .line_height(px(12.0 * scale))
-                .text_color(hsla(if provider == "codex" {
-                    gpui::rgb(0x7db8fb)
-                } else {
-                    p.muted
-                }))
-                .child(indicator.to_string()),
-        )
-        .into_any_element()
+    lettered_mark(
+        account_logo(p, provider, LETTERED_MARK_SIZE * scale),
+        indicator.to_string(),
+        hsla(if provider == "codex" {
+            gpui::rgb(0x7db8fb)
+        } else {
+            p.muted
+        }),
+        MODAL_MONO_FONT,
+        scale,
+    )
+    .into_any_element()
 }
 
 /// The badge an account's sessions show: its indicator, or its slot number when it has none.
@@ -293,30 +287,24 @@ pub(crate) fn usage_lines(
     window: &mut Window,
 ) -> Vec<AnyElement> {
     let labels: Vec<String> = windows.iter().map(card_label).collect();
-    let mut style = window.text_style();
-    style.font_family = MODAL_UI_FONT.into();
-    let widest = labels
-        .iter()
-        .map(|label| {
-            let text: SharedString = label.clone().into();
-            let run = style.to_run(text.len());
-            f32::from(
-                window
-                    .text_system()
-                    .shape_line(text, px(USAGE_LABEL_SIZE), &[run], None)
-                    .width,
-            )
-        })
-        .fold(0.0, f32::max);
-    // A pixel to spare, so rounding never cuts the widest label.
-    let column = (widest.ceil() + 1.0).clamp(USAGE_LABEL_MIN_WIDTH, USAGE_LABEL_MAX_WIDTH);
-    let cut = widest + 1.0 > USAGE_LABEL_MAX_WIDTH;
+    let (column, cut) = usage_label_column(&labels, USAGE_LABEL_SIZE, window);
     windows
         .iter()
         .zip(labels)
         .enumerate()
         .map(|(index, (usage, label))| usage_line(p, usage, label, column, cut.then_some(index)))
         .collect()
+}
+
+/// How wide the labels' column is at this text size, and whether the longest one is still cut.
+pub(super) fn usage_label_column(labels: &[String], size: f32, window: &mut Window) -> (f32, bool) {
+    let widest = labels
+        .iter()
+        .map(|label| text_width(label, size, window))
+        .fold(0.0, f32::max);
+    // A pixel to spare, so rounding never cuts the widest label.
+    let column = (widest.ceil() + 1.0).clamp(USAGE_LABEL_MIN_WIDTH, USAGE_LABEL_MAX_WIDTH);
+    (column, widest + 1.0 > USAGE_LABEL_MAX_WIDTH)
 }
 
 /// A row's label on the account card: the account's own two windows spelled out, every other
@@ -327,7 +315,7 @@ pub(crate) fn usage_lines(
 /// The card has room, so its main 5h and 7d rows read "5 hours" and "7 days". This is a stated
 /// exception to the 2026-10-14 rule that windows are written 5h and 7d: model rows ("Claude/GPT
 /// 5h", "Fable 7d") and the sidebar, the usage popup, the CLI and the phone keep 5h and 7d.
-fn card_label(window: &UsageWindow) -> String {
+pub(super) fn card_label(window: &UsageWindow) -> String {
     let label = window.short_label();
     if window.model.is_some() {
         return label;
@@ -377,7 +365,10 @@ fn usage_line(
                 .child(
                     div()
                         .text_color(hsla(p.foreground))
-                        .child(format!("{}% used", window.used_percent.round() as i64)),
+                        .child(ghostex_i18n::tr_args(
+                            "{percent}% used",
+                            &[("percent", &format!("{:.0}", window.used_percent.round()))],
+                        )),
                 )
                 .children(
                     window
@@ -391,9 +382,9 @@ fn usage_line(
 /// The tone of a `status_tag`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TagTone {
-    /// A grey dot: Auto-switch off.
+    /// A grey dot: off.
     Off,
-    /// A green dot: Auto-switch on.
+    /// A green dot: on.
     On,
     /// Amber: Needs sign-in.
     Warning,
@@ -403,7 +394,7 @@ pub(crate) enum TagTone {
     Plain,
 }
 
-/// A small rounded tag with an optional status dot ("Auto-switch on", "Needs sign-in").
+/// A small rounded tag with an optional status dot ("Paused", "Needs sign-in").
 pub(crate) fn status_tag(
     p: &SettingsPalette,
     text: impl Into<SharedString>,
@@ -453,6 +444,20 @@ pub(crate) fn status_tag(
         .whitespace_nowrap()
         .text_color(hsla(foreground))
         .children(dot.map(|dot| div().size(px(6.0)).rounded_full().bg(hsla(dot))))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
+}
+
+/// How wide `text` is drawn in the Settings font.
+pub(super) fn text_width(text: &str, size: f32, window: &Window) -> f32 {
+    let mut style = window.text_style();
+    style.font_family = MODAL_UI_FONT.into();
+    let text: SharedString = text.to_string().into();
+    let run = style.to_run(text.len());
+    f32::from(
+        window
+            .text_system()
+            .shape_line(text, px(size), &[run], None)
+            .width,
+    )
 }

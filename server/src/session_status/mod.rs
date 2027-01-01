@@ -12,9 +12,11 @@ mod tests;
 mod title_classify;
 mod title_transition;
 mod transition;
+mod user_wait;
 
 pub use model::*;
 use program_transition::*;
 use title_classify::*;
 use title_transition::*;
 pub use transition::*;
+pub use user_wait::*;

@@ -63,6 +63,18 @@ pub fn held_while_hidden(key: &str) -> bool {
     )
 }
 
+/// The timers a chat in a covered window holds until the window shows again
+/// ([`crate::Event::WindowCovered`]).
+///
+/// CDXC:Git 2026-12-30 WHY: GitHub #3524 (a repository with about 180,000 files): the where line and
+/// the Session details each start `git status` and `git diff` in the project folder, every 30 and 10
+/// seconds, and went on doing so for a chat in a minimized or fully covered window. The window can be
+/// uncovered at any moment and must be up to date then, so only the reads that cost git are held; the
+/// clocks and the accounts read go on.
+pub fn held_while_covered(key: &str) -> bool {
+    matches!(key, "extras.sessionDetails" | "extras.wherePill")
+}
+
 /// One armed timer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimerEntry {

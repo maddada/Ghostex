@@ -16,6 +16,10 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
 /// The scripted daemon for these states; `None` for paths it does not know.
 pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Option<Result<Value, String>> {
     Some(Ok(match path {
+        "/api/readSecretShape" => {
+            let some = state != "secrets-empty";
+            json!({ "accounts": if some { 2 } else { 0 }, "onePasswordCliInstalled": some })
+        }
         "/api/readSecretProviders" if state == "secrets-empty" => {
             json!({ "providers": [], "onePasswordCliInstalled": false })
         }

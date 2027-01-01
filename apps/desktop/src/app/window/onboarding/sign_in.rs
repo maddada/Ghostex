@@ -91,6 +91,13 @@ pub(crate) struct SignInState {
     pub(crate) auto_started: bool,
 }
 
+impl SignInState {
+    /// When a sign-in running in the browser is asked about again.
+    pub(crate) fn due(&self) -> Option<Instant> {
+        self.next_poll.filter(|_| self.signing_in && !self.checking)
+    }
+}
+
 impl GpuiOnboardingWindow {
     fn ask_sign_in(&mut self, agent_id: String, operation: &'static str, cx: &mut Context<Self>) {
         self.sign_in.checking = true;
@@ -122,7 +129,7 @@ impl GpuiOnboardingWindow {
             self.enter_sign_in(cx);
             cx.notify();
         } else {
-            self.go(Screen::Integrations, cx);
+            self.go(self.after_agents(), cx);
         }
     }
 
@@ -156,10 +163,7 @@ impl GpuiOnboardingWindow {
 
     /// Asks again every two seconds while a browser sign-in runs.
     pub(super) fn tick_sign_in(&mut self, now: Instant, cx: &mut Context<Self>) {
-        if !self.sign_in.checking
-            && self.sign_in.signing_in
-            && self.sign_in.next_poll.is_some_and(|at| now >= at)
-        {
+        if self.sign_in.due().is_some_and(|at| now >= at) {
             self.sign_in.next_poll = None;
             let agent_id = self.sign_in.agent_id.clone();
             self.ask_sign_in(agent_id, "status", cx);
@@ -250,6 +254,9 @@ impl GpuiOnboardingWindow {
             self.sign_in.auto_started = true;
             self.start_sign_in(cx);
         }
+        if self.sign_in.signed_in == Some(true) {
+            self.air_signed_in(cx);
+        }
         cx.notify();
     }
 
@@ -277,7 +284,7 @@ impl GpuiOnboardingWindow {
         }
     }
 
-    fn start_sign_in(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_sign_in(&mut self, cx: &mut Context<Self>) {
         let agent_id = self.sign_in.agent_id.clone();
         if agent_id.is_empty() {
             return;
@@ -387,7 +394,7 @@ impl GpuiOnboardingWindow {
     }
 
     /// What the screen shows: a mark, one line, and the actions beside it.
-    fn sign_in_status(
+    pub(super) fn sign_in_status(
         &mut self,
         name: &str,
         cx: &mut Context<Self>,
@@ -492,6 +499,21 @@ impl GpuiOnboardingWindow {
         (ui::Mark::Info, line.into(), None, Vec::new())
     }
 
+    /// The box shows while a sign-in that takes a code waits for one, once its page is out.
+    pub(super) fn sign_in_takes_code_now(&mut self) -> bool {
+        let state = &self.sign_in;
+        let takes = state.signing_in
+            && state.takes_code
+            && !state.code_sent
+            && state.url.is_some()
+            && state.sign_in_id.is_some()
+            && state.needs_update.is_none();
+        if !takes {
+            self.sign_in_code.0 = None;
+        }
+        takes
+    }
+
     fn cancel_link(&self, cx: &mut Context<Self>) -> AnyElement {
         ui::link_button(
             &self.palette,
@@ -512,19 +534,9 @@ impl GpuiOnboardingWindow {
         let (mark, line, info, actions) = self.sign_in_status(&agent.name, cx);
         let unverified = matches!(mark, ui::Mark::Info);
         let state = self.sign_in.clone();
-        // The box shows while a sign-in that takes a code waits for one, once its page is out.
-        let code_box = state.signing_in
-            && state.takes_code
-            && !state.code_sent
-            && state.url.is_some()
-            && state.sign_in_id.is_some()
-            && state.needs_update.is_none();
-        let code_row = if code_box {
-            Some(self.render_sign_in_code_row(window, cx))
-        } else {
-            self.sign_in_code.0 = None;
-            None
-        };
+        let code_row = self
+            .sign_in_takes_code_now()
+            .then(|| self.render_sign_in_code_row(window, cx));
         let panel = modal_panel(&p)
             .group("onboarding-sign-in-panel")
             .px(px(20.0))
@@ -595,6 +607,7 @@ impl GpuiOnboardingWindow {
                 .mt(px(6.0)),
             )
             .child(div().mt(px(28.0)).w_full().child(panel))
+            .children(self.render_accounts_row(cx))
             .into_any_element();
         let back = ui::back_button(
             &p,
@@ -646,7 +659,57 @@ impl GpuiOnboardingWindow {
     }
 
     /// The code box with Finish sign-in, and gxserver's refusal of the last code under it.
-    fn render_sign_in_code_row(
+    /// Signed in to Claude Code or Codex: more accounts can be added now or later.
+    fn render_accounts_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let about = match self.sign_in.agent_id.as_str() {
+            "claude" => {
+                "Use as many Claude accounts as you want, and switch between them any time."
+            }
+            "codex" => "Use as many Codex accounts as you want, and switch between them any time.",
+            _ => return None,
+        };
+        if self.sign_in.signed_in != Some(true) {
+            return None;
+        }
+        let p = self.palette;
+        Some(
+            div()
+                .mt(px(14.0))
+                .w_full()
+                .px(px(20.0))
+                .py(px(14.0))
+                .rounded(px(12.0))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .bg(hsla(p.panel))
+                .flex()
+                .items_center()
+                .gap(px(14.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(14.0))
+                        .line_height(px(20.0))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(about)),
+                )
+                .child(ui::big_button(
+                    &p,
+                    "onboarding-sign-in-accounts",
+                    "Add account…",
+                    ModalButtonTone::Neutral,
+                    false,
+                    false,
+                    bind_press(cx, |this: &mut Self, _, cx| {
+                        this.send(OnboardingCommand::OpenAccounts, cx)
+                    }),
+                ))
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn render_sign_in_code_row(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,

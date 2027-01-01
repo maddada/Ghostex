@@ -15,7 +15,11 @@ use crate::server::AppState;
 /// registry already holds local boxes.
 pub(super) fn providers_to_check(state: &AppState) -> Vec<CloudProviderId> {
     let mut providers = Vec::new();
-    for provider in [CloudProviderId::Instabox, CloudProviderId::Boat] {
+    for provider in [
+        CloudProviderId::Instabox,
+        CloudProviderId::Boat,
+        CloudProviderId::Agent37,
+    ] {
         if super::connect::provider_key(&state.paths, &provider).is_ok() {
             providers.push(provider);
         }
@@ -61,6 +65,10 @@ fn apply_machine(stored: &mut StoredBox, machine: &ProviderMachine) -> bool {
                             .stopped_at
                             .clone()
                             .or_else(|| Some(super::time::now_iso()));
+                    }
+                    if row.state.is_reachable() || state.is_reachable() {
+                        // It ran since anyone looked, or runs now: an older answer says nothing.
+                        row.has_unpushed_work = None;
                     }
                     row.state = state.clone();
                     row.state_detail = machine

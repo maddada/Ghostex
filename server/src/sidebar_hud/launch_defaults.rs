@@ -4,7 +4,9 @@ use serde_json::Value;
 
 /// Marks each launcher row whose CLI is missing on this computer (`cliMissing: true`) and adds
 /// `defaultAgentId`: the user's default agent (Settings > Agents > Default agent, else `defaultPromptAgentId`) when it is offered and
-/// installed, else the first offered agent that is installed. Left out when none is.
+/// installed, else the first offered agent that is installed. Left out when none is. Claude (cloud)
+/// is the default only when the user made it that: it works in projects on GitHub alone, so clients
+/// decide per project (CDXC:ClaudeCloud 2026-12-26 in gx-core's sidebar_menu/agent_choice.rs).
 ///
 /// CDXC:AgentLauncher 2026-12-06 WHY: with no remembered pick, the new-chat launcher started the
 /// first agent in its list, which was Codex: 57 new installs in 14 days (a tenth of the new ones)
@@ -26,6 +28,8 @@ pub(crate) fn add_sidebar_hud_launch_defaults(
     let signed_out = crate::accounts::store::signed_out_providers(db);
     let mut installed: Vec<String> = Vec::new();
     if let Some(rows) = hud.get_mut("agents").and_then(Value::as_array_mut) {
+        crate::agents::terminal_only::drop_hidden_rows(rows, &merged_settings);
+        super::only_here::drop_missing_rows(rows, projects, home_dir);
         for row in rows.iter_mut() {
             let missing = crate::agents::launcher_row_cli_missing(row, home_dir);
             let mut marked_signed_out = false;
@@ -84,12 +88,38 @@ pub(crate) fn add_sidebar_hud_launch_defaults(
     let default_agent_id = configured
         .into_iter()
         .find(|id| installed.iter().any(|agent_id| agent_id == id))
-        .or_else(|| installed.into_iter().next());
+        .or_else(|| {
+            installed
+                .into_iter()
+                .find(|id| id != crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID)
+        });
     if let (Some(default_agent_id), Some(hud)) = (default_agent_id, hud.as_object_mut()) {
         hud.insert(
             "defaultAgentId".to_string(),
             Value::String(default_agent_id),
         );
+    }
+}
+
+/// Mobile-summary HUD launch defaults: runs the exact same agent-row visibility filters and
+/// per-row default model/effort/nonCliMode annotations as `add_sidebar_hud_launch_defaults`,
+/// skipping `cliMissing`, `signedOut`, `projectLaunchDefaults`, and top-level `defaultAgentId`
+/// which the mobile summary compactor discards.
+pub(crate) fn annotate_mobile_sidebar_hud_agents(
+    hud: &mut Value,
+    paths: &crate::paths::GxserverPaths,
+    db: &rusqlite::Connection,
+    projects: &[Value],
+    shared_settings: Option<&serde_json::Map<String, Value>>,
+) {
+    let home_dir = paths.agent_config_home_dir();
+    let merged_settings = merged_launch_settings_with_shared(paths, db, shared_settings);
+    if let Some(rows) = hud.get_mut("agents").and_then(Value::as_array_mut) {
+        crate::agents::terminal_only::drop_hidden_rows(rows, &merged_settings);
+        super::only_here::drop_missing_rows(rows, projects, home_dir);
+        for row in rows.iter_mut() {
+            annotate_row_launch_defaults(row, &merged_settings);
+        }
     }
 }
 
@@ -99,9 +129,21 @@ fn merged_launch_settings(
     paths: &crate::paths::GxserverPaths,
     db: &rusqlite::Connection,
 ) -> serde_json::Map<String, Value> {
+    merged_launch_settings_with_shared(paths, db, None)
+}
+
+fn merged_launch_settings_with_shared(
+    paths: &crate::paths::GxserverPaths,
+    db: &rusqlite::Connection,
+    shared_settings: Option<&serde_json::Map<String, Value>>,
+) -> serde_json::Map<String, Value> {
     let mut merged = crate::agents::read_agent_settings(db).unwrap_or_default();
-    if let Some(file_obj) = crate::shared_settings_file::read_shared_settings(paths)
-        .as_ref()
+    if let Some(file_obj) = shared_settings {
+        for (key, value) in file_obj {
+            merged.insert(key.clone(), value.clone());
+        }
+    } else if let Some(file_obj) = crate::shared_settings_file::read_shared_settings_arc(paths)
+        .as_deref()
         .and_then(Value::as_object)
     {
         for (key, value) in file_obj {
@@ -140,9 +182,22 @@ fn annotate_row_launch_defaults(row: &mut Value, settings: &serde_json::Map<Stri
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let family = icon.as_deref().unwrap_or(agent_id.as_str());
+    let family = match icon.as_deref() {
+        // Neon Hub's logo is no family: the entry has its own default model, and a custom agent
+        // that borrows the logo has OpenCode's.
+        None | Some(ghostex_gx_protocol::agent_presets::NEON_HUB_ICON) => {
+            crate::agent_model_pins::default_key(
+                &agent_id,
+                icon.as_deref()
+                    .and_then(crate::agents::default_agent_icon_to_id)
+                    .unwrap_or(&agent_id),
+            )
+        }
+        Some(icon) => icon,
+    };
     if let Some(native_family) = crate::acp::canonical_native_family(family)
         .or_else(|| crate::acp::canonical_native_family(&agent_id))
+        .or_else(|| ghostex_gx_protocol::agent_presets::preset_agent_family(&agent_id))
     {
         if crate::acp::agent_acp_enabled(settings, native_family) {
             obj.insert("nonCliMode".to_string(), Value::Bool(true));
@@ -239,5 +294,21 @@ mod tests {
         let mut row = json!({"agentId":"claude","command":"claude"});
         annotate_row_launch_defaults(&mut row, &Default::default());
         assert_eq!(row["modelPinFamily"], "claude");
+    }
+
+    #[test]
+    fn neon_hub_shows_its_own_default_model_beside_opencodes() {
+        let settings = json!({"agentDefaultModels":{"opencode":"openai/gpt-6-luna"}});
+        let settings = settings.as_object().unwrap();
+        let row = |id: &str, icon: &str| {
+            let mut row = json!({"agentId": id, "icon": icon, "command": "opencode"});
+            annotate_row_launch_defaults(&mut row, settings);
+            row
+        };
+        assert_eq!(row("neon-hub", "neon")["defaultModel"], "neon/kimi-k3");
+        assert_eq!(row("neon-hub", "neon")["modelPinFamily"], "neon-hub");
+        for (id, icon) in [("opencode", "opencode"), ("custom-oc-1", "neon")] {
+            assert_eq!(row(id, icon)["defaultModel"], "openai/gpt-6-luna", "{id}");
+        }
     }
 }

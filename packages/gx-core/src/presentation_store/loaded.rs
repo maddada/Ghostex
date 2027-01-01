@@ -1,6 +1,7 @@
 //! The daemon state of one loaded machine, and the ordering rule for its rows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use ghostex_gx_protocol::{
     PresentationCapabilities, PresentationGroup, PresentationProject, PresentationSession,
@@ -33,13 +34,26 @@ pub struct LoadedPresentation {
     /// with this flag set, every revisioned frame is refused while it is, and only a full stream
     /// snapshot may replace it, which `apply_snapshot` already does whatever the revision says.
     pub last_seen: bool,
+    /// These rows came from a read over a computer's link, not from its stream.
+    ///
+    /// CDXC:RemoteMachines 2026-12-28 WHY:
+    /// The other computer leaves the notes and the git origin's login out of a list it sends over a link (server/src/connected_computers/link_reply.rs), under the same revision as its own full list. A saved computer's stream carries on with the link's rows (apps/desktop/src/app/gx_store/linked.rs), so `presentationSnapshotCurrent` for them would leave every note missing, and saving the then empty Note dialog would write over the real one. Such rows are never current: the stream sends the whole list once.
+    pub from_read: bool,
     pub generated_at: String,
     pub capabilities: Option<PresentationCapabilities>,
     pub auto_settle_after_days: Tri<f64>,
     /// Ordered by `(sort_key, project_id)`.
     pub(super) projects: Vec<PresentationProject>,
+    /// `project_id` -> index in `projects`, kept in sync whenever `projects` is rebuilt or sorted.
+    pub(super) project_index: HashMap<String, usize>,
+    /// Shared `Arc<str>` copies of each project's `discovered_icon_data_url`, deduplicated so
+    /// hundreds of worktrees sharing one `icons_by_ref` entry share a single allocation.
+    pub(super) discovered_icon_urls: HashMap<String, Arc<str>>,
     /// Ordered by `(sort_key, group_id)`; each group's `session_ids` is the display order.
     pub(super) groups: Vec<PresentationGroup>,
+    /// `project_id` -> indices in `groups`, kept in sync whenever `groups` changes so
+    /// `project_members` looks up a project's groups in O(1) instead of scanning all 600 groups.
+    pub(super) groups_by_project: HashMap<String, Vec<usize>>,
     pub(super) sessions: ProjectSessionMap<PresentationSession>,
 }
 
@@ -52,10 +66,63 @@ impl LoadedPresentation {
         &self.groups
     }
 
+    pub(crate) fn project_groups(
+        &self,
+        project_id: &str,
+    ) -> impl Iterator<Item = &PresentationGroup> {
+        self.groups_by_project
+            .get(project_id)
+            .into_iter()
+            .flat_map(|indices| indices.iter().filter_map(|&index| self.groups.get(index)))
+    }
+
     pub fn project(&self, project_id: &str) -> Option<&PresentationProject> {
-        self.projects
-            .iter()
-            .find(|project| project.project_id == project_id)
+        self.project_index
+            .get(project_id)
+            .and_then(|&index| self.projects.get(index))
+    }
+
+    /// Shared `Arc<str>` for a project's `discovered_icon_data_url`, avoiding per-update string
+    /// clones across hundreds of projects.
+    pub(crate) fn discovered_icon_url(&self, project_id: &str) -> Option<Arc<str>> {
+        self.discovered_icon_urls.get(project_id).cloned()
+    }
+
+    pub(super) fn rebuild_project_index(&mut self) {
+        self.project_index.clear();
+        self.project_index.reserve(self.projects.len());
+        for (index, project) in self.projects.iter().enumerate() {
+            self.project_index.insert(project.project_id.clone(), index);
+        }
+    }
+
+    pub(super) fn rebuild_group_index(&mut self) {
+        self.groups_by_project.clear();
+        for (index, group) in self.groups.iter().enumerate() {
+            self.groups_by_project
+                .entry(group.project_id.clone())
+                .or_default()
+                .push(index);
+        }
+    }
+
+    pub(super) fn set_discovered_icon_url(&mut self, project_id: &str, url: Option<&str>) {
+        match url {
+            Some(url) => {
+                if self
+                    .discovered_icon_urls
+                    .get(project_id)
+                    .is_some_and(|existing| existing.as_ref() == url)
+                {
+                    return;
+                }
+                self.discovered_icon_urls
+                    .insert(project_id.to_string(), Arc::from(url));
+            }
+            None => {
+                self.discovered_icon_urls.remove(project_id);
+            }
+        }
     }
 
     /// The daemon row of a session, without overlays.
@@ -94,15 +161,40 @@ impl LoadedPresentation {
     }
 
     pub(super) fn from_snapshot(server_id: String, mut snapshot: PresentationSnapshot) -> Self {
+        let mut icon_pool: HashSet<Arc<str>> = HashSet::new();
+        let mut intern_icon = |url: &str| -> Arc<str> {
+            if let Some(existing) = icon_pool.get(url) {
+                Arc::clone(existing)
+            } else {
+                let arc: Arc<str> = Arc::from(url);
+                icon_pool.insert(Arc::clone(&arc));
+                arc
+            }
+        };
+        let mut discovered_icon_urls: HashMap<String, Arc<str>> = HashMap::new();
         if let Some(icons_by_ref) = snapshot.icons_by_ref.as_ref() {
+            let ref_arcs: HashMap<&str, Arc<str>> = icons_by_ref
+                .iter()
+                .map(|(k, v)| (k.as_str(), intern_icon(v.as_str())))
+                .collect();
             for project in &mut snapshot.projects.rows {
                 if project.discovered_icon_data_url.is_none() {
                     if let Some(icon_ref) = project.discovered_icon_ref.as_deref() {
-                        if let Some(data_url) = icons_by_ref.get(icon_ref) {
-                            project.discovered_icon_data_url = Some(data_url.clone());
+                        if let Some(arc) = ref_arcs.get(icon_ref) {
+                            discovered_icon_urls
+                                .insert(project.project_id.clone(), Arc::clone(arc));
+                            project.discovered_icon_data_url = Some(arc.as_ref().to_string());
                             project.discovered_icon_ref = None;
                         }
                     }
+                } else if let Some(url) = project.discovered_icon_data_url.as_deref() {
+                    discovered_icon_urls.insert(project.project_id.clone(), intern_icon(url));
+                }
+            }
+        } else {
+            for project in &snapshot.projects.rows {
+                if let Some(url) = project.discovered_icon_data_url.as_deref() {
+                    discovered_icon_urls.insert(project.project_id.clone(), intern_icon(url));
                 }
             }
         }
@@ -116,18 +208,24 @@ impl LoadedPresentation {
             server_id,
             revision: snapshot.revision,
             last_seen: false,
+            from_read: false,
             generated_at: snapshot.generated_at,
             capabilities: snapshot.capabilities,
             auto_settle_after_days: snapshot.auto_settle_after_days,
             projects: snapshot.projects.rows,
+            project_index: HashMap::new(),
+            discovered_icon_urls,
             groups: snapshot.groups.rows,
+            groups_by_project: HashMap::new(),
             sessions,
         };
         // The daemon already sends these ordered; sorting keeps the order rule in one place for
         // daemons that do not.
         sort_projects(&mut loaded.projects);
+        loaded.rebuild_project_index();
         loaded.repair_groups();
         sort_groups(&mut loaded.groups);
+        loaded.rebuild_group_index();
         loaded
     }
 

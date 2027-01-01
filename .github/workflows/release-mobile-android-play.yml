@@ -133,3 +133,30 @@ jobs:
             --rollout-fraction "$ROLLOUT_FRACTION")
           if [[ "$VALIDATE_ONLY" == true ]]; then args+=(--validate-only); fi
           node tooling/release-mobile/play-upload.mjs "${args[@]}"
+      # Phones with Ghostex from Google Play get over-the-air updates only for the runtime recorded
+      # in production.json (tooling/release-mobile/ota-release-lib.mjs, playRefusal), so the run
+      # prints the record to commit, read from the uploaded bundle itself.
+      - name: Print the production.json to commit
+        if: ${{ inputs.track == 'production' && !inputs.validate_only }}
+        env:
+          VERSION: ${{ inputs.version }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -o pipefail
+          unzip -p build/play/bundle/ghostex-android-play.aab base/assets/app.config > build/play/app-config.json
+          node -e '
+            const config = JSON.parse(require("fs").readFileSync("build/play/app-config.json", "utf8"));
+            const { VERSION: version, RUN: run } = process.env;
+            const playRuntime = config.android?.runtimeVersion;
+            if (config.version !== version || !/^[0-9a-f]{16}$/.test(playRuntime ?? "")) {
+              throw new Error(`the bundle says version ${config.version}, runtime ${playRuntime}`);
+            }
+            const uploaded = new Date().toISOString().slice(0, 10);
+            console.log(JSON.stringify({ version, playRuntime, uploaded, run }, null, 2));
+          ' | tee build/play/production.json
+          {
+            echo "Commit this as tooling/release-mobile/play-store/production.json; without it Google Play phones get no updates:"
+            echo '```json'
+            cat build/play/production.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

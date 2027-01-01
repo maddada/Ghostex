@@ -15,7 +15,7 @@ use super::computers;
 use super::control;
 use super::focus::{self, FocusScope, Purpose};
 use super::loopback;
-use super::question_forms;
+use super::question_forms::{self, short};
 use super::read_out;
 use super::sessions::{self, Match, SessionInfo};
 use super::show;
@@ -27,7 +27,7 @@ const READ_DEFAULT: usize = 6;
 const READ_MAX: usize = 20;
 /// Characters kept of one message, from its end (where the conclusion is).
 const MESSAGE_CHARS: usize = 1_500;
-/// Sessions `list_sessions` returns at most.
+/// Sessions `list_sessions` returns at most, beside the ones past it that wait on the user.
 const LIST_MAX: usize = 40;
 
 fn all_definitions() -> Value {
@@ -39,7 +39,7 @@ fn all_definitions() -> Value {
         {
             "type": "function",
             "name": "list_sessions",
-            "description": "List the user's open agent sessions with title, project, agent and state (working, waiting on a question, waiting on an approval, idle, sleeping). Waiting sessions come first. A coordinator (orchestrator true) is followed by its sub-threads, the sessions it runs for the user: each has subThreadOf (its coordinator's title) and is not a top-level session. A session on another computer the user connected has computer (that computer's name); unavailableComputers names connected computers whose sessions could not be read, and why. An idle session with olderOpenQuestions still has that many open questions from earlier turns in its chat; it is not waiting on the user, so mention them only when the user asks about open questions.",
+            "description": "List the user's open agent sessions with title, project, agent and state (working, waiting on a question, waiting on an approval, waiting on the user, needs a look, agent exited, at its usage limit, idle, sleeping). Waiting sessions come first. A coordinator (orchestrator true) is followed by its sub-threads, the sessions it runs for the user: each has subThreadOf (its coordinator's title) and is not a top-level session. A session on another computer the user connected has computer (that computer's name); unavailableComputers names connected computers whose sessions could not be read, and why. waitingForYou counts what waits on the user in a session, as the pink dot in the app counts it (openQuestions in its chat, a coordinator's cards, needsYou to-dos, approvals only the user can give): such a session waits on the user even while it is working or sleeping, and so does one with questionCardOpen (its agent's question card). get_pending_prompt reads what they ask. Say of a session that needs a look, whose agent exited or that is at its usage limit just that, never that it waits on a question or an approval; when its state says it may be waiting for the user's approval, say that too.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -722,7 +722,10 @@ impl ShownPrompt {
             ShownPrompt::Question { tool_use_id, .. }
                 if !tool_use_id
                     .as_deref()
-                    .is_some_and(|id| id.starts_with("connectorcard:")) =>
+                    .is_some_and(|id| id.starts_with("connectorcard:"))
+                    && !crate::model_switch_question::is_model_switch_id(
+                        tool_use_id.as_deref(),
+                    ) =>
             {
                 "question"
             }
@@ -785,6 +788,7 @@ pub(super) async fn run_as(
     super::loopback::with_caller(caller.clone(), run_followed(state, memory, name, args)).await
 }
 
+#[crate::one_copy]
 async fn run_followed(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -803,6 +807,7 @@ async fn run_followed(
     outcome
 }
 
+#[crate::one_copy]
 async fn run_tool(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -894,6 +899,7 @@ const FOCUSED_TOOLS: &[&str] = &[
 /// The session the user named, or an error the model can speak (with candidates when ambiguous).
 /// In a focused call, no name means the focused session, only it (and an orchestrator's threads)
 /// can be named, and any other session is refused with the words the user agreed on.
+#[crate::one_copy]
 pub(super) async fn resolve_session(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -1034,17 +1040,34 @@ async fn list_sessions(state: &Arc<AppState>, args: &Value) -> Result<Value, Str
         }
     }
     let total = all.len();
-    let count = |state: sessions::VoiceState| all.iter().filter(|s| s.state == state).count();
+    let count = |state: sessions::VoiceState| {
+        all.iter()
+            .filter(|s| s.attention().is_none() && s.shown_state() == state)
+            .count()
+    };
+    let counted = |key: &str| super::attention::count(&all, key);
+    // The ones that wait on the user are never cut off: one that still works stands far down.
+    let past_the_bound = all.iter().skip(LIST_MAX).filter(|s| s.waits_on_user());
+    let listed: Vec<Value> = all
+        .iter()
+        .take(LIST_MAX)
+        .chain(past_the_bound)
+        .map(SessionInfo::to_tool_value)
+        .collect();
     let mut result = json!({
         "ok": true,
         "total": total,
         "working": count(sessions::VoiceState::Working),
         "waitingOnQuestion": count(sessions::VoiceState::WaitingOnQuestion),
         "waitingOnApproval": count(sessions::VoiceState::WaitingOnApproval),
+        "waitingOnUser": count(sessions::VoiceState::WaitingOnUser),
+        "needsALook": counted("needsALook"),
+        "agentExited": counted("agentExited"),
+        "atUsageLimit": counted("atUsageLimit"),
         "idle": count(sessions::VoiceState::Finished),
         "sleeping": count(sessions::VoiceState::Sleeping),
-        "sessions": all.iter().take(LIST_MAX).map(SessionInfo::to_tool_value).collect::<Vec<_>>(),
-        "truncated": total > LIST_MAX,
+        "truncated": listed.len() < total,
+        "sessions": listed,
     });
     if let Some(matched_as) = matched_as {
         result["matchedAs"] = matched_as;
@@ -1080,6 +1103,7 @@ fn spoken_text(message: &Value) -> String {
     }
 }
 
+#[crate::one_copy]
 pub(super) async fn read_chat(
     state: &Arc<AppState>,
     session: &SessionInfo,
@@ -1094,6 +1118,7 @@ pub(super) async fn read_chat(
             "sessionId": session.session_id,
             "limit": limit,
             "historyMode": "detail",
+            "omitPictures": true,
         }),
         Duration::from_secs(20),
     )
@@ -1157,6 +1182,7 @@ async fn read_session(
     }))
 }
 
+#[crate::one_copy]
 pub(super) async fn send_prompt(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -1605,14 +1631,6 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
     PendingPrompt::None
 }
 
-fn short(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_string()
-    } else {
-        format!("{}…", text.chars().take(max).collect::<String>())
-    }
-}
-
 /// Remembers the approval, dialog or question card `chat` is currently showing so `answer_prompt`
 /// binds the user's answer to that exact prompt instead of whatever is showing when the answer
 /// arrives.
@@ -1642,7 +1660,7 @@ async fn get_pending_prompt(
     let session = resolve_session(state, memory, args, Purpose::Read).await?;
     let chat = read_chat(state, &session, 20).await?;
     note_pending_read(memory, &session, &chat, true);
-    Ok(pending_view(state, &session, &chat).await)
+    Ok(pending_view(state, &session, &chat, true).await)
 }
 
 /// The `detectedAt` of OMP's own row selection when that is what `session` (an OMP session) waits
@@ -1707,29 +1725,24 @@ fn hidden_choice(
     })
 }
 
-/// What `session` waits on, read from its `chat`: `get_pending_prompt`'s answer.
-async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value) -> Value {
-    // The open questions in its chat (question forms and pages) ride every answer.
+/// What `session` waits on, read from its `chat`: `get_pending_prompt`'s answer. Without `texts`
+/// its cards and to-dos are only counted.
+#[crate::one_copy]
+async fn pending_view(
+    state: &Arc<AppState>,
+    session: &SessionInfo,
+    chat: &Value,
+    texts: bool,
+) -> Value {
+    // The open questions in its chat (question forms and pages), its cards and its to-dos ride
+    // every answer.
     let forms = question_forms::listing(state, session).await;
     let settings = read_out::ReadOut::for_provider(&state.paths);
+    let waiting_for_you = super::inbox::waiting(state, session, settings, texts).await;
     let mut result = match pending_prompt(chat) {
-        PendingPrompt::None if !forms.is_empty() => json!({
-            "ok": true,
-            "session": session.to_tool_value(),
-            "kind": "questionForms",
-        }),
-        PendingPrompt::None if session.computer.is_some() => json!({
-            "ok": true,
-            "session": session.to_tool_value(),
-            "kind": "none",
-            "note": "No question card or permission prompt is waiting. Ghostex forms and Live pages in a chat on another computer can't be read from here; the user can answer those in Ghostex.",
-        }),
-        PendingPrompt::None => json!({
-            "ok": true,
-            "session": session.to_tool_value(),
-            "kind": "none",
-            "note": "Nothing is waiting for an answer in this session right now.",
-        }),
+        PendingPrompt::None => {
+            super::inbox::without_prompt(session, !forms.is_empty(), waiting_for_you.is_some())
+        }
         PendingPrompt::Questions { questions, .. } => json!({
             "ok": true,
             "session": session.to_tool_value(),
@@ -1803,12 +1816,16 @@ async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value
     if !forms.is_empty() {
         result["questionForms"] = json!(forms);
     }
+    if let Some(waiting_for_you) = waiting_for_you {
+        result["waitingForYou"] = waiting_for_you;
+    }
     result
 }
 
 /// What a focused call's briefing says about its session (`focus::briefing_message`): its state
 /// and what it waits on, its last messages, its open questions and approvals, an unsent draft, and
 /// an orchestrator's threads. A part that can't be read is left out.
+#[crate::one_copy]
 pub(super) async fn briefing(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -1832,7 +1849,7 @@ pub(super) async fn briefing(
             .unwrap_or(false));
         facts["messages"] = json!(spoken_messages(&chat, READ_DEFAULT, chrono::Local::now()));
         note_pending_read(memory, session, &chat, false);
-        let pending = pending_view(state, session, &chat).await;
+        let pending = pending_view(state, session, &chat, false).await;
         if pending.get("kind").and_then(Value::as_str) != Some("none") {
             let mut pending = pending;
             if let Some(fields) = pending.as_object_mut() {
@@ -1907,6 +1924,7 @@ fn authorize_prompt(
     }
 }
 
+#[crate::one_copy]
 async fn answer_prompt(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -2322,6 +2340,7 @@ pub(super) async fn project_named(
     }
 }
 
+#[crate::one_copy]
 async fn start_agent(state: &Arc<AppState>, args: &Value) -> ToolOutcome {
     let project = match project_named(state, &arg_text(args, "project")).await {
         Ok(project) => project,

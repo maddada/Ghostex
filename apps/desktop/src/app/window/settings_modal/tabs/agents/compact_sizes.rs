@@ -74,7 +74,7 @@ impl AgentsTab {
                 .gap(px(10.0))
                 .child(text(
                     p,
-                    "Every agent compacts a chat by itself when it gets too full. Automatic asks close to that size.",
+                    "Every agent compacts a chat by itself at its recommended compaction target. Automatic asks close to that size.",
                 ))
                 .child(option(
                     p,

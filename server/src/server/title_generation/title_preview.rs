@@ -27,6 +27,62 @@ fn preview_failure(code: &'static str, message: impl Into<String>) -> DomainStat
     }
 }
 
+fn prepare_preview_session_title_blocking(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    text: String,
+) -> Result<(String, String, usize, Value), DomainStateError> {
+    let (project_path, session) = {
+        let db = open_gxserver_database(&state.paths).map_err(|error| {
+            preview_failure(
+                "internalError",
+                format!("SQLite gxserver state error: {error}"),
+            )
+        })?;
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let session = repository
+            .get_session(project_id, session_id)?
+            .ok_or_else(|| preview_failure("notFound", "The session no longer exists."))?;
+        let project_path = repository
+            .get_project(project_id)?
+            .and_then(|project| read_session_text(&project, "path"))
+            .unwrap_or_else(|| state.paths.home_dir.to_string_lossy().to_string());
+        (project_path, session)
+    };
+    let (source_text, source_max_length) = if text.is_empty() {
+        let source = session_history_title_source(&session).ok_or_else(|| {
+            preview_failure(
+                "unsupported",
+                "This session has no prompts to name it from yet. Type or paste text to generate a name from.",
+            )
+        })?;
+        (source, GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MAX_LENGTH)
+    } else {
+        (text, GXSERVER_FIRST_PROMPT_TITLE_SOURCE_MAX_LENGTH)
+    };
+    let settings = crate::session_chat_catch_up::read_settings(&state.paths);
+    let (agent, command) = crate::session_chat_catch_up::summary_agent(&settings, &session)?;
+    // The title job reads its generator from the session's runtime settings.
+    let mut generator_session = session;
+    if let Some(object) = generator_session.as_object_mut() {
+        let runtime = object.entry("runtimeSettings").or_insert_with(|| json!({}));
+        if let Some(runtime) = runtime.as_object_mut() {
+            runtime.insert("firstPromptTitleGenerationAgent".to_string(), json!(agent));
+            runtime.insert(
+                "firstPromptTitleGenerationCommand".to_string(),
+                json!(command),
+            );
+        }
+    }
+    Ok((
+        project_path,
+        source_text,
+        source_max_length,
+        generator_session,
+    ))
+}
+
 async fn preview_session_title(state: &AppState, body: &Value) -> Result<String, DomainStateError> {
     let params = read_domain_rpc_params(body)?;
     let text_param = |key: &str| {
@@ -48,48 +104,18 @@ async fn preview_session_title(state: &AppState, body: &Value) -> Result<String,
             "previewSessionTitle requires projectId and sessionId.",
         ));
     }
-    let (project_path, session) = {
-        let db = open_gxserver_database(&state.paths).map_err(|error| {
+    let prep_state = state.clone();
+    let (project_path, source_text, source_max_length, generator_session) =
+        tokio::task::spawn_blocking(move || {
+            prepare_preview_session_title_blocking(&prep_state, &project_id, &session_id, text)
+        })
+        .await
+        .map_err(|error| {
             preview_failure(
                 "internalError",
-                format!("SQLite gxserver state error: {error}"),
+                format!("Title preview task failed: {error}"),
             )
-        })?;
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let session = repository
-            .get_session(&project_id, &session_id)?
-            .ok_or_else(|| preview_failure("notFound", "The session no longer exists."))?;
-        let project_path = repository
-            .get_project(&project_id)?
-            .and_then(|project| read_session_text(&project, "path"))
-            .unwrap_or_else(|| state.paths.home_dir.to_string_lossy().to_string());
-        (project_path, session)
-    };
-    let (source_text, source_max_length) = if text.is_empty() {
-        let source = session_history_title_source(&session).ok_or_else(|| {
-            preview_failure(
-                "unsupported",
-                "This session has no prompts to name it from yet. Type or paste text to generate a name from.",
-            )
-        })?;
-        (source, GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MAX_LENGTH)
-    } else {
-        (text, GXSERVER_FIRST_PROMPT_TITLE_SOURCE_MAX_LENGTH)
-    };
-    let settings = crate::session_chat_catch_up::read_settings(&state.paths);
-    let (agent, command) = crate::session_chat_catch_up::summary_agent(&settings, &session)?;
-    // The title job reads its generator from the session's runtime settings.
-    let mut generator_session = session.clone();
-    if let Some(object) = generator_session.as_object_mut() {
-        let runtime = object.entry("runtimeSettings").or_insert_with(|| json!({}));
-        if let Some(runtime) = runtime.as_object_mut() {
-            runtime.insert("firstPromptTitleGenerationAgent".to_string(), json!(agent));
-            runtime.insert(
-                "firstPromptTitleGenerationCommand".to_string(),
-                json!(command),
-            );
-        }
-    }
+        })??;
     generate_first_prompt_session_title_for_job(
         state,
         Some(&project_path),

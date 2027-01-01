@@ -18,7 +18,7 @@ use super::machine_spaces::section_spaces_enabled;
 use super::model::SidebarViewModel;
 use super::reveal::{machine_key, unfiltered};
 use super::space_sleep::push_project;
-use super::spaces::{resolve_selected_space, selection_shows_project, SpaceSelection, SpacesState};
+use super::spaces::{resolve_selected_space, selection_shows_project, SpaceSelection};
 use super::view::GroupView;
 
 /// The workspace project id each Space other than the selected one would open on, once each, in
@@ -28,14 +28,8 @@ pub fn space_landing_project_ids(core: &Core, inputs: &SidebarInputs, now_ms: u6
         return Vec::new();
     }
     let machine = machine_key(&inputs.ui.selected_machine_id);
-    let Some(wire) = super::workspaces::window_spaces(core.presentation(), inputs, &machine) else {
+    let Some(spaces) = super::home_space::row_spaces(core.presentation(), inputs, &machine) else {
         return Vec::new();
-    };
-    let spaces = SpacesState::from_wire(&wire);
-    // The one list files every machine's projects by every machine's Spaces (`merged.rs`).
-    let spaces = match inputs.host.merge_machines && machine.is_local() {
-        true => super::merged::union_spaces_of(core.presentation(), inputs, spaces),
-        false => spaces,
     };
     let section_key = inputs.ui.section_key();
     let selected = resolve_selected_space(
@@ -64,7 +58,7 @@ pub fn space_landing_project_ids(core: &Core, inputs: &SidebarInputs, now_ms: u6
         .iter()
         .filter(|space_id| spaces.spaces.contains_key(*space_id))
         .map(|space_id| SpaceSelection::Space(space_id.clone()))
-        .chain(std::iter::once(SpaceSelection::Other));
+        .chain([SpaceSelection::Home, SpaceSelection::Other]);
     let mut project_ids = Vec::new();
     for selection in selections {
         if selection == selected {
@@ -75,13 +69,7 @@ pub fn space_landing_project_ids(core: &Core, inputs: &SidebarInputs, now_ms: u6
             .iter()
             .filter(|group| {
                 let project = group.space_project.as_ref();
-                selection_shows_project(
-                    &selection,
-                    &spaces,
-                    project.map(|project| project.project_id.as_str()),
-                    project.and_then(|project| project.collection_id.as_deref()),
-                    project.and_then(|project| project.parent_project_id.as_deref()),
-                )
+                selection_shows_project(&selection, &spaces, project)
             })
             .collect();
         let remembered = recent

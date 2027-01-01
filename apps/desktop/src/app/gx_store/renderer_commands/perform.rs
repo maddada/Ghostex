@@ -185,6 +185,29 @@ impl GhostexGpuiApp {
                     Ok(json!({ "accepted": false, "action": action, "ok": false, "error": error }))
                 }
             },
+            RendererVerb::OpenPage { page, coordinator } => {
+                match self.open_agent_page(
+                    page,
+                    ghostex_gx_core::MachineId::Local,
+                    coordinator,
+                    window,
+                    cx,
+                ) {
+                    Ok(()) => Ok(json!({ "accepted": true, "action": action, "ok": true })),
+                    Err(error) => Ok(
+                        json!({ "accepted": false, "action": action, "ok": false, "error": error }),
+                    ),
+                }
+            }
+            #[cfg(not(ghostex_web))]
+            RendererVerb::ReconnectComputer { computer } => {
+                match self.reconnect_saved_computer(&computer, cx) {
+                    Ok(name) => Ok(json!({ "ok": true, "computer": name })),
+                    Err(error) => Ok(json!({ "ok": false, "error": error })),
+                }
+            }
+            #[cfg(ghostex_web)]
+            RendererVerb::ReconnectComputer { .. } => Err(RendererCommandError::Unsupported),
             RendererVerb::OpenDocs { route, section } => {
                 self.open_docs_window(route, section, cx);
                 Ok(json!({ "accepted": true, "action": action, "ok": true }))
@@ -252,6 +275,7 @@ impl GhostexGpuiApp {
                 easy_connect_address,
                 ssh_user,
                 ssh_port,
+                asking_key,
             } => {
                 let id = self.save_easy_connect_machine(
                     &crate::app::remote_conn::easy_connect_machines::EasyConnectMachine {
@@ -262,6 +286,7 @@ impl GhostexGpuiApp {
                     },
                     cx,
                 );
+                self.join_after_connecting_back(&id, asking_key.as_deref(), cx);
                 Ok(json!({ "ok": true, "remoteMachineId": id }))
             }
             #[cfg(ghostex_web)]
@@ -488,6 +513,7 @@ impl GhostexGpuiApp {
                 match name.as_str() {
                     "native-mode-intro" => self.open_native_mode_intro_preview(cx),
                     "coordinators-v2-intro" => self.open_coordinators_v2_intro_preview(cx),
+                    "flow-hello" => self.open_flow_hello_preview(cx),
                     "ghostex-way" => self.open_ghostex_way_modal(cx),
                     _ => return Err(RendererCommandError::UnknownDebugModal),
                 }
@@ -499,19 +525,21 @@ impl GhostexGpuiApp {
             RendererVerb::OpenExtensionView {
                 extension_id,
                 project_id,
+                session_id,
                 mode,
                 switch_project,
+                asked_by,
             } => {
                 // The switch toast's Open is the user's yes: it may bring the project on screen.
-                let switch_project = switch_project || allow_rename_focus_hop;
+                let open = crate::app::extensions::open_view::ExtensionViewOpen {
+                    project_id: Some(project_id),
+                    session_id,
+                    mode,
+                    switch_project: switch_project || allow_rename_focus_hop,
+                    asked_by: asked_by.filter(|_| !allow_rename_focus_hop),
+                };
                 Ok(
-                    match self.open_extension_view_in_side_panel(
-                        &extension_id,
-                        Some(&project_id),
-                        mode,
-                        switch_project,
-                        cx,
-                    ) {
+                    match self.open_extension_view_in_side_panel(&extension_id, open, cx) {
                         Ok(answer) => answer,
                         Err(error) => json!({
                             "accepted": false,

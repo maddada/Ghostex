@@ -1,9 +1,15 @@
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::runtime_state::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_reconnect_remote_machine_message(
@@ -23,7 +29,7 @@ impl GhostexGpuiApp {
             .and_then(serde_json::Value::as_str)
             .and_then(gpui_normalize_remote_machine_id)
         else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote connect failed",
                 "Pick the computer again in the sidebar.",
@@ -78,9 +84,10 @@ impl GhostexGpuiApp {
                 self.stop_source_code_server_runtime(cx);
             }
         }
+        self.stop_code_runtime_of(&remote_machine_id, automatic && !install_approved, cx);
         let Some(mut config) = config else {
             self.dispatch_gpui_remote_machine_status(remote_machine_id.as_str(), "invalid", cx);
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote connect failed",
                 "The saved remote machine is missing or incomplete.",
@@ -137,7 +144,7 @@ impl GhostexGpuiApp {
             } else {
                 (format!("Connecting to {machine}…"), "")
             };
-            self.dispatch_gpui_app_modal_toast("info", &title, description, cx);
+            self.dispatch_gpui_sidebar_toast("info", &title, description, cx);
         }
         let (progress_tx, mut progress_rx) = mpsc::unbounded::<GpuiRemoteGxserverConnectProgress>();
         let progress_remote_machine_id = remote_machine_id.clone();
@@ -279,8 +286,6 @@ impl GhostexGpuiApp {
                         });
                     self.restart_gpui_remote_gxserver_presentation_stream(
                         remote_machine_id.clone(),
-                        gpui_remote_gxserver_presentation_client_id(remote_machine_id.as_str()),
-                        None,
                         cx,
                     );
                     // Its Ghostex version and update, for the machine tab and Settings > Devices (app_update.rs).
@@ -346,6 +351,7 @@ impl GhostexGpuiApp {
                 {
                     self.ensure_remote_browser_tunnel(&remote_machine_id, true, cx);
                 }
+                self.keep_passed_on_ports(cx);
                 /*
                 A connect may have installed or upgraded the remote package, so
                 refresh the version Settings shows next to its Install/Update
@@ -359,7 +365,7 @@ impl GhostexGpuiApp {
                     } else {
                         format!("Connected to {machine}")
                     };
-                    self.dispatch_gpui_app_modal_toast("success", &title, "", cx);
+                    self.dispatch_gpui_sidebar_toast("success", &title, "", cx);
                 }
             }
             GpuiRemoteGxserverConnectState::InstallApprovalRequired => {
@@ -368,7 +374,7 @@ impl GhostexGpuiApp {
                     "installApprovalRequired",
                     cx,
                 );
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Install approval required",
                     "Ghostex isn't installed on that computer yet. Approve to install it there.",
@@ -390,8 +396,24 @@ impl GhostexGpuiApp {
                     Some(result.message.as_str()),
                     cx,
                 );
+                // Nothing in the sidebar says it while the computer is reached over its link, and
+                // this one isn't tried again by itself.
+                if automatic
+                    && matches!(result.state, GpuiRemoteGxserverConnectState::AuthFailed)
+                    && result.message == GPUI_REMOTE_PASSWORD_UNREADABLE_MESSAGE
+                    && first_unreadable_password(&remote_machine_id)
+                {
+                    let name = gpui_remote_machine_name_from_settings(&remote_machine_id)
+                        .unwrap_or_else(|| "a saved computer".to_string());
+                    self.dispatch_gpui_sidebar_toast(
+                        result.state.toast_level(),
+                        &format!("Can't sign in to {name}"),
+                        result.message.as_str(),
+                        cx,
+                    );
+                }
                 if !automatic {
-                    self.dispatch_gpui_app_modal_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         result.state.toast_level(),
                         result.state.toast_title(),
                         result.message.as_str(),
@@ -401,6 +423,16 @@ impl GhostexGpuiApp {
             }
         }
     }
+}
+
+/// Whether this run has not said yet that `machine_id`'s saved password can't be read: every
+/// window connects on its own.
+fn first_unreadable_password(machine_id: &str) -> bool {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    SAID.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(machine_id.to_owned())
 }
 
 /*

@@ -9,6 +9,7 @@ use ghostex_agent_sync::{ProblemKind, SyncReport};
 
 use super::instructions::claude_imports_agents_md;
 use super::model::{HubAgent, HubGhostexHooks, HubProblem};
+use super::rules_file_cut::{hidden_id, rules_file_problems};
 use crate::paths::GxserverPaths;
 
 fn dismissed_file(paths: &GxserverPaths) -> PathBuf {
@@ -78,6 +79,7 @@ pub(crate) fn problems(
             agent_id: Some(hooks.agent_id.clone()),
             action: Some("repairHooks"),
             action_label: Some(label),
+            rules_file: None,
         });
     }
     if let Some(project) = project {
@@ -97,7 +99,11 @@ pub(crate) fn problems(
                 agent_id: Some("claude".into()),
                 action: Some("addClaudeImport"),
                 action_label: Some("Fix"),
+                rules_file: None,
             });
+        }
+        if !dismissed.contains(&hidden_id(project)) {
+            problems.extend(rules_file_problems(paths, agents, project));
         }
     }
     let count = broken_skill_links(report, &paths.home_dir).len();
@@ -114,6 +120,7 @@ pub(crate) fn problems(
             agent_id: None,
             action: Some("fixBrokenLinks"),
             action_label: Some("Remove them"),
+            rules_file: None,
         });
     }
     problems

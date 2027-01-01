@@ -208,7 +208,8 @@ pub(super) fn select_prompt_editor_command(
         client_capability,
         file_path,
         &|key| std::env::var(key).ok(),
-        &|| resolve_ghostex_editor_executable().is_some(),
+        // One that isn't here yet counts: it downloads when it is about to open.
+        &|| resolve_ghostex_editor_executable().is_some() || ghostex_editor_downloadable(),
         &mut |message| eprintln!("{message}"),
     )
 }

@@ -29,7 +29,12 @@ pub fn document_with(
     let now_ms = context.now_millis();
     let options = compute_native_chat_options(state, context);
 
-    into.selected_options = nullable(state.session.selected_options.clone());
+    // Without the time of the read (`without_detection_times` in options.rs says why).
+    let mut selected_options = state.session.selected_options.clone();
+    if let Some(selected) = selected_options.as_mut().and_then(Value::as_object_mut) {
+        selected.shift_remove("detectedAt");
+    }
+    into.selected_options = nullable(selected_options);
     into.available_agents = nullable(state.session.available_agents.clone());
     into.switchable_agents = nullable(state.session.switchable_agents.clone());
     into.run_location = match crate::menus::run_location::row(state) {

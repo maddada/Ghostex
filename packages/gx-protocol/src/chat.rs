@@ -103,6 +103,26 @@ pub enum ChatBlock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         alt: Option<String>,
     },
+    /// A sound an agent's tool made or returned (server/src/session_chat_sounds.rs). A Ghostex or
+    /// phone from before 15.0.0 drops the block and still shows the tool's own row.
+    #[serde(rename = "sound-ref")]
+    SoundRef {
+        /// Where it is on the session's computer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        /// The name it is shown under.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// How long it plays, when that was cheap to read.
+        #[serde(rename = "lengthMs", default, skip_serializing_if = "Option::is_none")]
+        length_ms: Option<u64>,
+        /// `coming` while the computer still saves it, `ended` when it no longer can.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<String>,
+        /// Why there is no sound, in the tool's own words (may be empty); absent for a sound.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<String>,
+    },
     /// A block type this client does not know. Its content is dropped.
     #[serde(other, rename = "unknown")]
     Unknown,
@@ -226,7 +246,8 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mention_paths: Option<Vec<String>>,
     /// On a row OMP wrote as a `custom_message`: its own type and, for the types the chat draws as
-    /// cards or rows, the details OMP recorded with it (server/src/session_chat_decode_pi.rs).
+    /// cards or rows, the details OMP recorded with it (server/src/session_chat_decode_pi.rs). Also
+    /// on the row of a model Claude changed by itself (gx-chat-core `transcript/model_change.rs`).
     /// Absent on every other row and from an older gxserver; the row's text is the same either way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_message: Option<CustomMessage>,
@@ -245,6 +266,11 @@ pub struct ChatMessage {
     /// takes the block out of the row, and draws "2 held notes went in with this message".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_notes: Option<Vec<String>>,
+    /// On a user row whose words are ones Ghostex sends too: the user wrote them, so they show.
+    /// Never on the wire: the chat core fills it as it takes gxserver's mark out of the row
+    /// (gx-chat-core `transcript/ghostex_words.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub user_wrote: bool,
     /// Token counts an agent recorded on a compaction record (Claude's `compact_boundary`,
     /// Copilot's `session.compaction_complete`, Pi/OMP's `compaction`). Absent on every other row,
     /// when the agent recorded no counts, and from an older gxserver; ignored by older clients.
@@ -276,6 +302,9 @@ pub struct CompactionInfo {
     /// (gx-chat-core `transcript/compaction.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch: Option<CompactionSwitch>,
+    /// Never on the wire either: the chat's agent, on a row it compacted by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// Where the setting behind an automatic compaction stands, for the row's menu and words.
@@ -316,6 +345,10 @@ pub struct StartupDelivery {
     /// minute (server/src/session_chat_queue_runtime/wait_reason.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_reason: Option<String>,
+    /// The name of the agent it waits for, once that agent is slow to start
+    /// (server/src/session_chat_slow_start.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_start: Option<String>,
 }
 
 /// A mode the session's agent cannot use, and how to turn it on
@@ -386,6 +419,39 @@ pub struct SecretLine {
     pub at_ms: i64,
 }
 
+/// One thing a thread sent to its coordinator's Inbox (server/src/inbox_deliveries.rs), which the
+/// chat draws as a card where it arrived (gx-chat-core `transcript/inbox_deliveries.rs`). A Live
+/// page is not one: the chat has those from `resourceIndex`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InboxDelivery {
+    /// `S12` for a status, `Q61` for a question, `approval:<key>:<when>` for an approval.
+    pub id: String,
+    /// The Inbox section it went to: `pings`, `blocked`, `review`, `finished` or `suggestions`.
+    pub place: String,
+    /// What it is: `question`, `task`, `approval`, `result`, `pullRequest`, `check` or `suggestion`.
+    pub kind: String,
+    pub title: String,
+    /// The thread that sent it, by name, and its `<project>:<session>`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub thread: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub thread_ref: String,
+    /// The Live page it links, whose own card stands for both.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub page_id: String,
+    /// How it ended: `picked` (one of a question's own choices), `answered`, `approved`, `merged`, `seen`, `cleared` or `withdrawn`; empty
+    /// while it waits.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub outcome: String,
+    /// What the user picked or wrote.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub answer: String,
+    pub at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settled_at_ms: Option<i64>,
+}
+
 /// The Mode menu's "Claude in Chrome" switch of a Claude Code chat
 /// (retired: a current gxserver always sends it not offered;
 /// server/src/acp/claude_chrome.rs).
@@ -450,7 +516,7 @@ pub struct TurnLifecycle {
 /// | Key | Absent means |
 /// | --- | --- |
 /// | `prompt`, `terminalNotice`, `terminalActivity`, `agentFleet`, `agentTasks`, `agentGone` | CLEARED |
-/// | `selectedOptions`, `draft`, `appCommands`, `returnedPrompt`, `coordinatorThreads`, `sideChats`, `agentMessageDeliveries`, `secretRequests`, `needsYou`, `branchChange` | UNCHANGED |
+/// | `selectedOptions`, `draft`, `appCommands`, `returnedPrompt`, `coordinatorThreads`, `sideChats`, `agentMessageDeliveries`, `secretRequests`, `ownerAsks`, `needsYou`, `branchChange` | UNCHANGED |
 /// | `queue` | the daemon has no queue support (present even when empty otherwise) |
 /// | `screenProbed` | not probed yet (sticky once true) |
 /// | `agentSessionId` | snapshot or replaced: cleared; state: unchanged |
@@ -463,6 +529,7 @@ pub struct TurnLifecycle {
 /// | `resourceIndex` | UNCHANGED (a daemon before 2026-10-30 never writes it) |
 /// | `agentRestartedAt` | UNCHANGED (a daemon before 2026-11-24 never writes it) |
 /// | `secretLines` | UNCHANGED (a daemon before 2026-12-22 never writes it, so its chats keep the closed secret cards) |
+/// | `inboxDeliveries` | UNCHANGED (a daemon before 2026-12-30 never writes it) |
 /// | `quotePills` | UNCHANGED (a daemon before 2026-11-28 never writes it, so its chats start without) |
 ///
 /// Payload shapes are kept loose (`Value`) until the native chat needs each one typed; every one
@@ -508,6 +575,10 @@ pub struct ChatSideState {
     pub app_commands: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned_prompt: Option<Value>,
+    /// The new chat a safety check card just opened (`{ card, projectId, sessionId }`,
+    /// server/src/model_switch_question/handover.rs), for a short while.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_chat: Option<Value>,
     /// A coordinator's threads (`{ threads: [...], doneCount }`), carried only for a coordinator
     /// session; the Threads panel above its composer. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -535,6 +606,17 @@ pub struct ChatSideState {
     /// its composer. gxserver writes it on every frame. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_requests: Option<Value>,
+    /// Which waits this chat shows were snoozed, on any chat or in the Inbox (`{ card,
+    /// "secret:<id>", "thread:<projectId>:<sessionId>" }`: when each is back in epoch ms, 0 for one
+    /// brought back by hand; server/src/session_snoozed_waits.rs). It wins over the chat's own list
+    /// of what is put off. Absent means unchanged, and on an older gxserver never known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_waits: Option<Value>,
+    /// What agents ask gxserver for that only the user may allow (`[{ id, createdAtMs, title,
+    /// detail, threads, answers, request }]`, server/src/owner_asks/); blocked rows on top of the
+    /// Inbox. gxserver writes it on every frame. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_asks: Option<Value>,
     /// Owner can save a private file without an agent prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_attach_secret: Option<bool>,
@@ -613,10 +695,14 @@ pub struct ChatSideState {
     /// secret cards (`secretRequests`) instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_lines: Option<Vec<SecretLine>>,
+    /// What the chat's threads sent to its Inbox, oldest first. Absent means unchanged; an older
+    /// gxserver never sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_deliveries: Option<Vec<InboxDelivery>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired_async_question_ids: Option<Vec<String>>,
     /// The question forms and pages the user put off "For later" (form or page ids,
-    /// server/src/session_chat_open_questions.rs): still answerable, but not counted as waiting.
+    /// server/src/session_chat_open_questions/): still answerable, but not counted as waiting.
     /// Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later_question_ids: Option<Vec<String>>,
@@ -642,6 +728,12 @@ pub struct ChatSideState {
     /// keep plain quotes. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote_pills: Option<bool>,
+    /// True when this gxserver honours `paused: true` on `queueSessionChatPrompt` (so Stash can
+    /// queue a message already paused even while the agent is idle) and keeps a queued row's
+    /// pictures when `removeSessionChatQueuedPrompt` runs with `edit: true`. Older gxservers never
+    /// write it. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_paused: Option<bool>,
     /// True while a Terminal -> Native switch is queued until the active reply finishes (`Q4771`).
     /// Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -652,7 +744,7 @@ pub struct ChatSideState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_to_native_wait: Option<String>,
     /// The question forms and pages the user removed without answering (form or page ids,
-    /// server/src/session_chat_open_questions.rs): no longer counted as waiting. Absent means
+    /// server/src/session_chat_open_questions/): no longer counted as waiting. Absent means
     /// unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed_question_ids: Option<Vec<String>>,
@@ -662,27 +754,27 @@ pub struct ChatSideState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired_page_ids: Option<Vec<String>>,
     /// The pages the reader starred in this chat (page ids,
-    /// server/src/session_chat_open_questions.rs `set_starred`): Resources' Starred filter and the
+    /// server/src/session_chat_open_questions/starred_pages.rs `set_starred`): Resources' Starred filter and the
     /// star on their cards. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starred_page_ids: Option<Vec<String>>,
     /// The pages that wait only to be looked at which the reader opened (page ids,
-    /// server/src/session_chat_open_questions.rs `set_opened`): they keep their dock row but no
+    /// server/src/session_chat_open_questions/opened_pages.rs `set_opened`): they keep their dock row but no
     /// longer count as unseen. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_page_ids: Option<Vec<String>>,
     /// The Inbox's pings the reader marked read (dock row keys,
-    /// server/src/session_chat_open_questions.rs `set_pings_read`): they keep their row and lose
+    /// server/src/session_chat_open_questions/opened_pages.rs `set_pings_read`): they keep their row and lose
     /// only their unread look. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_ping_keys: Option<Vec<String>>,
     /// When each snoozed form or page comes back (epoch ms, by id; one put off For later with no
-    /// end is not in it), server/src/session_chat_open_questions.rs `LATER_UNTIL_KEY`: the dock's
+    /// end is not in it), server/src/session_chat_open_questions/for_later.rs `LATER_UNTIL_KEY`: the dock's
     /// Snoozed row. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later_question_until: Option<std::collections::BTreeMap<String, i64>>,
     /// The forms and pages back in the Inbox because a snooze on them ended (ids,
-    /// server/src/session_chat_open_questions.rs `REMINDED_KEY`): their rows are reminders, drawn
+    /// server/src/session_chat_open_questions/for_later.rs `REMINDED_KEY`): their rows are reminders, drawn
     /// with a clock. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reminded_question_ids: Option<Vec<String>>,
@@ -695,10 +787,9 @@ pub struct ChatSideState {
     pub resource_index: Option<crate::shared::Shared<Vec<Value>>>,
 }
 
-/// Settings > Chat > Advanced's three Quiet View switches as a chat read carries them
-/// (gx-chat-core `transcript/quiet_view.rs`): Coordinators open in Quiet View
-/// (`chatQuietViewCoordinators`), Other chats open in Quiet View (`chatQuietViewChats`) and Expand
-/// the last turn (`chatQuietViewExpandLast`). An absent switch is its default.
+/// What a chat read says of the quiet lines (gx-chat-core `transcript/quiet_view.rs`): Expand the
+/// last turn (`chatQuietViewExpandLast`), and for a phone from before 2026-12-30, whose core still
+/// had a switch for them, that they are on (`coordinators`, `chats`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatQuietViewSettings {
@@ -708,10 +799,6 @@ pub struct ChatQuietViewSettings {
     pub chats: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expand_last: Option<bool>,
-    /// Calm Quiet View (`chatQuietViewCalm`, Settings > Experience's Chill); absent from an older
-    /// computer, which is off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub calm: Option<bool>,
 }
 
 /// One of a chat's view records as the session's computer keeps it: the value the user picked
@@ -770,6 +857,10 @@ pub struct ChatSnapshotFrame {
     pub available_agents: Tri<Value>,
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub switchable_agents: Tri<Value>,
+    /// [`ReadSessionChatResult::chat_agents`] on a snapshot a host made from a read; absent leaves
+    /// what the core knows.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub chat_agents: Tri<Value>,
     /// Absent on a snapshot or replaced frame means cleared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<TurnLifecycle>,
@@ -891,6 +982,16 @@ pub struct ReadSessionChatResult {
     pub available_agents: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switchable_agents: Option<Value>,
+    /// The agents a chat with a conversation can go on with in the same chat, in the shape
+    /// `available_agents` has; empty when this chat keeps its agent, absent from an older gxserver.
+    /// Its own field because phones that predate it switch an `available_agents` chat as an empty
+    /// draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_agents: Option<Value>,
+    /// With `chat_agents`: only the agent can change, the chat can't go to another project or
+    /// computer (a coordinator and its threads, a GBot's chat, Ghostex AI). Reads alone carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_stays: Option<bool>,
     /// Whether the session runs on its own login and offers no account; reads alone carry it,
     /// and `None` (an older daemon, or a frame) leaves what the core already knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -920,6 +1021,11 @@ pub struct ReadSessionChatResult {
     /// the same way as `catch_up`; off, it opens the small reply form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_reply_in_chat: Option<bool>,
+    /// Whether an answer tapped in a chat goes into the chat box (`chatAnswerTap` set to `chat`), the
+    /// same way as `catch_up`; off, it is sent. Absent, this gxserver can't queue a message already
+    /// paused, so tapped answers are sent whatever the client's own setting says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_tap_in_chat: Option<bool>,
     /// Whether a plain model or effort pick applies to this chat only (`chatModelPickScope` set to
     /// `session`), the same way as `catch_up`; off or absent, a pick saves the agent's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -977,6 +1083,9 @@ pub struct ReadSessionChatResult {
     /// Absent on older daemons, which hides the offer quietly on remote computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_mode_switch_capable: Option<bool>,
+    /// Whether Skip permissions still checks delete commands first on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes_checked: Option<bool>,
     /// True when this computer's `agentSessionMode` already enables Native for this session's agent (`Q4770`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_default_for_agent: Option<bool>,

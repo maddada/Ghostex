@@ -10,10 +10,12 @@
 //! CDXC:SessionChat 2026-11-12 DECISION:
 //! User, of the hidden page's tab squeezed and cut off in the chat's header between the back and forward buttons and the agent's buttons: "when we minimize the page there's no space for the minimized page here at the top. please move them to the pills bar above the composer instead, make the pill have preset width not too wide and make sure it makes sense in terms turning to icon with qs answered only on narrow screen". The button is a pill in the pills bar above the chat box, no longer a tab in the header: a preset width with the page's icon, its title cut short and its answered count ("3/16"), dropping the title on a narrow chat and the count on the narrowest, where a dot says questions are unanswered (native_chat/minimized_pages.rs). Supersedes the header tab (option C) and its count-less dot (option C) of 2026-11-11.
 
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::native_app_modal_lifecycle::NativeAppModal;
 use crate::app::native_chat::minimized_pages::{MinimizedPage, PageOwnerChat};
+use crate::app::open_outside::{Closed, Leaving};
 use crate::app::window::visual_page_modal::GpuiVisualPageModalWindow;
-use crate::*;
 use gpui::{Entity, WindowHandle};
 use gpui_component::Root;
 
@@ -61,6 +63,39 @@ impl GhostexGpuiApp {
             .downcast::<GpuiVisualPageModalWindow>()
             .ok()?;
         Some(view.read(cx).key())
+    }
+
+    /// Opens the Live page on screen in the browser, then closes it in its window or beside the
+    /// chat (CDXC:Browser 2026-12-27 DECISION in open_outside.rs). A question on it stays in the
+    /// Inbox.
+    pub(crate) fn open_visual_page_outside(
+        &mut self,
+        url: String,
+        key: u64,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let view = match self.gx_air_page_key() == Some(key) {
+            true => self.gx_air_page_view(),
+            false => self.native_app_modal.as_ref().and_then(|modal| {
+                let view = modal.view.clone();
+                view.downcast::<GpuiVisualPageModalWindow>().ok()
+            }),
+        };
+        let page = view.and_then(|view| view.read(cx).page_surface().cloned());
+        self.open_outside(
+            Leaving::web(url, page.as_ref(), move |this, _, cx| {
+                if this.gx_air_page_key() == Some(key) {
+                    this.gx_air_close_page(cx);
+                } else if this.shown_visual_page_key(cx) == Some(key) {
+                    this.close_native_app_modal_from_bridge(cx);
+                } else {
+                    // Put aside meanwhile: it goes with its pill.
+                    this.close_hidden_visual_page(key, cx);
+                }
+                Closed::Done
+            }),
+            cx,
+        );
     }
 
     /// The shown page window's address.
@@ -150,7 +185,10 @@ impl GhostexGpuiApp {
             );
             // A hidden page skips the glass check, so a theme, tint or wallpaper changed meanwhile
             // reaches it now rather than on the next check.
-            view.update(cx, |view, cx| view.refresh_page_glass(window, cx));
+            view.update(cx, |view, cx| {
+                view.refresh_page_glass(window, cx);
+                view.renew_window_fit(window, cx);
+            });
         });
         self.native_app_modal = Some(NativeAppModal {
             kind: GpuiAppModalKind::VisualPage,
@@ -176,6 +214,20 @@ impl GhostexGpuiApp {
             .update(cx, |_, window, _| window.remove_window());
         self.notify_minimized_page_chats(cx);
         cx.notify();
+    }
+
+    /// Closes the page whose Previous or Next opened the one shown now, which put it aside: going
+    /// through many pages leaves no row of pills behind. Its draft stays with it, as on ×.
+    pub(crate) fn close_stepped_visual_pages(&mut self, cx: &mut gpui::Context<Self>) {
+        let stepped: Vec<u64> = self
+            .hidden_visual_pages
+            .iter()
+            .filter(|page| page.view.read(cx).stepped_away())
+            .map(|page| page.key)
+            .collect();
+        for key in stepped {
+            self.close_hidden_visual_page(key, cx);
+        }
     }
 
     /// The hidden page showing `url`, to bring back instead of opening the page a second time.
@@ -205,22 +257,6 @@ impl GhostexGpuiApp {
                 })
             })
             .collect()
-    }
-
-    /// The open chat `owner` names (one of the project shown now, or a side chat), for Reference
-    /// in chat; none when that chat is not open here.
-    pub(crate) fn shell_session_for_page_owner(
-        &self,
-        owner: &PageOwnerChat,
-        cx: &gpui::App,
-    ) -> Option<TerminalSessionId> {
-        self.native_chat_views
-            .values()
-            .chain(self.side_panel_chat_views())
-            .chain(self.island_chat_views())
-            .map(|view| &view.read(cx).config)
-            .find(|config| PageOwnerChat::of_chat(config).as_ref() == Some(owner))
-            .map(|config| config.shell_session_id)
     }
 
     /// The chats draw their pills from the hidden pages, so they draw again when those change.

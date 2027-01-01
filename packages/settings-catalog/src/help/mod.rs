@@ -35,7 +35,7 @@ use crate::json::{Json, ToJson, J};
 use crate::layout::{general_group, general_navigation, GENERAL_GROUPS};
 use crate::rows::{SettingOption, SettingRow};
 use crate::{default_value, defaults, extra_pages, general_sections, hotkey_definitions, Platform};
-use supplemental::{interface_tab, Tab, ABOUT, SUPPLEMENTAL_ROWS, THEME};
+use supplemental::{Tab, ABOUT, SUPPLEMENTAL_ROWS, THEME};
 
 /// The Help's hand-written subtitle for setting `key`, if it has one.
 pub(crate) fn supplemental_subtitle(key: &str) -> Option<&'static str> {
@@ -166,11 +166,6 @@ pub const VOICE_READ_OUT_SETTINGS: [&str; 6] = [
     "voiceAgentReadLongAnswers",
 ];
 
-/// Antigravity's private profile for Native chats (server/src/acp/antigravity_profile.rs).
-///
-/// CDXC:Security 2026-11-29 WHY: the switch decides which Google keys and which of the user's own Antigravity agents, plugins, hooks and MCP servers reach a Native Antigravity chat, and which Google account it bills (the mockup page's words for it: "It changes what a turn costs and which keys reach Antigravity, so it is your call"). So only the user changes it, in the desktop app's Settings: an agent cannot change, unseen, what the user's next Native Antigravity chats start with. It is a default for those chats, not a wall around an agent, which can still start a Terminal-based Antigravity chat or run `agy` in a shell on the user's own agy (the security review of PR #888). This is the thread's own conservative choice, raised with the user; Q2140 below lets agents change every other setting.
-pub const ANTIGRAVITY_PRIVATE_PROFILE_SETTING: &str = "antigravityPrivateProfile";
-
 /// Claude Code's custom status line command (server/src/agent_hooks/statusline_command.rs).
 ///
 /// CDXC:Security 2026-12-03 WHY: the command runs in every Claude Code session's own process tree
@@ -214,13 +209,35 @@ pub fn api_write_turns_on_claude_in_chrome(
         && current.get(key) == Some(&serde_json::Value::Bool(false))
 }
 
+/// Hey Ghostex (apps/desktop/src/app/hey_ghostex/).
+///
+/// CDXC:HeyGhostex 2026-12-24 WHY: it keeps the user's microphone open, so only the user turns it on, in Ghostex's Settings window.
+pub const HEY_GHOSTEX_SETTING: &str = "heyGhostexEnabled";
+
+/// The shortcut that opens Hey Ghostex to type in, in the shared way to write one.
+///
+/// CDXC:HeyGhostex 2026-12-26 DECISION: User (Q3006): "cmd + ctrl + d on mac and ctrl + alt + d on window if possible please but let ppl change it as they like". Cmd+Ctrl is Ctrl+Alt on Windows and Linux.
+pub const HEY_GHOSTEX_SHORTCUT: &str = "cmd+ctrl+d";
+
+/// Hey Ghostex's two waits (apps/desktop/src/app/hey_ghostex/), each with its default in seconds.
+///
+/// CDXC:HeyGhostex 2026-12-28 DECISION: User: "if I stop talking for, let's say not five seconds, let's say seven seconds, okay?" for the end of a message, and "wait for five seconds for this one and send" for the chat that is picked.
+pub const HEY_GHOSTEX_PAUSE: (&str, &str) = ("heyGhostexSendAfterPause", "7");
+pub const HEY_GHOSTEX_PICKED_WAIT: (&str, &str) = ("heyGhostexSendToPicked", "5");
+
+/// Where agents' files go (server/src/library/).
+///
+/// CDXC:Library 2026-12-30 WHY: every chat's files are copied there, so an agent that could name the folder could send them to a shared or synced one.
+pub const AGENTS_FOLDER_SETTING: &str = "agentsFolder";
+
 fn agent_denied_key(key: &str) -> bool {
     if key == "analyticsEnabled"
         || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING
         || VOICE_READ_OUT_SETTINGS.contains(&key)
-        || key == ANTIGRAVITY_PRIVATE_PROFILE_SETTING
         || key == CHAT_STATUS_LINE_COMMAND_SETTING
         || BROADCAST_USER_ONLY_SETTINGS.contains(&key)
+        || key == HEY_GHOSTEX_SETTING
+        || key == AGENTS_FOLDER_SETTING
     {
         return true;
     }
@@ -232,6 +249,15 @@ fn agent_denied_key(key: &str) -> bool {
 
 /// Tabs whose rows are account or pairing state, never plain preferences.
 const AGENT_DENIED_TABS: &[&str] = &["accounts", "remote"];
+
+/// Pure display and input preferences on a denied tab that carry no account, pairing, or access
+/// risk, so agents may adjust them when the user asks.
+const AGENT_ALLOWED_ON_DENIED_TABS: &[&str] = &[
+    "remoteScreenQuality",
+    "remoteScreenNotificationTarget",
+    "remoteScreenReverseMouseScroll",
+    "remoteScreenReverseTrackpadScroll",
+];
 
 /// Hide emails and Turn on Broadcast mode automatically: the Broadcast Mode page's switches only the
 /// user changes.
@@ -268,6 +294,16 @@ fn number_range(key: &str) -> Option<NumberRange> {
         ),
         // Unsend's limits, as `MIN_WAIT_MS` and `MAX_WAIT_MS` in gx-chat-core composer/unsend.rs.
         "chatUnsendSeconds" => stepped(1.0, 60.0, 1.0),
+        "popUpSeconds" => stepped(
+            crate::data::MIN_POP_UP_SECONDS,
+            crate::data::MAX_POP_UP_SECONDS,
+            1.0,
+        ),
+        "chatComposerMinLines" => stepped(
+            crate::data::DEFAULT_CHAT_COMPOSER_MIN_LINES,
+            crate::data::MAX_CHAT_COMPOSER_MIN_LINES,
+            1.0,
+        ),
         "chatStatusLineFontSize" => stepped(
             crate::data::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
             crate::data::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,
@@ -343,7 +379,7 @@ fn number_range(key: &str) -> Option<NumberRange> {
 }
 
 fn value_type(key: &str, has_options: bool) -> ValueType {
-    match default_value(key) {
+    match crate::new_chats_open_in::named_default(key).or_else(|| default_value(key)) {
         None => ValueType::Ui,
         Some(J::Bool(_)) => ValueType::Boolean,
         Some(J::Num(_)) => ValueType::Number,
@@ -367,8 +403,10 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         value_type,
         ValueType::Boolean | ValueType::Number | ValueType::String | ValueType::Enum
     );
-    let agent_writable =
-        primitive && !AGENT_DENIED_TABS.contains(&location.tab.0) && !agent_denied_key(row.key);
+    let agent_writable = primitive
+        && (!AGENT_DENIED_TABS.contains(&location.tab.0)
+            || AGENT_ALLOWED_ON_DENIED_TABS.contains(&row.key))
+        && !agent_denied_key(row.key);
     CatalogEntry {
         key: row.key.to_string(),
         title: row.title.clone(),
@@ -383,7 +421,7 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         default: if value_type == ValueType::Ui {
             None
         } else {
-            default_value(row.key)
+            crate::new_chats_open_in::named_default(row.key).or_else(|| default_value(row.key))
         },
         options: row.options.clone(),
         range: if value_type == ValueType::Number {
@@ -397,6 +435,7 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         platform_defaults: platform_defaults(row.key),
         availability: availability_note(row.key).or_else(|| {
             crate::built_in_extensions::feature_owning_page(location.tab.0)
+                .or_else(|| crate::built_in_extensions::feature_switched_on_page(location.tab.0))
                 .and_then(crate::built_in_extensions::availability_note)
         }),
         runtime_options: row.runtime_options,
@@ -413,8 +452,7 @@ pub fn catalog() -> Catalog {
     let mut entries: Vec<CatalogEntry> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut push = |entry: CatalogEntry, entries: &mut Vec<CatalogEntry>| {
-        // A row Settings offers nowhere for now (availability.rs `NOT_OFFERED`) is left out.
-        if crate::availability::offered(&entry.key) && seen.insert(entry.key.clone()) {
+        if seen.insert(entry.key.clone()) {
             entries.push(entry);
         }
     };
@@ -432,9 +470,8 @@ pub fn catalog() -> Catalog {
                 };
                 // A General page is its own tab (CDXC:Settings 2026-10-29 in layout.rs); only the
                 // Theme page still renders a group of this catalog.
-                // The Interface group's sections are pages of their own (interface_tab).
                 let location = Location {
-                    tab: tab.map_or((group.id, group.title), |_| interface_tab(section.id)),
+                    tab: tab.unwrap_or((group.id, group.title)),
                     group: tab.map(|_| (group.id, group.title)),
                     section: section.id.to_string(),
                     section_title: section.title.to_string(),
@@ -447,7 +484,7 @@ pub fn catalog() -> Catalog {
     for item in general_navigation() {
         place_group(None, item.id, &mut entries);
     }
-    // The `appearance` group is the rail's Interface group: its four pages follow the General pages.
+    // The `appearance` group is Themes, which follows the General pages.
     place_group(Some(THEME), "appearance", &mut entries);
 
     let grouped: HashSet<&str> = GENERAL_GROUPS
@@ -486,7 +523,12 @@ pub fn catalog() -> Catalog {
                 tab: (page.id, page.title),
                 group: None,
                 section: section.id.to_string(),
-                section_title: section.title.to_string(),
+                // Each Devices section is a page in the Devices list, so a path names the page.
+                section_title: (page.id == "remote")
+                    .then(|| crate::devices_page_title(section.id))
+                    .flatten()
+                    .unwrap_or(section.title)
+                    .to_string(),
             };
             for row in &section.settings {
                 push(catalog_entry(row, &location), &mut entries);
@@ -513,6 +555,18 @@ pub fn catalog() -> Catalog {
             entry.agent_writable = false;
         }
         push(entry, &mut entries);
+    }
+
+    // The Hotkeys page's Swipe and scroll group, whose choices are worked out, not listed.
+    let swipe_and_scroll = crate::swipe_keys::group(platform);
+    let location = Location {
+        tab: supplemental::HOTKEYS,
+        group: None,
+        section: swipe_and_scroll.id.to_string(),
+        section_title: swipe_and_scroll.title.to_string(),
+    };
+    for row in &swipe_and_scroll.settings {
+        push(catalog_entry(row, &location), &mut entries);
     }
 
     let internal_state = Location {
@@ -759,7 +813,7 @@ pub fn catalog_json() -> String {
 /// CDXC:SessionChat 2026-11-11 DECISION:
 /// The coordinator, for the user: Help must not change on main before the next release, so the three Quiet View rows (Settings > Chat > Advanced) are held the same way; their Help waits in the held help patch (release-11.3.1/help/quiet-view.patch).
 /// CDXC:AgentProviders 2026-11-13 DECISION:
-/// Continue on Opus when Fable runs out (Settings > Accounts > Claude rules) is held the same way
+/// Continue on Opus when Fable runs out (Settings > Accounts > More rules) is held the same way
 /// until the release that ships it; its hand-written paragraph waits in the held help patch
 /// (~/.local/share/agent-work/Ghostex/limit-card/help-fable-fallback.patch).
 /// 2026-11-13: that patch is applied for 11.6.1, so nothing is held now.

@@ -13,6 +13,10 @@ pub enum SecurityEvent {
     ApprovalRequested {
         request: ApprovalRequest,
     },
+    /// Another chat waits for it now too, or one of several no longer does.
+    ApprovalAskersChanged {
+        request: ApprovalRequest,
+    },
     /// An approver key signed the request.
     ApprovalApproved {
         request: ApprovalRequest,

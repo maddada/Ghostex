@@ -6,6 +6,7 @@ use super::super::{
     state::NativeChatView,
 };
 use crate::app::helpers::ThrottledAnimationExt;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -65,15 +66,6 @@ fn str_of(value: &Value, key: &str) -> String {
 /// The card folds from its title. The core says `foldable: false` for a Context card whose usage
 /// line, bar and Compact context are all it holds, and `pinnedOpen` for a card that is always open
 /// (Agent).
-/// The fill and hairline of every card in the panel: the Settings window's cards
-/// (`SettingsBackdrop`), over an artwork and without one, in light and dark.
-///
-/// CDXC:SessionDetails 2026-12-15 DECISION:
-/// User, of the panel's cards next to a Settings page: "bg here for each of these cards is not like the one in settings pls fix — should be like this bg". The cards take Settings' card fill and hairline instead of the chat's card colour, which is clear under window glass.
-fn card_fill() -> crate::app::helpers::SettingsBackdrop {
-    crate::app::helpers::SettingsBackdrop::current()
-}
-
 fn foldable(section: &Value) -> bool {
     section["foldable"] != false && section["pinnedOpen"] != true
 }
@@ -615,7 +607,6 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let fill = card_fill();
         let mut column = div()
             .flex()
             .flex_col()
@@ -661,8 +652,8 @@ impl NativeChatView {
                     .py(px(CARD_PADDING_Y * s))
                     .rounded(px(10.0 * s))
                     .border_1()
-                    .border_color(fill.line)
-                    .bg(fill.card)
+                    .border_color(p.border)
+                    .bg(p.card_panel)
                     .text_size(px(13.0 * s))
                     .child(
                         div()
@@ -725,7 +716,6 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let fill = card_fill();
         let id = str_of(section, "id");
         let collapsed = shut(section);
         let key = card_key(&id);
@@ -756,6 +746,8 @@ impl NativeChatView {
         let flash = (id == "background")
             .then(|| self.background_flash(p))
             .flatten();
+        // CDXC:SessionDetails 2026-12-26 DECISION:
+        // User: "the bg here is annoying to read man, in the cht it's darker and it's easier to read". The cards take the chat's own card fill and hairline, over the chat's wash (`art_reading_wash`). Supersedes the Settings window's card fill (2026-12-15).
         div()
             .id(SharedString::from(format!("session-details-card-{id}")))
             .role(gpui::Role::Group)
@@ -767,8 +759,8 @@ impl NativeChatView {
             .py(px(CARD_PADDING_Y * s))
             .rounded(px(10.0 * s))
             .border_1()
-            .border_color(fill.line)
-            .bg(fill.card)
+            .border_color(p.border)
+            .bg(p.card_panel)
             .text_size(px(13.0 * s))
             .child(header)
             .children(summary)
@@ -1149,15 +1141,17 @@ impl NativeChatView {
             let icon = match row["icon"].as_str() {
                 // The computer the session runs on wears its own icon, as its computer tab does.
                 Some("computer") => Some(machine_icon),
-                Some("laptop") => Some("titlebar/device-laptop.svg"),
-                Some("box") => Some("titlebar/box.svg"),
-                Some("folder") => Some("titlebar/folder.svg"),
-                Some("mainHub") => Some(crate::app::native_sidebar::chief_row_view::FLOWER_ICON),
-                Some("branch") => Some("titlebar/git-branch.svg"),
-                Some("user") => Some("titlebar/user.svg"),
-                Some("memory") => Some("titlebar/cpu.svg"),
-                Some("agent") => Some("titlebar/robot.svg"),
-                _ if id == "memory" => Some("titlebar/file-text.svg"),
+                Some("laptop") => Some(ComputerGlyph::bare("titlebar/device-laptop.svg")),
+                Some("box") => Some(ComputerGlyph::bare("titlebar/box.svg")),
+                Some("folder") => Some(ComputerGlyph::bare("titlebar/folder.svg")),
+                Some("mainHub") => Some(ComputerGlyph::bare(
+                    crate::app::native_sidebar::chief_row_view::FLOWER_ICON,
+                )),
+                Some("branch") => Some(ComputerGlyph::bare("titlebar/git-branch.svg")),
+                Some("user") => Some(ComputerGlyph::bare("titlebar/user.svg")),
+                Some("memory") => Some(ComputerGlyph::bare("titlebar/cpu.svg")),
+                Some("agent") => Some(ComputerGlyph::bare("titlebar/robot.svg")),
+                _ if id == "memory" => Some(ComputerGlyph::bare("titlebar/file-text.svg")),
                 _ => None,
             };
             // The computer you're on has its dot beside another computer
@@ -1166,16 +1160,15 @@ impl NativeChatView {
                 && self.config.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID
                 && crate::app::gx_chat::session_directory::mark_this_computer();
             let leading = icon.map(|icon| {
-                crate::app::native_sidebar::computer_mark::with_here_dot(
-                    svg()
-                        .path(icon)
-                        .size(px(14.0 * s))
-                        .flex_shrink_0()
-                        .text_color(p.muted),
+                crate::app::native_sidebar::computer_mark::computer_icon_in(
+                    icon,
                     14.0 * s,
                     s,
+                    p.muted,
                     here,
                     p.muted,
+                    crate::app::native_sidebar::computer_mark::DOT_GAP,
+                    crate::app::native_chat::fonts::CHAT_MONO,
                 )
             });
             let text = match row["badge"].as_str() {

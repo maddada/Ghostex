@@ -19,10 +19,15 @@ use gpui_component::ElementExt as _;
 use serde_json::json;
 
 use crate::app::actions::ClaudeCloudMenuPicked;
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::new_agent_session::registered_agent_accounts;
-use crate::*;
 
 const ICON_CLOUD: &str = "titlebar/cloud.svg";
 

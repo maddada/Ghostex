@@ -37,8 +37,8 @@ if(window.ghostex){
   ghostex.example={
     get screens(){return allScreens();},
     get current(){return EXAMPLE.current;},
-    onScreen:function(fn){if(typeof fn==="function")EXAMPLE.screenFns.push(fn);},
-    onRestart:function(fn){if(typeof fn==="function")EXAMPLE.restartFns.push(fn);},
+    onScreen:function(fn){if(typeof fn==="function"){EXAMPLE.screenFns.push(fn);drawBarsSoon();}},
+    onRestart:function(fn){if(typeof fn==="function"){EXAMPLE.restartFns.push(fn);drawBarsSoon();}},
     /* Opens a named screen as the Screens row would; `ghostex visual check --screens` calls it. */
     show:function(name){showScreen(String(name));return EXAMPLE.screenFns.length>0;},
     /* The example's own script says which screen it is on now, so the Screens row follows it. */
@@ -46,18 +46,36 @@ if(window.ghostex){
     restart:function(){restartExample();}
   };
 }
-/* A `<gx-example screens="Replying, Waiting to switch">` holding a working example: the kit adds a bar under it with the named screens and Restart. */
-function setupExamples(){
-  examplesOf().forEach(function(ex){
-    if(ex.querySelector(":scope>.gx-example-bar"))return;
-    var bar=el("div","gx-example-bar"),names=screensOf(ex);
-    if(names.length){
-      bar.append(el("span","gx-example-label","Screens"));
-      var seg=el("span","gx-seg");seg.setAttribute("role","group");seg.setAttribute("aria-label","Screens");
-      names.forEach(function(n){var b=el("button",null,n);b.type="button";b.setAttribute("aria-pressed","false");b.addEventListener("click",function(){showScreen(n,ex);});seg.append(b);});
-      bar.append(seg);
-    }
-    var restart=el("button","gx-button gx-example-restart","Restart");restart.type="button";restart.addEventListener("click",function(){restartExample(ex);});
-    bar.append(restart);ex.append(bar);
+/* CDXC:LivePages 2026-12-30 DECISION: User, of a drawing that only shows something: "i saw this restart button bunch of places of this live page even tho nothing to restart there". So the bar under a `<gx-example>` holds only what the page's script answers: the named screens once it has `onScreen`, Restart once it has `onRestart`, and without either there is no bar. */
+/* With several examples on a page, Restart stands under those the reader can use: one with nothing to press or type in is a drawing beside a working one. When none can be told apart, all keep it. */
+function usable(ex){
+  if(screensOf(ex).length)return true;
+  return Array.prototype.some.call(ex.querySelectorAll("*"),function(e){
+    /* The kit's own bar says nothing about the example above it. */
+    if(e.closest(".gx-example-bar"))return false;
+    return e.matches("button,input,select,textarea,summary,canvas,iframe,[contenteditable],[tabindex],[role=button],[onclick]")||!e.closest("a")&&getComputedStyle(e).cursor==="pointer";
   });
 }
+function drawBars(){
+  var all=examplesOf(),used=EXAMPLE.restartFns.length?all.length>1?all.filter(usable):all:[];
+  if(EXAMPLE.restartFns.length&&!used.length)used=all;
+  all.forEach(function(ex){
+    var bar=ex.querySelector(":scope>.gx-example-bar"),names=EXAMPLE.screenFns.length?screensOf(ex):[],again=used.indexOf(ex)>=0;
+    if(!bar){if(!names.length&&!again)return;bar=el("div","gx-example-bar");ex.append(bar);}
+    if(names.length&&!bar.querySelector(":scope>.gx-seg")){
+      var seg=el("span","gx-seg");seg.setAttribute("role","group");seg.setAttribute("aria-label","Screens");
+      names.forEach(function(n){var b=el("button",null,n);b.type="button";b.setAttribute("aria-pressed",n===EXAMPLE.current?"true":"false");b.addEventListener("click",function(){showScreen(n,ex);});seg.append(b);});
+      bar.prepend(el("span","gx-example-label","Screens"),seg);
+    }
+    var restart=bar.querySelector(":scope>.gx-example-restart");
+    if(!again&&restart){restart.remove();if(!bar.firstChild)bar.remove();}
+    if(again&&!restart){
+      restart=el("button","gx-button gx-example-restart","Restart");restart.type="button";restart.addEventListener("click",function(){restartExample(ex);});
+      bar.append(restart);
+    }
+  });
+}
+/* A page's script draws its example when it hears the picks, when the document is ready or later, and what can be used in it is there only then: so the bars wait for the script's turn to end, and are looked at once more when all is loaded. */
+var barsReady=false,barsTimer=0;
+function drawBarsSoon(){if(!barsReady)return;clearTimeout(barsTimer);barsTimer=setTimeout(drawBars,0);}
+function setupExamples(){barsReady=true;drawBarsSoon();addEventListener("load",drawBarsSoon);}

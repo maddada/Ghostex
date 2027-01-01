@@ -15,10 +15,22 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::px;
 use gpui::rgb;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::terminal_glass::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_body_presentation::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::agents_terminal_startup::startup_types::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::native_sidebar::drag::SidebarDrag;
-use crate::*;
+use crate::shared_settings;
+use crate::support_logs;
 
 use super::terminal_content_layout::terminal_content_frame;
 
@@ -62,6 +74,15 @@ impl GhostexGpuiApp {
             if self.session_popup_shows(session_id) {
                 return self.render_session_popup_placeholder(leaf.pane_id, session_id, cx);
             }
+            if let Some(pane) = self.start_failure_in_tab(session_id) {
+                let card = pane.card.clone().into_any_element();
+                return self.render_agents_session_chat_body_frame(
+                    leaf.pane_id,
+                    session_id,
+                    card,
+                    cx,
+                );
+            }
             /*
             CDXC:SessionChat 2026-07-31:
             Chat mode swaps this tab's body for its chat CEF page in the same slot.
@@ -72,7 +93,8 @@ impl GhostexGpuiApp {
             if self.agents_chat_mode_sessions.contains(&session_id) {
                 if let Some(chat) = self.native_chat_views.get(&session_id) {
                     chat.update(cx, |chat, cx| {
-                        chat.set_right_rail_reach(right_rail_reach, cx)
+                        chat.set_right_rail_reach(right_rail_reach, cx);
+                        chat.set_shared_width_to_come(self.panel_motion.agents_width_to_come);
                     });
                 }
                 return self.render_agents_session_chat_body(leaf.pane_id, session_id, cx);

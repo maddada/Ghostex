@@ -68,6 +68,7 @@ fn state_in(temp: &tempfile::TempDir, live: bool) -> Arc<AppState> {
     );
     let live_activity = crate::server::tests::helpers::closed_live_activity(&paths, "S1");
     Arc::new(AppState {
+        coordinator_places: Default::default(),
         accounts: Arc::new(crate::accounts::runtime::AccountRuntime::default()),
         auth_token: if live {
             crate::ghostex_cli::rpc::read_local_gxserver_auth_token().expect("gxserver token")
@@ -109,10 +110,18 @@ fn state_in(temp: &tempfile::TempDir, live: bool) -> Arc<AppState> {
         repository_clone_jobs: crate::repository_clone::RepositoryCloneJobManager::default(),
         session_chat_followers: Arc::new(Mutex::new(HashMap::new())),
         session_chat_option_cache: Arc::new(Mutex::new(HashMap::new())),
+        sessions_list_cache: Arc::new(
+            crate::server::sessions_list_stream::SessionsListCache::default(),
+        ),
         settings_patch_queue: Default::default(),
         share_manager: Arc::new(crate::sharing::ShareManager::new(
             std::env::temp_dir(),
             58744,
+        )),
+        outside_apps: Arc::new(crate::outside_apps::Service::on_port(
+            &std::env::temp_dir().join("ghostex-no-outside-apps"),
+            std::env::temp_dir(),
+            0,
         )),
         shutdown_tx,
         stale_activity_timers: Arc::new(Mutex::new(HashMap::new())),
@@ -137,7 +146,8 @@ fn session(project: &str, id: &str, title: &str) -> SessionInfo {
         thread_of: None,
         threads: None,
         computer: None,
-        older_open_questions: 0,
+        for_you: Default::default(),
+        shown: Default::default(),
     }
 }
 
@@ -771,7 +781,7 @@ fn a_missing_key_on_another_computer_is_said_in_general_words() {
     );
     assert_eq!(
         no_key_message(Provider::Xai, false),
-        "Add your xAI API key in Settings > Voice Agent (Settings > Voice on the phone)."
+        "Add your xAI API key in Settings > Voice Agent."
     );
 }
 

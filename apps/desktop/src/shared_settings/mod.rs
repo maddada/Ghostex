@@ -34,17 +34,20 @@ mod appearance;
 pub use appearance::effective_content_color_scheme;
 mod ghostty_themes;
 
+pub(crate) mod agents_in_terminal_default;
 pub(crate) mod cloud_boxes_default;
+pub(crate) mod connectors_when_used_default;
 pub(crate) mod dark_look_default;
 pub(crate) mod defaults;
 pub(crate) mod delayed_actions_default;
-pub(crate) mod experience_level;
 pub(crate) mod experimental_switches;
+pub(crate) mod flow_hello;
 pub(crate) mod ghostty_config_file;
 pub(crate) mod ghostty_config_migration;
 pub(crate) mod ghostty_config_values;
 pub(crate) mod heavy_views_default;
 pub(crate) mod hub_secret_folders;
+pub(crate) mod light_palette_repair;
 pub(crate) mod native_mode_intro;
 pub(crate) mod normalize;
 pub(crate) mod see_through_chat_fills;
@@ -56,6 +59,9 @@ pub(crate) mod snapshot;
 pub(crate) mod startup_migrations;
 pub(crate) mod terminal_layout;
 pub(crate) mod types;
+pub(crate) mod working_line_default;
+#[cfg(target_os = "windows")]
+pub(crate) mod wsl_profile;
 
 pub use defaults::*;
 pub use ghostty_config_file::*;

@@ -83,12 +83,11 @@ pub(crate) fn spawn_hookless_activity_task(state: &Arc<AppState>) -> tokio::task
             }
             running = compare || drive;
             let state = state.clone();
-            observers = tokio::task::spawn_blocking(move || {
+            observers = crate::server::blocking_background(move || {
                 poll(&state, &mut current, compare, drive);
                 current
             })
-            .await
-            .ok();
+            .await;
             tokio::select! {
                 _ = shutdown.recv() => break,
                 _ = tokio::time::sleep(POLL) => {}

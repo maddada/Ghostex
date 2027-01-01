@@ -222,7 +222,7 @@ impl BoostsTab {
                 focus: cx.focus_handle(),
                 id: Some(id.to_string()),
                 builtin: true,
-                title: format!("{} Boost", text(&row, "label")),
+                title: ghostex_i18n::tr_args("{label} Boost", &[("label", &text(&row, "label"))]),
                 label: text(&row, "label"),
                 icon: text(&row, "iconPath"),
                 prompt: text(&row, "prompt"),
@@ -362,7 +362,7 @@ impl BoostsTab {
             rows.push(setting_row(
                 p,
                 SharedString::from(format!("boost-custom-{id}")),
-                RowSpec::new(text(row, "label"))
+                RowSpec::named(text(row, "label"))
                     .description(first_line)
                     .icon(static_icon(&text(row, "icon"))),
                 None,
@@ -414,7 +414,7 @@ impl BoostsTab {
         for row in self
             .rows("boosts")
             .into_iter()
-            .filter(|row| row["category"] == category)
+            .filter(|row| row["category"] == category && row["hidden"] != true)
         {
             let id = text(&row, "id");
             let edited = row["edited"] == true;
@@ -526,7 +526,9 @@ impl BoostsTab {
             div()
                 .text_size(px(12.5))
                 .text_color(hsla(p.muted))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
                 .into_any_element()
         };
         let mut body: Vec<AnyElement> = Vec::new();
@@ -578,6 +580,7 @@ impl BoostsTab {
             p,
             &prompt_state,
             140.0,
+            14,
             false,
             saving,
             window,
@@ -593,7 +596,9 @@ impl BoostsTab {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(p.destructive))
-                    .child(crate::app::screenshot_mode::masked_string(error))
+                    .child(crate::app::screenshot_mode::masked_string(
+                        ghostex_i18n::tr_sent(&error),
+                    ))
                     .into_any_element(),
             );
         }
@@ -691,11 +696,11 @@ impl BoostsTab {
             title,
             Some(
                 div()
-                    .child(if builtin {
+                    .child(crate::app::window::native_modal_kit::tr_text(if builtin {
                         "What the agent is told when this Boost is in a message."
                     } else {
                         "Your Boost shows in the Boost menu's Custom tab and in the * picker."
-                    })
+                    }))
                     .into_any_element(),
             ),
             560.0,
@@ -727,7 +732,11 @@ impl Render for BoostsTab {
                 cx,
             )));
         } else if let Some(error) = self.error.clone() {
-            blocks.push(PageBlock::plain(static_note(&p, error, true)));
+            blocks.push(PageBlock::plain(static_note(
+                &p,
+                ghostex_i18n::tr_sent(&error),
+                true,
+            )));
         }
         if self.view.is_none() {
             if self.error.is_none() {

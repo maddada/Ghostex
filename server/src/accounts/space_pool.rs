@@ -67,6 +67,25 @@ pub(crate) fn refuse_outside(
     )))
 }
 
+/// [`refuse_outside`] for moving `session` to the account `id`.
+pub(super) fn refuse_move_outside(
+    db: &Connection,
+    registry: &Registry,
+    session: &Value,
+    provider: Provider,
+    id: &str,
+) -> Result<(), DomainStateError> {
+    let pool = of_session(db, session, provider).filter(|pool| !in_pool(id, Some(pool)));
+    let (Some(pool), Some(account)) = (pool, registry.accounts.iter().find(|a| a.id == id)) else {
+        return Ok(());
+    };
+    let space = pool.space.map(|space| space.name).unwrap_or_default();
+    Err(DomainStateError::bad_request(format!(
+        "Chats in {space} use only the accounts the user picked for it, and {} isn't one of them. Pick one of those, or use `ghostex agents switch-account --user-named` when the user named this account.",
+        super::launch::saved_account_label(account),
+    )))
+}
+
 /// An account that isn't on this computer keeps its saved id, so the pool is never empty and
 /// nothing is taken from outside it when none of the Space's accounts is here.
 fn pool(db: &Connection, chat: ChatSpace, provider: Provider) -> Option<Pool> {
@@ -216,7 +235,7 @@ pub(super) fn is_used_up(
     pool.space.is_some()
         && snapshot.accounts.iter().any(|account| {
             Some(account_id(account).as_str()) == current
-                && account.usage.iter().any(|window| {
+                && account.limits().any(|window| {
                     window.used_percent >= 100.
                         && super::recovery::relevant(window, model)
                         && resets_later(&window.resets_at)

@@ -12,13 +12,13 @@ use crate::server::{
     domain_error_response, read_runtime_text, routed_json, AppState, RoutedResponse,
 };
 use crate::session_chat::{
-    resolve_session_chat_transcript_agent, resolve_session_chat_transcript_path,
+    resolve_session_chat_transcript_agent, resolve_session_chat_transcript_path, DecodePictures,
     SessionChatTranscriptAgent,
 };
 use crate::session_chat_follower::{
     session_chat_agent_for_session, session_chat_display_agent_for_session,
 };
-use crate::session_chat_tail::{read_session_chat_tail_page, SessionChatTailPage};
+use crate::session_chat_tail::{read_session_chat_tail_page_with_pictures, SessionChatTailPage};
 use crate::storage::open_gxserver_database;
 
 #[path = "session_chat_subagent_fleet.rs"]
@@ -33,7 +33,8 @@ struct ChildTranscript {
     agent_type: Option<String>,
 }
 
-fn codex_child(root: &Path, root_id: &str, selector: &str) -> anyhow::Result<ChildTranscript> {
+/// The conversations Codex's agent `root_id` started, and theirs: id, transcript and source.
+fn codex_descendants(root: &Path, root_id: &str) -> anyhow::Result<Vec<(String, String, String)>> {
     let home = root
         .ancestors()
         .find(|path| path.file_name().is_some_and(|name| name == "sessions"))
@@ -58,9 +59,18 @@ fn codex_child(root: &Path, root_id: &str, selector: &str) -> anyhow::Result<Chi
             row.get::<_, String>(2)?,
         ))
     })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The transcripts of every helper of the Codex conversation `root_id` in `root`, ended ones too.
+pub(crate) fn codex_helpers(root: &Path, root_id: &str) -> anyhow::Result<Vec<PathBuf>> {
+    let all = codex_descendants(root, root_id)?;
+    Ok(all.into_iter().map(|(_, path, _)| path.into()).collect())
+}
+
+fn codex_child(root: &Path, root_id: &str, selector: &str) -> anyhow::Result<ChildTranscript> {
     let mut matches = Vec::new();
-    for row in rows {
-        let (id, path, source) = row?;
+    for (id, path, source) in codex_descendants(root, root_id)? {
         let source: Value = serde_json::from_str(&source)?;
         let spawn = source.pointer("/subagent/thread_spawn");
         let agent_path = spawn
@@ -214,6 +224,7 @@ fn claude_child(root: &Path, selector: &str) -> anyhow::Result<ChildTranscript> 
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn handle_read_subagent(
     state: &AppState,
     endpoint_path: String,
@@ -223,6 +234,7 @@ pub(crate) async fn handle_read_subagent(
     selector: &str,
     limit: usize,
     before_offset: Option<u64>,
+    pictures: DecodePictures,
 ) -> RoutedResponse {
     let resolved = (|| {
         let db = open_gxserver_database(&state.paths).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -352,7 +364,8 @@ pub(crate) async fn handle_read_subagent(
             _ => claude_child(&root, &selector)?,
         };
         let newest = before_offset.is_none();
-        let page = read_session_chat_tail_page(family, &child.path, limit, before_offset)?;
+        let page =
+            read_session_chat_tail_page_with_pictures(family, &child.path, limit, before_offset, pictures)?;
         match &*page {
             SessionChatTailPage::NotFound => anyhow::bail!("This subagent's transcript is not available yet."),
             SessionChatTailPage::Page { messages, lifecycle, has_more, before_offset, .. } => {

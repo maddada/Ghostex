@@ -2,6 +2,9 @@ mod model;
 mod scan;
 mod ui;
 
+#[cfg(test)]
+ghostex_paths::isolate_test_process!("ghostex-history");
+
 use crate::model::Agent;
 use crate::model::Session;
 use crate::scan::ScanOptions;
@@ -22,12 +25,25 @@ can pass the gxserver global permission policy through without parsing TUI state
 themselves.
 */
 
+/// Times as Settings > General > Time format says (CDXC:TimeFormat 2026-12-31 in
+/// packages/i18n/src/clock.rs).
+fn use_time_format() {
+    let path = ghostex_paths::GhostexPaths::resolve()
+        .config_dir
+        .join("native-sidebar-settings.json");
+    let settings = ghostex_paths::settings_file::read(&path)
+        .ok()
+        .and_then(|read| read.object);
+    ghostex_i18n::clock::set_from_settings(settings.as_ref());
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse()?;
     if cli.help {
         print_help();
         return Ok(());
     }
+    use_time_format();
     let sessions = scan::scan_sessions(&ScanOptions {
         home: cli.home,
         agent_filter: cli.agent,

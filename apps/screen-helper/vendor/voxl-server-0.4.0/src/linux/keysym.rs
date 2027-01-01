@@ -217,7 +217,9 @@ pub fn keysym_to_evdev(ks: u32) -> Option<KeyMapping> {
         0xffe5 => modifier(58, MOD_LOCK),  // Caps_Lock -> KEY_CAPSLOCK
         0xffe9 => modifier(56, MOD_ALT),   // Alt_L -> KEY_LEFTALT
         0xffea => modifier(100, MOD_ALT),  // Alt_R -> KEY_RIGHTALT
-        0xfe03 => modifier(100, MOD_ALT),  // ISO_Level3_Shift -> KEY_RIGHTALT
+        // ISO_Level3_Shift: this keymap has no third level, and the viewer sends the character
+        // it typed. As Alt it would make a shortcut of it.
+        0xfe03 => None,
         0xffeb => modifier(125, MOD_SUPER), // Super_L -> KEY_LEFTMETA
         0xffec => modifier(126, MOD_SUPER), // Super_R -> KEY_RIGHTMETA
         0xffe7 => modifier(125, MOD_SUPER), // Meta_L
@@ -225,6 +227,103 @@ pub fn keysym_to_evdev(ks: u32) -> Option<KeyMapping> {
 
         _ => None,
     }
+}
+
+/// Ghostex: characters the US keymap has no key for (é, €, ł, д), each on a key of its own that is
+/// added to the keymap when the character first comes. A letter's small and capital form share one.
+///
+/// The keys are the X keycodes the standard layouts leave without a symbol: a compositor such as
+/// Hyprland looks a key up in the person's own layout for its shortcuts, where nearly every other
+/// spare code is a brightness, sound or launcher key.
+#[derive(Default)]
+pub struct ExtraKeys {
+    /// For each of [`SPARE_KEYCODES`] in use: what it types without and with Shift.
+    slots: Vec<(char, char)>,
+    /// The slot to give up next once all are in use.
+    next: usize,
+}
+
+const SPARE_KEYCODES: [u32; 14] = [
+    97, 103, 120, 132, 149, 154, 168, 178, 183, 184, 219, 222, 230, 248,
+];
+
+impl ExtraKeys {
+    /// The key for a character without one in the US keymap, and whether the keymap changed.
+    /// `held` are the evdev keys that are down, which keep what they type.
+    pub fn place(
+        &mut self,
+        keysym: u32,
+        held: &std::collections::HashSet<u32>,
+    ) -> Option<(KeyMapping, bool)> {
+        let ch = match keysym {
+            0xa0..=0xff => char::from_u32(keysym)?,
+            0x0100_0100..=0x0110_ffff => char::from_u32(keysym - 0x0100_0000)?,
+            _ => return None,
+        };
+        let found = self.slots.iter().position(|(a, b)| *a == ch || *b == ch);
+        let evdev = |slot: usize| SPARE_KEYCODES[slot] - 8;
+        let slot = match found {
+            Some(slot) => slot,
+            None => {
+                let pair = (
+                    single(ch.to_lowercase()).unwrap_or(ch),
+                    single(ch.to_uppercase()).unwrap_or(ch),
+                );
+                // A letter whose other form has more than one character, or lies elsewhere.
+                let pair = if pair.0 == ch || pair.1 == ch {
+                    pair
+                } else {
+                    (ch, ch)
+                };
+                if self.slots.len() < SPARE_KEYCODES.len() {
+                    self.slots.push(pair);
+                    self.slots.len() - 1
+                } else {
+                    let slot = (0..SPARE_KEYCODES.len())
+                        .map(|step| (self.next + step) % SPARE_KEYCODES.len())
+                        .find(|slot| !held.contains(&evdev(*slot)))?;
+                    self.next = (slot + 1) % SPARE_KEYCODES.len();
+                    self.slots[slot] = pair;
+                    slot
+                }
+            }
+        };
+        let (small, capital) = self.slots[slot];
+        let shift = (small != capital).then_some(ch == capital);
+        Some((
+            KeyMapping {
+                evdev: evdev(slot),
+                shift,
+                modifier_bit: 0,
+            },
+            found.is_none(),
+        ))
+    }
+
+    /// The US keymap with these keys in it.
+    pub fn keymap(&self) -> String {
+        let keys = || SPARE_KEYCODES.iter().zip(&self.slots).enumerate();
+        let codes: String = keys()
+            .map(|(i, (code, _))| format!("    <X{i:03}> = {code};\n"))
+            .collect();
+        let symbols: String = keys()
+            .map(|(i, (_, (small, capital)))| {
+                let (small, capital) = (*small as u32, *capital as u32);
+                format!("    key <X{i:03}> {{ [ U{small:04X}, U{capital:04X} ] }};\n")
+            })
+            .collect();
+        US_XKB_KEYMAP
+            .replacen(CODES_END, &format!("{CODES_END}\n{codes}"), 1)
+            .replacen(SYMBOLS_END, &format!("{SYMBOLS_END}\n{symbols}"), 1)
+    }
+}
+
+/// The last lines of the keymap's keycodes and symbols, which the extra ones follow.
+const CODES_END: &str = "<PAUS> = 127; <LWIN> = 133; <RWIN> = 134; <COMP> = 135;";
+const SYMBOLS_END: &str = "key <COMP> { [ Menu ] };";
+
+fn single(mut chars: impl Iterator<Item = char>) -> Option<char> {
+    chars.next().filter(|_| chars.next().is_none())
 }
 
 /// Self-contained US evdev XKB keymap uploaded to `zwp_virtual_keyboard_v1`, so virtual keyboard

@@ -15,119 +15,29 @@
 //! CDXC:RemotePairing 2026-10-27 WHY:
 //! The phone's Paste a pairing code sheet tells the user to click Copy as text on the computer, and testers found no such button. Copy as text sits right under the QR tile on the card and under the QR in the popup, and copies the bare `ghostex-ec1:`/`ghostex-ts1:` code (gxserver's `text`), not the link the QR carries: every phone app and every computer reads the bare code, including phones from before the link (10.32 and older), whose scanner calls the link "not a Ghostex code". The button reads Copied for a moment after a click, like the other copy buttons on this page.
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::RowControl;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, icon, qr_code, settings_button_sized, settings_dialog_surface,
-    settings_icon, settings_icon_button,
+    settings_icon, settings_icon_button, skeleton, unseen,
 };
 use super::style::*;
 use super::{PathCard, RemoteTab};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    KeyDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
 
-/// `.settings-remote-path-card`: the bordered card with its header row (the accordion handle
-/// and the switch beside it) and, while open, its body.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn path_card(
-    t: &RemoteTokens,
-    id: &'static str,
-    head: AnyElement,
-    switch: impl Into<RowControl>,
-    body: Option<AnyElement>,
-) -> AnyElement {
-    let switch = switch.into();
-    v_flex()
-        .id(id)
-        .w_full()
-        .min_w_0()
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(t.edge(0.76)))
-        .bg(hsla(t.card(0.18)))
-        .child(
-            h_flex()
-                .id(SharedString::from(format!("{id}-head")))
-                .w_full()
-                .items_center()
-                .gap(px(12.0))
-                .pr(px(12.0))
-                .when_some(switch.toggle, |row, press| {
-                    row.switch_row_press(switch_row_wash(t.p.foreground), false, press)
-                })
-                .child(head)
-                .child(switch.element),
-        )
-        .children(body.map(|body| {
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .border_t_1()
-                .border_color(hsla(t.edge(0.70)))
-                .p(px(12.0))
-                .gap(px(10.0))
-                .child(body)
-        }))
-        .into_any_element()
-}
-
-/// `.settings-remote-path-toggle`: the card's icon, title and badges. The cards sit in their own
-/// tabs and are always open, so the row no longer expands anything.
-pub(super) fn path_head(
-    t: &RemoteTokens,
-    id: &'static str,
-    icon_path: &'static str,
-    accent: bool,
-    title: &'static str,
-    badges: Vec<AnyElement>,
-) -> AnyElement {
-    h_flex()
-        .id(id)
-        .flex_1()
-        .min_w_0()
-        .min_h(px(48.0))
-        .px(px(12.0))
-        .py(px(10.0))
-        .gap(px(10.0))
-        .items_center()
-        .rounded_tl(px(7.0))
-        .child(path_icon(t, icon_path, accent))
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(hsla(t.foreground))
-                .whitespace_nowrap()
-                .child(title),
-        )
-        .child(
-            h_flex()
-                .min_w_0()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.0))
-                .children(badges),
-        )
-        .into_any_element()
-}
-
-/// `.settings-remote-qr-block`: a QR tile on the left, its explanation on the right.
-pub(super) fn qr_block(t: &RemoteTokens, left: AnyElement, meta: AnyElement) -> AnyElement {
+/// The hidden code beside what to do with it.
+pub(super) fn qr_block(left: AnyElement, meta: AnyElement) -> AnyElement {
     h_flex()
         .w_full()
         .min_w_0()
+        .flex_wrap()
         .items_start()
         .gap(px(14.0))
-        .p(px(12.0))
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(t.edge(0.70)))
-        .bg(hsla(t.card(0.18)))
+        .pt(px(8.0))
         .child(div().flex_shrink_0().child(left))
         .child(meta)
         .into_any_element()
@@ -137,6 +47,7 @@ pub(super) fn qr_block(t: &RemoteTokens, left: AnyElement, meta: AnyElement) -> 
 pub(super) fn qr_meta(t: &RemoteTokens) -> gpui::Div {
     v_flex()
         .flex_1()
+        .flex_basis(px(120.0))
         .min_w_0()
         .gap(px(6.0))
         .text_size(px(13.0))
@@ -145,7 +56,7 @@ pub(super) fn qr_meta(t: &RemoteTokens) -> gpui::Div {
 }
 
 /// `.settings-remote-qr-pending`: the dashed tile shown until a code exists.
-pub(super) fn qr_pending(t: &RemoteTokens, size: f32, message: &'static str) -> AnyElement {
+fn qr_pending(t: &RemoteTokens, size: f32, message: &'static str) -> AnyElement {
     div()
         .size(px(size))
         .flex_shrink_0()
@@ -160,20 +71,18 @@ pub(super) fn qr_pending(t: &RemoteTokens, size: f32, message: &'static str) -> 
         .bg(hsla(t.card(0.40)))
         .child(
             div()
+                .w_full()
                 .text_center()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
                 .text_size(px(13.0))
                 .line_height(px(18.57))
                 .text_color(hsla(t.muted))
-                .child(message),
+                .child(crate::app::window::native_modal_kit::tr_text(message)),
         )
         .into_any_element()
 }
 
 /// Side of the placeholder tile in the Connect a phone panel.
-pub(super) const QR_PLACEHOLDER_SIZE: f32 = 132.0;
+const QR_PLACEHOLDER_SIZE: f32 = 132.0;
 /// Side of the real QR in the Show QR dialog: the old 250px grown 20% three times, or less when
 /// the window is too short for it and the rest of the sheet.
 const QR_PREVIEW_SIZE: f32 = 432.0;
@@ -291,6 +200,8 @@ fn pairing_text(tab: &RemoteTab, card: PathCard) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+const COPY_AS_TEXT: &str = "Copy as text";
+
 /// Copy as text: copies `card`'s bare code and reads Copied with a check for a moment.
 fn copy_text_button(
     tab: &RemoteTab,
@@ -308,7 +219,7 @@ fn copy_text_button(
         match (copied, card) {
             (true, _) => "Copied",
             (false, PathCard::EasyConnect) => "Copy Easy Connect code",
-            (false, PathCard::Tailscale) => "Copy as text",
+            (false, PathCard::Tailscale) => COPY_AS_TEXT,
         },
         Some(if copied {
             ICON_CIRCLE_CHECK_FILLED
@@ -345,6 +256,52 @@ pub(super) fn hidden_qr(
         .gap(px(8.0))
         .child(qr_placeholder(t, id, card, cx))
         .children(copy)
+        .into_any_element()
+}
+
+/// Copy as text, only for its size.
+fn copy_button_to_come(t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+    settings_button_sized(
+        &t.p,
+        "remote-copy-text-room",
+        COPY_AS_TEXT,
+        Some(ICON_COPY),
+        ButtonVariant::Outline,
+        ButtonSize::Sm,
+        false,
+        None,
+        |_: &mut RemoteTab, _window, _cx| {},
+        cx,
+    )
+}
+
+/// [`hidden_qr`]'s place until the code is there, with the room of the button under it.
+pub(super) fn pending_qr(
+    t: &RemoteTokens,
+    message: &'static str,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let copy = copy_button_to_come(t, cx);
+    v_flex()
+        .flex_shrink_0()
+        .min_w(px(QR_PLACEHOLDER_SIZE))
+        .items_center()
+        .gap(px(8.0))
+        .child(qr_pending(t, QR_PLACEHOLDER_SIZE, message))
+        .child(unseen(copy))
+        .into_any_element()
+}
+
+/// [`hidden_qr`]'s place while whether there is a code isn't known: the tile and the button, both
+/// still to come.
+pub(super) fn coming_qr(t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+    v_flex()
+        .flex_shrink_0()
+        .min_w(px(QR_PLACEHOLDER_SIZE))
+        .items_center()
+        .gap(px(8.0))
+        .child(skeleton(&t.p, div().size(px(QR_PLACEHOLDER_SIZE))))
+        .child(skeleton(&t.p, copy_button_to_come(t, cx)))
         .into_any_element()
 }
 
@@ -444,17 +401,10 @@ pub(super) fn qr_preview_dialog(
                 .w_full()
                 .text_size(px(14.0))
                 .line_height(px(20.0))
-                .whitespace_nowrap()
                 .text_color(hsla(colors.muted))
                 .child(rich_text(
-                    colors.foreground,
-                    &[
-                        ("On your phone, open Ghostex → ", Emph::Plain),
-                        ("Connect your computer", Emph::Em),
-                        (" → ", Emph::Plain),
-                        ("Scan code", Emph::Em),
-                        (".", Emph::Plain),
-                    ],
+                    ghostex_i18n::tr("On your phone, open Ghostex → {connect} → {scan}."),
+                    &[("connect", "Connect your computer"), ("scan", "Scan code")],
                 )),
         )
         .child(

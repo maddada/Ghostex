@@ -403,7 +403,7 @@ pub(crate) fn is_gbot_chat(runtime_settings: Option<&Map<String, Value>>) -> boo
 
 /*
 CDXC:GBots 2026-11-09 DECISION:
-User: a Codex GBot at Full is still kept out of the secret folders. Codex GBots start at Full (server/src/gbots/session.rs `default_approval`), which outside the home folder is `--yolo` with no sandbox at all, so a Codex GBot chat launched at Full gets the same `ghostex-home` profile wherever its folder is: never ask, write anywhere and network on (so `ghostex` reaches gxserver), minus the denied folders. Only Codex at Full: Codex GBots at Ask or Edits and Claude GBots keep their launch as it was. A Windows Codex has no such profile here, so there a Codex GBot at Full is not held to the list.
+User: a Codex GBot at Full is still kept out of the secret folders. Full, or following a computer on Skip permissions (server/src/gbots/level.rs), is outside the home folder `--yolo` with no sandbox at all, so a Codex GBot chat launched at Full gets the same `ghostex-home` profile wherever its folder is: never ask, write anywhere and network on (so `ghostex` reaches gxserver), minus the denied folders. Only Codex at Full: Codex GBots at Ask or Edits and Claude GBots keep their launch as it was. A Windows Codex has no such profile here, so there a Codex GBot at Full is not held to the list.
 */
 /// `command` with the secret folders denied, when the session starts in the home folder (or is a
 /// Codex GBot chat at Full, `gbot_chat`) and the agent has a way to be held to them; otherwise unchanged.
@@ -835,6 +835,10 @@ fn gxserver_private_paths() -> Vec<String> {
         paths.auth_dir.clone(),
         paths.state_db_file.clone(),
         paths.logs_dir.clone(),
+        crate::accounts::grok_homes::root(&paths),
+        paths
+            .app_data_dir
+            .join(crate::connectors::CONNECTOR_ANSWERS_DIR),
         gbots.join("bots"),
         gbots.join("journal"),
         gbots.join("PREFERENCES.md"),
@@ -847,6 +851,21 @@ fn gxserver_private_paths() -> Vec<String> {
     out.into_iter()
         .map(|path| path.to_string_lossy().to_string())
         .collect()
+}
+
+/// Resolved paths for `gxserver_private_paths()` (plus their raw forms when not yet on disk), used
+/// by read-only worker allowlists so gxserver auth, SQLite state, logs and GBot folders stay denied
+/// (CDXC:Coordinators 2026-12-27 SAF-3).
+pub(crate) fn gxserver_private_paths_resolved() -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for raw in gxserver_private_paths() {
+        let path = std::path::PathBuf::from(raw);
+        if let Ok(real) = path.canonicalize() {
+            out.push(real);
+        }
+        out.push(path);
+    }
+    out
 }
 
 /*
@@ -898,6 +917,14 @@ pub(crate) fn with_api_chat_sandbox(
         }
         _ => None,
     }
+}
+
+/// Whether `command` starts an agent the way a GBot API chat's runs (`with_api_chat_sandbox`, or a
+/// Native host told so). A fork of such a chat keeps that sandbox and has no mark of its own.
+pub(crate) fn starts_in_api_chat_sandbox(command: &str) -> bool {
+    [CODEX_API_PROFILE, crate::acp::GBOT_API_CHAT_FLAG]
+        .iter()
+        .any(|mark| command.contains(mark))
 }
 
 /// The Codex permission profile a GBot API chat runs in.

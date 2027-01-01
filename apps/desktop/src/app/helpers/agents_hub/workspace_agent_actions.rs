@@ -29,14 +29,24 @@ pub(crate) fn gpui_create_local_project_workspace_agent(
     project_id: &str,
     agent_id: &str,
     account_id: Option<&str>,
+    first_input_draft: Option<&str>,
+    agent_model: Option<&str>,
+    agent_effort: Option<&str>,
 ) -> Result<
     (
         GpuiLocalWorkspaceSessionKey,
         GpuiLocalWorkspaceAttachTerminalPlan,
     ),
-    String,
+    GpuiGxserverRpcError,
 > {
-    let key = gpui_create_local_project_workspace_agent_record(project_id, agent_id, account_id)?;
+    let key = gpui_create_local_project_workspace_agent_record(
+        project_id,
+        agent_id,
+        account_id,
+        first_input_draft,
+        agent_model,
+        agent_effort,
+    )?;
     match gpui_prepare_local_workspace_attach_terminal_plan(
         &key,
         GpuiLocalWorkspaceAttachIntent::Attach,
@@ -44,7 +54,7 @@ pub(crate) fn gpui_create_local_project_workspace_agent(
         Ok(plan) => Ok((key, plan)),
         Err(message) => {
             gpui_close_command_terminal_gxserver_session(&key);
-            Err(message)
+            Err(message.into())
         }
     }
 }
@@ -54,15 +64,27 @@ pub(crate) fn gpui_create_local_project_workspace_agent_record(
     project_id: &str,
     agent_id: &str,
     account_id: Option<&str>,
-) -> Result<GpuiLocalWorkspaceSessionKey, String> {
+    first_input_draft: Option<&str>,
+    agent_model: Option<&str>,
+    agent_effort: Option<&str>,
+) -> Result<GpuiLocalWorkspaceSessionKey, GpuiGxserverRpcError> {
     if !gpui_remote_sidebar_project_id_allowed(project_id)
         || !gpui_remote_sidebar_agent_id_allowed(agent_id)
     {
-        return Err("The selected project agent is unavailable.".to_string());
+        return Err("The selected project agent is unavailable."
+            .to_string()
+            .into());
     }
-    let create_params = ghostex_gx_core::replacing_empty_sessions(serde_json::json!({
+    let mut runtime_settings = serde_json::Map::new();
+    if let Some(id) = account_id {
+        runtime_settings.insert("accountId".to_string(), serde_json::json!(id));
+    }
+    if let Some(draft) = first_input_draft.filter(|draft| !draft.trim().is_empty()) {
+        runtime_settings.insert("firstUserInputDraft".to_string(), serde_json::json!(draft));
+    }
+    let mut create_params = ghostex_gx_core::replacing_empty_sessions(serde_json::json!({
         "agentId": agent_id,
-        "runtimeSettings": account_id.map(|id| serde_json::json!({"accountId": id})).unwrap_or_else(|| serde_json::json!({})),
+        "runtimeSettings": serde_json::Value::Object(runtime_settings),
         /*
         CDXC:Drafts 2026-08-28:
         The Windows project-header agent launch is the same promptless
@@ -76,7 +98,13 @@ pub(crate) fn gpui_create_local_project_workspace_agent_record(
         "requireLaunchCommand": true,
         "surface": "workspace",
     }));
-    let result = gpui_gxserver_rpc_result(
+    if let Some(model) = agent_model.filter(|value| !value.trim().is_empty()) {
+        create_params["agentModel"] = serde_json::json!(model);
+    }
+    if let Some(effort) = agent_effort.filter(|value| !value.trim().is_empty()) {
+        create_params["agentEffort"] = serde_json::json!(effort);
+    }
+    let result = gpui_gxserver_rpc_result_with_code(
         "/api/createAgentSession",
         &create_params,
         Duration::from_secs(15),
@@ -94,7 +122,9 @@ pub(crate) fn gpui_create_local_project_workspace_agent_record(
     if !gpui_remote_sidebar_project_id_allowed(created_project_id.as_str())
         || !gpui_remote_sidebar_session_id_allowed(session_id.as_str())
     {
-        return Err("gxserver returned an invalid agent session id.".to_string());
+        return Err("gxserver returned an invalid agent session id."
+            .to_string()
+            .into());
     }
     let key = GpuiLocalWorkspaceSessionKey {
         project_id: created_project_id,
@@ -117,18 +147,24 @@ pub(crate) fn gpui_workspace_attach_agent_icon(
         .and_then(|session| session.get("launchSettings"))
         .and_then(serde_json::Value::as_object)
         .and_then(|launch_settings| json_string_field(launch_settings, "icon"));
-    [
+    let icons = [
         json_string_field(attach, "agentIcon"),
         session.and_then(|session| json_string_field(session, "agentIcon")),
         stored_icon,
+    ];
+    let names = [
         session.and_then(|session| json_string_field(session, "agentName")),
         session.and_then(|session| json_string_field(session, "agentId")),
         json_string_field(attach, "agentName"),
         json_string_field(attach, "agentId"),
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(|candidate| gpui_sidebar_agent_icon(Some(candidate)))
+    ];
+    icons
+        .into_iter()
+        .chain(
+            names.map(|name| name.and_then(ghostex_gx_protocol::agent_presets::name_as_agent_icon)),
+        )
+        .flatten()
+        .find_map(|candidate| gpui_sidebar_agent_icon(Some(candidate)))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -350,4 +386,31 @@ fn gpui_ghostex_skill_is_own(dir: &std::path::Path) -> bool {
                 bundled.contains(&sha) || recorded.lines().any(|line| line.trim() == sha)
             })
         })
+}
+
+#[cfg(test)]
+mod neon_hub_tests {
+    use super::*;
+
+    #[test]
+    fn an_attached_agent_only_named_neon_is_not_neon_hub() {
+        let icon = |attach: serde_json::Value| {
+            gpui_workspace_attach_agent_icon(attach.as_object().expect("an attach"))
+        };
+        assert_eq!(
+            icon(serde_json::json!({ "session": { "agentName": "Neon" } })),
+            None
+        );
+        assert_eq!(
+            icon(serde_json::json!({ "agentName": "Neon", "agentId": "antigravity" })),
+            Some("antigravity-cli")
+        );
+        for attach in [
+            serde_json::json!({ "agentIcon": "neon" }),
+            serde_json::json!({ "session": { "agentName": "Neon Hub" } }),
+            serde_json::json!({ "agentId": "neon-hub" }),
+        ] {
+            assert_eq!(icon(attach.clone()), Some("neon"), "{attach}");
+        }
+    }
 }

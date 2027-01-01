@@ -1,4 +1,4 @@
-//! The Skills group inside each agent's panel in Settings > Agents: a row that says whether the
+//! The Skills row under What it knows on each agent's page in Settings > Agents: a row that says whether the
 //! agent sees the Ghostex skill, with a Skills button. Which agents the computer has and whether
 //! each sees the Ghostex skill come from gxserver's per-agent check (`/api/machineIntegrations`,
 //! server/src/agent_skills_readers.rs), the same answer Settings > Integrations lists under the
@@ -10,17 +10,19 @@
 //! or a skills page per agent in Settings, so there is one place that shows and fixes an agent's
 //! skills. Then (W113): "revert. show this new go to skills button inside the agent itself there
 //! not here in the outer area". So the button and the "Missing the Ghostex skill" note live in
-//! the agent's expanded panel, never on its collapsed row. Supersedes the 2026-12-08 placement on
+//! the agent's own page, never on its row in the list. Supersedes the 2026-12-08 placement on
 //! the row beside Install. Agent Sync reads this computer only, so the group hides while another
 //! computer is picked.
 //! SEE-ALSO: apps/desktop/src/app/window/agents_hub/window.rs (`initial_agent`), apps/desktop/src/app/delayed_send/app_modal_sidebar_command/dispatch.rs (`openAgentSyncAgent`).
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, RowSpec, setting_row, settings_button_sized,
+    ButtonSize, ButtonVariant, RowSpec, keep_answer, last_answer, setting_row,
+    settings_button_sized,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::AgentsTab;
 use super::model::AgentButton;
+use super::still;
 use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, px,
 };
@@ -84,6 +86,9 @@ impl AgentsTab {
                             })
                         })
                         .cloned();
+                    if let Some(entry) = page.skills.entry.clone() {
+                        keep_answer(still::PAGE, None, still::SKILLS, entry);
+                    }
                     cx.notify();
                 });
             },
@@ -91,9 +96,16 @@ impl AgentsTab {
         );
     }
 
-    /// Forgets the answer, so the next visit or computer reads it again.
-    pub(super) fn reset_skill_agents(&mut self) {
-        self.skills = SkillsState::default();
+    /// Starts with the last answer; this visit reads it again.
+    pub(super) fn recall_skill_agents(&mut self) {
+        self.skills = SkillsState {
+            entry: last_answer(still::PAGE, None, still::SKILLS),
+            asked: false,
+        };
+    }
+
+    pub(super) fn skill_agents_known(&self) -> bool {
+        self.skills.entry.is_some()
     }
 
     /// Reads the check again while keeping the last answer on screen until the new one arrives
@@ -138,7 +150,7 @@ impl AgentsTab {
         })
     }
 
-    /// The panel's Skills row: whether the agent sees the Ghostex skill, and the Skills button.
+    /// The page's Skills row: whether the agent sees the Ghostex skill, and the Skills button.
     pub(super) fn render_skills_row(
         &mut self,
         p: &SettingsPalette,
@@ -150,7 +162,7 @@ impl AgentsTab {
         let button = settings_button_sized(
             p,
             SharedString::from(format!("agent-skills-{}", agent.agent_id)),
-            "Skills",
+            "Open skills",
             None,
             ButtonVariant::Outline,
             ButtonSize::Sm,
@@ -178,7 +190,7 @@ impl AgentsTab {
         Some(setting_row(
             p,
             SharedString::from(format!("agent-skills-row-{}", agent.agent_id)),
-            RowSpec::new("Agent skills").description(
+            RowSpec::new("Skills").description(
                 "Opens this agent's card in Agent Sync, with every skill it has and Fix for what's missing.",
             ),
             None,

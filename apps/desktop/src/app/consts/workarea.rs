@@ -1,4 +1,5 @@
-use super::*;
+use crate::app::consts::*;
+use crate::prelude::*;
 
 pub(crate) const COMMAND_PANE_CLOSE_AFTER_DONE_DELAY: Duration = Duration::from_secs(3 * 60);
 
@@ -57,12 +58,12 @@ pub(crate) const WORKAREA_VIEW_TAB_ICON_SIZE: f32 = 13.0;
 
 pub(crate) const WORKAREA_VIEW_TAB_CLOSE_SIZE: f32 = 16.0;
 
-/// CDXC:Workarea 2026-09-21 DECISION:
-/// User: "i want tabs to always have 1 width, no min/max", 160px for browser tabs and (ruling 6B)
-/// the same for Code, Docs and every other view tab. The strip scrolls as one row once the tabs run
-/// out of room instead of squeezing them. A pinned tab is its icon alone. This supersedes the
-/// 78..168px range the tabs used to flex between.
-pub(crate) const WORKAREA_VIEW_TAB_WIDTH: f32 = 160.0;
+/// CDXC:Workarea 2026-12-27 DECISION:
+/// User: "give the tabs sensical widith please like chrome does for browser so they all have same width pls". Every tab strip, in Flow, Classic, popups and the web build, gives all its tabs this one width; when they no longer fit they shrink together, equally, down to `WORKAREA_VIEW_TAB_LEAST_WIDTH`, and after that the strip scrolls. Closing tabs with the mouse keeps the widths until the pointer leaves the strip, so the next close button is under the pointer. A pinned tab is its icon alone. `helpers/even_tabs.rs` does it. Supersedes 2026-09-21, when view tabs were 160px and never shrank, and Flow's tabs, which were as wide as their titles.
+pub(crate) const WORKAREA_VIEW_TAB_WIDTH: f32 = 200.0;
+
+/// Its icon, a few letters, and the dot or the close button.
+pub(crate) const WORKAREA_VIEW_TAB_LEAST_WIDTH: f32 = 100.0;
 
 pub(crate) const WORKAREA_VIEW_TAB_PINNED_WIDTH: f32 = 32.0;
 
@@ -140,6 +141,8 @@ pub(crate) const BOT_AUTOMATIONS_HIDDEN_SETTINGS_KEY: &str = "botAutomationsHidd
 
 pub(crate) const DOCS_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "docsViewTabHidden";
 pub(crate) const CHANGES_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "changesViewTabHidden";
+/// CDXC:WorkMode 2026-12-28 DECISION: User, of the views of New pane: "have x button i need to click twice to disable a view". So Issues has a switch as every other view has. It hides only the view: Issues Workflow itself still has none (CDXC:WorkMode 2026-10-24 in packages/settings-catalog/src/data/defaults.rs), and a ticket's chip opens its page in the Browser then.
+pub(crate) const ISSUES_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "issuesViewTabHidden";
 
 pub(crate) const TERMINAL_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "terminalViewTabHidden";
 
@@ -159,6 +162,8 @@ pub(crate) const EXTENSIONS_TITLEBAR_BUTTON_HIDDEN_SETTINGS_KEY: &str =
 
 pub(crate) const GIT_ACTIONS_TITLEBAR_BUTTON_HIDDEN_SETTINGS_KEY: &str =
     "gitActionsTitlebarButtonHidden";
+
+pub(crate) const WORK_TITLEBAR_BUTTON_HIDDEN_SETTINGS_KEY: &str = "workTitlebarButtonHidden";
 
 pub(crate) const SOURCE_CODE_SERVER_INSTALL_PROMPT: &str = "The VS Code IDE component is a 150mb optional install (one-time).\nWould you like to install it?";
 
@@ -182,7 +187,11 @@ pub(crate) const SOURCE_CODE_SERVER_REMOTE_PLATFORM_UNKNOWN_MESSAGE: &str = "Gho
 
 pub(crate) const SOURCE_CODE_SERVER_PORT_BUSY_WAIT_INTERVAL: Duration = Duration::from_secs(2);
 
-pub(crate) const SOURCE_CODE_SERVER_HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(200);
+pub(crate) const SOURCE_CODE_SERVER_HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// CDXC:CodeEditor 2026-12-30 DECISION:
+/// User (Q3941): keep the local single-process `code-server` warm for 10 minutes after the last VS Code pane closes instead of stopping immediately or pre-starting at launch, so reopens answer in milliseconds (~142 MB RAM, 0% idle CPU) before it stops automatically.
+pub(crate) const SOURCE_CODE_SERVER_WARM_KEEP_ALIVE: Duration = Duration::from_secs(10 * 60);
 
 /// CDXC:CodeEditor 2026-10-19 WHY:
 /// The editor another computer starts on this one over SSH has its own profile (`code-server/runtime`), so it gets its own port. It shared 3777 with this computer's own Code view: a remote editor, live or left behind by a dropped SSH connection, held the port and every local Source open failed with "VS Code didn't start in time" (a Windows PC, 2026-10-19), and a remote client could tunnel into the local editor's profile instead of its own.

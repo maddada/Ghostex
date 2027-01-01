@@ -109,24 +109,6 @@ pub fn is_network_or_device_path(path: &str) -> bool {
     )
 }
 
-/// Where the file at `path` points when it is itself a link (a symlink, or a Windows junction
-/// to a file), as a plain absolute path; `None` for a file that is not a link. The chat must name
-/// that target too, so a link the chat names cannot hand over a file the chat never named. Links
-/// among the folders above it (macOS's `/tmp` is `/private/tmp`) are left alone.
-pub fn linked_target(path: &str) -> Option<String> {
-    let file = expanded_chat_file_path(path);
-    if !fs::symlink_metadata(&file).ok()?.file_type().is_symlink() {
-        return None;
-    }
-    let target = fs::canonicalize(&file).ok()?;
-    let target = target.to_string_lossy();
-    // `\\?\C:\x` as the chat would write it, `C:\x`.
-    Some(match target.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => rest.to_string(),
-        _ => target.into_owned(),
-    })
-}
-
 /// An absolute path on this computer, or one from the home folder (`~/…`).
 fn names_outside_path(path: &str) -> bool {
     !path.contains('\0')
@@ -253,10 +235,8 @@ fn serve(request: &ChatFileRequest) -> Result<Served, String> {
             if data.len() as u64 > CHAT_FILE_MAX_BYTES {
                 return Err(CHAT_FILE_TOO_LARGE.to_string());
             }
-            if data.contains(&0) {
-                return Err(CHAT_FILE_NOT_TEXT.to_string());
-            }
-            let content = String::from_utf8(data).map_err(|_| CHAT_FILE_NOT_TEXT.to_string())?;
+            let content =
+                ghostex_docs::text::read(data).map_err(|_| CHAT_FILE_NOT_TEXT.to_string())?;
             let mut file = described("text");
             file["content"] = json!(content);
             file["displayPath"] = json!(request.path);

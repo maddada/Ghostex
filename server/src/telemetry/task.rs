@@ -290,7 +290,7 @@ pub fn spawn_heartbeat_task<F, G, H>(
 where
     F: Fn() -> Option<heartbeat::HeartbeatSnapshot> + Send + Sync + 'static,
     G: Fn() -> settings_snapshot::SnapshotFacts + Send + Sync + 'static,
-    H: Fn() -> super::capture::LiveSessionModeCounts + Send + Sync + 'static,
+    H: Fn() -> Option<super::capture::LiveSessionModeCounts> + Send + Sync + 'static,
 {
     let collect = Arc::new(collect);
     let collect_snapshot: SnapshotCollector = Arc::new(collect_snapshot);
@@ -464,7 +464,7 @@ fn run_heartbeat_once<F, H>(
 ) -> HeartbeatRunOutcome
 where
     F: Fn() -> Option<heartbeat::HeartbeatSnapshot>,
-    H: Fn() -> super::capture::LiveSessionModeCounts,
+    H: Fn() -> Option<super::capture::LiveSessionModeCounts>,
 {
     if gate::is_hard_opted_out(paths) {
         purge_on_opt_out(paths);

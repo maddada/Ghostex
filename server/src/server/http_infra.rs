@@ -55,6 +55,8 @@ pub(crate) fn create_authenticated_health(state: &AppState) -> ServerHealthRespo
         #[cfg(not(windows))]
         launch_context: None,
         open_files: open_files_report(),
+        blocking_pool_full_ms: super::stall_watch::blocking_pool_full_for()
+            .map(|waited| waited.as_millis() as u64),
     }
 }
 
@@ -91,7 +93,7 @@ fn open_files_report() -> Option<crate::protocol::OpenFilesReport> {
 /// The identity clients compare with the installed build. A daemon still running a replaced image
 /// must not claim the build that replaced it, or the app keeps it (see `running_image_superseded`).
 fn reported_build_identity(state: &AppState) -> String {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if crate::platform::process::running_image_superseded() {
         return format!("{}:superseded", state.build_identity);
     }
@@ -115,6 +117,9 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
         || endpoint_path == crate::feedback::FEEDBACK_BRIEF_ENDPOINT
     {
         crate::constants::GXSERVER_FEEDBACK_BODY_LIMIT_BYTES
+    } else if endpoint_path == "/api/setProjectIcon" {
+        // A picture of up to 8 MB, base64; what is stored of it is a few kilobytes.
+        12 * 1024 * 1024
     } else if endpoint_path == "/api/runProjectDocsAction" {
         3 * 1024 * 1024
     } else if endpoint_path == crate::theme::THEME_SUBMIT_ENDPOINT {
@@ -124,6 +129,11 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
     } else if endpoint_path == crate::settings_sync::EXCHANGE_ENDPOINT {
         // Synced skills carry their files (up to 8 MB together, base64 in the entries).
         32 * 1024 * 1024
+    } else if endpoint_path == crate::joined_chat::computer::UNPACK_ENDPOINT
+        || endpoint_path == crate::coordinator_move::ENDPOINT
+    {
+        // A whole chat with its pictures and files (joined_chat/computer.rs).
+        crate::joined_chat::computer::PACK_MAX_BYTES + 1024 * 1024
     } else if endpoint_path == crate::visual_pages::IMPORT_VISUAL_PAGE_ANSWERS_ENDPOINT {
         crate::visual_pages::IMPORT_VISUAL_PAGE_ANSWERS_BODY_LIMIT_BYTES
     } else if endpoint_path == crate::visual_pages::PUBLISH_VISUAL_PAGE_ENDPOINT {

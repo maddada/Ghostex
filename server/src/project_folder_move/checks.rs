@@ -29,10 +29,7 @@ fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    let output = crate::platform::git_program::git_command(dir, args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|error| format!("git could not run: {error}"))?;

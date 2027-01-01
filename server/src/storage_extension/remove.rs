@@ -53,7 +53,10 @@ pub(super) async fn remove_candidates(
     let free_before = super::volume::home_free_bytes();
     let worktree_days = super::settings::days(state, super::settings::WORKTREE_IDLE_DAYS);
     let mut result = RemoveResult::default();
-    for candidate in candidates {
+    let mut pages_bytes = 0;
+    let mut only_pages = true;
+    for mut candidate in candidates {
+        only_pages &= matches!(candidate.removal, Removal::LivePages { .. });
         let path = candidate.item.path.clone();
         let outcome = match &candidate.removal {
             Removal::Worktree => super::worktrees::remove(state, &path, worktree_days)
@@ -76,6 +79,18 @@ pub(super) async fn remove_candidates(
                 .await
                 .unwrap_or_else(|_| Err("deleting it stopped".to_string()))
             }
+            Removal::LivePages { project_id } => {
+                let (pages_state, project_id) = (state.clone(), project_id.clone());
+                tokio::task::spawn_blocking(move || {
+                    crate::visual_pages::space::delete_project_pages(&pages_state, &project_id)
+                })
+                .await
+                .unwrap_or_else(|_| Err("deleting them stopped".to_string()))
+                .map(|deleted| {
+                    pages_bytes += deleted.bytes;
+                    candidate.item.bytes = deleted.bytes;
+                })
+            }
         };
         match outcome {
             Ok(()) => result.removed.push(PathSize {
@@ -87,10 +102,11 @@ pub(super) async fn remove_candidates(
         }
     }
     let measured: u64 = result.removed.iter().map(|removed| removed.bytes).sum();
-    result.freed_bytes = if sized {
+    // What pages took is known without the scanner.
+    result.freed_bytes = if sized || only_pages {
         measured as i64
     } else {
-        super::volume::home_free_bytes() as i64 - free_before as i64
+        (super::volume::home_free_bytes() as i64 - free_before as i64).max(pages_bytes as i64)
     };
     super::space::forget();
     result
@@ -99,8 +115,20 @@ pub(super) async fn remove_candidates(
 /// Ghostex space items named by path: each must be listed and removable now.
 pub(super) async fn remove_space_items(state: &Arc<AppState>, paths: &[String]) -> RemoveResult {
     let collect_state = state.clone();
+    // Only what was named is looked up: Live pages without the scanner, folders without the pages.
+    let (pages, folders) = paths.iter().fold((false, false), |(pages, folders), path| {
+        let page = super::space::is_live_pages(path);
+        (pages || page, folders || !page)
+    });
+    let mut groups: Vec<String> = Vec::new();
+    if folders {
+        groups.extend(super::space::GROUPS.iter().map(|group| group.to_string()));
+    }
+    if pages {
+        groups.push(super::space::LIVE_PAGES.to_string());
+    }
     let (candidates, sized) = tokio::task::spawn_blocking(move || {
-        let mut items = super::space::collect(&collect_state, &[]);
+        let mut items = super::space::collect(&collect_state, &groups);
         let sized = super::space::measure(&collect_state, &mut items);
         (items, sized)
     })

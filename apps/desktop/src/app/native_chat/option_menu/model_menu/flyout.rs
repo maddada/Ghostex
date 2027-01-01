@@ -62,8 +62,7 @@ impl ChatOptionMenuPanel {
         let Some(state) = self.model_menu.as_ref() else {
             return;
         };
-        let traits = state.display_traits(self.menu.read(cx).model_effort.as_deref());
-        let Some(setting) = traits.get(index) else {
+        let Some(setting) = state.traits().get(index) else {
             return;
         };
         if setting["disabled"] == true || state.view["disabled"] == true {
@@ -95,11 +94,10 @@ impl ChatOptionMenuPanel {
             cx.notify();
             return;
         }
-        let effort = self.menu.read(cx).model_effort.clone();
         let Some(state) = self.model_menu.as_mut() else {
             return;
         };
-        let Some(setting) = state.display_traits(effort.as_deref()).get(index).cloned() else {
+        let Some(setting) = state.traits().get(index).cloned() else {
             return;
         };
         if setting["disabled"] == true
@@ -109,7 +107,7 @@ impl ChatOptionMenuPanel {
             return;
         }
         state.flyout = Some(index);
-        state.active = state.footer_start() + index;
+        state.cursor.active = state.footer_start() + index;
         let scale = self.menu.read(cx).appearance.scale;
         let mut anchor = window.bounds();
         if let Some(top) = state.button_tops.borrow().get(index) {
@@ -164,7 +162,7 @@ impl ChatOptionMenuPanel {
             return;
         }
         state.flyout = Some(flyout);
-        state.active = index;
+        state.cursor.active = index;
         let error = if state.view["error"].is_string() {
             ERROR_HEIGHT
         } else {
@@ -205,26 +203,6 @@ impl ChatOptionMenuPanel {
             return;
         }
         let depth = self.depth;
-        // The Reasoning list follows the highlighted model; for any model but the one in use it only
-        // sets the level that model's pick will carry.
-        if let (true, Some(value)) = (setting["browse"].is_string(), choice["value"].as_str()) {
-            let value = value.to_owned();
-            let current = setting["browseCurrent"] == true;
-            self.menu.update(cx, |menu, cx| {
-                menu.model_effort = Some(value);
-                if !current {
-                    menu.truncate(depth, true, cx);
-                    if let Some(handle) = menu.windows.get(depth.saturating_sub(1)).copied() {
-                        cx.defer(move |cx| {
-                            let _ = handle.update(cx, |_, window, _| window.refresh());
-                        });
-                    }
-                }
-            });
-            if !current {
-                return;
-            }
-        }
         let command = json!({
             "type": "modelMenuTrait",
             "id": setting["id"],
@@ -291,6 +269,12 @@ impl ChatOptionMenuPanel {
                 self.selected = Some(next);
                 self.scroll.scroll_to_item(next);
             }
+            // Enter before any arrow key was meant for something else: the list shuts, nothing changes.
+            "enter" | "space" if self.selected.is_none() => {
+                let depth = self.depth;
+                self.menu
+                    .update(cx, |menu, cx| menu.truncate(depth, true, cx));
+            }
             "enter" | "space" => self.choose_model_flyout(cursor, key.modifiers.alt, cx),
             _ => {}
         }
@@ -306,7 +290,6 @@ impl ChatOptionMenuPanel {
         let scale = appearance.scale;
         let palette = Palette::new(&appearance);
         let choices = setting["choices"].as_array().cloned().unwrap_or_default();
-        let cursor = self.model_flyout_cursor(&choices);
         // Uppercase with hair spaces between the letters stands in for letter spacing, which gpui text lacks.
         let heading = setting["label"]
             .as_str()
@@ -325,6 +308,7 @@ impl ChatOptionMenuPanel {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
+        let row_hover = palette.ink(0.06);
         for (index, choice) in choices.iter().enumerate() {
             let unavailable = side_list_unavailable(choice).is_some();
             let row = div()
@@ -341,13 +325,13 @@ impl ChatOptionMenuPanel {
                 .items_center()
                 .gap(px(10.0 * scale))
                 .rounded(px(ITEM_RADIUS * scale))
-                .when(index == cursor, |row| row.bg(palette.ink(0.11)))
-                .on_mouse_move(cx.listener(move |panel, _, _, cx| {
-                    if !unavailable && panel.selected != Some(index) {
-                        panel.selected = Some(index);
-                        cx.notify();
-                    }
-                }))
+                .when(self.selected == Some(index), |row| {
+                    row.bg(palette.ink(0.11))
+                })
+                // Hover only shades a choice: Enter takes the one the arrow keys are on.
+                .when(!unavailable, |row| {
+                    row.hover(move |style| style.bg(row_hover))
+                })
                 .on_click(
                     cx.listener(move |panel, _, _, cx| panel.choose_model_flyout(index, false, cx)),
                 )
@@ -404,6 +388,11 @@ impl ChatOptionMenuPanel {
             .border_1()
             .border_color(palette.border)
             .bg(palette.surface)
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(self.card_radius),
+                palette.surface,
+                appearance.light,
+            ))
             .p(px(4.0 * scale))
             .overflow_hidden()
             .font_family(appearance.font)

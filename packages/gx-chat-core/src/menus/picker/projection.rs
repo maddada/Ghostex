@@ -4,6 +4,9 @@
 //! e1's `computeNativeChatOptions` output; what it can be built from here is
 //! [`ModelMenuContext`], which carries the same fields.
 
+use std::borrow::Cow;
+
+use ghostex_gx_protocol::agent_presets::NEON_HUB_AGENT_ID;
 use ghostex_gx_protocol::{coordinator_effort_may_degrade, COORDINATOR_DEGRADED_TEXT};
 use serde_json::{json, Value};
 
@@ -13,17 +16,18 @@ use crate::menus::option_catalog::{session_option_catalog, SessionOptionCatalog}
 use crate::menus::orchestrator_effort::{default_orchestrator_effort, orchestrator_may_use};
 use crate::menus::picker::agent_tabs::{self, ModelMenuAgentTab, OpenTab};
 use crate::menus::picker::model_menu::{
-    model_menu_empty_text, model_menu_entries, model_menu_legacy_count, model_menu_pick_value,
-    model_menu_rows_with_side_list, model_menu_search_enabled, ModelMenuCatalogs, ModelMenuCurrent,
-    ModelMenuEffort, ModelMenuEntries, ModelMenuRow, ModelMenuTabId, ModelMenuView,
-    MODEL_MENU_FAVORITES_TAB, MODEL_MENU_SEARCH_PLACEHOLDER,
+    model_menu_empty_text, model_menu_entries, model_menu_entry_for, model_menu_legacy_count,
+    model_menu_pick_value, model_menu_rows_with_side_list, model_menu_search_enabled,
+    ModelMenuCatalogs, ModelMenuCurrent, ModelMenuEffort, ModelMenuEntries, ModelMenuRow,
+    ModelMenuTabId, ModelMenuView, MODEL_MENU_FAVORITES_TAB, MODEL_MENU_SEARCH_PLACEHOLDER,
 };
 use crate::menus::picker::model_picker::{
     model_picker_scope_reason, model_picker_supports_session_scope, ModelPickerProvider,
     MODEL_PICKER_DEFAULT_SCOPE_ONLY_REASON,
 };
 use crate::menus::picker::traits::{
-    model_menu_pill_labels, model_menu_traits, OptionRows, ResolvedOptionDescriptor,
+    model_menu_pill_labels, model_menu_traits, taking_over_pill_labels, OptionRows,
+    ResolvedOptionDescriptor,
 };
 
 /// The model menu's inputs, published as `modelMenuContext` and consumed by every pick.
@@ -50,20 +54,29 @@ pub struct ModelMenuContext {
     /// `sessionOptions.sessionKey`: the picker checks it again when it finishes, because the
     /// session can change under an open picker.
     pub session_key: Option<String>,
-    /// A draft has no conversation yet, so another agent's model switches the draft instead of
-    /// handing off.
+    /// A draft has no conversation yet.
     pub draft: bool,
     /// A coordinator's chat, whose picker notes a pick that may give a degraded experience.
     pub coordinator: bool,
     /// The Picking a model setting (`chatModelPickScope` set to `session`): a plain pick applies
     /// to this chat only (`pick_is_secondary` in model_picker.rs).
     pub picks_session_only: bool,
-    /// A new chat's agent list, one tab each (`picker::agent_tabs`); empty in a started chat.
+    /// A started chat that can't change its agent (`menus/chat_switch.rs`): only the models of its
+    /// own agent are listed.
+    pub keeps_agent: bool,
+    /// Another agent's model opens the Handoff sheet (`menus/chat_switch.rs` `hands_off`).
+    pub hands_off: bool,
+    /// The agents the chat can start or go on with, one tab each (`picker::agent_tabs`); empty in
+    /// a chat that keeps its agent.
     pub agent_tabs: Vec<ModelMenuAgentTab>,
-    /// The agent a new chat runs now.
+    /// The agent the chat runs now.
     pub draft_agent_id: Option<String>,
+    /// The agent a running switch gives the chat to: the pill names its pick until it has it.
+    pub taking_over: Option<TakingOver>,
     /// The family tabs' order: Settings > Agents order, then the rest.
     pub provider_order: Vec<ModelPickerProvider>,
+    /// [`agent_tabs::OpenCodeAgents::only_neon_hub`].
+    pub only_neon_hub_runs_opencode: bool,
     /// The value `modelMenuContext` itself is published as.
     ///
     /// Its `descriptors` and `state` are family e1's own shapes, which e2 does not model, so e1
@@ -71,10 +84,32 @@ pub struct ModelMenuContext {
     pub raw: Value,
 }
 
+/// What the picked agent starts on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TakingOver {
+    pub provider: Option<ModelPickerProvider>,
+    pub name: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 impl ModelMenuContext {
     /// The `modelMenuContext` document key.
     pub fn to_json(&self) -> Value {
         self.raw.clone()
+    }
+
+    /// The models this chat's picker lists, by family.
+    pub fn entries(
+        &self,
+        catalogs: &crate::menus::picker::model_menu::ModelMenuCatalogs,
+    ) -> ModelMenuEntries {
+        let mut entries = model_menu_entries(catalogs);
+        if self.keeps_agent {
+            let own = self.provider.map(|provider| provider.as_str());
+            entries.retain(|provider, _| Some(provider.as_str()) == own);
+        }
+        entries
     }
 
     /// The family tabs' order; the picker's own order when the context carries none.
@@ -86,7 +121,34 @@ impl ModelMenuContext {
         }
     }
 
-    /// What the open tab lists, from the view's tab or the tab the picker opens on.
+    /// The rows the open tab's agent offers. A tab that belongs to no agent offers what the chat's
+    /// own agent does, except Favorites in a chat that can go on with another agent: it holds the
+    /// starred models of every agent, and a pick starts one that offers the model.
+    pub fn offered<'a>(
+        &self,
+        view: &ModelMenuView,
+        entries: &'a ModelMenuEntries,
+    ) -> Cow<'a, ModelMenuEntries> {
+        let tab_agent = view
+            .tab
+            .as_ref()
+            .and_then(ModelMenuTabId::agent_id)
+            .filter(|id| self.agent_tabs.iter().any(|agent| agent.agent_id == *id));
+        let own_agent = self.draft_agent_id.as_deref();
+        if tab_agent.is_some() {
+            return agent_tabs::offered_entries(entries, tab_agent);
+        }
+        if self.only_neon_hub_runs_opencode {
+            return agent_tabs::offered_entries(entries, Some(NEON_HUB_AGENT_ID));
+        }
+        if view.tab == Some(ModelMenuTabId::Favorites) && !self.agent_tabs.is_empty() {
+            return agent_tabs::named_entries(entries, own_agent);
+        }
+        agent_tabs::offered_entries(entries, own_agent)
+    }
+
+    /// What the open tab lists, from the view's tab or the tab the picker opens on. `entries` are
+    /// the ones [`Self::offered`] answers.
     pub fn open_tab<'a>(&'a self, view: &ModelMenuView, entries: &ModelMenuEntries) -> OpenTab<'a> {
         let requested = view.tab.clone().unwrap_or_else(|| {
             agent_tabs::opening_tab(
@@ -116,7 +178,7 @@ pub enum ModelMenuPick {
         value: String,
         effort: Option<String>,
     },
-    /// Another agent's model: hand the conversation over, or switch a draft's agent.
+    /// Another agent's model: the chat switches to that agent.
     Handoff {
         provider: ModelPickerProvider,
         model: String,
@@ -153,7 +215,7 @@ pub fn model_menu_pick(
 
 /// `modelMenuRowEfforts`: the reasoning levels a row's model offers and the one its pick starts
 /// on. For the session's own model the levels come from the session's live descriptor, so they
-/// match what the Reasoning button lists today; any other row asks its agent's catalog about the
+/// match what the effort slider shows today; any other row asks its agent's catalog about the
 /// model the pick would run.
 ///
 /// `provider_catalogs` holds each provider's session option catalog for the whole menu: building
@@ -296,7 +358,8 @@ fn search_query<'a>(
 /// The agent whose models the open tab lists: none on the favorites tab and on a "Start with" tab.
 pub fn open_provider(state: &crate::state::ChatState) -> Option<ModelPickerProvider> {
     let context = state.pickers.model_menu_context.as_ref()?;
-    let entries = model_menu_entries(&state.pickers.catalogs);
+    let entries = context.entries(&state.pickers.catalogs);
+    let entries = context.offered(&state.pickers.model_menu_view, &entries);
     let requested = state
         .pickers
         .model_menu_view
@@ -331,7 +394,8 @@ pub fn model_menu_projection(
     favorites: &[String],
     catalog: &AgentModelCatalog,
 ) -> Value {
-    let entries = model_menu_entries(catalogs);
+    let all_entries = context.entries(catalogs);
+    let entries = context.offered(view, &all_entries);
     let order = context.order();
     let requested = view.tab.clone().unwrap_or_else(|| {
         agent_tabs::opening_tab(
@@ -367,7 +431,7 @@ pub fn model_menu_projection(
         Vec::new()
     } else {
         model_menu_traits(
-            &entries,
+            &all_entries,
             &context.descriptors,
             context.provider.map(|provider| provider.as_str()),
             context.model_value.as_deref(),
@@ -454,6 +518,7 @@ pub fn model_menu_projection(
         OpenTab::Start(agent) => vec![agent_tabs::start_row(
             agent,
             Some(agent.agent_id.as_str()) == context.draft_agent_id.as_deref(),
+            context.draft,
         )],
         OpenTab::Models { .. } => rows
             .iter()
@@ -469,6 +534,21 @@ pub fn model_menu_projection(
             Some(agent.agent_id.as_str()) != context.draft_agent_id.as_deref()
         }),
     };
+    // Whether the model in use belongs to this list but isn't drawn, as under the shut Legacy
+    // models: no row stands for it then, and the clients' settings are still its own.
+    let own_hidden = !starts_agent
+        && query.is_empty()
+        && !rows.iter().any(|row| row.selected)
+        && model_menu_entry_for(
+            &all_entries,
+            current.provider.as_deref(),
+            current.model.as_deref(),
+        )
+        .is_some_and(|entry| {
+            tab.as_ref().is_some_and(|tab| {
+                *tab == ModelMenuTabId::Favorites || tab.as_str() == entry.provider.as_str()
+            })
+        });
     let session_scope = !starts_agent
         && context
             .provider
@@ -496,13 +576,15 @@ pub fn model_menu_projection(
         )
             .into_iter()
             .map(|mut entry| {
-                entry.handoff = entry.id != MODEL_MENU_FAVORITES_TAB
-                    && context.provider.map(|provider| provider.as_str()) != Some(entry.id.as_str())
-                    && !context.draft;
+                entry.handoff = context.hands_off
+                    && entry.id != MODEL_MENU_FAVORITES_TAB
+                    && context.provider.map(|provider| provider.as_str())
+                        != Some(entry.id.as_str());
                 entry
             })
             .collect::<Vec<_>>(),
         "rows": rows_json,
+        "ownHidden": own_hidden,
         // The tab's Legacy models list: a toggle below the current models, whose rows follow
         // them in `rows` while it is open.
         "legacy": match tab.clone().map_or(0, |tab| model_menu_legacy_count(&entries, tab, query)) {
@@ -531,14 +613,17 @@ pub fn model_menu_projection(
                 .collect::<Vec<_>>(),
             OpenTab::Models { .. } => traits.iter().map(|row| row.to_json()).collect::<Vec<_>>(),
         },
-        "pill": model_menu_pill_labels(
-            &entries,
-            context.provider.map(|provider| provider.as_str()),
-            context.model_value.as_deref(),
-            context.model_label.as_deref(),
-            &traits,
-            catalog,
-        ),
+        "pill": match &context.taking_over {
+            Some(next) => taking_over_pill_labels(&all_entries, next, catalog),
+            None => model_menu_pill_labels(
+                &all_entries,
+                context.provider.map(|provider| provider.as_str()),
+                context.model_value.as_deref(),
+                context.model_label.as_deref(),
+                &traits,
+                catalog,
+            ),
+        },
         "error": context.selection_error,
         // What a coordinator's picker says while the highlighted row, at the level it would be
         // picked with, is marked `degraded`; absent outside a coordinator's chat.
@@ -595,7 +680,8 @@ pub fn model_menu_visible_rows(
     catalogs: &ModelMenuCatalogs,
     favorites: &[String],
 ) -> Vec<ModelMenuRow> {
-    let entries = model_menu_entries(catalogs);
+    let entries = context.entries(catalogs);
+    let entries = context.offered(view, &entries);
     let Some(tab) = context.open_tab(view, &entries).models_tab() else {
         return Vec::new();
     };

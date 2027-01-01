@@ -42,6 +42,11 @@ export function customerDownloadUrl(version, assetName) {
   return `https://github.com/${GITHUB_REPOSITORY}/releases/download/v${version}/${encodeURIComponent(assetName)}`;
 }
 
+/* The small Mac installer: made from a release that is already out and added to it once tested (add-mac-installer.mjs), so a release may lack it. */
+export function macInstallerName(version) {
+  return `ghostex-${version}-arm64-installer.dmg`;
+}
+
 export function customerDownloadEntries(version, assetNames) {
   assertVersion(version);
   const available = new Set(assetNames ?? []);
@@ -53,7 +58,10 @@ export function customerDownloadEntries(version, assetNames) {
     {
       line: 1,
       title: 'macOS',
-      downloads: [asset('Apple Silicon DMG', `ghostex-${version}-arm64.dmg`)],
+      downloads: [
+        asset('Apple Silicon DMG', `ghostex-${version}-arm64.dmg`),
+        asset('Apple Silicon installer (smaller)', macInstallerName(version)),
+      ],
     },
     {
       line: 1,

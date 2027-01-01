@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Window};
 
 use super::body::Body;
-use super::stage::{IslandsStage, SlideEnded};
+use super::stage::{CameToRest, IslandsStage, SlideEnded};
 
 pub(super) struct Driver {
     start: Instant,
@@ -15,6 +15,8 @@ pub(super) struct Driver {
     /// A frame is asked for.
     asked: bool,
     pub(super) moving: bool,
+    /// The islands were drawn since they came to rest, so where they were last drawn is where they are.
+    pub(super) drawn_at_rest: bool,
 }
 
 impl Driver {
@@ -24,18 +26,18 @@ impl Driver {
             clock: 0.0,
             asked: false,
             moving: false,
+            drawn_at_rest: true,
         }
+    }
+
+    /// When the fingers did what is being handled now.
+    pub(super) fn scrolled_at(&self) -> f64 {
+        self.start.elapsed().as_secs_f64() - crate::cef::current_scroll_age()
     }
 
     fn advance(&mut self, refresh: f64) {
         let real = self.start.elapsed().as_secs_f64();
-        let next = self.clock + refresh;
-        self.clock = if (real - next).abs() > refresh * 3.0 {
-            real
-        } else {
-            // Never back, and slowly toward the real time, so steps stay even.
-            (next + (real - next) * 0.1).max(self.clock)
-        };
+        self.clock = crate::app::panel_motion::even_time(self.clock, real, refresh);
     }
 }
 
@@ -51,6 +53,7 @@ impl IslandsStage {
     /// Asks for a frame at the next display refresh.
     pub(super) fn wake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.driver.moving = true;
+        self.driver.drawn_at_rest = false;
         if !std::mem::replace(&mut self.driver.asked, true) {
             let stage = cx.weak_entity();
             window.on_next_frame(move |window, cx| {
@@ -62,6 +65,7 @@ impl IslandsStage {
     /// The same where the window is not at hand: drawing the stage asks for the frame.
     pub(super) fn nudge(&mut self, cx: &mut Context<Self>) {
         self.driver.moving = true;
+        self.driver.drawn_at_rest = false;
         cx.notify();
     }
 
@@ -71,17 +75,37 @@ impl IslandsStage {
             .refresh_interval(cx)
             .map_or(1.0 / 120.0, |refresh| refresh.as_secs_f64());
         self.driver.advance(refresh);
+        if self.scene.dragging() {
+            self.note_tab_spots();
+        }
+        self.swipe_waits_for_page();
         self.driver.moving = self.scene.tick(self.driver.clock);
         if self.driver.moving {
             self.wake(window, cx);
         } else {
             self.wait(cx);
+            let stage = cx.weak_entity();
+            window.on_next_frame(move |_, cx| {
+                let _ = stage.update(cx, |stage, cx| stage.came_to_rest(cx));
+            });
         }
         self.hush_while_sliding(cx);
+        self.tell_the_pictured(cx);
         self.hold_sizes_while_busy(cx);
         self.tell_when_still(cx);
         self.announce(cx);
         cx.notify();
+    }
+
+    /// This frame's picture is on screen: what the app opens over an island finds it in its place.
+    fn came_to_rest(&mut self, cx: &mut Context<Self>) {
+        if !self.driver.moving && !std::mem::replace(&mut self.driver.drawn_at_rest, true) {
+            cx.emit(CameToRest);
+        }
+    }
+
+    pub(super) fn at_rest(&self) -> bool {
+        self.driver.drawn_at_rest && !self.scene.under_way()
     }
 
     /// Nothing moves, but the name of the lane that came into view goes away by itself.
@@ -105,6 +129,18 @@ impl IslandsStage {
             self.hushed = sliding;
             for body in self.bodies() {
                 body.hush(sliding, cx);
+            }
+        }
+    }
+
+    /// The chats go on saying what changes while the overview shows pictures of them
+    /// (`Body::set_pictured`).
+    fn tell_the_pictured(&mut self, cx: &mut Context<Self>) {
+        let pictured = self.scene.in_overview();
+        if pictured != self.pictured {
+            self.pictured = pictured;
+            for body in self.bodies() {
+                body.set_pictured(pictured, cx);
             }
         }
     }

@@ -39,7 +39,7 @@ case "$platform" in
 esac
 
 component_version="$(node "$root/tooling/collab/component-identity.mjs")"
-archive_name="collab-$component_version-$platform.tar.gz"
+archive_name="collab-$component_version-$platform.tar.xz"
 protocol="$(sed -n 's/^pub const COLLAB_PROTOCOL_VERSION: u32 = \([0-9]*\);/\1/p' "$root/packages/gx-protocol/src/collab_component.rs")"
 [ -n "$protocol" ] || { echo "no COLLAB_PROTOCOL_VERSION in collab_component.rs" >&2; exit 1; }
 

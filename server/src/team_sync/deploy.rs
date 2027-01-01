@@ -143,23 +143,23 @@ const DEV_MOCKS_STUB: &str = r#"import type { HttpRouter } from "convex/server";
 export function registerDevMocks(_http: HttpRouter): void {}
 "#;
 
-pub(crate) struct DeployOptions {
-    pub(crate) workspace_id: String,
+pub struct DeployOptions {
+    pub workspace_id: String,
     /// The Convex project to create on the first deploy (default `ghostex-<workspace id>`).
-    pub(crate) project: Option<String>,
+    pub project: Option<String>,
     /// The Convex team (slug) to create it in; the Convex CLI asks when there are several.
-    pub(crate) convex_team: Option<String>,
-    pub(crate) team_name: Option<String>,
-    pub(crate) owner_name: Option<String>,
+    pub convex_team: Option<String>,
+    pub team_name: Option<String>,
+    pub owner_name: Option<String>,
     /// Use the project's development deployment instead of production.
-    pub(crate) dev: bool,
+    pub dev: bool,
 }
 
-pub(crate) struct DeployOutcome {
-    pub(crate) deployment_url: String,
-    pub(crate) functions_dir: PathBuf,
+pub struct DeployOutcome {
+    pub deployment_url: String,
+    pub functions_dir: PathBuf,
     /// The owner's member token when this deploy created the team.
-    pub(crate) owner_member_token: Option<String>,
+    pub owner_member_token: Option<String>,
 }
 
 fn safe_folder_name(workspace_id: &str) -> String {
@@ -368,7 +368,7 @@ fn default_owner_name() -> String {
         .unwrap_or_else(|_| "Owner".to_string())
 }
 
-pub(crate) fn deploy_team_functions(
+pub fn deploy_team_functions(
     paths: &GxserverPaths,
     options: &DeployOptions,
 ) -> Result<DeployOutcome, String> {

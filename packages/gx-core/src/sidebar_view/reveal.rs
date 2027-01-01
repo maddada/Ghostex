@@ -34,7 +34,7 @@ use super::inputs::{
 };
 use super::machine_spaces::section_spaces_enabled;
 use super::model::SidebarViewModel;
-use super::spaces::{resolve_selected_space, space_for_group, SpacesState};
+use super::spaces::{resolve_selected_space, space_for_group};
 use super::tags::matches_session_filters;
 use super::view::{GroupView, SidebarView};
 
@@ -70,8 +70,11 @@ pub struct SidebarRevealPlan {
     pub collapsed_coordinators: Vec<String>,
     /// Main Hub's per-computer fold hiding this row (Ask Ghostex AI or Autopilot supervisor).
     pub collapsed_machine_fold: Option<String>,
-    /// The group, its collection or its Space is hidden and Show Hidden is off.
+    /// The group's Space is hidden and Show Hidden is off.
     pub show_hidden: bool,
+    /// What the user hid that the row is in, its project or its collection, while Show Hidden is
+    /// off (`SidebarHiddenItems::shown_again`).
+    pub show_again: Vec<String>,
     /// The ticked tag filters leave the row out.
     pub clear_tag_filters: bool,
 }
@@ -106,6 +109,9 @@ impl SidebarRevealPlan {
         }
         if self.show_hidden {
             intents.push(SidebarUiIntent::ToggleShowHidden);
+        }
+        for id in &self.show_again {
+            intents.push(SidebarUiIntent::ShowHiddenItem { id: id.clone() });
         }
         if self.clear_tag_filters {
             for tag in &ui.selected_tag_filters {
@@ -177,11 +183,14 @@ pub fn reveal_plan(
     // row's kind names the mode the reveal has to be in. Bots switched off draws no bot row at all.
     // An Autopilot row is only in Autopilot's list, except in the Unified sidebar, which keeps it
     // with the Ghostex AI rows.
+    // A GBot's row is among the projects and in All GBots, whichever the user has open.
+    let in_all_gbots = effective_sidebar_mode(&inputs.settings, &inputs.ui) == SidebarMode::Gbots
+        && !inputs.settings.unified_sidebar
+        && row_is_gbot(core, sidebar_session_id);
     let row_mode = match sidebar_mode_of_row(core, sidebar_session_id) {
+        _ if in_all_gbots => SidebarMode::Gbots,
         SidebarMode::Bots if !inputs.settings.bots_enabled => return None,
-        SidebarMode::Autopilot | SidebarMode::Gbots if inputs.settings.unified_sidebar => {
-            SidebarMode::Projects
-        }
+        SidebarMode::Autopilot if inputs.settings.unified_sidebar => SidebarMode::Projects,
         mode => mode,
     };
     let select_mode = (row_mode != effective_sidebar_mode(&inputs.settings, &inputs.ui))
@@ -204,10 +213,31 @@ pub fn reveal_plan(
     let located = built.as_ref().unwrap_or(view);
     let group = located.group(&found.group_id)?;
     let collection_id = group.collection_id.clone();
-    let space = space_of_row_group(core, inputs, located, group, now_ms);
+    // All GBots has no Spaces.
+    let space = (!in_all_gbots)
+        .then(|| space_of_group(core, inputs, group))
+        .flatten();
     let collection_storage_id = collection_id
         .as_ref()
         .map(|collection_id| format!("{}:{collection_id}", inputs.ui.section_key()));
+
+    let hidden_items = &inputs.ui.hidden_items;
+    // A hidden Space is lifted with Show Hidden: the selection never rests on one while it is off,
+    // so selecting it alone would leave the row out (CDXC:Spaces 2026-11-21 in spaces.rs
+    // `Space::shown`).
+    let show_hidden = !inputs.ui.show_hidden && space.as_ref().is_some_and(|space| space.hidden);
+    let show_again = match inputs.ui.show_hidden || show_hidden {
+        true => Vec::new(),
+        false => {
+            let owner = super::assemble::owner_project_group_id(&found.group_id);
+            let groups = std::iter::once(found.group_id.clone()).chain(owner);
+            let groups = groups.filter(|group_id| hidden_items.hides_group(group_id));
+            let collection = collection_storage_id.clone();
+            groups
+                .chain(collection.filter(|id| hidden_items.hides_collection(id)))
+                .collect()
+        }
+    };
 
     Some(SidebarRevealPlan {
         collapsed_group: inputs
@@ -236,15 +266,8 @@ pub fn reveal_plan(
             .unwrap_or_default()
             .get(found.section)
             .then_some(found.section),
-        // A hidden Space is lifted the same way: the selection never rests on one while Show
-        // Hidden is off, so selecting it alone would leave the row out (CDXC:Spaces 2026-11-21 in
-        // spaces.rs `Space::shown`).
-        show_hidden: !inputs.ui.show_hidden
-            && (space.as_ref().is_some_and(|space| space.hidden)
-                || inputs.ui.hidden_items.group_ids.contains(&found.group_id)
-                || collection_storage_id.is_some_and(|storage_id| {
-                    inputs.ui.hidden_items.collection_keys.contains(&storage_id)
-                })),
+        show_hidden,
+        show_again,
         // `applyNativeSidebarReveal` asks the row itself, not why it was missing: a ticked filter
         // the row does not match is lifted whether or not something else also kept it out.
         clear_tag_filters: !inputs.ui.selected_tag_filters.is_empty()
@@ -340,12 +363,12 @@ pub fn space_for_focused_row(
         .then(|| find_group(view, sidebar_session_id))
         .flatten();
     let space = match drawn {
-        Some(group) => space_of_row_group(core, inputs, view, group, now_ms)?,
+        Some(group) => space_of_group(core, inputs, group)?,
         None => {
             let unfiltered_inputs = unfiltered(inputs, SidebarMode::Projects);
             let built = SidebarViewModel::build_from_scratch(core, &unfiltered_inputs, now_ms);
             let group = find_group(&built, sidebar_session_id)?;
-            space_of_row_group(core, inputs, &built, group, now_ms)?
+            space_of_group(core, inputs, group)?
         }
     };
     // `rememberNativeSidebarFocus` writes the section's Space when the setting is on, and writes it
@@ -388,14 +411,12 @@ fn inputs_for_row_machine(
 }
 
 /// The mode of the sidebar that lists a row: the bots', Autopilot's (`chief.rs`
-/// `split_autopilot_rows`), the GBots' (gbots.rs) or the projects'.
+/// `split_autopilot_rows`) or the projects', which has the GBots' too.
 pub fn sidebar_mode_of_row(core: &Core, sidebar_session_id: &str) -> SidebarMode {
     if row_is_bot(core, sidebar_session_id) {
         SidebarMode::Bots
     } else if row_is_autopilot(core, sidebar_session_id) {
         SidebarMode::Autopilot
-    } else if row_is_gbot(core, sidebar_session_id) {
-        SidebarMode::Gbots
     } else {
         SidebarMode::Projects
     }
@@ -549,14 +570,7 @@ fn space_of_group(core: &Core, inputs: &SidebarInputs, group: &GroupView) -> Opt
         return None;
     }
     let machine = machine_key(&inputs.ui.selected_machine_id);
-    let spaces = SpacesState::from_wire(
-        &super::workspaces::window_spaces(core.presentation(), inputs, &machine)?.into_owned(),
-    );
-    // The one list files every machine's projects by every machine's Spaces (`merged.rs`).
-    let spaces = match inputs.host.merge_machines && machine.is_local() {
-        true => super::merged::union_spaces_of(core.presentation(), inputs, spaces),
-        false => spaces,
-    };
+    let spaces = super::home_space::row_spaces(core.presentation(), inputs, &machine)?;
     let section_key = inputs.ui.section_key();
     let selection = resolve_selected_space(
         &spaces,
@@ -575,59 +589,10 @@ fn space_of_group(core: &Core, inputs: &SidebarInputs, group: &GroupView) -> Opt
         selection.space_id().to_string()
     } else {
         let project = group.space_project.as_ref();
-        space_for_group(
-            &spaces,
-            &selection,
-            project.map(|project| project.project_id.as_str()),
-            project.and_then(|project| project.collection_id.as_deref()),
-            project.and_then(|project| project.parent_project_id.as_deref()),
-        )
+        space_for_group(&spaces, &selection, project)
     };
     let hidden = spaces.spaces.get(&id).is_some_and(|space| space.hidden);
     Some(GroupSpace { id, hidden })
-}
-
-/// [`space_of_group`] for the group holding a row, read from `list` (the list the row was found
-/// in) where it can be.
-///
-/// CDXC:GBots 2026-12-05 WHY:
-/// A GBot's group has no Space project of its own: it is drawn only in Main Hub's GBots section
-/// (gbots.rs), so its chats are in whichever Space shows Main Hub. Asked as a project-less group it
-/// answered Other, so clicking a GBot chat in Main Hub's Space switched the sidebar to Other,
-/// where Main Hub (and so the chat) is not drawn. A list without Main Hub's group (the drawn one
-/// of a Space that does not show it) is asked again with nothing filtering.
-fn space_of_row_group(
-    core: &Core,
-    inputs: &SidebarInputs,
-    list: &SidebarView,
-    group: &GroupView,
-    now_ms: u64,
-) -> Option<GroupSpace> {
-    let is_gbot = group
-        .core
-        .project_context
-        .as_ref()
-        .is_some_and(|project| project.gbot.is_some());
-    if !is_gbot {
-        return space_of_group(core, inputs, group);
-    }
-    if let Some(home) = home_group(list) {
-        return space_of_group(core, inputs, home);
-    }
-    let built = SidebarViewModel::build_from_scratch(
-        core,
-        &unfiltered(inputs, SidebarMode::Projects),
-        now_ms,
-    );
-    space_of_group(core, inputs, home_group(&built)?)
-}
-
-/// Main Hub's group: the first home project group, the one the GBots section is drawn under
-/// (assemble.rs `gbots_section`).
-fn home_group(list: &SidebarView) -> Option<&GroupView> {
-    list.groups
-        .iter()
-        .find(|group| is_home_project_group(group))
 }
 
 fn is_home_project_group(group: &GroupView) -> bool {

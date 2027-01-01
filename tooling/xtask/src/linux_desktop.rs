@@ -54,10 +54,11 @@ pub fn find() -> Result<Desktop, String> {
 /// Variables a shell inside a Ghostex session or an agent carries that must not reach the app.
 /// A test copy's key store opt-in is added back by the start only together with GHOSTEX_HOME
 /// (`start/install.rs`).
-fn is_shell_session_variable(key: &str) -> bool {
+pub(crate) fn is_shell_session_variable(key: &str) -> bool {
     (key.starts_with("GHOSTEX_") && key != "GHOSTEX_HOME")
         || key.starts_with("ZMX_")
         || key == "CLAUDECODE"
+        || key == "CLAUDE_JOB_DIR"
         || key.starts_with("CLAUDE_CODE_")
 }
 

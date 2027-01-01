@@ -532,13 +532,9 @@ pub(crate) trait DocsPictureHost: Sized + 'static {
         let at_min = scale <= fit.min_scale() + 0.0005;
         let at_max = scale >= MAX_SCALE - 0.0005;
         let tall = fit.tall();
-        let primary = if cfg!(target_os = "macos") {
-            "⌘"
-        } else {
-            "Ctrl+"
-        };
-        let zoom_out_tip: gpui::SharedString = format!("Zoom out ({primary}−)").into();
-        let zoom_in_tip: gpui::SharedString = format!("Zoom in ({primary}+)").into();
+        let keys = crate::hotkey_label::terminal_overlay_hotkey_chord_label;
+        let zoom_out_tip: gpui::SharedString = format!("Zoom out ({})", keys("cmd+−")).into();
+        let zoom_in_tip: gpui::SharedString = format!("Zoom in ({})", keys("cmd+=")).into();
         let mut tiles = Vec::new();
         let tile = |id: &'static str,
                     icon: AnyElement,

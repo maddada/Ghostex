@@ -6,7 +6,8 @@
 //
 // The desktop starts it with the brain's address and the session's settings, writes one JSON
 // command per line on stdin, and reads one JSON event per line on stdout. It exits when stdin
-// closes, so a closed or crashed Ghostex never leaves it running.
+// closes, so a closed or crashed Ghostex never leaves it running. FREEFALL_OWNER_TOKEN in its
+// environment proves to the brain that this is the app that started it.
 //
 //   ghostex-freefall --brain URL --mode dry-run|background|drive [--drive-consent]
 //                    [--target-app NAME] [--live-provider SPEC] [--start live|ask]
@@ -38,8 +39,12 @@ struct Options {
     var targetApp: String?
     var liveProvider: String?
     var startLive = true
+    /// Read once and taken out of the environment, so nothing started from here inherits it.
+    let ownerToken: String?
 
     init(_ argv: [String]) {
+        ownerToken = ProcessInfo.processInfo.environment["FREEFALL_OWNER_TOKEN"].flatMap { $0.isEmpty ? nil : $0 }
+        unsetenv("FREEFALL_OWNER_TOKEN")
         var i = 0
         while i < argv.count {
             let key = argv[i]
@@ -121,9 +126,17 @@ final class Driver {
         cfg.brainURL = options.brain
         cfg.mode = options.mode
         cfg.driveConsent = options.driveConsent
+        cfg.ownerToken = options.ownerToken
         cfg.targetApp = options.targetApp
+        // Keep to one app: only that app is captured. Without this Freefall 0.3 streams the whole
+        // screen even with a target app set.
+        cfg.captureMode = options.targetApp == nil ? .screen : .app
         cfg.speakLive = true
         let s = ClientSession(config: cfg, overlay: overlay)
+        s.microphoneOpen = { [weak self] in
+            guard let self else { return false }
+            return self.listening || (self.live && !self.muted)
+        }
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.connected = true
@@ -270,6 +283,11 @@ final class Driver {
         guard let current = overlay.model.confirm else { return }
         guard id.isEmpty || current.id == id else { return }
         overlay.model.answerConfirm(approved)
+        // Freefall ignores a yes in the pill's first half second: the question still waits, so the
+        // panel and the phone, which closed their card, show it again.
+        if approved, let waiting = overlay.model.confirm, waiting.id == current.id {
+            emit(["ev": "confirm", "id": waiting.id, "summary": waiting.summary])
+        }
     }
 
     func handle(_ line: String) {

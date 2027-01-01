@@ -1293,48 +1293,51 @@ impl TerminalModel {
         while let Some(mut row) = row_iter.next_row() {
             let row_dirty = row.is_dirty()?;
             let mut cells: Vec<SnapshotCell> = Vec::with_capacity(cols as usize);
-            {
-                let mut cell_iter = row.cells()?;
-                while let Some(cell) = cell_iter.next_cell() {
-                    codepoints.clear();
-                    cell.append_codepoints(&mut codepoints)?;
-                    let mut chars = codepoints.iter().map(|codepoint| {
-                        char::from_u32(*codepoint).unwrap_or(char::REPLACEMENT_CHARACTER)
-                    });
-                    let base = chars.next().unwrap_or(' ');
-                    // A Kitty placeholder cell is where a picture shows (`images` positions it); its character and the diacritics that number it are not text to draw.
-                    let placeholder = base == KITTY_PLACEHOLDER;
-                    let base = if placeholder { ' ' } else { base };
-                    let combining: Option<Box<str>> = if codepoints.len() > 1 && !placeholder {
-                        Some(chars.collect::<String>().into_boxed_str())
-                    } else {
-                        None
-                    };
-                    let style = cell.style()?;
-                    cells.push(SnapshotCell {
-                        base,
-                        combining,
-                        width: cell.wide()?,
-                        fg: cell.fg_color()?,
-                        fg_palette: ghostty_vt::style_color_palette_index(&style.fg_color),
-                        bg: cell.bg_color()?,
-                        bold: style.bold,
-                        italic: style.italic,
-                        faint: style.faint,
-                        blink: style.blink,
-                        inverse: style.inverse,
-                        invisible: style.invisible,
-                        strikethrough: style.strikethrough,
-                        overline: style.overline,
-                        underline: underline_style(style.underline),
-                        underline_color: ghostty_vt::style_color_rgb(
-                            &style.underline_color,
-                            &colors.palette,
-                        ),
-                        has_hyperlink: cell.has_hyperlink()?,
-                    });
-                }
-            }
+            row.read_cells(&mut codepoints, |cell, cluster| {
+                let base = match cell.codepoint {
+                    0 => ' ',
+                    codepoint => char::from_u32(codepoint).unwrap_or(char::REPLACEMENT_CHARACTER),
+                };
+                // A Kitty placeholder cell is where a picture shows (`images` positions it); its character and the diacritics that number it are not text to draw.
+                let placeholder = base == KITTY_PLACEHOLDER;
+                let base = if placeholder { ' ' } else { base };
+                let combining: Option<Box<str>> = if cluster.len() > 1 && !placeholder {
+                    Some(
+                        cluster[1..]
+                            .iter()
+                            .map(|codepoint| {
+                                char::from_u32(*codepoint).unwrap_or(char::REPLACEMENT_CHARACTER)
+                            })
+                            .collect::<String>()
+                            .into_boxed_str(),
+                    )
+                } else {
+                    None
+                };
+                let style = &cell.style;
+                cells.push(SnapshotCell {
+                    base,
+                    combining,
+                    width: cell.wide,
+                    fg: cell.fg,
+                    fg_palette: ghostty_vt::style_color_palette_index(&style.fg_color),
+                    bg: cell.bg,
+                    bold: style.bold,
+                    italic: style.italic,
+                    faint: style.faint,
+                    blink: style.blink,
+                    inverse: style.inverse,
+                    invisible: style.invisible,
+                    strikethrough: style.strikethrough,
+                    overline: style.overline,
+                    underline: underline_style(style.underline),
+                    underline_color: ghostty_vt::style_color_rgb(
+                        &style.underline_color,
+                        &colors.palette,
+                    ),
+                    has_hyperlink: cell.has_hyperlink,
+                });
+            })?;
             row.clear_dirty()?;
             snapshot_rows.push(SnapshotRow {
                 dirty: row_dirty,

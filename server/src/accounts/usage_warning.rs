@@ -499,6 +499,11 @@ pub(crate) fn simulated_card(
                 SessionChatTerminalNoticeSource::Watchdog,
                 "You've hit your limit",
             );
+            // The same limit on every read: a coordinator's card goes by when it was seen, and a new
+            // time each read made it a new card every few seconds.
+            if let Some(since) = wait["since"].as_str() {
+                notice.detected_at = since.to_string();
+            }
             notice.account_wait = Some(wait);
             Some(notice)
         }
@@ -637,6 +642,8 @@ fn made_up_accounts(used: f64, now: DateTime<Utc>) -> (Registry, Snapshot, Strin
             usage_error: usage_error.map(str::to_string),
             usage_stale: false,
             plan: None,
+            login_ends_at: None,
+            long_token: false,
         };
         let mut saved = json!({
             "id": endpoint::account_id(&found),
@@ -961,7 +968,7 @@ fn another_can_take_over(
         .filter(|a| {
             a.provider == provider
                 && a.id != current
-                && a.auto_switchable()
+                && a.takes_chats()
                 && super::workspace_pool::in_pool(&a.id, pool)
         })
         .any(|a| {
@@ -971,8 +978,7 @@ fn another_can_take_over(
                     && d.usage_error.is_none()
                     && super::recovery::reading_time(d).is_some()
                     && !d.usage.is_empty()
-                    && d.usage
-                        .iter()
+                    && d.limits()
                         .filter(|w| super::autopilot::window_applies_to_model(w, model))
                         .all(|w| w.used_percent < 100.0)
             })
@@ -1000,10 +1006,7 @@ fn room_model(state: &AppState, provider: Provider, session: &Value) -> Option<S
 }
 
 fn provider_label(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    }
+    provider.label()
 }
 
 /// The account as every surface of this warning names it: its short name, else its email
@@ -1099,9 +1102,7 @@ fn blocked_sentence(blocked: &[Value]) -> String {
 }
 
 fn local_clock(at: DateTime<Utc>) -> String {
-    at.with_timezone(&chrono::Local)
-        .format("%a %-d %b, %-I:%M %p")
-        .to_string()
+    crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%a %-d %b, {time}")
 }
 
 /// The no-room card's facts for `current`: why each other account can't take over, counting the

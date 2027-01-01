@@ -4,9 +4,14 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::model::command_pane_delayed_send::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_shell_state::*;
+use crate::app::model::terminal_mount_slots::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_schedule_delayed_send_command(
@@ -163,8 +168,12 @@ impl GhostexGpuiApp {
         command: &serde_json::Map<String, serde_json::Value>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let Some(session_id) = self.gpui_agents_delayed_send_session_id_from_command(command) {
-            let _ = self.toggle_gpui_close_after_done_for_agents_session(session_id, cx);
+        // On this computer or another one, in a tab or in Ghostex Flow.
+        let session = command.get("sessionId").and_then(serde_json::Value::as_str);
+        if let Some(session) =
+            session.filter(|id| ghostex_gx_core::SessionKey::parse_sidebar_session_id(id).is_some())
+        {
+            self.gx_store_toggle_close_after_done(session, cx);
             return;
         }
         let Some((_group_id, session_id)) =

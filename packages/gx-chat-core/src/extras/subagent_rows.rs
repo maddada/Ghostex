@@ -50,8 +50,7 @@ fn scope<'a>(
         messages,
         expanded_quotes: &view.expanded_quotes,
         working,
-        // A subagent transcript is always read in normal mode.
-        summary: false,
+        agent_name: "The agent".to_string(),
         deferred: &view.deferred,
         agent_path: &view.agent_path,
         working_directory,
@@ -82,8 +81,6 @@ fn scope<'a>(
         timeline_index: std::cell::OnceCell::new(),
         timeline_lookups: std::cell::Cell::new(0),
         running_turn: std::cell::OnceCell::new(),
-        quiet_expand_last: false,
-        coordinator: false,
         server_answered_pages: None,
         screen_mask,
         resource_index: None,
@@ -138,7 +135,6 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         working,
         hides_running: false,
         quiet_finished_before: None,
-        summary: false,
         detail_revision: 0,
         backfill_revision: state.extras.subagent.view.backfill_revision,
         queue: None,
@@ -154,11 +150,22 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         answered_page_ids: Default::default(),
         page_forms_revision: 0,
         // A subagent's viewer has no bar of its own to share a turn's time with.
-        worked_line_shown: false,
         screen_mask: crate::transcript::screen_mask::mask_key(state),
+        clock_format: context.clock_format,
     };
     if state.extras.subagent.view.projection_inputs.as_ref() == Some(&inputs) {
         return;
+    }
+    // The kept rows were written in the other time format.
+    if state
+        .extras
+        .subagent
+        .view
+        .projection_inputs
+        .as_ref()
+        .is_some_and(|previous| previous.clock_format != inputs.clock_format)
+    {
+        state.extras.subagent.view.invalidate();
     }
     let line_breaks = crate::transcript::presentation::line_breaks(state);
     let mut cache = std::mem::take(&mut state.extras.subagent.view.projected);

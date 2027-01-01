@@ -52,6 +52,18 @@ impl GhostexGpuiApp {
                 }
                 true
             }
+            // Switch to Gx Air, and back from its own menu (app/gx_air/).
+            Some(ghostex_gx_core::GX_AIR_MESSAGE_TYPE) => {
+                let on = message.get("on").and_then(Value::as_bool) == Some(true);
+                self.defer_in_main_window(cx, move |app, window, cx| {
+                    app.set_gx_air_on(on, window, cx);
+                });
+                true
+            }
+            Some(ghostex_gx_core::GX_AIR_FOLD_MESSAGE_TYPE) => {
+                self.gx_air_fold_all_groups(cx);
+                true
+            }
             // Hide account usage, from a right-click on the pinned meters (native_sidebar/usage.rs).
             Some(crate::app::native_sidebar::usage::HIDE_SIDEBAR_USAGE_MESSAGE_TYPE) => {
                 if self.sidebar_usage_visible {
@@ -69,7 +81,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// New Window, Check for Updates, Restart and the two Quits, from the sidebar menu or a Quick
+    /// What's New, New Window, Check for Updates, Restart and the two Quits, from the sidebar menu or a Quick
     /// Access Commands row: the same actions the macOS menu bar dispatches, so each has one handler
     /// (helpers/os_cli/main_menus.rs, and main.rs for New Window). Deferred because the click
     /// arrives inside a window update, where dispatching into the active window is refused.
@@ -87,6 +99,14 @@ impl GhostexGpuiApp {
             cx.defer(move |cx| {
                 crate::app::workspace_windows::open_new_workspace_window_from(source, cx)
             });
+            return;
+        }
+        if action == "whatsNew" {
+            self.open_whats_new(cx);
+            return;
+        }
+        if action == "howGhostexWorks" {
+            self.open_ghostex_way_modal(cx);
             return;
         }
         let action: Box<dyn gpui::Action> = match action {

@@ -25,10 +25,10 @@ pub async fn run_session_chat_follower(
     heartbeat: Arc<SessionChatFollowerHeartbeat>,
     emit: SessionChatFrameEmitter,
 ) {
-    let read_live_state = || match config.state_reader.as_ref() {
-        Some(reader) => reader(),
-        None => SessionChatLiveState::default(),
-    };
+    let cached_live = config
+        .state_reader
+        .as_ref()
+        .and_then(lookup_live_state_cache);
     // Cached detection only: frames must never pay for a process spawn. Carries
     // BOTH the model/effort pills and the terminal-state notice.
     let read_cached_detection = || {
@@ -65,7 +65,8 @@ pub async fn run_session_chat_follower(
             heartbeat.unpark();
         }
     };
-    let decode = session_chat_line_decoder(transcript_agent);
+    // The follower only runs while >=1 chat viewer is subscribed, so inline screenshots are saved.
+    let decode = session_chat_line_decoder_with_pictures(transcript_agent, DecodePictures::Save);
     let decode_lifecycle = session_chat_lifecycle_decoder(transcript_agent);
 
     let mut epoch = stream.begin_generation();
@@ -147,7 +148,7 @@ pub async fn run_session_chat_follower(
     // back-to-back probe burst a `/compact` transcript row starts.
     let mut activity_command_probe_ticks: u64 = 0;
     // CDXC:SessionChat 2026-12-03 WHY: Claude sends the suggested next message a second or two
-    // after its reply ends (`promptSuggestion`, server/src/acp/driver_claude.rs), when this loop has
+    // after its reply ends (`promptSuggestion`, server/src/acp/driver_claude/), when this loop has
     // already dropped to the idle 30-tick probe, so the guess showed up to 30 s late. A Native
     // Claude turn's end probes every tick for a few more ticks instead.
     let mut prompt_suggestion_probe_ticks: u64 = 0;
@@ -187,7 +188,8 @@ pub async fn run_session_chat_follower(
     loop {
         heartbeat.stamp();
         if want_snapshot {
-            let live = crate::server::blocking_section(&read_live_state).await;
+            let live =
+                read_follower_live_state(config.state_reader.as_ref(), cached_live.as_ref()).await;
             if live.agent_session_id.is_some() && live.agent_session_id != identity.agent_session_id
             {
                 // CDXC:SessionChat 2026-09-07 WHY:
@@ -247,7 +249,13 @@ pub async fn run_session_chat_follower(
                     last_identity_probe = Some(std::time::Instant::now());
                     let _ =
                         tokio::task::spawn_blocking(move || (hooks.probe_live_identity)()).await;
-                    identity.adopt(crate::server::blocking_section(&read_live_state).await);
+                    identity.adopt(
+                        read_follower_live_state(
+                            config.state_reader.as_ref(),
+                            cached_live.as_ref(),
+                        )
+                        .await,
+                    );
                 }
             }
             let current_identity_key = (
@@ -278,6 +286,13 @@ pub async fn run_session_chat_follower(
                 .await
                 .ok()
                 .flatten();
+                if let Some(path) = resolved.as_deref() {
+                    crate::joined_chat::registry::note_file(
+                        &config.project_id,
+                        &config.session_id,
+                        path,
+                    );
+                }
                 last_resolved_identity = Some(current_identity_key);
                 next_transcript_resolve_at = if resolved.is_none() {
                     Some(std::time::Instant::now() + resolve_delay)
@@ -304,7 +319,9 @@ pub async fn run_session_chat_follower(
                 changed. The first pass keeps reading the cache — the
                 subscribe's own seed probe just captured at t=0.
                 */
-                let live = crate::server::blocking_section(&read_live_state).await;
+                let live =
+                    read_follower_live_state(config.state_reader.as_ref(), cached_live.as_ref())
+                        .await;
                 if live.working && !last_unresolved_working {
                     next_transcript_resolve_at = None;
                     resolve_delay = INITIAL_RESOLVE_POLL;
@@ -384,13 +401,48 @@ pub async fn run_session_chat_follower(
                     )
                     || (detection.attempted && !published_screen_probed)
                     || (detection.captured && detection.agent_gone != published_agent_gone);
+                // A chat whose new agent has written nothing yet already has its earlier part.
+                let joined_history =
+                    crate::joined_chat::registry::history(&config.project_id, &config.session_id);
+                if let Some(history) = joined_history.clone().filter(|_| !emitted_starting) {
+                    let limit = config.limit;
+                    let tail = tokio::task::spawn_blocking(move || {
+                        let mut tail = SessionChatTailFileResult::default();
+                        crate::session_chat_fork_stitch::stitch_session_chat_snapshot(
+                            transcript_agent,
+                            &history,
+                            limit,
+                            &mut tail,
+                        )
+                        .map(|()| tail)
+                    })
+                    .await;
+                    if let Ok(Ok(tail)) = tail {
+                        emit_snapshot_frame(
+                            &emit,
+                            &config,
+                            &stream,
+                            epoch,
+                            "sessionChatSnapshot",
+                            &tail,
+                            None,
+                            live.working,
+                            detection.options.as_ref(),
+                            SessionChatScreenState::default(),
+                        );
+                    }
+                }
                 if !emitted_starting || starting_changed {
                     emit_state_frame(
                         &emit,
                         &config,
                         &stream,
                         epoch,
-                        SessionChatStatus::Starting,
+                        if joined_history.is_some() {
+                            SessionChatStatus::Ready
+                        } else {
+                            SessionChatStatus::Starting
+                        },
                         live.prompt.as_ref(),
                         Some(live.working),
                         detection.options.as_ref(),
@@ -452,7 +504,9 @@ pub async fn run_session_chat_follower(
                 }
                 // A stale hook identity is the usual reason the path never
                 // appears: re-read the session's current identity each poll.
-                let next_live = crate::server::blocking_section(&read_live_state).await;
+                let next_live =
+                    read_follower_live_state(config.state_reader.as_ref(), cached_live.as_ref())
+                        .await;
                 if next_live.working && !last_unresolved_working {
                     next_transcript_resolve_at = None;
                     resolve_delay = INITIAL_RESOLVE_POLL;
@@ -470,12 +524,14 @@ pub async fn run_session_chat_follower(
         }
 
         let path = resolved.clone().expect("resolved transcript path");
+        let joined_path = path.clone();
         let drain_limit = config.limit;
         let drain_want_snapshot = want_snapshot;
         let mut drain_state = std::mem::replace(&mut file_state, FollowerFileState::new());
-        let Ok((returned_state, outcome)) = tokio::task::spawn_blocking(move || {
+        let drain_path = path.clone();
+        let drain = move || {
             let outcome = follower_drain_once(
-                &path,
+                &drain_path,
                 drain_limit,
                 transcript_agent,
                 decode,
@@ -484,14 +540,27 @@ pub async fn run_session_chat_follower(
                 drain_want_snapshot,
             );
             (drain_state, outcome)
-        })
-        .await
-        else {
-            return;
+        };
+        let drained = if drain_want_snapshot {
+            drain_window_once(&config, path, &heartbeat, drain).await
+        } else {
+            let progress = Arc::new(crate::session_chat_one_read::ReadProgress::default());
+            heartbeat.reading(Arc::clone(&progress));
+            crate::session_chat_one_read::read_for_one(progress, drain)
+                .await
+                .map(Some)
+        };
+        heartbeat.read_done();
+        let (returned_state, outcome) = match drained {
+            Some(Some(drained)) => drained,
+            Some(None) => continue,
+            None => return,
         };
         file_state = returned_state;
-        // One live-state read per reconcile: it opens the domain database.
-        let live = crate::server::blocking_section(&read_live_state).await;
+        // One live-state read per reconcile: skips SQLite and `blocking_section` while
+        // `domain::sessions_write_generation()` is unchanged.
+        let live =
+            read_follower_live_state(config.state_reader.as_ref(), cached_live.as_ref()).await;
 
         match outcome {
             FollowerDrainOutcome::Missing => {
@@ -532,6 +601,7 @@ pub async fn run_session_chat_follower(
                 );
                 crate::session_chat_history::hide_version_updates(&mut tail.messages);
                 crate::session_chat_history::hide_version_updates(&mut appended);
+                crate::joined_chat::settle_live(&joined_path, &mut appended);
                 let frame_type = if want_snapshot {
                     "sessionChatSnapshot"
                 } else {
@@ -628,7 +698,8 @@ pub async fn run_session_chat_follower(
                 refusal card stops being news). Each refusal row is seen by
                 exactly one drain window, so this publishes once per refusal.
                 */
-                if let Some(refusal) = api_refusal {
+                // CDXC:SessionChat 2026-12-24 WHY: a Native chat says it itself (server/src/session_chat_options/detection.rs). Claude also writes this row when the user gives up a stopped reply on the safety check card, and the chat then showed the raw error for a message already taken back.
+                if let Some(refusal) = api_refusal.filter(|_| !live.native) {
                     crate::session_chat_notice::set_session_chat_watchdog_notice(
                         &config.project_id,
                         &config.session_id,
@@ -670,6 +741,7 @@ pub async fn run_session_chat_follower(
                     let last_index = batches.len() - 1;
                     for (index, mut batch) in batches.into_iter().enumerate() {
                         crate::session_chat_history::hide_version_updates(&mut batch);
+                        crate::joined_chat::settle_live(&joined_path, &mut batch);
                         transcript_prompt.advance(&batch);
                         let batch_lifecycle = if index == last_index {
                             lifecycle.as_ref()
@@ -948,7 +1020,9 @@ pub async fn run_session_chat_follower(
                 // Detection can project a fleet/compaction transition into the shared status.
                 // Read it before emitting this fleet so the same frame carries its working truth.
                 // CDXC:SessionChat 2026-10-06 WHY: one fresh read after the capture serves both the working flag and the prompt. The prompt used to come from the read taken before the capture while working came from this one, so a question its hook retired DURING the capture went out again on the working change (observed: the answered card's question re-published for a second until its tool result landed).
-                let probe_live = crate::server::blocking_section(&read_live_state).await;
+                let probe_live =
+                    read_follower_live_state(config.state_reader.as_ref(), cached_live.as_ref())
+                        .await;
                 let detected_working = probe_live.working;
                 let working_changed = detected_working != published_working;
                 published_working = detected_working;
@@ -1184,6 +1258,22 @@ pub async fn run_session_chat_follower(
         }
         heartbeat.unpark();
     }
+}
+
+/// Reads the session's live state, taking the non-blocking cached path whenever the DB-backed
+/// reader's `sessions_write_generation()` has not advanced since its last read.
+async fn read_follower_live_state(
+    state_reader: Option<&SessionChatStateReader>,
+    cached_live: Option<&LiveStateCache>,
+) -> SessionChatLiveState {
+    let Some(reader) = state_reader else {
+        return SessionChatLiveState::default();
+    };
+    if let Some(cached) = cached_live.and_then(try_read_cached_live_state) {
+        return cached;
+    }
+    let reader = Arc::clone(reader);
+    crate::server::blocking_section(move || reader()).await
 }
 
 /// CDXC:AgentScreenDetection 2026-10-23 WHY:

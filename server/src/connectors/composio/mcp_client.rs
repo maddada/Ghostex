@@ -3,7 +3,7 @@
 //! a `text/event-stream`, and the `Mcp-Session-Id` from `initialize` rides on every later request.
 //! Composio's hosted server uses it; `server` is the name its messages give the other side.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -13,6 +13,17 @@ use ureq::Body;
 
 use super::http::{agent, send, HttpError};
 use super::oauth::{parse_bearer_challenge, BearerChallenge, MCP_PROTOCOL_VERSION};
+use crate::connectors::CONNECTOR_ANSWER_MAX_MIB;
+
+/// Maximum wire size accepted for one HTTP JSON-RPC or SSE MCP response (12 MiB so a full 10 MiB
+/// answer text inside JSON-RPC framing fits cleanly while runaway bodies fail fast).
+const MAX_HTTP_RESPONSE_BYTES: usize = 12 * 1024 * 1024;
+
+fn answer_too_large_message(server: &str) -> String {
+    format!(
+        "{server}'s answer is larger than Ghostex's {CONNECTOR_ANSWER_MAX_MIB} MiB limit for one connector answer. Ask for fewer items or a smaller range."
+    )
+}
 
 /// Versions the SDK accepts back from `initialize` (`SUPPORTED_PROTOCOL_VERSIONS`).
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &[
@@ -133,8 +144,16 @@ fn read_response(server: &str, mut response: Response<Body>, id: u64) -> Result<
     }
     let text = response
         .body_mut()
+        .with_config()
+        .limit(MAX_HTTP_RESPONSE_BYTES as u64)
         .read_to_string()
-        .map_err(|error| McpError::Failed(format!("{server}'s answer broke off: {error}")))?;
+        .map_err(|error| {
+            if matches!(error, ureq::Error::BodyExceedsLimit(_)) {
+                McpError::Failed(answer_too_large_message(server))
+            } else {
+                McpError::Failed(format!("{server}'s answer broke off: {error}"))
+            }
+        })?;
     let value: Value = serde_json::from_str(&text)
         .map_err(|_| McpError::Failed(format!("{server} sent an unreadable answer.")))?;
     let messages = match value {
@@ -173,7 +192,22 @@ fn take_matching_response(
 /// SSE framing: `data:` lines join with newlines, a blank line ends the event, `:` lines are
 /// comments. Only `message` events (or unnamed ones) carry JSON-RPC.
 fn read_sse_response(server: &str, response: Response<Body>, id: u64) -> Result<Value, McpError> {
-    let mut reader = BufReader::new(response.into_body().into_reader());
+    read_sse_from_reader(
+        server,
+        response.into_body().into_reader(),
+        id,
+        MAX_HTTP_RESPONSE_BYTES,
+    )
+}
+
+fn read_sse_from_reader<R: Read>(
+    server: &str,
+    reader: R,
+    id: u64,
+    max_bytes: usize,
+) -> Result<Value, McpError> {
+    let mut reader = BufReader::new(reader.take((max_bytes as u64).saturating_add(1)));
+    let mut total_read: usize = 0;
     let mut data = String::new();
     let mut event = String::new();
     let mut line = String::new();
@@ -182,6 +216,10 @@ fn read_sse_response(server: &str, response: Response<Body>, id: u64) -> Result<
         let read = reader
             .read_line(&mut line)
             .map_err(|error| McpError::Failed(format!("{server}'s answer broke off: {error}")))?;
+        total_read = total_read.saturating_add(read);
+        if total_read > max_bytes {
+            return Err(McpError::Failed(answer_too_large_message(server)));
+        }
         let ended = read == 0;
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if ended || trimmed.is_empty() {
@@ -295,4 +333,22 @@ pub(crate) fn initialize(
         Duration::from_secs(30),
     )?;
     Ok(session)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sse_response_refuses_bodies_over_limit_with_clear_message() {
+        let big_event = format!(
+            "data: {{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"text\":\"{}\"}}}}\n\n",
+            "x".repeat(4096)
+        );
+        let error = read_sse_from_reader("TestMCP", big_event.as_bytes(), 1, 1024)
+            .expect_err("oversized SSE must fail");
+        let message = error.message();
+        assert!(message.contains("TestMCP"));
+        assert!(message.contains("10 MiB"));
+    }
 }

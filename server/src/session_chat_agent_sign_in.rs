@@ -6,9 +6,9 @@
 //! User: "how tf do i login here now? please for native chat we need to be able to login from ghostex!" (a Native Antigravity chat ended on "Native session open failed: Authentication required"). A chat whose agent (Claude Code, Codex, Cursor, Antigravity) isn't signed in on the computer's own login says so and offers Sign in, which runs the agent's own sign-in (`claude auth login`, `codex login`, `cursor-agent login`, `agy acp --login`) on the computer. The card then waits ("Finish signing in", with Cancel); once the agent's status read says signed in, the chat restarts by itself and the held message goes out; Cancel, a failed sign-in or 15 minutes end it on "Sign-in didn't finish" with Try again. Q212 ("Build the sign-in card as shown, on the computer and the phone?"): "Build it", on the desktop and the phone. Q213 ("After you sign in, send the failed Claude or Codex message again by itself?"): "Yes, once": a Native Claude or Codex message that failed because the agent was signed out goes out again once after the sign-in. Chats on a saved account keep Reconnect (session_chat_account_sign_in.rs), and hub chats keep their card.
 //!
 //! CDXC:AgentProviders 2026-12-08 DECISION:
-//! User (Q916): "we must have this card for logining in to all the agent chats we offer thro acp ... please do test showing this card when not logged in". Every Native agent that isn't signed in shows the card. Grok Build signs in from it too (`grok login`, read with `grok models`: "You are not authenticated."). Agents with no sign-in Ghostex can run on the computer (Pi Agent and OMP sign in with `/login` in their own app, OpenCode with `opencode auth login`; Hermes Agent, Kiro CLI, fx and Muse Code with no command checked) get the card without Sign in: it says what to run, offers Open terminal while the chat's terminal is at its prompt, and Try again restarts the chat (`ACTION_RETRY`). A Terminal-based Claude Code on its login method screen on the computer's own login gets the card with Sign in too, its text style picker is answered with the default (Q920), and a message sent meanwhile waits (session_chat_queue_runtime/send.rs).
+//! User (Q916): "we must have this card for logining in to all the agent chats we offer thro acp ... please do test showing this card when not logged in". Every Native agent that isn't signed in shows the card. Grok Build signs in from it too (`grok login`, read with `grok models`: "You are not authenticated."). Agents with no sign-in Ghostex can follow by itself (Pi Agent, OMP, OpenCode, Hermes Agent, Kiro CLI, fx and Muse Code) get the card with a Sign in that runs the agent's own sign-in command in a new terminal of the project (`ACTION_OPEN_TERMINAL`), and Try again restarts the chat (`ACTION_RETRY`). Until 2026-12-27 that card only said what to type in a terminal, a dead end for people who never open one. A Terminal-based Claude Code on its login method screen on the computer's own login gets the card with Sign in too, its text style picker is answered with the default (Q920), and a message sent meanwhile waits (session_chat_queue_runtime/send.rs).
 //! WHY: ACP's own `authenticate` was not used: one sign-in path for every agent, whose status read is also the "signed in now, restart" signal, with a page link, Cancel and a time limit gxserver controls.
-//! SEE-ALSO: agent_sign_in.rs (`chat_start`, `chat_progress`), session_chat_account_sign_in.rs (`enrich_notice` calls `decorate`), session_chat_agent_restart.rs (the `agentSignIn` / `agentSignInCancel` answers, the held restart), acp/driver_codex.rs (`codex_signed_out`), packages/gx-chat-core/src/questions/sign_in.rs (the card per device), apps/desktop/src/app/native_chat/notice.rs, apps/mobile/app/src/chat/native/cards/NoticeCard.tsx.
+//! SEE-ALSO: agent_sign_in.rs (`chat_start`, `chat_progress`), session_chat_account_sign_in.rs (`enrich_notice` calls `decorate`), session_chat_agent_restart.rs (the `agentSignIn` / `agentSignInCancel` answers, the held restart), acp/driver_codex/errors.rs (`codex_signed_out`), packages/gx-chat-core/src/questions/sign_in.rs (the card per device), apps/desktop/src/app/native_chat/notice.rs, apps/mobile/app/src/chat/native/cards/NoticeCard.tsx.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -37,6 +37,11 @@ pub(crate) const ACTION_CANCEL: &str = "agentSignInCancel";
 /// user signed in on the computer. A `restartAgent` answer, which every chat client sends with
 /// the action's id.
 pub(crate) const ACTION_RETRY: &str = "agentSignInRetry";
+/// Sign in on that same card: the agent's own sign-in command in a new terminal of the chat's
+/// project. A client on a chat core from 2026-12-27 opens the terminal itself, as Run in terminal
+/// on a code block does (packages/gx-chat-core/src/questions/sign_in.rs `terminal_command`); an
+/// older one sends this `restartAgent` answer and [`open_terminal`] makes it.
+pub(crate) const ACTION_OPEN_TERMINAL: &str = "agentSignInOpenTerminal";
 /// "Sign in another way" on a waiting Codex code sign-in: its usual sign-in instead, finished by
 /// pasting the last page's address (agent_sign_in_address.rs, Q1438). A `restartAgent` answer.
 pub(crate) const ACTION_OTHER_WAY: &str = "agentSignInOtherWay";
@@ -178,10 +183,11 @@ pub(crate) fn forget_sent(project_id: &str, session_id: &str) {
 }
 
 /// The agent whose own sign-in this chat's card can run, by its sign-in id (agent_sign_in.rs), or
-/// `None`: a chat on a saved account or a hub signs in from Settings > Accounts, and other agents
-/// have no sign-in command.
-fn sign_in_agent(
+/// `None`: a chat bound to a saved account (or removed saved account) or a hub signs in from
+/// Settings > Accounts, and other agents have no sign-in command.
+fn sign_in_agent_in(
     repository: &DomainRepository<'_>,
+    home: &std::path::Path,
     project: &Value,
     session: &Value,
 ) -> Option<&'static str> {
@@ -190,23 +196,30 @@ fn sign_in_agent(
         // A Native chat in Antigravity's private profile signs in on its own Settings row.
         "antigravity" if private_profile(session) => return None,
         "antigravity" => return Some("antigravity"),
-        "grok" => return Some("grok"),
+        // Signed in from its own card unless the chat runs on an account of Settings > Accounts.
+        "grok" => crate::accounts::model::Provider::Grok,
         "claude" => crate::accounts::model::Provider::Claude,
         "codex" => crate::accounts::model::Provider::Codex,
         _ => return None,
     };
-    let on_hub = session["runtimeSettings"]["accountId"]
+    let has_account_id = session["runtimeSettings"]["accountId"]
         .as_str()
-        .is_some_and(|id| id.starts_with(crate::accounts::hub::launch::ACCOUNT_PREFIX));
-    if on_hub
-        || crate::session_chat_account_sign_in::session_account(repository.db, provider, session)
-            .is_some()
+        .is_some_and(|id| !id.is_empty());
+    if has_account_id
+        || crate::session_chat_account_sign_in::session_account_in(
+            repository.db,
+            provider,
+            session,
+            home,
+        )
+        .is_some()
     {
         return None;
     }
     Some(match provider {
         crate::accounts::model::Provider::Claude => "claude",
         crate::accounts::model::Provider::Codex => "codex",
+        crate::accounts::model::Provider::Grok => "grok",
     })
 }
 
@@ -221,20 +234,32 @@ fn private_profile(session: &Value) -> bool {
         )
 }
 
-/// A Native agent Ghostex can't sign in itself, by its family, with how its card says to sign it
-/// in (`None`: no command Ghostex has checked).
-fn manual_sign_in(family: &str) -> Option<Option<&'static str>> {
-    Some(match family {
-        // Their own message: "No API key found for the selected model. Use /login to log into a
-        // provider via OAuth or API key" (pi 1.8.0), "No model selected. Use /login, set an API
-        // key environment variable…" (omp 19.4.4). `pi auth login` needs a provider named.
-        "pi" => Some("Run pi in a terminal there and sign in with /login"),
-        "omp" => Some("Run omp in a terminal there and sign in with /login"),
-        // `opencode auth login`: "connect an integration" (opencode 2.4.5).
-        "opencode" => Some("Run opencode auth login in a terminal there"),
-        "hermes" | "kiro" | "fx" | "muse" => None,
+/// How a Native agent Ghostex can't follow through a sign-in is signed in.
+struct ManualSignIn {
+    /// What the card's Sign in runs in a terminal.
+    command: &'static str,
+    /// What the person does there, after "Sign in opens a terminal: ".
+    then: &'static str,
+}
+
+/// [`ManualSignIn`] of a Native agent Ghostex can't sign in itself, by its family.
+fn manual_sign_in(family: &str) -> Option<ManualSignIn> {
+    let (command, then) = match family {
+        // Its own message: "No API key found for the selected model. Use /login to log into a
+        // provider via OAuth or API key" (pi 1.8.0). `pi auth login` needs a provider named.
+        "pi" => ("pi", "type /login there"),
+        // Asks which provider (omp 19.4.4).
+        "omp" => ("omp login", "finish there"),
+        // "connect an integration" (opencode 2.4.5).
+        "opencode" => ("opencode auth login", "finish there"),
+        // From each agent's own docs, not run here. Hermes Agent signs in while picking a model.
+        "hermes" => ("hermes model", "pick a provider and sign in there"),
+        "kiro" => ("kiro-cli login", "finish there"),
+        "fx" => ("fx login", "finish there"),
+        "muse" => ("muse login", "finish there"),
         _ => return None,
-    })
+    };
+    Some(ManualSignIn { command, then })
 }
 
 /// The Native family of a chat whose card [`manual_sign_in`] words.
@@ -261,7 +286,18 @@ pub(crate) fn decorate(
     session_id: &str,
     notice: &mut SessionChatTerminalNotice,
 ) -> bool {
-    if claude_first_run(repository, project_id, session_id, notice) {
+    let home = crate::resume_lookup::home_dir();
+    decorate_in(repository, &home, project_id, session_id, notice)
+}
+
+pub(crate) fn decorate_in(
+    repository: &DomainRepository<'_>,
+    home: &std::path::Path,
+    project_id: &str,
+    session_id: &str,
+    notice: &mut SessionChatTerminalNotice,
+) -> bool {
+    if claude_first_run(repository, home, project_id, session_id, notice) {
         return true;
     }
     if notice.kind != SESSION_CHAT_NOTICE_LOGIN_EXPIRED
@@ -297,7 +333,7 @@ pub(crate) fn decorate(
     }) {
         return false;
     }
-    let Some(agent) = sign_in_agent(repository, &project, &session) else {
+    let Some(agent) = sign_in_agent_in(repository, home, &project, &session) else {
         if native {
             if let Some(family) = manual_family(&session) {
                 word_manual_card(notice, &family, startup.is_some());
@@ -349,6 +385,7 @@ fn current_wait(project_id: &str, session_id: &str) -> Option<Wait> {
 /// its default row (session_chat_claude_text_style.rs).
 fn claude_first_run(
     repository: &DomainRepository<'_>,
+    home: &std::path::Path,
     project_id: &str,
     session_id: &str,
     notice: &mut SessionChatTerminalNotice,
@@ -374,7 +411,7 @@ fn claude_first_run(
         return false;
     };
     if crate::acp::session_is_acp(&session)
-        || sign_in_agent(repository, &project, &session) != Some("claude")
+        || sign_in_agent_in(repository, home, &project, &session) != Some("claude")
     {
         return false;
     }
@@ -393,16 +430,15 @@ fn claude_first_run(
     true
 }
 
-/// The card of a Native agent Ghostex can't sign in itself ([`manual_sign_in`]): what to run on
-/// the computer, Try again to restart the chat once that's done, and Open terminal while the
-/// chat's own terminal is at its prompt (`never_started`: the agent didn't start).
+/// The card of a Native agent Ghostex can't sign in itself ([`manual_sign_in`]): Sign in runs the
+/// agent's sign-in in a terminal, and Try again restarts the chat once that's done
+/// (`never_started`: the agent didn't start).
 fn word_manual_card(notice: &mut SessionChatTerminalNotice, family: &str, never_started: bool) {
+    let Some(ManualSignIn { command, then }) = manual_sign_in(family) else {
+        return;
+    };
     let label = agent_label(family);
     let computer = crate::connected_computers::this_computer_name();
-    let how = manual_sign_in(family)
-        .flatten()
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("Sign in to {label} in a terminal there"));
     if never_started {
         notice.severity = SessionChatTerminalNoticeSeverity::Info;
         notice.title = format!("Sign in to {label}");
@@ -411,27 +447,26 @@ fn word_manual_card(notice: &mut SessionChatTerminalNotice, family: &str, never_
         notice.title = format!("{label} isn't signed in");
     }
     notice.detail = Some(format!(
-        "{label} isn't signed in on {computer}. {how}, then press Try again."
+        "{label} isn't signed in on {computer}. Sign in opens a terminal: {then}, then press Try again here."
     ));
-    let mut actions = vec![SessionChatTerminalNoticeAction {
-        id: ACTION_RETRY.to_string(),
-        label: "Try again".to_string(),
+    let action = |id: &str, label: &str| SessionChatTerminalNoticeAction {
+        id: id.to_string(),
+        label: label.to_string(),
         kind: SessionChatTerminalNoticeActionKind::RestartAgent,
         send: None,
-    }];
-    if never_started {
-        actions.push(SessionChatTerminalNoticeAction::switch_to_terminal(
-            "Open terminal",
-        ));
-    }
-    notice.actions = actions;
-    // `state` "manual": no sign-in runs from this card. Newer than the 11.2.1 phones, which read
-    // none of it.
+    };
+    notice.actions = vec![
+        action(ACTION_OPEN_TERMINAL, "Sign in"),
+        action(ACTION_RETRY, "Try again"),
+    ];
+    // `state` "manual": Ghostex can't tell when this sign-in ends, so the card waits for Try
+    // again. Newer than the 11.2.1 phones, which read none of it.
     notice.sign_in = Some(json!({
         "agent": label,
         "agentId": family,
         "state": "manual",
         "computerName": computer,
+        "command": command,
         "url": null,
         "signInId": null,
         "takesCode": false,
@@ -589,6 +624,14 @@ fn word_card(
             ("didntFinish", None)
         }
     };
+    // CDXC:AgentProviders 2027-01-01 DECISION: every sign-in says which account it is for (session_chat_sign_in_words.rs). This one is the computer's own login, which has no saved account to name and keeps whichever account the browser picks, so the card says that.
+    if matches!(state, "signedOut" | "waiting") {
+        if let Some(detail) = notice.detail.as_mut() {
+            detail.push_str(&format!(
+                " The account you pick is the one {label} uses on {computer}."
+            ));
+        }
+    }
     // `agentId`, `takesCode` and `signInId` are newer than the 11.2.1 phones, which read none of
     // them: the code box shows only where the chat core knows them (gx-chat-core
     // questions/sign_in.rs), and only for the sign-in `signInId` names.
@@ -656,6 +699,48 @@ pub(crate) fn frame_without_link(
     value.into()
 }
 
+/// Takes the owner's account and computer off a sign-in card, for a Collab guest: only the owner
+/// can sign in, and the card's words, its raw lines and `signIn` name both.
+pub(crate) fn hide_account_from_guest(result: &mut Map<String, Value>) {
+    let Some(notice) = result
+        .get_mut("terminalNotice")
+        .and_then(Value::as_object_mut)
+        .filter(|notice| notice.get("kind") == Some(&json!(SESSION_CHAT_NOTICE_LOGIN_EXPIRED)))
+    else {
+        return;
+    };
+    notice.insert("title".to_string(), json!("The agent is signed out"));
+    notice.insert(
+        "detail".to_string(),
+        json!("The owner of this chat has to sign in again."),
+    );
+    for field in ["details", "errorLines", "screenTail", "signIn"] {
+        notice.remove(field);
+    }
+    // Which saved account a button signs in: no guest can press it.
+    for action in notice
+        .get_mut("actions")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+    {
+        action.remove("accountId");
+    }
+}
+
+/// [`hide_account_from_guest`] for a chat frame on a guest's event socket.
+pub(crate) fn frame_for_guest(event: crate::events::EventPayload) -> crate::events::EventPayload {
+    if event["terminalNotice"]["kind"] != SESSION_CHAT_NOTICE_LOGIN_EXPIRED {
+        return event;
+    }
+    let mut value = (*event).clone();
+    if let Some(frame) = value.as_object_mut() {
+        hide_account_from_guest(frame);
+    }
+    value.into()
+}
+
 /// The project and session rows of a card's chat, and its sign-in agent.
 fn read_chat(
     state: &AppState,
@@ -670,7 +755,7 @@ fn read_chat(
     let project = repository
         .get_project(project_id)?
         .ok_or_else(|| invalid("This chat's project no longer exists."))?;
-    sign_in_agent(&repository, &project, &session)
+    sign_in_agent_in(&repository, &state.paths.home_dir, &project, &session)
         .ok_or_else(|| invalid("This chat signs in from Settings > Accounts, not from here."))
 }
 
@@ -697,6 +782,7 @@ fn shows_card(state: &AppState, project_id: &str, session_id: &str) -> bool {
 }
 
 /// Sign in and Try again on the card.
+#[crate::one_copy]
 pub(crate) async fn start(
     state: &AppState,
     params: &Map<String, Value>,
@@ -959,6 +1045,33 @@ pub(crate) async fn retry(
     Ok(())
 }
 
+/// Sign in on the card of an agent Ghostex can't sign in itself, from a client that doesn't open
+/// the terminal itself ([`ACTION_OPEN_TERMINAL`]).
+pub(crate) async fn open_terminal(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let target = crate::session_chat_send::resolve_session_chat_send_target(
+        state,
+        params,
+        ACTION_OPEN_TERMINAL,
+    )?;
+    let sign_in = manual_family(&target.session)
+        .and_then(|family| Some((manual_sign_in(&family)?, agent_label(&family))));
+    let Some((sign_in, label)) =
+        sign_in.filter(|_| shows_card(state, &target.project_id, &target.session_id))
+    else {
+        return Err(invalid("This chat isn't asking you to sign in."));
+    };
+    crate::shown_commands::run_in_project_terminal(
+        state,
+        &target.project_id,
+        &format!("Sign in to {label}"),
+        sign_in.command,
+    )
+    .await
+}
+
 /// Sign in on a terminal chat's sign-in card (Antigravity's menu): Enter on the agent's own
 /// sign-in menu, whose first row opens the browser sign-in on the computer. The menu is read now
 /// and again at the front of the send queue, right before the Enter is written.
@@ -1175,6 +1288,7 @@ fn chat_running(state: &AppState, project_id: &str, session_id: &str) -> bool {
 /// failed on the login goes out once more, after anything already held. A chat put
 /// to sleep or closed while it waited stays that way, and a message older than an hour stays
 /// unsent.
+#[crate::one_copy]
 async fn finish(
     state: &AppState,
     project_id: &str,
@@ -1207,6 +1321,20 @@ async fn finish(
     let restarted = crate::session_chat_queue_runtime::cycle_session(state, project_id, session_id)
         .await
         .is_ok();
+    if restarted && !retried {
+        let owned = state.clone();
+        let (p, s) = (project_id.to_string(), session_id.to_string());
+        let cleared = tokio::task::spawn_blocking(move || {
+            crate::accounts::login_expired::clear_hold(&owned, &p, &s)
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(false);
+        if cleared {
+            crate::session_chat_queue_runtime::kick_session_chat_queue();
+        }
+    }
     let resend = resend.filter(|sent| {
         restarted
             && sent.at.elapsed() < RESEND_WITHIN
@@ -1262,4 +1390,52 @@ async fn finish(
         ),
         &[],
     );
+}
+
+#[cfg(test)]
+mod guest_tests {
+    use super::*;
+
+    fn frame(kind: &str) -> Value {
+        json!({
+            "projectId": "P1",
+            "terminalNotice": {
+                "kind": kind,
+                "title": "Work is signed out",
+                "detail": "Claude Code's login for account 3 (work@example.com) on studio expired.",
+                "details": "work@example.com: login expired",
+                "errorLines": "work@example.com",
+                "screenTail": "work@example.com",
+                "signIn": { "agent": "Claude Code", "computerName": "studio" },
+                "actions": [{ "id": "reconnect", "accountId": "claude:hash-of-work" }],
+                "detectedAt": "2027-01-01T00:00:00.000Z",
+            },
+        })
+    }
+
+    #[test]
+    fn a_guest_reads_no_account_and_no_computer_on_a_sign_in_card() {
+        let event = frame(SESSION_CHAT_NOTICE_LOGIN_EXPIRED);
+        let mut read = event.as_object().cloned().unwrap();
+        hide_account_from_guest(&mut read);
+        let sent = frame_for_guest(event.into());
+        for seen in [&Value::Object(read), &*sent] {
+            let text = seen.to_string();
+            for secret in ["Work", "@", "account 3", "studio", "hash-of-work"] {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+            assert_eq!(seen["terminalNotice"]["title"], "The agent is signed out");
+            assert_eq!(
+                seen["terminalNotice"]["detail"],
+                "The owner of this chat has to sign in again."
+            );
+            assert_eq!(seen["projectId"], "P1");
+        }
+    }
+
+    #[test]
+    fn other_cards_reach_a_guest_unchanged() {
+        let event = frame("usageLimit");
+        assert_eq!(*frame_for_guest(event.clone().into()), event);
+    }
 }

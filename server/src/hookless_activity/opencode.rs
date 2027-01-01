@@ -490,7 +490,9 @@ pub(super) fn refresh(sessions: &[Value], enabled: bool) {
     let mut bound = HashMap::new();
     if enabled {
         for session in sessions {
-            if read_session_text(session, "agentId").as_deref() != Some("opencode") {
+            if !read_session_text(session, "agentId")
+                .is_some_and(|id| crate::opencode_turn_activity::runs_opencode(&id))
+            {
                 continue;
             }
             if let (Some(project_id), Some(session_id), Some(conversation)) = (

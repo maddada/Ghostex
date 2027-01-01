@@ -31,13 +31,13 @@ use crate::domain::DomainStateError;
 use crate::server::AppState;
 
 /// The saved Claude login `accountId` names.
-fn claude_account(
+pub(super) fn claude_account(
     state: &AppState,
     params: &Map<String, Value>,
 ) -> Result<SavedAccount, DomainStateError> {
     if !crate::agent_data_access::sign_ins_allowed() {
         return Err(DomainStateError::bad_request(
-            "Ghostex may not read agents' sign-ins (Settings > Permissions), so it can't check Claude logins.",
+            "Ghostex may not read agents' sign-ins (Settings > Agent Permissions), so it can't check Claude logins.",
         ));
     }
     let id = params

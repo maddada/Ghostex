@@ -284,7 +284,7 @@ pub fn detect_session_chat_selection(
 
 /// Build a chat notice for an ACP (Non-CLI) session when a fatal approval-profile reload error
 /// occurred or when Non-CLI mode skipped owner-configured extra flags/env from the agent's command.
-fn acp_terminal_notice(
+pub(crate) fn acp_terminal_notice(
     acp_state: Option<&Value>,
     session: Option<&Value>,
 ) -> Option<crate::session_chat_notice::SessionChatTerminalNotice> {
@@ -307,12 +307,10 @@ fn acp_terminal_notice(
                 "Approval change failed",
             )
             .with_detail(
-                "Could not reload the agent with the new approval level. Start a new chat or switch to Terminal.",
+                "The agent couldn't restart with the new approval level. Try again, or start a new chat.",
             )
             .with_details(Some(err.to_string()))
-            .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Switch to Terminal",
-            )])
+            .with_actions(vec![SessionChatTerminalNoticeAction::try_again()])
             .with_input_blocking(false),
         );
     }
@@ -337,9 +335,7 @@ fn acp_terminal_notice(
             )
             .with_detail(crate::acp::startup_error::signed_out_detail(agent_label))
             .with_details(Some(err.to_string()))
-            .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Terminal view",
-            )])
+            .with_actions(vec![SessionChatTerminalNoticeAction::try_again()])
             .with_input_blocking(false),
         );
     }
@@ -371,7 +367,21 @@ fn acp_terminal_notice(
             // error, since none of the words below were in it and the stream row's `rate_limit`
             // code never reached `code`. Recovery then retried it on the full account for hours
             // instead of switching. The words are now the ones the transcript scan calls a limit.
-            let (kind, title, detail) = if lower_code.contains("usagelimit")
+            // CDXC:SessionChat 2026-12-24 WHY:
+            // A reply a safety check stopped is no temporary error. As an `agentError` it was drawn twice, and account recovery sent "Continue the unfinished task" a few minutes later, past a stop only the user may answer (Q2705).
+            // Only these agents' errors are retried by account recovery, which acts on it.
+            let refused = matches!(family, "claude" | "openclaude" | "codex")
+                .then(|| crate::session_chat_notice::classify_refused_request(code, message))
+                .flatten();
+            let (kind, title, detail) = if lower_code
+                == ghostex_gx_chat_core::transcript::api_errors::REFUSAL_API_ERROR_CODE
+            {
+                (
+                    crate::session_chat_notice::SESSION_CHAT_NOTICE_API_REFUSAL,
+                    ghostex_gx_chat_core::transcript::api_errors::REFUSAL_TITLE.to_string(),
+                    ghostex_gx_chat_core::transcript::api_errors::REFUSAL_BODY.to_string(),
+                )
+            } else if lower_code.contains("usagelimit")
                 || lower_code.contains("rate_limit")
                 || lower_msg.contains("rate limit")
                 || crate::session_chat_notice_progress::usage_limit_error_message(message)
@@ -406,6 +416,23 @@ fn acp_terminal_notice(
                     "Temporary network or DNS error. Ghostex will back off retries automatically."
                         .to_string(),
                 )
+            } else if let Some(rejected) = crate::session_chat_notice::classify_input_rejected_error(
+                code,
+                message,
+                family,
+                agent_label,
+            ) {
+                (
+                    crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED,
+                    rejected.title,
+                    rejected.detail,
+                )
+            } else if refused.is_some_and(crate::session_chat_notice::RefusedRequest::chat_full) {
+                (
+                    crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,
+                    crate::session_chat_notice::CHAT_FULL_TITLE.to_string(),
+                    "Compact it to go on, or start a new chat.".to_string(),
+                )
             } else {
                 (
                     crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,
@@ -413,6 +440,13 @@ fn acp_terminal_notice(
                     "The last request failed. Try sending again, or pick a different model."
                         .to_string(),
                 )
+            };
+            let actions = if kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+                && crate::session_chat_notice::family_supports_input_rejected_rewind(family)
+            {
+                vec![SessionChatTerminalNoticeAction::rewind_last_message()]
+            } else {
+                Vec::new()
             };
             return Some(
                 SessionChatTerminalNotice::new(
@@ -423,35 +457,26 @@ fn acp_terminal_notice(
                 )
                 .with_detail(detail)
                 .with_details(Some(message.to_string()))
+                .with_refused(refused.filter(|_| {
+                    kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR
+                }))
+                .with_actions(actions)
                 .with_input_blocking(false),
             );
         }
     }
 
-    if let Some(ext_url) = acp_state
-        .and_then(|s| s.get("externalFormUrl"))
-        .and_then(Value::as_str)
-    {
-        let detail = if ext_url.trim().is_empty() {
-            "This form includes an external sign-in step. Switch to Terminal to finish it."
-                .to_string()
-        } else {
-            format!(
-                "It includes a sign-in step: open {}, then switch to Terminal to finish the form.",
-                ext_url.trim()
-            )
-        };
+    if session.is_some_and(crate::accounts::long_token::night_cover::still_signed_out) {
+        let agent_label = crate::acp::startup_error::agent_label("claude");
         return Some(
             SessionChatTerminalNotice::new(
-                crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,
-                SessionChatTerminalNoticeSeverity::Warning,
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+                SessionChatTerminalNoticeSeverity::Error,
                 SessionChatTerminalNoticeSource::Watchdog,
-                "Complete this OpenCode form",
+                crate::acp::startup_error::signed_out_title(agent_label),
             )
-            .with_detail(detail)
-            .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Switch to Terminal",
-            )])
+            .with_detail(crate::acp::startup_error::signed_out_detail(agent_label))
+            .with_actions(vec![SessionChatTerminalNoticeAction::try_again()])
             .with_input_blocking(false),
         );
     }
@@ -505,11 +530,11 @@ fn acp_terminal_notice(
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| acp_family_for_session(None, session));
-    // Antigravity ends a turn Google refused with "verify this account" like any other; its
-    // session database says so (session_chat_antigravity_turn_error.rs).
+    // Antigravity ends a turn that hit a usage limit, or that Google refused with "verify this
+    // account", like any other; its session database says so (session_chat_antigravity_turn_error.rs).
     if crate::acp::canonical_native_family(&family) == Some("antigravity") {
         if let Some(notice) =
-            session.and_then(crate::session_chat_antigravity_turn_error::verification_notice)
+            session.and_then(crate::session_chat_antigravity_turn_error::failed_turn_notice)
         {
             return Some(notice);
         }
@@ -524,28 +549,22 @@ fn acp_terminal_notice(
     // Antigravity bills a conversation run by a custom agent (`--agent <name>`) at about 4 times
     // the usual quota (google-antigravity/antigravity-cli#1890, closed as intended). When Native
     // skipped `--agent` from an Antigravity command, the card does not offer Terminal, which would
-    // run it at that cost, and points to AGENTS.md, GEMINI.md or a skill instead. Other flags and
-    // agents keep the Switch to Terminal card. SEE-ALSO: the Command field's warning dot in
+    // run it at that cost, and points to AGENTS.md, GEMINI.md or a skill instead. SEE-ALSO: the
+    // Command field's warning dot in
     // apps/desktop/src/app/window/settings_modal/tabs/agents/panel.rs.
+    // CDXC:AgentProviders 2026-12-27 WHY: the card for other flags and agents offered Switch to
+    // Terminal, which no Native chat's card does any more (agents in the terminal are hidden for
+    // most people). It says where the flags are instead.
     let antigravity_agent_flag = crate::acp::canonical_native_family(&family)
         == Some("antigravity")
         && ignored
             .split_whitespace()
             .any(|token| token == "--agent" || token.starts_with("--agent="));
-    let (detail, mut actions) = if antigravity_agent_flag {
-        (
-            "Antigravity bills custom agents (--agent) at about 4x the usual quota, so Native mode left it out. Put your instructions in AGENTS.md, GEMINI.md or a skill instead.",
-            Vec::new(),
-        )
+    let detail = if antigravity_agent_flag {
+        "Antigravity bills custom agents (--agent) at about 4x the usual quota, so Native mode left it out. Put your instructions in AGENTS.md, GEMINI.md or a skill instead."
     } else {
-        (
-            "Native mode skipped extra flags or environment settings from this agent's command. Switch to Terminal if you need them.",
-            vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Switch to Terminal",
-            )],
-        )
+        "This chat runs without the extra flags or environment settings in this agent's command. You can change the command in Settings > Agents."
     };
-    actions.push(crate::acp::ignored_flags::never_show_action());
     let mut notice = SessionChatTerminalNotice::new(
         "nonCliIgnoredCommand",
         SessionChatTerminalNoticeSeverity::Info,
@@ -554,7 +573,7 @@ fn acp_terminal_notice(
     )
     .with_detail(detail)
     .with_details(Some(ignored))
-    .with_actions(actions)
+    .with_actions(vec![crate::acp::ignored_flags::never_show_action()])
     .with_input_blocking(false);
     if let Some(created_at) = session
         .and_then(|s| s.get("createdAt"))
@@ -672,6 +691,9 @@ pub(super) fn acp_family_for_session(agent_id: Option<&str>, session: Option<&Va
         .filter(|s| !s.trim().is_empty())
         .or_else(|| agent_id.filter(|s| !s.trim().is_empty()))
         .unwrap_or("antigravity");
+    if let Some(family) = ghostex_gx_protocol::agent_presets::preset_agent_family(raw) {
+        return family.to_string();
+    }
     let lower = raw.trim().to_ascii_lowercase();
     if lower.contains("claude") {
         return "claude".to_string();
@@ -1001,6 +1023,17 @@ pub fn detect_session_chat_terminal_state(
             let status = pi_sel.as_ref().and_then(|s| s.pi_status.clone());
             let ctx = pi_sel.and_then(|s| s.context_usage);
             (catalog, status, ctx)
+        } else if family == "grok" {
+            (
+                acp_state
+                    .get("availableModels")
+                    .and_then(Value::as_array)
+                    .and_then(|models| {
+                        crate::acp::driver_grok::grok_catalog_with_context_windows(models)
+                    }),
+                None,
+                None,
+            )
         } else {
             (
                 acp_state
@@ -1050,7 +1083,12 @@ pub fn detect_session_chat_terminal_state(
                 .map(str::to_string)
                 // A Claude started while Suggested prompts was on still sends guesses: none show
                 // once it is off (claude_prompt_suggestions.rs).
-                .filter(|_| crate::agents::claude_prompt_suggestions::enabled()),
+                .filter(|_| {
+                    crate::agents::claude_prompt_suggestions::enabled()
+                        && !session_row.as_ref().is_some_and(|session| {
+                            crate::coordinators::is_worker_session(repository.db, session)
+                        })
+                }),
             ..SessionChatDetectedSelection::default()
         };
         let options = Some(SessionChatDetectedOptions::new(selection));
@@ -1058,6 +1096,9 @@ pub fn detect_session_chat_terminal_state(
         let mut notice = acp_terminal_notice(Some(&acp_state), session_row.as_ref());
         if let Some(notice) = notice.as_mut() {
             crate::session_chat_account_sign_in::enrich_notice(
+                repository, project_id, session_id, notice,
+            );
+            crate::accounts::refused_request::enrich_notice(
                 repository, project_id, session_id, notice,
             );
         }
@@ -1124,6 +1165,9 @@ pub fn detect_session_chat_terminal_state(
                     "codex" => crate::session_details::read_codex_running_background_tasks(session),
                     _ => Vec::new(),
                 };
+                if !tasks.is_empty() && !crate::session_details::agent_job_runs(session) {
+                    tasks.clear();
+                }
                 if !tasks.is_empty() {
                     let count = tasks.len() as u64;
                     let (stoppable, stop_unsupported_reason) =
@@ -1362,7 +1406,7 @@ pub fn detect_session_chat_terminal_state(
                 ),
                 _ => None,
             };
-            // The host reports the chat's size itself once its channel is up (acp/driver_claude.rs).
+            // The host reports the chat's size itself once its channel is up (acp/driver_claude/).
             let context_usage = (family == "claude")
                 .then(|| {
                     let runtime = |key: &str| session["runtimeSettings"][key].as_str();
@@ -1393,10 +1437,16 @@ pub fn detect_session_chat_terminal_state(
             let mut detection = SessionChatTerminalDetection::default();
             detection.options = options;
             let mut startup_failed = false;
+            let message_waits = || {
+                crate::session_chat_start_failure::message_waits(repository, project_id, session_id)
+            };
             let mut notice =
                 if let Some(err) = crate::acp::startup_error::get(project_id, session_id) {
                     startup_failed = true;
-                    Some(crate::acp::startup_error::startup_error_notice(&err))
+                    Some(crate::acp::startup_error::startup_error_notice(
+                        &err,
+                        message_waits(),
+                    ))
                 } else {
                     acp_terminal_notice(None, Some(&session)).or_else(|| {
                         // CDXC:AgentProviders 2026-12-04 WHY: GitHub #1145: this read
@@ -1419,15 +1469,25 @@ pub fn detect_session_chat_terminal_state(
                             )
                         });
                         let found = on_screen.or_else(|| {
-                            crate::acp::startup_error::never_started(project_id, session_id)
-                                .map(|err| crate::acp::startup_error::startup_error_notice(&err))
+                            crate::acp::startup_error::never_started(project_id, session_id).map(
+                                |err| {
+                                    crate::acp::startup_error::startup_error_notice(
+                                        &err,
+                                        message_waits(),
+                                    )
+                                },
+                            )
                         })?;
                         startup_failed = true;
                         Some(found)
                     })
                 };
+            crate::accounts::removed_account::sync_session_if_bound(repository, None, &session);
             if let Some(notice) = notice.as_mut() {
                 crate::session_chat_account_sign_in::enrich_notice(
+                    repository, project_id, session_id, notice,
+                );
+                crate::accounts::refused_request::enrich_notice(
                     repository, project_id, session_id, notice,
                 );
             }
@@ -1639,11 +1699,18 @@ pub fn detect_session_chat_terminal_state(
     if agent == Some(SessionChatOptionAgent::Hermes) {
         crate::hermes_gateway::enrich_notice(repository, project_id, session_id, &mut notice);
     }
+    if matches!(
+        agent,
+        Some(SessionChatOptionAgent::Claude | SessionChatOptionAgent::Codex)
+    ) {
+        crate::accounts::removed_account::sync_session_from_db(repository, project_id, session_id);
+    }
     if let Some(notice) = notice.as_mut() {
         crate::session_chat_codex_lock::enrich_notice(repository, project_id, session_id, notice);
         crate::session_chat_account_sign_in::enrich_notice(
             repository, project_id, session_id, notice,
         );
+        crate::accounts::refused_request::enrich_notice(repository, project_id, session_id, notice);
     }
     if let (Some(notice), Some(styled)) = (notice.as_mut(), styled_screen.as_deref()) {
         crate::session_chat_claude_panel::enrich_claude_panel_notice(
@@ -1801,9 +1868,18 @@ pub fn detect_session_chat_terminal_state(
             .get_session(project_id, session_id)
             .ok()
             .flatten()
-            .filter(|s| s.get("lifecycleState").and_then(Value::as_str) == Some("running"))
+            .filter(|s| {
+                s.get("lifecycleState").and_then(Value::as_str) == Some("running")
+                    && crate::presentation::presentation_activity(
+                        s,
+                        &crate::presentation::now_iso(),
+                    ) != "working"
+            })
         {
-            let tasks = crate::session_details::read_codex_running_background_tasks(&session);
+            let mut tasks = crate::session_details::read_codex_running_background_tasks(&session);
+            if !tasks.is_empty() && !crate::session_details::agent_job_runs(&session) {
+                tasks.clear();
+            }
             if !tasks.is_empty() {
                 let count = tasks.len() as u64;
                 let (stoppable, stop_unsupported_reason) =
@@ -2024,4 +2100,117 @@ fn with_checkout_status(
     });
     options.selection.checkout_status = Some(status);
     Some(options)
+}
+
+#[cfg(test)]
+mod neon_hub_tests {
+    use super::*;
+
+    #[test]
+    fn a_native_neon_hub_that_is_still_starting_reads_as_opencode() {
+        // Its host has not written `acpFamily` yet.
+        let session = json!({ "agentId": "neon-hub" });
+        assert_eq!(acp_family_for_session(None, Some(&session)), "opencode");
+    }
+
+    #[test]
+    fn native_codex_rejected_input_emits_non_retryable_input_rejected_notice() {
+        let raw = r#"{"error":{"message":"User subscription sharing supports text, image, and file input. Remove unsupported content or use an API key instead.","type":"invalid_request_error","param":"input","code":"subscription_sharing_unsupported_capability"}}"#;
+        let state = json!({
+            "family": "codex",
+            "lastError": {
+                "code": "badRequest",
+                "message": raw,
+            }
+        });
+        let notice = acp_terminal_notice(Some(&state), None).expect("notice should be emitted");
+        assert_eq!(
+            notice.kind,
+            crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+        );
+        assert_eq!(notice.title, "Codex rejected an input");
+        assert!(notice
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("User subscription sharing supports text, image, and file input."));
+        assert_eq!(notice.details.as_deref(), Some(raw));
+        assert!(!notice.blocks_input());
+        assert!(notice.blocks_queued_delivery());
+        assert!(!crate::accounts::recovery::retryable(&notice));
+        assert_eq!(
+            notice
+                .actions
+                .first()
+                .map(|a| (a.id.as_str(), a.label.as_str())),
+            Some((
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE,
+                "Rewind last message",
+            ))
+        );
+
+        let antigravity = json!({
+            "family": "antigravity",
+            "lastError": {
+                "code": "badRequest",
+                "message": "The audio input is too long.",
+            }
+        });
+        let ag_notice = acp_terminal_notice(Some(&antigravity), None).expect("antigravity notice");
+        assert_eq!(
+            ag_notice.kind,
+            crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+        );
+        assert!(
+            ag_notice.actions.is_empty(),
+            "non-rewindable agents must not offer Rewind last message"
+        );
+    }
+
+    #[test]
+    fn native_passing_errors_stay_retryable_even_when_text_mentions_audio_or_input() {
+        let cases = [
+            json!({
+                "family": "claude",
+                "lastError": {
+                    "code": "server_error",
+                    "message": "API Error: 503 Service Unavailable: audio input is not available right now, please retry",
+                }
+            }),
+            json!({
+                "family": "codex",
+                "lastError": {
+                    "code": "serverOverloaded",
+                    "message": "502 Bad Gateway: upstream returned invalid frame while streaming input_audio",
+                }
+            }),
+            json!({
+                "family": "codex",
+                "lastError": {
+                    "code": "other",
+                    "message": "HTTP 429 Too Many Requests: audio input is not available on your current quota tier",
+                }
+            }),
+            json!({
+                "family": "codex",
+                "lastError": {
+                    "code": "contextWindowExceeded",
+                    "message": "{\"error\":{\"message\":\"Your input exceeds the context window of this model.\",\"type\":\"invalid_request_error\",\"param\":\"input\",\"code\":\"context_length_exceeded\"}}",
+                }
+            }),
+        ];
+        for state in cases {
+            let notice = acp_terminal_notice(Some(&state), None).expect("notice should be emitted");
+            assert_ne!(
+                notice.kind,
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED,
+                "passing error must never classify as inputRejected: {state}"
+            );
+            assert!(
+                crate::accounts::recovery::retryable(&notice),
+                "passing error must stay retryable: {state} -> kind={}",
+                notice.kind
+            );
+        }
+    }
 }

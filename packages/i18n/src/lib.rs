@@ -15,7 +15,7 @@
 //! CDXC:Languages 2026-12-03 DECISION:
 //! The user picked "English until you pick one" (Q5831) over following the system's language:
 //! Ghostex starts in English whatever the computer's language is, and changes only when the
-//! Language row in Settings > Experience says so ("settings only", Q5830: no prompt offers a
+//! Language row in Settings > General says so ("settings only", Q5830: no prompt offers a
 //! language). So [`Language::from_setting`] never looks at the system.
 //!
 //! CDXC:Languages 2026-12-03 DECISION:
@@ -30,9 +30,14 @@
 //! it here with [`install_table`]. Until then, and for any line the file lacks, the words stay in
 //! English. The readable sources stay in `locales/<code>.json` (English to translation) for the
 //! translators; tooling/i18n/build-language-files.mjs turns them into the published files.
+pub mod clock;
+mod sent;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{PoisonError, RwLock};
+
+pub use sent::{tr_sent, tr_sent_with};
 
 /// The settings key the language is saved under (a code from [`Language::code`]).
 pub const SETTING_KEY: &str = "language";

@@ -11,10 +11,13 @@ use super::updates_menu_rows::{
     UPDATES_MENU_HEADER_HEIGHT, updates_menu_header, updates_menu_item_row,
     updates_menu_update_all_row,
 };
+use crate::app::actions::*;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::titlebar_panels::*;
 
 /// The list shows this many items; Open Updates… shows the rest.
 const MAX_ROWS: usize = 8;
@@ -112,15 +115,24 @@ pub(crate) fn build_gpui_titlebar_updates_popup_menu(
     )
 }
 
+/// A newer Ghostex for this computer, which nothing has started to install yet.
+fn is_new_ghostex(item: &Value) -> bool {
+    item["id"] == "app" && item["state"] == "available"
+}
+
 impl GhostexGpuiApp {
-    /// The update button's click: the Updates list while anything counts, else (only the app's
-    /// own update is known, before gxserver's list arrived) the Ghostex update dialog.
+    /// The update button's click: the Updates list, or the Ghostex update window while a new
+    /// Ghostex is all there is (also before gxserver's list arrived).
+    ///
+    /// CDXC:Updates 2026-12-30 DECISION:
+    /// User: "i want the update button to show the same notice we see in what's new not the full changelog this is to entice people to upgrade basically". So the button opens the update window, whose notice that is, when only Ghostex has an update, and Ghostex's row in the list opens it when others wait too. Before, the row installed at once and nobody saw what the new version brings. Update all still installs without asking, and a failed update's row still tries again.
     pub(crate) fn toggle_gpui_titlebar_updates_menu(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.updates_badge_items().is_empty() {
+        let items = self.updates_badge_items();
+        if items.iter().all(is_new_ghostex) {
             self.check_for_gpui_updates_from_any_window(window, cx);
             return;
         }
@@ -169,7 +181,8 @@ impl GhostexGpuiApp {
         self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, window, cx);
     }
 
-    /// An item row of the Updates list: runs (or retries) its update while the list stays open,
+    /// An item row of the Updates list: Ghostex's own opens the update window; any other runs (or
+    /// retries) its update while the list stays open,
     /// or opens Settings > Updates when only the page can finish it (Needs you, a manual update).
     pub(crate) fn run_gpui_titlebar_update_item(
         &mut self,
@@ -184,6 +197,14 @@ impl GhostexGpuiApp {
         let Some(item) = item else {
             return;
         };
+        if is_new_ghostex(&item) {
+            // Deferred, as below.
+            self.defer_in_main_window(cx, |app, window, cx| {
+                app.close_gpui_titlebar_popup(Some(GpuiTitlebarPopupKind::Updates), window, cx);
+                app.open_app_update_window(cx);
+            });
+            return;
+        }
         // A password update's row opens its terminal, also while it waits (which brings it back).
         if crate::app::updates::is_password_update(&item) {
             self.install_updates(vec![id.to_string()], cx);

@@ -30,7 +30,7 @@ Usage:
   gx theme history [--json]
 
 list     The themes of Settings > Themes, in its order: Default (Ghostex's own look),
-         the art themes (Orchid Dusk, Moonwater, Polar Night, Glasshouse, Red
+         the art themes (Orchid Dusk, Moss Garden, Moonwater, Polar Night, Glasshouse, Red
          Earth, Deep Current, Night Garden, Nocturne Canyon), the light art themes (Morning
          Tide, Sage Hill, Lilac Hour, Rice Paper), then the agent-made looks. Each
          line shows the backgrounds it has and the one it starts with. The applied
@@ -54,8 +54,8 @@ background image <path>
          into Ghostex's folder and shows it behind the window as Your image
          (dark mode, or light mode with --light), as one change Undo puts back.
 read     The themes, then every look setting on the Settings > Interface
-         pages, grouped, with its current value and what it does, and
-         anything the current look makes hard to read.
+         pages and Settings > Terminal, grouped, with its current value and
+         what it does, and anything the current look makes hard to read.
 set      Changes one or more look settings or theme colours as one change, saved
          at once in the running app. Values are read as `ghostex settings set`
          reads them.
@@ -750,6 +750,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         print!("{THEME_HELP}");
         return Ok(());
     }
+    super::computers::refuse_other_computer(&args, "ghostex theme")?;
     let rest = &parsed.rest;
     let verb = rest.first().map(String::as_str).unwrap_or("read");
     let tail = rest.get(1..).unwrap_or_default();

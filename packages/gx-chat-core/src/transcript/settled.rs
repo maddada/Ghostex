@@ -25,8 +25,7 @@
 //!    seam, no result joins a call across it (`late_results.rs`), and no id is on both sides.
 //!  * The rows: a settled turn is built again when a row of it drawn as a placeholder is projected
 //!    now or falls in the eager tail, when its Q-tags read new states, when its loaded work
-//!    changed, when a name or delivery its agent-message cards looked up reads differently, and
-//!    (summary mode) when the turn whose reply opens as the newest moves into or out of it.
+//!    changed, and when a name or delivery its agent-message cards looked up reads differently.
 //!  * The scans that read the list in arrival order (forms, answers, askers) are kept per row and
 //!    merged in that order.
 //!  * The call an approval waits on is searched for in the rows after the prefix, then in the
@@ -44,6 +43,7 @@ use crate::document::TranscriptItem;
 use crate::extras::minimap::minimap_rows;
 use crate::extras::minimap_rail::MinimapMarkerRow;
 use crate::state::{ChatContext, ChatState, TranscriptViewState, EAGER_TAIL_ITEMS};
+use crate::transcript::api_errors::open_failure;
 use crate::transcript::foreign::{is_working, order_cmp, order_key};
 use crate::transcript::line_breaks::AgentLineBreaks;
 use crate::transcript::open_questions::{
@@ -52,8 +52,8 @@ use crate::transcript::open_questions::{
 };
 use crate::transcript::page_answers::{page_answers_in, PageAnswers};
 use crate::transcript::presentation::{
-    build_items, drop_hidden_rows, hide_running_work, item_index, line_breaks, Builder, Projection,
-    ProjectionCache, ProjectionScope,
+    build_items, draw_scope_tries, drop_hidden_rows, hide_running_work, item_index, line_breaks,
+    Builder, Projection, ProjectionCache, ProjectionScope,
 };
 use crate::transcript::question_forms::{form_entries, mark_resent, redone_forms, QuestionForm};
 use crate::transcript::sent_message::{
@@ -69,7 +69,8 @@ use crate::transcript::transcript::{
 /// What the prefix was projected under. Any change and it is settled again.
 #[derive(Clone, Debug, PartialEq)]
 struct SettledKey {
-    summary: bool,
+    /// Named in the line of a failed call's tries (`api_error_tries.rs`).
+    agent: String,
     line_breaks: AgentLineBreaks,
     agent_path: String,
     working_directory: Option<String>,
@@ -82,8 +83,6 @@ struct SettledKey {
     /// Sent quote pills turned back into their plain quotes (Expand text, `quote_pills.rs`); the
     /// list only grows, so its length tells a change.
     expanded_quotes: usize,
-    /// A coordinator's chat leaves Ghostex's own prompts out (`internal_wake.rs`).
-    coordinator: bool,
 }
 
 /// What one row tells the question scans (`scope`'s askers, `questionForms`, `pageAnswers`).
@@ -140,16 +139,10 @@ struct Chunk {
     open_calls: Vec<String>,
     /// Its folded `/btw` rows, which the side-question card above the composer can hide.
     side_rows: Vec<ChatRow>,
-    /// Where its render items, summary turns and rows start in the whole list.
+    /// Where its render items and rows start in the whole list.
     first_render: usize,
-    first_turn: usize,
     first_item: usize,
     render_count: usize,
-    summary_turns: usize,
-    /// Summary mode: its newest turn with a reply, and the turn it drew opening as the whole
-    /// list's newest reply, when that turn is one of its own (both numbered in the whole list).
-    last_reply: Option<usize>,
-    opened_reply: Option<usize>,
     items: Arc<Vec<TranscriptItem>>,
     item_count: usize,
     used: HashSet<String>,
@@ -286,16 +279,11 @@ fn order_is_ambiguous<'a>(sorted: impl Iterator<Item = &'a ChatMessage>) -> bool
 
 /// Whether a row can start a settled turn, or the stretch after the prefix: an accepted user
 /// prompt from the transcript, which ends the turn before it in every pass, that no marker before
-/// it merges into. In summary mode a message from another agent opens no turn there
-/// (`turns::is_agent_conversation`), nor does Ghostex's own prompt in a coordinator's chat, so they start no settled turn either; nor, under Agent work
-/// Reduced and Quiet (`grouped`), does a subagent's report, whose turn folds into the line of the
-/// message before it (`turns::report_lands_mid_response`).
-fn opens_turn(message: &ChatMessage, summary: bool, grouped: bool, coordinator: bool) -> bool {
+/// it merges into. Under Agent work Reduced and Quiet (`grouped`) a subagent's report opens none:
+/// its turn folds into the line of the message before it (`turns::report_lands_mid_response`).
+fn opens_turn(message: &ChatMessage, grouped: bool) -> bool {
     use crate::transcript::noise::{is_hidden_message, suppressed_turn_label};
-    !(summary
-        && (crate::transcript::turns::is_agent_conversation(message)
-            || (coordinator && crate::transcript::internal_wake::is_system_prompt(message))))
-        && !(grouped && crate::transcript::turns::is_subagent_report(message))
+    !(grouped && crate::transcript::turns::is_subagent_report(message))
         && message.role == ChatRole::User
         && message.source == ChatSource::Transcript
         && order_key(message).0 == 0
@@ -318,8 +306,10 @@ fn opens_active_stretch(message: &ChatMessage) -> bool {
 }
 
 /// Whether some row of `projection` after its first moves where the running response starts
-/// (`active_response_start_index`): an accepted prompt, or a row that wakes the agent.
-fn restarts_response(projection: &TranscriptProjection) -> bool {
+/// (`active_response_start_index`): an accepted prompt, or a row that wakes the agent. With
+/// `but_retries` the message Ghostex types after a failed call does not count: it stays in the
+/// stretch of the call it follows ([`seams`]).
+fn restarts_response(projection: &TranscriptProjection, but_retries: bool) -> bool {
     use crate::transcript::noise::suppressed_turn_label;
     let rendered = &projection.rendered;
     let mid_response = &projection.mid_response;
@@ -328,7 +318,8 @@ fn restarts_response(projection: &TranscriptProjection) -> bool {
         (row.role == ChatRole::User
             && !row.queued
             && suppressed_turn_label(row).is_none()
-            && !mid_response.contains(&row.id))
+            && !mid_response.contains(&row.id)
+            && !(but_retries && crate::transcript::internal_wake::is_error_retry(row)))
             || crate::transcript::turns::wakes_settled_agent(rendered, at)
     })
 }
@@ -349,14 +340,16 @@ fn asks_resend(rows: &[ChatRow]) -> bool {
 /// it sorts strictly after the row before it (two prompts delivered in the same millisecond do
 /// not), it has a byte offset (a row without one folds into a deferred turn before it), and it
 /// splits no `/btw` question from its answer and no two rows sharing an id.
-fn seams(rows: &[ChatRow], summary: bool, grouped: bool, coordinator: bool) -> Vec<usize> {
+fn seams(rows: &[ChatRow], grouped: bool) -> Vec<usize> {
     let mut seams = cuts(rows, |row| {
-        opens_turn(row, summary, grouped, coordinator) && row.byte_offset.is_some()
+        opens_turn(row, grouped) && row.byte_offset.is_some()
     });
     // A message that reached the agent mid-response belongs to the turn before it
     // (`turns::mid_response_rows`), so a chunk never ends there.
     let mid_response = crate::transcript::turns::mid_response_rows(rows);
     seams.retain(|at| !mid_response.contains(&rows[*at].id));
+    // Every try of one failure is on one line (`api_error_tries.rs`), so its turns are one chunk.
+    seams.retain(|at| !crate::transcript::internal_wake::is_error_retry(&rows[*at]));
     seams
 }
 
@@ -495,28 +488,11 @@ fn deferred_keys(items: &[TranscriptItem]) -> Vec<&str> {
     keys
 }
 
-/// The newest summary turn of `projection` with a reply, numbered from its first.
-fn newest_reply_in(projection: &TranscriptProjection) -> Option<usize> {
-    projection
-        .summary_turns
-        .iter()
-        .rposition(|turn| turn.final_message.is_some())
-}
-
-/// The render items `projection` has in the current mode: summary turns or render items.
-fn render_len(projection: &TranscriptProjection, summary: bool) -> usize {
-    if summary {
-        projection.summary_turns.len()
-    } else {
-        projection.items.len()
-    }
-}
-
 impl SettledPrefix {
     fn key_of(state: &ChatState) -> SettledKey {
         let view = &state.transcript_view;
         SettledKey {
-            summary: view.summary_mode,
+            agent: crate::announcements::agent_display_name(state),
             line_breaks: line_breaks(state),
             agent_path: view.agent_path.clone(),
             working_directory: view.working_directory.clone(),
@@ -525,7 +501,6 @@ impl SettledPrefix {
             hidden_work: view.hidden_work(),
             picture_digests_revision: view.picture_digests_revision,
             expanded_quotes: view.expanded_quotes.len(),
-            coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         }
     }
 
@@ -533,18 +508,6 @@ impl SettledPrefix {
         self.chunks
             .last()
             .map_or(0, |chunk| chunk.first_render + chunk.render_count)
-    }
-
-    fn summary_turns(&self) -> usize {
-        self.chunks
-            .last()
-            .map_or(0, |chunk| chunk.first_turn + chunk.summary_turns)
-    }
-
-    /// Summary mode: the whole list's newest turn with a reply, given the newest in the rows after
-    /// the prefix (`later`, numbered in the whole list), which wins when there is one.
-    fn newest_reply(&self, later: Option<usize>) -> Option<usize> {
-        later.or_else(|| self.chunks.iter().rev().find_map(|chunk| chunk.last_reply))
     }
 
     fn item_count(&self) -> usize {
@@ -573,12 +536,8 @@ impl SettledPrefix {
         let opens = if self.has_active() {
             opens_active_stretch(first)
         } else {
-            opens_turn(
-                first,
-                self.key.summary,
-                self.key.grouped_work && !self.key.summary,
-                self.key.coordinator,
-            ) && !(self.last_opener_deferred && first.byte_offset.is_none())
+            opens_turn(first, self.key.grouped_work)
+                && !(self.last_opener_deferred && first.byte_offset.is_none())
         };
         if order_key(first) <= self.order_max || !opens {
             return false;
@@ -614,7 +573,6 @@ impl SettledPrefix {
         index: usize,
         own: Option<&Chunk>,
         active: Option<&RunningThinking>,
-        newest_reply: Option<usize>,
         eager_from: usize,
         scope: &ProjectionScope,
         context: &ChatContext,
@@ -626,9 +584,6 @@ impl SettledPrefix {
         let first_render = before
             .last()
             .map_or(0, |chunk| chunk.first_render + chunk.render_count);
-        let first_turn = before
-            .last()
-            .map_or(0, |chunk| chunk.first_turn + chunk.summary_turns);
         let first_item = before
             .last()
             .map_or(0, |chunk| chunk.first_item + chunk.item_count);
@@ -640,23 +595,18 @@ impl SettledPrefix {
             Some(&self.used),
             own.map(|chunk| &chunk.used),
         );
-        let mut items = build_items(
-            &mut builder,
-            projection,
-            running,
-            first_render,
-            newest_reply,
-        );
+        let mut items = build_items(&mut builder, projection, running, first_render);
         let queued = std::mem::take(&mut builder.backfill);
         let used = std::mem::take(&mut builder.used);
         let (last_queued, off_cache) = (builder.last_queued, builder.off_cache);
         drop(builder);
-        drop_hidden_rows(&mut items, projection, scope.coordinator);
+        drop_hidden_rows(&mut items, projection);
+        draw_scope_tries(&mut items, projection, scope, context);
         // Before the hide, as the rows after the prefix are read (`build_after`).
         let learned = learn_names(&items);
         hide_running_work(&mut items, scope, projection);
         let turns: Vec<_> = projection
-            .summary_turns
+            .prompt_turns
             .iter()
             .map(|turn| (&*turn.user, turn.final_message.as_deref()))
             .collect();
@@ -681,18 +631,8 @@ impl SettledPrefix {
                 .cloned()
                 .collect(),
             first_render,
-            first_turn,
             first_item,
-            render_count: render_len(projection, self.key.summary),
-            summary_turns: projection.summary_turns.len(),
-            last_reply: projection
-                .summary_turns
-                .iter()
-                .rposition(|turn| turn.final_message.is_some())
-                .map(|at| first_turn + at),
-            opened_reply: newest_reply.filter(|at| {
-                (first_turn..first_turn + projection.summary_turns.len()).contains(at)
-            }),
+            render_count: projection.items.len(),
             items: Arc::new(Vec::new()),
             item_count: items.len(),
             queued,
@@ -891,11 +831,8 @@ impl SettledPrefix {
         eager_from: usize,
         tags_moved: bool,
         running: &RunningThinking,
-        newest_reply: Option<usize>,
     ) -> bool {
-        let turns = chunk.first_turn..chunk.first_turn + chunk.summary_turns;
         chunk.off_cache
-            || chunk.opened_reply != newest_reply.filter(|at| turns.contains(at))
             || chunk
                 .thinking
                 .iter()
@@ -929,7 +866,6 @@ impl SettledPrefix {
         index: usize,
         eager_from: usize,
         running: &RunningThinking,
-        newest_reply: Option<usize>,
         scope: &ProjectionScope,
         context: &ChatContext,
         cache: &mut ProjectionCache,
@@ -940,13 +876,13 @@ impl SettledPrefix {
             rows,
             chunk.active,
             &self.redone,
-            self.key.grouped_work && !self.key.summary,
-            self.key.coordinator,
+            self.key.grouped_work,
+            open_failure(scope.messages).map(|row| row.id.as_str()),
         );
         if own_redone
             .iter()
             .any(|redone| !self.redone.contains(redone))
-            || render_len(&projection, self.key.summary) != chunk.render_count
+            || projection.items.len() != chunk.render_count
         {
             return None;
         }
@@ -956,7 +892,6 @@ impl SettledPrefix {
             index,
             Some(chunk),
             chunk.active.then_some(running),
-            newest_reply,
             eager_from,
             scope,
             context,
@@ -984,8 +919,8 @@ impl SettledPrefix {
     }
 
     /// Takes the running turn's chunks back out, for a pass where they no longer stand: the turn
-    /// stopped working, a prompt or a wake restarted the response, summary mode draws the turn as
-    /// one row, or the rows after them cannot follow.
+    /// stopped working, a prompt or a wake restarted the response, or the rows after them cannot
+    /// follow.
     fn drop_active(&mut self) {
         let Some(first) = self.chunks.iter().position(|chunk| chunk.active) else {
             return;
@@ -1032,7 +967,6 @@ impl SettledPrefix {
         tail_learned: &LearnedNames,
         eager_from: usize,
         running: &RunningThinking,
-        newest_reply: Option<usize>,
         scope: &ProjectionScope,
         context: &ChatContext,
         cache: &mut ProjectionCache,
@@ -1081,15 +1015,7 @@ impl SettledPrefix {
                 .map(|(index, _)| index)
                 .collect();
             for index in stale {
-                let built = self.rebuild(
-                    index,
-                    eager_from,
-                    running,
-                    newest_reply,
-                    scope,
-                    context,
-                    cache,
-                )?;
+                let built = self.rebuild(index, eager_from, running, scope, context, cache)?;
                 if built.chunk.learned != self.chunks[index].learned {
                     return None;
                 }
@@ -1125,8 +1051,7 @@ impl SettledPrefix {
         cache: &mut ProjectionCache,
         scope: &ProjectionScope,
     ) -> Option<Self> {
-        let summary = scope.summary;
-        let grouped = scope.grouped_work && !summary;
+        let grouped = scope.grouped_work;
         let composed = &state.messages.composed;
         let order = sorted_positions(composed);
         let sorted: Vec<ChatRow> = order.iter().map(|at| composed[*at].clone()).collect();
@@ -1135,7 +1060,8 @@ impl SettledPrefix {
         }
         // The stretch after the prefix starts at the newest seam; with none (no turn closed yet) the
         // prefix starts empty, and the running turn's rows can still join it.
-        let mut cuts = seams(&sorted, summary, grouped, scope.coordinator);
+        let open = open_failure(composed).map(|row| row.id.as_str());
+        let mut cuts = seams(&sorted, grouped);
         let seam = cuts.pop().unwrap_or(0);
         let normalized = normalize_chat_transcript(&sorted[..seam]);
         let redone = redone_forms(&normalized);
@@ -1146,7 +1072,7 @@ impl SettledPrefix {
             &redone,
             question,
             grouped,
-            scope.coordinator,
+            open,
         );
         // A stretch that redoes a form, or a side-question card whose row is in the prefix, makes
         // every pass on the prefix fall back (`build_after`), so it is not settled at all.
@@ -1188,21 +1114,15 @@ impl SettledPrefix {
             prefix_seen_picture_paths: HashSet::new(),
             chunks: Vec::new(),
         };
-        // Each turn's projection first: the eager tail and the newest reply are counted on the
-        // whole list.
+        // Each turn's projection first: the eager tail is counted on the whole list.
         let mut turns: Vec<((usize, usize), TranscriptProjection)> = Vec::new();
         let mut start = 0;
         for end in cuts.iter().copied().chain(std::iter::once(seam)) {
             if end == 0 {
                 break;
             }
-            let (projection, own_redone) = project_chat_segment(
-                &sorted[start..end],
-                false,
-                &settled.redone,
-                grouped,
-                scope.coordinator,
-            );
+            let (projection, own_redone) =
+                project_chat_segment(&sorted[start..end], false, &settled.redone, grouped, open);
             if own_redone
                 .iter()
                 .any(|redone| !settled.redone.contains(redone))
@@ -1214,23 +1134,10 @@ impl SettledPrefix {
         }
         let total: usize = turns
             .iter()
-            .map(|(_, projection)| render_len(projection, summary))
+            .map(|(_, projection)| projection.items.len())
             .sum::<usize>()
-            + render_len(&rest, summary);
+            + rest.items.len();
         let eager_from = total.saturating_sub(EAGER_TAIL_ITEMS);
-        let newest_reply = if summary {
-            let mut first = 0;
-            let mut newest = None;
-            for (_, projection) in &turns {
-                if let Some(at) = newest_reply_in(projection) {
-                    newest = Some(first + at);
-                }
-                first += projection.summary_turns.len();
-            }
-            newest_reply_in(&rest).map(|at| first + at).or(newest)
-        } else {
-            None
-        };
         let mut fresh = Vec::new();
         for ((start, end), projection) in turns {
             let rows = &sorted[start..end];
@@ -1243,7 +1150,6 @@ impl SettledPrefix {
                 settled.chunks.len(),
                 None,
                 None,
-                newest_reply,
                 eager_from,
                 scope,
                 context,
@@ -1260,7 +1166,6 @@ impl SettledPrefix {
             &LearnedNames::default(),
             eager_from,
             &RunningThinking::new(&[], false),
-            newest_reply,
             scope,
             context,
             cache,
@@ -1321,7 +1226,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         messages: composed,
         expanded_quotes: &view.expanded_quotes,
         working: is_working(state),
-        summary: view.summary_mode,
+        agent_name: crate::announcements::agent_display_name(state),
         deferred: &view.deferred,
         agent_path: &view.agent_path,
         working_directory: view.working_directory.as_deref(),
@@ -1356,8 +1261,6 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         timeline_index: std::cell::OnceCell::new(),
         timeline_lookups: std::cell::Cell::new(0),
         running_turn: std::cell::OnceCell::new(),
-        quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
-        coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),
         screen_mask: crate::transcript::screen_mask::mask_key(state),
         resource_index: Some(state.session.resource_index.view()),

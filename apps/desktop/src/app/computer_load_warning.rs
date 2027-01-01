@@ -544,6 +544,19 @@ End by saying how much memory is free now."
         self.web_open_session_in_work_area(session, false, cx);
     }
 
+    /// The agent that gets a prompt Ghostex wrote (Settings' default prompt agent).
+    pub(crate) fn default_prompt_agent_id(&self) -> String {
+        self.gx_store_launch_hud()
+            .as_deref()
+            .and_then(|hud| hud.get("settings"))
+            .and_then(|settings| settings.get("defaultPromptAgentId"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .unwrap_or(DEFAULT_FIX_AGENT_ID)
+            .to_string()
+    }
+
     /// Starts the default prompt agent in the computer's No project folder with `draft` typed in
     /// its chat box; only the user's Enter sends it.
     /// True when the agent was asked for.
@@ -574,16 +587,7 @@ End by saying how much memory is free now."
             );
             return false;
         };
-        let agent_id = self
-            .gx_store_launch_hud()
-            .as_deref()
-            .and_then(|hud| hud.get("settings"))
-            .and_then(|settings| settings.get("defaultPromptAgentId"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .unwrap_or(DEFAULT_FIX_AGENT_ID)
-            .to_string();
+        let agent_id = self.default_prompt_agent_id();
         let group_id = group_id_of(machine_id, &project_id);
         self.gx_store_request_agent_launch_with_draft(
             &agent_id,

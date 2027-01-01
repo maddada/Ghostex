@@ -163,7 +163,7 @@ pub(super) fn spawn_and_initialize_grok(
     let init_res = match transport.call("initialize", init_params, GROK_INITIALIZE_TIMEOUT) {
         Ok(res) => res,
         Err(err) => {
-            let exited = child.try_wait().ok().flatten();
+            let exited = crate::acp::startup_error::exit_of_failed_start(&mut child, &err);
             cleanup_on_err(&transport, &mut child, &mut child_lifetime, child_pid);
             return Err(crate::acp::startup_error::startup_failure_message(
                 "Grok Native",
@@ -361,6 +361,7 @@ pub(super) fn spawn_and_initialize_grok(
     {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.spawned_launch_mode = launch_mode;
+        s.child_pid = child.id();
         s.child_exited = false;
         s.fatal_error = None;
         apply_grok_session_metadata(&mut s, &session_result);
@@ -415,7 +416,7 @@ pub(super) fn stop_grok_process(
 
 /// CDXC:SideChats 2026-12-09 WHY:
 /// `grok agent stdio` (1.0.100) advertises no ACP `session/fork`; its own `_x.ai/session/fork` copies a conversation (`sourceSessionId`, `sourceCwd`, `newCwd`, all required) and answers `newSessionId`, which `session/load` then opens like any saved conversation. The terminal fork (`--resume <id> --fork-session`) needs the terminal UI, so a Native Grok side chat or Fork uses this call instead.
-/// SEE-ALSO: server/src/agents/fork.rs (the Native Grok arm), acp/host.rs (`fork_conversation`, ACP `session/fork`).
+/// SEE-ALSO: server/src/agents/fork.rs (the Native Grok arm), acp/host/args.rs (`fork_conversation`, ACP `session/fork`).
 fn fork_grok_conversation(
     transport: &GrokTransport,
     source_id: &str,

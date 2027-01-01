@@ -245,7 +245,7 @@ pub(super) fn read_key(
         Ok(sealed) => match vault::unseal(paths, sealed.trim()) {
             Ok(key) => Ok(Some(key)),
             Err(UnsealError::Unreadable) => Err(format!(
-                "The saved {} API key can't be read anymore. Paste it again in Settings > Voice Agent (Settings > Voice on the phone).",
+                "The saved {} API key can't be read anymore. Paste it again in Settings > Voice Agent.",
                 provider.label()
             )),
             Err(UnsealError::Vault(message)) => Err(message),
@@ -265,6 +265,20 @@ pub(super) enum KeyState {
     Saved,
     /// Saved, but it doesn't open any more; only pasting it again helps.
     Unreadable,
+}
+
+/// Whether a voice provider has a key here, without opening it.
+pub(crate) fn any_key_saved(paths: &GxserverPaths) -> bool {
+    [Provider::Xai, Provider::OpenAi]
+        .into_iter()
+        .any(|provider| has_key(paths, provider))
+}
+
+/// Whether this provider has a key here, one that can be read or not, without opening it.
+pub(super) fn has_key(paths: &GxserverPaths, provider: Provider) -> bool {
+    uses_chatgpt_signin(paths, provider)
+        || reference_path(paths, provider).is_file()
+        || sealed_path(paths, provider).is_file()
 }
 
 /// Opens the saved key to see that it still can: one small file and the vault key the vault

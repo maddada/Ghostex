@@ -1,8 +1,17 @@
 //! Focusing, selecting and opening local workspace terminals, with or without keeping the current view.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+#[cfg(target_os = "windows")]
+use crate::app::helpers::board_gxserver::command_terminal_sessions::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
     pub(crate) fn focus_existing_gpui_local_workspace_terminal(
@@ -349,17 +358,24 @@ impl GhostexGpuiApp {
     pub(crate) fn compensate_unmaterialized_created_workspace_terminal(
         &mut self,
         key: &GpuiLocalWorkspaceSessionKey,
+        cx: &mut gpui::Context<Self>,
     ) {
         /*
         This runs inside the serialized GPUI completion update. Re-check the
         canonical mapping immediately before exact close/remove compensation so
         a session already materialized by presentation reconciliation is never
-        deleted. The synchronous local cleanup is reserved for the rare case
-        where the originally captured pane was deleted while creation ran.
+        deleted. The cleanup is reserved for the rare case where the originally
+        captured pane was deleted while creation ran, and runs in the background:
+        it asks gxserver, which can take tens of seconds to answer.
         */
         if self.local_workspace_session_mappings.contains_key(key) {
             return;
         }
-        let _ = gpui_close_command_terminal_gxserver_session(key);
+        let key = key.clone();
+        cx.background_executor()
+            .spawn(async move {
+                let _ = gpui_close_command_terminal_gxserver_session(&key);
+            })
+            .detach();
     }
 }

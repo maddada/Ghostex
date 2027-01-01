@@ -119,6 +119,12 @@ export type GxserverEndpointPath =
    * first prompt reaches the agent the session's agent is fixed.
    */
   | '/api/switchDraftAgent'
+  | '/api/switchChatAgent'
+  | '/api/packChatMove'
+  | '/api/unpackChatMove'
+  | '/api/finishChatMove'
+  | '/api/cancelChatMove'
+  | '/api/coordinatorMove'
   /**
    * CDXC:AgentBox 2026-10-01:
    * Reads, and with `runLocation` changes, where a DRAFT will run: this computer or an agentbox
@@ -147,6 +153,11 @@ export type GxserverEndpointPath =
    * `ghostex extensions builtin`; only the owner's own apps and terminal may flip them.
    */
   | '/api/machineExtensions'
+  /**
+   * What macOS lets Ghostex do on that Mac (server/src/mac_permissions.rs), for Settings > macOS
+   * Permissions with that Mac picked and the phone's read-only list.
+   */
+  | '/api/macPermissions'
   /**
    * Sets up or takes over a CLIProxyAPI hub on that computer for `ghostex accounts hub setup`
    * (server/src/accounts/hub/setup/); only the owner's own terminal, or a computer the owner's app
@@ -241,6 +252,8 @@ export type GxserverEndpointPath =
   | '/api/readResourceSessionOwners'
   | '/api/listSessions'
   | '/api/removeSession'
+  | '/api/deleteSession'
+  | '/api/undoDeleteSession'
   | '/api/readSessionText'
   | '/api/searchAgentPrompts'
   | '/api/readAgentPromptText'
@@ -306,6 +319,8 @@ export type GxserverEndpointPath =
   | '/api/checkoutProjectNewBranch'
   | '/api/removeProject'
   | '/api/renameProject'
+  | '/api/setProjectIcon'
+  | '/api/findProjectIcon'
   | '/api/moveProjectFolder'
   | '/api/deleteWorktreeProject'
   | '/api/renameWorktreeProject'
@@ -352,6 +367,7 @@ export type GxserverEndpointPath =
   | '/api/removePairedDevice'
   | '/api/pairDevice'
   | '/api/pairingStatus'
+  | '/api/cancelPairing'
   | '/api/renewDeviceToken'
   | '/api/pairComputer'
   | '/api/computerPairingStatus'

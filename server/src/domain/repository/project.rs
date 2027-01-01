@@ -98,12 +98,14 @@ pub(crate) fn pause_project_update(
 
 impl<'a> DomainRepository<'a> {
     pub fn create_project(&self, params: &Map<String, Value>) -> DomainResult<Value> {
-        let project_id = self.create_unique_project_id()?;
         let timestamp = now_iso();
-        let project = normalize_project_input(&project_id, &timestamp, params)?;
-        self.db
-            .execute(
-                r#"
+        crate::coordinators::in_write_transaction(self.db, |db| {
+            let tx_repo = DomainRepository::new(db, self.server_id.as_str());
+            for _ in 0..MAX_ID_GENERATION_ATTEMPTS {
+                let project_id = tx_repo.create_unique_project_id()?;
+                let project = normalize_project_input(&project_id, &timestamp, params)?;
+                match db.execute(
+                    r#"
                 INSERT INTO projects (
                   projectId, name, path, identityIconJson, isPinned, isFavorite, isRecentProject, recentClosedAt, defaultCommand, worktreeJson,
                   customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson,
@@ -118,11 +120,22 @@ impl<'a> DomainRepository<'a> {
                   ?23, ?24, ?25, ?26, ?27, ?28
                 )
                 "#,
-                project_insert_params(&project)?,
-            )
-            .map_err(sql_error)?;
-        self.record_id_allocation("project", "", &project_id, &timestamp)?;
-        Ok(project)
+                    project_insert_params(&project)?,
+                ) {
+                    Ok(_) => {
+                        tx_repo.record_id_allocation("project", "", &project_id, &timestamp)?;
+                        return Ok(project);
+                    }
+                    Err(error) if crate::coordinators::is_unique_constraint_error(&error) => {
+                        continue;
+                    }
+                    Err(error) => return Err(sql_error(error)),
+                }
+            }
+            Err(DomainStateError::bad_request(
+                "Unable to generate a unique gxserver project ID.",
+            ))
+        })
     }
 
     /// Writes the merged row only while its placement and agent columns still hold what was read, so an
@@ -471,6 +484,32 @@ impl<'a> DomainRepository<'a> {
         Ok(super::ListProjectsResult::Read(projects))
     }
 
+    /// `list_projects_slim_result` for the one project `id` names.
+    pub(crate) fn project_slim_result(&self, id: &str) -> DomainResult<super::ListProjectsResult> {
+        Ok(super::ListProjectsResult::Read(
+            self.get_project_without_session_history(id)?
+                .iter()
+                .map(super::project_cache::slim_project)
+                .collect(),
+        ))
+    }
+
+    /// Opt-in slim `/api/listProjects` result that also swaps `identityIcon.iconDataUrl` for
+    /// `identityIcon.iconRef`, cached per `projectsRevision`.
+    pub(crate) fn list_projects_slim_chosen_icon_refs_result(
+        &self,
+    ) -> DomainResult<super::ListProjectsResult> {
+        if let Some(set) = super::project_cache::cached_metadata(self.db) {
+            return Ok(super::ListProjectsResult::CachedSlimChosenIconRefs(set));
+        }
+        let projects = self
+            .list_projects_without_session_history()?
+            .into_iter()
+            .map(|project| super::project_cache::slim_project_with_chosen_icon_ref(&project))
+            .collect();
+        Ok(super::ListProjectsResult::Read(projects))
+    }
+
     /// `list_projects` without each project's `previousSessionHistory`, for readers that never
     /// look at it (the key is absent from every returned project).
     ///
@@ -543,7 +582,7 @@ impl<'a> DomainRepository<'a> {
     }
 
     /// `list_recent_projects` from the cached project set: the same rows, order and fields as its
-    /// query, with every session count from one grouped read.
+    /// query, with every session count from the chats' marks in memory (a coordinator and its workers count as one).
     ///
     /// CDXC:Projects 2026-11-10 WHY: the query read every parked project whole (357 here, 0.86 MB
     /// of JSON columns parsed) and counted each one's sessions separately, to keep five small
@@ -569,25 +608,16 @@ impl<'a> DomainRepository<'a> {
                 .then_with(|| text(right, "updatedAt").cmp(&text(left, "updatedAt")))
                 .then_with(|| text(left, "projectId").cmp(&text(right, "projectId")))
         });
-        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        {
-            let mut statement = self
-                .db
-                .prepare_cached("SELECT projectId, COUNT(*) FROM sessions GROUP BY projectId")
-                .map_err(sql_error)?;
-            let rows = statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?.max(0) as usize,
-                    ))
-                })
-                .map_err(sql_error)?;
-            for row in rows {
-                let (project_id, count) = row.map_err(sql_error)?;
-                counts.insert(project_id, count);
-            }
-        }
+        let counts = if recent.is_empty() {
+            Default::default()
+        } else {
+            let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+            let sessions: Vec<(String, String)> = chats
+                .iter()
+                .map(|chat| (chat.project_id.to_string(), chat.session_id.to_string()))
+                .collect();
+            crate::coordinators::own_session_counts(self, &sessions)?
+        };
         recent
             .into_iter()
             .map(|project| {
@@ -617,9 +647,11 @@ impl<'a> DomainRepository<'a> {
         let current = self.get_project(project_id)?.ok_or_else(|| {
             DomainStateError::not_found(format!("Project {project_id} does not exist."))
         })?;
+        crate::coordinator_move::check_removal(self.db, project_id, None)?;
         self.db
             .execute("DELETE FROM projects WHERE projectId = ?1", [project_id])
             .map_err(sql_error)?;
+        crate::agents::lead_links::forget_project(self.db, project_id)?;
         Ok(current)
     }
 

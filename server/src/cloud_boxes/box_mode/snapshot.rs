@@ -44,11 +44,11 @@ fn move_file(from: &Path, to: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-pub(crate) fn run_prepare_snapshot() -> Result<BoxSnapshotPrepResult, String> {
+pub fn run_prepare_snapshot() -> Result<BoxSnapshotPrepResult, String> {
     let ticket = state::require_ticket()?;
     let stash = state::ensure_private_dir(&ticket.provider)?.join(STASH_DIR);
     let mut paths = Vec::new();
-    for placed in state::read_placed().secret_files {
+    for placed in state::read_placed()?.secret_files {
         if std::fs::remove_file(&placed.path).is_ok() {
             paths.push(placed.path);
         }
@@ -67,7 +67,7 @@ pub(crate) fn run_prepare_snapshot() -> Result<BoxSnapshotPrepResult, String> {
     })
 }
 
-pub(crate) fn run_finish_snapshot() -> Result<BoxSnapshotPrepResult, String> {
+pub fn run_finish_snapshot() -> Result<BoxSnapshotPrepResult, String> {
     let ticket = state::require_ticket()?;
     let stash = state::private_dir(&ticket.provider).join(STASH_DIR);
     let mut paths = Vec::new();
@@ -77,7 +77,7 @@ pub(crate) fn run_finish_snapshot() -> Result<BoxSnapshotPrepResult, String> {
         }
     }
     let secrets = logins::read_secrets(&ticket.provider);
-    let mut placed = state::read_placed();
+    let mut placed = state::read_placed()?;
     for checkout in placed.checkouts.clone() {
         let checkout = PathBuf::from(checkout);
         if checkout.is_dir() {

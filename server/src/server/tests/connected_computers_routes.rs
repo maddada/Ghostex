@@ -4,7 +4,7 @@
 use super::*;
 
 /// Serves `state` on a loopback port the way gxserver does, and returns its address.
-async fn serve(state: Arc<AppState>) -> String {
+pub(super) async fn serve(state: Arc<AppState>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -18,7 +18,12 @@ async fn serve(state: Arc<AppState>) -> String {
     format!("http://127.0.0.1:{}", address.port())
 }
 
-fn request(method: Method, path: &str, token: &str, body: Option<Value>) -> Request<Body> {
+pub(super) fn request(
+    method: Method,
+    path: &str,
+    token: &str,
+    body: Option<Value>,
+) -> Request<Body> {
     let builder = Request::builder()
         .method(method)
         .uri(path)
@@ -76,7 +81,7 @@ pub(super) async fn post(
 }
 
 /// The token `issuer` gives `holder_server_id`, as the desktop asks for it.
-async fn grant(
+pub(super) async fn grant(
     issuer: &Arc<AppState>,
     holder_server_id: &str,
     agent_access: bool,
@@ -1034,6 +1039,7 @@ fn a_peers_user_send_needs_the_relays_header() {
     let peer = crate::security::Principal::Peer {
         server_id: "S2b".into(),
         name: "Laptop".into(),
+        user_acted: None,
     };
     let body = || json!({ "params": { "text": "see #M1", "userSend": true } });
     let mut headers = axum::http::HeaderMap::new();
@@ -1540,7 +1546,7 @@ async fn h2_removing_endpoint_on_main_ends_hub_relay_and_retires_pair() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Remove EndA from Saved computers and unregister it on Main.
+    // Remove EndA from the saved computers and unregister it on Main.
     std::fs::write(
         &settings_path,
         serde_json::to_vec(&json!({
@@ -1641,7 +1647,7 @@ async fn h3_removing_paired_main_via_remove_paired_device_disables_backup() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Remove MainPC via Pairing & access (/api/removePairedDevice).
+    // Remove MainPC's pairing (/api/removePairedDevice).
     let (status, body) = post(
         &end_a,
         "/api/removePairedDevice",
@@ -1856,14 +1862,27 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
         "remove on A must revoke pair on Hub"
     );
     assert!(
-        ghostex_pair_route::exchange(&pair, &copied_id, b"stolen-direct", false).is_err(),
+        ghostex_pair_route::exchange(
+            &pair,
+            &copied_id,
+            b"stolen-direct",
+            false,
+            &ghostex_pair_route::Recorded
+        )
+        .is_err(),
         "copied identity must fail direct after remove on A"
     );
     let mut backup_only_pair = pair.clone();
     backup_only_pair.ends[1].address.set_port(0);
     assert!(
-        ghostex_pair_route::exchange(&backup_only_pair, &copied_id, b"stolen-backup", true)
-            .is_err(),
+        ghostex_pair_route::exchange(
+            &backup_only_pair,
+            &copied_id,
+            b"stolen-backup",
+            true,
+            &ghostex_pair_route::Recorded
+        )
+        .is_err(),
         "copied identity must fail backup after remove on A"
     );
 
@@ -2054,8 +2073,9 @@ async fn h5_disk_agent_access_off_and_server_links_access_off_block_pair_even_wi
     );
     assert_eq!(body["error"], "agentAccessOff", "{body}");
 
-    let err = ghostex_pair_route::exchange(&pair, &end_b, b"{}", false)
-        .expect_err("disk agentAccess=false must block incoming pair exchange");
+    let err =
+        ghostex_pair_route::exchange(&pair, &end_b, b"{}", false, &ghostex_pair_route::Recorded)
+            .expect_err("disk agentAccess=false must block incoming pair exchange");
     assert!(
         err.is::<ghostex_pair_route::AccessOff>(),
         "expected AccessOff on incoming exchange, got: {err:#}"
@@ -2098,8 +2118,9 @@ async fn h5_disk_agent_access_off_and_server_links_access_off_block_pair_even_wi
     );
     assert_eq!(body["error"], "agentAccessOff", "{body}");
 
-    let err = ghostex_pair_route::exchange(&pair, &end_b, b"{}", false)
-        .expect_err("server-links accessOff on disk must block incoming pair exchange");
+    let err =
+        ghostex_pair_route::exchange(&pair, &end_b, b"{}", false, &ghostex_pair_route::Recorded)
+            .expect_err("server-links accessOff on disk must block incoming pair exchange");
     assert!(
         err.is::<ghostex_pair_route::AccessOff>(),
         "expected AccessOff on incoming exchange with server-links accessOff, got: {err:#}"
@@ -2307,6 +2328,59 @@ async fn private_pair_participant() {
                 .await;
                 json!({"status":status.as_u16(),"ok":body["ok"],"error":body["error"],"message":body["message"]})
             }
+            // A project every participant has, with a coordinator the user makes main or not.
+            "add_main" => {
+                let db = crate::storage::open_gxserver_database(&state.paths).unwrap();
+                let repository = crate::domain::DomainRepository::new(&db, &server);
+                let folder = _dir.path().join("garden");
+                std::fs::create_dir_all(&folder).unwrap();
+                let origin = "git@github.com:example/garden.git";
+                for args in [&["init", "-q"][..], &["remote", "add", "origin", origin]] {
+                    let git = std::process::Command::new("git")
+                        .arg("-C")
+                        .arg(&folder)
+                        .args(args)
+                        .status();
+                    assert!(git.unwrap().success());
+                }
+                let object = |value: Value| value.as_object().unwrap().clone();
+                let project = repository
+                    .create_project(&object(json!({ "name": "garden", "path": folder })))
+                    .unwrap();
+                crate::project_git_remote::ensure_published_project_git_remote_probed(
+                    &project, true,
+                );
+                let project = project["projectId"].as_str().unwrap().to_string();
+                let session = repository
+                    .create_session(
+                        &object(json!({
+                            "projectId": project, "kind": "agent", "agentId": "codex",
+                            "title": params["title"], "lifecycleState": "running",
+                            "providerState": { "lifecycleState": "exists" },
+                        })),
+                        false,
+                    )
+                    .unwrap();
+                let key = (project, session["sessionId"].as_str().unwrap().to_string());
+                crate::coordinators::insert_coordinator(&db, &key.0, &key.1, "", "").unwrap();
+                if params["picked"] == true {
+                    crate::coordinators::set_main_coordinator(&db, &repository, &key, None)
+                        .unwrap();
+                }
+                json!({"projectId": key.0, "sessionId": key.1})
+            }
+            // Which main coordinator this computer says leads, over the approved link.
+            "joined_main" => {
+                let (status, body) = post(
+                    &state,
+                    crate::coordinators::JOINED_MAIN_ENDPOINT,
+                    &state.auth_token,
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                body["result"].clone()
+            }
             _ => {
                 let (status, response) = post_with_owner_header(
                     &state,
@@ -2326,5 +2400,159 @@ async fn private_pair_participant() {
         };
         println!("PRIVATE {result}");
         std::io::stdout().flush().unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_version_and_coordinator_list_cross_relay_and_respect_access() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_remote_dir, remote) = temp_state("S5r");
+    let (_local_dir, local) = temp_state("S6l");
+
+    // Write distinct settings on each computer so we prove the relay answers for S5r, never S6l.
+    let remote_settings = crate::shared_settings_file::shared_settings_path(&remote.paths);
+    std::fs::create_dir_all(remote_settings.parent().unwrap()).unwrap();
+    std::fs::write(
+        &remote_settings,
+        r#"{"coordinatorUseV2":true,"agentSignIns":{"claude":"secret"},"downloadProxyUrl":"http://user:pw@proxy:8080"}"#,
+    )
+    .unwrap();
+    let local_settings = crate::shared_settings_file::shared_settings_path(&local.paths);
+    std::fs::create_dir_all(local_settings.parent().unwrap()).unwrap();
+    std::fs::write(&local_settings, r#"{"coordinatorUseV2":false}"#).unwrap();
+
+    // Seed one coordinator on the remote computer only.
+    {
+        let db = open_gxserver_database(&remote.paths).unwrap();
+        let repository = DomainRepository::new(&db, remote.metadata.server_id.as_str());
+        let folder = _remote_dir.path().join("remote-proj");
+        std::fs::create_dir_all(&folder).unwrap();
+        let project = repository
+            .create_project(
+                json!({ "name": "RemoteProj", "path": folder })
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap();
+        let project_id = project["projectId"].as_str().unwrap().to_string();
+        let session = repository
+            .create_session(
+                json!({
+                    "projectId": project_id,
+                    "kind": "agent",
+                    "agentId": "codex",
+                    "title": "Remote Coord",
+                    "lifecycleState": "running",
+                    "providerState": { "lifecycleState": "exists" },
+                })
+                .as_object()
+                .unwrap(),
+                false,
+            )
+            .unwrap();
+        let session_id = session["sessionId"].as_str().unwrap();
+        crate::coordinators::insert_coordinator(&db, &project_id, session_id, "Ship", "").unwrap();
+    }
+
+    let remote_url = serve(remote.clone()).await;
+    let peer_token = grant(&remote, "S6l", true, false)
+        .await
+        .expect("peer token");
+    register(
+        &local,
+        json!({
+            "serverId": "S5r",
+            "name": "RemoteBox",
+            "baseUrl": remote_url,
+            "token": peer_token,
+            "agentAccess": true,
+        }),
+    )
+    .await;
+
+    // 1. Version (/api/health/server) crosses the relay and identifies S5r.
+    let health = route_http(
+        local.clone(),
+        request(
+            Method::GET,
+            "/api/computers/S5r/relay/api/health/server",
+            &local.auth_token,
+            None,
+        ),
+        "health".into(),
+    )
+    .await;
+    assert_eq!(health.response.status(), StatusCode::OK);
+    let health_body = response_json(health.response).await;
+    assert_eq!(health_body["serverId"], json!("S5r"));
+    assert_eq!(health_body["version"], json!(remote.version));
+
+    // 2. /api/readSetting is not a peer route: a connected computer can't read settings.
+    let (status, body) = post(
+        &local,
+        "/api/computers/S5r/relay/api/readSetting",
+        &local.auth_token,
+        json!({ "key": "coordinatorUseV2" }),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+
+    // 5. /api/listCoordinators crosses the relay and returns S5r's coordinator.
+    let (status, body) = post(
+        &local,
+        "/api/computers/S5r/relay/api/listCoordinators",
+        &local.auth_token,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let coords = body["result"]["coordinators"].as_array().unwrap();
+    assert_eq!(coords.len(), 1);
+    assert_eq!(coords[0]["title"], json!("Remote Coord"));
+
+    // 6. Settings writes are still refused over the relay.
+    let (status, body) = post(
+        &local,
+        "/api/computers/S5r/relay/api/dispatchRendererCommand",
+        &local.auth_token,
+        json!({ "action": "updateSettingsPatch", "payload": { "patch": { "coordinatorUseV2": false } } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // 7. Turning Agent access off on S5r blocks all three reads.
+    register(
+        &local,
+        json!({
+            "serverId": "S5r",
+            "name": "RemoteBox",
+            "baseUrl": remote_url,
+            "token": peer_token,
+            "agentAccess": false,
+        }),
+    )
+    .await;
+    let health_off = route_http(
+        local.clone(),
+        request(
+            Method::GET,
+            "/api/computers/S5r/relay/api/health/server",
+            &local.auth_token,
+            None,
+        ),
+        "health-off".into(),
+    )
+    .await;
+    assert_eq!(health_off.response.status(), StatusCode::FORBIDDEN);
+    for path in ["/api/computers/S5r/relay/api/listCoordinators"] {
+        let (status, body) = post(
+            &local,
+            path,
+            &local.auth_token,
+            json!({ "key": "coordinatorUseV2" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
     }
 }

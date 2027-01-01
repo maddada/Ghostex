@@ -52,6 +52,15 @@ fn shown(command: &Command) -> String {
     )
 }
 
+/// The card's short title: what it asks for, as a sentence of its own.
+pub(super) fn title(ask: &Ask) -> String {
+    let mut letters = ask.asks.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
 /// The card's text: the question and what Always allow covers, a blank line, then the command.
 pub(super) fn question(ask: &Ask, command: &Command) -> String {
     format!(

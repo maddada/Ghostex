@@ -9,7 +9,10 @@ use serde_json::{json, Map, Value};
 
 use super::attachments::FeedbackAttachment;
 use super::draft::{github_username, utf16_len, FeedbackClient, FEEDBACK_BODY_MAX_UNITS};
-use super::relay::{post_to_relay, relay_base_url, require_relay_feature, FeedbackImage};
+use super::relay::{
+    post_to_relay, relay_base_url, require_relay_feature, FeedbackImage, RelayFailure,
+};
+use crate::platform::kept_file::read_json_to_change;
 
 /// CDXC:Feedback 2026-12-11 WHY:
 /// The relay files every issue as its own GitHub app, so it can't tell who reported one; each
@@ -33,7 +36,15 @@ fn read_store(path: &Path) -> Map<String, Value> {
     fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.get("issues").and_then(Value::as_object).cloned())
+        .map(|value| issues_in(&value))
+        .unwrap_or_default()
+}
+
+fn issues_in(value: &Value) -> Map<String, Value> {
+    value
+        .get("issues")
+        .and_then(Value::as_object)
+        .cloned()
         .unwrap_or_default()
 }
 
@@ -44,7 +55,13 @@ pub(super) fn remember_follow_up_token(state_dir: &Path, issue: u64, url: &str, 
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = store_path(state_dir);
-    let mut issues = read_store(&path);
+    let mut issues = match read_json_to_change::<Value>(&path) {
+        Ok(value) => issues_in(&value),
+        Err(error) => {
+            eprintln!("Could not save the follow-up key for feedback issue #{issue}: {error}");
+            return;
+        }
+    };
     issues.insert(
         issue.to_string(),
         json!({ "token": token, "url": url, "savedAt": chrono::Utc::now().to_rfc3339() }),
@@ -165,11 +182,11 @@ impl FollowUp {
         })
     }
 
-    fn url(&self) -> String {
-        format!("{}/v1/feedback/{}/comments", relay_base_url(), self.issue)
+    pub(super) fn issue(&self) -> u64 {
+        self.issue
     }
 
-    fn payload(&self) -> Value {
+    pub(super) fn payload(&self) -> Value {
         let mut payload = json!({
             "followUpToken": self.token,
             "body": self.body,
@@ -209,28 +226,32 @@ impl FollowUp {
                     .collect(),
             );
         }
-        json!({ "dryRun": true, "url": self.url(), "payload": payload })
+        json!({ "dryRun": true, "url": comments_url(self.issue), "payload": payload })
     }
+}
 
-    /// Posts the follow-up and answers `{ issueNumber, issueUrl, commentUrl }`.
-    pub(super) fn send(&self) -> Result<Value, String> {
-        require_relay_feature(
-            "followUps",
-            "The feedback service can't take follow-ups yet. Please try again after it is updated.",
-        )?;
-        let answer = post_to_relay(&self.url(), self.payload())?;
-        let issue_url = answer["issueUrl"]
-            .as_str()
-            .filter(|url| url.starts_with("https://"))
-            .ok_or_else(|| String::from("The feedback service did not confirm the follow-up."))?;
-        let comment_url = answer["commentUrl"]
-            .as_str()
-            .filter(|url| url.starts_with("https://"))
-            .unwrap_or(issue_url);
-        Ok(json!({
-            "issueNumber": self.issue,
-            "issueUrl": issue_url,
-            "commentUrl": comment_url,
-        }))
-    }
+fn comments_url(issue: u64) -> String {
+    format!("{}/v1/feedback/{issue}/comments", relay_base_url())
+}
+
+/// Posts a follow-up's `payload` and answers `{ issueNumber, issueUrl, commentUrl }`.
+pub(super) fn post_follow_up(issue: u64, payload: &Value) -> Result<Value, RelayFailure> {
+    require_relay_feature(
+        "followUps",
+        "The feedback service can't take follow-ups yet. Please try again after it is updated.",
+    )?;
+    let answer = post_to_relay(&comments_url(issue), payload)?;
+    let issue_url = answer["issueUrl"]
+        .as_str()
+        .filter(|url| url.starts_with("https://"))
+        .ok_or_else(RelayFailure::unreadable)?;
+    let comment_url = answer["commentUrl"]
+        .as_str()
+        .filter(|url| url.starts_with("https://"))
+        .unwrap_or(issue_url);
+    Ok(json!({
+        "issueNumber": issue,
+        "issueUrl": issue_url,
+        "commentUrl": comment_url,
+    }))
 }

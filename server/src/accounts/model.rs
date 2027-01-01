@@ -5,18 +5,34 @@ use std::collections::BTreeMap;
 pub(crate) enum Provider {
     Claude,
     Codex,
+    /// Grok Build (grok_homes.rs). Its accounts are chosen and switched like the others', but the
+    /// automatic pass (recovery.rs) leaves its chats alone: `launch::provider` does not name it.
+    /// Kept in a stored record of its own (store.rs), which an older Ghostex never reads.
+    Grok,
 }
 impl Provider {
+    pub(crate) const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Grok];
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Grok => "grok",
+        }
+    }
+    /// The agent's name in messages.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Grok => "Grok",
         }
     }
     pub(crate) fn helper(self) -> &'static str {
         match self {
             Self::Claude => "cswap",
             Self::Codex => "xswap",
+            // Grok Build itself: an account is a folder it is started in.
+            Self::Grok => "grok",
         }
     }
     /// CDXC:AgentProviders 2026-09-18 DECISION:
@@ -39,12 +55,15 @@ impl Provider {
             Self::Codex => {
                 "cargo install --git https://github.com/maddada/codex-swap --locked".to_string()
             }
+            // Installed like any agent, in Settings > Agents.
+            Self::Grok => String::new(),
         }
     }
     pub(crate) fn login_command(self) -> &'static str {
         match self {
             Self::Claude => "ghostex account-login claude",
             Self::Codex => "xswap add --login --share-history",
+            Self::Grok => "ghostex account-login grok",
         }
     }
 }
@@ -145,6 +164,9 @@ pub(crate) struct SavedAccount {
     /// listed, and its sign-in is still offered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sign_in_ignored: bool,
+    /// Its conversations and project memory are its own (apart.rs, which stores it).
+    #[serde(skip)]
+    pub keep_apart: bool,
 }
 impl SavedAccount {
     /// The name a user reads for this account in cards, notifications and Needs you lines: the
@@ -187,7 +209,7 @@ impl SavedAccount {
     /// User (W477, Q1575 A, then Q1595 to Q1597 and Q1603): two manual modes. "Manual (flexible)" is the old Only when I pick it: never picked automatically, but a session on it moves to an Automatically account at a limit or when its login stops working. "Manual (rigid)" is also never picked automatically, and a session on it never leaves it: "If #2 genuinely can't be used, the session must say so visibly instead of silently switching". Recovery, the wake, a refused login and an expired login all leave a rigid session on its account; a coordinator on a rigid account starts its threads of the same agent on it (ghostex_cli/coordinator/thread_account.rs). Turning an account off still moves its sessions on their next start (the 2026-10-21 DECISION in wake_account.rs).
     /// SEE-ALSO: launch.rs (`effective_policy` waits at a limit), wake_account.rs, disabled.rs, login_expired.rs, gx-core settings_sync/lists.rs (`pick: rigid`), Settings > Accounts (`editor.rs`).
     pub(crate) fn keeps_its_sessions(&self) -> bool {
-        self.rigid && !self.user_disabled
+        self.keep_apart || self.rigid && !self.user_disabled
     }
 
     /// Automatic switching and the automatic new-session rules may pick this account.
@@ -196,6 +218,12 @@ impl SavedAccount {
             && !self.user_disabled
             && self.login_expired_at.is_none()
             && !self.selector.is_empty()
+    }
+
+    /// Automatic switching may move a chat of another account here. A new chat asks
+    /// `auto_switchable`: a workspace's own account takes new ones while kept apart.
+    pub(crate) fn takes_chats(&self) -> bool {
+        self.auto_switchable() && !self.keep_apart
     }
 
     /// A person may put a chat on this account: signed in here, on, and not refused.
@@ -248,6 +276,30 @@ pub(crate) struct Registry {
     /// ignores it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits_order: Vec<String>,
+    /// What a Grok chat does at its plan's limit when another Grok account has room (grok_limit.rs).
+    #[serde(default, skip_serializing_if = "GrokAtLimit::is_default")]
+    pub grok_at_limit: GrokAtLimit,
+    /// The ids of the accounts kept apart, removed ones included, which `accounts` no longer has.
+    /// Filled on every read and never saved here (apart.rs).
+    #[serde(skip)]
+    pub kept_apart: std::collections::BTreeSet<String>,
+}
+/// CDXC:AgentProviders 2026-12-30 DECISION:
+/// At its limit a Grok chat waits for the reset (`grok_limit::OFFERED`); anything more is the
+/// user's decision.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum GrokAtLimit {
+    /// The chat waits for the reset, as it does with one account.
+    #[default]
+    Wait,
+    /// The limit card offers the account with the most room.
+    Ask,
+}
+impl GrokAtLimit {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", tag = "rule")]
@@ -272,6 +324,16 @@ pub(crate) struct UsageWindow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
+impl UsageWindow {
+    /// A limit that comes back within the day (the 5-hour one), not the week's. Only Codex gives
+    /// its windows' lengths.
+    pub(crate) fn is_short(&self) -> bool {
+        self.id == "fiveHour"
+            || self
+                .limit_window_seconds
+                .is_some_and(|seconds| seconds > 0 && seconds <= 24 * 60 * 60)
+    }
+}
 #[derive(Clone)]
 pub(crate) struct DiscoveredAccount {
     pub provider: Provider,
@@ -292,6 +354,27 @@ pub(crate) struct DiscoveredAccount {
     /// The plan the provider reports for this login, as anonymous analytics names it (`max_20x`,
     /// `team`, `plus`, ...; telemetry/settings_snapshot.rs). Only the daily snapshot reads it.
     pub plan: Option<&'static str>,
+    /// RFC3339: when this Claude sign-in ends and needs a new one (sign_in_ends.rs); `None` when
+    /// Claude Swap does not know, and for Codex.
+    pub login_ends_at: Option<String>,
+    /// The login is a one-year Claude token (long_token/): it can't read its own usage, and
+    /// working or not never shows in a usage reading.
+    pub long_token: bool,
+}
+impl DiscoveredAccount {
+    /// The usage windows whose end stops work on this account.
+    ///
+    /// CDXC:AgentProviders 2026-12-24 WHY:
+    /// Extra usage only pays for work past the plan's own windows, so an account whose extra usage is spent still works for as long as those have room. The switch at a limit, the wait for a reset and the early reset check read it as one more window, so an account that had used up its monthly allowance counted as full until the month ended: no chat moved to it, a chat on it never went on after its reset, and any error there read as a usage limit. The picker for new chats already left it out (default_account.rs). An account billed by use alone has no other window, and there it does count.
+    pub(super) fn limits(&self) -> impl Iterator<Item = &UsageWindow> {
+        let has_plan = self
+            .usage
+            .iter()
+            .any(|window| window.id != "spend" && window.model.is_none());
+        self.usage
+            .iter()
+            .filter(move |window| !has_plan || window.id != "spend")
+    }
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -339,4 +422,59 @@ pub(crate) fn color_hex(color: &str) -> Option<&'static str> {
         "sand" => "#d1bd8b",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::{recovery::trusted_room, wake_account::at_limit};
+
+    /// An account whose extra usage was spent read as full until the month ended, so no chat moved
+    /// to it and none went on there after its reset.
+    #[test]
+    fn spent_extra_usage_does_not_make_an_account_full() {
+        let account = |windows: &[(&str, f64)]| DiscoveredAccount {
+            provider: Provider::Claude,
+            selector: "1".into(),
+            identity: "a".into(),
+            name: "A".into(),
+            email: String::new(),
+            status: "ready".into(),
+            shared_history: true,
+            usage: windows
+                .iter()
+                .map(|(id, used_percent)| UsageWindow {
+                    id: (*id).into(),
+                    label: (*id).into(),
+                    used_percent: *used_percent,
+                    limit_window_seconds: None,
+                    resets_at: None,
+                    model: None,
+                })
+                .collect(),
+            reset_credits: None,
+            reset_credit_details: None,
+            reset_credits_error: None,
+            usage_updated_at: Some(chrono::Utc::now().to_rfc3339()),
+            usage_error: None,
+            usage_stale: false,
+            plan: None,
+            login_ends_at: None,
+            long_token: false,
+        };
+        for (windows, full) in [
+            (&[("5h", 20.), ("7d", 30.), ("spend", 100.)][..], false),
+            (&[("5h", 100.), ("7d", 30.), ("spend", 10.)], true),
+            // Billed by use alone: there it is the limit.
+            (&[("spend", 100.)], true),
+        ] {
+            let account = account(windows);
+            assert_eq!(trusted_room(&account, ""), !full, "{windows:?}");
+            assert_eq!(
+                at_limit(&account, "", chrono::Utc::now()),
+                full,
+                "{windows:?}"
+            );
+        }
+    }
 }

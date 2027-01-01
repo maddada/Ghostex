@@ -57,6 +57,14 @@ pub(super) fn state_value(
         let id = account_id(found);
         let saved = registry.accounts.iter().find(|a| a.id == id);
         let mut row = json!({"id":id,"provider":found.provider,"selector":found.selector,"name":saved.map(|a|a.name.as_str()).unwrap_or(&found.name),"email":found.email,"indicator":saved.map(|a|a.indicator.as_str()).unwrap_or(""),"color":saved.map(|a|a.color.as_str()).unwrap_or("neutral"),"eligible":saved.is_some_and(|a|a.eligible),"rigid":saved.is_some_and(|a|a.rigid),"registered":saved.is_some(),"showInTitlebar":saved.is_some_and(|a|a.show_in_titlebar&&!a.user_disabled),"userDisabled":saved.is_some_and(|a|a.user_disabled),"signInIgnored":saved.is_some_and(|a|a.sign_in_ignored),"sharedHistory":saved.is_some_and(|a|a.shared_history)||found.shared_history,"disabledReason":saved.and_then(|a|a.disabled.as_ref()).map(|d|d.reason.as_str()),"status":found.status,"usage":found.usage,"resetCredits":found.reset_credits,"resetCreditDetails":found.reset_credit_details,"resetCreditsError":found.reset_credits_error,"usageUpdatedAt":found.usage_updated_at,"usageError":found.usage_error,"usageStale":found.usage_stale,"sessionCount":session_counts.get(&id).copied().unwrap_or(0)});
+        row["signInEndsAt"] = json!(found.login_ends_at);
+        row["signInEndsSoon"] = json!(
+            super::sign_in_ends::soon(found.login_ends_at.as_deref(), chrono::Utc::now())
+                && !super::long_token::needs_no_sign_in(&id)
+        );
+        row["longToken"] = super::long_token::row_value(&id, found.long_token);
+        row["oneYear"] = super::long_token::one_year_value(&id);
+        row["usageFrom"] = super::long_token::usage::from_value(found, &id);
         // The registry wins over a reading cached or started before Pause. Retain
         // identity and the saved sidebar preference, never its stale meters or warnings.
         if saved.is_some_and(|account| account.user_disabled) {
@@ -68,10 +76,12 @@ pub(super) fn state_value(
                 "resetCredits",
                 "resetCreditDetails",
                 "resetCreditsError",
+                "signInEndsAt",
             ] {
                 row[key] = Value::Null;
             }
             row["usageStale"] = json!(false);
+            row["signInEndsSoon"] = json!(false);
         }
         // A Codex login's ChatGPT account (workspace), which a hub account's twin check compares.
         if found.provider == Provider::Codex {
@@ -118,6 +128,11 @@ pub(super) fn state_value(
     if !sign_ins_allowed {
         rows.clear();
     }
+    for row in &mut rows {
+        let id = row["id"].as_str();
+        let saved = registry.accounts.iter().find(|a| Some(a.id.as_str()) == id);
+        row["keepApart"] = json!(saved.is_some_and(|a| a.keep_apart));
+    }
     // Pausing a saved login must not bring its duplicate hub meter back.
     // A signed-out (but enabled) login still yields to its working hub twin.
     let swap_logins: Vec<Value> = rows
@@ -134,9 +149,13 @@ pub(super) fn state_value(
     // CDXC:AgentProviders 2026-09-18 DECISION:
     // User: Claude Swap and Codex Swap must work on Windows, under PowerShell and WSL.
     // Supersedes the 2026-09-06 note that Codex Swap installs through Homebrew on macOS and Linux without requiring Cargo: Homebrew stays the macOS and Linux route, but a computer without brew (the usual case inside WSL) was being handed a command it cannot run, so it now gets the source build. Windows uses codex-swap's own installer and needs neither. See Provider::install_command.
-    let helper_rows:Vec<_>=[Provider::Claude,Provider::Codex].into_iter().map(|p|json!({"provider":p,"installed":helpers::executable(home,p.helper()).is_some(),"cliInstalled":helpers::executable(home,p.id()).is_some(),"error":snapshot.errors.get(&p),"installCommand":p.install_command(home),"installRunInTerminal":match p{Provider::Claude=>crate::shown_commands::CLAUDE_SWAP_INSTALL,Provider::Codex=>crate::shown_commands::CODEX_SWAP_INSTALL},"loginCommand":p.login_command(),"codexSwapNeedsUpdate":p==Provider::Codex&&super::helper_tools::codex_swap_needs_update_to_add(home)})).collect();
-    let mut value = json!({"accounts":rows,"helpers":helper_rows,"defaults":{"claude":registry.defaults.get(&Provider::Claude).cloned().unwrap_or_default(),"codex":registry.defaults.get(&Provider::Codex).cloned().unwrap_or_default()},"defaultAccounts":super::default_account::quick_launch_accounts(registry,snapshot),"newSessionAccounts":registry.new_session_accounts});
+    let helper_rows:Vec<_>=[Provider::Claude,Provider::Codex].into_iter().map(|p|json!({"provider":p,"installed":helpers::executable(home,p.helper()).is_some(),"cliInstalled":helpers::executable(home,p.id()).is_some(),"error":snapshot.errors.get(&p),"installCommand":p.install_command(home),"installRunInTerminal":match p{Provider::Claude=>crate::shown_commands::CLAUDE_SWAP_INSTALL,Provider::Codex=>crate::shown_commands::CODEX_SWAP_INSTALL,Provider::Grok=>""},"loginCommand":p.login_command(),"codexSwapNeedsUpdate":p==Provider::Codex&&super::helper_tools::codex_swap_needs_update_to_add(home)})).collect();
+    let mut value = json!({"accounts":rows,"helpers":helper_rows,"defaults":{"claude":registry.defaults.get(&Provider::Claude).cloned().unwrap_or_default(),"codex":registry.defaults.get(&Provider::Codex).cloned().unwrap_or_default(),"grok":registry.defaults.get(&Provider::Grok).cloned().unwrap_or_default()},"defaultAccounts":super::default_account::quick_launch_accounts(registry,snapshot),"newSessionAccounts":registry.new_session_accounts});
     value["swapLogins"] = json!(swap_logins);
+    if !titlebar && operation != Some("session") {
+        super::membership::describe(repository.db, &mut value)?;
+    }
+    super::grok_limit::describe(registry, &mut value);
     // The names of the hubs New sessions start on is pinned to, also while the CLIProxyAPI
     // extension is off (Settings shows the name, not the pin).
     let paths = crate::paths::get_gxserver_paths(None);
@@ -172,7 +191,7 @@ pub(super) fn state_value(
             if let Some(lane) = params.get(crate::flow_lanes::MADE_IN_KEY) {
                 runtime.insert(crate::flow_lanes::MADE_IN_KEY.into(), lane.clone());
             }
-            for provider in [Provider::Claude, Provider::Codex] {
+            for provider in Provider::ALL {
                 let Some(pool) = super::workspace_pool::new_session_pool(
                     repository.db,
                     &project,
@@ -207,10 +226,28 @@ pub(super) fn state_value(
             .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
         if let Some(cloud) = crate::claude_cloud::cloud_session_accounts(&session) {
             value["session"] = cloud;
-        } else if let Some(p) = launch::provider(&project, &session) {
+        } else if let Some(p) = launch::account_provider(&project, &session) {
             let account_id =
                 super::session_identity::display_account_id(registry, p, &session, home);
+            let removed = super::removed_account::of_session(registry, &project, &session);
             value["session"] = json!({"provider":p,"accountId":account_id,"override":session.pointer("/runtimeSettings/accountPolicyOverride"),"policy":launch::effective_policy(registry,p,&session),"recovery":super::api_errors::shown_recovery(&session),"accountSwitch":session.pointer("/runtimeSettings/accountSwitch")});
+            // Where this chat may go (apart.rs).
+            let moves = super::apart::Moves::of(repository.db, registry, &session)?;
+            // A chat kept apart isn't offered this computer's login, whose chats everyone shares.
+            let own_login_refused = moves.refusal(None).is_some();
+            if let Some(removed) = removed.filter(|_| !own_login_refused) {
+                value["session"]["accountRemoved"] = json!(true);
+                if !removed.label.is_empty() {
+                    value["session"]["removedAccountName"] = json!(removed.label);
+                }
+            }
+            // Why the menu can't offer an account to this chat, null for the others.
+            for row in value["accounts"].as_array_mut().into_iter().flatten() {
+                let id = row["id"].as_str().map(str::to_string);
+                if id.is_some() && row["provider"] == json!(p) {
+                    row["switchRefusal"] = json!(moves.refusal(id.as_deref()));
+                }
+            }
             // A quiet chat may have no transcript update for a while. Include its committed
             // wait in the pick/cancel reply so the controls change as soon as it succeeds.
             if matches!(

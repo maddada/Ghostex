@@ -70,7 +70,7 @@ pub(crate) fn gate(
             if let Some(message) =
                 commandcode_mode_route_refusal(state, caller, endpoint_path, &params)
             {
-                return Some(forbidden(endpoint_path, request_id, message));
+                return Some(forbidden(endpoint_path, request_id, &message));
             }
             if let Some(message) =
                 super::flagged_card_gate::refusal(state, caller, endpoint_path, &params)
@@ -103,7 +103,7 @@ pub(crate) fn gate(
             return Some(forbidden(
                 endpoint_path,
                 request_id,
-                "Only your own devices can turn on accept-all defaults.",
+                accept_all_refusal(endpoint_path, &params),
             ));
         }
         if acp_agent_commands::refused(state, caller, endpoint_path, &params) {
@@ -184,10 +184,30 @@ pub(crate) fn gate(
     if let Some(message) = coordinator_refusal(caller, endpoint_path, &params) {
         return Some(forbidden(endpoint_path, request_id, message));
     }
-    let action = sensitive_action(state, caller, endpoint_path, &params)?;
+    // More for the cloud boxes: a higher daily limit, or a chat's box that needs it to start.
+    let _one_ask = (endpoint_path == "/api/cloudBoxes" && crate::cloud_boxes::may_raise(&params))
+        .then(crate::cloud_boxes::hold_raises);
+    let more = _one_ask
+        .is_some()
+        .then(|| crate::cloud_boxes::raise_asked(state, caller, &params))
+        .flatten();
+    if let Some(ask) = &more {
+        if let Some(message) =
+            crate::cloud_boxes::raise_refusal(&state.paths, &state.security, caller, ask, &params)
+        {
+            return Some(forbidden(endpoint_path, request_id, &message));
+        }
+    }
+    let own_raise = more.as_ref().and_then(crate::cloud_boxes::own_raise);
+    let action = match &more {
+        Some(ask) => crate::cloud_boxes::raise_request(&state.paths, ask, &params),
+        None => sensitive_action(state, caller, endpoint_path, &params)?,
+    };
     // Only what lets someone new in asks (CDXC:Security 2026-11-10 in security/policy.rs).
     if state.security.skips_approval(caller, &action) {
-        if caller.is_head() {
+        if let Some(raise) = own_raise {
+            record_allowed(caller, &raise);
+        } else if caller.is_head() {
             record_allowed(caller, &action);
         }
         return None;
@@ -355,7 +375,7 @@ fn agent_list_refusal(
 ///
 /// CDXC:Security 2026-11-30 WHY:
 /// The rows of Settings > Agents are what every later chat starts with, so from these callers a row keeps its agent on every route: its icon stays, a new or changed command is the CLI of an agent Ghostex knows and of the agent the row is for, with a model and an effort (`acp::approval::agent_command_widens_reach`), and no row is removed from the list. Removal is refused because a removed row can be added again under its id as a new one, with another agent's icon and command. A project that has no list of its own starts its chats from the most recently changed list (`project_with_global_agent_list`), so that list is the one its rows are compared with, and an id that only another project's list has is judged as that project's row. The refusal tells the agent to ask the user to do it in Settings > Agents. An unchanged command passes, so the user's own custom agents keep working.
-/// SEE-ALSO: server/src/sidebar_hud/mutations.rs (`sidebar_agent_row_refusal`), server/src/acp/approval.rs (`guard_create_session_params`, `guard_update_session_params` for a session's own command and icon).
+/// SEE-ALSO: server/src/sidebar_hud/mutations.rs (`sidebar_agent_row_refusal`), server/src/acp/approval/session_params.rs (`guard_create_session_params`, `guard_update_session_params` for a session's own command and icon).
 fn agent_row_change_refusal(
     state: &AppState,
     caller: &Principal,
@@ -453,7 +473,7 @@ const SESSION_EVENT_ROUTES: &[&str] = &[
 ///
 /// CDXC:Security 2026-11-30 WHY:
 /// These routes write to the session the request names: a hook event sets which conversation and transcript the session has (a wake then opens that conversation) and may settle a question or an approval it waits on, an activity event sets what the session is doing and marks its attention seen, and a title event names it. They say what a session's own agent did, so a session's token posts them for that session only, the rule `/api/agentChatChannel` has for a session's chat channel. The agents' hook programs post with the token file and Ghostex's own apps with the user's devices, neither of which is a session's token, and gxserver's own watchers call the handlers directly, so all of those post as before.
-/// SEE-ALSO: server/src/server/route_http/agents.rs (the routes, and the chat channel's rule), server/src/agent_hooks/notify_runtime.rs (the hook program's post), server/src/acp/host.rs (a Native chat's host, which posts for its own session).
+/// SEE-ALSO: server/src/server/route_http/agents.rs (the routes, and the chat channel's rule), server/src/agent_hooks/notify_runtime.rs (the hook program's post), server/src/acp/host/ (a Native chat's host, which posts for its own session).
 fn other_session_event_refused(caller: &Principal, endpoint_path: &str, body: &Value) -> bool {
     let Principal::Session {
         project_id: own_project,
@@ -533,21 +553,22 @@ fn is_mode_command(message: &str) -> bool {
 /// Why a caller that is not one of the user's own devices may not use this chat route on a Command
 /// Code session, or `None`: the Shift+Tab key walks into Accept edits and Bypass, and a chat or
 /// queued message that starts with `/mode` sets a mode by name (CDXC:Security 2026-11-30 at
-/// `mode_needs_owner` in session_chat_model_selection.rs).
+/// `mode_needs_owner` in session_chat_model_selection.rs). An agent on a connected computer is no
+/// such device (connected_computers/user_acted.rs).
 fn commandcode_mode_route_refusal(
     state: &AppState,
     caller: &Principal,
     endpoint_path: &str,
     params: &Map<String, Value>,
-) -> Option<&'static str> {
-    if caller.is_user_device() {
+) -> Option<String> {
+    if caller.may_raise_level() {
         return None;
     }
     let message = match endpoint_path {
         "/api/sendSessionChatMessage"
             if text(params, "key").is_some_and(|key| key.eq_ignore_ascii_case("shift-tab")) =>
         {
-            "Only your own devices can raise a session's approval level."
+            crate::acp::channel::RAISE_REFUSED
         }
         "/api/sendSessionChatMessage"
         | "/api/queueSessionChatPrompt"
@@ -557,6 +578,10 @@ fn commandcode_mode_route_refusal(
             "Only your own devices can send /mode to Command Code; an agent can pick Default or Plan instead."
         }
         _ => return None,
+    };
+    let message = match caller {
+        Principal::Peer { .. } => crate::connected_computers::user_acted::raise_refusal(caller)?,
+        _ => message.to_string(),
     };
     let (project_id, session_id) = (text(params, "projectId")?, text(params, "sessionId")?);
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
@@ -630,10 +655,10 @@ CDXC:Coordinators 2026-11-11 DECISION:
 User (Q2272, on GitHub PR #548): gxserver itself refuses an agent that answers a thread's approval card relayed to its coordinator's chat. Until now only the CLI refused it (`refuse_relayed_answer`, and the `agentCaller` mark `coordinators::refuse_agent_answer` reads), so a raw HTTP call or `send-key`/`send-text` into the thread's terminal answered the card around it. The caller decides here, not a mark in the body: your own computer (its owner session, or the token file the desktop app, the GPUI web build and your own terminal use) and your paired phones pass, so your click on the card, in the thread or in the coordinator's chat, still answers it. An agent's session token, another computer's agents, extensions and Collab guests are refused: a relayed answer (`relayedFrom`) always, and while the thread's card waits on you, an approval answer to that thread and any typing or Enter into its terminal. Escape and Ctrl-C still go through (coordinators stop stuck threads that way; they cancel, they never approve). The token file stays allowed because it is how the user's own tools call; an agent that reads that file directly instead of using its session token is the one way left, as for every other owner route.
 SEE-ALSO: server/src/coordinators/relay.rs (`thread_card_waits_on_user`), server/src/ghostex_cli/rpc.rs (`refuse_relayed_answer`), server/src/session_chat_send/answer_http.rs.
 */
-const VISUAL_PAGE_USER_ACTION_ONLY_YOU: &str = "Only the user can withdraw a Live page, undo a withdrawal, or send a user change request. Agents use `ghostex page retire` or `ghostex show --replaces`.";
+const VISUAL_PAGE_USER_ACTION_ONLY_YOU: &str = "Only the user can withdraw a Live page, undo a withdrawal, take back an answer, or send a user change request. Agents use `ghostex page retire` or `ghostex show --replaces`.";
 
 /// Refuses non-owner callers (`gxs_` session tokens, peers, guests, extensions) from calling the
-/// user-initiated Live page withdraw, undo-withdraw, or change-request RPCs.
+/// user-initiated Live page withdraw, undo-withdraw, take-back, or change-request RPCs.
 fn visual_page_user_action_refusal(
     caller: &Principal,
     endpoint_path: &str,
@@ -643,6 +668,7 @@ fn visual_page_user_action_refusal(
         crate::visual_pages::WITHDRAW_VISUAL_PAGE_ENDPOINT
             | crate::visual_pages::UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT
             | crate::visual_pages::REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT
+            | crate::visual_pages::TAKE_BACK_VISUAL_PAGE_ANSWERS_ENDPOINT
     ) {
         return None;
     }
@@ -805,6 +831,25 @@ fn custom_agent_identity_key(agent: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
+}
+
+/// What a call refused by [`accept_all_default_raise_refused`] is told: a step of Sync names the
+/// page where the user makes it.
+fn accept_all_refusal(endpoint_path: &str, params: &Map<String, Value>) -> &'static str {
+    let raises_the_default = params
+        .get("payload")
+        .and_then(|payload| payload.pointer("/patch/agentAcceptAllEnabled"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    match endpoint_path {
+        "/api/undoSettingsSyncChange" | "/api/restoreSettingsSyncComputer" => {
+            crate::settings_sync::STEP_REFUSAL
+        }
+        "/api/dispatchRendererCommand" if !raises_the_default => {
+            crate::settings_sync::RISKY_SWITCH_REFUSAL
+        }
+        _ => "Only your own devices can turn on accept-all defaults.",
+    }
 }
 
 /// Non-user-device callers (`Principal::Session`, guests, extensions) may not raise global,
@@ -1099,9 +1144,10 @@ fn coordinator_refusal(
         return None;
     };
     let (project_key, session_key) = match endpoint_path {
-        "/api/linkCoordinatorThread" | "/api/linkRemoteCoordinatorThread" => {
-            ("coordinatorProjectId", "coordinatorSessionId")
-        }
+        // A session marks only threads of its own, never itself as one that stays.
+        "/api/linkCoordinatorThread"
+        | "/api/linkRemoteCoordinatorThread"
+        | "/api/keepCoordinatorThreadHere" => ("coordinatorProjectId", "coordinatorSessionId"),
         // CDXC:Coordinators 2026-12-01 FIX (security review of #996, finding 3): a session renames
         // only itself (`rename-self`) or, as their coordinator, its own threads; the thread's own
         // record is checked in coordinators/rename.rs.
@@ -1112,14 +1158,33 @@ fn coordinator_refusal(
                 ("coordinatorProjectId", "coordinatorSessionId")
             }
         }
+        // CDXC:Coordinators 2026-12-27 WK-5: allow read-only inspection of sibling coordinators
+        // in the same project (`item list|show|ready|search|requests`, `board list|read`), while
+        // keeping every mutation and every cross-project call strictly refused.
+        "/api/coordinatorWork" => {
+            let op = text(params, "op").unwrap_or("list");
+            if text(params, "projectId") == Some(project_id.as_str())
+                && matches!(op, "list" | "show" | "ready" | "search" | "requests")
+            {
+                return None;
+            }
+            ("projectId", "sessionId")
+        }
+        "/api/coordinatorBoard" => {
+            let op = text(params, "op").unwrap_or("list");
+            if text(params, "projectId") == Some(project_id.as_str())
+                && matches!(op, "list" | "read")
+            {
+                return None;
+            }
+            ("projectId", "sessionId")
+        }
         "/api/updateCoordinator"
         | "/api/setCoordinatorPlaybook"
         | "/api/promoteCoordinator"
         | "/api/convertCoordinatorToV2"
         | "/api/importCoordinatorWork"
-        | "/api/tellCoordinatorReread"
-        | "/api/coordinatorWork"
-        | "/api/coordinatorBoard" => ("projectId", "sessionId"),
+        | "/api/tellCoordinatorReread" => ("projectId", "sessionId"),
         _ => return None,
     };
     let own = text(params, project_key) == Some(project_id.as_str())
@@ -1144,6 +1209,13 @@ fn sensitive_action(
             input_action(state, caller, endpoint_path, params)
         }
         "/api/interruptSessionChat" => interrupt_action(state, caller, params),
+        "/api/cloudBoxes" => crate::cloud_boxes::run_approval_for(&state.paths, params),
+        "/api/setCoordinatorSettings"
+        | "/api/setCoordinatorSetup"
+        | "/api/copyCoordinatorSettings"
+        | "/api/coordinatorWorkMenu"
+        | "/api/updateExtensionState"
+        | "/api/dispatchRendererCommand" => agent_controls_action(state, endpoint_path, params),
         _ => match security::route_access(endpoint_path) {
             RouteAccess::Presence(action) => Some(
                 ActionRequest::new(
@@ -1154,6 +1226,80 @@ fn sensitive_action(
             ),
             _ => None,
         },
+    }
+}
+
+/// The built-in features that are on once `patch` is saved and that it names. One that is on
+/// already counts too: the user may turn it off before the save gets its turn.
+fn features_left_on(state: &AppState, patch: &Map<String, Value>) -> Vec<&'static str> {
+    use ghostex_settings_catalog::built_in_extensions as features;
+    let saved = crate::shared_settings_file::read_shared_settings(&state.paths);
+    // A value that is no switch position leaves the default, which may be on.
+    let after = |key: &str| match patch.get(key) {
+        Some(value) => value.as_bool(),
+        None => saved.as_ref()?.get(key)?.as_bool(),
+    };
+    patch
+        .keys()
+        .filter_map(|key| crate::agent_controls::feature_of_switch(key))
+        .filter(|id| features::enabled_with(id, after))
+        .collect()
+}
+
+/// The older routes to what `/api/agentControls` asks for first (new threads' model, turning a
+/// feature on), so an agent can't go around its card with them.
+fn agent_controls_action(
+    state: &AppState,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+) -> Option<ActionRequest> {
+    use ghostex_settings_catalog::built_in_extensions as features;
+    let request = |action, summary: String| {
+        Some(ActionRequest::new(action, summary).params(Value::Object(params.clone())))
+    };
+    let thread_models = || {
+        request(
+            SensitiveAction::ChangeThreadModels,
+            "Change which model new threads use".to_string(),
+        )
+    };
+    match endpoint_path {
+        "/api/setCoordinatorSettings" => ["work", "carryOn", "lowUsage", "otherAgent"]
+            .iter()
+            .any(|key| params.contains_key(*key))
+            .then(thread_models)?,
+        "/api/setCoordinatorSetup" => thread_models(),
+        "/api/coordinatorWorkMenu" => (text(params, "op") == Some("pick")).then(thread_models)?,
+        "/api/copyCoordinatorSettings" => {
+            matches!(text(params, "op"), Some("apply" | "undo")).then(thread_models)?
+        }
+        "/api/updateExtensionState" => {
+            (params.get("patch")?.get("enabled")? == true).then_some(())?;
+            let id = text(params, "id")?;
+            let title = state
+                .extension_registry
+                .list()
+                .ok()?
+                .into_iter()
+                .find(|extension| extension.id == id)?
+                .manifest
+                .title;
+            request(SensitiveAction::TurnOnFeature, format!("Turn on {title}"))
+        }
+        _ => {
+            (text(params, "action")? == "updateSettingsPatch").then_some(())?;
+            let patch = params.get("payload")?.get("patch")?.as_object()?;
+            let turned_on = features_left_on(state, patch);
+            (!turned_on.is_empty()).then_some(())?;
+            let titles: Vec<&str> = features::switchable()
+                .filter(|(id, _)| turned_on.contains(id))
+                .map(|(_, title)| title)
+                .collect();
+            request(
+                SensitiveAction::TurnOnFeature,
+                format!("Turn on {}", titles.join(", ")),
+            )
+        }
     }
 }
 

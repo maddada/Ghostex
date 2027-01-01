@@ -22,6 +22,8 @@ pub fn feedback_command(args: &[String]) -> CliResult<()> {
         Some("send") => send(&args[1..]),
         Some("comment") | Some("follow-up") => comment(&args[1..]),
         Some("brief") => brief(&args[1..]),
+        Some("waiting") => waiting(&args[1..]),
+        Some("cancel") => cancel(&args[1..]),
         None | Some("help") | Some("-h") | Some("--help") => {
             println!("{}", crate::ghostex_cli::usage::feedback_usage());
             Ok(())
@@ -31,6 +33,86 @@ pub fn feedback_command(args: &[String]) -> CliResult<()> {
             crate::ghostex_cli::usage::feedback_usage()
         ))),
     }
+}
+
+/// What `send` and `comment` say when the post waits: an agent that reads this has nothing left to do.
+fn print_waiting(result: &Value) {
+    println!(
+        "Not posted yet. {}\nNothing more to do: don't send it again and don't set a timer. `ghostex feedback waiting` lists it; `ghostex feedback cancel {}` takes it back.",
+        result["message"].as_str().unwrap_or_default(),
+        result["waitingId"].as_str().unwrap_or_default(),
+    );
+}
+
+/// `ghostex feedback waiting`: the reports that go out later by themselves, and the links of those
+/// that waited and are out (server/src/feedback/outbox.rs).
+fn waiting(args: &[String]) -> CliResult<()> {
+    let flags = parse_args(args).flags;
+    let result = call_gxserver_rpc("/api/feedbackWaiting", &json!({}), &flags)?;
+    if is_failed_cli_result(&result) || flags.truthy("json") {
+        print_json(&result);
+        if is_failed_cli_result(&result) {
+            crate::ghostex_cli::set_exit_code(1);
+        }
+        return Ok(());
+    }
+    let reports = result["reports"].as_array().cloned().unwrap_or_default();
+    if reports.is_empty() {
+        println!("No feedback is waiting.");
+    }
+    for report in reports {
+        let text = |key: &str| report[key].as_str().unwrap_or_default().to_string();
+        let how = match report["status"].as_str() {
+            Some("sent") => format!("Posted: {}", text("issueUrl")),
+            Some("refused") => format!("Not posted: {}", text("why")),
+            Some("sending") => "Being sent right now.".to_string(),
+            _ => text("why"),
+        };
+        println!("{}  {}\n  {how}", text("id"), text("title"));
+    }
+    Ok(())
+}
+
+/// `ghostex feedback cancel <id>`: takes a waiting report back and prints its text.
+fn cancel(args: &[String]) -> CliResult<()> {
+    let parsed = parse_args(args);
+    let Some(id) = parsed.rest.first() else {
+        return Err(CliError::Other(format!(
+            "feedback cancel requires the id `ghostex feedback waiting` shows.\n\n{}",
+            crate::ghostex_cli::usage::feedback_usage()
+        )));
+    };
+    let result = call_gxserver_rpc(
+        "/api/feedbackWaiting",
+        &json!({ "cancel": id }),
+        &parsed.flags,
+    )?;
+    if is_failed_cli_result(&result) || parsed.flags.truthy("json") {
+        print_json(&result);
+        if is_failed_cli_result(&result) {
+            crate::ghostex_cli::set_exit_code(1);
+        }
+        return Ok(());
+    }
+    if result["status"] == "sent" {
+        println!(
+            "Not cancelled: it is posted already. {}",
+            result["issueUrl"].as_str().unwrap_or_default()
+        );
+        crate::ghostex_cli::set_exit_code(1);
+        return Ok(());
+    }
+    let posted = if result["mayBePosted"] == true {
+        "Cancelled. It may be on GitHub already: look there before you send it again."
+    } else {
+        "Cancelled. It was not posted."
+    };
+    println!(
+        "{posted}\n\n{}\n\n{}",
+        result["title"].as_str().unwrap_or_default(),
+        result["body"].as_str().unwrap_or_default()
+    );
+    Ok(())
 }
 
 /// The files `--image` names, as the relay's `images` (`{ name, dataBase64 }`).
@@ -149,6 +231,18 @@ fn send(args: &[String]) -> CliResult<()> {
     if github_user.trim().is_empty() {
         return Err(usage_error("feedback send requires --github-user."));
     }
+    let dry_run = flags.truthy("dryRun");
+    if !dry_run {
+        if let Some(reason) = crate::feedback::feedback_send_blocked_reason() {
+            print_json(&json!(crate::protocol::rpc_error(
+                crate::feedback::TEST_COPY_FEEDBACK_BLOCKED_CODE,
+                reason,
+                None,
+            )));
+            crate::ghostex_cli::set_exit_code(1);
+            return Ok(());
+        }
+    }
     let images = image_params(args)?;
     let payload = json!({
         "app": "desktop",
@@ -158,7 +252,7 @@ fn send(args: &[String]) -> CliResult<()> {
         "images": images,
         "attachments": attachment_params(args)?,
         "collectedByAgent": true,
-        "dryRun": flags.truthy("dryRun"),
+        "dryRun": dry_run,
     });
     let mut rpc_flags = flags.clone();
     if rpc_flags.text("timeout").is_none() {
@@ -172,6 +266,8 @@ fn send(args: &[String]) -> CliResult<()> {
     }
     if flags.truthy("json") || flags.truthy("dryRun") {
         print_json(&result);
+    } else if result["waiting"] == true {
+        print_waiting(&result);
     } else {
         let number = result["issueNumber"].as_u64().unwrap_or_default();
         let url = result["issueUrl"].as_str().unwrap_or_default();
@@ -208,6 +304,18 @@ fn comment(args: &[String]) -> CliResult<()> {
             "feedback comment requires --body-file or --body.",
         ));
     };
+    let dry_run = flags.truthy("dryRun");
+    if !dry_run {
+        if let Some(reason) = crate::feedback::feedback_send_blocked_reason() {
+            print_json(&json!(crate::protocol::rpc_error(
+                crate::feedback::TEST_COPY_FEEDBACK_BLOCKED_CODE,
+                reason,
+                None,
+            )));
+            crate::ghostex_cli::set_exit_code(1);
+            return Ok(());
+        }
+    }
     let mut payload = json!({
         "app": "desktop",
         "issue": issue,
@@ -215,7 +323,7 @@ fn comment(args: &[String]) -> CliResult<()> {
         "images": image_params(args)?,
         "attachments": attachment_params(args)?,
         "collectedByAgent": true,
-        "dryRun": flags.truthy("dryRun"),
+        "dryRun": dry_run,
     });
     if let Some(github_user) = flags
         .text("githubUser")
@@ -238,6 +346,8 @@ fn comment(args: &[String]) -> CliResult<()> {
     }
     if flags.truthy("json") || flags.truthy("dryRun") {
         print_json(&result);
+    } else if result["waiting"] == true {
+        print_waiting(&result);
     } else {
         let number = result["issueNumber"].as_u64().unwrap_or_default();
         let url = result["commentUrl"].as_str().unwrap_or_default();

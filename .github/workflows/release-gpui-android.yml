@@ -16,6 +16,11 @@ on:
         required: false
         default: github
         type: string
+      build_only:
+        description: Upload 3-day Actions artifacts only; attest nothing
+        required: false
+        default: false
+        type: boolean
     secrets:
       ANDROID_RELEASE_KEYSTORE_BASE64:
         required: true
@@ -42,10 +47,7 @@ on:
           - github
           - play
 
-permissions:
-  attestations: write
-  contents: read
-  id-token: write
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 
 jobs:
   build:
@@ -95,7 +97,7 @@ jobs:
           submodules: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24.24.0
@@ -112,9 +114,19 @@ jobs:
           git config submodule.mobile.url git@github.com:maddada/ghostex-mobile.git
           GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/mobile-ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/mobile-ssh/known_hosts" \
             git submodule update --init --depth 1 apps/mobile/app
+      # CDXC:Release 2026-12-25 WHY: setup-java's temurin download asks api.adoptium.net, which was
+      # offline during the 14.2.0 release and failed this job. The same JDK comes from Adoptium's
+      # GitHub release instead, pinned by its SHA-256.
+      - name: Download the pinned JDK
+        run: |
+          tooling/release-gpui/retry.sh 3 5 -- curl --fail --silent --show-error --location \
+            --output "$RUNNER_TEMP/jdk17.tar.gz" \
+            https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.19%2B10/OpenJDK17U-jdk_x64_linux_hotspot_17.0.19_10.tar.gz
+          echo "d8afc263758141a66e0e3aafc321e783f7016696f4eaea067d340a269037d331  $RUNNER_TEMP/jdk17.tar.gz" | sha256sum --check
       - uses: actions/setup-java@v5
         with:
-          distribution: temurin
+          distribution: jdkfile
+          jdkFile: ${{ runner.temp }}/jdk17.tar.gz
           java-version: '17.0.19+10'
       - name: Install pinned Android SDK
         run: |
@@ -173,7 +185,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: apps/mobile/app/assets/chat-core/chat-core.html
-          key: chat-core-page-${{ runner.os }}-${{ hashFiles('packages/gx-chat-wasm/src/**', 'packages/gx-chat-wasm/page/**', 'packages/gx-chat-wasm/Cargo.*', 'packages/gx-chat-wasm/rust-toolchain.toml', 'packages/gx-chat-json/**', 'packages/gx-chat-core/**', 'packages/gx-protocol/**', 'packages/gx-visual/**', 'packages/gx-core/**', 'packages/gx-cloud/**', 'packages/settings-catalog/**', 'tooling/xtask/src/mobile_chat_wasm.rs', 'tooling/release-mobile/chat-core-page.sh') }}
+          key: chat-core-page-${{ runner.os }}-${{ hashFiles('packages/gx-chat-wasm/src/**', 'packages/gx-chat-wasm/page/**', 'packages/gx-chat-wasm/Cargo.*', 'packages/gx-chat-wasm/rust-toolchain.toml', 'packages/gx-chat-wasm/stubs/**', 'packages/gx-chat-json/**', 'packages/gx-chat-core/**', 'packages/gx-protocol/**', 'packages/gx-visual/**', 'packages/gx-core/**', 'packages/gx-cloud/**', 'packages/settings-catalog/**', 'packages/i18n/**', 'packages/core-ui/assets/**', 'agent-model-catalog.json', '.dependencies/markdown-rs/**', 'tooling/xtask/src/mobile_chat_wasm.rs', 'tooling/release-mobile/chat-core-page.sh') }}
       # CDXC:ReleaseKache 2026-11-04: the page build compiles Rust, so it goes through kache like every Rust build. No store is persisted: the page itself is cached on its inputs above, so this only runs on a page cache miss.
       - name: Install kache
         if: steps.chat_core_page_cache.outputs.cache-hit != 'true'
@@ -276,9 +288,9 @@ jobs:
           CCACHE_MAXSIZE: 2G
         run: tooling/release-gpui/android.sh "${{ inputs.version }}"
       # The same release's JavaScript as an over-the-air update for Android and iOS phones whose
-      # app has the same native code (tooling/release-mobile/ota-server/README.md). The GitHub
-      # release's publish_ota job signs and uploads it once the release is out; the Play bundle
-      # has its own runtime version and publishes nothing yet.
+      # app has the same native code (tooling/release-mobile/ota-server/README.md), the Google Play
+      # app included. The GitHub release's publish_ota job signs and uploads it once the release is
+      # out; a Play bundle build exports nothing itself.
       - name: Export the over-the-air update
         if: ${{ inputs.distribution != 'play' }}
         run: tooling/release-mobile/ota-export.sh "${{ inputs.version }}" "build/release-gpui/${{ inputs.version }}/ota"
@@ -288,11 +300,28 @@ jobs:
           name: ota-bundles
           path: build/release-gpui/${{ inputs.version }}/ota/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - name: Report ccache statistics
         if: ${{ always() && steps.ccache.conclusion == 'success' }}
         run: ccache --show-stats
+      - name: Check attestation permission
+        id: attest_ready
+        if: ${{ !inputs.build_only }}
+        shell: bash
+        env:
+          HAS_PLAN: ${{ inputs.plan != '' && '1' || '' }}
+        run: |
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$HAS_PLAN" ]]; then
+            echo "::error::Build provenance attestation requires id-token: write permission."
+            exit 1
+          else
+            echo "::notice::Skipping build provenance attestation on standalone dispatch without id-token: write."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Attest build provenance
+        if: ${{ !inputs.build_only && steps.attest_ready.outputs.enabled == 'true' }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: build/release-gpui/${{ inputs.version }}/${{ env.ANDROID_RELEASE_PLATFORM }}/${{ env.ANDROID_RELEASE_FILE }}
@@ -303,17 +332,17 @@ jobs:
           name: release-${{ env.ANDROID_RELEASE_PLATFORM }}-r8-mapping
           path: build/release-gpui/${{ inputs.version }}/${{ env.ANDROID_RELEASE_PLATFORM }}-r8/
           if-no-files-found: error
-          retention-days: 90
+          retention-days: ${{ inputs.build_only && 3 || 90 }}
       - uses: actions/upload-artifact@v7
         with:
           name: release-${{ env.ANDROID_RELEASE_PLATFORM }}
           path: build/release-gpui/${{ inputs.version }}/${{ env.ANDROID_RELEASE_PLATFORM }}/
           if-no-files-found: error
-          retention-days: ${{ inputs.distribution == 'play' && 90 || 14 }}
+          retention-days: ${{ inputs.build_only && 3 || (inputs.distribution == 'play' && 90 || 14) }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' }}
         with:
           name: release-provenance-android
           path: build/release-gpui/${{ inputs.version }}/android/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}

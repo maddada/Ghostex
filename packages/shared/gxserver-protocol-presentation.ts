@@ -15,7 +15,9 @@ import type { GxserverSwitchableSessionAgent } from './gxserver-protocol-session
  * CDXC:Drafts 2026-08-28:
  * `'draft'` is projection-only and never durable: gxserver publishes it for a
  * draft session whose synced composer content supplies the row's display title,
- * so a client can tell "the user's unsent text" apart from a real session title.
+ * and for a sent one that waits for its made title (CDXC:SessionTitles 2026-12-25
+ * in server/src/agents/drafts.rs), so a client can tell the user's own words apart
+ * from a real session title.
  */
 export type GxserverSessionTitleSource =
   | 'browser-auto'
@@ -189,6 +191,8 @@ export interface GxserverPresentationProject {
   };
   /** The project is a GBot's folder (published whether GBots are on or off); clients never list it as a project. */
   gbotsProject?: true;
+  /** Only an agent's worker made this folder a project (server/src/agents/worker_folders.rs): clients list it only while it holds a chat of its own. */
+  addedByAgent?: true;
   /** The project is Autopilot's own "Autopilot" project (its supervisor's folder, server/src/autopilot/supervisor.rs); each sidebar hides it once, as if the user had hidden it. Present only when true. */
   autopilotSupervisorProject?: true;
   /** Issues Workflow (formerly Work mode) is on for this project: a Linear key applies, its workspace is signed in to Jira, or `gh` is signed in (server/src/work_mode/project.rs); present only when true. */
@@ -221,7 +225,7 @@ export interface GxserverPresentationProject {
   This is NOT the icon a user attached to the project by hand — that one is
   host-owned and reaches the sidebar through the project overlay's `icon` /
   `iconDataUrl`. They stay SEPARATE wire fields so the client can rank them: a
-  user-uploaded image outranks this, and this outranks a typed Tabler glyph.
+  picture, glyph or letter the user chose outranks this.
   Merging them into one field would make that ordering impossible to express.
   */
   discoveredIconDataUrl?: string;
@@ -307,6 +311,8 @@ its cards exactly as it does for a session with no `gitStatus` at all.
 export interface GxserverPresentationCapabilities {
   /** The daemon publishes `awaitingAnswer` on its sessions; absent means it cannot say whether a question card waits. */
   awaitingAnswer?: boolean;
+  /** The daemon numbered its rows for Manual, so a Session order nobody saved is Manual on it. */
+  manualSessionOrder?: boolean;
   sessionGitStatus?: boolean;
   sessionSettlement: boolean;
   sessionSnooze: boolean;
@@ -335,6 +341,11 @@ export interface GxserverPresentationCapabilities {
    * now (not written yet, or already dismissed, cleared or pruned).
    */
   attentionNotificationId?: boolean;
+  /**
+   * This daemon looks into a draft before it closes one that was left as unused
+   * (`/api/draftWorktree`). An older one closes it at once.
+   */
+  unusedDrafts?: boolean;
 }
 
 /** What a session in a work-mode project is linked to (`PresentationSessionWork` in gx-protocol). */
@@ -505,8 +516,12 @@ export interface GxserverPresentationSession {
   activity: GxserverPresentationSessionActivity;
   /** Unanswered async questions, independent of working/completion activity. */
   pendingQuestionCount?: number;
+  /** Open Needs you to-dos included in pendingQuestionCount; absent when zero or on older daemons. */
+  pendingNeedsYouCount?: number;
   /** Stuck on a permission prompt or approval card only the user can grant (the red dot); absent when not. */
   awaitingApproval?: boolean;
+  /** Everything it waits for the user on is snoozed in the Inbox: clients draw no needs-you dot for it. */
+  waitSnoozed?: boolean;
   /** Since when a session has shown no progress (the not-moving red dot); absent when not stuck. */
   stuckSince?: string;
   /** `autopilot` while Autopilot heals the stuck session, or `coordinator` for a coordinator's thread its coordinator heals, so its red dot does not alert yet. */
@@ -554,9 +569,14 @@ export interface GxserverPresentationSession {
   startedByCoordinator?: boolean;
   coordinatorProjectId?: GxserverProjectId;
   coordinatorSessionId?: GxserverSessionId;
+  /** That coordinator stands in for the thread's own, closed one (gxserver `coordinators/left_workers.rs`). */
+  coordinatorStandsIn?: boolean;
   coordinatorThreadState?: 'waiting' | 'working' | 'finished' | 'sleeping' | 'closed' | 'done';
   /** The main session this session is a side chat of; side chats are left out of the session lists. */
   sideChatParentSessionId?: string;
+  /** The chat that opened this terminal: its project and session id. Absent for the user's own. */
+  openedByProjectId?: string;
+  openedBySessionId?: string;
   /** A chat with Flow, the agent that keeps Ghostex Flow's lanes organized; only Ghostex Flow shows it. */
   isFlowChat?: boolean;
   /** Stable Action identity used to reuse an existing command-surface session. */
@@ -808,6 +828,8 @@ export interface GxserverSidebarSpacesState {
 export interface GxserverSidebarWorkspace {
   claudeAccountId?: string;
   claudeAccountIds?: readonly string[];
+  codexAccountIds?: readonly string[];
+  grokAccountIds?: readonly string[];
   color: string;
   homeMachineId?: string;
   homeMachineName?: string;

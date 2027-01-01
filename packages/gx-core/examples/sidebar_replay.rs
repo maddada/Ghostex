@@ -1131,6 +1131,8 @@ fn check_reveal(
     if plan.show_hidden {
         revealed.ui.show_hidden = true;
     }
+    let shown_again = &mut revealed.ui.hidden_items.shown_again;
+    shown_again.extend(plan.show_again.iter().cloned());
     if plan.clear_tag_filters {
         revealed.ui.selected_tag_filters.clear();
     }

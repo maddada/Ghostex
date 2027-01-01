@@ -1,12 +1,14 @@
 //! The Hotkeys page (packages/core-ui/settings-modal/tabs/hotkeys.tsx (deleted 2026-10-01)): the six sections of
 //! `HOTKEY_SETTINGS_SECTIONS`, one recorder per action (duplicates marked), the Jump to Project
 //! and Skip sleeping sessions toggles, and Reset Hotkeys. The same top search filters the rows
-//! (`rail::hotkey_section_searches`), and the rail jumps to a section by its id.
+//! (`rail::hotkey_section_searches`). The page shows one category at a time, which the rail's rows
+//! pick (`SettingsStore::hotkey_category`), and opens on Most used (hotkeys/most_used.rs); a search
+//! shows its matches in all of them.
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::{
     ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, HotkeyRecorder, HotkeyRecorderHost,
-    ROW_MIN_HEIGHT, RowCardTone, RowSpec, SettingsPage, hotkey_recorder_field, is_reserved_hotkey,
+    ROW_MIN_HEIGHT, RowCardTone, RowSpec, SettingsPage, TERMINAL_ROW_PREFIX, hotkey_recorder_field,
     normalize_hotkey_text, row_card, row_card_dismiss, row_card_folded, row_card_reopen,
     setting_row, settings_button, settings_section, settings_section_heading, toggle_field,
     with_row_card,
@@ -14,9 +16,10 @@ use super::super::fields::{
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
-use super::super::rail::hotkey_section_searches;
-use super::super::search::{should_show_section, should_show_setting};
-use super::super::store::SettingsStore;
+use super::super::rail::{MOST_USED_HOTKEYS, MOST_USED_HOTKEYS_TITLE, hotkey_section_searches};
+use super::super::search::{SectionSearch, should_show_section, should_show_setting};
+use super::super::store::{SettingsStore, SettingsValues};
+use super::swipe_keys::SwipeKeysPage;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, AvailableSpace, Context, Entity, IntoElement,
@@ -27,6 +30,8 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+mod most_used;
 
 const HOTKEYS_MODULE: &str = super::super::catalog::module::HOTKEYS;
 /// The fold key and title of Dictate's warning card when macOS takes its hotkey.
@@ -101,7 +106,7 @@ fn legacy_hotkey<'a>(source: &'a Map<String, Value>, action_id: &str) -> Option<
 }
 
 /// `normalizeghostexHotkeySettings`: every action's chord, the platform default where nothing
-/// (or a retired default, the macOS default on another platform, or a reserved chord) is saved,
+/// (or a retired default, or the macOS default on another platform) is saved,
 /// and an explicit blank kept as unassigned.
 fn normalize_hotkeys(candidate: &Value, definitions: &[HotkeyDefinition]) -> Vec<(String, String)> {
     let empty = Map::new();
@@ -127,7 +132,7 @@ fn normalize_hotkeys(candidate: &Value, definitions: &[HotkeyDefinition]) -> Vec
                             .as_deref()
                             .is_some_and(|key| !key.is_empty())
                         && text == definition.default_key;
-                    if retired || mac_default_elsewhere || is_reserved_hotkey(&text) {
+                    if retired || mac_default_elsewhere {
                         platform_default
                     } else {
                         text
@@ -139,9 +144,6 @@ fn normalize_hotkeys(candidate: &Value, definitions: &[HotkeyDefinition]) -> Vec
         })
         .collect()
 }
-
-/// The id prefix of a Terminal focused row's recorder, so one action's two rows record apart.
-const TERMINAL_ROW_PREFIX: &str = "terminal:";
 
 /// Every Terminal focused binding (CDXC:Hotkeys 2026-10-27 DECISION in
 /// packages/settings-catalog/src/hotkey_definitions.rs): what `candidate` (the saved
@@ -232,8 +234,25 @@ enum HotkeyRowSpec {
     },
 }
 
+/// The page's hotkeys as the settings, the search and the hidden rows make them.
+///
+/// CDXC:Settings 2026-12-28 WHY: every chord was read, spelled out and compared with every other one again for each picture of a scroll, more work than drawing the page. Nothing here changes until one of the first three does.
+struct Shown {
+    values: SettingsValues,
+    query: String,
+    hidden: Vec<&'static str>,
+    searches: Vec<(String, String, SectionSearch)>,
+    hotkeys: HashMap<String, String>,
+    defaults: HashMap<String, String>,
+    duplicates: HashSet<String>,
+    terminal_hotkeys: HashMap<String, String>,
+    terminal_defaults: HashMap<String, String>,
+    terminal_duplicates: HashSet<String>,
+}
+
 pub(crate) struct HotkeysTab {
     store: Entity<SettingsStore>,
+    shown: RefCell<Option<Rc<Shown>>>,
     fields: FieldStates,
     recorder: HotkeyRecorder,
     definitions: Vec<HotkeyDefinition>,
@@ -241,6 +260,7 @@ pub(crate) struct HotkeysTab {
     sections_meta: HashMap<String, HotkeySectionMeta>,
     cached_normal_defaults: Vec<(String, String)>,
     section_row_heights: HashMap<String, Rc<RefCell<VirtualSectionHeights>>>,
+    refused_swipe_keys: Option<super::swipe_keys::Refused>,
     /// The preview binary's `hotkeys-recording` state arms a recorder on the first frame.
     preview_recording: bool,
 }
@@ -248,8 +268,12 @@ pub(crate) struct HotkeysTab {
 impl HotkeysTab {
     fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        let preview_recording =
-            store.read(cx).request().preview_state.as_deref() == Some("hotkeys-recording");
+        let preview_state = store.read(cx).request().preview_state.clone();
+        let preview_recording = preview_state.as_deref() == Some("hotkeys-recording");
+        // The page opens at the top of its category, never at a remembered position.
+        store.update(cx, |store, _| {
+            store.take_scroll_restore(SettingsTabId::Hotkeys);
+        });
         // Whether macOS takes Dictate's Ctrl+Alt+Space for input sources (the note under its row).
         if cfg!(target_os = "macos") {
             super::super::store::post_store_message(
@@ -298,6 +322,7 @@ impl HotkeysTab {
             .collect();
         Self {
             store,
+            shown: RefCell::default(),
             fields: FieldStates::default(),
             recorder: HotkeyRecorder::default(),
             definitions: defs,
@@ -305,8 +330,49 @@ impl HotkeysTab {
             sections_meta,
             cached_normal_defaults,
             section_row_heights: HashMap::new(),
+            refused_swipe_keys: None,
             preview_recording,
         }
+    }
+
+    fn shown(
+        &self,
+        values: &SettingsValues,
+        query: &str,
+        hidden: &[&'static str],
+        cx: &App,
+    ) -> Rc<Shown> {
+        if let Some(kept) = self.shown.borrow().as_ref()
+            && kept.values.is(values)
+            && kept.query == query
+            && kept.hidden == hidden
+        {
+            return kept.clone();
+        }
+        let searches = hotkey_section_searches(query, &|id| {
+            !hidden.contains(&id)
+                && ghostex_settings_catalog::built_in_extensions::hotkey_shown_with(id, |key| {
+                    Some(values.bool(key))
+                })
+        });
+        let hotkeys = self.current_hotkeys(cx);
+        // CDXC:Hotkeys 2026-10-27 WHY:
+        // The Terminal focused rows are a second table: conflicts are found within each section only, because the same keys may be set in both (one applies in a terminal, the other everywhere else).
+        let terminal_hotkeys = self.current_terminal_hotkeys(cx);
+        let shown = Rc::new(Shown {
+            values: values.clone(),
+            query: query.to_string(),
+            hidden: hidden.to_vec(),
+            searches,
+            duplicates: duplicate_ids(&hotkeys).into_iter().collect(),
+            hotkeys: hotkeys.into_iter().collect(),
+            defaults: self.normal_defaults().into_iter().collect(),
+            terminal_duplicates: duplicate_ids(&terminal_hotkeys).into_iter().collect(),
+            terminal_hotkeys: terminal_hotkeys.into_iter().collect(),
+            terminal_defaults: self.terminal_fallbacks(cx).into_iter().collect(),
+        });
+        *self.shown.borrow_mut() = Some(shown.clone());
+        shown
     }
 
     /// The normal bindings: every hotkey but the terminal-only ones.
@@ -395,6 +461,12 @@ impl SettingsPage for HotkeysTab {
 
     fn field_states(&mut self) -> &mut FieldStates {
         &mut self.fields
+    }
+}
+
+impl SwipeKeysPage for HotkeysTab {
+    fn refused_swipe_keys(&mut self) -> &mut Option<super::swipe_keys::Refused> {
+        &mut self.refused_swipe_keys
     }
 }
 
@@ -550,12 +622,9 @@ impl HotkeysTab {
                         RowCardTone::Warning,
                         INPUT_SOURCE_TITLE,
                     )
-                    .body(format!(
-                        "macOS uses {} to switch input sources, so Dictate never gets it. Use {fallback} instead, or turn off the input source shortcut in System Settings > Keyboard > Keyboard Shortcuts > Input Sources.",
-                        super::super::fields::format_hotkey_label("ctrl+alt+space"),
-                    ))
+                    .body(ghostex_i18n::tr_args("macOS uses {hotkey} to switch input sources, so Dictate never gets it. Use {fallback} instead, or turn off the input source shortcut in System Settings > Keyboard > Keyboard Shortcuts > Input Sources.", &[("hotkey", &super::super::fields::format_hotkey_label("ctrl+alt+space")), ("fallback", &fallback)]))
                     .action(NoticeAction::primary(
-                        format!("Use {fallback}"),
+                        ghostex_i18n::tr_args("Use {fallback}", &[("fallback", &fallback)]),
                         bind_press(cx, |page: &mut Self, _window, cx| {
                             page.hotkey_recorded("toggleDictation", "ctrl+alt+d".to_string(), cx);
                         }),
@@ -587,7 +656,8 @@ impl HotkeysTab {
             if c.heights.len() == items.len() {
                 c.heights.iter().sum()
             } else {
-                items.len() as f32 * (ROW_MIN_HEIGHT + 12.0)
+                // Rows of one line, with a hairline between them.
+                items.len() as f32 * (ROW_MIN_HEIGHT + 1.0) - 1.0
             }
         };
         let items = Rc::new(items);
@@ -730,50 +800,47 @@ impl Render for HotkeysTab {
         // search matches them, and nowhere while they are hidden (store.rs `hidden_keys`).
         let hidden_flags = self.store.read(cx).general_search().hidden_keys.clone();
         let searching = !query.trim().is_empty();
-        let searches = hotkey_section_searches(&query, &|id| {
-            !hidden_flags.contains(&id)
-                && ghostex_settings_catalog::built_in_extensions::hotkey_shown_with(id, |key| {
-                    Some(values.bool(key))
-                })
-        });
-        let hotkeys: HashMap<String, String> = self.current_hotkeys(cx).into_iter().collect();
-        let defaults = self.normal_defaults();
-        let defaults_map: HashMap<String, String> = defaults.iter().cloned().collect();
-        let duplicates: HashSet<String> = {
-            let list: Vec<(String, String)> = hotkeys
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            duplicate_ids(&list).into_iter().collect()
-        };
-        // CDXC:Hotkeys 2026-10-27 WHY:
-        // The Terminal focused rows are a second table: conflicts are found within each section only, because the same keys may be set in both (one applies in a terminal, the other everywhere else).
-        let terminal_hotkeys_vec = self.current_terminal_hotkeys(cx);
-        let terminal_duplicates: HashSet<String> =
-            duplicate_ids(&terminal_hotkeys_vec).into_iter().collect();
-        let terminal_hotkeys_now: HashMap<String, String> =
-            terminal_hotkeys_vec.into_iter().collect();
-        let terminal_defaults: HashMap<String, String> =
-            self.terminal_fallbacks(cx).into_iter().collect();
+        let shown = self.shown(&values, &query, &hidden_flags, cx);
+        let searches = &shown.searches;
         let mut blocks: Vec<PageBlock> = Vec::new();
         let mut any_visible = false;
-        for (section_id, title, result) in &searches {
+        let category = self.store.read(cx).hotkey_category().to_string();
+        let most_used = !searching && category == MOST_USED_HOTKEYS;
+        let mut short: Vec<HotkeyRowSpec> = Vec::new();
+        for (section_id, title, result) in searches {
             if !should_show_section(result, None) {
                 continue;
             }
             any_visible = true;
+            if !searching && !most_used && *section_id != category {
+                continue;
+            }
+            if section_id == ghostex_settings_catalog::swipe_keys::SECTION_ID {
+                if most_used && !self.swipe_keys_changed(cx) {
+                    continue;
+                }
+                let group = ghostex_settings_catalog::swipe_keys::group(
+                    ghostex_settings_catalog::Platform::current(),
+                );
+                let rows = self.swipe_rows(&group, &p, result, &hidden_flags, window, cx);
+                blocks.extend(
+                    settings_section(&p, title.clone(), None, None, rows)
+                        .map(|section| PageBlock::section(section_id.clone(), section)),
+                );
+                continue;
+            }
             let Some(meta) = self.sections_meta.get(section_id) else {
                 continue;
             };
             let terminal_section = meta.terminal;
             let (section_hotkeys, section_defaults, section_duplicates) = if terminal_section {
                 (
-                    &terminal_hotkeys_now,
-                    &terminal_defaults,
-                    &terminal_duplicates,
+                    &shown.terminal_hotkeys,
+                    &shown.terminal_defaults,
+                    &shown.terminal_duplicates,
                 )
             } else {
-                (&hotkeys, &defaults_map, &duplicates)
+                (&shown.hotkeys, &shown.defaults, &shown.duplicates)
             };
             let mut specs: Vec<HotkeyRowSpec> = Vec::new();
             if searching
@@ -788,27 +855,27 @@ impl Render for HotkeysTab {
                     continue;
                 };
                 let definition = &self.definitions[def_idx];
-                if !should_show_setting(result, &definition.id, None) {
-                    continue;
+                if should_show_setting(result, &definition.id, None) {
+                    let value = section_hotkeys
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| definition.default_key.clone());
+                    let original = section_defaults.get(id).cloned().unwrap_or_default();
+                    let row_id = if terminal_section {
+                        format!("{TERMINAL_ROW_PREFIX}{id}")
+                    } else {
+                        id.clone()
+                    };
+                    specs.push(HotkeyRowSpec::Hotkey {
+                        def_idx,
+                        row_id,
+                        value,
+                        original,
+                        duplicate: section_duplicates.contains(id),
+                        terminal_section,
+                    });
                 }
-                let value = section_hotkeys
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_else(|| definition.default_key.clone());
-                let original = section_defaults.get(id).cloned().unwrap_or_default();
-                let row_id = if terminal_section {
-                    format!("{TERMINAL_ROW_PREFIX}{id}")
-                } else {
-                    id.clone()
-                };
-                specs.push(HotkeyRowSpec::Hotkey {
-                    def_idx,
-                    row_id,
-                    value,
-                    original,
-                    duplicate: section_duplicates.contains(id),
-                    terminal_section,
-                });
+                // Found on its own words too, not only with Next Session.
                 if id == "focusNextSession"
                     && searching
                     && !terminal_section
@@ -825,6 +892,14 @@ impl Render for HotkeysTab {
                         })
                 {
                     specs.push(HotkeyRowSpec::SkipSleeping);
+                }
+            }
+            if most_used {
+                specs.retain(|spec| self.in_most_used(spec));
+                // The Terminal focused keys are a table of their own, so a changed one keeps its
+                // section's name.
+                if !terminal_section {
+                    short.append(&mut specs);
                 }
             }
             if specs.is_empty() {
@@ -845,7 +920,19 @@ impl Render for HotkeysTab {
                 );
             }
         }
-        if !searching {
+        if most_used {
+            self.sort_most_used(&mut short);
+            let rows: Vec<AnyElement> = short
+                .iter()
+                .map(|spec| self.render_row_spec(&p, spec, cx))
+                .collect();
+            blocks.splice(
+                0..0,
+                settings_section(&p, MOST_USED_HOTKEYS_TITLE, None, None, rows)
+                    .map(|section| PageBlock::section(MOST_USED_HOTKEYS, section)),
+            );
+        }
+        if most_used {
             let rows = vec![
                 self.toggle(
                     "expandCollapsedProjectsOnJump",
@@ -884,26 +971,30 @@ impl Render for HotkeysTab {
                     .child(ghostex_i18n::tr("No hotkeys match your search.")),
             ));
         }
-        let defaults_for_reset = defaults.clone();
+        // It resets every category, so it is on the page's first one only.
+        if most_used {
+            let defaults_for_reset = self.normal_defaults();
 
-        blocks.push(PageBlock::plain(h_flex().w_full().justify_end().child(
-            settings_button(
-                &p,
-                "hotkeys-reset",
-                "Reset Hotkeys",
-                None,
-                ButtonVariant::Outline,
-                false,
-                None,
-                move |page: &mut Self, _window, cx| {
-                    page.recorder.stop();
-                    page.save_hotkeys(defaults_for_reset.clone(), cx);
-                    // Every Terminal focused row goes back to following its (now default) key.
-                    page.save_terminal_hotkeys(Map::new(), cx);
-                },
-                cx,
-            ),
-        )));
+            blocks.push(PageBlock::plain(h_flex().w_full().justify_end().child(
+                settings_button(
+                    &p,
+                    "hotkeys-reset",
+                    "Reset Hotkeys",
+                    None,
+                    ButtonVariant::Outline,
+                    false,
+                    None,
+                    move |page: &mut Self, _window, cx| {
+                        page.recorder.stop();
+                        page.save_hotkeys(defaults_for_reset.clone(), cx);
+                        // Every Terminal focused row goes back to following its (now default) key.
+                        page.save_terminal_hotkeys(Map::new(), cx);
+                        page.reset_swipe_keys(ghostex_settings_catalog::swipe_keys::SPACES_KEY, cx);
+                    },
+                    cx,
+                ),
+            )));
+        }
         settings_page(&self.store, SettingsTabId::Hotkeys, &p, blocks, cx)
     }
 }

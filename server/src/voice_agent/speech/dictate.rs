@@ -124,6 +124,10 @@ pub(crate) fn engine_view(
         "label": engine_label_with(settings, hex_state),
         "ready": problem.is_none(),
         "problem": problem.map(|(code, message)| json!({"code": code, "message": message})),
+        // How far Ghostex is with setting Hex up here, 0 to 99, while Hex is the engine.
+        "setupPercent": (settings.engine == Engine::Hex)
+            .then(crate::managed_tools::hex_setup::percent)
+            .flatten(),
         // Phones at 11.2.1 add ", then AI polish" to the engine line when this is true.
         "polish": false,
     })

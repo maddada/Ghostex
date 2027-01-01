@@ -117,9 +117,14 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/signOutExecutorCli",
     "/api/removeOldExecutor",
     "/api/setConnectorRule",
+    "/api/setConnectorAppRule",
     "/api/setConnectorsMainComputer",
     "/api/addConnectorServer",
     "/api/addServerToClaudeLogin",
+    "/api/signInClaudeSlack",
+    "/api/finishClaudeSlackSignIn",
+    "/api/cancelClaudeSlackSignIn",
+    "/api/signOutClaudeSlack",
     // Removing a connection or a sign-in (connectors/owner_only.rs).
     "/api/removeConnectorServer",
     "/api/disconnectComposioApp",
@@ -128,6 +133,16 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     // GBot Settings: another computer, computer use and an approval level above ask are yours
     // alone (CDXC:GBots 2026-12-11 at `Asker::of` in server/src/gbots/endpoint.rs).
     crate::gbots::GBOTS_ENDPOINT,
+    // Settings > Projects: Enable leads for this project (agents/lead_links/project_switch.rs).
+    crate::agents::lead_links::PROJECT_LEADS_ENDPOINT,
+    // A page's copy online and Send to Claude, the user's own click only (`makes_owner_clicks` below).
+    crate::sharing::SHARING_ENDPOINT,
+    crate::visual_pages::SEND_PAGE_TO_CLAUDE_ENDPOINT,
+    // Settings > Cloud Boxes: a higher daily limit (`makes_owner_clicks` below).
+    "/api/cloudBoxes",
+    // Connecting an app outside Ghostex, and all that opens its door: yours alone
+    // (outside_apps/http.rs).
+    crate::outside_apps::OUTSIDE_APPS_ENDPOINT,
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,
@@ -187,6 +202,12 @@ impl SecurityState {
             Principal::LocalAgent => !self.has_owner_device(),
             _ => false,
         }
+    }
+
+    /// Whether `caller` can only be the owner clicking: the app's owner session or a paired phone,
+    /// and the token file only while this computer has neither, from outside a Ghostex pane.
+    pub fn makes_owner_clicks(&self, caller: &Principal) -> bool {
+        self.keeps_door(caller) && caller.is_users_own_caller()
     }
 
     /// Keeps the one-time value the app handed over as it started gxserver (`FIRST_KEY_HANDOFF_FILE`).
@@ -518,13 +539,31 @@ impl SecurityState {
             return self.keeps_door(caller);
         }
         let you = caller.is_owner_device();
-        // The list Settings > Security shows is the rule (`approval::STILL_ASKS`).
+        // The rule is the list `approval::STILL_ASKS`.
         match asks_when(&action.action) {
             // Someone new asks to come in: always a card.
             Some(AsksWhen::Always) => false,
             // Turning Easy Connect on asks an agent once, then is remembered.
             Some(AsksWhen::AgentAsks) if action.action == SensitiveAction::EasyConnectEnable => {
                 you || self.is_remembered(EASY_CONNECT_ENABLE)
+            }
+            // What an agent changes only after the user's tap (CDXC:AgentControls 2026-12-24 in
+            // agent_controls/mod.rs): one in a Ghostex pane that reads the token file is an agent.
+            Some(AsksWhen::AgentAsks)
+                if matches!(
+                    action.action,
+                    SensitiveAction::ChangeThreadModels
+                        | SensitiveAction::TurnOnFeature
+                        | SensitiveAction::WakeComputer
+                        | SensitiveAction::UseCloudBoxes
+                ) =>
+            {
+                caller.is_users_own_caller()
+            }
+            // The others gxserver makes itself. Only a click in the app or on a paired phone: the
+            // token file is also what an agent's shell can read (CDXC:CloudBoxes 2026-12-25 in cloud_boxes/runs/limits.rs).
+            Some(AsksWhen::AgentAsks) if action.action.is_made_on_approval() => {
+                self.makes_owner_clicks(caller)
             }
             // Lets someone new in when an agent does it; your own click is the approval.
             Some(AsksWhen::AgentAsks) => you,

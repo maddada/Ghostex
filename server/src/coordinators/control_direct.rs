@@ -32,13 +32,7 @@ pub(super) struct Switch {
     pub guard: bool,
 }
 
-pub(super) const SWITCHES: [Switch; 7] = [
-    Switch {
-        key: "freshChatRollover",
-        name: "fresh-chat-rollover",
-        label: "Fresh-chat rollover",
-        guard: false,
-    },
+pub(super) const SWITCHES: [Switch; 8] = [
     Switch {
         key: "workItems",
         name: "work-items",
@@ -55,6 +49,13 @@ pub(super) const SWITCHES: [Switch; 7] = [
         key: "autoHeal",
         name: "automatic-recovery",
         label: "Automatic recovery",
+        guard: false,
+    },
+    // Off until the user asks for it (claude_cloud/subworker.rs).
+    Switch {
+        key: "cloudSubworkers",
+        name: "cloud-subworkers",
+        label: "Claude cloud subworkers",
         guard: false,
     },
     Switch {
@@ -75,17 +76,25 @@ pub(super) const SWITCHES: [Switch; 7] = [
         label: "Keep work in Ghostex threads",
         guard: true,
     },
+    // "Say less" and "say more": the coordinator turns these off and on when the user asks.
+    Switch {
+        key: "stepLines",
+        name: "updates-in-chat",
+        label: "Updates in the chat",
+        guard: false,
+    },
 ];
 
 impl Switch {
     fn slot<'a>(&self, config: &'a mut Config) -> &'a mut Option<bool> {
         match self.key {
-            "freshChatRollover" => &mut config.fresh_chat_rollover,
             "workItems" => &mut config.work_items,
             "inboxAndPages" => &mut config.inbox_and_pages,
             "autoHeal" => &mut config.auto_heal,
+            "cloudSubworkers" => &mut config.cloud_subworkers,
             "reminders" => &mut config.reminders,
             "replyLengthCheck" => &mut config.reply_length_check,
+            "stepLines" => &mut config.step_lines,
             _ => &mut config.block_subagents,
         }
     }
@@ -146,9 +155,15 @@ fn read_changes(db: &Connection, k: &SessionKey) -> Result<Vec<Change>> {
 }
 
 fn write_changes(db: &Connection, k: &SessionKey, mut changes: Vec<Change>) -> Result<()> {
-    // What the user turned back stays, or enough other changes would let the coordinator repeat it.
+    // The newest change of each switch each way stays: it says whether the user turned that back
+    // (`refusal`). There are fewer of those than are kept, so an older one always goes instead.
     while changes.len() > CHANGES_KEPT {
-        let Some(oldest) = changes.iter().position(|c| c.undone_by != BY_USER) else {
+        let repeated = |at: usize, change: &Change| {
+            changes[at + 1..]
+                .iter()
+                .any(|later| later.setting == change.setting && later.is_on == change.is_on)
+        };
+        let Some(oldest) = (0..changes.len()).find(|at| repeated(*at, &changes[*at])) else {
             break;
         };
         changes.remove(oldest);
@@ -156,14 +171,33 @@ fn write_changes(db: &Connection, k: &SessionKey, mut changes: Vec<Change>) -> R
     write_metadata(db, &changes_key(k), &json!({ "changes": changes }))
 }
 
-/// The record moves with the settings to the coordinator's next chat, so what the user turned
-/// back stays theirs there too.
-pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
-    let changes = read_changes(db, from)?;
-    if changes.is_empty() {
+/// Copies direct switch-change history to a handoff successor while keeping `from` intact.
+pub(super) fn copy_for_handoff(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+    if from == to {
         return Ok(());
     }
-    write_changes(db, to, changes)
+    let changes = read_changes(db, from)?;
+    if !changes.is_empty() {
+        write_changes(db, to, changes)?;
+    }
+    Ok(())
+}
+
+/// The record moves with the settings to the coordinator's next chat, so what the user turned
+/// back stays theirs there too. Replaces any stale history at `to` and removes `from`'s row.
+pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+    if from == to {
+        return Ok(());
+    }
+    let changes = read_changes(db, from)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [changes_key(to)])
+        .map_err(super::records::sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [changes_key(from)])
+        .map_err(super::records::sql_error)?;
+    if !changes.is_empty() {
+        write_changes(db, to, changes)?;
+    }
+    Ok(())
 }
 
 /// The newest change of `switch`, when it still stands: not undone, and nothing changed it since.
@@ -259,6 +293,7 @@ pub(super) fn stamp(
     current: &Draft,
     row: &Value,
     pending: &Value,
+    defaults: &Value,
     db: &Connection,
     k: &SessionKey,
 ) -> Result<String> {
@@ -269,6 +304,7 @@ pub(super) fn stamp(
             row["nonce"],
             pending["id"],
             pending["revision"],
+            settings_view(&current.config, defaults),
             changes
         ])
         .to_string(),
@@ -326,7 +362,7 @@ fn find_switch(name: &str) -> Result<&'static Switch> {
             "Not changed. Only the user can spend a limit reset, in Settings > Accounts.",
         )),
         "approvals" | "approval" | "permissions" | "security" => Err(bad(
-            "Not changed. Only the user can change approvals and security, in Settings > Permissions.",
+            "Not changed. Only the user can change approvals and security, in Settings > Agent Permissions.",
         )),
         "pairing" | "devices" => Err(bad(
             "Not changed. Only the user can pair devices, in Settings > Devices.",
@@ -508,6 +544,16 @@ fn apply(
             }
             answer["undone"] = json!(number);
         } else {
+            let turned_back = standing(&changes, switch, config)
+                .filter(|last| own && last.by == BY_COORDINATOR && was_on != is_on)
+                .map(|last| last.number);
+            for change in changes
+                .iter_mut()
+                .filter(|change| Some(change.number) == turned_back)
+            {
+                change.undone_at = now_iso();
+                change.undone_by = BY_USER.into();
+            }
             let number = changes.last().map_or(0, |change| change.number) + 1;
             changes.push(Change {
                 number,
@@ -577,7 +623,6 @@ pub(super) fn settle_pending(
     pending: &Value,
     before: &Draft,
     applied: &Applied,
-    defaults: &Value,
     old_revision: &str,
 ) -> Pending {
     let Ok(proposed) = serde_json::from_value::<Draft>(pending["draft"].clone()) else {
@@ -603,7 +648,12 @@ pub(super) fn settle_pending(
                 && (!fresh || proposed.memory == before.memory)
         }
     };
-    if only_this && switch.is_on(&proposed.config, defaults) == applied.is_on {
+    // One that asks to follow the default is met only by following it, not by the same value now.
+    let met = match switch.own(&proposed.config) {
+        Some(on) => on == applied.is_on,
+        None => switch.own(&applied.config).is_none(),
+    };
+    if only_this && met {
         return Pending::Clear;
     }
     if !applied.changed || !fresh {

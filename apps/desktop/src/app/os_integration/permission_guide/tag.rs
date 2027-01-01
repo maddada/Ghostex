@@ -137,7 +137,9 @@ fn status(label: &'static str, color: u32, breathing: bool) -> AnyElement {
     let ring = breathing.then(|| {
         div().absolute().rounded_full().with_animation(
             "tag-status-breathe",
-            Animation::new(Duration::from_millis(1800)).repeat(),
+            Animation::new(Duration::from_millis(1800))
+                .repeat()
+                .with_max_fps(crate::app::helpers::INDICATOR_MAX_FPS),
             move |ring, delta| {
                 let grow = if delta < 0.6 { delta / 0.6 } else { 0.0 };
                 let spread = 5.0 * grow;
@@ -173,7 +175,7 @@ fn status(label: &'static str, color: u32, breathing: bool) -> AnyElement {
 }
 
 /// Three chevrons pointing at the list, lighting up one after another toward it.
-fn trail(side: TagSide) -> AnyElement {
+fn trail(side: TagSide, animate: bool) -> AnyElement {
     let (path, lags) = match side {
         TagSide::Right => ("modals/permission-guide/chevron-left.svg", [0.3, 0.15, 0.0]),
         TagSide::Left => (
@@ -186,15 +188,27 @@ fn trail(side: TagSide) -> AnyElement {
         .flex_none()
         .children((0..3).map(|index| {
             // The chevron nearest the list lights first.
-            let lag = lags[index] / 1.5;
-            svg()
+            let lag: f32 = lags[index] / 1.5;
+            let chevron = svg()
                 .path(path)
                 .w(px(9.0))
                 .h(px(14.0))
-                .text_color(ink(ORANGE))
+                .text_color(ink(ORANGE));
+            if !animate {
+                let t = (-lag).rem_euclid(1.0);
+                let wave = if t < 0.4 {
+                    t / 0.4
+                } else {
+                    1.0 - (t - 0.4) / 0.6
+                };
+                return chevron.opacity(0.2 + 0.8 * wave).into_any_element();
+            }
+            chevron
                 .with_animation(
                     SharedString::from(format!("tag-trail-{index}")),
-                    Animation::new(Duration::from_millis(1500)).repeat(),
+                    Animation::new(Duration::from_millis(1500))
+                        .repeat()
+                        .with_max_fps(crate::app::helpers::INDICATOR_MAX_FPS),
                     move |chevron, delta| {
                         let t = (delta - lag).rem_euclid(1.0);
                         let wave = if t < 0.4 {
@@ -205,6 +219,7 @@ fn trail(side: TagSide) -> AnyElement {
                         chevron.opacity(0.2 + 0.8 * wave)
                     },
                 )
+                .into_any_element()
         }))
         .into_any_element()
 }
@@ -254,8 +269,10 @@ pub(crate) struct TagActions<V: 'static> {
 pub(crate) fn render_tag<V: 'static>(
     content: TagContent,
     actions: TagActions<V>,
+    animate: bool,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let animate = animate && !cx.reduce_motion();
     let TagActions { drag, close } = actions;
     let side = content.side;
     let progress = div()
@@ -310,7 +327,7 @@ pub(crate) fn render_tag<V: 'static>(
             )
         })
         .when(dragging && side == TagSide::Right, |tile| {
-            tile.child(trail(side))
+            tile.child(trail(side, animate))
         })
         .child(exec_icon())
         .child(
@@ -347,13 +364,15 @@ pub(crate) fn render_tag<V: 'static>(
             }
         })
         .when(dragging && side == TagSide::Left, |tile| {
-            tile.child(trail(side))
+            tile.child(trail(side, animate))
         });
-    let tile = if dragging {
+    let tile = if dragging && animate {
         // Every 2.6s the tile leans toward the list, then settles.
         tile.with_animation(
             "permission-guide-lean",
-            Animation::new(Duration::from_millis(2600)).repeat(),
+            Animation::new(Duration::from_millis(2600))
+                .repeat()
+                .with_max_fps(crate::app::helpers::INDICATOR_MAX_FPS),
             move |tile, delta| {
                 let shift = if delta < 0.7 {
                     0.0
@@ -452,7 +471,7 @@ pub(crate) fn render_tag<V: 'static>(
         .gap(px(8.0));
     let foot = match content.foot {
         TagFoot::Waiting { step } => foot
-            .child(status("Waiting for the drop", ORANGE, true))
+            .child(status("Waiting for the drop", ORANGE, animate))
             .child(div().flex_1())
             .child(
                 div()
@@ -468,7 +487,7 @@ pub(crate) fn render_tag<V: 'static>(
                 "Restarting"
             },
             ORANGE,
-            true,
+            animate,
         )),
         TagFoot::Closing => foot
             .child(
@@ -478,11 +497,14 @@ pub(crate) fn render_tag<V: 'static>(
                     .rounded(px(2.0))
                     .bg(rgba(0xffffff14))
                     .overflow_hidden()
-                    .child(div().h_full().bg(rgb(GREEN)).with_animation(
-                        "permission-guide-closing",
-                        Animation::new(CLOSING),
-                        |line, delta| line.w(relative(1.0 - delta)),
-                    )),
+                    .child(
+                        div().h_full().bg(rgb(GREEN)).with_animation(
+                            "permission-guide-closing",
+                            Animation::new(CLOSING)
+                                .with_max_fps(crate::app::helpers::INDICATOR_MAX_FPS),
+                            |line, delta| line.w(relative(1.0 - delta)),
+                        ),
+                    ),
             )
             .child(
                 div()

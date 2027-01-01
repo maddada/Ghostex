@@ -43,11 +43,13 @@
 use std::sync::Arc;
 
 use ghostex_gx_protocol::StartupDelivery;
+use serde::{Deserialize, Serialize};
 
 use crate::composer::send::SendPhase;
 use crate::composer::submission::SubmissionMode;
 use crate::effect::Effect;
-use crate::session::constants::unreachable_retry_delay_ms;
+use crate::session::constants::{unreachable_retry_delay_ms, SEND_RETRY_MAX_DELAY_MS};
+use crate::session::persistence::KeptSend;
 use crate::state::{
     ChatContext, ChatState, PendingSend, SendRetry, Submission, UnsentSend, TAKEN_SEND_IDS,
 };
@@ -90,26 +92,18 @@ pub fn take(state: &mut ChatState, named: Option<&str>) -> bool {
 /// answering; `serverStarting` is it starting; `sendInProgress` is the first attempt still being
 /// typed, which the same id asks about again; `accountRecoveryNotReady` is the session's account
 /// still coming back. Every other refusal is gxserver's own answer about this message.
-fn waits_for(code: Option<&str>, message: &str) -> Option<String> {
+fn waits_for(code: Option<&str>) -> Option<String> {
     match code {
-        None | Some("unreachable") => Some(
-            "Couldn't reach Ghostex. It may be restarting. It sends by itself when it answers."
-                .to_string(),
-        ),
+        None | Some("unreachable") => {
+            Some("Ghostex may be restarting. This sends when it’s back.".to_string())
+        }
         Some("serverStarting") => {
-            Some("Ghostex is starting. It sends by itself when it is up.".to_string())
+            Some("Ghostex is starting. This sends when it’s ready.".to_string())
         }
         Some("sendInProgress") => {
-            Some("Ghostex is still sending this message. Checking again.".to_string())
+            Some("Ghostex is still sending this message. It’s checking again.".to_string())
         }
-        Some("accountRecoveryNotReady") => {
-            let reason = message.trim().trim_end_matches('.');
-            Some(if reason.is_empty() {
-                "The account is still coming back. It sends by itself then.".to_string()
-            } else {
-                format!("{reason}. It sends by itself then.")
-            })
-        }
+        Some("accountRecoveryNotReady") => Some("Sends when the account is ready.".to_string()),
         Some(_) => None,
     }
 }
@@ -129,13 +123,8 @@ fn delivering(submission: &Submission) -> bool {
 
 /// The head submission's call failed in a way time can fix: it keeps its place and goes again when
 /// its timer fires. Answers whether it did.
-pub fn retry_later(
-    state: &mut ChatState,
-    context: &ChatContext,
-    message: &str,
-    code: Option<&str>,
-) -> bool {
-    let Some(words) = waits_for(code, message) else {
+pub fn retry_later(state: &mut ChatState, context: &ChatContext, code: Option<&str>) -> bool {
+    let Some(words) = waits_for(code) else {
         return false;
     };
     let Some(submission) = state.composer.submitting.as_mut() else {
@@ -152,7 +141,7 @@ pub fn retry_later(
     state.core.timers.arm(
         SEND_RETRY_TIMER,
         context.now_ms,
-        unreachable_retry_delay_ms(attempts - 1) as f64,
+        unreachable_retry_delay_ms(attempts - 1).min(SEND_RETRY_MAX_DELAY_MS) as f64,
     );
     state.core.timers.cancel(SEND_SLOW_TIMER);
     // The row says it; the error line and its Retry are for what the row cannot say.
@@ -328,12 +317,87 @@ fn push_failed_unsent_row(
             format!("Not sent. {reason}")
         }),
         wait_reason: None,
+        slow_start: None,
     });
     // gxserver could not say what became of that attempt, so the id can never be sent again.
     if code == Some("sendOutcomeUnknown") {
         unsent.send_request_id = None;
     }
     state.composer.unsent.push(unsent);
+    state.messages.new_composition_identity();
+    state.core.request_publish();
+}
+
+/// A row that was not sent, as this device's record keeps it (`composer/unsend.rs`).
+///
+/// CDXC:SessionChat 2026-12-24 WHY: a message that failed for good left the chat box, and gxserver keeps a failed row only for the refusals it makes a card of. For the others (gxserver restarted in the middle of the send, a question waiting for an answer, a closed session, a message too long) the row lived in this core alone, so quitting the app, or leaving a chat on the phone, took the message and its Retry with it and nothing said so. The row is now on the record until Retry, Edit or Remove.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct KeptUnsent {
+    row: KeptSend,
+    /// What a Retry sends, when it is not the typed words themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    mode: SubmissionMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    image_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    send_request_id: Option<String>,
+    #[serde(default)]
+    interrupt: bool,
+    /// The row's own words for why.
+    error: String,
+}
+
+impl KeptUnsent {
+    pub(crate) fn of(unsent: &UnsentSend) -> Self {
+        Self {
+            row: KeptSend::of(&unsent.echo),
+            text: (unsent.text != unsent.typed).then(|| unsent.text.clone()),
+            mode: unsent.mode,
+            image_paths: unsent.image_paths.clone(),
+            send_request_id: unsent.send_request_id.clone(),
+            interrupt: unsent.interrupt,
+            error: unsent
+                .echo
+                .startup_delivery
+                .as_ref()
+                .and_then(|delivery| delivery.error_message.clone())
+                .unwrap_or_else(|| "Not sent.".to_string()),
+        }
+    }
+}
+
+/// Puts a row an earlier run of this chat kept back where it stood, with its Retry, Edit and
+/// Remove. `typed` is what the reader wrote.
+pub(crate) fn restore_unsent(state: &mut ChatState, kept: KeptUnsent, typed: String) {
+    let mut echo = kept.row.echo();
+    if state
+        .composer
+        .unsent
+        .iter()
+        .any(|unsent| unsent.echo.id == echo.id)
+    {
+        return;
+    }
+    echo.startup_delivery = Some(StartupDelivery {
+        prompt_id: format!("{UNSENT_PROMPT_PREFIX}{}", echo.id),
+        state: "failed".to_string(),
+        error_message: Some(kept.error),
+        wait_reason: None,
+        slow_start: None,
+    });
+    // The chat's own copy of the echo, read back beside this record, is this same message.
+    state.pending.sends.retain(|send| send.id != echo.id);
+    state.composer.unsent.push(UnsentSend {
+        echo,
+        text: kept.text.unwrap_or_else(|| typed.clone()),
+        typed,
+        mode: kept.mode,
+        image_paths: kept.image_paths,
+        send_request_id: kept.send_request_id,
+        interrupt: kept.interrupt,
+    });
     state.messages.new_composition_identity();
     state.core.request_publish();
 }
@@ -349,8 +413,28 @@ fn take_unsent(state: &mut ChatState, prompt_id: &str) -> Option<UnsentSend> {
         .composer
         .unsent
         .iter()
-        .position(|unsent| unsent.echo.id == id)?;
-    let unsent = state.composer.unsent.remove(at);
+        .position(|unsent| unsent.echo.id == id);
+    let unsent = match at {
+        Some(at) => state.composer.unsent.remove(at),
+        None => {
+            // One the agent took and never recorded (`session/unrecorded.rs`). gxserver delivered
+            // its id, and answers it as sent, so a Retry goes under a new one.
+            let at =
+                state.pending.sends.iter().position(|send| {
+                    send.id == id && crate::session::unrecorded::is_marked(send)
+                })?;
+            let echo = state.pending.sends.remove(at);
+            UnsentSend {
+                typed: echo.text.clone(),
+                text: echo.text.clone(),
+                mode: SubmissionMode::Send,
+                image_paths: echo.image_paths.clone(),
+                send_request_id: None,
+                interrupt: false,
+                echo,
+            }
+        }
+    };
     state.messages.new_composition_identity();
     state.core.request_publish();
     Some(unsent)
@@ -403,6 +487,7 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
         slow: false,
         resend: true,
         unsend: None,
+        start_paused: false,
     };
     let effects = crate::composer::send::start_or_wait(state, context, submission);
     state.core.publish_after(&effects);
@@ -414,7 +499,7 @@ pub fn edit_unsent(state: &mut ChatState, prompt_id: &str) -> Vec<Effect> {
     match take_unsent(state, prompt_id) {
         Some(unsent) => vec![crate::composer::send::submission_failed(
             unsent.mode,
-            &unsent.typed,
+            &crate::extras::reply_cards::for_editing(state, unsent.typed),
         )],
         None => Vec::new(),
     }
@@ -449,6 +534,7 @@ pub fn echo_note(state: &ChatState) -> Option<(String, StartupDelivery)> {
             state: "waiting".to_string(),
             error_message: None,
             wait_reason: Some(words),
+            slow_start: None,
         };
         return Some((pending_id, delivery));
     }
@@ -464,6 +550,7 @@ pub fn echo_note(state: &ChatState) -> Option<(String, StartupDelivery)> {
         state: state_name.to_string(),
         error_message: None,
         wait_reason,
+        slow_start: None,
     };
     Some((pending_id, delivery))
 }
@@ -518,6 +605,7 @@ pub fn sent_row_state(row: &SentRow, now_ms: i64) -> ChatState {
             state: "sending".to_string(),
             error_message: None,
             wait_reason: None,
+            slow_start: None,
         }),
         ..Default::default()
     };
@@ -549,7 +637,6 @@ pub fn rows_reading_as(items: &[TranscriptItem], key: &str) -> usize {
         .iter()
         .filter(|item| match item {
             TranscriptItem::Message { message } => user_model_reads_as(message, key),
-            TranscriptItem::Summary { user, .. } => user_model_reads_as(user, key),
             _ => false,
         })
         .count()

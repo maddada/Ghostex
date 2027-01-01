@@ -27,6 +27,9 @@ pub struct QuickAccessSession {
     pub is_favorite: bool,
     pub favicon_data_url: Option<String>,
     pub agent_icon: Option<String>,
+    /// A coordinator, which shows the coordinator icon instead of its agent's logo, as in the
+    /// sidebar (Ask Ghostex AI, which has a mark of its own there, is not one here).
+    pub is_coordinator: bool,
     pub session_kind: Option<String>,
     pub lifecycle_state: Option<String>,
     pub agent_session_id: Option<String>,
@@ -41,6 +44,8 @@ pub struct QuickAccessStoreGroup {
     pub title: String,
     /// `projectContext.editor.projectId`.
     pub editor_project_id: Option<String>,
+    /// Its project's folder, which tells two projects of one name apart.
+    pub project_path: Option<String>,
     /// `remoteMachineContext.machineId`, for a group of a remote machine.
     pub remote_machine_id: Option<String>,
     /// `remoteMachineContext.projectId`.
@@ -87,6 +92,43 @@ pub struct QuickAccessRemoteScreen {
     pub name: String,
 }
 
+/// A connected computer the search asks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuickAccessMachine {
+    pub id: String,
+    pub name: String,
+    pub online: bool,
+}
+
+/// One thing in the Inbox.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuickAccessInboxItem {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub icon: String,
+    /// Epoch ms.
+    pub at: i64,
+    /// An agent stopped for it.
+    pub waiting: bool,
+    /// The Live page it shows, if it is one.
+    pub page_id: String,
+    pub snoozed: bool,
+}
+
+/// One Space of the sidebar's row.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuickAccessSpace {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    /// The logo the user uploaded for it, as a data URL.
+    pub logo: Option<String>,
+}
+
 /// Everything the model reads that the host owns, read at the moment the model asks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -106,8 +148,13 @@ pub struct QuickAccessData {
     /// The connected computers whose screen can be opened, by name.
     pub remote_screens: Vec<QuickAccessRemoteScreen>,
     pub platform: HotkeyPlatformWire,
+    /// Hotkeys (by action id) whose key does nothing on this host: their Commands rows show none
+    /// (the browser, apps/gpui-web/src/app/web_host/hotkeys.rs).
+    pub dead_hotkeys: std::collections::BTreeSet<String>,
     /// The host is the desktop app, which can check for updates, restart and quit.
     pub app_lifecycle: bool,
+    /// The window shows Classic on a system that has Ghostex Flow.
+    pub flow_offered: bool,
     /// The focused session is a Native chat, which offers no Sleep or Wake
     /// (CDXC:SessionSleep 2026-11-27 in sidebar_menu/capabilities.rs).
     pub focused_session_is_native_chat: bool,
@@ -117,8 +164,12 @@ pub struct QuickAccessData {
     /// The user uninstalled the desktop's built-in browser (Chromium), so the rows that open the
     /// Browser or Code view are not offered (commands.rs `hidden_workarea_command_ids`).
     pub built_in_browser_missing: bool,
-    /// The window shows Ghostex Flow, which has no Popout (the desktop's app/session_popup/).
-    pub popout_missing: bool,
+    /// The connected computers, in the sidebar's order.
+    pub machines: Vec<QuickAccessMachine>,
+    /// The computers that can bring a deleted chat back, `""` for this one.
+    pub deletes_chats: std::collections::BTreeSet<String>,
+    pub inbox: Vec<QuickAccessInboxItem>,
+    pub spaces: Vec<QuickAccessSpace>,
 }
 
 /// [`HotkeyPlatform`] as the replay files spell it.
@@ -148,6 +199,14 @@ impl QuickAccessData {
 
     pub(crate) fn platform(&self) -> HotkeyPlatform {
         self.platform.into()
+    }
+
+    /// A connected computer's name; empty for this one.
+    pub(crate) fn machine_name(&self, machine_id: &str) -> &str {
+        self.machines
+            .iter()
+            .find(|machine| machine.id == machine_id)
+            .map_or("", |machine| &machine.name)
     }
 
     /// `sessionsById[sessionId]`.

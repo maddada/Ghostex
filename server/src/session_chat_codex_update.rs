@@ -44,7 +44,7 @@ pub(crate) fn plan(
 ) -> UpdatePlan {
     let Some(executable) = state["executablePath"].as_str() else {
         return UpdatePlan::Explain(
-            "Ghostex can't find the codex command new terminals run, so it did not update anything. Install Codex from Settings > Agents, then start it again.".to_string(),
+            "Ghostex can't find the codex command on this computer, so it did not update anything. Install Codex from Settings > Agents, then start it again.".to_string(),
         );
     };
     if let Some(version) = state["version"].as_str().and_then(version_in) {

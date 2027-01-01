@@ -11,13 +11,13 @@
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::session_git_status::{run_glab_command, PullRequestState};
-use crate::work_mode::WorkPullRequestInfo;
+use crate::work_mode::{PullRequestAct, PullRequestPeople, WorkPullRequestInfo};
 
 use super::{PullRequestAction, SessionLinkRef};
 
@@ -125,14 +125,35 @@ pub(crate) fn refresh_gitlab_merge_requests(links: &[SessionLinkRef], budget: us
 }
 
 /// Why a merge request read got no answer, in the words a watched link shows (issue #1736). Only
-/// asked after a failed read, which waits `FAILED_READ_RETRY` before the next.
+/// asked after a failed read, which waits `FAILED_READ_RETRY` before the next. Cached briefly per
+/// host so multiple failed links on an unreachable or unauthenticated host do not each run a 45 s
+/// `glab auth status` probe.
 fn gitlab_read_error(host: &str) -> String {
     if !crate::session_git_status::glab_cli_is_available() {
         return "GitLab CLI (glab) isn't installed on this computer.".to_string();
     }
-    match run_glab_keeping_errors(&["auth", "status", "--hostname", host]) {
-        Err(_) => format!("glab isn't signed in to {host}. Run glab auth login --hostname {host}."),
-        Ok(_) => format!("{host} didn't answer for this merge request."),
+    static AUTH_STATUS: OnceLock<Mutex<HashMap<String, (bool, Instant)>>> = OnceLock::new();
+    let cache = AUTH_STATUS.get_or_init(Default::default);
+    let signed_in = if let Some((ok, at)) = cache.lock().ok().and_then(|c| c.get(host).copied()) {
+        if at.elapsed() < Duration::from_secs(120) {
+            Some(ok)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let signed_in = signed_in.unwrap_or_else(|| {
+        let ok = run_glab_keeping_errors(&["auth", "status", "--hostname", host]).is_ok();
+        if let Ok(mut map) = cache.lock() {
+            map.insert(host.to_string(), (ok, Instant::now()));
+        }
+        ok
+    });
+    if !signed_in {
+        format!("glab isn't signed in to {host}. Run glab auth login --hostname {host}.")
+    } else {
+        format!("{host} didn't answer for this merge request.")
     }
 }
 
@@ -258,7 +279,67 @@ pub(crate) fn parse_gitlab_merge_request(
         head_sha: text("sha"),
         reviewers: usernames(value.get("reviewers")),
         assignees: usernames(value.get("assignees")),
+        viewer_can_merge: None,
+        head_commit: None,
+        people: PullRequestPeople {
+            author: value
+                .pointer("/author/username")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            acts: None,
+            acts_at: text("updated_at"),
+            approved_by: approvals
+                .and_then(|approvals| approvals.get("approved_by"))
+                .and_then(Value::as_array)
+                .map(|by| {
+                    by.iter()
+                        .filter_map(|by| by.pointer("/user/username")?.as_str())
+                        .map(str::to_string)
+                        .collect()
+                }),
+        },
     })
+}
+
+/// The merge request's newest comments and verdicts, for Watch to see whose they are (issue
+/// #2372). One `glab` call, made only when Watch is about to report them.
+pub(crate) fn read_gitlab_merge_request_acts(link: &SessionLinkRef) -> Option<Vec<PullRequestAct>> {
+    let (host, project, number) = parts(link)?;
+    let path = format!(
+        "projects/{}/merge_requests/{number}/notes?sort=desc&order_by=created_at&per_page=100",
+        api_project(project)
+    );
+    let notes = serde_json::from_str::<Value>(glab_api(host, &path)?.trim()).ok()?;
+    parse_gitlab_notes(&notes)
+}
+
+fn parse_gitlab_notes(notes: &Value) -> Option<Vec<PullRequestAct>> {
+    let text = |note: &Value, pointer: &str| {
+        note.pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    Some(
+        notes
+            .as_array()?
+            .iter()
+            .map(|note| {
+                // GitLab's own notes record a verdict; `user_notes_count` leaves them out.
+                let system = note.get("system").and_then(Value::as_bool) == Some(true);
+                let body = text(note, "/body").unwrap_or_default();
+                PullRequestAct {
+                    by: text(note, "/author/username"),
+                    at: text(note, "/created_at").unwrap_or_default(),
+                    verdict: match body.trim() {
+                        "approved this merge request" if system => Some("approved"),
+                        "requested changes" if system => Some("changesRequested"),
+                        _ => None,
+                    },
+                    counted: !system,
+                }
+            })
+            .collect(),
+    )
 }
 
 /// GitLab's users (`[{"username": "…"}]`) as the sorted names Watch compares.
@@ -284,13 +365,19 @@ fn run_glab_keeping_errors(args: &[&str]) -> Result<String, String> {
         .env("NO_COLOR", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null());
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = sender.send(command.output());
-    });
-    let output = match receiver.recv_timeout(ACTION_TIMEOUT) {
-        Ok(Ok(output)) => output,
-        Ok(Err(error)) => return Err(format!("Could not run glab: {error}")),
+    let output = match crate::platform::process::run_bounded(
+        command,
+        crate::platform::process::RunLimits {
+            timeout: ACTION_TIMEOUT,
+            stdin: None,
+            stdout: crate::platform::process::Keep::Head(4 * 1024 * 1024),
+            stderr: crate::platform::process::Keep::Head(256 * 1024),
+        },
+    ) {
+        Ok(output) => output,
+        Err(crate::platform::process::Unfinished::Start(error)) => {
+            return Err(format!("Could not run glab: {error}"));
+        }
         Err(_) => return Err("glab took too long to answer.".to_string()),
     };
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();

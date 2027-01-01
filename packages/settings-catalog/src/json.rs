@@ -49,6 +49,26 @@ impl J {
         }
     }
 
+    /// As a settings file holds it; a whole number is written without a fraction.
+    pub fn to_value(&self) -> serde_json::Value {
+        use serde_json::Value;
+        match self {
+            J::Null => Value::Null,
+            J::Bool(on) => Value::Bool(*on),
+            J::Num(number) if number.fract() == 0.0 && number.abs() < 1e15 => {
+                Value::from(*number as i64)
+            }
+            J::Num(number) => Value::from(*number),
+            J::Str(text) => Value::from(*text),
+            J::Arr(items) => items.iter().map(J::to_value).collect(),
+            J::Obj(entries) => entries
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_value()))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+        }
+    }
+
     pub fn entries(&self) -> &'static [(&'static str, J)] {
         match self {
             J::Obj(entries) => entries,

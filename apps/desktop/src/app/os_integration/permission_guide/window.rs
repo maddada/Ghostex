@@ -90,6 +90,11 @@ thread_local! {
     static GUIDE: RefCell<Option<WindowHandle<PermissionGuideView>>> = const { RefCell::new(None) };
 }
 
+/// SpaceO's tag is up, or waits beside System Settings.
+pub(crate) fn gpui_permission_guide_is_open() -> bool {
+    GUIDE.with(|guide| guide.borrow().is_some())
+}
+
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn GhostexGpuiSystemSettingsWindowFrame(
@@ -131,8 +136,14 @@ fn system_settings_frame() -> Option<Bounds<Pixels>> {
     unsafe { GhostexGpuiSystemSettingsWindowFrame(&mut x, &mut y, &mut width, &mut height) }.then(
         || {
             Bounds::new(
-                point(px(x as f32), px(y as f32)),
-                size(px(width as f32), px(height as f32)),
+                point(
+                    px(crate::app::app_zoom::from_system_points(x)),
+                    px(crate::app::app_zoom::from_system_points(y)),
+                ),
+                size(
+                    px(crate::app::app_zoom::from_system_points(width)),
+                    px(crate::app::app_zoom::from_system_points(height)),
+                ),
             )
         },
     )
@@ -145,10 +156,10 @@ fn screen_frame(settings: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
     // SAFETY: plain values in, four writable doubles out.
     unsafe {
         GhostexGpuiPermissionGuideScreenFrame(
-            f32::from(settings.origin.x) as f64,
-            f32::from(settings.origin.y) as f64,
-            f32::from(settings.size.width) as f64,
-            f32::from(settings.size.height) as f64,
+            crate::app::app_zoom::system_points(f32::from(settings.origin.x)),
+            crate::app::app_zoom::system_points(f32::from(settings.origin.y)),
+            crate::app::app_zoom::system_points(f32::from(settings.size.width)),
+            crate::app::app_zoom::system_points(f32::from(settings.size.height)),
             &mut x,
             &mut y,
             &mut width,
@@ -157,8 +168,14 @@ fn screen_frame(settings: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
     }
     .then(|| {
         Bounds::new(
-            point(px(x as f32), px(y as f32)),
-            size(px(width as f32), px(height as f32)),
+            point(
+                px(crate::app::app_zoom::from_system_points(x)),
+                px(crate::app::app_zoom::from_system_points(y)),
+            ),
+            size(
+                px(crate::app::app_zoom::from_system_points(width)),
+                px(crate::app::app_zoom::from_system_points(height)),
+            ),
         )
     })
 }
@@ -388,7 +405,9 @@ impl PermissionGuideView {
             }
             _ => {}
         }
-        self.follow_system_settings();
+        if self.follow_system_settings() {
+            cx.notify();
+        }
         if !self.probing
             && self
                 .last_probe
@@ -421,32 +440,37 @@ impl PermissionGuideView {
     }
 
     #[cfg(target_os = "macos")]
-    fn follow_system_settings(&mut self) {
+    fn follow_system_settings(&mut self) -> bool {
         let native = self.native as *mut std::ffi::c_void;
         if native.is_null() {
-            return;
+            return false;
         }
+        let mut changed = false;
         let height = tag_height(&self.content());
         let placed = system_settings_frame()
             .map(|settings| tag_frame(settings, screen_frame(settings), height));
         match placed {
             Some((frame, side)) => {
-                self.side = side;
+                if self.side != side {
+                    self.side = side;
+                    changed = true;
+                }
                 if self.frame != Some(frame) {
                     self.frame = Some(frame);
                     // SAFETY: the tag's own NSView, alive while its window is.
                     unsafe {
                         GhostexGpuiCaptureSetWindowFrame(
                             native,
-                            f32::from(frame.origin.x) as f64,
-                            f32::from(frame.origin.y) as f64,
-                            f32::from(frame.size.width) as f64,
-                            f32::from(frame.size.height) as f64,
+                            crate::app::app_zoom::system_points(f32::from(frame.origin.x)),
+                            crate::app::app_zoom::system_points(f32::from(frame.origin.y)),
+                            crate::app::app_zoom::system_points(f32::from(frame.size.width)),
+                            crate::app::app_zoom::system_points(f32::from(frame.size.height)),
                         )
                     };
                 }
                 if !self.visible {
                     self.visible = true;
+                    changed = true;
                     // SAFETY: as above.
                     unsafe { GhostexGpuiPermissionGuideSetVisible(native, true) };
                 }
@@ -454,15 +478,19 @@ impl PermissionGuideView {
             // System Settings closed, minimized or on another desktop: the tag waits out of sight.
             None if self.visible => {
                 self.visible = false;
+                changed = true;
                 // SAFETY: as above.
                 unsafe { GhostexGpuiPermissionGuideSetVisible(native, false) };
             }
             None => {}
         }
+        changed
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn follow_system_settings(&mut self) {}
+    fn follow_system_settings(&mut self) -> bool {
+        false
+    }
 
     /// The same fresh-process check Settings uses, so a drop shows the moment macOS has it.
     fn probe(&mut self, cx: &mut Context<Self>) {
@@ -507,10 +535,8 @@ impl PermissionGuideView {
                 // at the next tick, so the new words never show squeezed into the old size.
                 view.follow_system_settings();
                 if changed {
-                    // Settings' rows follow without waiting for their own re-check.
-                    let _ = view
-                        .app
-                        .update(cx, |app, cx| app.refresh_gpui_tool_permission_status(cx));
+                    // Settings' row follows without waiting for its own re-check.
+                    let _ = view.app.update(cx, |app, cx| app.read_mac_permissions(cx));
                 }
                 cx.notify();
             });
@@ -544,6 +570,9 @@ impl Render for PermissionGuideView {
                 drag: Box::new(|view: &mut Self, _, _| view.begin_drag()),
                 close: Box::new(|_, window, _| window.remove_window()),
             },
+            // Floating non-activating tag beside System Settings: animate only while System
+            // Settings is visible on screen (and pause under Reduce Motion).
+            self.visible,
             cx,
         )
     }

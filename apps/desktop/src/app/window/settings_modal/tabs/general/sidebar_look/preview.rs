@@ -4,7 +4,7 @@
 //! dashed line, then folds out. The parts of the row the pointer is on are outlined.
 //!
 //! CDXC:Settings 2026-12-07 WHY:
-//! The preview is drawn, not the real sidebar scaled down, for the reason the Experience preview
+//! The preview is drawn, not the real sidebar scaled down, for the reason the old Experience preview
 //! is (tabs/general/experience/preview.rs): the sidebar renderer draws live sessions from the
 //! app's stores, which the Settings window does not hold, and GPUI cannot scale an element tree.
 //! The highlights are the page's foreground, never a colour, so nothing reads as an accent.
@@ -24,6 +24,8 @@ const SCALE: f32 = 0.86;
 /// The preview's width and height, before the scale.
 pub(super) const WIDTH: f32 = 340.0;
 const HEIGHT: f32 = 600.0;
+/// The drawn height of the whole preview.
+pub(super) const FULL_HEIGHT: f32 = HEIGHT * SCALE;
 
 fn z(size: f32) -> Pixels {
     px(size * SCALE)
@@ -163,7 +165,7 @@ fn label(text: &'static str, size: f32, color: Rgba) -> gpui::Div {
         .line_height(z(size * 1.35))
         .text_color(hsla(color))
         .whitespace_nowrap()
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
 }
 
 /// A part that shows only while its row is pointed at, when `on_hover` is on: clear at rest, in
@@ -177,7 +179,14 @@ fn hover_only(content: gpui::Div, look: Look, on_hover: bool, group: &SharedStri
 
 /// CDXC:Settings 2026-12-10 DECISION:
 /// User, of this preview: "please make it not bluish make it match the current theme more pleease". The preview takes the real sidebar's fill (helpers/window_glass.rs `sidebar_chrome_fill`) and, on an art theme, the artwork behind it (helpers/space_tint.rs `sidebar_preview_chrome`), instead of the Settings window's colours with a fixed blue Space tint; the Space tint row fades in the selected Space's own colour, none when it has none.
-pub(super) fn preview(p: &SettingsPalette, state: &PreviewState, cx: &mut App) -> AnyElement {
+///
+/// `height` up to [`FULL_HEIGHT`]: less, or a lower room for it, shows the top of the sidebar.
+pub(super) fn preview(
+    p: &SettingsPalette,
+    state: &PreviewState,
+    height: f32,
+    cx: &mut App,
+) -> AnyElement {
     let ink = Ink::new(p);
     let (art, top, bottom) =
         crate::app::helpers::sidebar_preview_chrome(state.look(Part::SpaceTint).size, cx);
@@ -190,8 +199,9 @@ pub(super) fn preview(p: &SettingsPalette, state: &PreviewState, cx: &mut App) -
         .id("sidebar-look-preview")
         .relative()
         .w(px(WIDTH))
-        .h(z(HEIGHT))
-        .flex_shrink_0()
+        .max_w_full()
+        .h(px(height))
+        .min_h_0()
         .items_stretch()
         .rounded(z(14.0))
         .border_1()
@@ -226,6 +236,7 @@ fn rail(ink: &Ink) -> gpui::Div {
 
 fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
     let top = h_flex()
+        .flex_shrink_0()
         .h(z(30.0))
         .px(z(4.0))
         .items_center()
@@ -270,7 +281,7 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
             ink,
             div().pt(z(8.0)).child(new_session),
         ))
-        .child(div().h(z(8.0)))
+        .child(div().flex_shrink_0().h(z(8.0)))
         .child(
             marked(
                 state.look(Part::SessionList),
@@ -770,9 +781,9 @@ impl Project {
     }
 }
 
-const APPLE: &str = "titlebar/brand-apple.svg";
-const WINDOWS: &str = "titlebar/brand-windows.svg";
-const LINUX: &str = "titlebar/brand-linux.svg";
+const APPLE: &str = "titlebar/computers/brand-apple.svg";
+const WINDOWS: &str = "titlebar/computers/brand-windows.svg";
+const LINUX: &str = "titlebar/computers/brand-linux.svg";
 
 #[derive(Clone, Copy)]
 enum Tile {
@@ -806,7 +817,8 @@ fn computer_icon(
     let content = v_flex()
         .items_center()
         .gap(z(1.5))
-        .child(icon(path, 12.0, ink.dim))
+        // As large as the sidebar draws it, in a 12px line (project_header.rs).
+        .child(div().my(z(-1.0)).child(icon(path, 14.0, ink.dim)))
         .child(
             div()
                 .size(z(3.0))
@@ -989,7 +1001,7 @@ fn session_row(
     let group: SharedString = format!("sidebar-look-preview-row-{index}").into();
     let (path, color, hover_part) = match row.agent {
         Agent::Coordinator => (
-            "titlebar/coordinator-crown.svg",
+            ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
             ink.gold,
             Part::AgentIconsOnHover,
         ),

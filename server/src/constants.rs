@@ -60,6 +60,8 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     "sessionSettlement",
     "sessionSnooze",
     "projectSessionOrder",
+    "mutes",
+    "oneMainCoordinator",
     /*
     CDXC:Git 2026-07-29-00:00:
     Sidebar V2's card row hides its branch/PR affordances against daemons that
@@ -103,7 +105,7 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     it into the terminal on top of the skill line, so a client handing an
     orchestrator off to another computer checks this before it stages a draft
     there, and sends the handoff with the orchestrator's first message instead.
-    SEE-ALSO: apps/desktop/src/app/gx_store/git/export_transcript.rs (`git_start_handoff_session`).
+    Only clients from before 2026-12-23 (joined_chat/) still hand one off from a dialog.
     */
     "coordinatorHandoffDraft",
     /*
@@ -123,13 +125,18 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     "nativeModeSwitch",
     // Built-in tunnel sharing for Live pages and localhost ports (`/api/sharing`, CDXC:Sharing 2026-11-24).
     "shareLinks",
+    // `/api/sendPageToClaude`: a Live page's Send to Claude (visual_pages/claude_copy.rs).
+    "sendPageToClaude",
     // `/api/remoteScreenStart|Stop|Status` and the `/api/remoteScreen/<ticket>/` viewer (CDXC:RemoteScreen
     // 2026-11-26 in remote_screen/). Supported is not on: clients ask `/api/remoteScreenStatus`, whose
-    // `enabled` follows this computer's off-by-default `remoteScreenEnabled` setting.
+    // `enabled` follows this computer's `remoteScreenEnabled` setting.
     "remoteScreen",
     // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
     // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.
     "remoteScreenSwitch",
+    // `/api/macPermissions`: what macOS lets Ghostex do on this Mac, for Settings > System > Permissions
+    // on another computer and the phone (server/src/mac_permissions.rs); older daemons have no such route.
+    ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_CAPABILITY,
     // A POST with `x-ghostex-request-once` runs once and every repeat of its key gets that answer,
     // so the CLI may retry a write while gxserver is busy (CDXC:Cli 2026-12-08 in
     // server/server/request_once.rs). Must equal `request_once::REQUEST_ONCE_CAPABILITY`.
@@ -249,4 +256,20 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0105_lead_links_report_marker",
     "0106_session_secret_lines",
     "0107_chat_compactions",
+    "0108_subworker_links",
+    "0109_agent_changes",
+    "0110_finished_workers",
+    "0111_gbots_follow_level",
+    "0112_cloud_runs",
+    "0113_session_identity_index",
+    "0114_suggestion_lines",
+    "0115_session_chat_queued_suggestions",
+    "0116_session_link_scans",
+    "0117_session_chat_model_selection_failing_since",
+    "0118_achievements",
+    "0119_achievement_notices",
+    "0120_new_chat_openers",
+    "0121_coordinator_moves",
+    "0122_session_chat_queue_comes_back",
+    "0123_session_inbox_deliveries",
 ];

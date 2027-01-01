@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::GhostexGpuiApp;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 
 /// What one computer's gxserver answered: the desktop's field set, never filled on the page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -16,8 +17,24 @@ pub(crate) struct ComputerIconFacts {
 /// A computer's mark in the sidebar: its icon's drawing and its full name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ComputerMark {
-    pub(crate) asset: &'static str,
+    pub(crate) icon: ComputerGlyph,
     pub(crate) name: String,
+}
+
+/// Keeps the serving computer's icon and letters, as its gxserver answered when the page connected
+/// (web_transport.rs), for the chat's where pill.
+pub(crate) fn note_serving_computer_icon(answer: &serde_json::Value) {
+    let text = |key: &str| answer.get(key).and_then(serde_json::Value::as_str);
+    let asset = ghostex_gx_core::computer_icons::computer_icon_asset(
+        text("icon"),
+        text("logo"),
+        text("kind"),
+        text("platform"),
+    );
+    crate::app::gx_chat::session_directory::set_this_computer_icon(ComputerGlyph::new(
+        asset,
+        text("letters"),
+    ));
 }
 
 pub(crate) fn computer_icon_facts(_machine_id: &str) -> Option<ComputerIconFacts> {
@@ -47,6 +64,14 @@ pub(crate) fn local_picked_short_name() -> Option<String> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone()
+}
+
+/// The desktop's `computer_picked_short_name`, for the chat's where pill: the page knows only the
+/// serving computer's.
+pub(crate) fn computer_picked_short_name(machine_id: &str) -> Option<String> {
+    (machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID)
+        .then(local_picked_short_name)
+        .flatten()
 }
 
 impl GhostexGpuiApp {

@@ -37,7 +37,8 @@ pub fn decorate(
             .and_then(Value::as_object)
             .is_none()
         {
-            decorate_quota_wait(object, &quota_wait, now_ms, utc_offset_minutes, clock);
+            let hide = hide_account_emails;
+            decorate_quota_wait(object, &quota_wait, hide, now_ms, utc_offset_minutes, clock);
             return;
         }
     }
@@ -300,6 +301,14 @@ fn wait_action_menu(
             Some(action.answer.clone()),
         ));
     }
+    if let Some((label, answer)) = next_model_answer(wait) {
+        items.push(menu_item(
+            "switchAgent",
+            &label,
+            "switchAgent",
+            Some(answer),
+        ));
+    }
     let (fixes_first, fixes_last): (Vec<&AccountFix>, Vec<&AccountFix>) =
         words.fixes.iter().partition(|fix| fix.kind != "accountUse");
     items.extend(words.others.iter().map(fix_item));
@@ -434,9 +443,13 @@ fn decorate_usage_warning(object: &mut Map<String, Value>, hide_account_emails: 
     );
 }
 
+/// `ACTION_MOVE` of server/src/accounts/grok_limit.rs.
+const MOVE_GROK_ACCOUNT: &str = "moveGrokAccount";
+
 fn decorate_quota_wait(
     object: &mut Map<String, Value>,
     wait: &Map<String, Value>,
+    hide_account_emails: bool,
     now_ms: f64,
     utc_offset_minutes: i32,
     clock: ClockFormat,
@@ -478,22 +491,82 @@ fn decorate_quota_wait(
                 ),
                 None => "This model reached its quota. Choose Wait for reset to continue automatically, or switch models now.".to_string(),
             };
+            let detail = match exact_words(wait) {
+                Some(exact) => format!("{exact} {detail}"),
+                None => detail,
+            };
             (title, detail)
         }
     };
+    // Another Grok Build account has room (server/src/accounts/grok_limit.rs): "Use Work" first.
+    let use_other = object
+        .get("actions")
+        .and_then(Value::as_array)
+        .and_then(|actions| actions.iter().find(|one| one["id"] == MOVE_GROK_ACCOUNT))
+        .and_then(|one| one["label"].as_str())
+        .map(|label| match label.strip_prefix("Use ") {
+            Some(account) if hide_account_emails => format!("Use {}", mask_account_text(account)),
+            _ => label.to_string(),
+        })
+        .map(|label| {
+            json!({
+                "id": MOVE_GROK_ACCOUNT,
+                "label": label,
+                "kind": "restartAgent",
+                "primary": true,
+                "answer": { "kind": "restartAgent", "actionId": MOVE_GROK_ACCOUNT },
+            })
+        });
+    object.insert("tone".to_string(), json!("wait"));
+    if let (Some(use_other), true) = (&use_other, mode != "quotaWaiting") {
+        let until = resets_at.map(|at| local_clock_short(at, now_ms, utc_offset_minutes, clock));
+        object.insert("title".to_string(), json!("Grok Build is out of room"));
+        object.insert(
+            "detail".to_string(),
+            json!(match when.as_deref() {
+                Some(when) => format!("Another account has room. This one resets {when}."),
+                None => "Another account has room.".to_string(),
+            }),
+        );
+        let answer = |id: &str, label: String| {
+            json!({
+                "id": id,
+                "label": label,
+                "kind": "restartAgent",
+                "answer": { "kind": "restartAgent", "actionId": id },
+            })
+        };
+        let wait = match until {
+            Some(until) => format!("Wait until {until}"),
+            None => "Wait for reset".to_string(),
+        };
+        object.insert(
+            "actions".to_string(),
+            json!([
+                use_other,
+                answer("waitForQuotaReset", wait),
+                answer(
+                    "dismissUsageLimit",
+                    "Stop, I\u{2019}ll continue it myself".to_string()
+                ),
+            ]),
+        );
+        return;
+    }
     object.insert("title".to_string(), json!(title));
     object.insert("detail".to_string(), json!(detail));
-    object.insert("tone".to_string(), json!("wait"));
     // Rebuild actions cleanly in the exact order:
     // - quotaBlocked: Wait for reset (primary), Switch model, Terminal view (+ Dismiss in renderer)
     // - quotaWaiting: Switch model (primary), Terminal view, Cancel wait (+ Dismiss in renderer)
     let mut actions = Vec::new();
     if mode == "quotaWaiting" {
+        let first = use_other.is_none();
+        actions.extend(use_other);
         actions.push(json!({
             "id": "switchModel",
             "label": "Switch model",
             "kind": "openModelPicker",
-            "primary": true,
+            "primary": first,
             "answer": Value::Null,
         }));
         actions.push(json!({
@@ -516,6 +589,14 @@ fn decorate_quota_wait(
             "primary": true,
             "answer": { "kind": "restartAgent", "actionId": "waitForQuotaReset" },
         }));
+        if let Some((label, answer)) = next_model_answer(wait) {
+            actions.push(json!({
+                "id": "switchAgent",
+                "label": label,
+                "kind": "switchAgent",
+                "answer": answer,
+            }));
+        }
         actions.push(json!({
             "id": "switchModel",
             "label": "Switch model",
@@ -664,16 +745,21 @@ pub fn wait_words(
             let at = text("resetsAt")
                 .and_then(|at| parse_iso_millis(at, utc_offset_minutes))
                 .filter(|at| *at > now_ms);
+            let detail = match at {
+                Some(at) => format!(
+                    "Ghostex will continue this session {}. Stop if you\u{2019}d rather continue it yourself.",
+                    local_time(at, now_ms, utc_offset_minutes, clock)
+                ),
+                None => "Ghostex will continue this session when the limit resets. Stop if you\u{2019}d rather continue it yourself.".to_string(),
+            };
             return WaitWords {
                 title: "Continuing after the limit reset".to_string(),
-                detail: match at {
-                    Some(at) => format!(
-                        "Ghostex will continue this session {}. Stop if you\u{2019}d rather continue it yourself.",
-                        local_time(at, now_ms, utc_offset_minutes, clock)
-                    ),
-                    None => "Ghostex will continue this session when the limit resets. Stop if you\u{2019}d rather continue it yourself.".to_string(),
+                detail: match exact_words(wait) {
+                    Some(exact) => format!("{exact} {detail}"),
+                    None => detail,
                 },
-                action: None,
+                action: next_model_answer(wait)
+                    .map(|(label, answer)| ContinueAction { label, answer }),
                 fixes: Vec::new(),
                 others: Vec::new(),
             };
@@ -691,6 +777,7 @@ pub fn wait_words(
         let provider_label = match provider {
             "claude" => "Claude",
             "codex" => "Codex",
+            "grok" => "Grok Build",
             other => other,
         };
         let action = alternative_action(wait, model.unwrap_or_default(), &name);
@@ -773,6 +860,10 @@ pub fn wait_words(
             }
             _ => format!("{provider_label} is out of room"),
         };
+        let why = match exact_words(wait) {
+            Some(exact) => format!("{why} {exact}"),
+            None => why,
+        };
         return WaitWords {
             title,
             detail: format!("{why} {when}"),
@@ -822,6 +913,32 @@ pub fn wait_words(
         fixes,
         others: Vec::new(),
     }
+}
+
+/// Why a coordinator's thread stays where it is although other models have room.
+///
+/// CDXC:Coordinators 2026-12-31 DECISION: User (Q4059), of a thread told to use one exact model that
+/// runs out: "show blocker about this please on notifications and pings say why in this case
+/// there's blocker (because model was specified to an exact one)".
+/// SEE-ALSO: server/src/accounts/next_model.rs (`exactModel` and `nextModel`).
+fn exact_words(wait: &Map<String, Value>) -> Option<String> {
+    let named = wait.get("exactModel").and_then(Value::as_str)?.trim();
+    (!named.is_empty()).then(|| {
+        format!(
+            "This thread was asked to use exactly {named}, so Ghostex didn\u{2019}t switch it to another model."
+        )
+    })
+}
+
+/// "Switch to Sonnet 5.6 · Medium": the next model of a coordinator's thread, on its own card.
+fn next_model_answer(wait: &Map<String, Value>) -> Option<(String, Value)> {
+    let next = wait.get("nextModel")?;
+    let label = next["label"].as_str().filter(|label| !label.is_empty())?;
+    let agent = next["agentId"].as_str().filter(|agent| !agent.is_empty())?;
+    Some((
+        format!("Switch to {label}"),
+        json!({ "kind": "switchAgent", "agentId": agent }),
+    ))
 }
 
 /// Why each other account can't take the session, in the card's one sentence, and the fixes for
@@ -1144,5 +1261,52 @@ mod tests {
         decorate(&mut object, false, NOW, DUBAI, ClockFormat::default());
         assert_eq!(object["title"], "Usage limit reached");
         assert!(object.get("tone").is_none());
+    }
+
+    #[test]
+    fn a_grok_chat_at_its_limit_offers_the_account_with_room() {
+        let card = |hide: bool, mode: &str, actions: Value| {
+            let mut object = json!({
+                "kind": "usageLimit",
+                "title": "Usage limit",
+                "actions": actions,
+                "quotaWait": { "mode": mode, "resetsAt": "2026-10-11T12:30:00Z" },
+            })
+            .as_object()
+            .cloned()
+            .unwrap();
+            decorate(&mut object, hide, NOW, DUBAI, ClockFormat::default());
+            object
+        };
+        let labels = |object: &Map<String, Value>| -> Vec<String> {
+            let actions = object["actions"].as_array().unwrap();
+            let label = |one: &Value| one["label"].as_str().unwrap().to_string();
+            actions.iter().map(label).collect()
+        };
+        let using = |name: &str| {
+            json!([{ "id": "moveGrokAccount", "label": format!("Use {name}"),
+                "kind": "restartAgent" }])
+        };
+        let asked = card(false, "quotaBlocked", using("Work"));
+        assert_eq!(asked["title"], "Grok Build is out of room");
+        let shown = labels(&asked);
+        assert_eq!(shown[0], "Use Work");
+        assert!(shown[1].starts_with("Wait until "));
+        assert_eq!(shown.len(), 3);
+        assert_eq!(asked["actions"][0]["answer"]["actionId"], "moveGrokAccount");
+        // Waiting already, the account stays one press away.
+        assert_eq!(
+            labels(&card(false, "quotaWaiting", using("Work")))[0],
+            "Use Work"
+        );
+        assert!(
+            !labels(&card(true, "quotaBlocked", using("a.person@example.com")))[0]
+                .contains("a.person@example.com")
+        );
+        // With nothing to move to, the card is as before.
+        assert_eq!(
+            labels(&card(false, "quotaBlocked", json!([])))[0],
+            "Wait for reset"
+        );
     }
 }

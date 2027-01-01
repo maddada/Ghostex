@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use super::budget::{make_room, within_budget, Gauge, MEMORY_MAX_BYTES, MEMORY_MAX_LINES};
 use super::entries::{check_text, format_entry, parse, struck_through};
 use super::journal::{self, FileChange};
-use super::store::{bot_lock, commit, read_file};
+use super::store::{bot_lock, commit, read_file, read_to_change};
 use super::topics::{self, ARCHIVE_STEM};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::gbots::folder::{bot_folder, MEMORY_FILE};
@@ -362,7 +362,7 @@ pub(super) fn add(
     let target = write_target(params)?;
     let lock = bot_lock(&bot.bot_id);
     let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let before = read_file(folder, &target.relative);
+    let before = read_to_change(folder, &target.relative)?;
     let current = before.clone().unwrap_or_default();
     let collapsed = |text: &str| {
         text.split_whitespace()
@@ -454,7 +454,7 @@ fn forget(
         .to_lowercase();
     let lock = bot_lock(&bot.bot_id);
     let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let before = read_file(folder, MEMORY_FILE).unwrap_or_default();
+    let before = read_to_change(folder, MEMORY_FILE)?.unwrap_or_default();
     let lines: Vec<&str> = before.lines().collect();
     let found: Vec<_> = parse(&before)
         .into_iter()
@@ -523,7 +523,7 @@ fn edit(
     }
     let lock = bot_lock(&bot.bot_id);
     let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let before = read_file(folder, &target.relative);
+    let before = read_to_change(folder, &target.relative)?;
     let current = before.clone().unwrap_or_default();
     if let Some(base) = text(params, "base") {
         if base != hash(&current) {

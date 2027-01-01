@@ -19,13 +19,13 @@ use super::{
     tokens,
 };
 
-pub(crate) const PUBLISH_GHOSTEX_APP_ENDPOINT: &str = "/api/publishGhostexApp";
+pub const PUBLISH_GHOSTEX_APP_ENDPOINT: &str = "/api/publishGhostexApp";
 /// Publishes per session (or per caller from outside a session), counted before the icon is
 /// drawn, so a loop cannot keep gxserver drawing.
 static PUBLISHES: Limit = Limit::new(10, std::time::Duration::from_secs(60));
 /// The JSON body carries the app as an escaped string, which can grow it to twice its size, plus
 /// its icon in base64.
-pub(crate) const PUBLISH_GHOSTEX_APP_BODY_LIMIT_BYTES: usize = 2 * APP_MAX_BYTES + 1024 * 1024;
+pub const PUBLISH_GHOSTEX_APP_BODY_LIMIT_BYTES: usize = 2 * APP_MAX_BYTES + 1024 * 1024;
 
 /// An app's name as Dock, Settings and the envelope show it: one line of plain text, with no
 /// control or direction characters, angle brackets or quotes (the rule of visual_pages/answers.rs

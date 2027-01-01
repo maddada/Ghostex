@@ -243,13 +243,6 @@ fn save_color<V: SettingsPage>(
     }
     let value = json!(value);
     store.update(cx, |store, cx| {
-        // A picker or text event can arrive after the shader switch changed.
-        if cfg!(target_os = "macos")
-            && key == "workspaceBackgroundColor"
-            && store.bool("terminalShadersEnabled")
-        {
-            return;
-        }
         if commit {
             store.update_setting(key, value, cx);
         } else {
@@ -476,9 +469,18 @@ pub(crate) fn open_picker<V: SettingsPage>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
+    if crate::app::window::menu_press::closed_by_this_press(key) {
+        return;
+    }
     let Some(state) = page.field_states().colors.get_mut(key) else {
         return;
     };
+    // A fast double click: the second press came before the dialog was drawn to notice it.
+    if state.picker.open {
+        state.picker.open = false;
+        cx.notify();
+        return;
+    }
     let current = normalize_picker_color_value(&state.color_text, fallback);
     let (red, green, blue) = hex_to_rgb(&current).unwrap_or((0x80, 0x80, 0x80));
     let (hue, saturation, value) = rgb_to_hsv(red, green, blue);
@@ -561,7 +563,7 @@ fn picker_input(state: &Entity<InputState>, width: f32, label: &'static str) -> 
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(gpui::rgb(0xd4d4d4))
                 .text_center()
-                .child(label),
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
         )
         .into_any_element()
 }
@@ -816,6 +818,7 @@ fn pick_color_dialog<V: SettingsPage>(
         )
         .on_mouse_down_out(
             cx.listener(move |page: &mut V, _: &MouseDownEvent, window, cx| {
+                crate::app::window::menu_press::note_menu_closed(key);
                 close_picker(page, key, kind, fallback, window, cx);
             }),
         )

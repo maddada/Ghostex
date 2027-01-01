@@ -4,7 +4,7 @@
 //! CDXC:AgentScreenDetection 2026-10-11 SEE-ALSO:
 //! packages/gx-chat-core/src/extras/background_tasks.rs words the rows; apps/desktop/src/app/native_chat/working_strip.rs and apps/mobile/app/src/chat/native/cards/WorkingStrip.tsx draw them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -17,9 +17,14 @@ const MAX_COMMAND_CHARS: usize = 2_000;
 /// A launch without a description is titled by its command's first line, cut to this.
 const MAX_TITLE_CHARS: usize = 160;
 
-#[derive(Clone, Debug)]
+/// `shell` or `monitor`. A name of its own, because serde takes a `&str` field for borrowed from
+/// what it reads.
+type Kind = &'static str;
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Launch {
-    kind: &'static str,
+    #[serde(deserialize_with = "kept_kind")]
+    kind: Kind,
     title: String,
     command: Option<String>,
     output_file: Option<String>,
@@ -27,7 +32,7 @@ struct Launch {
 }
 
 /// Background launches read off one parent transcript, kept in the fleet reader's incremental cache.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ClaudeBackgroundLaunches {
     /// Shell and monitor calls waiting for their result, by tool-use id. A result removes the
     /// entry whether or not it backgrounded, so this only ever holds calls still in flight.
@@ -35,7 +40,15 @@ pub(crate) struct ClaudeBackgroundLaunches {
     /// Tasks started and not yet ended, by Claude's task id.
     running: HashMap<String, Launch>,
     /// TaskStop calls waiting for their result, by tool-use id.
-    stops: HashSet<String>,
+    stops: BTreeSet<String>,
+}
+
+fn kept_kind<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Kind, D::Error> {
+    let kept = <String as serde::Deserialize>::deserialize(from)?;
+    ["shell", "monitor"]
+        .into_iter()
+        .find(|kind| *kind == kept)
+        .ok_or_else(|| serde::de::Error::custom("unknown kind of background task"))
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -209,6 +222,11 @@ pub(crate) fn ended_ids(transcript: &Path) -> HashSet<String> {
 }
 
 impl ClaudeBackgroundLaunches {
+    /// Whether any shell/monitor/TaskStop call is still awaiting its `tool_result` record.
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending.is_empty() || !self.stops.is_empty()
+    }
+
     /// Reads one parent transcript record.
     pub(crate) fn observe(&mut self, record: &Value, at: i64) {
         // An old transcript's hook line; Ghostex's own process starts arrive through

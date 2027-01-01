@@ -1,14 +1,11 @@
 //! Running `git` on the box for prepare-session and work-status.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// `git -C <dir> <args…>`; stdout on success, the trimmed stderr as the error.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    let output = crate::platform::git_program::git_command(dir, args)
         .stdin(Stdio::null())
         // A box has nobody to type a password; an unauthenticated fetch must fail, not wait.
         .env("GIT_TERMINAL_PROMPT", "0")

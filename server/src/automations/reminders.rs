@@ -187,8 +187,19 @@ pub(super) fn add_reminder(
         )));
     }
     // Number allocation and the pending limit must see the same committed queue.
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-        .map_err(sql_error)?;
+    crate::coordinators::in_write_transaction(db, |db| {
+        insert_reminder(db, repository, project_id, session_id, message, due_at)
+    })
+}
+
+fn insert_reminder(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    message: &str,
+    due_at: DateTime<Utc>,
+) -> Result<ReminderRecord, DomainStateError> {
     let session = repository
         .get_session(project_id, session_id)?
         .ok_or_else(|| DomainStateError::not_found("That session was not found."))?;
@@ -264,8 +275,55 @@ pub(super) fn add_reminder(
         ],
     )
     .map_err(sql_error)?;
-    tx.commit().map_err(sql_error)?;
     Ok(record)
+}
+
+/// `(message, due at)` of what is still to come in a chat that moves to another computer
+/// (joined_chat/open_asks.rs).
+pub(crate) fn pending_reminders(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Result<Vec<(String, String)>, DomainStateError> {
+    Ok(
+        read_reminders_for_session(db, project_id, session_id, false)?
+            .into_iter()
+            .map(|reminder| (reminder.message, reminder.due_at))
+            .collect(),
+    )
+}
+
+pub(crate) fn add_moved_reminder(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    message: &str,
+    due_at: &str,
+) -> Result<(), DomainStateError> {
+    let due_at = DateTime::parse_from_rfc3339(due_at)
+        .map_err(|_| DomainStateError::bad_request("A reminder of the chat has no time."))?
+        .with_timezone(&Utc);
+    add_reminder(db, repository, project_id, session_id, message, due_at).map(|_| ())
+}
+
+/// The chat's reminders fire on the computer it went to.
+pub(crate) fn let_go_of_reminders(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    computer: &str,
+) -> Result<(), DomainStateError> {
+    for reminder in read_reminders_for_session(db, project_id, session_id, false)? {
+        settle_reminder(
+            db,
+            &reminder.id,
+            "cancelled",
+            None,
+            Some(&format!("Moved to {computer} with its chat.")),
+        )?;
+    }
+    Ok(())
 }
 
 /// Cancels a pending reminder. A reminder that already fired or was cancelled is refused.
@@ -311,11 +369,7 @@ fn settle_reminder(
 /// The text the agent receives when its reminder fires.
 fn reminder_prompt(reminder: &ReminderRecord) -> String {
     let set_at = DateTime::parse_from_rfc3339(&reminder.created_at)
-        .map(|date| {
-            date.with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(|date| crate::clock_text::moment(&date.with_timezone(&Local), "%Y-%m-%d {time}"))
         .unwrap_or_else(|_| reminder.created_at.clone());
     format!(
         "Reminder {} (you set it on {set_at} with `ghostex reminder add`):\n\n{}",
@@ -345,6 +399,12 @@ impl AutomationRuntime {
             &[&now],
         )?;
         for reminder in due {
+            // It goes along with a coordinator that moves to another computer, or fires here once
+            // that move is off.
+            let key = (reminder.project_id.clone(), reminder.session_id.clone());
+            if crate::coordinator_move::on_its_way(db, &key).is_some() {
+                continue;
+            }
             match self.deliver_reminder(repository, db, &reminder) {
                 Ok((session_project_id, session_id)) => {
                     self.publish_chat_queue(&session_project_id, &session_id);
@@ -420,6 +480,14 @@ impl AutomationRuntime {
                 message: "The session that set this reminder is retired with no open successor, so it was not woken.".to_string(),
             });
         }
+        // Its chat moved to another computer without it, as every move did in 14.2.0.
+        if let Some(refusal) = repository
+            .get_session(&reminder.project_id, &reminder.session_id)?
+            .as_ref()
+            .and_then(crate::joined_chat::moved_away::wake_refusal)
+        {
+            return Err(DomainStateError::bad_request(refusal));
+        }
         // The session is still there (running, idle or asleep): queue it like a chat message.
         let mut target = repository
             .get_session(&reminder.project_id, &reminder.session_id)?
@@ -494,15 +562,21 @@ pub(super) fn parse_reminder_due(
     in_text: Option<&str>,
     now: DateTime<Local>,
 ) -> Result<DateTime<Utc>, DomainStateError> {
+    let after = |delay: &str| {
+        now.checked_add_signed(parse_reminder_delay(delay)?)
+            .ok_or_else(|| {
+                DomainStateError::bad_request(format!("\"{delay}\" is too far in the future."))
+            })
+    };
     let due = match (at.map(str::trim), in_text.map(str::trim)) {
         (Some(_), Some(_)) => {
             return Err(DomainStateError::bad_request(
                 "Give either --at or --in, not both.",
             ))
         }
-        (None, Some(text)) => now + parse_reminder_delay(text)?,
+        (None, Some(text)) => after(text)?,
         (Some(text), None) => match text.strip_prefix("in ") {
-            Some(delay) => now + parse_reminder_delay(delay)?,
+            Some(delay) => after(delay)?,
             None => parse_reminder_time(text, now)?,
         },
         (None, None) => {
@@ -514,7 +588,7 @@ pub(super) fn parse_reminder_due(
     if due <= now {
         return Err(DomainStateError::bad_request(format!(
             "{} has already passed.",
-            due.format("%Y-%m-%d %H:%M")
+            crate::clock_text::moment(&due, "%Y-%m-%d {time}")
         )));
     }
     if due > now + Duration::days(REMINDER_MAX_DAYS) {
@@ -549,14 +623,16 @@ fn parse_reminder_delay(text: &str) -> Result<Duration, DomainStateError> {
         rest = rest[unit_end..].trim_start_matches([' ', ',']);
         rest = rest.strip_prefix("and ").unwrap_or(rest);
         let step = match unit.as_str() {
-            "s" | "sec" | "secs" | "second" | "seconds" => Duration::seconds(amount),
-            "m" | "min" | "mins" | "minute" | "minutes" => Duration::minutes(amount),
-            "h" | "hr" | "hrs" | "hour" | "hours" => Duration::hours(amount),
-            "d" | "day" | "days" => Duration::days(amount),
-            "w" | "week" | "weeks" => Duration::weeks(amount),
+            "s" | "sec" | "secs" | "second" | "seconds" => Duration::try_seconds(amount),
+            "m" | "min" | "mins" | "minute" | "minutes" => Duration::try_minutes(amount),
+            "h" | "hr" | "hrs" | "hour" | "hours" => Duration::try_hours(amount),
+            "d" | "day" | "days" => Duration::try_days(amount),
+            "w" | "week" | "weeks" => Duration::try_weeks(amount),
             _ => return Err(invalid()),
         };
-        total += step;
+        total = step
+            .and_then(|step| total.checked_add(&step))
+            .ok_or_else(invalid)?;
     }
     if total < Duration::minutes(1) {
         return Err(DomainStateError::bad_request(
@@ -584,6 +660,7 @@ fn parse_reminder_time(
             .earliest()
             .ok_or_else(invalid)
     };
+    // machine-time: what `--at` and the app send; both ways of typing a time are read below.
     for format in [
         "%Y-%m-%d %H:%M",
         "%Y-%m-%dT%H:%M",
@@ -607,6 +684,7 @@ fn parse_reminder_time(
         ),
         _ => (None, lower.clone()),
     };
+    // machine-time: input.
     let time = ["%H:%M", "%H:%M:%S", "%I:%M%p", "%I%p", "%I:%M %p", "%I %p"]
         .iter()
         .find_map(|format| NaiveTime::parse_from_str(&time_text.to_ascii_uppercase(), format).ok())

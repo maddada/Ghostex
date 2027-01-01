@@ -29,9 +29,10 @@ mod project_drop;
 pub(crate) mod project_inventory;
 mod project_move;
 mod project_order_write;
+mod selection_drop;
 mod session_drop;
-mod session_handoff;
 mod session_move;
+mod session_place;
 
 pub use added_project::{
     plan_added_project_placement, plan_added_project_space_membership, plan_new_project_placement,
@@ -59,10 +60,13 @@ pub use project_order_write::{
     owns_project_order_message, plan_merged_project_order_write, plan_project_order_write,
     PROJECT_ORDER_MESSAGE_TYPE,
 };
+pub use selection_drop::{plan_selection_drop, SelectionDrop, SelectionStay};
 pub use session_drop::{
     owns_session_drop_command, plan_section_move, plan_session_drop, SessionDrop,
 };
-pub use session_handoff::{
-    check_session_handoff, SessionHandoffCheck, SessionHandoffDrop, SESSION_DROP_ZONE_LIST_END,
-};
 pub use session_move::{owns_session_move_command, plan_session_move, SessionMovePlan};
+pub use session_place::{
+    check_session_place, plan_session_home, plan_session_under, session_place_back_to,
+    SessionPlace, SessionPlaceCheck, SessionPlaceLands, SESSION_DROP_ZONE_ABOVE,
+    SESSION_DROP_ZONE_BELOW, SESSION_DROP_ZONE_LIST_END,
+};

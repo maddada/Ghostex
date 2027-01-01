@@ -118,6 +118,18 @@ fn windows_host_name() -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The name this computer answers to on a network, whole.
+pub(crate) fn host_name() -> Option<String> {
+    #[cfg(unix)]
+    {
+        read_unix_hostname()
+    }
+    #[cfg(windows)]
+    {
+        windows_host_name()
+    }
+}
+
 /// A host name without its domain: "studio.local" and "studio.example.com" are "studio".
 pub(crate) fn short_host_name(host: &str) -> String {
     let host = host.trim();

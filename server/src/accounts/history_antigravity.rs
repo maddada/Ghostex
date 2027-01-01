@@ -461,6 +461,30 @@ fn find_varint(fields: &[WireField], number: u32) -> Option<u64> {
         .map(|field| field.varint)
 }
 
+/// The first length-delimited field at `path` inside `data`, one field number per nesting level.
+pub(crate) fn field_bytes<'a>(data: &'a [u8], path: &[u32]) -> Option<&'a [u8]> {
+    let mut found = data;
+    for number in path {
+        let mut fields = Vec::new();
+        if !read_fields(found, &mut { MAX_PROTO_FIELDS }, &mut fields) {
+            return None;
+        }
+        let field = fields
+            .iter()
+            .find(|field| field.number == *number && field.wire_type == 2)?;
+        found = &found[field.offset..field.offset + field.length];
+    }
+    Some(found)
+}
+
+/// The first varint field `number` of `data`.
+pub(crate) fn field_varint(data: &[u8], number: u32) -> Option<u64> {
+    let mut fields = Vec::new();
+    read_fields(data, &mut { MAX_PROTO_FIELDS }, &mut fields)
+        .then(|| find_varint(&fields, number))
+        .flatten()
+}
+
 fn decode_model(bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() || bytes.len() > 64 {
         return None;

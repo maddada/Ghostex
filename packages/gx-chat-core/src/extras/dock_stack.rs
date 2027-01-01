@@ -166,6 +166,8 @@ fn collab_rows(collab: &Value) -> Vec<Value> {
             "stays": true,
         });
         merge(&mut row, block(card));
+        // Its whole message and its answers are in the panel the row opens (`notice_rows`).
+        row["notice"] = json!({ "title": text(card, "title"), "open": Value::Null });
         out.push(row);
     }
     for entry in collab["waiting"].as_array().into_iter().flatten() {
@@ -183,6 +185,7 @@ fn collab_rows(collab: &Value) -> Vec<Value> {
             "stays": true,
         });
         merge(&mut row, block(entry));
+        row["notice"] = json!({ "title": text(collab, "waitingForOwner"), "open": Value::Null });
         out.push(row);
     }
     out
@@ -207,6 +210,7 @@ fn rows(state: &ChatState, document: &Document) -> Vec<Value> {
             // "last seen 2h ago", or "checking…" while it is being checked.
             "age": notice.detail.clone().unwrap_or_default(),
             "body": notice.hint.clone().unwrap_or_default(),
+            "shortAge": notice.age.clone().unwrap_or_default(),
             "detail": [],
             "buttons": if notice.checking {
                 json!([])
@@ -305,7 +309,7 @@ pub fn add(state: &ChatState, document: &mut Document) {
     let existing: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
     let lead = existing
         .iter()
-        .take_while(|row| matches!(text(row, "kind"), "approval" | "approvalSettled"))
+        .take_while(|row| matches!(text(row, "kind"), "secret" | "approval" | "approvalSettled"))
         .count();
     let mut merged: Vec<Value> = existing[..lead].to_vec();
     merged.extend(rows);

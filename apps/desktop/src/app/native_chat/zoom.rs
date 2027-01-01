@@ -165,6 +165,12 @@ pub(super) fn chat_zoom_percent(settings: &serde_json::Map<String, serde_json::V
     })
 }
 
+/// The scale every chat paints at (`ChatAppearance::scale`), for what is drawn outside one at the
+/// chat's text size: the full page Inbox (native_inbox/parts.rs).
+pub(crate) fn chat_scale() -> f32 {
+    super::chat_text_look::zoom_scale(current_chat_zoom_percent())
+}
+
 fn current_chat_zoom_percent() -> f32 {
     let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
     chat_zoom_percent(snapshot.object())
@@ -203,6 +209,11 @@ impl NativeChatView {
     /// row and only re-measures them when the list's width changes, which a zoom does not. A
     /// parked view catches up the next time it draws.
     pub(super) fn sync_chat_zoom(&mut self) {
+        let app_zoom = crate::app::app_zoom::app_zoom();
+        if self.drawn_app_zoom != app_zoom {
+            self.drawn_app_zoom = app_zoom;
+            self.frosted_overlays.forget_places();
+        }
         let percent = current_chat_zoom_percent();
         if self.drawn_zoom_percent == Some(percent) {
             return;

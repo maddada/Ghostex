@@ -29,7 +29,8 @@ impl ThemeTab {
         let chat_theme = self.appearance_override_row(t, "sessionChatTheme", window, cx);
         let p = t.p;
         let mut rows: Vec<AnyElement> = chat_theme.into_iter().collect();
-        if t.visible(THEME_ROLES_SETTING) && !t.searching {
+        // The pop-up has the chat itself behind it, which changes with it.
+        if t.visible(THEME_ROLES_SETTING) && !t.searching && !t.p.narrow {
             rows.push(
                 div()
                     .w_full()

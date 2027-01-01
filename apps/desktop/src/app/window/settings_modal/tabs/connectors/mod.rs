@@ -6,6 +6,7 @@
 mod actions;
 mod agent_view;
 mod app_view;
+mod claude_slack;
 mod claude_steps;
 mod cli;
 mod cli_start;
@@ -21,6 +22,7 @@ mod rules;
 mod servers;
 mod signin_panel;
 mod view;
+mod when_used;
 mod widgets;
 
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
@@ -73,6 +75,9 @@ pub(crate) struct ConnectorsTab {
     /// The last `/api/readConnectorsMap` answer, and why the last read failed.
     map: Option<Value>,
     map_error: Option<String>,
+    /// Whether the last read asked for the connectors this computer runs, and whether `map` has them.
+    programs_asked: bool,
+    programs_known: bool,
     /// The page was the active one at the last store change, to read again when it comes back.
     was_active: bool,
     /// The next read while the Executor CLI installs.
@@ -138,6 +143,8 @@ impl ConnectorsTab {
             view: view::View::Home,
             map: None,
             map_error: None,
+            programs_asked: false,
+            programs_known: false,
             was_active: true,
             pending_reread: None,
             connect: None,
@@ -192,26 +199,11 @@ impl Render for ConnectorsTab {
             self.view.clone()
         };
         // Sign-ins with a connected computer picked: Executor on that computer only.
-        let mut picker = None;
         if view == view::View::SignIns {
             let store = self.store.clone();
             let selected = super::machine_picker::picked_machine_choice(&store, cx);
-            picker = super::machine_picker::render_machine_picker_described(
-                self,
-                &p,
-                &store,
-                |name| match name {
-                    Some(name) => format!(
-                        "Set up Executor on {name}. Select the local computer for other sign-ins."
-                    ),
-                    None => "Pick a connected computer to set up Executor there.".into(),
-                },
-                window,
-                cx,
-            );
             if let Some(choice) = selected {
                 blocks.push(PageBlock::plain(self.sub_view_header(&p, "Sign-ins", cx)));
-                blocks.extend(picker.map(PageBlock::plain));
                 if let Some(section) = self.remote_executor_section(&p, choice, cx) {
                     blocks.push(PageBlock::section("remote-executor".to_string(), section));
                 }
@@ -282,12 +274,11 @@ impl Render for ConnectorsTab {
                 return self.finish(&p, blocks, window, cx);
             }
             view::View::SignIns => self.sub_view_header(&p, "Sign-ins", cx),
-            view::View::Rules => self.sub_view_header(&p, "Rules for single tools", cx),
+            view::View::Rules => self.sub_view_header(&p, "Allowed apps and tools", cx),
         };
         blocks.push(PageBlock::plain(header));
         let first_control_block = blocks.len();
         self.push_status_blocks(&p, &mut blocks, cx);
-        blocks.extend(picker.map(PageBlock::plain));
         // While searching, every matching section shows, whatever the view.
         let section_shown = |section: &str| {
             let result = search.section(section);
@@ -301,6 +292,11 @@ impl Render for ConnectorsTab {
             for (key, section) in self.home_sections(&p, cx) {
                 blocks.push(PageBlock::section(key, section));
             }
+        }
+        if section_shown("start")
+            && let Some(section) = self.when_used_section(&p, cx)
+        {
+            blocks.push(PageBlock::section("start".to_string(), section));
         }
         let workspaces = data::workspaces(self.connectors.as_ref());
         let executor = self
@@ -326,9 +322,9 @@ impl Render for ConnectorsTab {
         {
             blocks.push(PageBlock::plain(static_note(
                 &p,
-                format!(
-                    "For Executor, select {} in the computer picker at the top of Sign-ins.",
-                    data::text(main, "name")
+                ghostex_i18n::tr_args(
+                    "For Executor, select {name} in the computer picker at the top of Sign-ins.",
+                    &[("name", &data::text(main, "name"))],
                 ),
                 false,
             )));
@@ -354,21 +350,18 @@ impl Render for ConnectorsTab {
                 && let Some(section) = self.cli_section(
                     &p,
                     workspace,
-                    self.titled(workspace, "Command-line sign-ins"),
+                    self.titled(workspace, ghostex_i18n::tr("Command-line sign-ins")),
                     cx,
                 )
             {
                 blocks.push(PageBlock::section(format!("{id}-cli"), section));
             }
-            if section_shown("rules")
-                && let Some(section) = self.rules_section(
-                    &p,
-                    workspace,
-                    self.titled(workspace, "When agents change something"),
-                    cx,
-                )
-            {
-                blocks.push(PageBlock::section(format!("{id}-rules"), section));
+            if section_shown("rules") {
+                blocks.extend(
+                    self.rules_sections(&p, workspace, cx)
+                        .into_iter()
+                        .map(|(key, section)| PageBlock::section(key, section)),
+                );
             }
         }
         if self.error.as_deref().is_some_and(is_service_unreachable) {
@@ -411,7 +404,7 @@ impl ConnectorsTab {
             .child(div().flex_1().min_w_0().child(look::view_header(
                 p,
                 gpui::Empty.into_any_element(),
-                title,
+                ghostex_i18n::tr(title),
                 "",
                 cx,
             )))

@@ -10,45 +10,76 @@
 //! rows), apps/mobile/app/src/chat/native/transcript/SessionPill.tsx (the phone).
 
 use super::appearance::ChatAppearance;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use ghostex_gx_chat_core::transcript::session_mentions::{
     MENTION_CARD_HINT, MentionCard, mention_card, mention_card_meta,
 };
-use gpui::{AnyView, App, Hsla, Pixels, SharedString, Window, px};
+use gpui::{AnyView, App, Hsla, Window, px};
 
-/// One mark beside a pill's title: the icon of the computer its session is on.
-pub(super) enum PillMark {
-    Icon {
-        path: SharedString,
-        size: Pixels,
-        color: Hsla,
-    },
+/// One mark beside a pill's title: the icon of the computer its session is on, `plain` wide
+/// without letters.
+pub(super) struct PillMark {
+    icon: ComputerGlyph,
+    plain: f32,
+    scale: f32,
+    color: Hsla,
 }
 
 impl PillMark {
+    /// How wide the mark is, with the zoom in it.
+    pub(super) fn width(&self) -> f32 {
+        self.icon.width(self.plain * self.scale, self.scale)
+    }
+
     pub(super) fn into_link_mark(self) -> gpui_component::text::InlineLinkMark {
         use gpui_component::text::InlineLinkMark;
-        match self {
-            Self::Icon { path, size, color } => InlineLinkMark::Icon { path, size, color },
+        let size = px(self.width());
+        match self
+            .icon
+            .inline_letters(self.scale, super::fonts::CHAT_MONO)
+        {
+            Some(letters) => InlineLinkMark::LetteredIcon {
+                path: self.icon.asset.into(),
+                size,
+                color: self.color,
+                letters,
+            },
+            None => InlineLinkMark::Icon {
+                path: self.icon.asset.into(),
+                size,
+                color: self.color,
+            },
         }
     }
 
     pub(super) fn into_replacement_mark(self) -> gpui_component::input::InlineReplacementMark {
         use gpui_component::input::InlineReplacementMark;
-        match self {
-            Self::Icon { path, size, color } => InlineReplacementMark::Icon { path, size, color },
+        let size = px(self.width());
+        match self
+            .icon
+            .inline_letters(self.scale, super::fonts::CHAT_MONO)
+        {
+            Some(letters) => InlineReplacementMark::LetteredIcon {
+                path: self.icon.asset.into(),
+                size,
+                color: self.color,
+                letters,
+            },
+            None => InlineReplacementMark::Icon {
+                path: self.icon.asset.into(),
+                size,
+                color: self.color,
+            },
         }
     }
 
     pub(super) fn element(self) -> gpui::AnyElement {
-        use gpui::{IntoElement as _, Styled as _};
-        match self {
-            Self::Icon { path, size, color } => gpui::svg()
-                .path(path)
-                .size(size)
-                .flex_shrink_0()
-                .text_color(color)
-                .into_any_element(),
-        }
+        self.icon.element_in(
+            self.plain * self.scale,
+            self.scale,
+            self.color,
+            super::fonts::CHAT_MONO,
+        )
     }
 }
 
@@ -82,10 +113,11 @@ pub(super) fn card_for(server_id: &str, project_id: &str, session_id: &str) -> O
 pub(super) fn marks(card: &MentionCard, p: &ChatAppearance) -> Vec<PillMark> {
     let s = p.scale;
     card.elsewhere
-        .then(|| PillMark::Icon {
+        .then(|| PillMark {
             // That computer's own icon (CDXC:SessionChat 2026-11-14 in session_directory.rs).
-            path: crate::app::gx_chat::session_directory::computer_icon(&card.server_id).into(),
-            size: px(11.0 * s),
+            icon: crate::app::gx_chat::session_directory::computer_icon(&card.server_id),
+            plain: 11.0,
+            scale: s,
             color: p.muted,
         })
         .into_iter()

@@ -1,7 +1,7 @@
 //! The post-start health check `cargo xtask rebuild` runs about a minute after a successful start.
 //!
 //! CDXC:Build 2026-11-05 WHY:
-//! Rebuild 111 shipped a gxserver that ran out of file descriptors (launchd's soft limit of 256 at the time) within minutes, and nobody noticed until agents' messages failed. A minute after the start the check asks gxserver's health endpoint, counts its open descriptors twice 15 s apart (a leak shows as growth long before the limit), and reads the gxserver log lines written since the start for "os error 24" or a gxserverPanic. The limit is the one gxserver reports in `openFiles` (it raises its own at start), launchctl's only for an older gxserver. Any of these makes the rebuild exit non-zero; `--no-health-check` skips it.
+//! Rebuild 111 shipped a gxserver that ran out of file descriptors (launchd's soft limit of 256 at the time) within minutes, and nobody noticed until agents' messages failed. A minute after the start the check asks gxserver's health endpoint, counts its open descriptors twice 15 s apart (a leak shows as growth long before the limit), and reads the gxserver log lines written since the start for "os error 24" or a gxserverPanic. The limit is the one gxserver reports in `openFiles` (it raises its own at start), launchctl's only for an older gxserver. It also compares the program gxserver runs with the installed one (`runs_installed_file` in gxserver.rs). Any of these makes the rebuild exit non-zero; `--no-health-check` skips it.
 
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -212,6 +212,11 @@ pub fn check(pid: Option<u64>, marks: &LogMarks, settle: Duration, gap: Duration
     let first = sample();
     std::thread::sleep(gap);
     let second = sample();
+    let old_program = answering.as_ref().and_then(|run| {
+        let program = gxserver::installed_program(&super::installed_app());
+        (gxserver::runs_installed_file(run.pid, &program) == Some(false))
+            .then(|| gxserver::old_program_problem(run.pid))
+    });
     let (limit, source) = fd_limit(
         answering
             .as_ref()
@@ -226,6 +231,7 @@ pub fn check(pid: Option<u64>, marks: &LogMarks, settle: Duration, gap: Duration
         gap,
         &restarted
             .into_iter()
+            .chain(old_program)
             .chain(scan_log(&marks.new_lines()))
             .collect::<Vec<_>>(),
     );

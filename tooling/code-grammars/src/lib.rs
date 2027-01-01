@@ -73,6 +73,27 @@ macro_rules! entry {
     };
 }
 
+// tree-sitter-cpp's own query covers only C++ additions over C; prepend tree-sitter-c's query
+// so comments, `#include`, primitives, strings, numbers, `if`/`return` and plain calls colour too.
+const CPP_BASE_HIGHLIGHTS: &[u8] = include_str!("cpp-c-highlights.scm").as_bytes();
+const CPP_EXTRA_HIGHLIGHTS: &[u8] = tree_sitter_cpp::HIGHLIGHT_QUERY.as_bytes();
+const CPP_HIGHLIGHTS: [u8; CPP_BASE_HIGHLIGHTS.len() + 1 + CPP_EXTRA_HIGHLIGHTS.len()] = {
+    let mut out = [0u8; CPP_BASE_HIGHLIGHTS.len() + 1 + CPP_EXTRA_HIGHLIGHTS.len()];
+    let mut i = 0;
+    while i < CPP_BASE_HIGHLIGHTS.len() {
+        out[i] = CPP_BASE_HIGHLIGHTS[i];
+        i += 1;
+    }
+    out[i] = b'\n';
+    i += 1;
+    let mut j = 0;
+    while j < CPP_EXTRA_HIGHLIGHTS.len() {
+        out[i + j] = CPP_EXTRA_HIGHLIGHTS[j];
+        j += 1;
+    }
+    out
+};
+
 static GRAMMARS: [Grammar; 10] = [
     Grammar {
         name: PackStr::new("sql"),
@@ -120,7 +141,10 @@ static GRAMMARS: [Grammar; 10] = [
     Grammar {
         name: PackStr::new("cpp"),
         language: entry!(tree_sitter_cpp::LANGUAGE),
-        highlights: PackStr::new(tree_sitter_cpp::HIGHLIGHT_QUERY),
+        highlights: PackStr {
+            ptr: CPP_HIGHLIGHTS.as_ptr(),
+            len: CPP_HIGHLIGHTS.len(),
+        },
         injections: PackStr::new(""),
         locals: PackStr::new(""),
         injection_languages: PackStr::new(""),

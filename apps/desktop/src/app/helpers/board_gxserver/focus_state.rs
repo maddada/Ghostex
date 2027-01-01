@@ -10,8 +10,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::project::add_project_dialog::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::model::json_helpers::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_session_state::*;
+use crate::prelude::*;
 
 pub(crate) fn gpui_gxserver_presentation_focus_state_from_sidebar_contract_json(
     text: &str,

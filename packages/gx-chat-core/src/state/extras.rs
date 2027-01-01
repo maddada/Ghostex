@@ -42,6 +42,8 @@ pub struct ExtrasState {
     pub session_details: crate::extras::session_details::SessionDetailsState,
     /// The where pill at the left of the pill strip (`extras/where_pill.rs`).
     pub where_pill: crate::extras::where_pill::WherePillState,
+    /// The chat on its way to another project or computer.
+    pub chat_move: crate::extras::chat_move::ChatMoveState,
     /// The Boosts: edited prompts, the one-time hint and the prompt editor (`extras/boosts.rs`).
     pub boosts: crate::extras::boosts::BoostsState,
     /// Script extensions' chat actions and slots, the click in flight and its Undo
@@ -101,6 +103,9 @@ pub struct PanelsState {
     pub threads_open_request: Option<u64>,
     /// Whether that click opens the thread on its terminal (a relayed card's Open terminal).
     pub threads_open_terminal: bool,
+    /// What it was opened for (`extras::inbox_sender::visit_of`): the moment its chat scrolls to,
+    /// the Inbox item to come back to.
+    pub threads_open_visit: Value,
     /// The side chat call in flight (`extras::side_chats`): Bring back or Delete, and the side
     /// chat it names.
     pub side_chat_request: Option<(u64, crate::extras::side_chats::SideChatCall)>,
@@ -110,9 +115,13 @@ pub struct PanelsState {
     pub secret_attachment_name: String,
     pub secret_request_calls: std::collections::BTreeMap<u64, PendingSecretCall>,
     pub secret_request_errors: std::collections::BTreeMap<String, String>,
+    /// The owner asks this client is answering now (`extras::owner_asks`).
+    pub owner_asks_answering: std::collections::BTreeSet<String>,
     /// Secret requests optimistically closed (dismissed via Got it, or declined) on this client
     /// until gxserver's frame confirms or the RPC fails and rolls back.
     pub secret_request_optimistic_closed: std::collections::BTreeMap<String, String>,
+    /// The worker threads (project, session) whose secret requests came to this chat.
+    pub secret_request_threads: std::collections::BTreeSet<(String, String)>,
     /// How long each open card's answer is to be kept (`extras::secret_requests::KEEP_CHOICES`),
     /// by request id, once the user picked something other than the default.
     pub secret_request_keep: std::collections::BTreeMap<String, String>,
@@ -128,8 +137,12 @@ pub struct PanelsState {
     pub being_built: crate::extras::being_built::BeingBuiltState,
     /// What this chat did to the Inbox's Statuses section (`extras::inbox_statuses`).
     pub inbox_statuses: crate::extras::inbox_statuses::StatusesState,
+    /// What this chat did in the Inbox's Review section (`extras::inbox_review`).
+    pub inbox_review: crate::extras::inbox_review::ReviewState,
     /// What this chat did to the Inbox's Pings header (`extras::inbox_pings`).
     pub inbox_pings: crate::extras::inbox_pings::PingsState,
+    /// The Inbox's search is open (`extras::inbox_search`).
+    pub inbox_search: bool,
     /// The Inbox's Catch up run, while open (`extras::inbox_catch_up`).
     pub inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     /// Work asks snoozed or unsnoozed here, by card key: shown at once before gxserver's
@@ -157,7 +170,21 @@ pub struct PanelsState {
     /// Status note ids (lowercased) optimistically marked unread here (`mark_note_seen(..., false)`),
     /// overriding server `seenAt` until the server clears it or the RPC fails.
     pub status_note_reopening: std::collections::BTreeSet<String>,
-    /// Live page submissions (`Send to agent`, `Submit`, `Skip all`, `Seen`, `Archive`) started on
+    /// The ratings the user chose here, by the suggestion's id lowercased
+    /// (`extras::suggestion_rating`).
+    pub chosen_ratings:
+        std::collections::BTreeMap<String, crate::extras::suggestion_rating::ChosenRating>,
+    /// Seen, Approve and Undo of a status whose call before is still on its way, oldest first:
+    /// `(its id lowercased, request id, params)`. Sent side by side over a slow connection, an Undo
+    /// could arrive after the Seen that followed it.
+    pub status_note_calls: Vec<(String, u64, Value)>,
+    /// The suggestions queued here (id lowercased) whose call gxserver answered with the queue they
+    /// wait in: from then on that queue alone says where they are.
+    pub placed_suggestions: std::collections::BTreeSet<String>,
+    /// Presses on the row of a suggestion gxserver has not answered for yet, by the suggestion's id
+    /// lowercased (`extras::suggestion_queue::press`).
+    pub queueing_presses: Vec<(String, crate::action::UserAction)>,
+    /// Live page submissions (`Send`, `Seen`, `Archive`) started on
     /// this client, keyed by lowercased `pageId`: hides the page across Inbox, Work panel, Catch
     /// up, Open Questions, and transcript in the same frame and holds until server confirms or
     /// rolls back cleanly on terminal failure.
@@ -183,6 +210,13 @@ pub struct PanelsState {
     /// of that same attempt and cleared once delivered (or rejected before recording) so a later
     /// completion after reopening gets a fresh delivery id.
     pub board_answer_delivery_ids: std::collections::BTreeMap<String, String>,
+    /// What the user wrote beside an answer that went to an older gxserver as one text, by its
+    /// card: refused, only this goes back in the Reply.
+    pub board_answer_notes: std::collections::BTreeMap<String, String>,
+    /// The bubble each card's answer is drawn as from the press until its message is delivered:
+    /// its id in `pending.sends`, or `None` for one that belongs in another chat
+    /// (`coordinator_board::draw_answers`).
+    pub board_answer_bubbles: std::collections::BTreeMap<String, Option<String>>,
     /// Monotonic counter for disambiguating successive `work-done:` deliveries on the same item.
     pub board_answer_generation: u64,
     /// The parameters of each board answer call in flight (its record or its message), by RPC id,
@@ -192,12 +226,21 @@ pub struct PanelsState {
     /// answer, the message, whether it is a Reply, whether it is the message (else the record),
     /// the call's parameters, and the RPC id it went under.
     pub board_answer_waiting: Vec<(String, String, String, bool, bool, serde_json::Value, u64)>,
+    /// Replies from Recent and answers to a status or suggestion gxserver never answered, waiting to
+    /// go again with those: the change, its call's parameters, and the RPC id it went under.
+    pub board_changes_waiting: Vec<(PendingBoardChange, serde_json::Value, u64)>,
+    /// The answers above on this device's record (`coordinator_board/on_record.rs`).
+    pub answers_record: crate::extras::coordinator_board::AnswersRecord,
+    /// The records of [`Self::board_answer_requests`] that are repeats of one gxserver never
+    /// answered, which it may have taken all the same.
+    pub board_answer_resent: std::collections::BTreeSet<u64>,
     /// Each page's questions answered in the reader's draft, asked, and sent on their own ("Send
     /// this one"), `(answered, total, sent)`, by page id, as its gxserver last said (`extras::work_cards::load_page_counts`).
     pub page_question_counts: std::collections::BTreeMap<String, (u64, u64, u64)>,
     /// Pages whose gxserver explicitly reported `answered: true` on `readVisualPageSource`,
     /// lowercased by page id, so a remote or compacted chat clears them from Needs you right away.
     pub answered_page_ids: std::collections::BTreeSet<String>,
+    pub taken_back_notice: Option<TakenBackNotice>,
     /// The page count reads in flight, by request id.
     pub page_count_requests: std::collections::BTreeMap<u64, String>,
     /// Each answered page's questions as its gxserver said (`readVisualPageSource` `questions`),
@@ -221,9 +264,15 @@ pub struct PanelsState {
     pub board_focus: Option<(String, u64)>,
     /// The Work panel group briefly highlighted when a count in the Inbox header was clicked (Q4681).
     pub board_focus_group: Option<String>,
-    /// What the last Seen, Not needed or Clear Inbox press cleared, kept for its Undo toast so Undo
+    /// What the last Seen, Dismiss or Clear Inbox press cleared, kept for its Undo toast so Undo
     /// brings back exactly those (`extras::actions`, `MarkAllInboxRead`).
     pub last_mark_all_read: Option<MarkAllReadUndo>,
+    /// Pings' Dismiss all while it waits out its Undo (`extras::inbox_dismiss_all`).
+    pub inbox_dismiss_all: Option<crate::extras::inbox_dismiss_all::DismissAll>,
+    /// The last Snooze all while it can be undone (`extras::inbox_snooze_all`).
+    pub inbox_snooze_all: Option<crate::extras::inbox_snooze_all::SnoozeAll>,
+    /// The calls in flight that tell gxserver a wait is snoozed (`extras::row_snooze`).
+    pub snooze_wait_calls: std::collections::BTreeSet<u64>,
     /// The Autopilot pill's save in flight, and what it showed before it flipped
     /// (`extras::autopilot`).
     pub autopilot_request: Option<(u64, Option<serde_json::Value>)>,
@@ -239,6 +288,8 @@ pub struct PanelsState {
     pub command_runs: std::collections::BTreeMap<String, serde_json::Value>,
     /// In-flight `runCommand` / `stopCommand` RPCs by request id: `(row_key, is_stop)`.
     pub command_run_requests: std::collections::BTreeMap<u64, (String, bool)>,
+    /// Connect card steps whose page was just opened, by request id (`extras::connect_card`).
+    pub connect_presses: std::collections::BTreeMap<u64, crate::extras::connect_card::Press>,
 }
 
 impl Default for PanelsState {
@@ -253,19 +304,24 @@ impl Default for PanelsState {
             threads_all_request: None,
             threads_open_request: None,
             threads_open_terminal: false,
+            threads_open_visit: Value::Null,
             side_chat_request: None,
             attaching_secret: false,
             secret_attachment_name: String::new(),
             secret_request_calls: Default::default(),
             secret_request_errors: Default::default(),
+            owner_asks_answering: Default::default(),
             secret_request_optimistic_closed: Default::default(),
+            secret_request_threads: Default::default(),
             secret_request_keep: Default::default(),
             composer_cards: Default::default(),
             background_tasks_open: false,
             board_toggled: Default::default(),
             being_built: Default::default(),
             inbox_statuses: Default::default(),
+            inbox_review: Default::default(),
             inbox_pings: Default::default(),
+            inbox_search: false,
             inbox_catch_up: Default::default(),
             work_snoozed: Default::default(),
             work_dock_hidden: None,
@@ -275,6 +331,10 @@ impl Default for PanelsState {
             board_answers: Default::default(),
             board_answer_versions: Default::default(),
             status_note_reopening: Default::default(),
+            chosen_ratings: Default::default(),
+            status_note_calls: Vec::new(),
+            placed_suggestions: Default::default(),
+            queueing_presses: Vec::new(),
             pending_page_submits: Default::default(),
             pending_page_withdrawals: Default::default(),
             pending_page_updates: Default::default(),
@@ -282,11 +342,17 @@ impl Default for PanelsState {
             board_answer_sends: Default::default(),
             board_answer_unsent: Default::default(),
             board_answer_delivery_ids: Default::default(),
+            board_answer_notes: Default::default(),
+            board_answer_bubbles: Default::default(),
             board_answer_generation: 0,
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
+            board_changes_waiting: Default::default(),
+            answers_record: Default::default(),
+            board_answer_resent: Default::default(),
             page_question_counts: Default::default(),
             answered_page_ids: Default::default(),
+            taken_back_notice: None,
             page_count_requests: Default::default(),
             page_forms: Default::default(),
             page_forms_revision: 0,
@@ -296,6 +362,9 @@ impl Default for PanelsState {
             board_focus: None,
             board_focus_group: None,
             last_mark_all_read: None,
+            inbox_dismiss_all: None,
+            inbox_snooze_all: None,
+            snooze_wait_calls: Default::default(),
             autopilot_request: None,
             collab_requests: Vec::new(),
             collab_typing_at: 0.0,
@@ -303,6 +372,7 @@ impl Default for PanelsState {
             collab_typing_request: None,
             command_runs: Default::default(),
             command_run_requests: Default::default(),
+            connect_presses: Default::default(),
         }
     }
 }
@@ -311,11 +381,11 @@ impl Default for PanelsState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingSecretCall {
     pub id: String,
-    /// `"dismiss"`, `"decline"`, or `"save"`.
+    /// `"dismiss"`, `"decline"`, `"save"` or `"reply"`.
     pub kind: String,
 }
 
-/// An optimistic Live page submission (Send to agent, Submit, Skip all, Seen/Archive).
+/// An optimistic Live page submission (Send, Seen/Archive).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingPageSubmit {
     pub seen_only: bool,
@@ -348,6 +418,11 @@ pub struct PendingPageUpdate {
     pub target_state: String,
     pub computer_name: Option<String>,
     pub requested_at_ms: i64,
+    /// Asked on the open page (`pageChangePending`), which every open chat of its computer hears
+    /// of: it shows only in the chats that have the page.
+    pub from_page: bool,
+    /// Still on its way from the app that took it from the page.
+    pub in_flight: bool,
 }
 
 /// An optimistic Snooze or Unsnooze on a work ask or to-do (no fixed-duration timers).
@@ -372,6 +447,10 @@ pub struct WorkSnoozeEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingBoardChange {
     Generic,
+    /// Review's calls (`extras::inbox_review`).
+    Approve,
+    UndoApprove,
+    ReviewOpened,
     MarkNoteSeen {
         key: String,
         id_lower: String,
@@ -385,6 +464,24 @@ pub enum PendingBoardChange {
         previous_answer: Option<String>,
         previous_version: Option<String>,
         reply_text: Option<String>,
+        /// A Reply's message in this chat, by its id in `pending.sends`.
+        bubble: Option<String>,
+        /// Queue it, with a comment when `reply_text` is there.
+        queued: bool,
+    },
+    /// Reply or Change my answer from Recent (`extras::recent_menu`).
+    RecentReply {
+        key: String,
+        words: String,
+        change: bool,
+        /// Its message in this chat, by its id in `pending.sends`.
+        bubble: Option<String>,
+        /// The thread the menu said it goes to, or empty for this chat.
+        thread: String,
+    },
+    RateSuggestion {
+        id_lower: String,
+        previous: Option<crate::extras::suggestion_rating::ChosenRating>,
     },
     ReopenTodo {
         key: String,
@@ -414,6 +511,21 @@ pub enum PendingBoardChange {
         id_lower: String,
         previous: Option<PendingPageUpdate>,
     },
+    /// Take back answer, or with `undo` Put answer back.
+    TakeBack {
+        id: String,
+        undo: bool,
+    },
+}
+
+/// The answers the reader took back last here, for the notice with its Undo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakenBackNotice {
+    pub id: String,
+    pub toast_id: u64,
+    pub until_ms: i64,
+    /// gxserver has done it; the notice shows only then.
+    pub done: bool,
 }
 
 impl PanelsState {
@@ -451,7 +563,7 @@ impl PanelsState {
     }
 }
 
-/// What one Seen, Not needed or Clear Inbox press cleared, so its Undo toast restores exactly
+/// What one Seen, Dismiss or Clear Inbox press cleared, so its Undo toast restores exactly
 /// those: each page with the name the agent was going to be told (`later::dismissal_name`), and
 /// each to-do by its tag.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -465,6 +577,8 @@ pub struct MarkAllReadUndo {
     pub status_ids: Vec<String>,
     /// Pings marked read (extras/inbox_pings.rs), made unread again by Undo.
     pub ping_keys: Vec<String>,
+    /// The approval this press sent, taken back by Undo (`extras::inbox_review`); "" for none.
+    pub approval: String,
     /// What the toast says ("Marked 2 pages seen").
     pub label: String,
     pub expires_at_ms: i64,
@@ -490,6 +604,9 @@ pub struct SearchState {
     /// A walk back through older history for the next match older than the loaded ones
     /// (`extras/search.rs`), one page per settle.
     pub seek: Option<SearchSeek>,
+    /// The message a search result named: Find goes to its words, paging older history in until it
+    /// is loaded, instead of to the newest match.
+    pub target: Option<String>,
 }
 
 /// Find paging older history in until a match turns up older than the loaded ones.

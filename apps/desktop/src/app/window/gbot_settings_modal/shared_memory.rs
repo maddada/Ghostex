@@ -179,16 +179,10 @@ impl GpuiGbotSettingsModalWindow {
                         }
                     }
                 };
-                div()
-                    .w_full()
-                    .px(px(12.0))
-                    .py(px(10.0))
-                    .rounded(px(MODAL_RADIUS_CONTROL))
-                    .bg(hsla(p.input_background()))
-                    .text_size(px(13.0))
-                    .line_height(px(19.0))
-                    .text_color(hsla(p.foreground))
-                    .child(crate::app::screenshot_mode::masked_string(text))
+                MarkdownBox::new("gbot-shared-memory-text", text, &p)
+                    .typed()
+                    .framed()
+                    .scrolls_within(280.0)
                     .into_any_element()
             }
         };

@@ -14,35 +14,14 @@ use ghostex_gx_chat_core::menus::option_catalog::session_option_catalog;
 use ghostex_gx_chat_core::menus::picker::model_picker::model_picker_provider;
 use serde_json::{json, Map, Value};
 
-use crate::agent_model_pins::{pin_family, resolve_launch_default};
-use crate::agents::read_agent_settings;
+use crate::agent_model_pins::{model_offers_effort, pin_family, resolve_launch_default};
+use crate::agents::{read_agent_settings, started_chat::local_agents};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
-use crate::sidebar_hud::sidebar_agent_buttons_from_projects;
 use crate::storage::open_gxserver_database;
 
 pub(crate) const FEEDBACK_AGENT_OPTIONS_ENDPOINT: &str = "/api/feedbackAgentOptions";
-
-/// The agents Start Agent can run: the sidebar's agents that have a launch command.
-pub(super) fn feedback_agents(projects: &[Value]) -> Vec<Value> {
-    sidebar_agent_buttons_from_projects(projects)
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        // CDXC:Feedback 2026-12-16 DECISION: user, on the finished pill (Q1723): "remove claude cloud from being an option here". A bug report runs on this computer, reading its logs and settings, so Claude (cloud) is never offered or started for one.
-        .filter(|agent| {
-            field(agent, "agentId") != "claude-cloud" && field(agent, "icon") != "claude-cloud"
-        })
-        .filter(|agent| {
-            agent
-                .get("command")
-                .and_then(Value::as_str)
-                .is_some_and(|command| !command.trim().is_empty())
-        })
-        .collect()
-}
 
 /// The asked agent when it can run, else Default Prompt Agent, else the first agent.
 pub(super) fn resolve_feedback_agent<'a>(
@@ -98,16 +77,28 @@ fn agent_models(icon: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The model a new session of this agent starts on when the report names none, as its label;
-/// `None` when the agent picks its own.
-fn usual_model_label(
+/// The model a new session of this agent starts on when the report names none, as its label, and
+/// its effort as `{ value, label }`; `None` when the agent picks its own.
+fn usual_start(
     icon: &str,
     models: &[Value],
     settings: &Map<String, Value>,
-) -> Option<String> {
+) -> Option<(String, Option<Value>)> {
     let family = pin_family(icon)?;
     let pin = resolve_launch_default(family, Some(settings))?;
-    pin.model_label
+    let effort = pin
+        .effort
+        .as_deref()
+        .filter(|effort| {
+            let entry = crate::agent_model_catalog::catalog_model(family, &pin.model);
+            model_offers_effort(family, entry.as_ref(), effort)
+        })
+        .and_then(|effort| {
+            let catalog = parse_agent_model_catalog(&crate::agent_model_catalog::current())?;
+            Some(json!({ "value": effort, "label": catalog.effort_label(effort) }))
+        });
+    let label = pin
+        .model_label
         .clone()
         .or_else(|| {
             models
@@ -115,7 +106,8 @@ fn usual_model_label(
                 .find(|row| row["value"] == pin.model.as_str())
                 .and_then(|row| row["label"].as_str().map(str::to_string))
         })
-        .or(Some(pin.model))
+        .unwrap_or(pin.model);
+    Some((label, effort))
 }
 
 /// The model the report asked for, when this agent offers it.
@@ -136,7 +128,7 @@ fn feedback_agent_options(state: &AppState) -> Result<Value, DomainStateError> {
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let projects = DomainRepository::new(&db, &state.metadata.server_id).list_projects()?;
-    let agents = feedback_agents(&projects);
+    let agents = local_agents(&projects);
     let settings = read_agent_settings(&db)?;
     let default_agent_id = resolve_feedback_agent(&agents, &settings, "")
         .map(|agent| field(agent, "agentId").to_string());
@@ -145,12 +137,13 @@ fn feedback_agent_options(state: &AppState) -> Result<Value, DomainStateError> {
         .map(|agent| {
             let icon = field(agent, "icon");
             let models = agent_models(icon);
-            let usual = usual_model_label(icon, &models, &settings);
+            let (usual, effort) = usual_start(icon, &models, &settings).unzip();
             json!({
                 "agentId": field(agent, "agentId"),
                 "name": agent.get("name").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty()).unwrap_or(field(agent, "agentId")),
                 "icon": icon,
                 "usualModel": usual,
+                "usualEffort": effort.flatten(),
                 "models": models,
             })
         })
@@ -159,7 +152,7 @@ fn feedback_agent_options(state: &AppState) -> Result<Value, DomainStateError> {
 }
 
 /// `feedbackAgentOptions {}` answers `{ defaultAgentId, agents: [{ agentId, name, icon,
-/// usualModel, models: [{ value, label }] }] }`.
+/// usualModel, usualEffort: { value, label }, models: [{ value, label }] }] }`.
 pub(crate) async fn handle_feedback_agent_options_http(
     state: &AppState,
     endpoint_path: String,

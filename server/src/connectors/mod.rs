@@ -4,6 +4,7 @@
 mod agent;
 mod api;
 mod claude_logins;
+mod claude_slack;
 mod cli;
 pub(crate) mod codex_mcp;
 mod composio;
@@ -11,6 +12,7 @@ mod events;
 mod executor;
 mod executor_api;
 mod gate;
+mod list_retry;
 mod main_computer;
 mod map;
 mod owner_only;
@@ -27,6 +29,7 @@ pub(crate) use claude_logins::{
     seen_claude_ai_apps, ADD_SERVER_ENDPOINT as ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT,
     CHECK_ENDPOINT as CHECK_CLAUDE_LOGIN_ENDPOINT,
 };
+pub(crate) use claude_slack::*;
 pub(crate) use cli::{
     cancel_connector_cli_sign_in, cancel_machine_gh_login, machine_gh_login,
     project_cli_env_for_acp, project_cli_env_for_acp_resume, set_connector_cli_client,
@@ -46,7 +49,7 @@ pub(crate) use main_computer::{
 pub(crate) use map::{read_connectors_map, service_key as connector_service_key};
 pub(crate) use owner_only::refused_for_agents as connectors_refused_for_agents;
 pub(crate) use reload::{
-    handle_reload_session_connectors_http, read_connectors_reload, resume_waiting_reloads,
+    connectors_reload_state, handle_reload_session_connectors_http, resume_waiting_reloads,
     start_reload_watch,
 };
 pub(crate) use servers::{

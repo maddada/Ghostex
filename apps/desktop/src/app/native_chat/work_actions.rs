@@ -21,6 +21,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px, svg,
 };
+use gpui_component::ElementExt as _;
 use serde_json::{Value, json};
 
 /// The button an ask's answers fold into when they do not fit on one line (`answers_dropdown`).
@@ -31,30 +32,26 @@ pub(super) const CHOOSE_ANSWER: &str = "Choices";
 pub(super) const DETAILS_ICON: &str = "titlebar/text-lines.svg";
 /// The icon of a Needs you row's Open button when opening a Live page.
 pub(super) const PAGE_OPEN_ICON: &str = "titlebar/external-link.svg";
-/// A Needs you row's Jump to context: matches Show in chat.
-pub(super) const CONTEXT_ICON: &str = "titlebar/message-share.svg";
-/// Whether a row's `dismissLabel` clears something that asks nothing (Seen on a page, Not needed on
-/// a to-do, All seen on a group of pages), as against a question's Dismiss: it takes the check
-/// icon in menus.
+/// Whether a row's `dismissLabel` marks something that asks nothing as seen (Seen on a page, All
+/// seen on a group of pages), as against Dismiss: it takes the check icon in menus.
 pub(super) fn is_clear_label(label: &str) -> bool {
-    matches!(label, "Seen" | "Not needed" | "All seen")
+    matches!(label, "Seen" | "All seen")
 }
 
-/// Its dropdown grows to its longest answer up to this (unscaled), and the window's edge.
-const ANSWERS_MENU_MAX: f32 = 560.0;
-
-/// The answers dropdown's rows: each answer whole on its own line, the recommended one starred, a
-/// click sending its command as its button does.
+/// The answers dropdown's rows: each answer on its own line, the recommended one starred, a click
+/// sending its command as its button does.
 fn answer_menu_rows(answers: &[Value]) -> Vec<Value> {
     answers
         .iter()
         .filter(|answer| answer["command"].is_object() && answer["locked"] != true)
         .map(|answer| {
-            let mut row = json!({ "label": text(answer, "label"), "command": answer["command"] });
-            if answer["recommended"] == true {
-                row["detail"] = json!("★");
-            }
-            // Its `--answer-detail` reads under it in the menu, where there is room for it.
+            let mut row = json!({
+                "label": text(answer, "label"),
+                "command": answer["command"],
+                "answer": true,
+                "recommended": answer["recommended"] == true,
+            });
+            // Its `--answer-detail`: under its name or behind its "i" (answers_menu.rs).
             if let Some(description) = answer_description(answer) {
                 row["description"] = json!(description);
             }
@@ -88,7 +85,14 @@ fn pick_key(answers: &[Value]) -> String {
 /// be inside choices". The card keeps its one Choices button, which reads "Choices: 2" once some
 /// are ticked; the menu lists the answers with a box each and "Send 2" at its foot. No summary of
 /// the picks shows anywhere else (the user said no).
-fn pick_menu_rows(answers: &[Value], ticked: &[String], surface: &str) -> Vec<Value> {
+///
+/// With tapped answers going into the chat box (`into_chat`), Send says "Put in chat" instead.
+fn pick_menu_rows(
+    answers: &[Value],
+    ticked: &[String],
+    surface: &str,
+    into_chat: bool,
+) -> Vec<Value> {
     let key = pick_key(answers);
     let choices: Vec<&Value> = answers
         .iter()
@@ -98,12 +102,17 @@ fn pick_menu_rows(answers: &[Value], ticked: &[String], surface: &str) -> Vec<Va
         .iter()
         .map(|answer| {
             let label = text(answer, "label");
-            json!({
+            let mut row = json!({
                 "label": label,
                 "pick": true,
+                "answer": true,
                 "picked": ticked.contains(&label),
                 "recommended": answer["recommended"] == true,
-            })
+            });
+            if let Some(description) = answer_description(answer) {
+                row["description"] = json!(description);
+            }
+            row
         })
         .collect();
     if let Some(first) = choices.first() {
@@ -112,6 +121,7 @@ fn pick_menu_rows(answers: &[Value], ticked: &[String], surface: &str) -> Vec<Va
                 "key": key,
                 "surface": surface,
                 "command": first["command"],
+                "intoChat": into_chat,
             },
         }));
     }
@@ -149,6 +159,11 @@ fn with_next_waiting(
         return tooltip;
     }
     tooltip.row(gpui_component::tooltip::TooltipRow::new("Next waiting").keys(keys))
+}
+
+/// A dock row's Details or Open page tooltip: the key that opens the item, then Next waiting.
+fn open_item_tip(tooltip: gpui_component::tooltip::Tooltip) -> gpui_component::tooltip::Tooltip {
+    with_next_waiting(tooltip.keys(super::composer::hotkey_chord(Some("inboxOpenItem"))))
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -289,6 +304,13 @@ impl NativeChatView {
             buttons.extend(self.work_answer_buttons(&format!("{key}:rest"), &rest, busy, p, cx));
             return buttons;
         }
+        // The answer that waits in the chat box, not sent yet (gx-chat-core
+        // `questions/box_answers.rs`).
+        let in_box = answers
+            .iter()
+            .find_map(|answer| answer["command"]["ask"].as_str())
+            .and_then(|tag| self.snapshot["answersInBox"][tag.to_ascii_uppercase()].as_str())
+            .and_then(|words| super::inline_answers::in_box_choice(Some(&answers.to_vec()), words));
         answers
             .iter()
             .enumerate()
@@ -319,13 +341,22 @@ impl NativeChatView {
                 } else {
                     None
                 };
-                let show_draft_dot =
-                    reply.is_object() && !picked && !locked && self.has_reply_draft();
+                let show_draft_dot = reply.is_object()
+                    && reply["toChat"] != true
+                    && !picked
+                    && !locked
+                    && self.has_reply_draft();
+                let stays_open = answer["staysOpen"] == true;
+                let in_box = in_box == Some(index as u64);
                 self.dock_tone_button(
                     gpui::SharedString::from(format!("work-answer:{key}:{index}")),
                     &label,
                     icon,
-                    ToneButton::Secondary,
+                    if in_box {
+                        ToneButton::Primary
+                    } else {
+                        ToneButton::Secondary
+                    },
                     None,
                     (busy || locked) && !picked,
                     p,
@@ -344,11 +375,21 @@ impl NativeChatView {
                         .as_str()
                         .filter(|tip| !tip.is_empty() && answer["recommended"] != true)
                         .and_then(|title| {
-                            crate::app::window::native_modal_kit::button_tooltip(&label, title, "")
+                            crate::app::window::native_modal_kit::button_tooltip(
+                                &label,
+                                title,
+                                &text(answer, "hotkey"),
+                            )
                         }),
                     |button, tip| button.tooltip(tip),
                 )
-                .when(answer["recommended"] == true, |button| {
+                .when(in_box, |button| {
+                    button.tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip(super::question_form::IN_CHAT_BOX)
+                            .build(window, cx)
+                    })
+                })
+                .when(answer["recommended"] == true && !in_box, |button| {
                     button
                         .aria_label(format!("{label}, Recommended"))
                         .tooltip(|window, cx| {
@@ -359,7 +400,7 @@ impl NativeChatView {
                                 .path("titlebar/star-filled.svg")
                                 .size(px(10.0 * s))
                                 .flex_shrink_0()
-                                .text_color(super::ask_card::ask_color(p).opacity(0.75)),
+                                .text_color(p.foreground),
                         )
                 })
                 .when_some(answer_description(answer), |button, description| {
@@ -384,12 +425,12 @@ impl NativeChatView {
                                 "at": [f32::from(at.x), f32::from(at.y)],
                             });
                             this.open_row_reply(&command, window, cx);
-                        } else if command["type"] == "hostAction" {
-                            this.run_dock_host_action(&command, window, cx);
-                        } else if command["type"] == "openCoordinatorThread" {
-                            this.open_work_target(command.clone(), window, cx);
-                        } else if command.is_object() {
-                            this.invoke(command.clone(), cx);
+                        } else {
+                            this.run_row_answer(&command, window, cx);
+                            // Its card goes with it, as a question's does.
+                            if row_key.starts_with(super::notice_card::NOTICE_KEY) && !stays_open {
+                                this.close_dock_ask_modal(cx);
+                            }
                         }
                     }),
                 )
@@ -398,12 +439,32 @@ impl NativeChatView {
             .collect()
     }
 
+    /// What an answer's button does, or its number key on the row's card (card_keys.rs).
+    pub(super) fn run_row_answer(
+        &mut self,
+        command: &Value,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if command["type"] == "hostAction" {
+            self.run_dock_host_action(command, window, cx);
+        } else if command["type"] == "openCoordinatorThread" {
+            self.open_work_target(command.clone(), window, cx);
+        } else if command.is_object() {
+            self.invoke(command.clone(), cx);
+        }
+    }
+
     /// Whether an approval's or a Collab message's row takes clicks yet: not for `APPROVAL_ARM_MS`
     /// after the row first appeared, so a click meant for the row that was there before it lands
     /// on nothing (security review of the dock rows: rows shift under the pointer, and a guest
     /// chooses when a message arrives). Every other row is always armed.
     pub(super) fn approval_armed(&self, key: &str) -> bool {
         const APPROVAL_ARM_MS: u128 = 400;
+        // On a notice's own card, which has its own watch (notice_card.rs).
+        if key.starts_with(super::notice_card::NOTICE_KEY) {
+            return self.notice_click_counts(key);
+        }
         if !key.starts_with("approval:") && !key.starts_with("collab:") {
             return true;
         }
@@ -445,7 +506,7 @@ impl NativeChatView {
         let (rows, label) = if multiple {
             let ticked = self.ask_ticks(answers);
             (
-                pick_menu_rows(answers, &ticked, key),
+                pick_menu_rows(answers, &ticked, key, self.answers_go_in_chat()),
                 choices_label(ticked.len()),
             )
         } else {
@@ -456,6 +517,8 @@ impl NativeChatView {
         } else {
             rows.len()
         };
+        let trigger = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+        let painted = trigger.clone();
         self.dock_tone_button(
             gpui::SharedString::from(format!("work-answers-choose:{key}")),
             &label,
@@ -476,43 +539,26 @@ impl NativeChatView {
                 .flex_shrink_0()
                 .text_color(p.foreground),
         )
+        .on_prepaint(move |bounds, _, _| painted.set(bounds))
         .on_click({
             let row_key = key.to_string();
-            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+            cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 if !locked && this.approval_armed(&row_key) {
-                    this.show_answers_menu(rows.clone(), event.position(), window, cx);
+                    this.show_answers_menu(&row_key, rows.clone(), trigger.get(), window, cx);
                 }
             })
         })
         .into_any_element()
     }
 
-    /// The answers dropdown (`answers_dropdown`) at `at`, inside the window it was pressed in (the
-    /// chat's, or the floating Work card's), as wide as its longest answer.
-    fn show_answers_menu(
-        &mut self,
-        rows: Vec<Value>,
-        at: gpui::Point<gpui::Pixels>,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
-        if rows.is_empty() {
-            return;
-        }
-        let in_main = self
-            .open_main_window(cx)
-            .is_none_or(|main| main == window.window_handle());
-        if in_main {
-            self.show_chat_menu_at(rows, at, ANSWERS_MENU_MAX, window, cx);
-        } else {
-            self.show_chat_menu_in_window_at(rows, at, ANSWERS_MENU_MAX, window, cx);
-        }
+    fn answers_go_in_chat(&self) -> bool {
+        self.snapshot["answersGoInChat"] == true
     }
 
     /// The answers ticked in a pick-several ask's Choices menu, in the order it shows them: those
     /// sent from here once it is answered (each reads `picked`), else the ones ticked so far.
-    fn ask_ticks(&self, answers: &[Value]) -> Vec<String> {
+    pub(super) fn ask_ticks(&self, answers: &[Value]) -> Vec<String> {
         let sent: Vec<String> = answers
             .iter()
             .filter(|answer| answer["multiple"] == true && answer["picked"] == true)
@@ -545,9 +591,30 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// An answer to a pick-several ask that was undone has its boxes ticked again (`ticked` on its
+    /// row, gx-chat-core extras/inbox_catch_up/held.rs `picks_given_back`).
+    pub(super) fn take_back_ask_ticks(&mut self, before: &Value) {
+        let rows = |snapshot: &Value| snapshot["workDock"]["rows"].as_array().cloned();
+        let ticked: Vec<Value> = (rows(&self.snapshot).into_iter().flatten())
+            .filter(|row| row["ticked"].is_array())
+            .collect();
+        if ticked.is_empty() {
+            return;
+        }
+        let known = rows(before).unwrap_or_default();
+        for row in ticked {
+            if (known.iter()).any(|old| old["key"] == row["key"] && old["ticked"].is_array()) {
+                continue;
+            }
+            let labels = row["ticked"].as_array().into_iter().flatten();
+            let labels = labels.filter_map(Value::as_str).map(str::to_string);
+            (self.board.ask_picks).insert(text(&row, "key"), labels.collect());
+        }
+    }
+
     /// A pick-several ask's Send: one answer naming every ticked one (`picks`, in the menu's
     /// order), which the chat core records and sends as "W5 Q12: macOS, Windows"
-    /// (gx-chat-core extras/coordinator_board.rs `answer`). The ask's pop-up closes as an answer
+    /// (gx-chat-core extras/coordinator_board/answers.rs `answer`). The ask's pop-up closes as an answer
     /// button's press closes it.
     pub(super) fn send_ask_picks(
         &mut self,
@@ -581,7 +648,11 @@ impl NativeChatView {
     pub(super) fn reply_answer(reply: &Value, replied: &str, locked: bool) -> Value {
         // The words it sent, cut short so the button stays a button.
         let label = match replied.chars().count() {
-            0 => "Reply".to_string(),
+            // A suggestion's says Add to Chat.
+            0 => match text(reply, "label").as_str() {
+                "" => "Reply".to_string(),
+                own => ghostex_i18n::tr(own).to_string(),
+            },
             count if count > 32 => format!(
                 "{}…",
                 replied.chars().take(31).collect::<String>().trim_end()
@@ -616,20 +687,14 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let shown = key.to_string();
-        self.tone_square_icon_button(
+        self.tone_square_icon_button_with_tip(
             gpui::SharedString::from(format!("work-row-details:{key}")),
             "Details",
             DETAILS_ICON,
             false,
             p,
+            open_item_tip,
         )
-        .tooltip(|window, cx| {
-            with_next_waiting(
-                crate::app::screenshot_mode::tooltip("Details")
-                    .keys(super::composer::hotkey_chord(Some("inboxOpenItem"))),
-            )
-            .build(window, cx)
-        })
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             this.open_dock_ask_modal(&shown, window, cx);
@@ -662,20 +727,14 @@ impl NativeChatView {
                 ("Details", DETAILS_ICON)
             };
             return Some(
-                self.tone_square_icon_button(
+                self.tone_square_icon_button_with_tip(
                     gpui::SharedString::from(format!("work-row-details:{key}")),
                     label,
                     icon,
                     false,
                     p,
+                    open_item_tip,
                 )
-                .tooltip(move |window, cx| {
-                    with_next_waiting(
-                        crate::app::screenshot_mode::tooltip(label)
-                            .keys(super::composer::hotkey_chord(Some("inboxOpenItem"))),
-                    )
-                    .build(window, cx)
-                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     if open.is_object() {
@@ -698,37 +757,6 @@ impl NativeChatView {
             p,
             cx,
         ))
-    }
-
-    /// Jump to context as an icon button just before Reply: opens the chat that asked the row's
-    /// question when that is another chat (gx-chat-core `work_cards::context_of`, today a thread's
-    /// to-do). `None` for every other row, which has Show in chat in its menu.
-    pub(super) fn dock_context_icon(
-        &self,
-        key: &str,
-        row: &Value,
-        p: &ChatAppearance,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let context = row["context"].clone();
-        if !context.is_object() {
-            return None;
-        }
-        Some(
-            self.tone_square_icon_button(
-                gpui::SharedString::from(format!("work-row-context:{key}")),
-                "Jump to context",
-                CONTEXT_ICON,
-                false,
-                p,
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.close_board_card_menu(cx);
-                this.open_work_target(context.clone(), window, cx);
-            }))
-            .into_any_element(),
-        )
     }
 
     /// Reply as an icon button (`reply_answer`'s answer): the reply box at the press; once sent from
@@ -929,7 +957,7 @@ impl NativeChatView {
             let (rows, label, count) = if multiple {
                 let ticked = self.ask_ticks(&choices);
                 (
-                    pick_menu_rows(&choices, &ticked, key),
+                    pick_menu_rows(&choices, &ticked, key, self.answers_go_in_chat()),
                     choices_label(ticked.len()),
                     choices.len(),
                 )
@@ -943,6 +971,9 @@ impl NativeChatView {
                 .all(|answer| answer["locked"] == true || answer["picked"] == true)
                 && multiple
                 && choices.iter().any(|answer| answer["picked"] == true);
+            let trigger = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+            let painted = trigger.clone();
+            let row_key = key.to_string();
             row = row.child(
                 div()
                     .id(gpui::SharedString::from(format!(
@@ -973,14 +1004,19 @@ impl NativeChatView {
                             .flex_shrink_0()
                             .text_color(p.foreground),
                     )
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            if !locked {
-                                this.show_answers_menu(rows.clone(), event.position(), window, cx);
-                            }
-                        }),
-                    ),
+                    .on_prepaint(move |bounds, _, _| painted.set(bounds))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        if !locked {
+                            this.show_answers_menu(
+                                &row_key,
+                                rows.clone(),
+                                trigger.get(),
+                                window,
+                                cx,
+                            );
+                        }
+                    })),
             );
         }
         for (index, answer) in answers.iter().enumerate() {
@@ -1051,7 +1087,7 @@ impl NativeChatView {
                                 .path("titlebar/star-filled.svg")
                                 .size(px(9.0 * s))
                                 .flex_shrink_0()
-                                .text_color(super::ask_card::ask_color(p).opacity(0.75)),
+                                .text_color(p.foreground),
                         )
                         .tooltip(|window, cx| {
                             crate::app::screenshot_mode::tooltip("Recommended").build(window, cx)
@@ -1176,16 +1212,14 @@ impl NativeChatView {
                 )),
             );
         }
-        // Dismiss reads Seen or Not needed on one that asks no question (gx-chat-core's
-        // `dismissLabel`).
+        // Dismiss reads Seen on one that asks no question (gx-chat-core's `dismissLabel`).
         let clear_label = actions["dismissLabel"]
             .as_str()
             .filter(|label| is_clear_label(label));
         let (dismiss_icon, dismiss_label): (&'static str, &'static str) = match clear_label {
-            Some("Not needed") => ("titlebar/check.svg", "Not needed"),
             Some("All seen") => ("titlebar/check.svg", "All seen"),
             Some(_) => ("titlebar/check.svg", "Seen"),
-            None => ("titlebar/x.svg", "Dismiss"),
+            None => ("titlebar/x.svg", "Discard"),
         };
         for (field, icon, label) in [
             ("open", "titlebar/external-link.svg", "Open"),

@@ -1,9 +1,11 @@
 //! Fork from a message for every agent other than Claude Code (Q5402):
 //! exports the conversation up to `message_id` using the existing handover selection and limits
 //! (`prompts_and_answers`, last N user messages + agent turn-ending messages), starts a new
-//! session of the same agent in the same folder (and same model where possible) with that
-//! handover draft staged, and links it as a fork of the original session so it appears in the
-//! Branches list and supports Bring back to parent.
+//! session of the same agent in the same folder (and same model where possible), and links it as a
+//! fork of the original session so it appears in the Branches list and supports Bring back to
+//! parent. The new chat shows the conversation up to that message (joined_chat/fork_at.rs), and
+//! its agent gets the export with the user's first message; a Terminal-based fork has it waiting
+//! in its box instead.
 
 use std::path::PathBuf;
 
@@ -19,12 +21,32 @@ use crate::session_transcript_export::{
 };
 use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxServerContext};
 
-/// Runtime key storing how many leading turns a fork started with (0 for a handover-seeded fork,
-/// whose transcript is brand new). Read by `/api/bringBackFork` so only the fork's own turns are
-/// sent back to the parent.
+/// Runtime key storing how many leading turns a fork started with. Read by `/api/bringBackFork` so
+/// only the fork's own turns are sent back to the parent.
 pub(crate) const FORK_BASE_TURN_COUNT_KEY: &str = "forkBaseTurnCount";
 /// Runtime key pointing at the markdown handover file that seeded a handover-based fork.
 pub(crate) const FORK_SEED_EXPORT_PATH_KEY: &str = "forkSeedExportPath";
+
+/// What the fork starts with.
+struct Seed {
+    /// The message staged in its box.
+    draft: Option<String>,
+    export_path: Option<String>,
+    model: Option<String>,
+    /// The turns it shows that are not its own.
+    base_turns: usize,
+    turns: usize,
+    kept_turns: usize,
+}
+
+impl Seed {
+    fn write_to(&self, runtime: &mut Map<String, Value>) {
+        if let Some(path) = &self.export_path {
+            runtime.insert(FORK_SEED_EXPORT_PATH_KEY.to_string(), json!(path));
+        }
+        runtime.insert(FORK_BASE_TURN_COUNT_KEY.to_string(), json!(self.base_turns));
+    }
+}
 
 /// Starts a handover-seeded fork at `message_id` for any non-Claude agent.
 pub(crate) fn fork_session_at_message_via_handover(
@@ -43,41 +65,215 @@ pub(crate) fn fork_session_at_message_via_handover(
     let transcript_agent = session_chat_agent_for_session(source_session);
     let agent_session_id = read_runtime_text(source_session, "agentSessionId");
     let agent_session_path = read_runtime_text(source_session, "agentSessionPath");
-    let source_title = read_text_value(source_session, "title")
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| "Terminal Session".to_string());
+    let source_title = chat_title(source_session);
     let project_title = read_text_value(project, "name").unwrap_or_default();
 
-    // Reuse the existing handover preset and default turn limit: last N user messages plus the
-    // agent's turn-ending messages up to `message_id`.
-    let selection = SessionTranscriptExportSelection::prompts_and_answers()
-        .with_last_turns(Some(
-            ghostex_gx_core::handoff_prefs::HANDOFF_HISTORY_DEFAULT_TURNS,
-        ))
-        .with_up_to_message_id(Some(message_id.to_string()));
-    let outcome = export_session_transcript(&SessionTranscriptExportRequest {
-        agent: transcript_agent.as_deref(),
-        agent_session_id: agent_session_id.as_deref(),
-        agent_session_path: agent_session_path.as_deref(),
-        session_id: &lifecycle.session_id,
-        session_title: Some(&source_title),
-        exports_dir: &exports_dir,
-        selection: Some(&selection),
-        data_dir: Some(&paths.app_data_dir),
-        project_path: project_path.as_deref(),
-    })
-    .map_err(|error| DomainStateError {
-        code: error.code(),
-        message: error.to_string(),
-    })?;
+    let mut joined = crate::joined_chat::fork_at::seed(
+        &paths.app_data_dir,
+        source_session,
+        message_id,
+        project_path.as_deref(),
+    )?;
+    let seed = match &joined {
+        Some(seed) => Seed {
+            draft: None,
+            export_path: seed
+                .handover
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            model: None,
+            base_turns: seed.joined.turns,
+            turns: seed.joined.turns,
+            kept_turns: seed.joined.turns,
+        },
+        None => {
+            // Reuse the existing handover preset and default turn limit: last N user messages plus the
+            // agent's turn-ending messages up to `message_id`.
+            let selection = SessionTranscriptExportSelection::prompts_and_answers()
+                .with_last_turns(Some(
+                    ghostex_gx_core::handoff_prefs::HANDOFF_HISTORY_DEFAULT_TURNS,
+                ))
+                .with_up_to_message_id(Some(message_id.to_string()));
+            let outcome = export_session_transcript(&SessionTranscriptExportRequest {
+                agent: transcript_agent.as_deref(),
+                agent_session_id: agent_session_id.as_deref(),
+                agent_session_path: agent_session_path.as_deref(),
+                session_id: &lifecycle.session_id,
+                session_title: Some(&source_title),
+                exports_dir: &exports_dir,
+                selection: Some(&selection),
+                data_dir: Some(&paths.app_data_dir),
+                project_path: project_path.as_deref(),
+            })
+            .map_err(|error| DomainStateError {
+                code: error.code(),
+                message: error.to_string(),
+            })?;
 
-    let export_path_str = outcome.path.to_string_lossy().to_string();
-    let draft = ghostex_gx_core::session_handoff::handoff_draft(
-        &export_path_str,
-        &source_title,
-        &project_title,
+            let export_path_str = outcome.path.to_string_lossy().to_string();
+            let in_box = !crate::acp::session_is_acp(source_session);
+            joined = Some(crate::joined_chat::fork_at::seed_from_handover(
+                &paths.app_data_dir,
+                source_session,
+                message_id,
+                &outcome.path,
+                outcome.turns,
+                in_box,
+            )?);
+            let draft = in_box.then(|| {
+                ghostex_gx_core::session_handoff::handoff_draft(
+                    &export_path_str,
+                    &source_title,
+                    &project_title,
+                )
+            });
+            Seed {
+                draft,
+                export_path: Some(export_path_str),
+                model: outcome.model,
+                base_turns: outcome.turns,
+                turns: outcome.turns,
+                kept_turns: outcome.kept_turns,
+            }
+        }
+    };
+    start_linked_chat(
+        repository,
+        lifecycle,
+        db,
+        context,
+        project,
+        source_session,
+        settings,
+        Some(message_id),
+        seed,
+        joined,
+    )
+}
+
+/// A new chat right below `lifecycle`'s chat, with `draft` waiting in its box (empty: nothing):
+/// same project, account, model, effort and approval level, and linked to it. What Continue in a
+/// new chat opens after a safety check stopped Claude (model_switch_question/handover.rs).
+pub(crate) fn continue_in_new_chat(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    db: &Connection,
+    context: &ZmxServerContext,
+    draft: &str,
+) -> Result<AgentEndpointOutput, AgentEndpointError> {
+    let project = require_project(repository, &lifecycle.project_id)?;
+    let source_session = require_session(repository, lifecycle)?;
+    if let Some(reason) = crate::accounts::test_server_home::session_start_refusal(
+        &crate::paths::get_gxserver_paths(None),
+        &source_session,
+    ) {
+        return Err(DomainStateError::bad_request(reason).into());
+    }
+    let settings = read_agent_settings(db)?;
+    let seed = Seed {
+        draft: (!draft.trim().is_empty()).then(|| draft.to_string()),
+        export_path: None,
+        model: None,
+        base_turns: 0,
+        turns: 0,
+        kept_turns: 0,
+    };
+    start_linked_chat(
+        repository,
+        lifecycle,
+        db,
+        context,
+        &project,
+        &source_session,
+        &settings,
+        None,
+        seed,
+        None,
+    )
+}
+
+fn chat_title(session: &Value) -> String {
+    read_text_value(session, "title")
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "Terminal Session".to_string())
+}
+
+/// `<name> (2)`, or the next number of a name that has one.
+fn next_title(title: &str) -> String {
+    let numbered = title
+        .trim_end()
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .and_then(|(name, number)| Some((name, number.parse::<u32>().ok()?)));
+    match numbered {
+        Some((name, number)) => format!("{name} ({})", number.saturating_add(1)),
+        None => format!("{} (2)", title.trim_end()),
+    }
+}
+
+/// What a chat opened by [`continue_in_new_chat`] has that a fork from a message has not.
+///
+/// CDXC:Sidebar 2026-12-24 DECISION:
+/// User (safety check card, model-handover page): "this case we do new thread next to the one that got blocked"; the approved page shows it right below the old chat, as `<name> (2)`. So it takes the old chat's place in the Manual order, a moment older, and `sidebarOrderAt` keeps its first message from lifting it to the top (an exception to CDXC:Sidebar 2026-12-22 in domain/repository/session_manual_order.rs).
+fn place_below(normalized: &mut Map<String, Value>, source_session: &Value) {
+    use crate::domain::repository::SIDEBAR_ORDER_AT_KEY;
+    normalized.insert(
+        "title".to_string(),
+        json!(next_title(&chat_title(source_session))),
     );
+    let source_runtime = source_session.get("runtimeSettings");
+    let source_at = source_runtime
+        .and_then(|runtime| runtime.get(SIDEBAR_ORDER_AT_KEY))
+        .or_else(|| source_session.get("createdAt"))
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+    let pinned = source_session.get("isPinned").and_then(Value::as_bool) == Some(true);
+    if let Some(order) = source_session.get("sidebarOrder").filter(|_| !pinned) {
+        normalized.insert("sidebarOrder".to_string(), order.clone());
+    }
+    let Some(runtime) = normalized
+        .get_mut("runtimeSettings")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    if let Some(at) = source_at.filter(|_| !pinned) {
+        let below = at.with_timezone(&chrono::Utc) - chrono::Duration::milliseconds(1);
+        runtime.insert(
+            SIDEBAR_ORDER_AT_KEY.to_string(),
+            json!(below.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        );
+    }
+    runtime.remove("forkFirstPromptAutoTitlePending");
+    runtime.insert("titleSource".to_string(), json!("user"));
+    for key in [
+        crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY,
+        crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
+        crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
+    ] {
+        if let Some(value) = source_runtime.and_then(|source| source.get(key)) {
+            runtime.insert(key.to_string(), value.clone());
+        }
+    }
+}
 
+/// Starts a new chat with the agent of `source_session`, linked to it and holding `seed`:
+/// a fork from `message_id`, or without one a fresh chat placed right below it.
+#[allow(clippy::too_many_arguments)]
+fn start_linked_chat(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    db: &Connection,
+    context: &ZmxServerContext,
+    project: &Value,
+    source_session: &Value,
+    settings: &Map<String, Value>,
+    message_id: Option<&str>,
+    seed: Seed,
+    joined: Option<crate::joined_chat::fork_at::ForkSeed>,
+) -> Result<AgentEndpointOutput, AgentEndpointError> {
+    let transcript_agent = session_chat_agent_for_session(source_session);
+    let source_title = chat_title(source_session);
     let resume_plan = build_agent_resume_plan(project, source_session, settings);
     let agent_id = read_text_value(source_session, "agentId")
         .or_else(|| read_runtime_text(source_session, "launchAgentId"))
@@ -101,7 +297,7 @@ pub(crate) fn fork_session_at_message_via_handover(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
-        .or_else(|| outcome.model.clone());
+        .or_else(|| seed.model.clone());
     let effort = resume_plan
         .get("acpEffort")
         .and_then(Value::as_str)
@@ -117,8 +313,7 @@ pub(crate) fn fork_session_at_message_via_handover(
         cwd.as_deref(),
         &source_title,
         message_id,
-        &export_path_str,
-        &draft,
+        &seed,
         source_runtime,
         is_acp_source,
     );
@@ -160,17 +355,22 @@ pub(crate) fn fork_session_at_message_via_handover(
             "forkedFromSessionId".to_string(),
             json!(lifecycle.session_id),
         );
-        runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
-        runtime.insert(
-            FORK_SEED_EXPORT_PATH_KEY.to_string(),
-            json!(export_path_str),
-        );
-        runtime.insert(FORK_BASE_TURN_COUNT_KEY.to_string(), json!(0));
+        if let Some(message_id) = message_id {
+            runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
+        }
+        seed.write_to(runtime);
+        if let Some(joined) = &joined {
+            joined.joined.write_to(runtime);
+        }
         runtime.insert("titleSource".to_string(), json!("placeholder"));
         runtime.insert(
             "gxserverForkInitialRenameStatus".to_string(),
             json!("applied"),
         );
+    }
+
+    if message_id.is_none() {
+        place_below(&mut normalized, source_session);
     }
 
     let created_session = repository.create_session(&normalized, false)?;
@@ -189,11 +389,19 @@ pub(crate) fn fork_session_at_message_via_handover(
             to_session_id: &session_id,
             from_agent: agent_label,
             to_agent: agent_label,
-            mode: "fork_at_message",
-            preset: "prompts_and_answers",
-            from_turn_count: outcome.turns,
-            exported_turns: outcome.kept_turns,
-            export_path: Some(&export_path_str),
+            mode: if message_id.is_some() {
+                "fork_at_message"
+            } else {
+                "safety_stop"
+            },
+            preset: if message_id.is_some() {
+                "prompts_and_answers"
+            } else {
+                "summary"
+            },
+            from_turn_count: seed.turns,
+            exported_turns: seed.kept_turns,
+            export_path: seed.export_path.as_deref(),
         },
     );
 
@@ -226,7 +434,7 @@ pub(crate) fn fork_session_at_message_via_handover(
                 "provider": provider.result,
                 "session": session,
                 "sourceSession": source_session,
-                "handoverPath": export_path_str,
+                "handoverPath": seed.export_path,
             }
         }),
     })
@@ -240,21 +448,20 @@ fn build_handover_fork_create_params(
     agent_id: &str,
     cwd: Option<&str>,
     source_title: &str,
-    message_id: &str,
-    export_path_str: &str,
-    draft: &str,
+    message_id: Option<&str>,
+    seed: &Seed,
     source_runtime: Option<&Map<String, Value>>,
     is_acp_source: bool,
 ) -> Map<String, Value> {
     let mut runtime = Map::new();
-    runtime.insert(FIRST_USER_INPUT_DRAFT_KEY.to_string(), json!(draft));
+    if let Some(draft) = &seed.draft {
+        runtime.insert(FIRST_USER_INPUT_DRAFT_KEY.to_string(), json!(draft));
+    }
     runtime.insert("forkedFromSessionId".to_string(), json!(source_session_id));
-    runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
-    runtime.insert(
-        FORK_SEED_EXPORT_PATH_KEY.to_string(),
-        json!(export_path_str),
-    );
-    runtime.insert(FORK_BASE_TURN_COUNT_KEY.to_string(), json!(0));
+    if let Some(message_id) = message_id {
+        runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
+    }
+    seed.write_to(&mut runtime);
     runtime.insert("forkFirstPromptAutoTitlePending".to_string(), json!(true));
     runtime.insert("titleSource".to_string(), json!("placeholder"));
     if let Some(source_rt) = source_runtime {

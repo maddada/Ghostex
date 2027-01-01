@@ -458,6 +458,10 @@ mod tests {
                 "remoteScreenLockOnEnd",
             ),
             ("always allowed devices", "remoteScreenApprovedDevices"),
+            ("map keys", "remoteScreenKeys"),
+            ("shared clipboard", "remoteScreenShareClipboard"),
+            ("reverse mouse scrolling", "remoteScreenReverseMouseScroll"),
+            ("invert scrolling", "remoteScreenReverseTrackpadScroll"),
         ];
         let remote_page = extra_pages(Platform::MacOs)
             .into_iter()

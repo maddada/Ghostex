@@ -31,20 +31,6 @@ fn replies_newest_first<'a>(items: &'a [TranscriptItem], final_ids: &[Value]) ->
         // when empty holds nothing either way.
         let fields: Vec<&Value> = match item {
             TranscriptItem::Message { message } => vec![message],
-            TranscriptItem::Summary {
-                user,
-                final_message,
-                earlier_replies,
-                work,
-                outcome,
-                ..
-            } => std::iter::once(user)
-                .chain(final_message)
-                .chain(earlier_replies)
-                .chain(work)
-                .chain(outcome)
-                .map(|model| &**model)
-                .collect(),
             TranscriptItem::CompletedWork {
                 stats,
                 files_card,
@@ -182,6 +168,7 @@ impl NativeChatView {
     /// Highlights an Inbox row (run_inbox_action clamps it to the rows shown).
     pub(crate) fn set_inbox_focus(&mut self, index: usize) {
         self.board.inbox_focus = Some(index);
+        self.board.inbox_focus_tries.set(4);
     }
 
     /// Focus Session Inbox hotkey (Cmd+Shift+I / Ctrl+Shift+I by default): expands the Inbox if
@@ -191,23 +178,23 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // The pings the Inbox draws: beside the docked Work panel, not the ones it lists.
-        let has_rows = !self.inbox_rows_shown().0.is_empty();
+        let has_rows = !self.inbox_rows_shown().is_empty();
         if !has_rows {
             return false;
         }
-        if self.effective_dock_hidden() {
-            self.set_optimistic_dock_hidden(false, cx);
-        }
-        if self.board.dock_folded_for_room {
-            self.board.dock_peeked = true;
+        self.show_inbox(cx);
+        // The rows its keys go over are the pings.
+        let pings = &self.snapshot["workDock"]["pings"];
+        let open = pings["folded"] != true;
+        if pings.is_object() && !self.effective_dock_section_open("pings", open) {
+            self.press_dock_section("pings", false, cx);
         }
         let handle = self
             .board
             .inbox_focus_handle
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        self.board.inbox_focus = Some(0);
+        self.set_inbox_focus(0);
         handle.focus(window, cx);
         cx.notify();
         true
@@ -224,12 +211,15 @@ impl NativeChatView {
         if dock["catchUp"].is_object() {
             return true;
         }
-        let button = &dock["catchUpButton"]["command"];
-        let command = if button.is_object() {
-            button.clone()
-        } else {
-            serde_json::json!({ "type": "inboxCatchUp", "op": "start" })
-        };
+        let parts = &dock["catchUpParts"];
+        // What finished has its own Catch up, which comes once nothing else is left.
+        let command = [&parts["main"], &parts["finished"]]
+            .into_iter()
+            .find(|part| part.is_object())
+            .map_or_else(
+                || serde_json::json!({ "type": "inboxCatchUp", "op": "start", "part": "main" }),
+                |part| part["command"].clone(),
+            );
         // Its keys reach it only while the chat has the keyboard.
         self.focus_composer_from_hotkey(window, cx);
         self.invoke(command, cx);

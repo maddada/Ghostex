@@ -18,10 +18,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::header_pins::{HeaderSlot, header_icon, header_icon_button, header_slot_right_click};
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar_split_button::*;
+use crate::app::model::command_pane_action_run::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
-use crate::*;
+use crate::prelude::*;
 
 /// The panel toggles' width as last laid out, which is how much of the band's trailing edge they
 /// claim (`workarea_header_toggles_footprint`).
@@ -180,6 +183,8 @@ impl GhostexGpuiApp {
             in_sidebar.map(|appearance| appearance.chrome_icon),
             in_sidebar.map_or(1.0, |appearance| appearance.scale),
         )
+        .role(gpui::Role::Button)
+        .aria_label(ghostex_i18n::tr("Toggle sidebar"))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, window, cx| {
@@ -209,6 +214,9 @@ impl GhostexGpuiApp {
             "ghostex-gpui-workarea-header-command-terminal-toggle",
             expanded,
         )
+        .role(gpui::Role::Button)
+        .aria_label(ghostex_i18n::tr("Toggle bottom panel"))
+        .aria_expanded(expanded)
         .child(header_icon(
             TITLEBAR_ICON_PANEL_BOTTOM,
             titlebar_active_text_color(),
@@ -253,6 +261,13 @@ impl GhostexGpuiApp {
             titlebar_tooltip_label("Toggle side panel", "toggleViewPanel")
         };
         header_icon_button("ghostex-gpui-workarea-header-view-panel-toggle", open)
+            .role(gpui::Role::Button)
+            .aria_label(ghostex_i18n::tr(if popped_out {
+                "Go to side panel window"
+            } else {
+                "Toggle side panel"
+            }))
+            .aria_expanded(open)
             .child(header_icon(
                 TITLEBAR_ICON_PANEL_RIGHT,
                 titlebar_active_text_color(),
@@ -305,6 +320,12 @@ impl GhostexGpuiApp {
             "ghostex-gpui-workarea-header-side-panel-pop-out",
             popped_out,
         )
+        .role(gpui::Role::Button)
+        .aria_label(ghostex_i18n::tr(if popped_out {
+            "Go to side panel window"
+        } else {
+            "Pop out side panel"
+        }))
         .child(header_icon(
             TITLEBAR_ICON_PANEL_POP_OUT,
             titlebar_active_text_color(),

@@ -4,12 +4,21 @@ pub(crate) mod clipboard_image;
 /// The web reads through GPUI Kit fields, apart from the Space editor's logo paste.
 #[allow(dead_code)]
 pub(crate) mod clipboard_read;
+/// The browser version draws only some of the views that use it.
+#[allow(dead_code)]
+pub(crate) mod clock;
+pub(crate) mod download_button;
 /// The shared drag ghost look; the web draws only some of the ghosts that use it.
 #[allow(dead_code)]
 pub(crate) mod drag_ghost;
+pub(crate) mod even_tabs;
+#[allow(dead_code)]
+pub(crate) mod file_dialog;
 pub(crate) mod floating_glass;
+pub(crate) mod frozen_glass;
 pub(crate) mod indicator_animation;
 pub(crate) mod markdown_table_csv;
+pub(crate) mod menu_letters;
 pub(crate) mod settings_backdrop;
 pub(crate) mod space_tint;
 pub(crate) mod theme_role_defaults;
@@ -46,6 +55,11 @@ pub(crate) mod web;
 /// Settings counts a built-in extension turned on or off (desktop `helpers/telemetry.rs`); the page sends no client telemetry.
 pub(crate) mod telemetry {
     pub(crate) fn record_gpui_built_in_extension_toggled_telemetry(_id: &str, _enabled: bool) {}
+    pub(crate) fn record_gpui_achievement_action_telemetry(
+        _action: &'static str,
+        _achievement: Option<&str>,
+    ) {
+    }
 }
 /// Settings > General's web runtime row (desktop `helpers/web_runtime_removed.rs`): the mark lives on the desktop's disk, which a page cannot read, so the row shows the runtime as installed.
 pub(crate) mod web_runtime_removed {
@@ -70,7 +84,9 @@ pub(crate) use agents_hub::*;
 pub(crate) use chrome_palette::*;
 pub(crate) use clipboard_read::*;
 pub(crate) use drag_ghost::*;
+pub(crate) use even_tabs::title_width;
 pub(crate) use floating_glass::*;
+pub(crate) use frozen_glass::*;
 pub(crate) use ids::*;
 pub(crate) use indicator_animation::*;
 pub(crate) use project::*;

@@ -58,7 +58,8 @@ saved cswap accounts (see "Claude on a saved cswap account").
   yet).
 - **Windows and Linux** run a short GUI pass of their own in parallel (see
   "Windows pass" and "8. Linux GUI pass" below), and the phone gets its own
-  step (7), on the Android emulator on m7-arch.
+  step (7), on the Android emulator on m7-arch. 8.1 (windows on several screens)
+  runs on m7-arch too and is required.
 
 ### Prepare a private test copy
 
@@ -98,8 +99,10 @@ only by its own pid and window ids. What 12.2.0's run learned:
 - **On macOS** (14.1.0's run): start the test server before the app, because a
   copy that starts its own server gives it the real home (its launchd job
   passes `GHOSTEX_HOME`, not `HOME`). Set `CFFIXED_USER_HOME` to the same
-  folder as `HOME`. Run the copy from the internal disk, and sign its
-  `GhostexScreen.app` ad hoc with an id of its own before anything starts it.
+  folder as `HOME`. Run the copy from the internal disk. A release leaves
+  `GhostexScreen.app` out and downloads it once Remote screen is on: let the
+  copy download it, then sign the one in its `components/screen-helper/` ad hoc
+  with an id of its own before the first screen starts.
   Keep simulator devices on the internal disk too: one on an external disk
   opens a macOS prompt that blocks every `simctl` on that Mac.
 - **Run `smoke.sh` from a shell that sourced the test server's `env.sh`**, and
@@ -149,8 +152,12 @@ What 12.3.0's run added:
 - **cua-driver reports wrong bounds for the app's child windows** (Settings,
   the Theme panel, menus). Press by `element_token`; for pixels, measure on
   `screencapture -x -o -l <main window id>` (the main window with its child
-  windows) and convert to the reported bounds. Never use `screencapture -R`:
-  a region takes whatever app is on top. cua-driver drags never reach the
+  windows) and convert to the reported bounds. That picture is only for
+  measuring: it leaves out what is behind Glass, so dark dialogs come out
+  mid-grey. A picture anyone looks at, or that you judge colours by, comes
+  from `swift tooling/mac-app-picture.swift <pid> <out.png>`, which also
+  refuses while another app is on top (plain `screencapture -R` takes it
+  along). cua-driver drags never reach the
   app, so dragging and swiping Spaces stay untested.
 - **Settings opened from the app menu can show an empty accessibility tree.**
   Open it from the rail's gear instead.
@@ -421,11 +428,12 @@ say them in the report. `$ref` is a step's `globalRef` (`$S show`).
 | 3.1, 3.2 | Warn |
 | 4.1, 4.2 | Stop if keys don't land; otherwise Warn |
 | 5.1 to 5.4 | Stop |
-| 5.5 Settings pages an extension hides | Warn; its Collab half is an expected NOT RUN when Install asks for approval (not a Stop) |
+| 5.5 Settings pages an extension hides | Warn; Collab installs with one click |
 | 6.1, 6.2 | Stop if stray text is left in the input box; otherwise Warn |
 | 7.1 Phone launch | Stop on a crash |
 | 7.2 Phone connect and chat | Warn; NOT RUN only if the pairing itself fails |
 | 7.3 Phone chat (demo) | Warn |
+| 9.1 Update and back, running terminals (Mac, signed build) | Stop |
 
 ### 1. The last crash (crash checks; see "Keeping the list")
 
@@ -643,14 +651,10 @@ must not list either page among the ones Settings shows.
    page list and opens.
 4. **Shared Chats appears** (a fresh home only: never install or uninstall
    Collab in the user's real app, where Uninstall ends every share). Press
-   the Collab card's `Install` by its token. Install waits for the owner's
-   approval ("Approve on this computer or your phone to install Collab"),
-   and the smoke agent never answers an approval (the one exception is
-   7.2's pairing): leave it unanswered (it lapses, and the test server's
-   removal deletes it) and report this half `NOT RUN: Collab's install needs
-   the owner's approval`. That NOT RUN is expected and counts as neither a
-   Stop nor a Warn. If Collab installs without asking, `$S add collab`, and
-   **Pass:** Shared Chats is in the page list and opens.
+   the Collab card's `Install` by its token. One click installs it, without an
+   approval (user decision Q2140). Then `$S add collab`, and **Pass:** Shared
+   Chats is in the page list and opens. If an approval does come up, leave it
+   unanswered (the smoke agent never answers one) and report it as a Warn.
 5. **The search row** (from the first release that ships
    `apps/desktop/src/app/window/settings_modal/search_hits.rs`: `git log
    --oneline <release point> -- <that file>` prints a commit; skip it
@@ -735,13 +739,17 @@ never touches `~/Android/Sdk` or another agent's adb.
 **The one exception to "agents never approve".** User, 2026-11-20 (Q4320, asked
 whether to pair the smoke emulator each release): "i can't click approve for
 this so i allow u for the smoke to click on approve using /cua-driver please".
-It is narrow:
-- Only during a release smoke, and only to pair **the smoke's Android emulator
-  on m7-arch** with **a throwaway test server started for that run**
+Widened 2026-12-28 (Q3267, asked whether an agent may press Approve for a test
+phone before an over-the-air phone update, "always only with test phones and
+throwaway computers" and "never your phone or your computers"): "Yes, for phone
+updates too". It is narrow:
+- Only during a release smoke or the check before an over-the-air phone update,
+  and only to pair **that run's Android emulator on m7-arch** with **a throwaway
+  test server started for that run**
   (`cargo xtask test-server start …`, which gives it its own HOME; never
   `--real-home`). Never the user's real
   gxserver or their own Ghostex window, never a real phone or computer.
-- For that pairing only, the smoke agent may make the Connect a Phone code in
+- For that pairing only, the agent doing that run may make the Connect a Phone code in
   that test server's own window and press its **Approve** with cua-driver,
   after the checks in step 5 below, and it removes the pairing and the test
   server afterwards.
@@ -780,7 +788,8 @@ Written 2026-11-20 from the code; not run yet. Fix what the first run finds.
    Codex login, so most likely not), else a terminal:
    `ghostex create-session smoke-phone-7.2 --start --project-id <id>`.
 3. **The isolated app.** In a shell with that `env.sh` sourced, start the
-   installed app's binary (under `/opt/ghostex`; `ls /opt/ghostex`) on a
+   installed app's binary (under `/opt/ghostex`; `ls /opt/ghostex`) with
+   `<checkout>/tooling/test-slot app <binary>` on a
    display the user doesn't look at: a headless nested compositor with its
    own `WAYLAND_DISPLAY` that cua-driver can drive (check on the first run;
    if none works, ask the coordinator before opening it on the user's
@@ -804,7 +813,8 @@ Written 2026-11-20 from the code; not run yet. Fix what the first run finds.
    type it with `phone-smoke.sh text '<code>'` (check with `phone-smoke.sh ui`
    that the whole code landed), continue. The phone shows Check your
    computer with a 4-character PIN (`phone-smoke.sh shot 7.2-pin`, the PIN
-   from `ui`; three words on a phone app from before the PIN). The code works
+   from `ui`), each character in a box of its own. Words mean one of the two is
+   older than 13.7.0: a FAIL unless the phone app is that old. The code works
    once for three minutes.
 5. **The checks, then Approve.** The isolated window turns into "Is this your
    phone?". Before pressing anything, check all of these from a `query` read
@@ -888,6 +898,44 @@ Linux failure is a warning. The steps the web build doesn't have (4.2 Browser,
 don't count as a Stop; any other `NOT RUN` on a Linux Stop step counts as a
 Stop, as on the Mac. Report the Linux lines under the Mac's, each marked
 `Linux`.
+
+### 8.1 Windows stay in sight on several screens (Linux, required)
+
+User, 2026-12-29, after 15.0.0 opened Live pages outside every screen on Hyprland (issue #3243):
+"i would like if we would test this kind of thing to avoid it happening again. add it to our
+testing steps before a release." It runs on m7-arch for every release, before the dispatch, on
+the app built from the release commit:
+
+```bash
+~/.local/share/agent-work/Ghostex/build-slot cargo xtask start --build-only   # opens and installs nothing
+tooling/test-slot app python3 .claude/skills/ghostex-release/scripts/linux/screens-check.py apps/desktop/build/linux/Ghostex
+```
+
+- **What it does:** opens a Live page, Settings and a session's own window, leaves them on the other
+  screen, opens them again, starts Ghostex anew and opens them once more. A window must be in
+  sight, where it was left and as large. It drags Floating Capture's button to the other screen
+  with the mouse, leaves the prompt box, the picture editor and a floating main window there, ends
+  an area picture with Escape and takes one on the other screen. Hyprland: screens above each
+  other, side by side with the right one connected first, side by side with one that is gone later
+  (then over the main window), one connected while Ghostex runs, and two layouts with different
+  scales. KDE: screens above each other, and a screen that is gone.
+- **How long:** about 5 minutes for all eight layouts, without the build. It starts at most two at
+  once, fewer when memory is short, and one run at a time per computer.
+- **Nothing real is touched:** hidden desktops, a made-up profile and a stand-in for Claude, in
+  sealed rooms without the real home, screen or logins. Only the first room, which makes the
+  profile, has the Internet (and so the home network, but not this computer); the others have no
+  network. It also takes a release's `.tar.zst`.
+- **Stop rule:** `FAIL` (exit 1) stops the release: a window was out of sight or Ghostex crashed.
+  `STOPPED` and `NOT RUN` (exit 2) mean that nothing is known: read the log in the folder the last
+  line names and run it once more. Twice is a Stop too, because a page that doesn't open at all
+  looks like that. `NOT COVERED: KDE` alone is a warning.
+- **When it was made:** the official 15.0.0 failed 16 of 57 checks, the same app with the repair
+  that is in 15.0.1 none.
+- **Still by hand, when the release changed how windows open or remember their place:** dragging
+  a window (not Capture's button) to the other screen with a real mouse; GNOME and niri (niri
+  opens only one hidden screen); different scales on KDE; three screens; Capture's list of
+  sessions and, on KDE, its prompt box, picture editor and area picture (KDE asks first); macOS and
+  Windows with two screens. Name in the report what nobody looked at.
 
 ### Windows pass: steps 2, 4 and 5 (runs beside the Mac smoke)
 
@@ -1022,6 +1070,63 @@ and delete `<run>\gx`. Close the real step 2 threads with
   skipping it.
 - Put the Windows lines in the report under the Mac's, each marked `Windows`.
 
+### 9. Update and back (Mac, signed build)
+
+**9.1 Terminals that are running stay alive** through the update and through
+going back to the published version. People update with work in their terminals,
+so this runs for every release (user's condition of 2026-12-27 for the terminal
+engine: terminals started by the version before must go on working after the
+update and after going back).
+
+**It needs the signed build made from the release point before the tag.** Only a
+signed app has `Contents/Helpers/GhostexSessionHost.app`, and its terminals run
+from a copy of that one. The smoke's own build is unsigned and starts them from
+another place, so it can't stand in. Compare the build's commit with the release
+point first. No signed build yet is `NOT RUN`, which counts as a Stop.
+
+Use a separate copy, never the installed app and never `/Applications`:
+
+1. Put the published app and the signed build in a new folder on the internal
+   disk: `gh release download v<published> --repo maddada/Ghostex --pattern
+   'ghostex-<published>-arm64.dmg'`, `hdiutil attach -nobrowse -noautoopen
+   -readonly`, `ditto` the app out, then `lsregister -u` the app on the DMG
+   and detach it (`ai/building-and-starting.md`, "App bundles on a Mac"). Do the
+   same with the signed build. `codesign --verify --deep --strict` both.
+2. `cargo xtask test-server start --name upd-<ver>`, then `cargo xtask
+   test-server stop upd-<ver>`: the script below only uses its home and port. A
+   running test server takes zmx from the checkout, never from the app.
+3. `U="python3 .claude/skills/ghostex-release/scripts/update-and-back.py <work
+   folder>"`, then one after the other:
+   `$U start <published app> --test-server upd-<ver>`, `$U swap <signed app>`,
+   `$U swap <published app>`.
+   Each one prints PASS or FAIL per line. It starts a shell with 3,000 numbered
+   lines and a counter that never stops, puts the other app in the first one's
+   place and deletes the old one, as the update does. Then it compares the
+   processes and the text and types a line. After the update it also starts a
+   terminal with the new build, which going back must keep too.
+4. **After each of the three, look at it in the window.** Launch `<work
+   folder>/Ghostex.app` as in "Prepare a private test copy", but with
+   `GHOSTEX_GXSERVER_BIN` and `GHOSTEX_GXSERVER_CLI` set to that app's
+   `Contents/Resources/Web/gxserver/bin/gxserver`. Open `shell`, scroll to
+   `line-1-end` and back, type `echo window-<n>` with real keys and press
+   Return, make the window narrower and wider again, and open `counter`. Close
+   that copy by its pid before the next `swap`, then run `$U check`.
+5. `$U cleanup`, `cargo xtask test-server remove upd-<ver>`, and delete the
+   folder. The script takes its app off the LaunchServices list itself.
+
+**Look at:** the same process ids and start times; all 3,000 lines once each; no
+counter number missing or twice; every line typed so far; no "Reconnecting", no
+empty terminal and no doubled text in the window. For the signed build
+`session host app in this build: True` must show, and each zmx path must be in
+`session-hosts.noindex`.
+**Pass:** every line of the script passes three times and the window shows the
+same. **Stop** otherwise: a release that ends running terminals loses people's
+work.
+
+The script was tried on Linux on 2026-12-28 (14.3.0 to a newer build and back,
+and a terminal ended on purpose, which it reports). Its first run on a Mac is
+15.0.0's: correct here what turns out wrong.
+
 ### One-time pop-ups (extras)
 
 A release with a one-time pop-up gets its screenshot and checks without
@@ -1054,7 +1159,7 @@ left. Then, by hand: close the page window (its `Close` button is in the
 tree), restore the clipboard, put the window frame back from
 `$W/window-frame-before.txt`, close the test copy and remove only the
 test server and display you created. List what you removed in
-the report (AGENTS.md: "Clean up what you create to test").
+the report (`ai/testing.md`: "Put everything back").
 
 ## The report
 
@@ -1072,6 +1177,8 @@ Claude account: real accounts | #N <email> (cswap bridge on the test server)
 5.5 PASS  hidden on a fresh home; Default Apps appears when on; Collab half NOT RUN (needs the owner's approval)
 6.2 PASS
 7 (phone), Windows, Linux: <their lines, or NOT RUN: why>
+8.1 PASS  8 layouts, 258 checks; by hand: <what was looked at, or not needed>
+9.1 PASS  <published> -> signed <commit> -> <published>, 3 terminals, same processes, no line lost
 Crashes: none | <step, file or panic line>
 Stops: none | <step list>     Warnings: none | <step list>
 Cleaned up: <sessions, page, browser pane>
@@ -1120,6 +1227,6 @@ palette half, so it doesn't count either, though all four checks passed in it):
 - A crash fixed in a release adds a step in section 1 with the same columns.
   Steps 2 to 6 are permanent: the user's list. Step 7 and the Windows and
   Linux pass are coverage the user added (2026-11-20), not crash checks, so
-  they don't expire either.
+  they don't expire either. Neither do 8.1 and 9.1.
 - The model-change, terminal-paste and long-message fixes live in 4.1, 5.4, 6.1
   and 6.2, which stay because they are the user's permanent list.

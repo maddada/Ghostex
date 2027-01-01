@@ -43,6 +43,8 @@ pub enum ChatRpcMethod {
     WithdrawVisualPage,
     /// Reverses a user-initiated "Withdraw page" within its 10s Undo window.
     UndoWithdrawVisualPage,
+    /// Takes the reader's answers to a page back, or with `undo` puts them back.
+    TakeBackVisualPageAnswers,
     /// User-initiated "Ask for changes…" (`<ghostex-page-change>`).
     RequestVisualPageChanges,
     SendSessionChatMessage,
@@ -69,6 +71,7 @@ pub enum ChatRpcMethod {
     /// Sends a fork's new turns back into its parent conversation (`/api/bringBackFork`).
     BringBackFork,
     SwitchDraftAgent,
+    SwitchChatAgent,
     /// Where a draft will run (`/api/draftRunLocation`), read and changed by the Run on row.
     DraftRunLocation,
     /// A draft's worktree tray and its move (`/api/draftWorktree`).
@@ -137,6 +140,7 @@ pub enum ChatRpcMethod {
     ReloadSessionConnectors,
     /// The Mode menu's "Restart in Bypass when idle" switch (server/src/session_chat_mode_restart.rs).
     RestartSessionInMode,
+    StopAskingInChat,
     /// The Mode menu's retired "Claude in Chrome" switch, answered only by a gxserver older than
     /// the Claude in Chrome setting (menus/chrome_switch.rs).
     SetSessionClaudeChrome,
@@ -180,6 +184,7 @@ impl ChatRpcMethod {
             Self::ExportVisualPage => "exportVisualPage",
             Self::WithdrawVisualPage => "withdrawVisualPage",
             Self::UndoWithdrawVisualPage => "undoWithdrawVisualPage",
+            Self::TakeBackVisualPageAnswers => "takeBackVisualPageAnswers",
             Self::RequestVisualPageChanges => "requestVisualPageChanges",
             Self::SendSessionChatMessage => "sendSessionChatMessage",
             Self::InterruptSessionChat => "interruptSessionChat",
@@ -200,6 +205,7 @@ impl ChatRpcMethod {
             Self::SessionForkBranches => "sessionForkBranches",
             Self::BringBackFork => "bringBackFork",
             Self::SwitchDraftAgent => "switchDraftAgent",
+            Self::SwitchChatAgent => "switchChatAgent",
             Self::DraftRunLocation => "draftRunLocation",
             Self::DraftWorktree => "draftWorktree",
             Self::AgentAccounts => "agentAccounts",
@@ -234,6 +240,7 @@ impl ChatRpcMethod {
             Self::StopSessionBackgroundTask => "stopSessionBackgroundTask",
             Self::ReloadSessionConnectors => "reloadSessionConnectors",
             Self::RestartSessionInMode => "restartSessionInMode",
+            Self::StopAskingInChat => "stopAskingInChat",
             Self::SetSessionClaudeChrome => "setSessionClaudeChrome",
             Self::SetAutomaticCompaction => "setAutomaticCompaction",
             Self::HoldSessionChatSend => "holdSessionChatSend",
@@ -263,6 +270,7 @@ impl ChatRpcMethod {
             "exportVisualPage" => Self::ExportVisualPage,
             "withdrawVisualPage" => Self::WithdrawVisualPage,
             "undoWithdrawVisualPage" => Self::UndoWithdrawVisualPage,
+            "takeBackVisualPageAnswers" => Self::TakeBackVisualPageAnswers,
             "requestVisualPageChanges" => Self::RequestVisualPageChanges,
             "sendSessionChatMessage" => Self::SendSessionChatMessage,
             "interruptSessionChat" => Self::InterruptSessionChat,
@@ -283,6 +291,7 @@ impl ChatRpcMethod {
             "sessionForkBranches" => Self::SessionForkBranches,
             "bringBackFork" => Self::BringBackFork,
             "switchDraftAgent" => Self::SwitchDraftAgent,
+            "switchChatAgent" => Self::SwitchChatAgent,
             "draftRunLocation" => Self::DraftRunLocation,
             "draftWorktree" => Self::DraftWorktree,
             "agentAccounts" => Self::AgentAccounts,
@@ -317,6 +326,7 @@ impl ChatRpcMethod {
             "stopSessionBackgroundTask" => Self::StopSessionBackgroundTask,
             "reloadSessionConnectors" => Self::ReloadSessionConnectors,
             "restartSessionInMode" => Self::RestartSessionInMode,
+            "stopAskingInChat" => Self::StopAskingInChat,
             "setSessionClaudeChrome" => Self::SetSessionClaudeChrome,
             "setAutomaticCompaction" => Self::SetAutomaticCompaction,
             "holdSessionChatSend" => Self::HoldSessionChatSend,

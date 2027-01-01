@@ -8,8 +8,8 @@
 use ghostex_gx_chat_core::menus::catalog::AgentModelCatalog;
 use ghostex_gx_core::{
     ProjectKey, SessionKey, created_session, default_agent_id_for_icon, local_agent_launch_params,
-    new_coordinator_modal_payload, open_created_remote_session_terminal,
-    remote_agent_launch_params, resolve_sidebar_agent, start_provider_params,
+    new_coordinator_modal_payload, remote_agent_launch_params, resolve_sidebar_agent,
+    start_provider_params,
 };
 use serde_json::{Map, Value, json};
 
@@ -125,6 +125,14 @@ fn coordinator_params(
     params
 }
 
+/// With a first request the coordinator starts on it at once instead of waiting for Start.
+fn with_request(mut params: Value, request: Option<String>) -> Value {
+    if let Some(request) = request {
+        params["coordinator"] = json!({ "firstRequest": request, "useLastModel": true });
+    }
+    params
+}
+
 /// The family of the launcher `agent_id` in a sidebar HUD (`coordinator_family`).
 fn coordinator_family_in(hud: Option<&Value>, agent_id: &str) -> Option<String> {
     hud?.get("agents")?
@@ -228,12 +236,47 @@ impl GhostexGpuiApp {
         self.open_app_modal_from_bridge(new_coordinator_modal_payload(group_id, &project_name), cx);
     }
 
+    /// The first coordinator of a project made in Gx Air's first start, on the default agent (or the
+    /// first that can be one), working on `request` at once.
+    pub(crate) fn gx_store_start_first_coordinator(
+        &mut self,
+        group_id: &str,
+        request: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let default = self.git_default_prompt_agent_id(None);
+        let agents = self.gx_store_coordinator_agents();
+        let agent = agents
+            .iter()
+            .find(|agent| agent.agent_id == default)
+            .or(agents.first());
+        let agent_id = agent.map_or(default, |agent| agent.agent_id.clone());
+        self.gx_store_create_coordinator(
+            group_id,
+            &agent_id,
+            None,
+            "",
+            Some(request),
+            |app, created, cx| {
+                if let Err(refusal) = created {
+                    app.gx_store_create_toast(
+                        "warning",
+                        "Coordinator not started",
+                        Some(&refusal.message),
+                        cx,
+                    );
+                }
+            },
+            cx,
+        );
+    }
+
     /// Creates the coordinator in the project a group id names (this computer or a remote one) on
     /// the agent and account the agent picker gave, and opens it in chat. gxserver keeps its
     /// first message (the skill line) before it answers, typed into the agent's box to wait for
     /// Start (`holdFirstMessage`, set in gx_store/git/prompt_agent.rs). Its model and effort are the agent's
     /// coordinator start (`coordinator_start_options`). `done` hears whether it was created
-    /// (before it opens) or why not; a remote computer's `agent_id` is that computer's own
+    /// (before it opens) or why not; `request` is what it starts on at once; a remote computer's `agent_id` is that computer's own
     /// launcher (the picker lists its agents), sent as it is.
     pub(crate) fn gx_store_create_coordinator(
         &mut self,
@@ -241,6 +284,7 @@ impl GhostexGpuiApp {
         agent_id: &str,
         account_id: Option<&str>,
         name: &str,
+        request: Option<String>,
         done: impl FnOnce(&mut Self, Result<(), NewCoordinatorRefusal>, &mut gpui::Context<Self>)
         + 'static,
         cx: &mut gpui::Context<Self>,
@@ -255,6 +299,7 @@ impl GhostexGpuiApp {
             );
             return;
         };
+        let asked = self.gx_store_asked_from();
         let hud = self.gx_store_launch_hud();
         let (name, title_source) = coordinator_title(name);
         if let Some(machine_id) = project.machine.remote_id().map(str::to_string) {
@@ -275,6 +320,7 @@ impl GhostexGpuiApp {
                 model.as_deref(),
                 effort,
             );
+            let params = with_request(params, request);
             let task = self.start_gpui_remote_sidebar_rpc(
                 &machine_id,
                 "/api/createAgentSession",
@@ -305,13 +351,11 @@ impl GhostexGpuiApp {
                                 created_project,
                                 session_id,
                             );
-                            let payload = open_created_remote_session_terminal(
-                                &session.to_sidebar_session_id(),
+                            this.gx_store_open_created_session(
+                                &asked,
+                                &session,
                                 true,
                                 Some("chat"),
-                            );
-                            this.receive_sidebar_native_project_path_action_payload(
-                                &payload.to_string(),
                                 cx,
                             );
                         }
@@ -350,6 +394,7 @@ impl GhostexGpuiApp {
             model.as_deref(),
             effort,
         );
+        let params = with_request(params, request);
         cx.spawn(async move |this, cx| {
             let created = gx_rpc(None, "/api/createAgentSession", params).await;
             let (created, role_error) = match created {
@@ -399,9 +444,9 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }
-                this.gx_store_focus_created_session(
-                    &created_project,
-                    &session_id,
+                this.gx_store_open_created_session(
+                    &asked,
+                    &SessionKey::local(&created_project, &session_id),
                     true,
                     Some("chat"),
                     cx,

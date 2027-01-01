@@ -22,7 +22,7 @@ fn pump(mut from: TcpStream, mut to: TcpStream) {
 }
 
 /// Serves forever.
-pub(crate) fn run_relay(listen: &str, target: &str) -> Result<(), String> {
+pub fn run_relay(listen: &str, target: &str) -> Result<(), String> {
     let listener =
         TcpListener::bind(listen).map_err(|error| format!("Can't listen on {listen}: {error}"))?;
     for incoming in listener.incoming() {

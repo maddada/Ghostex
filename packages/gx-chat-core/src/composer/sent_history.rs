@@ -144,6 +144,9 @@ pub struct SentCard {
     /// `G9jt7.M12`, present exactly when `number` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_ref: Option<String>,
+    /// From before the chat's agent, project or computer last changed: it can't be rewound to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before_change: bool,
 }
 
 /// The card for `message` when it is one the user sent: the rows that get a message number
@@ -198,6 +201,7 @@ pub fn card(message: &ChatMessage) -> Option<SentCard> {
         files,
         number: message.message_number,
         message_ref: message.message_ref.clone(),
+        before_change: crate::transcript::presentation::from_before_the_change(message),
     })
 }
 
@@ -247,7 +251,11 @@ fn searched_words(text: &str) -> String {
         .map(|answers| format!("answered {}", plain_words(&answers.title)))
         .collect();
     for change in &changes {
-        searched.push(format!("changes to {}", plain_words(&change.title)));
+        let title = plain_words(&change.title);
+        searched.push(match change.reply {
+            Some(_) => title,
+            None => format!("changes to {title}"),
+        });
     }
     if changes.is_empty() {
         searched.push(words);
@@ -418,6 +426,9 @@ fn fit_newest(kept: &[SentCard], page: &[SentCard], page_has_more: bool) -> Opti
 pub struct SentJump {
     pub item: usize,
     pub revision: u64,
+    /// The row is marked for a moment: a jump from the Inbox to where an item was sent.
+    #[serde(default)]
+    pub mark: bool,
 }
 
 /// A jump whose message is older than the loaded rows.
@@ -426,6 +437,7 @@ pub struct PendingSentJump {
     pub message_id: String,
     pub timestamp: Option<i64>,
     pub pages: u32,
+    pub mark: bool,
 }
 
 /// A filter beside the search field.
@@ -454,7 +466,7 @@ pub struct SentAnswered {
     pub id: String,
     /// `page` (a Live page) or `form` (a question form in the chat), as this chat knows it
     /// ([`answered_kind`]): the renderers draw the Inbox's mark for it, a page's plain page or a
-    /// form's tick list (desktop work_cards.rs `row_mark`, phone WorkCards.tsx).
+    /// form's tick list (desktop work_cards/look.rs `row_mark`, phone WorkCards.tsx).
     pub kind: String,
     /// `Answered “Receipt layout” page` ([`answered_label`]).
     pub label: String,
@@ -500,6 +512,9 @@ pub struct SentItem {
     /// Reference in chat's pill, on a numbered message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_pill: Option<String>,
+    /// From before the chat's agent, project or computer last changed: it can't be rewound to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before_change: bool,
 }
 
 /// The document's `sentHistory`.
@@ -739,11 +754,13 @@ pub fn jump(
     context: &ChatContext,
     message_id: &str,
     timestamp: Option<i64>,
+    mark: bool,
 ) -> Vec<Effect> {
     state.composer.sent_history.pending_jump = Some(PendingSentJump {
         message_id: message_id.to_string(),
         timestamp,
         pages: 0,
+        mark,
     });
     advance_jump(state, context)
 }
@@ -757,11 +774,18 @@ pub fn advance_jump(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
         return Vec::new();
     }
     let rows = crate::transcript::rows(state, context);
+    // A moment alone (no message is named): the turn that was going on then, which is loaded once
+    // one that began before it is. The chat may have been opened for this jump and still be reading.
+    let moment = pending.message_id.is_empty();
+    if moment && rows.is_empty() {
+        return Vec::new();
+    }
     let found = crate::composer::files_links::row_of(&rows, &pending.message_id, pending.timestamp);
     // A row found only by time is the turn before the message: keep paging until the message
     // itself is loaded.
     let exact = found.is_some()
-        && crate::composer::files_links::row_of(&rows, &pending.message_id, None).is_some();
+        && (moment
+            || crate::composer::files_links::row_of(&rows, &pending.message_id, None).is_some());
     if !exact && state.messages.has_more && pending.pages < MAX_JUMP_PAGES {
         let effects = crate::session::actions::load_earlier(state, context);
         if !effects.is_empty() {
@@ -783,9 +807,11 @@ pub fn advance_jump(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
     state.composer.sent_history.jump = Some(SentJump {
         item: found.unwrap_or(0),
         revision,
+        mark: pending.mark,
     });
     state.core.request_publish();
-    if found.is_none() {
+    // A moment before the chat's first message is its start, where the jump goes.
+    if found.is_none() && (!moment || state.messages.has_more) {
         return vec![Effect::Toast {
             level: "info".to_string(),
             message: "Message not loaded. Scroll up to load older messages, then try again."
@@ -873,7 +899,8 @@ pub fn item(card: &SentCard, context: &ChatContext) -> SentItem {
             }
         })
         .collect();
-    for change in &changes {
+    // A card's answer reads as the user's words; only a Live page's has something to open here.
+    for change in changes.iter().filter(|change| !change.page_id.is_empty()) {
         let title = plain_words(&change.title);
         answered.push(SentAnswered {
             id: change.page_id.clone(),
@@ -945,6 +972,7 @@ pub fn item(card: &SentCard, context: &ChatContext) -> SentItem {
         draft: draft(card, display_text),
         reference_link,
         reference_pill,
+        before_change: card.before_change,
     }
 }
 

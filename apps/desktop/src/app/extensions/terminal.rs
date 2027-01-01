@@ -3,7 +3,17 @@ use std::process::Command;
 use std::process::Stdio;
 use std::time::Duration;
 
-use crate::*;
+use crate::app::core::*;
+use crate::app::extensions::types::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
 
 #[derive(Clone, Copy)]
 enum GpuiTerminalExtensionPlacement {
@@ -40,6 +50,9 @@ impl GhostexGpuiApp {
         id: ExtensionId,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.wants_strip_project() {
+            return self.in_strip_project(|app| app.launch_terminal_pane_extension(id, cx));
+        }
         let Some(extension) = self
             .extensions_snapshot
             .installed
@@ -112,41 +125,44 @@ impl GhostexGpuiApp {
                     Ok(spec)
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(spec) => {
-                    let placement = match spec.placement {
-                        GpuiTerminalExtensionPlacement::SplitRight => {
-                            AgentsWorkspaceNewTerminalPlacement::SplitRight
-                        }
-                        GpuiTerminalExtensionPlacement::Tab => {
-                            AgentsWorkspaceNewTerminalPlacement::Tab
-                        }
-                    };
-                    this.create_registered_agents_extension_terminal(
-                        requested_pane_id,
-                        placement,
-                        extension_title,
-                        spec.cwd,
-                        gpui_debug_command_action_initial_input(&spec.command),
-                        cx,
-                    );
-                }
-                Err(GpuiTerminalExtensionLaunchError::Unavailable(message)) => this
-                    .dispatch_gpui_workspace_action_toast(
-                        "warning",
-                        "Extension unavailable",
-                        &message,
-                        cx,
-                    ),
-                Err(GpuiTerminalExtensionLaunchError::Missing { binaries, homebrew }) => {
-                    this.show_missing_terminal_extension_command_toast(
-                        &extension_title,
-                        &binaries,
-                        homebrew,
-                        requested_pane_id,
-                        cx,
-                    );
-                }
+            // It opens where it was asked for, whatever the user looks at by now.
+            let _ = this.update(cx, |this, cx| {
+                this.in_project_of_strip(project_id, cx, |this, cx| match result {
+                    Ok(spec) => {
+                        let placement = match spec.placement {
+                            GpuiTerminalExtensionPlacement::SplitRight => {
+                                AgentsWorkspaceNewTerminalPlacement::SplitRight
+                            }
+                            GpuiTerminalExtensionPlacement::Tab => {
+                                AgentsWorkspaceNewTerminalPlacement::Tab
+                            }
+                        };
+                        this.create_registered_agents_extension_terminal(
+                            requested_pane_id,
+                            placement,
+                            extension_title,
+                            spec.cwd,
+                            gpui_debug_command_action_initial_input(&spec.command),
+                            cx,
+                        );
+                    }
+                    Err(GpuiTerminalExtensionLaunchError::Unavailable(message)) => this
+                        .dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Extension unavailable",
+                            &message,
+                            cx,
+                        ),
+                    Err(GpuiTerminalExtensionLaunchError::Missing { binaries, homebrew }) => {
+                        this.show_missing_terminal_extension_command_toast(
+                            &extension_title,
+                            &binaries,
+                            homebrew,
+                            requested_pane_id,
+                            cx,
+                        );
+                    }
+                })
             });
         })
         .detach();

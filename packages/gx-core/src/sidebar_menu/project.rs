@@ -13,7 +13,7 @@ use super::header::ProjectHeaderRows;
 use super::host::MenuOpenTarget;
 use super::item::MenuItem;
 use super::layout::{assemble_project_menu, entry_row, ProjectMenuSpot};
-use super::membership::project_membership_menu;
+use super::membership::{gbot_space_menu, project_membership_menu};
 
 /// Everything the project menu reads besides the group.
 pub struct ProjectMenuInput<'a> {
@@ -26,6 +26,8 @@ pub struct ProjectMenuInput<'a> {
     pub spaces: Option<&'a SpacesState>,
     /// The project ids the user hid from the list.
     pub hidden_group: bool,
+    /// Its computer can mute it (`PresentationCapabilities::mutes`).
+    pub mutes: bool,
     pub open_targets: &'a [MenuOpenTarget],
     /// This computer's workspaces and the one the project is in; `None` for a remote machine's
     /// project or a daemon without workspaces.
@@ -40,6 +42,22 @@ pub struct ProjectMenuInput<'a> {
     /// The worktrees whose sessions this project lists (`sidebar_view/worktree_fold.rs`), as
     /// `(label, group id)`: they have no header of their own, so their Delete Worktree is here.
     pub folded_worktrees: &'a [(String, String)],
+    /// Sleep Inactive, or Close Inactive, would leave every session alone, also where a drawn row
+    /// looks inactive: a coordinator with work left under it, say.
+    pub sleeps_nothing: bool,
+    pub closes_nothing: bool,
+}
+
+/// Whether a drawn row looks like one Sleep Inactive takes.
+pub(super) fn looks_inactive(session: &SessionView) -> bool {
+    let row = &session.row;
+    row.session_kind.as_deref() == Some("terminal")
+        && !row.is_native_chat
+        && row.lifecycle_state == "running"
+        && row.activity != "working"
+        && row.activity != "attention"
+        && !row.finished_turn_held
+        && !row.has_background_work
 }
 
 /// [`ProjectMenuInput::remote_workspace`].
@@ -118,26 +136,36 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
 
     if project.is_no_project {
         // CDXC:Projects 2026-12-15 DECISION:
-        // User (Q5282 A, extended by Q1605's notes): No project's menu has New Chat, Configure and
-        // Hide. It is a Ghostex-made project with an empty folder, so the folder, rename, Space and
-        // close rows have nothing to act on; Configure opens Settings at the folder its chats start
-        // in (`noProjectChatsFolder`), and it can still be hidden like any project. Supersedes the
-        // 2026-11-27 "New Chat and Hide only".
+        // User (Q5282 A, extended by Q1605's notes): Chats' menu has New Chat and Configure. It is a
+        // Ghostex-made project with an empty folder, so the folder, rename, Space and close rows
+        // have nothing to act on; Configure opens Settings at the folder its chats start in
+        // (`noProjectChatsFolder`).
+        // CDXC:Projects 2026-12-28 DECISION:
+        // User (Q3448, picked B, which has "A place with chats in it can't be hidden"): it has no
+        // Hide, after a user looked for a chat in it while it wasn't showing (#3010). Supersedes
+        // the Hide of 2026-12-15. One hidden before shows again (sidebar_view/model.rs).
+        // CDXC:Mute 2027-01-01 FIX:
+        // User: "i muted "chats" project in the sidebar from the inbox but then i couldn't unmute it from sidebar only from the inbox itself pls add unmute/mute in it's context menu". So every entry the Inbox can mute (Chats, a GBot, Ghostex AI in the desktop's chief.rs) has the row a project has.
         let mut menu: Vec<MenuItem> = input.header.new_chat.iter().cloned().collect();
         if !menu.is_empty() {
             menu.push(MenuItem::separator());
         }
+        menu.extend(mute_rows(input, project));
         menu.push(MenuItem::row(
             "Configure",
             "settings",
             MenuCommand::host(serde_json::json!({ "type": "openNoProjectSettings" })),
         ));
-        menu.push(entry_row(
-            "hide",
-            input.hidden_group,
-            MenuCommand::project_membership(group_id, "hide", None),
-        ));
         return menu;
+    }
+    // Where a GBot is in the sidebar. The rest of its menu is its own (the desktop's gbots_rows.rs).
+    if project.gbot.is_some() {
+        let spaces = gbot_space_menu(input.spaces, group_id, &project.project_id);
+        let hide = MenuCommand::project_membership(group_id, "hide", None);
+        return (spaces.filter(|_| input.collection_id.is_none()).into_iter())
+            .chain(mute_rows(input, project))
+            .chain([entry_row("hide", input.hidden_group, hide)])
+            .collect();
     }
     if project.worktree.is_some() {
         // A worktree's own short menu (unchanged by Q4313): the header buttons, then its rows.
@@ -145,9 +173,8 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
         if !menu.is_empty() {
             menu.push(MenuItem::separator());
         }
-        menu.push(MenuItem::row(
-            "Copy Path",
-            "copy",
+        menu.push(MenuItem::copy_path(
+            input.group.remote_machine_name,
             MenuCommand::command(message::copy_project_path(group_id)),
         ));
         menu.push(MenuItem::row(
@@ -207,6 +234,60 @@ fn home_project_menu(places: &ProjectPlaces<'_, '_>) -> Vec<MenuItem> {
     menu
 }
 
+/// The muted Space the project is in.
+fn muted_space<'a>(
+    input: &ProjectMenuInput<'a>,
+    project: &crate::sidebar_view::view::ProjectContextView,
+) -> Option<&'a crate::sidebar_view::spaces::Space> {
+    let spaces = input.spaces?;
+    spaces.spaces.values().find(|space| {
+        space.muted
+            && crate::sidebar_view::spaces::space_claims_project(
+                space,
+                &project.project_id,
+                input.collection_id,
+                project
+                    .worktree
+                    .as_ref()
+                    .map(|tree| tree.parent_project_id.as_str()),
+            )
+    })
+}
+
+/// Mute or Unmute, where the project's computer can mute. In a muted Space the Space is what can be
+/// unmuted.
+fn mute_rows(
+    input: &ProjectMenuInput<'_>,
+    project: &crate::sidebar_view::view::ProjectContextView,
+) -> Vec<MenuItem> {
+    let group_id = input.group.group_id;
+    if project.muted_by_space {
+        let machine = crate::ProjectKey::parse_sidebar_group_id(group_id);
+        return muted_space(input, project)
+            .map(|space| {
+                MenuItem::row(
+                    &format!("Unmute {}", space.name),
+                    "bell",
+                    MenuCommand::command(message::set_space_muted(
+                        &space.space_id,
+                        (machine.as_ref()).and_then(|project| project.machine.remote_id()),
+                        false,
+                    )),
+                )
+            })
+            .into_iter()
+            .collect();
+    }
+    if input.group.is_stale || !input.mutes {
+        return Vec::new();
+    }
+    vec![entry_row(
+        "mute",
+        project.muted,
+        MenuCommand::command(message::set_project_muted(group_id, !project.muted)),
+    )]
+}
+
 /// What each place of the project menu's layout shows for one project right now.
 struct ProjectPlaces<'i, 'a> {
     input: &'i ProjectMenuInput<'a>,
@@ -217,15 +298,7 @@ struct ProjectPlaces<'i, 'a> {
 
 impl ProjectPlaces<'_, '_> {
     fn has_inactive(&self) -> bool {
-        self.input.sessions.iter().any(|session| {
-            let row = &session.row;
-            row.session_kind.as_deref() == Some("terminal")
-                && !row.is_native_chat
-                && row.lifecycle_state == "running"
-                && row.activity != "working"
-                && row.activity != "attention"
-                && !row.has_background_work
-        })
+        self.input.sessions.iter().any(looks_inactive)
     }
 
     fn fill(&self, place: &str) -> Vec<MenuItem> {
@@ -239,17 +312,21 @@ impl ProjectPlaces<'_, '_> {
         }
         let command = MenuCommand::command;
         match place {
-            // CDXC:Projects 2026-11-19 WHY: a project had no way to change its name but remove + add, which lost its session records. Rename Project edits the name in place on the header (native_sidebar/rename.rs) and changes the name only. A bot's name comes from its profile and a stale machine's project can't be reached, so neither gets the tile; a worktree has Rename Worktree.
+            // CDXC:Projects 2026-11-19 WHY: a project had no way to change its name but remove + add, which lost its session records. Edit Project (the user's Q151 A, CDXC:Icons 2026-12-25 in gx-protocol project_icon.rs) changes the name and the icon in one window and took Rename Project's place; the command keeps its old id for the phones that know it. A bot's name comes from its profile and a stale machine's project can't be reached, so neither gets the tile; a worktree has Rename Worktree.
             "renameProject" if !bot && !group.is_stale => vec![entry_row(
                 "renameProject",
                 false,
                 MenuCommand::rename_project(group_id),
             )],
-            "copyPath" => vec![entry_row(
-                "copyPath",
-                false,
-                command(message::copy_project_path(group_id)),
-            )],
+            "copyPath" => {
+                let mut row = entry_row(
+                    "copyPath",
+                    false,
+                    command(message::copy_project_path(group_id)),
+                );
+                row.label = Some(crate::copy_path::copy_path_row(group.remote_machine_name));
+                vec![row.with_whole(group.remote_machine_name.is_some())]
+            }
             // A project's folders (project_folders.rs): not a worktree's (its chats use the main
             // project's) and not a bot's.
             "projectFolders"
@@ -261,7 +338,12 @@ impl ProjectPlaces<'_, '_> {
                 vec![MenuItem::submenu(
                     "Folders",
                     "folders",
-                    super::project_folders::folder_rows(group_id, project, group.is_remote),
+                    super::project_folders::folder_rows(
+                        group_id,
+                        project,
+                        group.is_remote,
+                        group.remote_machine_name,
+                    ),
                 )]
             }
             "copyRemoteUrl" => group
@@ -326,6 +408,7 @@ impl ProjectPlaces<'_, '_> {
             // User: a project's menu does not have both a sessions group row and Add to Group > New Group; only
             // the second stays. A session still starts a sessions group with its own Move to New
             // Group (Q1312, 2026-11-05: the project menu stays without one).
+            "mute" if !bot => mute_rows(input, project),
             "hide" => vec![entry_row(
                 "hide",
                 input.hidden_group,
@@ -342,7 +425,7 @@ impl ProjectPlaces<'_, '_> {
                         message::sleep_inactive_project_sessions(group_id)
                     }),
                 )
-                .with_disabled(!all_sleeping && !self.has_inactive())]
+                .with_disabled(!all_sleeping && (input.sleeps_nothing || !self.has_inactive()))]
             }
             // The session menu's Full Reload, without its key: the key reloads one session.
             "fullReload" if !input.sessions.is_empty() => vec![MenuItem {
@@ -375,7 +458,7 @@ impl ProjectPlaces<'_, '_> {
                 false,
                 command(message::close_inactive_project_sessions(group_id)),
             )
-            .with_disabled(!self.has_inactive())],
+            .with_disabled(input.closes_nothing || !self.has_inactive())],
             "closeProject" => vec![entry_row(
                 "closeProject",
                 false,
@@ -419,24 +502,6 @@ impl ProjectPlaces<'_, '_> {
             .into_iter()
             .collect()
     }
-}
-
-/// `menu` without the Rename Project tile, for a project menu shown away from the project's
-/// header (the Unified sidebar names a row by its repository, and an extension panel draws no
-/// header), where the name field it opens has nowhere to show.
-pub fn without_project_rename(menu: &mut Vec<MenuItem>) {
-    let is_rename = |item: &MenuItem| {
-        item.command
-            .as_ref()
-            .is_some_and(MenuCommand::is_rename_project)
-    };
-    menu.retain(|item| !is_rename(item));
-    for item in menu.iter_mut() {
-        if let Some(tiles) = item.quick.as_mut() {
-            tiles.retain(|tile| !is_rename(tile));
-        }
-    }
-    menu.retain(|item| item.quick.as_ref().is_none_or(|tiles| !tiles.is_empty()));
 }
 
 /// The Delete Worktree row: it opens the Delete Worktree dialog for the worktree project

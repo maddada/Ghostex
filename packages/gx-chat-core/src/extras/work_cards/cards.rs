@@ -1,7 +1,7 @@
 use super::*;
 
-/// The turn whose line joins the "Worked for" line above the chat box: the newest, once it has
-/// finished and that line shows its time.
+/// The turn whose line gives way to its own "Worked for" line: the newest, once it has finished
+/// and that line shows its time.
 ///
 /// CDXC:Coordinators 2026-11-10 DECISION:
 /// User (the target page): under a reply "one quiet line ... Worked for 40s · Started <item>",
@@ -10,6 +10,9 @@ fn merged_turn(state: &ChatState, turns: &[Turn]) -> Option<usize> {
     let shows = state.transcript_view.worked_line.is_some();
     shows.then(|| turns.len().checked_sub(1)).flatten()
 }
+
+/// The card of an item its turn finished; a quiet line counts it apart (`quiet_view.rs`).
+const FINISHED_LEAD: &str = "Work item finished";
 
 /// What one turn changed, for its quiet line (`project`).
 #[derive(Default)]
@@ -286,6 +289,12 @@ pub fn project_with(
             let mut line = base(format!("work-turn:{}", turn.id), "moving", summary.at);
             line["lead"] = json!(lead);
             line["title"] = json!("");
+            line["items"] = json!(titles.len());
+            line["finishedItems"] = json!(summary
+                .changes
+                .iter()
+                .filter(|change| change.lead == FINISHED_LEAD)
+                .count());
             line["detail"] = json!(titles.join(" \u{b7} "));
             line["foldText"] = json!(format!("{lead}: {}", titles.join(" \u{b7} ")));
             line["foldOutcome"] = json!("");
@@ -306,6 +315,8 @@ pub fn project_with(
                 change.at.max(turn.start_ms),
             );
             line["lead"] = json!(change.lead);
+            line["items"] = json!(1);
+            line["finishedItems"] = json!(usize::from(change.lead == FINISHED_LEAD));
             line["title"] = json!(change.title);
             line["detail"] = json!(change.detail);
             line["status"] = json!(change.status);
@@ -313,7 +324,7 @@ pub fn project_with(
             // keep it when the item's live status moved on from the lead.
             let lead_repeats_status = matches!(
                 (change.lead.as_str(), change.status.as_str()),
-                ("Work item finished", "finished")
+                (FINISHED_LEAD, "finished")
                     | ("Work item dropped", "dropped")
                     | ("Work item needs you", "needs")
                     | ("Work item now waiting", "waiting")
@@ -348,7 +359,7 @@ pub struct OpenAsk {
     pub at: i64,
 }
 
-/// The open asks alone, for the ? pill (`questions/open_questions.rs`).
+/// The open asks alone, for the ? pill (`questions/open_questions/`).
 pub fn open_asks(state: &ChatState, context: &ChatContext) -> Vec<OpenAsk> {
     project(state, context).1
 }
@@ -406,10 +417,12 @@ pub fn snoozes_end_at(state: &ChatState, now_ms: i64) -> Option<i64> {
         .last_mark_all_read
         .as_ref()
         .map(|undo| undo.expires_at_ms);
+    let taken_back = (state.extras.panels.taken_back_notice.as_ref()).map(|notice| notice.until_ms);
     sent.chain(todos)
         .chain(local)
         .chain(questions)
         .chain(undo)
+        .chain(taken_back)
         .filter(|until| *until > now_ms && !ghostex_gx_protocol::snooze::is_indefinite(*until))
         .min()
 }

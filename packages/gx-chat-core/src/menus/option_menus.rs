@@ -6,7 +6,9 @@
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use crate::menus::option_catalog::{OptionDescriptor, SessionOptionCatalog, CODEX_PERMISSIONS_ID};
+use crate::menus::option_catalog::{
+    OptionDescriptor, OptionDispatch, SessionOptionCatalog, CODEX_PERMISSIONS_ID,
+};
 use crate::menus::option_menu::{
     is_mode_button, option_menu_sections, option_rows, visible_options, OptionCaps, OptionRows,
 };
@@ -44,6 +46,9 @@ pub struct NativeChatMenuItem {
     pub checked: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
+    /// The row asks "Are you sure?" in its own place before it runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<NativeChatMenuItem>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,6 +71,28 @@ pub struct NativeOptionMenus {
     pub model: Vec<NativeChatMenuItem>,
     pub options: Vec<NativeChatMenuItem>,
     pub mode: Vec<NativeChatMenuItem>,
+}
+
+/// The way from one chat's level to the computer's, in Settings > Agent Permissions.
+fn for_all_chats_rows() -> [NativeChatMenuItem; 2] {
+    let mut separator = NativeChatMenuItem::new("mode-for-all-separator");
+    separator.separator = Some(true);
+    let mut row = NativeChatMenuItem::new("mode-for-all");
+    row.label = Some("For all chats\u{2026}".to_string());
+    row.command = crate::questions::approval_why::settings_command()
+        .as_object()
+        .cloned();
+    [separator, row]
+}
+
+/// What Skip permissions means in this chat, with the truth about deletes on its computer.
+fn skip_permissions_line(params: &OptionMenuParams) -> String {
+    let deletes = match params.deletes_checked {
+        Some(true) => " Delete commands are still checked first.",
+        Some(false) => " That includes delete commands.",
+        None => "",
+    };
+    format!("Allows everything without asking.{deletes} At your own risk.")
 }
 
 /// One draft agent the model pill can switch to.
@@ -126,6 +153,12 @@ pub struct OptionMenuParams {
     pub unavailable_modes: Vec<ghostex_gx_protocol::UnavailableMode>,
     /// True while this session runs in Non-CLI (ACP) mode, so approval level switches queue live.
     pub non_cli_mode: bool,
+    /// Whether the chat's computer still checks delete commands in Skip permissions, when known.
+    pub deletes_checked: Option<bool>,
+    /// The agent's name in a chat whose levels say when it asks (Native), for the list's heading.
+    pub asks_agent: Option<String>,
+    /// The chat's computer can be set from here ("For all chats…").
+    pub level_settings_open: bool,
     /// The Mode menu's "Claude in Chrome" switch (menus/chrome_switch.rs).
     pub claude_chrome: ghostex_gx_protocol::ClaudeChromeSwitch,
     /// This Native chat offers no way to Terminal-based (extras/native_switch.rs), so the model
@@ -233,6 +266,11 @@ pub fn native_option_menus(
                                     item.description = Some(mode.why.clone());
                                 }
                             }
+                            if descriptor.id == "mode" && choice.value == "full-access" {
+                                // As an approval card's notice (questions/approval_why.rs).
+                                item.confirm = (!checked).then_some(true);
+                                item.description = Some(skip_permissions_line(params));
+                            }
                             item.command = Some(map);
                             item
                         })
@@ -286,6 +324,11 @@ pub fn native_option_menus(
         separator.separator = Some(true);
         model.push(separator);
     }
+    // A Native chat has no terminal to pick the model in (Hermes, until its lineup is read).
+    let catalog = catalog.filter(|catalog| {
+        !params.switch_to_terminal_hidden
+            || !matches!(catalog.model.dispatch, OptionDispatch::TerminalHandoff)
+    });
     let Some(catalog) = catalog else {
         /*
         CDXC:SessionChat 2026-10-04 DECISION:
@@ -357,8 +400,15 @@ pub fn native_option_menus(
         Some(mode) => {
             let mut heading = NativeChatMenuItem::new("mode-heading");
             heading.heading = Some(true);
-            heading.label = Some(mode.label.clone());
-            heading.description = mode.description.clone();
+            heading.label = Some(match &params.asks_agent {
+                Some(agent) => format!("When {agent} asks you, in this chat"),
+                None => mode.label.clone(),
+            });
+            // The button's own heading says it all.
+            heading.description = match &params.asks_agent {
+                Some(_) => None,
+                None => mode.description.clone(),
+            };
             let mut items = vec![heading];
             for item in rows(mode) {
                 // Under a greyed mode a restart can bring, its switch (menus/mode_restart.rs).
@@ -374,6 +424,9 @@ pub fn native_option_menus(
             }
             // Last, under the approval levels: Claude Code's Chrome switch (menus/chrome_switch.rs).
             items.extend(crate::menus::chrome_switch::rows(&params.claude_chrome));
+            if params.asks_agent.is_some() && params.level_settings_open {
+                items.extend(for_all_chats_rows());
+            }
             items
         }
     };

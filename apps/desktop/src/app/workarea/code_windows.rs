@@ -11,8 +11,18 @@
 
 use gpui::SharedString;
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::code_windows::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// Every Code page while the setting is on: a window VS Code opens on its own origin gets a stand-in
 /// window object, because CEF cancels the popup once it became a tab, `window.open` returns null,
@@ -57,6 +67,67 @@ const CODE_WINDOW_PAGE_SCRIPT: &str = r#"(() => {
   else watch();
 })();"#;
 
+/// Signals when VS Code's workbench has mounted its chrome so the loading skeleton lifts directly
+/// onto the rendered editor instead of exposing an empty blank box after `load`.
+/// Non-VS-Code documents (e.g. an error page) report immediately on DOMContentLoaded.
+/// The parts are in the page up to half a second before it first paints, which showed an empty pane
+/// in Flow, so a windowless page waits for that paint too, a second at most. A native view reports
+/// at once: hidden, it may not paint until the skeleton lifts.
+const CODE_WORKBENCH_PAINT_SCRIPT: &str = r#"(() => {
+  if (window.top !== window || window.__ghostexCodePaintWatch || !/^https?:$/.test(location.protocol)) return;
+  window.__ghostexCodePaintWatch = true;
+  let sent = false;
+  const done = () => {
+    if (sent) return;
+    sent = true;
+    try { window.__ghostexPageBridge(JSON.stringify({ type: 'codeWorkbenchPainted' })); } catch (_) {}
+  };
+  const ready = () =>
+    !!document.querySelector('.monaco-workbench .part.activitybar, .monaco-workbench .part.editor');
+  const paints = () => performance.getEntriesByName('first-contentful-paint').length > 0;
+  const afterPaint = () => {
+    if (!__GX_WAITS_FOR_PAINT__) {
+      done();
+      return;
+    }
+    setTimeout(done, 1000);
+    if (paints()) {
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      return;
+    }
+    try {
+      new PerformanceObserver((_, obs) => {
+        if (!paints()) return;
+        obs.disconnect();
+        done();
+      }).observe({ type: 'paint', buffered: true });
+    } catch (_) {
+      done();
+    }
+  };
+  let found = false;
+  const check = () => {
+    if (!found && ready()) {
+      found = true;
+      afterPaint();
+    }
+    return found;
+  };
+  const start = () => {
+    if (check()) return;
+    if (!document.getElementById('vscode-workbench-web-configuration')) {
+      done();
+      return;
+    }
+    const obs = new MutationObserver(() => {
+      if (check()) obs.disconnect();
+    });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
+})();"#;
+
 /// The longest a switch keeps the outgoing page in front when the incoming page's view never
 /// reports a new surface, and the one wait on Windows and Linux, which cannot tell.
 ///
@@ -94,7 +165,8 @@ impl GhostexGpuiApp {
             .and_then(|snapshot| snapshot.active_project_id.as_ref())
             .and_then(|project| gpui_remote_project_reference_from_project_id(&project.0))
             .is_some();
-        self.code_windows_setting_on && !remote_project
+        // A pane of Flow has one window; its New Window is dropped, as with the setting off.
+        self.code_windows_setting_on && !remote_project && self.view_scope().is_none()
     }
 
     /// The page the Code view shows: the project's own Code window, or the extra window picked in
@@ -167,8 +239,12 @@ impl GhostexGpuiApp {
                 };
                 let location = origin
                     .as_ref()
+                    .filter(|_| placement != cef::BrowserPopupPlacement::DefaultBrowser)
                     .and_then(|origin| code_window_location(&target, origin));
                 let Some(location) = location else {
+                    let outside = placement == cef::BrowserPopupPlacement::DefaultBrowser
+                        || !shared_settings::shared_sidebar_settings_snapshot()
+                            .web_links_open_in_app();
                     // The view's own origin (`/proxy/<port>/`) is this computer's, even for a
                     // remote project, whose editor reaches this computer through a tunnel.
                     let own_origin = origin
@@ -183,6 +259,11 @@ impl GhostexGpuiApp {
                         foreground
                             .spawn(async move {
                                 let _ = app.update_in(&mut async_cx, |this, _window, cx| {
+                                    if outside {
+                                        let machine = &remote_project.remote_machine_id;
+                                        this.open_link_outside(&requested_url, Some(machine), cx);
+                                        return;
+                                    }
                                     this.open_remote_machine_loopback_link(
                                         &requested_url,
                                         remote_project,
@@ -193,8 +274,7 @@ impl GhostexGpuiApp {
                             .detach();
                         return;
                     }
-                    if !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app()
-                    {
+                    if outside {
                         let _ = gpui_open_terminal_action_url(&requested_url);
                         return;
                     }
@@ -556,6 +636,10 @@ impl GhostexGpuiApp {
     /// Releases the Code view's pages, its own window's and every extra window's, parked ones
     /// included, as stopping or losing the editor does: they all belong to the server that went.
     pub(crate) fn remove_code_editor_surfaces(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let in_panes = self.close_code_pages_in_flow(cx);
+        if self.code_runtime_is_aside() {
+            return in_panes;
+        }
         self.code_window_handoff = None;
         let before = self.project_workarea_runtime_cef_surfaces.len();
         let parked_removed = self.release_parked_code_editor_pages();
@@ -573,26 +657,69 @@ impl GhostexGpuiApp {
         if removed {
             self.update_project_workarea_runtime_cef_surface_visibility(cx);
         }
+        removed || in_panes
+    }
+
+    /// Releases Classic's own Code view surfaces (its main page and any extra windows) without
+    /// touching Flow panes or other projects' parked pages, so closing or auto-sleeping a Classic
+    /// VS Code tab can keep a ready local `code-server` warm (Q3941) when nothing else holds it.
+    pub(crate) fn remove_classic_code_editor_surfaces(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.code_window_handoff = None;
+        let before = self.project_workarea_runtime_cef_surfaces.len();
+        self.project_workarea_runtime_cef_surfaces
+            .retain(|slot, owned| {
+                if !slot.is_code_editor() {
+                    return true;
+                }
+                owned
+                    .surface
+                    .update(cx, |surface, _| surface.set_visible(false));
+                false
+            });
+        let removed = self.project_workarea_runtime_cef_surfaces.len() != before;
+        if removed {
+            self.update_project_workarea_runtime_cef_surface_visibility(cx);
+        }
         removed
     }
 
-    /// Runs once a Code page was created: the stand-in `window.open` for every Code page, and for
-    /// an extra window the script that reports its address and title.
+    /// Runs once a Code page was created: watches for VS Code's first workbench paint (to lift the
+    /// loading skeleton cleanly), plus the stand-in `window.open` and extra-window tracker when
+    /// Code windows as tabs is active.
     pub(crate) fn prepare_code_editor_page(
         &mut self,
         slot_key: ProjectWorkareaCefSurfaceSlotKey,
         surface: &Entity<CefSurface>,
+        page_loaded: std::sync::Arc<std::sync::atomic::AtomicBool>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.code_windows_as_tabs_active() {
-            return;
-        }
-        let ProjectWorkareaCefSurfaceSlotKey::CodeWindow(id) = slot_key else {
-            surface.read(cx).add_page_script(CODE_WINDOW_OPEN_SHIM);
-            return;
+        let windows_as_tabs = self.code_windows_as_tabs_active();
+        let extra_window_id = match slot_key {
+            ProjectWorkareaCefSurfaceSlotKey::CodeWindow(id) if windows_as_tabs => Some(id),
+            _ => None,
         };
-        let script = format!("{CODE_WINDOW_OPEN_SHIM}\n{CODE_WINDOW_PAGE_SCRIPT}");
+        let mut script = String::new();
+        if windows_as_tabs {
+            script.push_str(CODE_WINDOW_OPEN_SHIM);
+            script.push('\n');
+        }
+        if extra_window_id.is_some() {
+            script.push_str(CODE_WINDOW_PAGE_SCRIPT);
+            script.push('\n');
+        }
+        let waits_for_paint = surface.read(cx).is_windowless();
+        script.push_str(
+            &CODE_WORKBENCH_PAINT_SCRIPT
+                .replace("__GX_WAITS_FOR_PAINT__", &waits_for_paint.to_string()),
+        );
         let Some(mut bridge) = CefSurface::install_page_bridge(surface, &script, cx) else {
+            // Fall back to lifting immediately on load if DevTools bridge isn't available.
+            if windows_as_tabs && extra_window_id.is_none() {
+                surface.read(cx).add_page_script(CODE_WINDOW_OPEN_SHIM);
+            }
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -600,13 +727,32 @@ impl GhostexGpuiApp {
                 let Ok(message) = serde_json::from_str::<serde_json::Value>(&message) else {
                     continue;
                 };
-                let alive = this
-                    .update(cx, |this, cx| {
-                        this.receive_code_window_page_message(id, &message, cx);
-                    })
-                    .is_ok();
-                if !alive {
-                    break;
+                if message["type"].as_str() == Some("codeWorkbenchPainted") {
+                    if !page_loaded.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        let page_loaded = page_loaded.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            let pane = this.view_scope_of_page(slot_key, &page_loaded);
+                            this.in_view_scope(pane.as_ref(), |this| {
+                                this.update_project_workarea_runtime_cef_surface_visibility(cx);
+                            });
+                            this.island_view_pages_due(cx);
+                            cx.notify();
+                        });
+                    }
+                    if extra_window_id.is_none() {
+                        break;
+                    }
+                    continue;
+                }
+                if let Some(id) = extra_window_id {
+                    let alive = this
+                        .update(cx, |this, cx| {
+                            this.receive_code_window_page_message(id, &message, cx);
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
                 }
             }
         })

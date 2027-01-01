@@ -2,8 +2,18 @@
 //! User: name the native globe dropdown Dev servers and move the local servers here from Resources, with this computer always first, followed by remote computers with page titles and favicons.
 //! Its proportions now match Resources exactly through resources_style.rs, superseding the HTML mockup sizing.
 use super::resources_style::*;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::dev_servers::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
+use crate::shared_settings;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::img;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -353,13 +363,15 @@ impl RemoteSitesPanel {
 
     /// "…and close the dropdown", for the rows that open a site.
     fn close(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        let _ = self.main_app.update(cx, |app, cx| {
-            app.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::RemoteSites, cx)
-        });
-        // Drawn inside the main window it has no window of its own (titlebar/in_window_popup.rs).
-        if !crate::app::titlebar::in_window_popup::drawn_in_main_window(window) {
-            window.remove_window();
-        }
+        // It may be drawn inside the main window, which must not be removed: removing it quit
+        // Ghostex (titlebar/in_window_popup.rs).
+        super::titlebar_panels::close_titlebar_popup_window(
+            &self.main_app,
+            gpui::Window::window_handle(window),
+            GpuiTitlebarPopupKind::RemoteSites,
+            None,
+            cx,
+        );
     }
 
     fn render_group(&self, group: &MachineGroup, cx: &mut gpui::Context<Self>) -> AnyElement {
@@ -579,18 +591,19 @@ impl RemoteSitesPanel {
             )
             .on_click(cx.listener(move |panel, _, window, cx| {
                 if open_site.can_open {
-                    let _ = panel.main_app.update_in(cx, |app, main_window, cx| {
-                        if let Some(machine_id) = &machine_id {
-                            app.open_remote_browser_site(
-                                machine_id.clone(),
-                                open_site.clone(),
-                                main_window,
-                                cx,
-                            );
-                        } else {
-                            app.open_local_dev_server(open_site.clone(), main_window, cx);
-                        }
-                    });
+                    let (machine_id, site) = (machine_id.clone(), open_site.clone());
+                    // Once this click is over: drawn inside the main window, the panel holds it.
+                    super::titlebar_panels::defer_to_main_app(
+                        &panel.main_app,
+                        cx,
+                        move |app, main_window, cx| {
+                            if let Some(machine_id) = machine_id {
+                                app.open_remote_browser_site(machine_id, site, main_window, cx);
+                            } else {
+                                app.open_local_dev_server(site, main_window, cx);
+                            }
+                        },
+                    );
                     panel.close(window, cx);
                 } else {
                     if !panel.expanded.remove(&action_key) {
@@ -665,13 +678,14 @@ impl RemoteSitesPanel {
                             })
                             .build(window, cx)
                         })
-                        .on_click(cx.listener(move |_, _, _, cx| {
+                        .on_click(cx.listener(move |_, _, window, cx| {
                             crate::app::window::share_link_popover::open_share_link_popover(
                                 crate::app::window::share_link_popover::ShareLinkTarget::Port {
                                     port,
                                     title: share_title.clone(),
                                 },
                                 None,
+                                Some(gpui::Window::window_handle(window)),
                                 cx,
                             );
                         })),

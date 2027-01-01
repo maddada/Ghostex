@@ -37,7 +37,7 @@
 
 use std::ffi::c_int;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// The rate a page starts at, and keeps while the platform does not report its display's rate.
@@ -59,10 +59,15 @@ const LOAD_BOOST: Duration = Duration::from_millis(1500);
 /// How long after Chromium's last delivered frame GPUI keeps pumping BeginFrames at display rate
 /// (keeps CSS animations, videos, and requestAnimationFrame loops running smoothly without input).
 const PAINT_TAIL: Duration = Duration::from_millis(250);
+/// The same after a frame that came alone. A blinking caret is one every half second, and with the
+/// whole tail after each it kept the window drawing at full rate half of the time.
+const LONE_PAINT_TAIL: Duration = Duration::from_millis(50);
 /// How often an idle visible page probes Chromium for spontaneous updates (blinking carets,
 /// delayed timers, SSE/fetch DOM updates, newly started videos) without waking GPUI unless
 /// Chromium actually paints a new frame.
 pub(crate) const EXTERNAL_BEGIN_FRAME_IDLE_PROBE: Duration = Duration::from_millis(125);
+/// How often a page that loads behind its skeleton is asked for a frame, about 30 times a second.
+const LOADING_PROBE: Duration = Duration::from_millis(30);
 
 /// `GHOSTEX_CEF_EXTERNAL_BEGIN_FRAME=0` leaves every page to Chromium's internal timer, for
 /// diagnostics.
@@ -132,6 +137,8 @@ fn driven_frame_rate(refresh: Option<Duration>, gpu: bool) -> c_int {
 struct ExternalBeginFrameState {
     last_begin_frame: Option<Instant>,
     last_paint: Option<Instant>,
+    /// The frame before it came within `PAINT_TAIL`: the page moves.
+    paints_in_a_row: bool,
     boost_until: Option<Instant>,
 }
 
@@ -141,6 +148,12 @@ pub struct PageFrameRate {
     /// while Windowless web views is on, and a page in an island always; otherwise a chat extension
     /// slot, which runs on Chromium's own timer at 60 with CPU frames.
     driven: bool,
+    /// Fixed when the browser is created (`OffscreenView::accelerated_paint`): whether this page
+    /// was created with `shared_texture_enabled = 1`.
+    takes_gpu_frames: AtomicBool,
+    /// The highest `gpu_loss::gpu_process_starts()` generation under which this page delivered a
+    /// frame (0 before its first paint).
+    last_paint_gpu_start: AtomicU32,
     asked: AtomicI32,
     cef_paints: AtomicU32,
     gpu_paints: AtomicU32,
@@ -148,12 +161,15 @@ pub struct PageFrameRate {
     begin_frames: AtomicU32,
     window_start: Mutex<Option<Instant>>,
     external: Mutex<ExternalBeginFrameState>,
+    gpu_loss: Mutex<super::gpu_loss::GpuLoss>,
 }
 
 impl PageFrameRate {
     pub(super) fn new(driven: bool) -> Self {
         Self {
             driven,
+            takes_gpu_frames: AtomicBool::new(false),
+            last_paint_gpu_start: AtomicU32::new(0),
             asked: AtomicI32::new(OFFSCREEN_FRAME_RATE),
             cef_paints: AtomicU32::new(0),
             gpu_paints: AtomicU32::new(0),
@@ -161,7 +177,18 @@ impl PageFrameRate {
             begin_frames: AtomicU32::new(0),
             window_start: Mutex::new(None),
             external: Mutex::new(ExternalBeginFrameState::default()),
+            gpu_loss: Mutex::new(super::gpu_loss::GpuLoss::new()),
         }
+    }
+
+    pub(super) fn set_takes_gpu_frames(&self, gpu: bool) {
+        self.takes_gpu_frames.store(gpu, Ordering::Release);
+    }
+
+    /// The highest `gpu_loss::gpu_process_starts()` generation under which this page delivered a
+    /// frame.
+    pub(crate) fn last_paint_gpu_start(&self) -> u32 {
+        self.last_paint_gpu_start.load(Ordering::Acquire)
     }
 }
 
@@ -200,6 +227,8 @@ impl PageFrameRate {
 
     fn send_begin_frame(&self, browser: &cef::Browser, now: Instant) {
         if let Some(host) = cef::ImplBrowser::host(browser) {
+            super::gpu_loss::note_any_ask(self.takes_gpu_frames.load(Ordering::Acquire));
+            super::gpu_loss::check(&self.gpu_loss, browser, &host, now);
             cef::ImplBrowserHost::send_external_begin_frame(&host);
             if trace() {
                 self.begin_frames.fetch_add(1, Ordering::Relaxed);
@@ -290,9 +319,13 @@ impl PageFrameRate {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             let boosted = state.boost_until.is_some_and(|until| now < until);
+            let tail = match state.paints_in_a_row {
+                true => PAINT_TAIL,
+                false => LONE_PAINT_TAIL,
+            };
             let painting = state
                 .last_paint
-                .is_some_and(|last| now.saturating_duration_since(last) < PAINT_TAIL);
+                .is_some_and(|last| now.saturating_duration_since(last) < tail);
             let active = awaiting_frame || boosted || painting;
             let should_send = active
                 && state
@@ -311,6 +344,15 @@ impl PageFrameRate {
     /// if a caret blinked or an animation/video started, Chromium paints and wakes GPUI back to
     /// full display rate.
     pub(crate) fn idle_probe(&self, browser: &cef::Browser) {
+        self.probe_every(EXTERNAL_BEGIN_FRAME_IDLE_PROBE, browser);
+    }
+
+    /// The same for a page that loads behind its skeleton.
+    pub(crate) fn loading_probe(&self, browser: &cef::Browser) {
+        self.probe_every(LOADING_PROBE, browser);
+    }
+
+    fn probe_every(&self, interval: Duration, browser: &cef::Browser) {
         if !self.external_begin_frame() {
             return;
         }
@@ -320,9 +362,9 @@ impl PageFrameRate {
                 .external
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            state.last_begin_frame.is_none_or(|last| {
-                now.saturating_duration_since(last) >= EXTERNAL_BEGIN_FRAME_IDLE_PROBE
-            })
+            state
+                .last_begin_frame
+                .is_none_or(|last| now.saturating_duration_since(last) >= interval)
         };
         if should_send {
             self.send_begin_frame(browser, now);
@@ -331,6 +373,7 @@ impl PageFrameRate {
 
     /// Asks `browser` for `rate` when it is not what it was last asked for (internal-timer path).
     pub(crate) fn follow(&self, browser: &cef::Browser, rate: c_int) {
+        super::gpu_loss::note_any_ask(self.takes_gpu_frames.load(Ordering::Acquire));
         if self.asked.swap(rate, Ordering::Relaxed) == rate {
             return;
         }
@@ -347,11 +390,23 @@ impl PageFrameRate {
 
     /// Counts a frame Chromium painted (`gpu` for a shared texture).
     pub(crate) fn note_cef_paint(&self, gpu: bool) {
+        let starts = super::gpu_loss::gpu_process_starts();
+        if starts > 0 {
+            self.last_paint_gpu_start
+                .fetch_max(starts, Ordering::AcqRel);
+        }
         if self.external_begin_frame() {
+            self.gpu_loss
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .note_paint();
             let mut state = self
                 .external
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
+            state.paints_in_a_row = state
+                .last_paint
+                .is_some_and(|last| last.elapsed() < PAINT_TAIL);
             state.last_paint = Some(Instant::now());
         }
         if trace() {

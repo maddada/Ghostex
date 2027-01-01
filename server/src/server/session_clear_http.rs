@@ -100,7 +100,8 @@ impl ConversationCommand {
 /// goes idle (Fable review of 6d5889f7f, finding 6).
 pub(crate) const INPUT_BOX_NOT_READY: &str = "inputBoxNotReady";
 
-const WRITES_PENDING: &str = "Another write to its terminal (typed keys or a message) is still waiting or running. Try again once it is done.";
+const WRITES_PENDING: &str =
+    "Another message to it is still waiting or being sent. Try again once it is done.";
 
 fn refused(code: &'static str, message: impl Into<String>) -> DomainStateError {
     DomainStateError {
@@ -195,11 +196,14 @@ fn busy_refusal(
     if crate::session_chat_options::cached_session_chat_terminal_notice(
         state, project_id, session_id,
     )
-    .is_some_and(|notice| notice.blocks_queued_delivery() && !is_delivery_verdict(&notice))
-    {
-        return Some(
-            "A dialog or notice is open in its terminal. Answer or close it first.".into(),
-        );
+    .is_some_and(|notice| {
+        notice.blocks_queued_delivery()
+            && !is_delivery_verdict(&notice)
+            && notice.kind != crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+            // Compacting or clearing is the way out of a chat its service refuses (GitHub #3474).
+            && notice.refused.is_none()
+    }) {
+        return Some("A question or notice is open in its chat. Answer or close it first.".into());
     }
     None
 }
@@ -704,16 +708,19 @@ pub(crate) async fn handle_clear_session_http(
     body: &Value,
 ) -> super::RoutedResponse {
     let kind = ConversationCommand::of_endpoint(&endpoint_path);
-    let prepared = super::http_dispatch::blocking_section(|| {
-        let params = crate::domain::read_domain_rpc_params(body)?;
-        let db = crate::storage::open_gxserver_database(&state.paths).map_err(|error| {
+    let clear_state = state.clone();
+    let clear_caller = caller.clone();
+    let clear_body = body.clone();
+    let prepared = super::http_dispatch::blocking_section(move || {
+        let params = crate::domain::read_domain_rpc_params(&clear_body)?;
+        let db = crate::storage::open_gxserver_database(&clear_state.paths).map_err(|error| {
             DomainStateError {
                 code: "internalError",
                 message: format!("SQLite gxserver state error: {error}"),
             }
         })?;
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        prepare_clear(kind, state, caller, &db, &repository, &params)
+        let repository = DomainRepository::new(&db, clear_state.metadata.server_id.as_str());
+        prepare_clear(kind, &clear_state, &clear_caller, &db, &repository, &params)
     })
     .await;
     let outcome = match prepared {

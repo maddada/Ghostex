@@ -4,6 +4,7 @@
 use super::super::native_modal_kit::*;
 use super::fields::{icon, settings_icon};
 use super::model::{SettingsModalCommand, SettingsModalHost, SettingsOpenRequest, SettingsTabId};
+use super::off_page::{OffPage, page_is_off};
 use super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH};
 use super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::rail::{RailState, rail_pages, render_rail};
@@ -33,13 +34,18 @@ const HEADING_HEIGHT: f32 = 20.0;
 pub(crate) const BODY_PADDING: f32 = 16.0;
 
 /// Draws Settings > Devices: the app owns that page's state (the connection graph, its reports
-/// and the section tabs), so Settings asks the app for it on every frame the page shows.
+/// and each section's controls), so Settings asks the app for the open page on every frame.
 ///
 /// CDXC:RemoteMachines 2026-12-14 DECISION: the user picked one home for computers and phones in
 /// Settings, named Devices (Live page "Remote: a better home for computers and phones", A), with
-/// the graph kept as its front page and the same tabs and layout the rail's Remote page had.
+/// the graph kept as its front page.
+/// Its tabs are pages in the Settings list since 2026-12-24 (CDXC:Settings at `RailTier`).
 /// Supersedes the 2026-12-13 rail page that Settings forwarded to.
-pub(crate) type DevicesPage = std::rc::Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+pub(crate) type DevicesPage =
+    std::rc::Rc<dyn Fn(SettingsTabId, &mut Window, &mut App) -> Option<AnyElement>>;
+
+/// Draws the app's notices over the window's lower edge (`GpuiSettingsModalWindow::show_notices`).
+pub(crate) type SettingsNotices = std::rc::Rc<dyn Fn() -> Option<AnyElement>>;
 
 pub(crate) struct SettingsModalConfig {
     pub(crate) palette: ModalPalette,
@@ -59,6 +65,8 @@ pub(crate) struct GpuiSettingsModalWindow {
     pub(crate) icon_rail_scroll: ScrollHandle,
     pub(crate) rail_scroll: ScrollHandle,
     tabs: HashMap<SettingsTabId, AnyView>,
+    /// What a page whose extension is off shows instead of itself.
+    off_page: Option<Entity<OffPage>>,
     search_input: Entity<InputState>,
     /// The language (and the version of its downloaded file) the search box's hint is in, so a new
     /// Language, or its file arriving after the switch, redraws it (CDXC:Languages).
@@ -73,9 +81,12 @@ pub(crate) struct GpuiSettingsModalWindow {
     pub(crate) extension_results: super::search_hits::ExtensionResults,
     pub(crate) collab_install: super::search_hits::CollabInstallState,
     devices_page: Option<DevicesPage>,
+    /// The app's notices, while this window shows them.
+    notices: Option<SettingsNotices>,
     /// Set once the window's first frame is drawn: GPUI draws that frame inside `open_window`,
     /// while the app that owns the Devices page is still being updated, so the page waits a frame.
     devices_ready: bool,
+    pub(super) air: super::air::AirFrame,
     /// The search words Devices' page last heard (`next_devices_search`).
     devices_query: String,
     _subscriptions: Vec<Subscription>,
@@ -117,17 +128,9 @@ impl GpuiSettingsModalWindow {
         );
         let store_subscription =
             cx.observe_in(&store, window, |shell: &mut Self, store, window, cx| {
-                let active = store.read(cx).active_tab();
-                // OS Integration and Connectors hide with their own switches, and a page
-                // of a built-in extension that was just turned off (Actions, Open In) hides with it.
-                if (active == SettingsTabId::OsIntegration
-                    && !store.read(cx).os_integration_visible())
-                    || (active == SettingsTabId::Connectors && !store.read(cx).connectors_visible())
-                    || !store.read(cx).built_in_extension_allows_page(active)
-                {
-                    store.update(cx, |store, cx| {
-                        store.set_active_tab(SettingsTabId::Chat, cx)
-                    });
+                // Something may have been set up on the page just left (page_listing.rs).
+                if store.update(cx, |store, _| store.take_optional_page_read()) {
+                    super::page_listing::refresh_pages_in_use(&store, cx);
                 }
                 // A page that searches for the user (Theme's Related settings links) shows its query.
                 let query = store.read(cx).search_query().to_string();
@@ -137,7 +140,7 @@ impl GpuiSettingsModalWindow {
                         .update(cx, |input, cx| input.set_value(query.clone(), window, cx));
                 }
                 // The app draws Devices, so it shows the controls the new words match (or the
-                // overview again once the box is empty), whichever way the words changed.
+                // open page whole again once the box is empty), whichever way the words changed.
                 let active = store.read(cx).active_tab();
                 let draws_devices = shell.draws_devices_page(active, cx);
                 if next_devices_search(&mut shell.devices_query, &query, draws_devices) {
@@ -146,39 +149,51 @@ impl GpuiSettingsModalWindow {
                 shell.ensure_tab_view(store.read(cx).active_tab(), window, cx);
                 cx.notify();
             });
-        // Settings opens with the caret in the search field, the query (a deep link's) selected.
-        search_input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            let end = input.value().len();
-            input.set_selected_range(0..end, cx);
-        });
+        let focus_handle = cx.focus_handle();
+        if store.read(cx).request().air {
+            focus_handle.focus(window, cx);
+        } else {
+            // Settings opens with the caret in the search field, the query (a deep link's) selected.
+            search_input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                let end = input.value().len();
+                input.set_selected_range(0..end, cx);
+            });
+        }
         let mut shell = Self {
             store,
             rail: RailState::new(),
             icon_rail_scroll: ScrollHandle::new(),
             rail_scroll: ScrollHandle::new(),
             tabs: HashMap::new(),
+            off_page: None,
             search_input,
             search_hint_language: search_hint_language(),
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             open_forms_save: None,
             frame_save: None,
             extension_results: Default::default(),
             collab_install: Default::default(),
             devices_page: config.devices_page,
+            notices: None,
             devices_ready: false,
+            air: Default::default(),
             devices_query: initial_query.clone(),
             _subscriptions: vec![search_subscription, store_subscription],
         };
         // Runs after the update that opened the window has finished, so the app is free again.
         cx.defer_in(window, |shell, _window, cx| {
             shell.devices_ready = true;
+            // Which computers are connected: for the list in the title, and for whether
+            // Permissions is listed here (tabs/mac_permissions.rs).
+            super::tabs::machine_picker::request_machine_states(&shell.store, cx);
             cx.notify();
         });
         // However the window goes away, the forms it had open are kept for the next open, and
         // where it was moved to just before for the next Settings window.
         cx.on_release(|shell: &mut Self, cx| {
             shell.save_open_forms(cx);
+            shell.store.update(cx, |store, _| store.window_gone());
             if shell.frame_save.take().is_some() {
                 frame::SETTINGS_WINDOW.save();
             }
@@ -193,6 +208,13 @@ impl GpuiSettingsModalWindow {
                 cx,
                 |_, _, _| {},
             ));
+        // A field that closes under the caret (a row's Save, Cancel or Escape) takes the keyboard
+        // with it: the window takes it back, so Escape still closes Settings.
+        shell
+            ._subscriptions
+            .push(cx.on_focus_lost(window, |shell: &mut Self, window, cx| {
+                shell.focus_handle.focus(window, cx);
+            }));
         shell._subscriptions.push(cx.observe_window_bounds(
             window,
             |shell: &mut Self, window, cx| {
@@ -218,14 +240,41 @@ impl GpuiSettingsModalWindow {
     }
 
     fn ensure_tab_view(&mut self, tab: SettingsTabId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.contains_key(&tab) || self.draws_devices_page(tab, cx) {
+        if page_is_off(self.store.read(cx), tab) {
+            if self.off_page.is_none() {
+                let store = self.store.clone();
+                self.off_page = Some(cx.new(|cx| OffPage::new(store, cx)));
+            }
             return;
         }
-        let view = settings_tab_view(tab, &self.store, window, cx);
+        // A page whose computer is away is opened once it is back, so it reads it then.
+        if self.tabs.contains_key(&tab)
+            || self.draws_devices_page(tab, cx)
+            || self.waits_for_computer(tab, cx)
+        {
+            return;
+        }
+        let view = if tab == super::air::GENERAL && self.store.read(cx).request().air {
+            let store = self.store.clone();
+            cx.new(|cx| super::air::AirGeneral::new(store, cx)).into()
+        } else {
+            settings_tab_view(tab, &self.store, window, cx)
+        };
         if let Some(subscription) = observe_open_form(&view, cx, Self::schedule_open_forms_save) {
             self._subscriptions.push(subscription);
         }
         self.tabs.insert(tab, view);
+    }
+
+    pub(crate) fn open_tabs(&self) -> impl Iterator<Item = SettingsTabId> + '_ {
+        self.tabs.keys().copied()
+    }
+
+    /// A page with a form not finished yet (a new agent, a custom view) stays: its draft is this
+    /// computer's, and the page is drawn again when its computer is.
+    pub(crate) fn close_tabs(&mut self, tabs: &[SettingsTabId], cx: &App) {
+        self.tabs
+            .retain(|tab, view| !tabs.contains(tab) || settings_tab_open_form(view, cx).is_some());
     }
 
     /// A page with a form notified: save the open forms once its typing settles.
@@ -265,7 +314,12 @@ impl GpuiSettingsModalWindow {
         let prev_tier = self.store.read(cx).active_tab().tier();
         self.ensure_tab_view(tab, window, cx);
         let store = self.store.clone();
-        store.update(cx, |store, cx| store.set_active_tab(tab, cx));
+        store.update(cx, |store, cx| {
+            if tab == SettingsTabId::Hotkeys {
+                store.show_hotkey_category(super::rail::MOST_USED_HOTKEYS, cx);
+            }
+            store.set_active_tab(tab, cx)
+        });
         if self.store.read(cx).active_tab().tier() != prev_tier {
             self.rail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         }
@@ -296,18 +350,42 @@ impl GpuiSettingsModalWindow {
     /// Devices' page comes from the app, outside a preview (the demo and previews draw the Remote
     /// settings page itself).
     fn draws_devices_page(&self, tab: SettingsTabId, cx: &App) -> bool {
-        tab == SettingsTabId::Remote
+        tab.is_devices_page()
             && self.devices_page.is_some()
             && self.store.read(cx).request().preview_state.is_none()
     }
 
-    /// The app opened Devices' page on what was asked (`route_remote`): show it without asking
-    /// the app for its overview again.
-    pub(crate) fn show_devices(&mut self, cx: &mut Context<Self>) {
+    fn page_element(
+        &self,
+        tab: SettingsTabId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        if page_is_off(self.store.read(cx), tab) {
+            return self.off_page.clone().map(|page| page.into_any_element());
+        }
+        match self.devices_page.clone() {
+            Some(devices) if self.draws_devices_page(tab, cx) => self
+                .devices_ready
+                .then(|| devices(tab, window, cx))
+                .flatten(),
+            _ => self
+                .tabs
+                .get(&tab)
+                .cloned()
+                .map(|view| view.into_any_element()),
+        }
+    }
+
+    /// The app shows Devices on `page`, or on what the search words match (`route_remote`): open
+    /// it here without asking the app for it again.
+    pub(crate) fn show_devices(&mut self, page: Option<SettingsTabId>, cx: &mut Context<Self>) {
+        let prev_tier = self.store.read(cx).active_tab().tier();
         let store = self.store.clone();
-        store.update(cx, |store, cx| {
-            store.show_tab_quietly(SettingsTabId::Remote, cx)
-        });
+        store.update(cx, |store, cx| store.show_devices_quietly(page, cx));
+        if self.store.read(cx).active_tab().tier() != prev_tier {
+            self.rail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        }
         cx.notify();
     }
 
@@ -362,13 +440,6 @@ impl GpuiSettingsModalWindow {
     pub(crate) fn receive_system_color(&mut self, key: &str, hex: String, cx: &mut Context<Self>) {
         let store = self.store.clone();
         store.update(cx, |store, cx| {
-            // Ignore an already-open system picker once this override is disabled.
-            if cfg!(target_os = "macos")
-                && key == "workspaceBackgroundColor"
-                && store.bool("terminalShadersEnabled")
-            {
-                return;
-            }
             if store.string(key) != hex {
                 store.update_setting(key, Value::String(hex), cx);
             }
@@ -424,6 +495,13 @@ impl GpuiSettingsModalWindow {
             }
             cx.stop_propagation();
             self.close(window, cx);
+            return;
+        }
+        // Enter and Space press the focused row or button.
+        if matches!(keystroke.key.as_str(), "enter" | "space") {
+            return;
+        }
+        if self.store.read(cx).request().air {
             return;
         }
         // A printable key typed outside every text field goes into the search field.
@@ -510,7 +588,9 @@ impl GpuiSettingsModalWindow {
                                 div()
                                     .id("settings-search-clear")
                                     .role(gpui::Role::Button)
-                                    .aria_label("Clear search")
+                                    .aria_label(crate::app::window::native_modal_kit::tr_text(
+                                        "Clear search",
+                                    ))
                                     .absolute()
                                     .right(px(8.0))
                                     .top(px(3.0))
@@ -557,6 +637,21 @@ fn search_hint_language() -> (ghostex_i18n::Language, Option<String>) {
     (language, ghostex_i18n::installed_version(language))
 }
 
+impl GpuiSettingsModalWindow {
+    /// Shows the app's notices over the page, which moves for none of them: this window covers
+    /// their place in the main window (window/toast/placement.rs).
+    pub(crate) fn show_notices(
+        &mut self,
+        notices: Option<SettingsNotices>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.notices.is_some() || notices.is_some() {
+            self.notices = notices;
+            cx.notify();
+        }
+    }
+}
+
 impl Render for GpuiSettingsModalWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.search_hint_language != search_hint_language() {
@@ -569,12 +664,27 @@ impl Render for GpuiSettingsModalWindow {
             let store = self.store.read(cx);
             (store.palette(), rail_pages(store), store.active_tab())
         };
+        self.settle_computer(active_tab, cx);
         self.ensure_tab_view(active_tab, window, cx);
-        let rail = render_rail(self, &p, pages, active_tab, cx);
+        let page = match self.computer_away_card(&p, active_tab, cx) {
+            Some(card) if self.waits_for_computer(active_tab, cx) => {
+                Some(super::computer_title::away_body(card))
+            }
+            _ => self.page_element(active_tab, window, cx),
+        };
+        let notices = self.notices.as_ref().and_then(|notices| notices());
+        if self.store.read(cx).request().air {
+            return self
+                .render_air(&p, active_tab, page, cx)
+                .children(notices)
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(Self::on_key_down));
+        }
+        let rail = render_rail(self, &p, pages, active_tab, window, cx);
         let search = self.render_search(&p, window, cx);
-        // Extensions that are off whose page or rows the search matches (search_hits.rs), laid out
-        // at the foot of the result pane, aligned with the search field.
-        let hidden_hits = self.render_hidden_search_hits(&p, cx).map(|hits| {
+        let title = self.render_computer_title(&p, active_tab, window, cx);
+        // Aligned with the search field.
+        let beside_results = |hits: AnyElement| {
             h_flex()
                 .w_full()
                 .flex_shrink_0()
@@ -588,17 +698,16 @@ impl Render for GpuiSettingsModalWindow {
                         .px(px(CONTENT_GUTTER))
                         .child(hits),
                 )
-        });
-        let page = match self.devices_page.clone() {
-            Some(devices) if self.draws_devices_page(active_tab, cx) => {
-                self.devices_ready.then(|| devices(window, cx)).flatten()
-            }
-            _ => self
-                .tabs
-                .get(&active_tab)
-                .cloned()
-                .map(|view| view.into_any_element()),
         };
+        // Above the results: the row the search names that is hidden with agents in the terminal.
+        let hidden_row = self
+            .render_hidden_terminal_row(&p, cx)
+            .map(|row| beside_results(row).mt(px(12.0)));
+        // At their foot: extensions that are off whose page or rows the search matches
+        // (search_hits.rs).
+        let hidden_hits = self
+            .render_hidden_search_hits(&p, window, cx)
+            .map(beside_results);
         settings_surface("settings-modal", &p)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -617,9 +726,12 @@ impl Render for GpuiSettingsModalWindow {
                     .min_w_0()
                     .h_full()
                     .child(search)
+                    .children(hidden_row)
+                    .children(title)
                     .child(div().flex_1().min_h_0().w_full().children(page))
                     .children(hidden_hits),
             ))
+            .children(notices)
     }
 }
 
@@ -634,6 +746,7 @@ pub(crate) fn settings_surface(id: &'static str, p: &SettingsPalette) -> gpui::S
         .size_full()
         .overflow_hidden()
         .bg(hsla(p.surface))
+        .child(crate::app::window::menu_press::watch_presses())
         .children(frost)
         .font_family(SETTINGS_FONT)
         .text_size(px(14.0))
@@ -674,6 +787,11 @@ impl ModalCornerClose for GpuiSettingsModalWindow {
         self.close(window, cx);
     }
 
+    /// The simple settings have their own X beside the title.
+    fn shows_corner_close(&self, cx: &App) -> bool {
+        !self.store.read(cx).request().air
+    }
+
     /// A page opened during this visit that holds a form, edit or confirmation not finished yet.
     /// Nothing reads it while Settings closes only on its X (CDXC:Settings 2026-12-05 on `close`).
     fn keeps_open_on_click_away(&self, _window: &Window, cx: &App) -> bool {
@@ -688,7 +806,7 @@ impl ModalCornerClose for GpuiSettingsModalWindow {
 /// CDXC:Settings 2026-12-15 WHY: Escape, the clear button and a letter typed outside the field
 /// change the search with `set_value`, which sends no change event, so forwarding from the
 /// field's event left Devices on its old words: a search cleared that way and typed again stayed
-/// on the Overview tab. Forwarding follows the store's query instead; words that only came along
+/// on the Overview page. Forwarding follows the store's query instead; words that only came along
 /// with a page switch (which carries them itself) are remembered without being sent again.
 fn next_devices_search(last: &mut String, query: &str, draws_devices: bool) -> bool {
     if last == query {

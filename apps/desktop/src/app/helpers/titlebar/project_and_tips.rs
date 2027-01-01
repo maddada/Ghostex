@@ -1,6 +1,8 @@
 use anyhow::Result;
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::model::runtime_state::*;
+use crate::shared_settings;
 
 pub(crate) fn gpui_titlebar_project_selection_from_settings(
     settings: &serde_json::Map<String, serde_json::Value>,

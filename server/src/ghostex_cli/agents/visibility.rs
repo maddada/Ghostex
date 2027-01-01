@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 /// without the roster), or the refusal.
 /// CDXC:AgentLauncher 2026-10-14 DECISION:
 /// User: `ghostex create-agent`, and every other CLI path that starts an agent by id (`run-agent`, `agents create`, `orchestrator start-thread`, `board start-work --agent`), refuses an agent that is turned off in Settings › Agents unless `--allow-hidden` is passed, with a message that names the agent and lists the visible ones to use instead. A test agent ran `create-agent claude`; that built-in was turned off and its command was the user's own wrapper bound to an account with no saved login, so the session never started and sat in the sidebar as an untitled "Claude Session".
-pub(crate) fn require_launchable_agent(
+pub fn require_launchable_agent(
     agent_id: &str,
     allow_hidden: bool,
     flags: &Flags,
@@ -67,7 +67,7 @@ pub(crate) fn require_launchable_agent(
 
 /// `require_launchable_agent` for a computer Ghostex picks itself: the agent must be installed and
 /// signed in there too. A computer on an older Ghostex says neither, and passes.
-pub(crate) fn require_startable_agent(
+pub fn require_startable_agent(
     agent_id: &str,
     allow_hidden: bool,
     flags: &Flags,

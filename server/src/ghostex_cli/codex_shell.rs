@@ -23,7 +23,7 @@ pub(crate) fn in_sandbox_without_network() -> bool {
 
 /// From Codex, a command its rule covers talks to this computer's Ghostex or to a computer saved
 /// in Ghostex, not to an address given with the command.
-pub(super) fn check_address(words: &[String]) -> CliResult<()> {
+pub fn check_address(words: &[String]) -> CliResult<()> {
     if !codex_rule_covers(words) || !run_by_codex() {
         return Ok(());
     }

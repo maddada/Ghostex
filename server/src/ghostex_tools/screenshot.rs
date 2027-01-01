@@ -58,7 +58,7 @@ pub(super) fn scope(project: &Path, out: &str) -> Option<(String, String)> {
         .then(|| (folder.display().to_string(), identity(&metadata)))
 }
 
-pub(crate) fn write(path: &Path, png: &[u8], approved: Option<&str>) -> io::Result<()> {
+pub fn write(path: &Path, png: &[u8], approved: Option<&str>) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

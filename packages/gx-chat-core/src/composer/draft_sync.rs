@@ -30,6 +30,9 @@ pub const DRAFT_PUSH_TIMER: &str = "composer.draftPush";
 /// React pushed after every rendered edit. The phone reaches gxserver through one SSH exec per
 /// call, so a short pause stands in for "every edit" without an exec per keystroke; a blur still
 /// pushes at once.
+///
+/// CDXC:SessionSleep 2026-12-28 WHY:
+/// The first character of a message is pushed without the pause: gxserver starts a sleeping chat's agent when its draft is saved (server/src/session_draft_start.rs), and someone who types a short message without pausing would otherwise send it before that start had begun.
 pub const DRAFT_PUSH_IDLE_MS: f64 = 1_000.0;
 
 /// What the cross-device draft rules remember between events.
@@ -55,9 +58,18 @@ pub struct DraftSyncState {
 /// (`server/src/voice_agent/tools.rs`, `VOICE_DRAFT_CLIENT_ID`).
 pub const VOICE_DRAFT_CLIENT_ID: &str = "gxserver-voice-agent";
 
+/// The `originClientId` of the unsent text of a chat that moved to another project or computer
+/// (`server/src/session_chat_draft_versions.rs`, `MOVED_DRAFT_CLIENT_ID`): it was in this chat's
+/// box before, so an empty box takes it.
+pub const MOVED_DRAFT_CLIENT_ID: &str = "gxserver-chat-move";
+
 /// The `originClientId` of the unsent text gxserver brings along when a closed chat is opened
 /// again (`server/src/session_chat_draft_versions.rs`, `RESTORED_DRAFT_CLIENT_ID`).
 pub const RESTORED_DRAFT_CLIENT_ID: &str = "gxserver-restore";
+
+/// The `originClientId` of a prompt Ghostex prepares for the user to change and send
+/// (`server/src/accounts/reset_asks/plan.rs`, `PREPARED_DRAFT_CLIENT_ID`).
+pub const PREPARED_DRAFT_CLIENT_ID: &str = "gxserver-prepared";
 
 /// `editDraft`: the edit's identity becomes the local version the offer compares against, and the
 /// push waits for typing to pause.
@@ -68,7 +80,10 @@ pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, contex
     if let Ok(parsed) = serde_json::from_value::<DraftVersion>(version.clone()) {
         state.composer.version = Some(parsed);
     }
-    if !state.composer.boot_read || !state.composer.transport.set_draft {
+    if !state.composer.boot_read
+        || !state.composer.transport.set_draft
+        || crate::composer::page_box::is_page_box(state)
+    {
         return;
     }
     // Text that looks like a key is never saved as a draft (`keeps_out_of_drafts`).
@@ -76,11 +91,17 @@ pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, contex
         cancel_pending_push(state);
         return;
     }
+    // The first character goes at once: gxserver starts a sleeping chat on it. Not while a send is
+    // on its way, whose own save would swallow it (`push_after_pause`).
+    let begins = state.composer.text.trim().is_empty()
+        && !text.trim().is_empty()
+        && state.composer.submitting.is_none();
     state.composer.draft_sync.pending_push = Some((text.to_string(), version.clone()));
-    state
-        .core
-        .timers
-        .arm(DRAFT_PUSH_TIMER, context.now_ms, DRAFT_PUSH_IDLE_MS);
+    state.core.timers.arm(
+        DRAFT_PUSH_TIMER,
+        context.now_ms,
+        if begins { 0.0 } else { DRAFT_PUSH_IDLE_MS },
+    );
 }
 
 /// Whether `text` stays out of the draft gxserver keeps (for other devices and its Recovered list,
@@ -92,6 +113,30 @@ pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, contex
 /// A key pasted into the chat box by mistake was saved as the session's draft a second after typing paused, before the warning at Send (`secret_like.rs`) could stop it, so it reached gxserver, every other device's draft offer and the local recovery records. While the text holds a key, or a piece of one left while it is deleted, it is not saved to gxserver; a masked copy is not saved there either, because gxserver keeps each draft revision's text and refuses a send (and files a conflict in Recovered with the new text) when that revision is saved again with different text. A Send the user confirms carries the text itself.
 pub fn keeps_out_of_drafts(text: &str) -> bool {
     crate::composer::secret_like::has_key_fragment(text)
+}
+
+/// The chat's computer takes drafts again after a time over a link that doesn't carry them: what
+/// was typed meanwhile is pushed after the usual pause. `true` when there is something to push.
+pub fn carried_again(state: &mut ChatState, now_ms: f64) -> bool {
+    let text = state.composer.text.clone();
+    let version = state.composer.version.as_ref();
+    let Some(version) = version.and_then(|version| serde_json::to_value(version).ok()) else {
+        return false;
+    };
+    if text.trim().is_empty()
+        || !state.composer.boot_read
+        || crate::composer::page_box::is_page_box(state)
+        || keeps_out_of_drafts(&text)
+        || already_synced(state, &version)
+    {
+        return false;
+    }
+    state.composer.draft_sync.pending_push = Some((text, version));
+    state
+        .core
+        .timers
+        .arm(DRAFT_PUSH_TIMER, now_ms, DRAFT_PUSH_IDLE_MS);
+    true
 }
 
 /// Drops the push waiting for the pause: a blur save, a send or a handoff carries the text itself.
@@ -172,7 +217,8 @@ fn already_synced(state: &ChatState, version: &Value) -> bool {
 fn offer_synced_draft(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     // Before the boot read the client id and the local draft identity are unknown, so every draft
     // would look foreign. The revision is left unseen, so the rule runs once the read lands.
-    if !state.composer.boot_read {
+    // The chat's own saved draft is not a page box's.
+    if !state.composer.boot_read || crate::composer::page_box::is_page_box(state) {
         return Vec::new();
     }
     let revision = state.session.synced_draft_revision;
@@ -282,7 +328,7 @@ fn clear_sent_elsewhere(
     ])
 }
 
-/// A draft the voice agent wrote, or the text a restored chat was closed with, goes into the field, under its identity, when that loses nothing
+/// A draft the voice agent wrote, a prompt Ghostex prepared, one that moved here with its chat, or the text a restored chat was closed with, goes into the field, under its identity, when that loses nothing
 /// typed here: the field is empty, the draft starts with what it holds (the agent added to it), or
 /// it holds exactly the draft gxserver had before (the user told the agent to replace it, and
 /// gxserver keeps the old text in Recovered). Anything else falls through to the offer bar.
@@ -296,8 +342,14 @@ fn adopt_gxserver_draft(
     incoming: &SyncedDraft,
     previous_content: Option<String>,
 ) -> Option<Vec<Effect>> {
-    let by_gxserver = [VOICE_DRAFT_CLIENT_ID, RESTORED_DRAFT_CLIENT_ID]
-        .contains(&incoming.origin_client_id.as_str());
+    let moved = incoming.origin_client_id == MOVED_DRAFT_CLIENT_ID;
+    let by_gxserver = [
+        VOICE_DRAFT_CLIENT_ID,
+        MOVED_DRAFT_CLIENT_ID,
+        RESTORED_DRAFT_CLIENT_ID,
+        PREPARED_DRAFT_CLIENT_ID,
+    ]
+    .contains(&incoming.origin_client_id.as_str());
     if !by_gxserver || incoming.parked == Some(true) {
         return None;
     }
@@ -317,8 +369,9 @@ fn adopt_gxserver_draft(
         return None;
     }
     let loses_nothing = current.trim().is_empty()
-        || incoming.content.starts_with(&current)
-        || previous_content.as_deref() == Some(current.as_str());
+        || !moved
+            && (incoming.content.starts_with(&current)
+                || previous_content.as_deref() == Some(current.as_str()));
     if !loses_nothing {
         return None;
     }

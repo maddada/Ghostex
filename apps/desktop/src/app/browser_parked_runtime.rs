@@ -203,6 +203,20 @@ impl GhostexGpuiApp {
                     can_go_back,
                     can_go_forward,
                 ) {
+                    self.update_parked_window_page_visibility(cx);
+                    cx.notify();
+                }
+            }
+            cef::BrowserPageMetadataEvent::SoundChanged(sounding) => {
+                let parked_tabs = self.parked_browser_tabs_by_project.get_mut(project_id);
+                if parked_tabs.is_some_and(|tabs| tabs.record_page_sound(tab_id, sounding)) {
+                    cx.notify();
+                }
+            }
+            cef::BrowserPageMetadataEvent::Crashed { out_of_memory } => {
+                let parked_tabs = self.parked_browser_tabs_by_project.get_mut(project_id);
+                if parked_tabs.is_some_and(|tabs| tabs.record_page_crash(tab_id, out_of_memory)) {
+                    self.update_parked_window_page_visibility(cx);
                     cx.notify();
                 }
             }
@@ -487,8 +501,8 @@ impl GhostexGpuiApp {
         let window_size = window.bounds().size;
         let workspace_width = crate::app::model::command_pane_workspace_width(
             window,
-            self.sidebar_width,
-            self.sidebar_layout_collapsed(),
+            self.sidebar_extent_at_rest(),
+            self.sidebar_rail_width(),
         );
         let (x, width) = background_browser_page_columns(
             window_size.width.as_f32(),
@@ -807,6 +821,10 @@ impl GhostexGpuiApp {
         let Some(parked_tabs) = self.parked_browser_tabs_by_project.get_mut(project_id) else {
             return;
         };
+        if let Some(tab) = parked_tabs.tab(tab_id) {
+            self.browser_closed_tabs
+                .remember(Some(project_id), tab, &drawn_order);
+        }
         if !parked_tabs.close_tab(tab_id, active_profile_id, &drawn_order) {
             return;
         }

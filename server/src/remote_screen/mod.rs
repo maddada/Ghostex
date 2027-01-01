@@ -12,6 +12,7 @@ mod lock;
 pub(crate) mod mic;
 mod permissions;
 mod proxy;
+mod report;
 pub(crate) mod snapshot;
 mod state_machine;
 mod switch;
@@ -23,12 +24,15 @@ pub(crate) use endpoint::{
     REMOTE_SCREEN_ENDPOINTS,
 };
 pub(crate) use gate::remote_screen_enabled;
-pub(crate) use helper::{helper_opens_displays_by_id, helper_supports_fn_key};
+pub(crate) use helper::{
+    helper_opens_displays_by_id, helper_supports_fn_key, trail as helper_trail,
+};
 #[cfg(target_os = "linux")]
 pub(crate) use lock::is_screen_locked;
 pub(crate) use proxy::handle_remote_screen_proxy;
-pub(crate) use switch::{dispatch as remote_screen_switch, REMOTE_SCREEN_SWITCH_ENDPOINT};
-pub(crate) use watch::{note_settings_changed, start_remote_screen_watch};
+pub(crate) use switch::dispatch as remote_screen_switch;
+pub use switch::REMOTE_SCREEN_SWITCH_ENDPOINT;
+pub(crate) use watch::{helper_download_changed, note_settings_changed, start_remote_screen_watch};
 
 /// A device was removed from this computer: its saved Allow goes and its open screen closes now.
 pub(crate) fn forget_device(paths: &crate::paths::GxserverPaths, device_id: &str) {
@@ -36,6 +40,13 @@ pub(crate) fn forget_device(paths: &crate::paths::GxserverPaths, device_id: &str
         eprintln!("[gxserver] could not remove a device's Remote screen access: {error}");
     }
     helper::kick_device(device_id);
+}
+
+/// How many of its two permissions GhostexScreen lacked when it was last asked. Never asks it.
+pub(crate) fn permissions_known_missing() -> Option<usize> {
+    let now = permissions::cached()?;
+    let given = [now.screen_recording, now.accessibility];
+    Some(given.iter().filter(|given| !**given).count())
 }
 
 /// Whether somebody uses this computer's screen from another device now (an agent's own screenshots

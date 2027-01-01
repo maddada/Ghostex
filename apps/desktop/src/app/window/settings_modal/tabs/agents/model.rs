@@ -6,6 +6,7 @@
 //! CDXC:AgentProviders 2026-09-28 SEE-ALSO:
 //! Ported from packages/shared/sidebar-agents.ts (deleted 2026-10-01) (`getDefaultSidebarAgentById` / `ByIcon`), packages/shared/sidebar-agent-accept-all.ts (deleted 2026-10-01) (`resolveAgentAcceptAllSpec`), packages/shared/session-chat-agents.ts (`resolveSessionChatTranscriptAgent`), packages/shared/ghostex-settings/option-tables.ts (deleted 2026-10-01) (`getPreferredAgentInterfaceOverrideOptions`), packages/shared/ghostex-settings/session-title-generation.ts (deleted 2026-10-01) (`getSessionTitleGenerationCommandPreview`) and packages/core-ui/settings-modal/drag-data.ts (deleted 2026-10-01); the data tables come from the generated catalog, so only this logic must follow those files.
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
+use ghostex_settings_catalog::permission_level::PermissionLevel;
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -16,8 +17,13 @@ pub(in super::super) struct AgentButton {
     pub(in super::super) agent_id: String,
     pub(in super::super) name: String,
     pub(in super::super) command: Option<String>,
-    pub(super) icon: Option<String>,
-    pub(super) accept_all_mode: Option<String>,
+    pub(in super::super) icon: Option<String>,
+    pub(in super::super) accept_all_mode: Option<String>,
+    /// The level its new chats get whatever the computer's is, as gxserver counts its mode and its
+    /// command (server/src/agents/permission_level.rs).
+    pub(in super::super) permission_level: Option<PermissionLevel>,
+    /// Without one: the level its new chats get where a stricter one is set.
+    pub(in super::super) least_permission_level: Option<PermissionLevel>,
     /// The agent is on: it shows in the launcher, the New Thread picker and the phone.
     pub(super) enabled: bool,
     /// A built-in agent (no Delete, only off).
@@ -30,6 +36,8 @@ pub(in super::super) struct AgentButton {
     /// Turned on from another computer by settings sync (that computer's name), while it isn't used
     /// here yet: a missing CLI reads "Not installed here".
     pub(super) synced_from: Option<String>,
+    /// gxserver's `terminalOnly`: the agent has no chat of its own.
+    pub(in super::super) terminal_only: bool,
 }
 
 impl AgentButton {
@@ -37,7 +45,7 @@ impl AgentButton {
         self.last_used_at.is_some()
     }
 
-    /// The row lives in the list (on, used before, or the user's own) rather than in More agents.
+    /// The row lives in the list (on, used before, or the user's own) rather than under Add an agent.
     pub(super) fn listed(&self) -> bool {
         self.enabled || self.used_before() || !self.is_default
     }
@@ -55,6 +63,10 @@ fn agent_button(agent: &Value, enabled: bool) -> Option<AgentButton> {
         command: text(agent, "command"),
         icon: text(agent, "icon").filter(|icon| !icon.is_empty()),
         accept_all_mode: text(agent, "acceptAllMode"),
+        permission_level: text(agent, "permissionLevel")
+            .and_then(|level| PermissionLevel::parse(&level)),
+        least_permission_level: text(agent, "leastPermissionLevel")
+            .and_then(|level| PermissionLevel::parse(&level)),
         enabled: agent
             .get("enabled")
             .and_then(Value::as_bool)
@@ -64,6 +76,7 @@ fn agent_button(agent: &Value, enabled: bool) -> Option<AgentButton> {
         default_name: text(agent, "defaultName"),
         default_command: text(agent, "defaultCommand"),
         synced_from: text(agent, "syncedFrom").filter(|from| !from.is_empty()),
+        terminal_only: agent.get("terminalOnly").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -84,6 +97,51 @@ pub(in super::super) fn agents_from_hud(hud: Option<&Value>) -> Vec<AgentButton>
         .unwrap_or_default()
 }
 
+/// Every agent as the app knows it before gxserver's list is there: the ones that are on, in their
+/// order, then each built-in agent that isn't. Only the list says which of those were used before,
+/// and the user's own ones that are off.
+pub(super) fn agents_known_first(hud: Option<&Value>) -> Vec<AgentButton> {
+    // `terminalOnly` (server/src/agents/terminal_only.rs). fx and Claude (cloud) only run as a chat.
+    let terminal_only = |agent_id: &str| {
+        !matches!(agent_id, "fx" | "claude-cloud")
+            && ghostex_settings_catalog::native_agent(agent_id).is_none()
+    };
+    let mut agents = agents_from_hud(hud);
+    for agent in agents.iter_mut().filter(|agent| agent.is_default) {
+        agent.terminal_only = terminal_only(&agent.agent_id);
+        if let Some(default) = default_agent_by_id(&agent.agent_id) {
+            agent.default_name = Some(default.name.clone());
+            agent.default_command = Some(default.command.clone());
+        }
+    }
+    for default in default_agents() {
+        if agents
+            .iter()
+            .any(|agent| agent.agent_id == default.agent_id)
+        {
+            continue;
+        }
+        agents.push(AgentButton {
+            agent_id: default.agent_id.clone(),
+            name: default.name.clone(),
+            command: Some(default.command.clone()),
+            icon: Some(default.icon.clone()).filter(|icon| !icon.is_empty()),
+            accept_all_mode: None,
+            enabled: false,
+            is_default: true,
+            last_used_at: None,
+            default_name: Some(default.name.clone()),
+            default_command: Some(default.command.clone()),
+            synced_from: None,
+            terminal_only: terminal_only(&default.agent_id),
+            // Only the list says these.
+            permission_level: None,
+            least_permission_level: None,
+        });
+    }
+    agents
+}
+
 /// The `agentRoster` of a `readSidebarHud { includeAgentRoster }` answer: every agent, on and
 /// off, in the shared order. `None` from a gxserver that predates it.
 pub(super) fn roster_from_hud_answer(answer: &Value) -> Option<Vec<AgentButton>> {
@@ -101,20 +159,28 @@ pub(super) fn roster_from_hud_answer(answer: &Value) -> Option<Vec<AgentButton>>
 /// "3 weeks ago" for a session time (RFC 3339).
 pub(super) fn last_used_label(at: &str) -> String {
     let Ok(time) = chrono::DateTime::parse_from_rfc3339(at) else {
-        return "Used before".to_string();
+        return ghostex_i18n::tr("Used before").to_string();
     };
     let days = (chrono::Utc::now() - time.with_timezone(&chrono::Utc))
         .num_days()
         .max(0);
-    let ago = match days {
-        0 => return "Last used today".to_string(),
-        1 => return "Last used yesterday".to_string(),
-        2..=13 => format!("{days} days"),
-        14..=59 => format!("{} weeks", days / 7),
-        60..=364 => format!("{} months", days / 30),
-        _ => return "Last used over a year ago".to_string(),
-    };
-    format!("Last used {ago} ago")
+    match days {
+        0 => ghostex_i18n::tr("Last used today").to_string(),
+        1 => ghostex_i18n::tr("Last used yesterday").to_string(),
+        2..=13 => ghostex_i18n::tr_args(
+            "Last used {count} days ago",
+            &[("count", &days.to_string())],
+        ),
+        14..=59 => ghostex_i18n::tr_args(
+            "Last used {count} weeks ago",
+            &[("count", &(days / 7).to_string())],
+        ),
+        60..=364 => ghostex_i18n::tr_args(
+            "Last used {count} months ago",
+            &[("count", &(days / 30).to_string())],
+        ),
+        _ => ghostex_i18n::tr("Last used over a year ago").to_string(),
+    }
 }
 
 /// One entry of `DEFAULT_SIDEBAR_AGENTS`.
@@ -180,12 +246,25 @@ pub(super) fn default_agent_by_icon(icon: Option<&str>) -> Option<&'static Defau
     default_agents().iter().find(|agent| agent.icon == icon)
 }
 
+/// The built-in agent whose CLI `agent_id` runs: itself, except Neon Hub, which runs OpenCode's.
+pub(super) fn cli_agent_of(agent_id: &str) -> &str {
+    ghostex_gx_protocol::agent_presets::preset_agent_family(agent_id).unwrap_or(agent_id)
+}
+
+/// The key of an agent's own default model and effort in the settings maps.
+pub(super) fn default_model_key(agent: &AgentButton) -> &str {
+    let id_or_icon = if ghostex_gx_protocol::agent_presets::is_neon_hub(&agent.agent_id) {
+        &agent.agent_id
+    } else {
+        agent.icon.as_deref().unwrap_or(&agent.agent_id)
+    };
+    ghostex_gx_chat_core::menus::catalog::canonical_model_family(id_or_icon)
+}
+
 /// The hook row of a roster agent: hooks are per CLI, so a launcher resolves to its default agent
 /// through its icon, the mapping session creation uses (CDXC:AgentHooks 2026-08-28).
 pub(super) fn hook_agent_id(agent: &AgentButton) -> Option<String> {
-    let default_id = default_agent_by_icon(agent.icon.as_deref())?
-        .agent_id
-        .clone();
+    let default_id = cli_agent_of(&default_agent_by_icon(agent.icon.as_deref())?.agent_id);
     hook_supported_agents()
         .iter()
         .find(|entry| entry.agent_id == default_id)
@@ -200,72 +279,77 @@ fn accept_all_spec_is_set(agent_id: &str) -> bool {
 }
 
 /// `supportsAgentAcceptAll(agentId, icon)` (`resolveAgentAcceptAllSpec(..) !== undefined`).
-pub(super) fn supports_accept_all(agent_id: &str, icon: Option<&str>) -> bool {
+pub(in super::super) fn supports_accept_all(agent_id: &str, icon: Option<&str>) -> bool {
     if let Some(default_agent) = default_agent_by_id(agent_id)
-        && accept_all_spec_is_set(&default_agent.agent_id)
+        && accept_all_spec_is_set(cli_agent_of(&default_agent.agent_id))
     {
         return true;
     }
-    default_agent_by_icon(icon).is_some_and(|agent| accept_all_spec_is_set(&agent.agent_id))
+    default_agent_by_icon(icon)
+        .is_some_and(|agent| accept_all_spec_is_set(cli_agent_of(&agent.agent_id)))
 }
 
-/// Per-agent Permission mode options (with muted descriptions). Claude Code, Codex and Antigravity
-/// offer Auto in addition to Use app default, Keep default, and Full permissions.
+/// What an agent may do without asking, in the words of Settings > Agent Permissions: the same
+/// answer as every agent (`every_agent`), or its own. Only Claude Code, Codex and Antigravity have
+/// a mode of their own that asks for risky things.
+///
+/// CDXC:Settings 2026-12-28 DECISION:
+/// User, on the Agents page layouts ("Inside the open agent, in other words than on the Agent
+/// Permissions page"), picked layout A, whose rows read Ask for everything, Ask for risky things
+/// and Skip permissions, with grey for "same as for every agent". They replace Use app default,
+/// Keep default, Auto and Full permissions; the saved values stay the same.
 pub(super) fn permission_mode_options(
     agent_id: &str,
     icon: Option<&str>,
+    every_agent: &str,
 ) -> Vec<(SettingOption, Option<String>)> {
+    use ghostex_settings_catalog::permission_level::PermissionLevel;
     let family = auto_permission_family(agent_id, icon);
-    let keep_default_desc = match family {
-        Some("claude") => "Uses Claude's own permissions.defaultMode setting.",
-        Some("codex") => "Uses Codex's own config.toml approval policy and sandbox.",
-        _ => "Keeps this agent's default approval mode.",
+    let option = |label: &str, value: &str, note: String| {
+        (
+            SettingOption {
+                label: label.to_string(),
+                value: value.to_string(),
+            },
+            Some(note),
+        )
     };
     let mut options = vec![
-        (
-            SettingOption {
-                label: "Use app default".to_string(),
-                value: "inherit".to_string(),
-            },
-            Some("Follows Settings > Agents > Agent approvals.".to_string()),
+        option(
+            "Same for every agent",
+            "inherit",
+            ghostex_i18n::tr_args(
+                "{level} now. Set it on Settings > Agent Permissions.",
+                &[("level", &ghostex_i18n::tr(every_agent))],
+            ),
         ),
-        (
-            SettingOption {
-                label: "Keep default".to_string(),
-                value: "disabled".to_string(),
-            },
-            Some(keep_default_desc.to_string()),
+        option(
+            PermissionLevel::AskEverything.label(),
+            "disabled",
+            match family {
+                Some("claude") => "Claude asks as its own permissions.defaultMode says.",
+                Some("codex") => "Codex asks as its own config.toml says.",
+                _ => "The agent asks the way it does by itself.",
+            }
+            .to_string(),
         ),
     ];
-    if let Some(auto_desc) = match family {
-        Some("claude") => {
-            Some("Starts new sessions in Claude Auto mode (Native and Terminal-based).")
-        }
-        Some("codex") => Some(
-            "Approve for me (on-request with auto review in Native; --approve-for-me in Terminal-based).",
-        ),
-        Some("antigravity") => {
-            Some("Starts new sessions in Antigravity Auto mode (Native and Terminal-based).")
-        }
+    if let Some(note) = match family {
+        Some("claude") => Some("Claude's Auto mode: it asks before risky steps."),
+        Some("codex") => Some("Codex's Approve for me: a second look at each risky step."),
+        Some("antigravity") => Some("Antigravity's Auto mode: it asks before risky steps."),
         _ => None,
     } {
-        options.push((
-            SettingOption {
-                label: "Auto".to_string(),
-                value: "auto".to_string(),
-            },
-            Some(auto_desc.to_string()),
+        options.push(option(
+            PermissionLevel::AskRisky.label(),
+            "auto",
+            note.to_string(),
         ));
     }
-    options.push((
-        SettingOption {
-            label: "Full permissions".to_string(),
-            value: "enabled".to_string(),
-        },
-        Some(
-            "The agent won't ask for permission before edits or commands. At your own risk."
-                .to_string(),
-        ),
+    options.push(option(
+        PermissionLevel::SkipPermissions.label(),
+        "enabled",
+        "The agent never asks before it edits or runs something. At your own risk.".to_string(),
     ));
     options
 }
@@ -302,7 +386,7 @@ pub(super) fn non_cli_mode_family(agent_id: &str, icon: Option<&str>) -> Option<
         "antigravity" | "antigravity-cli" | "agy" => Some("antigravity"),
         "claude" | "claude-code" => Some("claude"),
         "codex" | "codex-cli" => Some("codex"),
-        "opencode" | "opencode-cli" => Some("opencode"),
+        "opencode" | "opencode-cli" | "neon-hub" | "neon" => Some("opencode"),
         "grok" | "grok-build" => Some("grok"),
         "hermes" | "hermes-agent" => Some("hermes"),
         "pi" | "pi-agent" => Some("pi"),
@@ -315,17 +399,34 @@ pub(super) fn non_cli_mode_family(agent_id: &str, icon: Option<&str>) -> Option<
 }
 
 /// The two choices for Settings > Agents > Session mode (`agentSessionMode`).
-pub(super) fn session_mode_options() -> Vec<SettingOption> {
-    vec![
-        SettingOption {
-            label: "Terminal-based".to_string(),
-            value: "agent-cli".to_string(),
-        },
-        SettingOption {
-            label: "Native".to_string(),
-            value: "non-cli".to_string(),
-        },
+///
+/// CDXC:Settings 2026-12-28 DECISION in roster.rs: the picked drawing calls the row "Runs as" and
+/// Native "Normal chat". The chat's own menu still says Native and Terminal-based, so each choice
+/// names its word there.
+pub(super) fn session_mode_options() -> Vec<(SettingOption, Option<String>)> {
+    [
+        (
+            "Normal chat",
+            "non-cli",
+            "Native: Ghostex talks to the agent directly. Best for most people.",
+        ),
+        (
+            "In the terminal",
+            "agent-cli",
+            "Terminal-based: runs the agent's own CLI with all its options.",
+        ),
     ]
+    .into_iter()
+    .map(|(label, value, note)| {
+        (
+            SettingOption {
+                label: label.to_string(),
+                value: value.to_string(),
+            },
+            Some(note.to_string()),
+        )
+    })
+    .collect()
 }
 
 /// `getPreferredAgentInterfaceOverrideOptions(global)`: Inherit (the global choice's label), then
@@ -339,7 +440,7 @@ pub(super) fn preferred_interface_override_options(global: &str) -> Vec<SettingO
         .map(|option| option.label.clone())
         .unwrap_or_else(|| global.to_string());
     let mut all = vec![SettingOption {
-        label: format!("Inherit ({inherited})"),
+        label: ghostex_i18n::tr_args("Inherit ({inherited})", &[("inherited", &inherited)]),
         value: inherit_value(),
     }];
     all.extend(options);

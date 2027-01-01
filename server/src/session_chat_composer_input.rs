@@ -189,6 +189,35 @@ fn is_claude_light_theme_hint(style: &Style) -> bool {
     style.foreground_rgb == Some([95, 95, 95]) || matches!(style.foreground_index, Some(8 | 240))
 }
 
+/// Claude's example (`Try "refactor <filepath>"`) alone in its input box, drawn wholly in one
+/// colour of its own.
+///
+/// CDXC:AgentScreenDetection 2026-12-26 WHY:
+/// GitHub #2347: the example takes the theme's `inactive` colour, which a custom theme
+/// (`~/.claude/themes/*.json`) sets to anything, so the known greys above missed it: with
+/// `inactive` at #8a6f3c on a light base Claude Code 2.1.358 draws it as RGB 138,111,60 (256-colour
+/// 137 without truecolor), and every first send to a fresh Claude failed with composerNotCleared
+/// and restarted it. A typed draft keeps the terminal's default colour whatever the theme says, so
+/// both the words and one explicit colour are required, and the same words typed by the user stay a
+/// draft. With `NO_COLOR` the example has no colour either and cannot be told from a draft; it
+/// stays one, because reading a draft as empty would write over it.
+fn is_claude_example_hint(text: &str, body: &[&(char, Style)]) -> bool {
+    let example = text
+        .strip_prefix("Try \"")
+        .and_then(|rest| rest.strip_suffix('"'))
+        .is_some_and(|words| !words.trim().is_empty() && !words.contains(['"', '\n']));
+    // The cursor may sit on the first character, inverted.
+    let mut drawn = body
+        .iter()
+        .enumerate()
+        .filter(|(index, (_, style))| !(*index == 0 && style.inverse))
+        .map(|(_, (_, style))| (style.foreground_index, style.foreground_rgb));
+    let Some(colour) = drawn.next() else {
+        return false;
+    };
+    example && colour != (None, None) && drawn.all(|other| other == colour)
+}
+
 /// One row of Antigravity's active-items list: a status glyph, the task's start time in brackets,
 /// then its command and state.
 fn is_antigravity_active_item(line: &str) -> bool {
@@ -1054,6 +1083,9 @@ pub fn session_chat_composer_input(agent: &str, screen: &str) -> Option<SessionC
                     && body.len() > 1)
         })
         && !text.to_lowercase().contains("[paste"))
+        || (matches!(agent, "claude" | "openclaude")
+            && !shell_mode
+            && is_claude_example_hint(&text, &body))
         || (agent == "antigravity" && is_antigravity_mode_hint(&text, &body))
         || (agent == "command-code" && COMMANDCODE_PLACEHOLDERS.contains(&text.as_str()));
     let mut input = SessionChatComposerInput {
@@ -1139,6 +1171,55 @@ mod claude_status_line_tests {
             claude_composer_draft(&screen(&["❯ first line", "  second line", "  ```"])).as_deref(),
             Some("first line second line ```")
         );
+    }
+}
+
+#[cfg(test)]
+mod claude_example_hint_tests {
+    use super::*;
+
+    /// Claude Code 2.1.358's input box, as zmx's styled capture serializes its row.
+    fn input(row: &str) -> SessionChatComposerInput {
+        let rule = "─".repeat(80);
+        let screen =
+            format!("{rule}\n❯\u{a0}{row}\n{rule}\n  ⏵⏵ auto mode on (shift+tab to cycle)");
+        session_chat_composer_input("claude", &screen).unwrap()
+    }
+
+    #[test]
+    fn the_example_is_no_draft_in_any_theme_colour() {
+        for row in [
+            // Custom themes: `inactive` #8a6f3c, with and without truecolor.
+            "\u{1b}[0m\u{1b}[38;2;138;111;60mTry \"write a test for <filepath>\"\u{1b}[0m",
+            "\u{1b}[0m\u{1b}[38;5;137mTry \"fix lint errors\"\u{1b}[0m",
+            "\u{1b}[0m\u{1b}[38;2;138;111;60mTry \"create a util logging.py that…\"\u{1b}[0m",
+            // The cursor on its first character.
+            "\u{1b}[7mT\u{1b}[0m\u{1b}[38;2;138;111;60mry \"fix lint errors\"\u{1b}[0m",
+            // The built-in themes.
+            "\u{1b}[0m\u{1b}[38;2;95;95;95mTry \"fix lint errors\"\u{1b}[0m",
+            "\u{1b}[0m\u{1b}[2mTry \"fix lint errors\"\u{1b}[0m",
+        ] {
+            assert!(input(row).is_empty(), "{row:?}");
+        }
+    }
+
+    #[test]
+    fn a_draft_stays_a_draft() {
+        for row in [
+            // Typed text, and the example under NO_COLOR, have no colour of their own.
+            "Try \"fix lint errors\"",
+            "\u{1b}[7mT\u{1b}[0mry \"fix lint errors\"",
+            // More than the example, or only part of it, in the colour.
+            "\u{1b}[38;2;138;111;60mTry \"fix lint errors\"\u{1b}[0m please",
+            "Try \u{1b}[38;2;138;111;60m\"fix lint errors\"\u{1b}[0m",
+            "\u{1b}[38;2;138;111;60mTry \"fix\u{1b}[38;2;1;2;3m lint errors\"\u{1b}[0m",
+            // Another coloured input: a slash command, a sentence that only starts the same.
+            "\u{1b}[38;2;87;105;247m/compact\u{1b}[0m",
+            "\u{1b}[38;2;138;111;60mTry \"this\" and \"that\"\u{1b}[0m",
+            "\u{1b}[38;2;138;111;60mTry harder\u{1b}[0m",
+        ] {
+            assert!(!input(row).is_empty(), "{row:?}");
+        }
     }
 }
 

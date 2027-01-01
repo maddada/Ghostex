@@ -612,6 +612,9 @@ async fn push_token_store_never_exposes_tokens() {
         "request log is off: {log}"
     );
 
+    // The process keeps connections to one database, so a test beside this one that opens its own
+    // closes ours, and SQLite then deletes the -wal and -shm files in the middle of the scan.
+    let _open = open_gxserver_database(&state.paths).expect("database");
     // Only the private store file may hold a token, and only the current ones.
     let store = store_file(&state);
     let mut pending = vec![temp.path().to_path_buf()];
@@ -622,7 +625,9 @@ async fn push_token_store_never_exposes_tokens() {
             }
             continue;
         }
-        let text = String::from_utf8_lossy(&fs::read(&path).expect("read file")).into_owned();
+        let bytes =
+            fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         if path == store {
             assert!(
                 !text.contains(TOKEN_A),

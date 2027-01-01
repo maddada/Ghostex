@@ -1,7 +1,13 @@
 //! Moving the chat's open child windows after the pane they cover or anchor to moved.
 
-use super::state::NativeChatView;
+use super::state::{NativeChatEvent, NativeChatView};
+use crate::app::native_sidebar::status::OptimisticSidebarPings;
 use gpui::{Bounds, Context, Pixels};
+use std::time::Duration;
+
+/// How long a chat that is shown again waits for what it missed, so its first picture has it. With
+/// nothing missed there is no wait to speak of.
+const SHOWN_AGAIN_WAIT: Duration = Duration::from_millis(16);
 
 /// The chat's card when one of its windows (a menu, a preview, a dialog) did not open.
 ///
@@ -40,6 +46,7 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-09-24 DECISION:
     /// User: nothing the chat pops up may stay on screen once the user switches to another session, and a modal the session still owns (the image preview, the rewind confirmation and its "could not be rewound" message, Save as Markdown, the context editor, the maximized composer) comes back when the user returns to that session, sized to the pane it is in by then. Menus, the `@` list and the floating pills are dismissed for good instead, because reopening a dropdown nobody asked for would be its own surprise. This supersedes the 2026-09-19 decision, which took the image preview and the model picker down without bringing them back.
     pub(crate) fn dismiss_windows_for_hidden_pane(&mut self, cx: &mut Context<Self>) {
+        self.pictured = false;
         if self.pane_hidden {
             return;
         }
@@ -65,8 +72,32 @@ impl NativeChatView {
             return;
         }
         self.pane_hidden = false;
+        self.came_back();
         self.cancel_hidden_image_trim();
         self.sync_pane_modal_windows(cx);
+        // A form that came while another chat was in front.
+        self.sync_resource_card(cx);
+    }
+
+    /// Stops or restarts this view's document (the runtime's `set_paused`).
+    ///
+    /// CDXC:SessionStatus 2026-12-25 WHY:
+    /// A chat's own count of open questions goes before gxserver's in the sidebar, so an answer sent in it clears the pink dot in the same frame. A paused chat no longer hears of answers given elsewhere: one answered from the Inbox or Catch up kept its dot until the chat was opened, in Flow from the moment it left the screen, in Classic after its 20 seconds. So a paused chat reports no count, and gxserver's holds.
+    pub(crate) fn set_document_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        let was_paused = std::mem::replace(&mut self.document_paused, paused);
+        if let Some(runtime) = &self.runtime {
+            if was_paused && !paused {
+                runtime.resume_within(SHOWN_AGAIN_WAIT);
+                self.pump(cx);
+            } else {
+                runtime.set_paused(paused);
+            }
+        }
+        let view = cx.weak_entity();
+        let session = &self.config.sidebar_session_id;
+        if paused && OptimisticSidebarPings::forget(session, &view, cx) {
+            cx.emit(NativeChatEvent::WorkButton);
+        }
     }
 
     fn sync_pane_modal_windows(&mut self, cx: &mut Context<Self>) {
@@ -98,7 +129,15 @@ impl NativeChatView {
     /// The floating sessions panel draws the chat in a window of its own and closes it when it goes away, and the chat's owned modals are restored when the pane is next shown, which comes before the chat is drawn in the window that shows it now. Opening them then read the closed panel window's frame, and GPUI's "window not found" landed in the chat's error banner and stayed there. A modal owed to a pane whose window is gone therefore waits for the pane's next draw, which names the window it belongs to, and opens once that draw has measured the pane there.
     pub(super) fn note_drawn_in(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         self.drawn_native_view = window_native_view(window);
+        #[cfg(not(ghostex_web))]
+        {
+            self.drawn_page_parent = crate::app::helpers::cef_parent_native_view(window).ok();
+        }
         self.drawn_window_size = window.viewport_size();
+        #[cfg(not(ghostex_web))]
+        if self.main_window != Some(window.window_handle()) {
+            self.watch_window_cover(window, cx);
+        }
         let window = window.window_handle();
         if self.main_window.replace(window) == Some(window) || self.pane_hidden {
             return;
@@ -112,6 +151,31 @@ impl NativeChatView {
                 cx.notify();
             });
         });
+    }
+
+    /// Follows whether the window the chat is drawn in is minimized or fully covered, so its core
+    /// holds the reads that start git while nobody can see their answers (gx-chat-core
+    /// `session::timers::held_while_covered`).
+    #[cfg(not(ghostex_web))]
+    fn watch_window_cover(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let chat = cx.weak_entity();
+        self.window_visibility =
+            Some(window.observe_window_visibility(move |visibility, _, cx| {
+                let _ = chat.update(cx, |chat, _| {
+                    chat.set_window_covered(!visibility.is_visible());
+                });
+            }));
+        self.set_window_covered(!window.is_visible());
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn set_window_covered(&mut self, covered: bool) {
+        if std::mem::replace(&mut self.window_covered, covered) == covered {
+            return;
+        }
+        if let Some(runtime) = &self.runtime {
+            runtime.set_window_covered(covered);
+        }
     }
 
     /// CDXC:SessionChat 2026-09-26 WHY:
@@ -163,7 +227,7 @@ impl NativeChatView {
     }
 
     /// Closes the open menu, unless it is anchored to another surface and this view is only hosting it.
-    fn close_own_menu(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_own_menu(&mut self, cx: &mut Context<Self>) {
         if self
             .option_menu
             .as_ref()
@@ -320,10 +384,10 @@ pub(crate) fn move_child_window(
             GhostexGpuiSetChildWindowContentFrame(
                 view,
                 parent,
-                f64::from(frame.origin.x.as_f32()),
-                f64::from(frame.origin.y.as_f32()),
-                f64::from(frame.size.width.as_f32()),
-                f64::from(frame.size.height.as_f32()),
+                crate::app::app_zoom::system_points(frame.origin.x.as_f32()),
+                crate::app::app_zoom::system_points(frame.origin.y.as_f32()),
+                crate::app::app_zoom::system_points(frame.size.width.as_f32()),
+                crate::app::app_zoom::system_points(frame.size.height.as_f32()),
             );
         }
     })
@@ -354,9 +418,6 @@ pub(crate) fn move_child_window(
     frame: Bounds<Pixels>,
     cx: &mut gpui::App,
 ) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
-    };
     if parent.is_null()
         || !matches!(
             handle.update(cx, |_, window, _| window_native_view(window)),
@@ -366,41 +427,83 @@ pub(crate) fn move_child_window(
         return false;
     }
     cx.spawn(async move |cx| {
-        let parent_origin = cx.update(|cx| {
+        let over = cx.update(|cx| {
             cx.windows().into_iter().find_map(|window| {
                 window
                     .update(cx, |_, window, _| {
                         (window_native_view(window) == Some(parent))
-                            .then(|| content_bounds(window).origin)
+                            .then(|| (content_bounds(window).origin, window.scale_factor()))
                     })
                     .ok()
                     .flatten()
             })
         });
-        let Some(origin) = parent_origin else {
+        let Some((origin, scale)) = over else {
             return;
         };
-        let Ok(Some((hwnd, scale))) = handle.update(cx, |_, window, _| {
-            window_native_view(window).map(|hwnd| (hwnd, window.scale_factor()))
-        }) else {
+        let Ok(Some(hwnd)) = handle.update(cx, |_, window, _| window_native_view(window)) else {
             return;
         };
-        let screen = Bounds::new(origin + frame.origin, frame.size);
-        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                device(screen.origin.x),
-                device(screen.origin.y),
-                device(screen.size.width),
-                device(screen.size.height),
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
-            );
-        }
+        place_child_hwnd(hwnd, origin, scale, frame);
     })
     .detach();
     true
+}
+
+/// Puts a child window's HWND on `frame`, in the content coordinates of the parent whose origin and
+/// `scale_factor` these are, without activating it or changing its stacking. Call it from a task:
+/// `SetWindowPos` delivers `WM_SIZE` at once and GPUI's resize callback needs the app free.
+///
+/// CDXC:PlatformSupport 2026-12-29 WHY:
+/// The place is worked out at the parent's scale, never the child's own: a hidden tooltip or menu window that is kept for its next use still has the scale of the screen it was last on, so after the main window moved to a screen with another scale it landed in the wrong place at the wrong size. Its size follows the screen it lands on, which its content is drawn for (a parent may lie across two), and is set again after the move: crossing screens makes Windows send `WM_DPICHANGED`, whose suggested size GPUI takes.
+#[cfg(all(target_os = "windows", not(ghostex_web)))]
+pub(crate) fn place_child_hwnd(
+    hwnd: *mut std::ffi::c_void,
+    origin: gpui::Point<Pixels>,
+    scale: f32,
+    frame: Bounds<Pixels>,
+) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
+    };
+    let device = |value: Pixels, scale: f32| (f32::from(value) * scale).round() as i32;
+    let left = device(origin.x + frame.origin.x, scale);
+    let top = device(origin.y + frame.origin.y, scale);
+    let size_at = |scale| {
+        (
+            device(frame.size.width, scale),
+            device(frame.size.height, scale),
+        )
+    };
+    let place = |(width, height)| unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            left,
+            top,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+        )
+    };
+    place(size_at(scale));
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `rect` outlives the calls, and a window that is gone only makes them fail.
+    let (read, dpi) = unsafe { (GetWindowRect(hwnd, &mut rect) != 0, GetDpiForWindow(hwnd)) };
+    if !read || dpi == 0 {
+        return;
+    }
+    let wanted = size_at(dpi as f32 / 96.0 * crate::app::app_zoom::app_zoom());
+    if (rect.right - rect.left, rect.bottom - rect.top) != wanted {
+        place(wanted);
+    }
 }
 
 #[cfg(not(any(
@@ -438,15 +541,16 @@ pub(super) fn pane_dialog_blur_region(glass: bool, radius: Pixels) -> Option<gpu
         return None;
     }
     thread_local! {
-        static APPLIED: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, Bounds<Pixels>>> =
+        static APPLIED: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, (Bounds<Pixels>, f32)>> =
             Default::default();
     }
     Some(
         gpui::canvas(
             move |bounds, window, _| {
                 let id = window.window_handle().window_id();
+                let region = (bounds, window.zoom());
                 let changed =
-                    APPLIED.with(|applied| applied.borrow_mut().insert(id, bounds) != Some(bounds));
+                    APPLIED.with(|applied| applied.borrow_mut().insert(id, region) != Some(region));
                 if changed {
                     window.set_background_blur_region(vec![(bounds, radius)]);
                 }

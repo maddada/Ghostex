@@ -84,15 +84,23 @@ impl GhostexGpuiApp {
                     .filter(|tab_id| self.browser_tab_popped_out(*tab_id))
                 {
                     this.child(self.render_popped_out_browser_tab_card(tab_id, cx))
-                } else if let Some(tab_id) = self
+                } else if let Some(key) = self
                     .browser_tabs
                     .active_loaded_tab_id_for_leaf(leaf)
-                    .filter(|tab_id| self.browser_tab_broadcast_covered(*tab_id))
+                    .and_then(|tab_id| self.browser_tabs.tab(tab_id))
+                    .and_then(crate::app::broadcast_cover::browser_tab_cover)
                 {
-                    this.child(self.render_broadcast_cover(
-                        crate::app::broadcast_cover::CoverKey::BrowserTab(tab_id),
-                        cx,
-                    ))
+                    this.child(self.render_broadcast_cover(key, cx))
+                } else if let Some((tab_id, crash)) = self
+                    .browser_tabs
+                    .active_loaded_tab_id_for_leaf(leaf)
+                    .and_then(|tab_id| Some((tab_id, self.browser_tab_crash(tab_id)?)))
+                {
+                    // The card keeps its presses to itself, so its pane is selected before it gets them.
+                    this.capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+                        this.focus_browser_pane(pane_id, window, cx);
+                    }))
+                    .child(self.render_crashed_browser_tab(tab_id, crash))
                 } else if let Some(signature) =
                     self.web_runtime_placeholder_signature(TitlebarMode::Browser)
                 {

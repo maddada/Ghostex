@@ -17,6 +17,9 @@ function embedHtmlPageName(path: string, resourcePath: string): string {
   return outsideFile ? (path.split(/[\\/]/u).pop() ?? path) : path;
 }
 
+/** Set on the window while a drawing has changes that are not in its file yet; Ghostex asks before it closes the page (UNSENT_INPUT_QUESTION in apps/desktop/src/app/open_outside.rs). */
+const SAVING_MARK = Symbol.for('ghostex.savingWork');
+
 /** The Docs resource origin's URL for one file, or `undefined` when the app gave no origin. */
 function manageDocsResourceUrl(path: string): string | undefined {
   const configuredBaseUrl = (window as ManageWebKitWindow).ghostexGpui?.manageDocsResourceBaseUrl;
@@ -36,16 +39,34 @@ function manageDocsResourceUrl(path: string): string | undefined {
  * User: "for video i think we can play videos using browser for now to keep it simple" and "audio also play in embedded browser". The Files view sends `media=video|audio` only for formats this browser can decode; the rest open in the system app (see `DocsFileKind` in apps/desktop/src/app/native_docs/state.rs). The file streams from the Docs resource origin, which answers byte ranges so the player can seek.
  */
 function ManageEmbedMedia({ media, path, revision }: { media: 'audio' | 'video'; path: string; revision: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [path, revision]);
   const source = manageDocsResourceUrl(path);
-  if (!source) {
+  if (!source || failed) {
     return <div className='manage-preview-message'>This file can't be played here.</div>;
   }
   return (
     <div className='manage-embed-media'>
       {media === 'video' ? (
-        <video autoPlay controls key={revision} playsInline preload='metadata' src={source} />
+        <video
+          autoPlay
+          controls
+          key={revision}
+          onError={() => setFailed(true)}
+          onLoadedMetadata={(event) => {
+            // Sound without a picture: an HEVC video on a computer that can't decode HEVC.
+            const { currentTarget: video } = event;
+            const maybeHevc = /\.(mp4|m4v|mov)$/i.test(path);
+            if (maybeHevc && !video.videoWidth && !video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')) {
+              setFailed(true);
+            }
+          }}
+          playsInline
+          preload='metadata'
+          src={source}
+        />
       ) : (
-        <audio autoPlay controls key={revision} preload='metadata' src={source} />
+        <audio autoPlay controls key={revision} onError={() => setFailed(true)} preload='metadata' src={source} />
       )}
     </div>
   );
@@ -259,8 +280,15 @@ function ManageEmbedDocument() {
     // CDXC:Docs 2026-09-15 DECISION: Excalidraw drawings keep the one-second autosave because drawing gestures have no natural save moment.
     const save = (next: string) => {
       window.clearTimeout(saveTimer.current);
+      const marked = window as unknown as Record<symbol, symbol | undefined>;
+      const change = Symbol('change');
+      marked[SAVING_MARK] = change;
       saveTimer.current = window.setTimeout(() => {
-        void requestManageFiles({ action: 'save', content: next, path, projectEditorId, projectId });
+        void requestManageFiles({ action: 'save', content: next, path, projectEditorId, projectId }).then((answer) => {
+          if (!answer.error && marked[SAVING_MARK] === change) {
+            marked[SAVING_MARK] = undefined;
+          }
+        });
       }, MANAGE_CONTENT_AUTOSAVE_DELAY_MS);
     };
     return (

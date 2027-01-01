@@ -40,16 +40,19 @@ const MEMO_FILE: &str = "cli-mobile-summary-memo.txt";
 /// The `--icon-refs` answer's own memo, so a phone asking for refs and one asking for data URLs do
 /// not evict each other's.
 const ICON_REFS_MEMO_FILE: &str = "cli-mobile-summary-memo-icon-refs.txt";
+/// The same for `--chosen-icon-refs`, which a phone from before it does not send.
+const CHOSEN_ICON_REFS_MEMO_FILE: &str = "cli-mobile-summary-memo-chosen-icon-refs.txt";
 const CHANGE_MARK_FILE: &str = "cli-mobile-summary-memo.changed";
 
 /// The summary's own reads, and the session lookup that changes nothing; every other gxserver
 /// path stamps the change mark.
-const SUMMARY_READ_PATHS: [&str; 6] = [
+const SUMMARY_READ_PATHS: [&str; 7] = [
     "/api/listProjects",
     "/api/listRecentProjects",
     "/api/listSessions",
     "/api/readPresentationSnapshot",
     "/api/readSidebarHud",
+    "/api/readFlowLanes",
     "/api/findSessions",
 ];
 
@@ -75,6 +78,7 @@ pub(crate) fn begin_summary_run(
     args: &[String],
     local_gxserver: bool,
     icon_refs: bool,
+    chosen_icon_refs: bool,
 ) -> Option<SummaryRun> {
     if !local_gxserver {
         return None;
@@ -87,7 +91,9 @@ pub(crate) fn begin_summary_run(
     }
     Some(SummaryRun {
         key: key.replace('\n', " "),
-        file: if icon_refs {
+        file: if chosen_icon_refs {
+            CHOSEN_ICON_REFS_MEMO_FILE
+        } else if icon_refs {
             ICON_REFS_MEMO_FILE
         } else {
             MEMO_FILE
@@ -99,7 +105,7 @@ pub(crate) fn begin_summary_run(
 
 /// The modification time in nanoseconds and the size of `state.db` and `state.db-wal`, `-` for a
 /// missing file. One space-free word.
-pub(crate) fn database_stamp() -> String {
+fn database_stamp() -> String {
     let root = gxserver_root();
     ["state.db", "state.db-wal"]
         .iter()

@@ -5,7 +5,7 @@
 //! - `/api/storageState` `{install?}` → `StorageState`; `install: true` starts the scanner's install
 //!   (how another computer's Storage page installs it here through the relay).
 //! - `/api/storageScan` `{root?, fresh?}` → `StorageScanReply` (root defaults to the home folder).
-//! - `/api/storageGhostexSpace` `{refresh?}` → `GhostexSpace`.
+//! - `/api/storageGhostexSpace` `{refresh?, livePages?}` → `GhostexSpace`.
 //! - `/api/storageRemove` `StorageRemoveRequest` → `RemoveResult`.
 //! - `/api/storageCleanUp` `CleanUpRequest` → `CleanUpReply`.
 //!
@@ -205,7 +205,7 @@ pub(crate) async fn handle_storage_http(
             ok(path, request_id, to_value(reply))
         }
         STORAGE_GHOSTEX_SPACE_ENDPOINT => {
-            let space = super::space::read(state, flag("refresh")).await;
+            let space = super::space::read(state, flag("refresh"), flag("livePages")).await;
             ok(path, request_id, to_value(space))
         }
         STORAGE_REMOVE_ENDPOINT => {
@@ -239,7 +239,18 @@ pub(crate) async fn handle_storage_http(
                 &params,
                 format!(
                     "Delete {count} {} on {}",
-                    if count == 1 { "folder" } else { "folders" },
+                    match (
+                        request
+                            .paths
+                            .iter()
+                            .any(|path| super::space::is_live_pages(path)),
+                        count
+                    ) {
+                        (true, 1) => "project's Live pages",
+                        (true, _) => "Storage items, Live pages among them,",
+                        (false, 1) => "folder",
+                        (false, _) => "folders",
+                    },
                     crate::connected_computers::this_computer_name()
                 ),
                 format!(
@@ -248,7 +259,7 @@ pub(crate) async fn handle_storage_http(
                         .paths
                         .iter()
                         .take(5)
-                        .cloned()
+                        .map(|path| super::space::path_in_words(state, path))
                         .collect::<Vec<_>>()
                         .join(", ")
                 ),

@@ -1,8 +1,16 @@
 use std::collections::HashMap;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::workspace_tree::*;
+use crate::support_logs;
 
 #[derive(Clone, Copy)]
 pub(crate) enum RemoteAttachRequestIntent {
@@ -255,7 +263,13 @@ impl GhostexGpuiApp {
                                     "gpui.remoteAttach.planFailed",
                                     serde_json::json!({ "machineId": key.remote_machine_id }),
                                 );
-                                this.dispatch_gpui_app_modal_toast(
+                                if !super::chat_from_row::failed_open_needs_notice(
+                                    this.remote_chat_is_open(&key),
+                                    &message,
+                                ) {
+                                    return;
+                                }
+                                this.dispatch_gpui_sidebar_toast(
                                     "warning",
                                     REMOTE_OPEN_FAILED_TITLE,
                                     &remote_open_failure_text(&key.remote_machine_id, &message),

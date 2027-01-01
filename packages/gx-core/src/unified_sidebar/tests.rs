@@ -45,6 +45,7 @@ fn view_of(row: SessionRow) -> SessionView {
         nesting: Default::default(),
         machine_fold: None,
         thread_of: None,
+        crew_working: false,
     }
 }
 
@@ -72,7 +73,9 @@ fn group(project: &str, path: &str, origin: Option<&str>, sessions: Vec<SessionR
             is_stale: false,
             machine_names: Vec::new(),
             action_target: None,
-            folded_worktrees: Vec::new(),
+            folded_worktrees: Arc::default(),
+            lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,
@@ -80,8 +83,12 @@ fn group(project: &str, path: &str, origin: Option<&str>, sessions: Vec<SessionR
             project_id: project.to_string(),
             parent_project_id: None,
             collection_id: None,
+            at_home: false,
+            moved_to: None,
         }),
         holds_active_session_group: false,
+        only_coordinator: None,
+        nothing_to_unfold: false,
     }
 }
 

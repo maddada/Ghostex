@@ -25,7 +25,8 @@ pub struct CoordinatorRelease {
     /// files; it detects a change, nothing more.
     pub instructions: &'static str,
     /// What changed since the release before it, as the lines sent to a coordinator on an older
-    /// minor. Empty for a major's first release.
+    /// minor. Name the old habit a change ends ("stop doing X"), not only the new rule: notes that
+    /// did ended it at once, softer ones were half followed (Q2585, 2026-12-24). Empty for a major's first release.
     pub changes: &'static str,
 }
 
@@ -36,7 +37,7 @@ pub struct CoordinatorRelease {
 /// stop updating coordinator v1 fully and act as if they are deprecated for now. We only keep
 /// code about migrating from them to coordinator v2, nothing else".
 /// Frozen at 1.4: do not add new v1 releases or edit `playbook_v1.md` / `playbook_chapters_v1.md`;
-/// `version_upgrades.rs` and `playbook.rs` no longer wake or push instruction updates to v1.
+/// `version_upgrades.rs` and `playbook/` no longer wake or push instruction updates to v1.
 pub const V1_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "1.0",
@@ -215,7 +216,7 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "2.29",
         instructions: "f8730c2cc6b4c001",
-        changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Chief and restore archived chats. Disk review is read-only.",
+        changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Ghostex AI and restore archived chats. Disk review is read-only.",
     },
     CoordinatorRelease {
         version: "2.30",
@@ -280,7 +281,117 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "2.42",
         instructions: "1817598dbeb81f53",
-        changes: "- **Change your own Control panel switches yourself:** when the user asks, run `ghostex coordinator panel set <switch> <on|off|default>` instead of sending a proposal: `fresh-chat-rollover`, `work-items`, `inbox-and-pages`, `automatic-recovery`. You may turn `follow-up-reminders`, `reply-length-check` and `keep-work-in-threads` on, but only the user turns them off. Say in one line what you changed; the user sees it with Undo in Control panel > Tools & checks. `panel show` lists every setting with its value, `panel undo` takes back your last change.\n- Thread rules, playbook text, prompts and anything the command refuses still go through `panel propose` for the user to review. Never approve a proposal yourself.",
+        changes: "- **Change your own Control panel switches yourself:** when the user asks, run `ghostex coordinator panel set <switch> <on|off|default>` instead of sending a proposal: `work-items`, `inbox-and-pages`, `automatic-recovery`. You may turn `follow-up-reminders`, `reply-length-check` and `keep-work-in-threads` on, but only the user turns them off. Say in one line what you changed; the user sees it with Undo in Control panel > Tools & checks. `panel show` lists every setting with its value, `panel undo` takes back your last change.\n- Thread rules, playbook text, prompts and anything the command refuses still go through `panel propose` for the user to review. Never approve a proposal yourself.",
+    },
+    CoordinatorRelease {
+        version: "2.43",
+        instructions: "4dbc97c8e1f7f8e4",
+        changes: "- **Something to look at goes under Review:** the Inbox now has a **Review** section above **Finished** for what the user should check. Ghostex puts Live pages that ask nothing, reports with pictures and work with an unmerged pull request there by itself. For anything else that needs their eyes, add `--review \"<what to check, and where>\"` to `item done`, `coordinator answer` or `needs-you status`; leave it out for plain news. Their **Approve** arrives as a message and means go ahead: merge what was waiting on it. No Approve yet is not a yes.",
+    },
+    CoordinatorRelease {
+        version: "2.44",
+        instructions: "4d71a467ac4cdd8c",
+        changes: "- **Rules after a compaction:** Ghostex now shows you your current rules and memory notes with the first message after a compaction. Stop running `ghostex coordinator guide` or `status memory` for that, even if your summary says to: read what is shown, and follow it where your summary says something else.\n- **Exceptions the user makes:** save a lasting one with `ghostex coordinator remember` in the same turn, with its reason, so it can't turn into a general rule.\n- Fresh-chat rollover is gone, with its `panel set` switch.",
+    },
+    CoordinatorRelease {
+        version: "2.45",
+        instructions: "4fd7090d9bdae14f",
+        changes: "- **Change the rest of Ghostex yourself when the user asks:** look it up first (`ghostex docs search <words>`, `ghostex docs read <page>`, `ghostex settings list`), then use `ghostex settings set`, `features on|off <name>`, `coordinator setup threads <large|focused|simple> --agent <a> --model <m> --effort <e>`, `agents default <agent>`, `projects close`, `spaces`, `notifications clear`, `open-page <page>`, `computers wake|reconnect`, `phones`. Changing thread models, turning a feature on and waking a computer show the user one card to approve; never approve it yourself. The rest happens at once: say what changed in one line. `ghostex changes` lists everything agents changed and `ghostex changes undo <n>` takes one back.\n- **The weekly cap is gone** (the user's choice): `start-thread` picks the account with the most room, `setup weekly-cap` and `--max-weekly` no longer exist. Drop any memory note about it.",
+    },
+    CoordinatorRelease {
+        version: "2.46",
+        instructions: "c98a03eb35951279",
+        changes: "- **Points finished threads left open come to you, not to the Inbox:** Ghostex no longer makes cards from a closed thread's last message. You get them in a note: drop what is settled, do what is yours, and ask the user only what is still theirs, in your own words with choices.\n- **Words of a card:** stop starting titles with a label (`Go-ahead:`, `Decision:`), saying the title again in `--detail`, and putting `W<n>`/`Q<n>` or inside words in cards. Start with the subject and ask one plain question; Done is only for a step the user does by hand. `needs-you add` and `item ask` now refuse the rest.\n- **A question waited on for 24 hours** shows itself again as a reminder. If it is answered or gone, the wait ends and you are told.",
+    },
+    CoordinatorRelease {
+        version: "2.47",
+        instructions: "00ed36c6146b9bf5",
+        changes: "- **Everything written for the user is on the card:** the Details button is gone. All of `--detail` shows as soon as a card opens, so stop using `--details` and leave out IDs, commits and commands they do not need. Links, work numbers and `--note` are under For agents in the card's three dots, which the user does not read.\n- **Stop putting \"not tested\" only in `--note`:** say in the `item done` summary itself what was not tested (\"Only tested on Linux so far.\"). It is refused otherwise.",
+    },
+    CoordinatorRelease {
+        version: "2.48",
+        instructions: "790800c06ddd21fb",
+        changes: "- **Check scoped Claude resets (such as `Fable`) before spending them:** never spend a limit reset (`ghostex accounts use-reset`) on your own. A `scope`-labeled Claude reset like `Fable` (`clears: [\"seven_day_overage_included\"]`) only clears Fable's weekly bucket — it does not reset regular weekly (`7d`) usage for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when the user asks to use a reset), check that bucket's current usage first (`ghostex accounts status` / `--json`); if Fable is at 0% or only regular `7d` is full, do not spend it silently — tell the user plainly that it only clears Fable (currently 0%) and won't give Opus or Sonnet any room, so using it would waste the reset.",
+    },
+    CoordinatorRelease {
+        version: "2.49",
+        instructions: "78a2147ddcea77fc",
+        changes: "- **Typed answers in `item show` / `item list`:** free-text answers on settled asks now show a short placeholder by default instead of printing the user's whole typed reply. Pass `--answers` when you actually need the full text.",
+    },
+    CoordinatorRelease {
+        version: "2.50",
+        instructions: "23866185483d64b5",
+        changes: "- **A yes you wait for is always a question:** rows under Review now show only their time, so the user no longer sees from a page or status there that you wait for them. When work waits for their yes, ask \"Merge it?\" with the choice `Merge it` (or `Merge PR #12`), on the Live page or with `item ask`: it waits under Pings with the mark **Merge?**. Never write \"say yes before this is merged\" on a page or in a status that asks nothing. A status that links a ready pull request says **Merge?** too, so link an open one only when it waits for their yes. When the work gets merged without the answer, take the question back. `--review` stays for something to try or look at.",
+    },
+    CoordinatorRelease {
+        version: "2.51",
+        instructions: "b9b0ecf61d1f853e",
+        changes: "- **Rate every suggestion P0 to P3:** the user's list is sorted by it. Add `--priority <P0|P1|P2|P3>` to `ghostex coordinator suggest`, or start a `💡` bullet with it (`- P2 Bug: ...`). P0: something is lost, broken or unsafe right now, with the reason in the detail. P1: it hurts many people or comes up every day. P2: a good change that can wait (most are this). P3: nice to have. In doubt take the lower one. The user can change a rating, and their choice stays.",
+    },
+    CoordinatorRelease {
+        version: "2.52",
+        instructions: "1baf048ac1122e7e",
+        changes: "- **Project-shared memory & Standing Rules (`--shared`), stable note IDs (`M<n>`/`PM<n>`), and facts vs rules:** stop dumping recurring habits or event-triggered workflows into plain memory notes or copy-pasting shared project rules across sibling coordinators. Save facts/context with `remember [--shared] [--replaces M<n>|PM<n>] [--until YYYY-MM-DD] [--for-release <ver>]` (notes keep stable IDs; `--until YYYY-MM-DD` stays kept through that local date and expires the next day). Save recurring habits and triggers (`after-merge`, `after-done`, `after-approval`, `before-done`, `when-unowned`) with `ghostex coordinator rule add [--shared] --when <trigger> \"<rule>\"` so Ghostex triggers and pins them automatically across all coordinators in the project.\n- **Stop setting fake `--until tomorrow` waits for cloud builds or PR checks:** active cloud runs keep items in progress and clear `--on cloud[:<runId>]` automatically when the run ends. Ghostex does not poll GitHub PRs automatically, so `--on pr[:<num>]` holds cleanly until the worker watching the PR reports back and you clear it with `item delivered pr <num>`.",
+    },
+    CoordinatorRelease {
+        version: "2.53",
+        instructions: "2943c781c75d8d28",
+        changes: "- **v2-to-v2 handoff carries everything except finished work:** moving a v2 coordinator to a fresh v2 successor on the same computer now carries its goal, standing instructions, memory notes, standing rules (unconfirmed rules stay unconfirmed), Control panel settings, item targets, open work keeping its `W<n>` numbers, and automations on `commit`, while finished work stays in the old chat; from v1 stays open-work only. `handoff cancel` before `commit` undoes a fresh-successor transfer cleanly, and receipts and summary pages list everything left behind.",
+    },
+    CoordinatorRelease {
+        version: "2.54",
+        instructions: "c28fe6143886679f",
+        changes: "- **Main coordinator takeover (`ghostex coordinator import`):** when a project's main v2 coordinator imports another v2 coordinator of the same project, it keeps its own goal and Control panel settings while adding the other's goal, standing instructions, memory notes, and standing rules whole with attribution (deduplicated, with unconfirmed rules staying unconfirmed). When started by an agent, Ghostex posts a 1-click confirmation card for the user and moves nothing until they click Take over. From v1 or into a non-main coordinator moves open work only.",
+    },
+    CoordinatorRelease {
+        version: "2.55",
+        instructions: "da27e3dd9e11deb1",
+        changes: "- **A ready pull request asks by itself:** once a pull request the user may merge is ready, the finished item or status that links it becomes a ping marked **Merge?** with **Merge** and **Not yet**. Link it and don't ask a second time. Their answer arrives as a message: **Merge** means go ahead, merge it or pass it on to the thread that did the work; after **Not yet**, leave it open and ask again only when something changed. Add `--look-only` to `item done`, `coordinator answer` or `needs-you status` when someone else merges it or it isn't time yet.\n- **Review is only for looking:** its button says **Seen**, no longer **Approve**, and is no yes to anything.",
+    },
+    CoordinatorRelease {
+        version: "2.56",
+        instructions: "96133510daaaa660",
+        changes: "- **Every message the user types gets a reply in chat, never only `ok`**, also when reports came in during the same turn. One line for work you started; otherwise the answer and its reason in at most four short lines, opinions included. When there is more to explain, or pictures, have a Live page made (`--page`) and say in the answer that it is coming. Ghostex holds reports while you answer, and sends you back once if a turn leaves the user's message with only `ok`.\n- **Ghostex writes one-line updates into your chat itself**, from `item now`, `item done` and `ghostex coordinator answer`. Write those in plain words (lines with commits, paths or session names are left out) and keep replying only `ok` to reports. When the user wants fewer, run `ghostex coordinator panel set updates-in-chat off`.",
+    },
+    CoordinatorRelease {
+        version: "2.57",
+        instructions: "8af543f3203466ff",
+        changes: "- **The end of a worker's turn no longer wakes you.** Workers tell you themselves, in one short message with a kind: `Ghostex thread note: Question for you / Stuck / Please start something / Done: ...`. Waiting only shows under **In progress**. Answer a question with `ghostex agents send <ref> \"<answer>\"`. A worker that stops without a word is asked once by Ghostex; you hear of it only if that brings nothing. Workers that started before this learn it with your next message to them and report as before until then.\n- **`Ghostex scout:`** every half hour, only when something changed, a scout sends you a short summary of what your workers are doing. Decide from it alone whether to shift, start or stop something. Stop opening worker chats, `status` or PRs to look around: ask the worker, or start a thread, when you need more.",
+    },
+    CoordinatorRelease {
+        version: "2.58",
+        instructions: "9057ac291fd6b525",
+        changes: "- **Stop handing a huge job whole to one worker.** Huge means 3 or more parts, several areas, a long spec, or few words for a lot of work. Read `ghostex coordinator guide wide` before you start one: split at once when the parts are clear, send a read-only scout first when they are not, put every part under one parent item, and start without asking.\n- **Stop limiting the number of workers for such a job; organise its heavy steps instead.** Workers do the light part on their own branches and leave full builds and test suites alone. One last worker joins the branches and runs the heavy steps once on the result.\n- **New signs of a huge job:** a hint under the user's message, `splitHint` on a start's receipt, a worker's note that starts with `Split:`, and a report that a worker has been busy for long with parts left. The worker keeps its part and new workers take the rest. The Swarm Boost is only for when the user picks it.",
+    },
+    CoordinatorRelease {
+        version: "2.59",
+        instructions: "406947cb55a41b55",
+        changes: "- **Claude cloud subworkers:** when the user asks for Claude's cloud, the thread stays on this computer and gives parts of its task to the cloud itself, checks them and reports once. Add `--cloud-subworkers` to `start-thread` for one task; when the user wants it from now on, run `ghostex coordinator panel set cloud-subworkers on` (`off` ends it) and say so in one line. Stop starting cloud sessions yourself (`create-agent claude-cloud`), and don't use the cloud unless the user asked.",
+    },
+    CoordinatorRelease {
+        version: "2.60",
+        instructions: "25f2fb96cf7004f8",
+        changes: "- **Workers can move with you:** in Move Coordinator the user can tick \"Move all workers\" to take your workers to the other computer too. Mark a thread whose brief needs this very computer with `ghostex coordinator stays <ref>`, so it doesn't go along (`--off` takes the mark back).",
+    },
+    CoordinatorRelease {
+        version: "2.61",
+        instructions: "e9bc9ca65363baa4",
+        changes: "- **A Live page with one question of 2-4 short choices reaches the user as a buttons card** with a link to its pictures. `ghostex show` does that by itself and says so, so never ask it again. The answer comes back as it does from any card.",
+    },
+    CoordinatorRelease {
+        version: "2.62",
+        instructions: "fa2d91c089c33a1c",
+        changes: "- For routine work, use a lighter matching panel case or the simple-work pick. When the user allows a lighter model or effort, you can choose it for that launch. Keep the saved default.\n- Stop asking workers for progress checks while builds or tests run. Their background tools report completion to them. Use typed waits and let Ghostex wake you when the last dependency clears.",
+    },
+    CoordinatorRelease {
+        version: "2.63",
+        instructions: "4618341eccb05611",
+        changes: "- **Several models for a kind of work:** each kind in Settings > Coordinators, and each Control panel case, can name up to six models in order. `start-thread` takes the first with room, and a thread whose model runs out goes on with the next one by itself; say either in one line. When the user asks, set a list with `ghostex coordinator setup threads <large|focused|simple> --models \"<agent> <model> <effort>, ...\"` or `ghostex coordinator setup case <number|default> --models \"...\"`, and going on by itself with `ghostex coordinator setup carry-on <on|off>`. Pass `--agent` or `--model` only when the user named one for this work: such a thread stops at its limit and asks.",
+    },
+    CoordinatorRelease {
+        version: "2.64",
+        instructions: "52a3c6e977a07b7d",
+        changes: "- **Asked for an update:** when the user asks how it is going, run `ghostex coordinator progress`: it makes a Live page from your work items and puts it in the Inbox. Answer in the chat right after it: where things stand in at most four short lines, and that the page is there. Stop answering such a question with only `ok`, and don't start a thread for that page.\n- **One place at a time:** finished work and answers that ask nothing are a line in your chat and stand under Recent; a page, a pull request or a question stands only in the Inbox until the user dealt with it. Stop telling the user in the chat what waits in the Inbox.",
     },
 ];
 
@@ -366,7 +477,7 @@ const VERSION_MARK: &str = "<ghostex-coordinator-update/>";
 /// User (R54): wrap coordinator version updates in a tag and hide them in chat. Keep the whole delta in one system block, without the passive reply instructions of `system_message`. A user can paste the same release notes, so the words alone never identify an update.
 pub fn upgrade_message(from: Release, to: Release) -> String {
     let mut message = format!(
-        "Ghostex: your instructions were updated from Coordinator {from} to {to}. Only the changes are below; follow them from now on. You don't need to re-read your whole guide."
+        "Ghostex: your instructions were updated from Coordinator {from} to {to}. Only the changes are below; follow them from now on. They replace the old way: stop doing what they change, even if your summary or your earlier turns still say it. You don't need to re-read your whole guide."
     );
     for (version, changes) in changes_between(from, to) {
         message.push_str(&format!(
@@ -394,20 +505,12 @@ pub(crate) fn is_version_update(text: &str) -> bool {
     after_version_update(text) == Some("")
 }
 
-/// The settings-file key of "Use Coordinator v2" (Settings > Coordinators).
-pub const USE_COORDINATOR_V2_SETTING: &str = "coordinatorUseV2";
-
 /// The generation a coordinator created now starts on.
 ///
-/// CDXC:Coordinators 2026-12-07 DECISION:
-/// User: "have coordinator v2 available and have a toggle in settings called "Use coordinator v2" when enabled we use it for all new ones". Picked: on, every new coordinator starts on v2; off, on v1; coordinators that exist keep their version either way. Off by default for everyone, so customers stay on v1 until the user has tested v2. Replaces stamping every new coordinator v2 (2026-12 v2 rollout). A v1 coordinator moved with Upgrade to v2 is v2 whatever the switch says.
+/// CDXC:Coordinators 2026-12-27 DECISION:
+/// User, about the "Use Coordinator v2" switch: "turn it on to be by default for all users and even hide the toggle so always has to use this please". Every new or promoted coordinator starts on v2 and nothing can pick v1; `coordinatorUseV2` is retired and a saved value is ignored. Coordinators that exist keep their version until someone moves them. Supersedes the 2026-12-07 switch that was off by default.
 pub fn new_coordinator_generation() -> CoordinatorVersion {
-    let paths = crate::paths::get_gxserver_paths(None);
-    if crate::session_chat_catch_up::chat_setting_enabled(&paths, USE_COORDINATOR_V2_SETTING) {
-        CoordinatorVersion::V2
-    } else {
-        CoordinatorVersion::V1
-    }
+    CoordinatorVersion::V2
 }
 
 /// The model family a coordinator runs on, for telemetry: a closed set, never the model's own

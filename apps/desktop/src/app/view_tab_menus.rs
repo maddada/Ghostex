@@ -5,10 +5,16 @@ use gpui::Pixels;
 use gpui::Window;
 
 use crate::app::actions::*;
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 use crate::app::project_views::ProjectViewCommand;
-use crate::*;
+use crate::app::view_scopes::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     /// Every view this project could show, in the user's `titlebarViewOrder`, whether or not its
@@ -108,19 +114,19 @@ impl GhostexGpuiApp {
                 action,
             );
         }
-        menu.separator()
-            .submenu_with_icon(
-                "Hidden here",
-                Some(TITLEBAR_ICON_EYE_OFF),
-                self.hidden_here_submenu_rows(),
-            )
-            .menu_with_icon(
-                "Customize",
-                TITLEBAR_ICON_SETTINGS,
-                false,
-                Box::new(OpenGpuiExtensionsModal),
-            )
-            .toggle_below(trigger_bounds, window, cx);
+        menu = menu.separator();
+        menu.submenu_with_icon(
+            "Hidden here",
+            Some(TITLEBAR_ICON_EYE_OFF),
+            self.hidden_here_submenu_rows(),
+        )
+        .menu_with_icon(
+            "Customize",
+            TITLEBAR_ICON_SETTINGS,
+            false,
+            Box::new(OpenGpuiExtensionsModal),
+        )
+        .toggle_below(trigger_bounds, window, cx);
     }
 
     /// CDXC:Workarea 2026-09-26 DECISION:
@@ -251,6 +257,7 @@ impl GhostexGpuiApp {
         menu.separator()
             .menu("Close tab", Box::new(CloseGpuiViewTab { mode_index }))
             .show(position, window, cx);
+        self.outside_notice_meets_menu(Some(position));
     }
 
     /// A view's stored state for one space, with no precedence applied: the space row ticks what the

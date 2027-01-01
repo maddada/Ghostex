@@ -1,7 +1,15 @@
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::window::account_usage::AccountUsagePanel;
-use crate::*;
+use crate::app::window::titlebar_panels::*;
 use serde_json::{Value, json};
 use std::time::Duration;
+
+/// gxserver's `BELL_SIGN_IN_PREFIX` and `BELL_BOX_TOKEN_PREFIX`.
+pub(crate) const SIGN_IN_ENDS_PREFIX: &str = "signin:";
+pub(crate) const BOX_TOKEN_ENDS_PREFIX: &str = "boxtoken:";
 
 impl GhostexGpuiApp {
     /// CDXC:Notifications 2026-10-05 DECISION:
@@ -11,6 +19,16 @@ impl GhostexGpuiApp {
         account_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        // The reminder before a sign-in or a cloud box token ends (server/src/accounts/sign_in_ends.rs)
+        // opens where a new one is made.
+        if let Some(account_id) = account_id.strip_prefix(SIGN_IN_ENDS_PREFIX) {
+            self.open_gpui_settings_accounts_on(Some(account_id), None, false, None, cx);
+            return;
+        }
+        if account_id.starts_with(BOX_TOKEN_ENDS_PREFIX) {
+            self.open_gpui_settings_tab("cloudBoxes", None, cx);
+            return;
+        }
         let usage = self
             .titlebar_accounts
             .iter()
@@ -43,12 +61,12 @@ impl GhostexGpuiApp {
 
     /// The usage panel's Refresh now and Usage > Limits' Try again: reads the account's usage
     /// again on the gxserver that owns it (`readUsageNow`), then refreshes every account button and
-    /// calls `done`.
+    /// calls `done` with `Ok(())` or a plain explanation of why usage could not be refreshed.
     pub(crate) fn refresh_account_usage_now(
         &mut self,
         titlebar_key: &str,
         cx: &mut gpui::Context<Self>,
-        done: impl FnOnce(&mut gpui::AsyncApp) + 'static,
+        done: impl FnOnce(Result<(), String>, &mut gpui::AsyncApp) + 'static,
     ) {
         let account = self
             .titlebar_accounts
@@ -69,8 +87,8 @@ impl GhostexGpuiApp {
             .zip(target)
             .map(|(id, target)| (target, json!({"operation":"readUsageNow","id":id})));
         cx.spawn(async move |this, cx| {
-            if let Some((target, params)) = request {
-                let _ = cx
+            let outcome = if let Some((target, params)) = request {
+                let response = cx
                     .background_executor()
                     .spawn(async move {
                         let timeout = Duration::from_secs(120);
@@ -92,8 +110,23 @@ impl GhostexGpuiApp {
                         this.titlebar_accounts_revision.wrapping_add(1);
                     this.refresh_titlebar_accounts(cx);
                 });
-            }
-            done(cx);
+                match response {
+                    Ok(answer) if answer["ok"] == false => {
+                        let message = answer["message"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Could not refresh this account's usage right now.")
+                            .to_string();
+                        Err(message)
+                    }
+                    Ok(_) => Ok(()),
+                    Err(error) => Err(error),
+                }
+            } else {
+                Err("Could not reach this account's computer to refresh usage.".to_string())
+            };
+            done(outcome, cx);
         })
         .detach();
     }

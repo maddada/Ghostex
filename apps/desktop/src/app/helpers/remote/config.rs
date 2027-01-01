@@ -4,8 +4,12 @@
 // remote sidebar command/repo-clone param builders. See
 // docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::easy_connect_forward::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::shared_settings;
 
 pub(crate) fn gpui_remote_machine_config_from_settings(
     object: &serde_json::Map<String, serde_json::Value>,
@@ -138,6 +142,20 @@ pub(crate) fn gpui_disabled_remote_machine_ids(
         .unwrap_or_default()
 }
 
+/// Turned off, or no longer saved. A cloud box is not saved like that and never counts as off.
+pub(crate) fn gpui_remote_machine_is_off(
+    settings: &serde_json::Map<String, serde_json::Value>,
+    machine_id: &str,
+) -> bool {
+    ghostex_gx_core::protocol::cloud_box::cloud_box_id_from_machine_id(machine_id).is_none()
+        && (gpui_disabled_remote_machine_ids(settings)
+            .iter()
+            .any(|off| off == machine_id)
+            || !super::tunnel_and_auth::gpui_settings_object_has_remote_machine_id(
+                settings, machine_id,
+            ))
+}
+
 /// The live connections a settings save ends: machines turned off, and machines no longer saved.
 ///
 /// CDXC:RemoteMachines 2026-10-28 WHY: Removing a machine in Settings left its SSH tunnel to the
@@ -257,10 +275,6 @@ pub(crate) fn gpui_remote_request_id_from_command(
         .filter(|value| value.chars().count() <= GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS)
         .filter(|value| !value.contains('\0'))
         .map(str::to_string)
-}
-
-pub(crate) fn gpui_remote_gxserver_presentation_client_id(remote_machine_id: &str) -> String {
-    format!("{GPUI_SIDEBAR_GXSERVER_CLIENT_ID}:{remote_machine_id}")
 }
 
 pub(crate) fn gpui_remote_path_like_string_from_command(

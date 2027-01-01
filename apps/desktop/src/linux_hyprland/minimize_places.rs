@@ -97,6 +97,13 @@ pub(crate) fn omarchy_minimizes_window(window: u64) -> bool {
     })
 }
 
+/// Hyprland's address of this window, once learned.
+pub(super) fn address_of(window: u64) -> Option<String> {
+    let places = PLACES.lock().ok()?;
+    let place = places.iter().find(|place| place.window == window)?;
+    Some(place.address.clone())
+}
+
 /// A message each time `omarchy_minimizes_window` changes for any window.
 pub(crate) fn watch_minimize_places() -> UnboundedReceiver<()> {
     let (sender, receiver) = futures::channel::mpsc::unbounded();

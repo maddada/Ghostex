@@ -9,8 +9,8 @@ strings and focuses the answer (gx_store/terminal_lifecycle/open_conversation.rs
 */
 
 use crate::app::consts::*;
+use crate::app::core::*;
 use crate::app::gx_store::terminal_lifecycle::open_conversation::ConversationTarget;
-use crate::*;
 
 /// Bound one optional first-party id the same way the command-palette session
 /// focus dispatch does: non-empty, length-capped, and free of control

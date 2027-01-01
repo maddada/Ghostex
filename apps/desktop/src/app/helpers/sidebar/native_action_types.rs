@@ -11,8 +11,11 @@
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::agents_hub::status_indicator_fields::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::sidebar::icons_and_indicators::*;
+use crate::app::model::sidebar_bridge_messages::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GpuiSidebarNativeProjectPathActionMessage {

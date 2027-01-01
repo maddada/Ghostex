@@ -13,7 +13,20 @@ use crate::util::{self, home_dir, root, sleep_ms, Res, Summary};
 
 impl Start {
     pub fn install_and_launch(&self) -> Res {
+        self.replace_and_launch()?;
+        if self.isolated.is_none() {
+            crate::up::installed(&self.installed_app_path);
+        }
+        Ok(())
+    }
+
+    fn replace_and_launch(&self) -> Res {
         let installed = self.installed_app_path.clone();
+        if self.is_darwin {
+            self.ensure_installed_macos_app_is_writable()
+                .inspect_err(|why| crate::up::refused(&why.to_string()))?;
+        }
+        crate::up::before_install(&installed)?;
         if self.is_windows && windows::runs_in_services_session()? {
             return self.hand_off_install_to_desktop();
         }
@@ -38,14 +51,12 @@ impl Start {
             return self.launch_windows_app();
         }
         if self.is_darwin {
-            self.ensure_installed_macos_app_is_writable()?;
             self.remove_stale_macos_app_copies();
             self.close_running_bundle(
                 &installed,
                 &format!("before installing rebuilt app to {}", installed.display()),
                 true,
             )?;
-            self.stop_gxserver_control_plane()?;
             return self.install_and_open_macos_app();
         }
         let needs_root = self.linux_install_needs_root();
@@ -72,7 +83,6 @@ impl Start {
                 false,
             )?;
         }
-        self.stop_gxserver_control_plane()?;
         self.log.step(&format!(
             "Installing {} to {}...",
             self.app_name,
@@ -83,8 +93,10 @@ impl Start {
         }
         self.sync_installed_bundle(needs_root)?;
         self.write_linux_dev_install_stamp(needs_root);
+        self.stop_gxserver_control_plane()?;
         self.log.step(&format!("Opening {}...", self.app_name));
-        self.launch_linux_app()
+        self.launch_linux_app()?;
+        self.verify_running_gxserver()
     }
 
     /// CDXC:Build 2026-09-23 WHY:
@@ -159,6 +171,7 @@ impl Start {
                 .args(["-a", "B"])
                 .arg(&self.installed_app_path),
         )?;
+        self.stop_gxserver_control_plane()?;
         self.log.step("Preparing LaunchServices environment...");
         let published = if self.isolated.is_some() {
             0
@@ -186,7 +199,81 @@ impl Start {
             "One canonical app process is running from {}.",
             self.installed_app_path.display()
         ));
-        Ok(())
+        self.verify_running_gxserver()
+    }
+
+    /// Fails the start unless the gxserver that answers now is the installed one.
+    fn verify_running_gxserver(&self) -> Res {
+        /// The app replaces a gxserver of another build itself, right after it opens.
+        const OLD_FOR: Duration = Duration::from_secs(45);
+        /// As long as the app waits for a gxserver that is starting (`GPUI_GXSERVER_START_PATIENCE`).
+        const SILENT_FOR: Duration = Duration::from_secs(180);
+        self.log.step("Checking the running gxserver...");
+        let program = gxserver::installed_program(&self.installed_app_path);
+        // Published for the app on macOS (`publish_launch_services_gxserver_environment`), which then starts that one.
+        let other = ["GHOSTEX_GXSERVER_CLI", "GHOSTEX_GXSERVER_BIN"]
+            .into_iter()
+            .filter_map(util::env_trimmed)
+            .find(|named| self.is_darwin && Path::new(named) != program);
+        if let Some(other) = other {
+            self.log
+                .detail(&format!("Not checked: the app was told to use {other}."));
+            return Ok(());
+        }
+        let expected = self.bundled_gxserver_build_identity();
+        let opened = Instant::now();
+        loop {
+            // Read each time: a first start only just wrote it.
+            let health = gxserver::read_token().and_then(|token| {
+                gxserver::health(&self.gxserver_base_url, &token, Duration::from_secs(2))
+            });
+            let mut problem = None;
+            if let Some(health) = &health {
+                let pid = health
+                    .get("pid")
+                    .and_then(|pid| pid.as_u64())
+                    .unwrap_or_default();
+                let running = gxserver::build_identity_of(health);
+                problem = match gxserver::runs_installed_file(pid, &program) {
+                    Some(false) => Some(gxserver::old_program_problem(pid)),
+                    _ if expected
+                        .as_ref()
+                        .is_some_and(|expected| *expected != running) =>
+                    {
+                        Some(format!(
+                            "gxserver pid {pid} runs build {running}, the installed one is {}",
+                            expected.as_deref().unwrap_or_default()
+                        ))
+                    }
+                    Some(true) => {
+                        self.log.detail(&format!(
+                            "gxserver pid {pid} runs the installed program and build."
+                        ));
+                        return Ok(());
+                    }
+                    None => Some(format!(
+                        "could not tell which program gxserver pid {pid} runs"
+                    )),
+                };
+            }
+            let waited = opened.elapsed();
+            match problem {
+                Some(problem) if waited >= OLD_FOR => bail!(
+                    "{} is installed and open, but {problem}.",
+                    self.app_name
+                ),
+                None if waited >= SILENT_FOR => bail!(
+                    "{} is installed and open, but its gxserver did not answer at {} for {} s. See {}.",
+                    self.app_name,
+                    self.gxserver_base_url,
+                    SILENT_FOR.as_secs(),
+                    gxserver::ghostex_state_dir()
+                        .join("logs/gxserver/launch.log")
+                        .display()
+                ),
+                _ => sleep_ms(500),
+            }
+        }
     }
 
     fn verify_canonical_macos_launch(&self) -> Res {
@@ -255,6 +342,13 @@ impl Start {
 
     fn ensure_installed_app_signature(&self) -> Res {
         let (reusable, reason) = self.inspect_installed_signature()?;
+        if self.opts.staged_app.is_some() {
+            // A kept app goes back with the signature it had, so macOS keeps its permissions.
+            if reason == BROKEN_SIGNATURE {
+                bail!("The kept app's signature is damaged after the copy.");
+            }
+            return Ok(());
+        }
         if reusable {
             self.log.detail(&format!(
                 "Installed signature is current; skipping re-sign ({reason})."
@@ -288,7 +382,7 @@ impl Start {
                 .arg(&self.installed_app_path),
         )?;
         if !verify.status.success() {
-            return Ok((false, "existing signature failed deep verification"));
+            return Ok((false, BROKEN_SIGNATURE));
         }
         let Some(details) = crate::codesign::signature_details(&self.installed_app_path) else {
             return Ok((
@@ -320,6 +414,8 @@ impl Start {
         })
     }
 
+    /// CDXC:ServerDaemon 2026-12-25 WHY:
+    /// macOS and Linux run this after the new files are in place. It used to run before the copy, and on 2026-12-24 something started gxserver again (launchd runs whatever is at the path) in the two seconds between, so the old program served the new app. From the copy on, whatever starts gxserver starts the new one, and the running one keeps its replaced files until it is stopped. Windows can't replace a running program, so it still stops first.
     pub fn stop_gxserver_control_plane(&self) -> Res {
         self.log.step("Checking gxserver control plane...");
         let expected = self.bundled_gxserver_build_identity();
@@ -445,7 +541,18 @@ impl Start {
         let actual = gxserver::build_identity_of(&health);
         // CDXC:ServerDaemon 2026-09-23 WHY:
         // Every start used to stop the control plane even when the rebuilt app bundles the same gxserver, costing up to 5s plus a daemon cold start on launch. The build identity hashes the whole staged gxserver package, so a match means the running daemon already is the code this start would launch.
-        if expected.is_some_and(|expected| expected == actual) {
+        // Unless it only read the new identity and runs the old program (`runs_installed_file`).
+        let old_program = health
+            .get("pid")
+            .and_then(|pid| pid.as_u64())
+            .and_then(|pid| {
+                gxserver::runs_installed_file(
+                    pid,
+                    &gxserver::installed_program(&self.installed_app_path),
+                )
+            })
+            == Some(false);
+        if !old_program && expected.is_some_and(|expected| expected == actual) {
             self.log
                 .detail("gxserver control plane already runs the bundled build; keeping it.");
             return Ok(());
@@ -467,6 +574,9 @@ impl Start {
                     "it runs from another install, or the bundled build identity is unavailable"
                 }
                 Some(_) if actual.is_empty() => "running daemon did not report a build identity",
+                Some(expected) if expected == actual => {
+                    "it runs the program from before this install"
+                }
                 Some(_) => "bundled daemon changed",
             };
             self.log.detail(&format!(
@@ -505,15 +615,7 @@ impl Start {
     }
 
     fn bundled_gxserver_build_identity(&self) -> Option<String> {
-        let identity_path = if self.is_windows {
-            self.app_path.join("resources").join("build-identity.json")
-        } else if self.is_darwin {
-            self.app_path
-                .join("Contents/Resources/Web/gxserver/build-identity.json")
-        } else {
-            self.app_path.join("gxserver").join("build-identity.json")
-        };
-        gxserver::read_build_identity(&identity_path)
+        gxserver::read_build_identity(&gxserver::build_identity_file(&self.app_path))
     }
 
     /// Whether the installed Linux app already carries this build's gxserver package, byte for byte.
@@ -613,9 +715,15 @@ impl Start {
                         .map(|elapsed| elapsed.as_secs())
                         .unwrap_or_default()
                 ))
-                .arg(format!("--description={}", self.app_name))
-                .arg("--")
-                .arg(&executable);
+                .arg(format!("--description={}", self.app_name));
+            // A new scope leaves the caller's slice: a test copy started through tooling/agent-run.sh stays under its CPU cap.
+            if self.isolated.is_some()
+                && std::fs::read_to_string("/proc/self/cgroup")
+                    .is_ok_and(|group| group.contains("/ghostex-agent-work.slice/"))
+            {
+                scope.arg("--slice=ghostex-agent-work.slice");
+            }
+            scope.arg("--").arg(&executable);
             scope
         } else {
             Command::new(&executable)
@@ -638,7 +746,8 @@ impl Start {
         if let Some(config) = &self.isolated {
             launch.envs(config.environment.iter().map(|(k, v)| (*k, v.as_str())));
         }
-        launch.current_dir(&self.app_path);
+        // CDXC:Build 2026-12-24 WHY: opened from the home folder, as the desktop's own launcher does. The staged build used to be its working folder, so the app and the ssh and tailcat helpers it starts kept a folder in use that the next build replaces, and it could never be cleared.
+        launch.current_dir(home_dir());
         if self.opts.profile {
             launch.arg("--profile");
         }
@@ -659,6 +768,8 @@ impl Start {
         Ok(())
     }
 }
+
+const BROKEN_SIGNATURE: &str = "existing signature failed deep verification";
 
 /// `<app>.old-*`, `.broken-*`, `.bak-*`, `.backup-*`, `-new` and `-old` copies of the app bundle.
 fn is_leftover_copy_name(name: &str, app_name: &str) -> bool {

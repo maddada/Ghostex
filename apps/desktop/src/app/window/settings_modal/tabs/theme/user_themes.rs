@@ -19,6 +19,8 @@ use super::super::super::store::SettingsValues;
 use super::ThemeTab;
 use super::library::LibraryTab;
 use super::mini_window::theme_preview;
+use super::prompt_gallery::gallery_themes;
+use ghostex_settings_catalog::setups;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -30,24 +32,25 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
 
 /// The setting the saved themes live in.
-const SAVED_THEMES_KEY: &str = "savedThemes";
+pub(super) const SAVED_THEMES_KEY: &str = "savedThemes";
 
 /// The look from before the user tried themes in the library: `{ savedAt, settings }`, the same
 /// settings a saved theme keeps. It has no row and stays on this computer.
 ///
 /// CDXC:Theming 2026-12-06 DECISION:
 /// User, on the Community themes Ship-it page (Q5542 note, 2026-11-30): "I don't like apply button on every theme there, make clicking once apply a theme but we need to save the user's theme fully first so he can go back to it". One click on a library card (built-in, community or one of Your themes) applies it. Before the first one, every setting a saved theme keeps is stored here; later clicks leave it alone, so it is always the look from before trying. Then the user picked the Trial bar under the cards (Q697, Themes page redesign): while it is kept, the bar says Trying <name> and "Your look, <its saved name>, is kept until you choose." with Go back (puts it back) and Keep <name> (forgets it); saving the look under Your themes forgets it too. Supersedes the 2026-11-30 Your theme card first in the grid and its Keep this theme on the applied line.
-const BEFORE_TRYING_KEY: &str = "themeBeforeTrying";
+pub(super) const BEFORE_TRYING_KEY: &str = "themeBeforeTrying";
 
 /// Themes page settings a saved theme leaves out: the files that belong to the computer, and the
 /// saved themes themselves.
-const NOT_IN_A_THEME: &[&str] = &[
+pub(super) const NOT_IN_A_THEME: &[&str] = &[
     SAVED_THEMES_KEY,
     "windowGlassImageDark",
     "windowGlassImageLight",
     "windowGlassVideoDark",
     "windowGlassVideoLight",
     "terminalBackgroundImage",
+    "popUpSeconds",
 ];
 
 /// Settings a look is made of that have no row of their own: the custom colours' depths, which
@@ -106,20 +109,56 @@ pub(super) fn saved_themes(values: &SettingsValues) -> Vec<SavedTheme> {
 }
 
 /// The keys a saved theme keeps.
-fn theme_keys() -> Vec<String> {
+pub(super) fn theme_keys() -> Vec<String> {
     let mut keys: Vec<String> = settings_catalog()
         .general_section("theming")
         .map(|section| section.settings.iter().map(|row| row.key.clone()).collect())
         .unwrap_or_default();
+    // The terminal's colours are on Settings > Terminal, and still part of a theme.
+    keys.extend(
+        ghostex_settings_catalog::terminal_look::TERMINAL_THEME_KEYS
+            .iter()
+            .map(|key| key.to_string()),
+    );
     keys.retain(|key| !NOT_IN_A_THEME.contains(&key.as_str()));
     keys.extend(WITHOUT_ROWS.iter().map(|key| key.to_string()));
     keys
 }
 
-/// The look on screen as a saved theme's settings.
-fn snapshot(values: &SettingsValues) -> Map<String, Value> {
-    theme_keys()
-        .into_iter()
+/// Every setting applying a theme can change: what a saved theme keeps, and what only the built-in
+/// themes set (the active pane's outline, the gap between panes, the chat's text strength), in both
+/// setups. Go back and Undo put all of it back.
+pub(super) fn applied_keys() -> Vec<String> {
+    let mut keys = theme_keys();
+    let named = gallery_themes().into_iter().flat_map(|theme| {
+        let backgrounds = theme
+            .background_changes
+            .values()
+            .filter_map(Value::as_object)
+            .flat_map(|changes| changes.keys().cloned())
+            .collect::<Vec<_>>();
+        theme
+            .changes
+            .keys()
+            .cloned()
+            .chain(backgrounds)
+            .collect::<Vec<_>>()
+    });
+    let twins = setups::SETUP_SPLIT_KEYS
+        .iter()
+        .flat_map(|(dark, light)| [dark.to_string(), light.to_string()]);
+    for key in named.chain(twins) {
+        // `dark.<role>` is part of the theme colours.
+        if !key.contains('.') && !NOT_IN_A_THEME.contains(&key.as_str()) && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// The settings of the look on screen under `keys`.
+fn snapshot(values: &SettingsValues, keys: Vec<String>) -> Map<String, Value> {
+    keys.into_iter()
         .map(|key| {
             let value = values.value(&key);
             (key, value)
@@ -223,7 +262,7 @@ impl ThemeTab {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(initial)
-                .placeholder("Theme name")
+                .placeholder(crate::app::window::native_modal_kit::tr_text("Theme name"))
         });
         let subscription = cx.subscribe_in(
             &input,
@@ -277,6 +316,21 @@ impl ThemeTab {
         cx.notify();
     }
 
+    /// Closes a saved theme's open ⋯ menu, the name field or the Submit form; false when none is
+    /// open.
+    pub(super) fn close_open_form(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.user_themes.menu.take().is_some() {
+            cx.notify();
+        } else if self.user_themes.naming.is_some() {
+            self.cancel_naming(cx);
+        } else if self.submit.theme().is_some() {
+            self.close_submit(cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Save or Enter in the name field: saves the look on screen as a new theme, or the new name.
     fn finish_naming(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.user_themes.naming.clone() else {
@@ -305,7 +359,7 @@ impl ThemeTab {
                     id: format!("theme-{}", now.timestamp_millis()),
                     name,
                     saved_at: now.to_rfc3339(),
-                    settings: snapshot(&values),
+                    settings: snapshot(&values, theme_keys()),
                 });
                 self.forget_look_before_trying(cx);
             }
@@ -317,13 +371,23 @@ impl ThemeTab {
     /// Switches to saved theme `id` in one save; like any library card, the look on screen is kept
     /// first, so the trial bar can put it back.
     pub(super) fn switch_to_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).raw_values();
-        let Some(theme) = saved_themes(&values)
-            .into_iter()
-            .find(|theme| theme.id == id)
-        else {
+        let Some(patch) = self.saved_theme_patch(id, cx) else {
             return;
         };
+        self.keep_look_before_trying(cx);
+        self.save_look(patch, cx);
+    }
+
+    /// The settings saved theme `id` is made of, or `None` when it has none left to set.
+    pub(super) fn saved_theme_patch(
+        &self,
+        id: &str,
+        cx: &Context<Self>,
+    ) -> Option<Map<String, Value>> {
+        let values = self.store.read(cx).raw_values();
+        let theme = saved_themes(&values)
+            .into_iter()
+            .find(|theme| theme.id == id)?;
         let keys = theme_keys();
         let patch: Map<String, Value> = theme
             .settings
@@ -331,11 +395,7 @@ impl ThemeTab {
             .filter(|(key, _)| keys.contains(key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        if patch.is_empty() {
-            return;
-        }
-        self.keep_look_before_trying(cx);
-        self.save_look(patch, cx);
+        (!patch.is_empty()).then_some(patch)
     }
 
     /// Before a library card applies a theme: keeps the look on screen, unless the look from
@@ -347,7 +407,7 @@ impl ThemeTab {
         }
         let kept = json!({
             "savedAt": chrono::Utc::now().to_rfc3339(),
-            "settings": snapshot(&values),
+            "settings": snapshot(&values, applied_keys()),
         });
         self.save(BEFORE_TRYING_KEY, kept, cx);
     }
@@ -358,7 +418,7 @@ impl ThemeTab {
         let Some(kept) = look_before_trying(&values) else {
             return;
         };
-        let keys = theme_keys();
+        let keys = applied_keys();
         let mut patch: Map<String, Value> = kept
             .into_iter()
             .filter(|(key, _)| keys.contains(key))
@@ -380,7 +440,7 @@ impl ThemeTab {
         let values = self.store.read(cx).raw_values();
         let mut themes = saved_themes(&values);
         if let Some(theme) = themes.iter_mut().find(|theme| theme.id == id) {
-            theme.settings = snapshot(&values);
+            theme.settings = snapshot(&values, theme_keys());
             theme.saved_at = chrono::Utc::now().to_rfc3339();
         }
         self.save_saved_themes(&themes, cx);
@@ -406,6 +466,7 @@ impl ThemeTab {
         values: &SettingsValues,
         light: bool,
         height: f32,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut map = values.map().clone();
         map.extend(theme.settings.clone());
@@ -416,6 +477,7 @@ impl ThemeTab {
             &mut |id| self.artwork_thumbnail(id),
             height.max(48.0),
             0.0,
+            cx,
         )
     }
 
@@ -442,10 +504,13 @@ impl ThemeTab {
                 12.0,
                 22.0,
                 ButtonVariant::Outline,
-                Some(format!("{} options", theme.name).into()),
+                Some(ghostex_i18n::tr_args("{name} options", &[("name", &theme.name)]).into()),
                 false,
                 move |page: &mut Self, _window, cx| {
-                    page.user_themes.menu = if page.saved_menu_open(&toggle_id) {
+                    page.user_themes.menu = if page.saved_menu_open(&toggle_id)
+                        || crate::app::window::menu_press::closed_by_this_press(&format!(
+                            "saved-theme:{toggle_id}"
+                        )) {
                         None
                     } else {
                         Some(toggle_id.clone())
@@ -571,7 +636,11 @@ impl ThemeTab {
                                 .p(px(4.0))
                                 .on_mouse_down_out(cx.listener(
                                     |page, _: &gpui::MouseDownEvent, _window, cx| {
-                                        page.user_themes.menu = None;
+                                        if let Some(id) = page.user_themes.menu.take() {
+                                            crate::app::window::menu_press::note_menu_closed(
+                                                format!("saved-theme:{id}"),
+                                            );
+                                        }
                                         cx.notify();
                                     },
                                 ))
@@ -614,7 +683,12 @@ impl ThemeTab {
                     .find(|theme| theme.id == id)
                     .map(|theme| theme.name.clone())
                     .unwrap_or_default();
-                return Some(self.name_row(p, format!("Rename {name}"), window, cx));
+                return Some(self.name_row(
+                    p,
+                    ghostex_i18n::tr_args("Rename {name}", &[("name", &name)]),
+                    window,
+                    cx,
+                ));
             }
             None => {}
         }
@@ -637,24 +711,29 @@ impl ThemeTab {
         };
         h_flex()
             .w_full()
+            .when(p.narrow, |row| row.flex_wrap())
             .gap(px(8.0))
             .items_center()
             .child(
                 div()
                     .min_w_0()
-                    .max_w(px(220.0))
+                    .map(|label| match p.narrow {
+                        true => label.w_full(),
+                        false => label.max_w(px(220.0)),
+                    })
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child(label),
+                    .child(crate::app::window::native_modal_kit::tr_text(label)),
             )
             .child(settings_text_input(
                 p,
                 &input,
-                Some(240.0),
+                // Narrow, Save and Cancel have to fit beside it.
+                Some(if p.narrow { 200.0 } else { 240.0 }),
                 false,
                 window,
                 cx,

@@ -14,10 +14,12 @@ use gpui::Context;
 use serde_json::json;
 
 use super::{read_last_drawing, write_last_drawing};
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::window::toast::{
     GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
 };
-use crate::*;
 
 pub(crate) const CANVAS_MOVED_NOTE_ID: &str = "canvas-moved";
 

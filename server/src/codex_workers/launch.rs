@@ -24,6 +24,18 @@ fn is_worker(session: &Value, environment: &[(&'static str, String)]) -> bool {
             == Some(true)
 }
 
+/// Settings > Agents > Codex > Show my chats in the Codex app.
+///
+/// CDXC:AgentProviders 2026-12-24 DECISION:
+/// GitHub #1795, Q2546 ("yes"): its reporter asked to choose where the Codex chats they start in Ghostex are kept, "Shared with Codex" or "Ghostex only", and only workers had been moved. So there is a setting, on by default ("i want to show regular threads/coordinators in the codex" still holds for everyone who leaves it): off, every new Codex chat Ghostex starts goes where a worker's does. A chat already saved stays where it is, whatever the setting says now, because `on_worker_history` (exec.rs) goes by the chat it opens.
+const SHOW_IN_CODEX_SETTING: &str = "codexShowGhostexChats";
+
+fn shown_in_codex() -> bool {
+    crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None))
+        .and_then(|settings| settings.get(SHOW_IN_CODEX_SETTING).and_then(Value::as_bool))
+        .unwrap_or(true)
+}
+
 /// The variable that tells the session's Codex which history it belongs to, or `None` when that
 /// is the user's own.
 pub(crate) fn launch_environment(
@@ -31,7 +43,7 @@ pub(crate) fn launch_environment(
     startup_text: &str,
     environment: &[(&'static str, String)],
 ) -> Option<(&'static str, String)> {
-    if is_worker(session, environment) {
+    if is_worker(session, environment) || (!cfg!(test) && !shown_in_codex()) {
         return Some((HISTORY_ENV, HISTORY_NEW.to_string()));
     }
     // A worker that was promoted or unlinked, its fork, or a worker's chat opened from Search by

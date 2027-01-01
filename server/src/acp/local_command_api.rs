@@ -9,7 +9,7 @@ use crate::security::Principal;
 
 use super::local_command;
 
-pub(crate) const ACP_AGENTS_ENDPOINT: &str = "/api/acpAgents";
+pub const ACP_AGENTS_ENDPOINT: &str = "/api/acpAgents";
 
 pub(crate) fn handle(caller: &Principal, params: &Value) -> Result<Value, DomainStateError> {
     if !crate::server::may_write_acp_agent_command(caller) {

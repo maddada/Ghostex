@@ -1,12 +1,13 @@
 //! Family f's part of the document: the panels, the working strip, the terminal tail, the subagent
 //! viewer, transcript search, the Save to Markdown sheet, the empty state and the loading stage.
 
+use ghostex_gx_protocol::agent_presets::NEON_HUB_ICON;
 use ghostex_gx_protocol::Tri;
 use serde_json::Value;
 
 use crate::document::{Document, NewSessionWelcome};
 use crate::extras::welcome::{
-    chat_agent_name, empty_state_copy, loading_notice, new_session_welcome_title,
+    chat_agent_name, empty_state_copy, is_neon_hub_chat, loading_notice, new_session_welcome_title,
     shows_new_session_welcome, welcome_agent_icon,
 };
 use crate::extras::{
@@ -41,10 +42,15 @@ pub fn document_with_board(
     into.native_switch = crate::extras::native_switch::project(state);
 
     let (fleet_strip, tasks_panel, _) = panels::project(state, context);
+    let threads = state.session.coordinator_threads.as_deref();
+    let all_threads = extras.panels.threads_all.as_ref().map(|(_, rows)| rows);
+    let now_ms = context.now_millis();
+    let quiet = |threads| crate::extras::row_snooze::quiet_threads(state, threads, now_ms);
+    let (quiet_threads, quiet_all) = (threads.and_then(quiet), all_threads.and_then(quiet));
     let threads_panel = coordinator_threads::project(
-        state.session.coordinator_threads.as_deref(),
+        quiet_threads.as_ref().or(threads),
         extras.panels.threads_step,
-        extras.panels.threads_all.as_ref().map(|(_, rows)| rows),
+        quiet_all.as_ref().or(all_threads),
         &state.transcript_view.session_directory,
     );
 
@@ -107,13 +113,16 @@ pub fn document_with_board(
     into.chat_extension_slots = crate::extras::chat_extensions::slots(state);
     into.chat_extension_busy = crate::extras::chat_extensions::busy(state);
     into.chat_extension_undo = crate::extras::chat_extensions::undo(state, context);
-    let side_chats_panel = side_chats::project(state.session.side_chats.as_ref());
+    let side_chats_panel = side_chats::project(
+        state.session.side_chats.as_ref(),
+        (state.extras.panels.side_chat_request.as_ref()).map(|(_, call)| call),
+    );
     if let Some(pill) = side_chats::pill(&side_chats_panel) {
         into.chat_pills.insert(0, pill);
     }
     // The Needs you pill leads the panel pills while a thread's relayed card waits on the user.
     let approvals = relayed_approvals::project(state, context);
-    if let Some(pill) = relayed_approvals::pill(&approvals) {
+    if let Some(pill) = relayed_approvals::pill(state, &approvals, now_ms) {
         into.chat_pills.insert(0, pill);
     }
     // The Low effort warning comes first of all, right after the renderers' History pill
@@ -138,8 +147,6 @@ pub fn document_with_board(
     } else {
         Vec::new()
     };
-    into.view_chips
-        .extend(crate::transcript::quiet_view::view_chip(state));
     into.working_card = working_card::working_card(state, &into.working_strip, &into.chat_pills);
     into.agent_fleet_strip = Tri::Value(fleet_strip);
     into.agent_tasks_panel = Tri::Value(tasks_panel);
@@ -167,6 +174,8 @@ pub fn document_with_board(
     // settle in the dock too (`dock_approvals`).
     into.approval_in_dock = crate::extras::dock_approvals::in_dock(state);
     into.inbox_reply_in_chat = state.core.inbox_reply_in_chat;
+    into.answers_go_in_chat = crate::questions::box_answers::label_says_so(state);
+    into.answers_in_box = (*state.composer.in_box).clone();
     into.agent_message_bubbles = crate::extras::agent_message_bubbles::is_worker_thread(
         &state.transcript_view.session_directory,
         &state.identity.project_id,
@@ -216,22 +225,7 @@ pub fn document_with_board(
     if box_asleep {
         into.empty_state = crate::session::cloud_box::asleep_empty_state();
     }
-    // The one-time Boosts callout shows only in a chat with no messages sent yet; once the first
-    // message is sent it steps away without marking the hint dismissed forever.
-    let no_messages_yet = !box_asleep
-        && shows_new_session_welcome(view_kind)
-        && state.messages.list.is_empty()
-        && state.messages.composed.is_empty()
-        && state.pending.sends.is_empty()
-        && state.composer.submitting.is_none()
-        && state.composer.waiting.is_empty()
-        && !state.messages.has_more
-        && state
-            .session
-            .queue_prompts
-            .as_deref()
-            .is_none_or(<[_]>::is_empty);
-    into.boosts = crate::extras::boosts::document(state, no_messages_yet);
+    into.boosts = crate::extras::boosts::document(state);
     let show_welcome = !box_asleep
         && (shows_new_session_welcome(view_kind)
             || (view_kind == "loading" && state.session.available_agents.is_some()));
@@ -250,7 +244,10 @@ pub fn document_with_board(
             } else {
                 new_session_welcome_title(agent_name.as_deref())
             },
-            icon: welcome_agent_icon(state.session.agent.as_deref(), None),
+            icon: welcome_agent_icon(
+                state.session.agent.as_deref(),
+                is_neon_hub_chat(state).then_some(NEON_HUB_ICON),
+            ),
             // The welcome drops its headline once a notice or question card takes the space below
             // it; both cards are family c's, so the flag reads their published state. Ask Ghostex
             // AI's card replaces the headline and the tips, which follow this flag.
@@ -289,7 +286,7 @@ pub fn document_with_board(
 
 /// A notice or a question card is on screen, which is what the welcome gives its headline up for.
 fn bottom_card_visible(document: &Document) -> bool {
-    document.notice_visible || document.question_card.visible
+    document.notice_visible || document.question_card.visible || document.safety_stop.is_some()
 }
 
 /// `undefined` versus `null`: an absent value is a key the producer left out.

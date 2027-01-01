@@ -1,6 +1,10 @@
 //! Where an address a remote machine's session hands this computer opens.
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
 use gpui::http_client::Url;
 
 /// How this computer reaches an address a remote machine's session printed.

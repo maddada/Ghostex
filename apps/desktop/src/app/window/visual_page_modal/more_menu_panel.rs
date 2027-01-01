@@ -1,50 +1,74 @@
-//! The page window's ⋯ menu panel and its Snooze submenu (`more_menu.rs`): raised glass with the
-//! page's title on top and its rows in labelled sections, 32px rows, a 6px inset, 12px corners,
-//! 16px icons and a chevron on a row that opens a submenu, in the colours the caller passes in. It
-//! depends on nothing of the window, so the native modal preview draws this same panel
+//! The page window's ⋯ menu panel and the two panels beside it, Snooze's lengths and More
+//! (`more_menu.rs`): raised glass with 32px rows, a 6px inset, 12px corners, 16px icons and a
+//! chevron on a row that opens a panel, in the colours the caller passes in. It depends on nothing
+//! of the window, so the native modal preview draws this same panel
 //! (`bin/native_modal_demo/page_window_menu.rs`).
 //!
+//! CDXC:SessionChat 2026-12-24 DECISION:
+//! User, of this menu's twelve rows under four headings: "please lets simplify this now", then picked "B. Like the Inbox menu" on the page "A shorter Live page menu" (Q2759, Q2760): the Inbox menus' headings (gx-chat-core `extras/inbox_menu.rs`), "Off my list" (Snooze, Dismiss) and "Use elsewhere" (Copy reference, Share link, Open in browser), then More, which opens Star page, Export page, Import answers and one row for the page's theme in place of the Dark and Light rows. Reference in chat and the title and age on top are gone, and Ask for changes shows only while the page's bar has no button for it. Supersedes the 2026-11-25 picks D (sections "This page" and "Share") and G (the title header).
+//!
+//! CDXC:SessionChat 2026-12-25 DECISION:
+//! User, of the Light theme row that was a switch here for a day: "make the light theme button not show toggle. should be a button that toggles the theme instead". So it is a plain row named by what a press does, "Light theme" (sun) while the page is dark and "Dark theme" (moon) while it is light; the page changes at once and the menu closes, as after any other row. The Files view's page menu (native_docs/page_theme_menu.rs) and the phone (`CardMoreMenu.tsx` `pageThemeRow`) have the same row.
+//!
 //! CDXC:SessionChat 2026-11-25 DECISION:
-//! User, of the Live page window's ⋯ menu ("color of the bg of that menu and it's style in general is bit too basic"), picked from the mockup page (page-window/page.html, Q4904): "A (but bit darker bg in darkmode pls) + D + G". A: raised glass, a thinner grey glass over a stronger blur with a 14% hairline, a lit 1px top edge, 12px corners and a soft shadow (the host window's own, `more_menu.rs`), a 10% hover wash with 8px corners, and in dark mode a fill a step darker than A's. D: the rows in sections under 11px headings in the chat box ⋯ menu's style, "This page" (Snooze, Star page) and "Share" (Share link, Export page, Import answers), then a line before Open in browser. G: a header above them with the page's title and "Live page · <age>". Supersedes the sidebar menu's look (34px rows, 8px corners, no sections) this menu had since 2026-11-13.
+//! User, of the Live page window's ⋯ menu ("color of the bg of that menu and it's style in general is bit too basic"), picked from the mockup page (page-window/page.html, Q4904): "A (but bit darker bg in darkmode pls) + D + G". A: raised glass, a thinner grey glass over a stronger blur with a 14% hairline, a lit 1px top edge, 12px corners and a soft shadow (the host window's own, `more_menu.rs`), a 10% hover wash with 8px corners, and in dark mode a fill a step darker than A's.
 
+use crate::app::helpers::menu_letters::{hotkey_waits_for_pointer, menu_key_cell, menu_row_key};
+use ghostex_gx_chat_core::extras::page_menu::{self, PageAction, PageLine, PageOffers};
+use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use ghostex_gx_protocol::snooze::{CUSTOM_LABEL, SNOOZE_CHOICES};
 use gpui::{
-    AnyElement, App, BoxShadow, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, point, px, svg,
+    AnyElement, AnyView, App, BoxShadow, Div, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, div, point, px, svg,
 };
 use std::rc::Rc;
 
-/// The menu's width and inset; the Snooze lengths' narrower width.
+pub(crate) const MENU_TEXT: f32 = 13.0;
+/// The menu's width and inset; the narrower widths of the Snooze lengths and of More.
 pub(crate) const MENU_WIDTH: f32 = 232.0;
 pub(crate) const SUBMENU_WIDTH: f32 = 150.0;
+/// 24 of it is the room a hidden hotkey may take (`HIDDEN_HOTKEY_ROOM`), for Find in page's.
+pub(crate) const MORE_WIDTH: f32 = 214.0;
 const MENU_PADDING: f32 = 6.0;
 /// The panels' corners, which their host windows take too (`frosted_host.rs`
 /// `PAGE_WINDOW_MENU_HOST_RADIUS`).
 pub(crate) const MENU_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 pub(crate) const ROW_HEIGHT: f32 = 32.0;
-const TITLE_HEIGHT: f32 = 44.0;
 const HEADING_HEIGHT: f32 = 24.0;
 const SEPARATOR_HEIGHT: f32 = 9.0;
 const ROW_PADDING_X: f32 = 10.0;
+/// What a row of a menu with arrows has besides its label: border and inset, its padding, icon,
+/// letter and arrow, the gaps between them, and some air, so a name that just fits is not cut.
+const BESIDE_LABEL: f32 =
+    2.0 + 2.0 * (MENU_PADDING + ROW_PADDING_X) + 16.0 + 18.0 + 14.0 + 24.0 + 6.0;
+/// The most the menu widens for the sender's name.
+const MENU_WIDTH_MOST: f32 = 320.0;
 
-/// One row: its label, its icon, and whether it opens a submenu (a chevron at its right).
-#[derive(Clone, Copy)]
-pub(crate) struct MenuRow {
-    pub(crate) label: &'static str,
-    pub(crate) icon: Option<&'static str>,
-    pub(crate) submenu: bool,
-    /// A check at its right: the choice in force (the page's theme).
-    pub(crate) checked: bool,
+/// The menu's width with a label `label` wide in it.
+pub(crate) fn menu_width(label: f32) -> f32 {
+    (label.ceil() + BESIDE_LABEL).clamp(MENU_WIDTH, MENU_WIDTH_MOST)
 }
 
-/// What a panel shows, top to bottom: the page's title, section headings, lines between the
-/// sections, and the rows a press picks.
+/// What a row says on hover.
+pub(crate) type RowTip = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
+
+/// One row: its label, its icon, and whether it opens a panel (a chevron at its right).
+#[derive(Clone)]
+pub(crate) struct MenuRow {
+    pub(crate) label: SharedString,
+    pub(crate) icon: Option<&'static str>,
+    /// The icon's own colour (an agent's logo); the menu's otherwise.
+    pub(crate) icon_color: Option<Hsla>,
+    pub(crate) tip: Option<RowTip>,
+    pub(crate) submenu: bool,
+    /// What a press does; `None` on the Snooze lengths, which go by their place.
+    pub(crate) action: Option<PageAction>,
+}
+
+/// What a panel shows, top to bottom: section headings, lines, and the rows a press picks.
 #[derive(Clone)]
 pub(crate) enum MenuLine {
-    Title {
-        title: SharedString,
-        detail: SharedString,
-    },
     Heading(&'static str),
     Separator,
     Row(MenuRow),
@@ -53,7 +77,6 @@ pub(crate) enum MenuLine {
 impl MenuLine {
     fn height(&self) -> f32 {
         match self {
-            MenuLine::Title { .. } => TITLE_HEIGHT,
             MenuLine::Heading(_) => HEADING_HEIGHT,
             MenuLine::Separator => SEPARATOR_HEIGHT,
             MenuLine::Row(_) => ROW_HEIGHT,
@@ -61,126 +84,62 @@ impl MenuLine {
     }
 }
 
-/// The menu's lines: the page's title and age, then "This page" (Snooze, shown only while the page
-/// waits for answers, and Star page), "Share" (Share link, Export page, Import answers) and Open in
-/// browser, with "Theme" (Dark, Light) between them while the page's theme can be switched.
-/// `star`: whether the page is starred (Unstar page) or not (Star page), `None` when the
-/// page's session is not known, which leaves the row out. `age`: how long ago the page was
-/// published ("2h ago"), `None` when its gxserver does not say.
-pub(crate) fn menu_lines(
-    title: &str,
-    age: Option<&str>,
-    snooze: bool,
-    star: Option<bool>,
-    reference: (bool, bool),
-    ask_for_changes: bool,
-    skip_all: bool,
-    withdraw: bool,
-    theme: Option<&str>,
-) -> Vec<MenuLine> {
-    let row = |label, icon| {
-        MenuLine::Row(MenuRow {
-            label,
-            icon: Some(icon),
-            submenu: false,
-            checked: false,
+fn row(action: PageAction) -> MenuLine {
+    MenuLine::Row(MenuRow {
+        label: action.label().into(),
+        icon: Some(action.icon()),
+        icon_color: None,
+        tip: None,
+        submenu: matches!(action, PageAction::Snooze | PageAction::More),
+        action: Some(action),
+    })
+}
+
+/// The menu's lines, from the list every row of this page has too (gx-chat-core
+/// `extras/page_menu.rs`).
+pub(crate) fn menu_lines(offers: &PageOffers) -> Vec<MenuLine> {
+    page_menu::lines(offers)
+        .into_iter()
+        .map(|line| match line {
+            PageLine::Heading(label) => MenuLine::Heading(label),
+            PageLine::Separator => MenuLine::Separator,
+            PageLine::Row(action) => row(action),
         })
-    };
-    let title = title.trim();
-    let mut lines = vec![
-        MenuLine::Title {
-            title: if title.is_empty() {
-                "Untitled page".into()
-            } else {
-                title.to_string().into()
-            },
-            detail: match age {
-                Some(age) => format!("Live page · {age}").into(),
-                None => "Live page".into(),
-            },
-        },
-        MenuLine::Separator,
-    ];
-    let mut this_page = Vec::with_capacity(4);
-    // Snooze first, always (User: "put snooze as top option here").
-    if snooze {
-        this_page.push(MenuLine::Row(MenuRow {
-            label: "Snooze",
-            icon: Some("modals/settings/moon.svg"),
-            submenu: true,
-            checked: false,
-        }));
-    }
-    // CDXC:SessionChat 2026-11-16 DECISION: the user picked the ⋯ menu for the page window's
-    // star (Q3545 on the star-resources page); the rest is on gx-chat-core questions/later.rs
-    // `starred_page_ids`. It follows Snooze, which stays first so its lengths line up with it.
-    match star {
-        Some(true) => this_page.push(row("Unstar page", "titlebar/star-filled.svg")),
-        Some(false) => this_page.push(row("Star page", "titlebar/star.svg")),
-        None => {}
-    }
-    // Copy reference and Reference in chat (gx-chat-core `item_references.rs`).
-    if reference.0 {
-        this_page.push(row("Copy reference", "titlebar/hash.svg"));
-    }
-    if reference.1 {
-        this_page.push(row("Reference in chat", "titlebar/quote.svg"));
-    }
-    if !this_page.is_empty() {
-        lines.push(MenuLine::Heading("This page"));
-        lines.extend(this_page);
-        lines.push(MenuLine::Separator);
-    }
-    if ask_for_changes || skip_all || withdraw {
-        lines.push(MenuLine::Heading("Ask the agent"));
-        if ask_for_changes {
-            lines.push(row("Ask for changes\u{2026}", "titlebar/edit.svg"));
-        }
-        // Only while the window's row has no room for it (send_bar.rs).
-        if skip_all {
-            lines.push(row("Skip all", "titlebar/arrow-right.svg"));
-        }
-        if withdraw {
-            lines.push(row("Withdraw page", "titlebar/file-minus.svg"));
-        }
-        lines.push(MenuLine::Separator);
-    }
-    // The page's Dark / Light switch lives here, not on the page (CDXC:SessionChat 2026-12-06
-    // DECISION in server/src/visual_pages/kit.rs), shown while the page can be switched.
-    if let Some(theme) = theme {
-        lines.push(MenuLine::Heading("Theme"));
-        for (label, icon, value) in [
-            ("Dark", "modals/settings/moon.svg", "dark"),
-            ("Light", "modals/settings/sun.svg", "light"),
-        ] {
-            lines.push(MenuLine::Row(MenuRow {
-                label,
-                icon: Some(icon),
-                submenu: false,
-                checked: theme == value,
-            }));
-        }
-        lines.push(MenuLine::Separator);
-    }
-    lines.extend([
-        MenuLine::Heading("Share"),
-        row("Share link…", "titlebar/link.svg"),
-        row("Export page", "titlebar/file-down.svg"),
-        row("Import answers", "titlebar/file-up.svg"),
-        MenuLine::Separator,
-        row("Open in browser", "titlebar/external-link.svg"),
-    ]);
+        .collect()
+}
+
+/// The lines of the panel More opens.
+pub(crate) fn more_lines(offers: &PageOffers) -> Vec<MenuLine> {
+    page_menu::more(offers).into_iter().map(row).collect()
+}
+
+/// The label and icon of the row that switches a page's theme, named by what a press does.
+pub(crate) fn page_theme_row(light: bool) -> (&'static str, &'static str) {
+    let action = page_menu::theme_action(light);
+    (action.label(), action.icon())
+}
+
+/// What the rows of `lines` do, in order.
+pub(crate) fn row_actions(lines: &[MenuLine]) -> Vec<Option<PageAction>> {
     lines
+        .iter()
+        .filter_map(|line| match line {
+            MenuLine::Row(row) => Some(row.action),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Snooze's lengths, a line and Custom…, the app's one list (gx-protocol snooze.rs).
 pub(crate) fn snooze_lines() -> Vec<MenuLine> {
-    let row = |label| {
+    let row = |label: &'static str| {
         MenuLine::Row(MenuRow {
-            label,
+            label: label.into(),
             icon: None,
+            icon_color: None,
+            tip: None,
             submenu: false,
-            checked: false,
+            action: None,
         })
     };
     SNOOZE_CHOICES
@@ -193,6 +152,7 @@ pub(crate) fn snooze_lines() -> Vec<MenuLine> {
 /// The menu's colours.
 #[derive(Clone, Copy)]
 pub(crate) struct MenuInk {
+    pub(crate) light: bool,
     pub(crate) foreground: gpui::Hsla,
     pub(crate) muted: gpui::Hsla,
     pub(crate) icon: gpui::Hsla,
@@ -210,58 +170,62 @@ pub(crate) fn height(lines: &[MenuLine]) -> f32 {
     lines.iter().map(MenuLine::height).sum::<f32>() + 2.0 * MENU_PADDING + 2.0
 }
 
-/// How far below the panel's top the first row's top is, its border and inset included (where the
-/// Snooze lengths line up when Snooze is that row).
-pub(crate) fn first_row_top(lines: &[MenuLine]) -> f32 {
-    1.0 + MENU_PADDING
-        + lines
-            .iter()
-            .take_while(|line| !matches!(line, MenuLine::Row(_)))
-            .map(MenuLine::height)
-            .sum::<f32>()
+/// How far below the panel's top its row number `index` is, its border and inset included: a panel
+/// opened beside a row lines its own first row up with it.
+pub(crate) fn row_top(lines: &[MenuLine], index: usize) -> f32 {
+    let line = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| matches!(line, MenuLine::Row(_)))
+        .nth(index)
+        .map_or(0, |(line, _)| line);
+    1.0 + MENU_PADDING + lines[..line].iter().map(MenuLine::height).sum::<f32>()
+}
+
+/// The letter each row is picked with (gx-core menu_letters.rs), counting rows only.
+pub(crate) fn row_letters(lines: &[MenuLine]) -> Vec<Option<MenuLetter>> {
+    // The sender's label holds a name, which the shared list of letters can't know.
+    let sender = |row: &MenuRow| row.action == Some(PageAction::OpenSender);
+    let rows = lines.iter().filter_map(|line| match line {
+        MenuLine::Row(row) => Some(row),
+        _ => None,
+    });
+    let labels: Vec<_> = (rows.clone())
+        .map(|row| (!sender(row)).then(|| MenuLabel::english(&row.label)))
+        .collect();
+    menu_letters(&labels)
+        .into_iter()
+        .zip(rows)
+        .map(|(letter, row)| match sender(row) {
+            true => Some(MenuLetter { letter: 'g' }),
+            false => letter,
+        })
+        .collect()
 }
 
 /// A panel of `lines`, filling what holds it; `pick` gets the index of the row pressed (counting
-/// rows only), `open` marks the submenu row whose submenu is open.
+/// rows only) and whether Option or Alt was held, `open` marks the submenu row whose submenu is
+/// open. `find_key` is the hotkey of Find in page.
 pub(crate) fn panel(
     id: &'static str,
     ink: MenuInk,
     lines: Vec<MenuLine>,
     open: Option<usize>,
-    pick: Rc<dyn Fn(usize, &mut App)>,
+    find_key: Option<String>,
+    pick: Rc<dyn Fn(usize, bool, &mut App)>,
 ) -> AnyElement {
     let hover = ink.hover;
+    let letters = row_letters(&lines);
     let mut rows = 0;
+    // A menu with an arrow keeps its column in every row, so its letters line up.
+    let arrows = lines
+        .iter()
+        .any(|line| matches!(line, MenuLine::Row(row) if row.submenu));
     frame(id, ink)
         .role(gpui::Role::Menu)
         .aria_label("Page actions")
         .children(lines.into_iter().map(|line| {
             match line {
-                MenuLine::Title { title, detail } => div()
-                    .flex_shrink_0()
-                    .h(px(TITLE_HEIGHT))
-                    .px(px(ROW_PADDING_X))
-                    .pt(px(6.0))
-                    .pb(px(4.0))
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(crate::app::screenshot_mode::masked_string(title)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(11.5))
-                            .line_height(px(14.0))
-                            .text_color(ink.muted)
-                            .child(detail),
-                    )
-                    .into_any_element(),
                 MenuLine::Heading(label) => div()
                     .flex_shrink_0()
                     .h(px(HEADING_HEIGHT))
@@ -289,7 +253,7 @@ pub(crate) fn panel(
                     let mut item = div()
                         .id(gpui::SharedString::from(format!("{id}:{index}")))
                         .role(gpui::Role::MenuItem)
-                        .aria_label(row.label)
+                        .aria_label(row.label.clone())
                         .w_full()
                         .h(px(ROW_HEIGHT))
                         .flex_shrink_0()
@@ -309,18 +273,24 @@ pub(crate) fn panel(
                                 .path(icon)
                                 .size(px(16.0))
                                 .flex_shrink_0()
-                                .text_color(ink.icon),
+                                .text_color(row.icon_color.unwrap_or(ink.icon)),
                         );
                     }
                     item = item.child(div().flex_1().min_w_0().truncate().child(row.label));
-                    if row.checked {
-                        item = item.child(
-                            svg()
-                                .path("titlebar/check.svg")
-                                .size(px(14.0))
-                                .flex_shrink_0()
-                                .text_color(ink.foreground),
-                        );
+                    let hotkey =
+                        (find_key.as_deref()).filter(|_| row.action == Some(PageAction::Find));
+                    if let Some(key) = menu_row_key(letters[index], hotkey) {
+                        let cell = menu_key_cell(key, ink.foreground.into(), 1.0);
+                        item = if hotkey_waits_for_pointer(hotkey) {
+                            let lit = SharedString::from(format!("{id}:{index}"));
+                            item.group(lit.clone())
+                                .child(cell.invisible().group_hover(lit, |cell| cell.visible()))
+                        } else {
+                            item.child(cell)
+                        };
+                    }
+                    if arrows && !row.submenu {
+                        item = item.child(div().flex_none().w(px(14.0)));
                     }
                     if row.submenu {
                         item = item.child(
@@ -331,9 +301,12 @@ pub(crate) fn panel(
                                 .text_color(ink.muted),
                         );
                     }
-                    item.on_click(move |_, _, cx| {
+                    if let Some(tip) = row.tip {
+                        item = item.tooltip(move |window, cx| tip(window, cx));
+                    }
+                    item.on_click(move |event, _, cx| {
                         cx.stop_propagation();
-                        pick(index, cx);
+                        pick(index, event.modifiers().alt, cx);
                     })
                     .into_any_element()
                 }
@@ -364,6 +337,6 @@ pub(crate) fn frame(id: &'static str, ink: MenuInk) -> Stateful<Div> {
         }])
         .text_color(ink.foreground)
         .font_weight(gpui::FontWeight::NORMAL)
-        .text_size(px(13.0))
+        .text_size(px(MENU_TEXT))
         .line_height(px(16.0))
 }

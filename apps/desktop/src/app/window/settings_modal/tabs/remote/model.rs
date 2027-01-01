@@ -5,6 +5,7 @@
 //!
 //! CDXC:RemotePairing 2026-09-03:
 //! Everything the daemon returns passes through a reader here so a malformed reply surfaces as one error line on the page instead of a card rendering nothing. Identifiers still say "tailcat" where they name the gxserver endpoint or its payload; user-facing copy says "Easy Connect".
+pub(super) use ghostex_gx_protocol::pairing::is_phone_platform;
 use serde_json::{Value, json};
 
 /// Easy Connect status + pairing code poll (the code rotates after a device pairs).
@@ -48,6 +49,22 @@ pub(crate) struct TailcatStatus {
     pub(super) raw: Value,
 }
 
+impl TailcatStatus {
+    /// What a page may remember to draw: no tokens, no client keys and nothing raw.
+    pub(super) fn without_secrets(&self) -> Self {
+        Self {
+            token: None,
+            allowed_client_keys: Vec::new(),
+            relay: TailcatRelay {
+                token: None,
+                ..self.relay.clone()
+            },
+            raw: Value::Null,
+            ..self.clone()
+        }
+    }
+}
+
 /// `TailcatRelayStatus`: the relay choice and the second helper's state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TailcatRelay {
@@ -85,7 +102,9 @@ pub(super) fn read_tailcat_status_result(value: &Value) -> Result<TailcatStatus,
     let status = value.get("status").filter(|status| status.is_object());
     let Some(status) = status.filter(|status| status.get("enabled").is_some_and(Value::is_boolean))
     else {
-        return Err("gxserver returned an unreadable Easy Connect status.".to_string());
+        return Err(
+            ghostex_i18n::tr("gxserver returned an unreadable Easy Connect status.").to_string(),
+        );
     };
     Ok(TailcatStatus {
         installing: status.get("installing").and_then(Value::as_bool) == Some(true),
@@ -180,7 +199,9 @@ pub(super) fn read_remote_access_status_result(value: &Value) -> Result<AccessSt
             .get("tailscale")
             .is_some_and(|tailscale| !tailscale.is_null());
     if !readable {
-        return Err("gxserver returned an unreadable remote access status.".to_string());
+        return Err(
+            ghostex_i18n::tr("gxserver returned an unreadable remote access status.").to_string(),
+        );
     }
     let tailscale = &value["tailscale"];
     Ok(AccessStatus {
@@ -229,7 +250,7 @@ pub(crate) struct PairingCodes {
 /// `readRemotePairingCodeResult`.
 pub(super) fn read_remote_pairing_code_result(value: &Value) -> Result<PairingCodes, String> {
     if !value.is_object() {
-        return Err("gxserver returned an unreadable pairing code.".to_string());
+        return Err(ghostex_i18n::tr("gxserver returned an unreadable pairing code.").to_string());
     }
     let easy_connect = value
         .get("easyConnect")
@@ -274,12 +295,21 @@ pub(crate) struct PairedDevice {
     pub(super) platform: String,
     pub(super) paired_at: String,
     pub(super) last_seen_at: Option<String>,
-    /// The phone's Easy Connect client key; `None` for a phone paired by an older Ghostex app.
-    pub(super) tailcat_client_key: Option<String>,
     /// Paired before 11.0.1 (`status: "legacy"`): it has no access left and must pair again.
     pub(super) legacy: bool,
     /// Paired through its own SSH login (Tailscale, the local network), GitHub #495.
     pub(super) over_ssh: bool,
+    /// It was let in for all of the user's computers.
+    pub(super) all_computers: bool,
+    /// Remove takes it out on the user's other computers, too.
+    pub(super) out_everywhere: bool,
+    /// On one of those it signs in with an SSH login of its own, which stays.
+    pub(super) keeps_own_ssh: bool,
+    /// The server id pinned to a paired computer; `None` for a phone, and for a computer whose id
+    /// isn't known for sure.
+    pub(super) server_id: Option<String>,
+    /// The id of the key it pairs with.
+    pub(super) key_id: Option<String>,
 }
 
 /// `GxserverPendingDevice`: a phone that scanned the QR and waits for the owner's approval
@@ -289,7 +319,7 @@ pub(crate) struct PendingDevice {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) platform: String,
-    /// The 4-character PIN the device must show too (`None` only from older peers).
+    /// The PIN the device must show too (`None` only from older peers).
     pub(super) pin: Option<String>,
     /// Legacy three words kept as fallback for older peers.
     pub(super) words: Vec<String>,
@@ -338,10 +368,68 @@ pub(super) fn read_pending_devices(value: &Value) -> Vec<PendingDevice> {
         .unwrap_or_default()
 }
 
+/// For each phone removed on this computer, the line that names the computers it can still use
+/// (`stillOpen` of `/api/pairedDevices` and of `/api/removePairedDevice`'s answer).
+/// SEE-ALSO: server/src/connected_computers/mesh/phone_removal.rs, the phone's
+/// src/screens/machine-form/PairedDevicesSection.tsx.
+pub(super) fn read_still_open(value: &Value) -> Vec<String> {
+    let phones = value.get("stillOpen").and_then(Value::as_array);
+    phones
+        .into_iter()
+        .flatten()
+        .filter_map(still_open_line)
+        .collect()
+}
+
+fn still_open_line(phone: &Value) -> Option<String> {
+    use ghostex_i18n::tr_args;
+    let name = text(phone, "phone")?;
+    let at = |sure: bool| -> String {
+        let computers = phone.get("at").and_then(Value::as_array);
+        let named: Vec<String> = computers
+            .into_iter()
+            .flatten()
+            .filter(|one| (one.get("sure").and_then(Value::as_bool) == Some(true)) == sure)
+            .filter_map(|one| {
+                let computer = text(one, "name")?;
+                let name = [("name", computer.as_str())];
+                Some(match one.get("why").and_then(Value::as_str) {
+                    Some("click") => tr_args("{name} (click Delete the key there)", &name),
+                    Some("offline") => tr_args("{name} (offline)", &name),
+                    Some("update") => tr_args("{name} (update Ghostex)", &name),
+                    Some("there") => tr_args("{name} (remove it there too)", &name),
+                    _ => tr_args("{name} (no answer yet)", &name),
+                })
+            })
+            .collect();
+        named.join(", ")
+    };
+    let (sure, maybe) = (at(true), at(false));
+    if sure.is_empty() {
+        return (!maybe.is_empty()).then(|| {
+            tr_args(
+                "{phone} is removed. Maybe still open on: {computers}.",
+                &[("phone", &name), ("computers", &maybe)],
+            )
+        });
+    }
+    let mut line = tr_args(
+        "{phone} is removed. Still open on: {computers}.",
+        &[("phone", &name), ("computers", &sure)],
+    );
+    if !maybe.is_empty() {
+        line += " ";
+        line += &tr_args("Maybe also on: {computers}.", &[("computers", &maybe)]);
+    }
+    Some(line)
+}
+
 /// `readPairedDevicesResult`.
 pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevice>, String> {
     let Some(devices) = value.get("devices").and_then(Value::as_array) else {
-        return Err("gxserver returned an unreadable paired device list.".to_string());
+        return Err(
+            ghostex_i18n::tr("gxserver returned an unreadable paired device list.").to_string(),
+        );
     };
     Ok(devices
         .iter()
@@ -355,9 +443,13 @@ pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevi
             platform: text(device, "platform").unwrap_or_default(),
             paired_at: text(device, "pairedAt").unwrap_or_default(),
             last_seen_at: non_empty(device, "lastSeenAt"),
-            tailcat_client_key: non_empty(device, "tailcatClientKey"),
             legacy: text(device, "status").as_deref() == Some("legacy"),
             over_ssh: device.get("overSsh").and_then(Value::as_bool) == Some(true),
+            all_computers: device.get("allComputers").and_then(Value::as_bool) == Some(true),
+            out_everywhere: device.get("outEverywhere").and_then(Value::as_bool) == Some(true),
+            keeps_own_ssh: device.get("keepsOwnSsh").and_then(Value::as_bool) == Some(true),
+            server_id: non_empty(device, "serverId"),
+            key_id: non_empty(device, "deviceKeyId"),
         })
         .collect())
 }
@@ -416,44 +508,6 @@ pub(super) fn parse_easy_connect_allowed_client_keys(value: &str) -> Vec<String>
     keys
 }
 
-/// The tone of a status badge (`data-status`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum BadgeTone {
-    Active,
-    Disabled,
-    Failed,
-    NeedsSetup,
-    Unknown,
-    /// `data-status='plain'`: no tone colour.
-    Plain,
-}
-
-/// `getEasyConnectStatusBadge`.
-pub(super) fn easy_connect_status_badge(
-    status: Option<&TailcatStatus>,
-) -> (&'static str, BadgeTone) {
-    let Some(status) = status else {
-        return ("Unknown", BadgeTone::Unknown);
-    };
-    if status.installing {
-        return ("Installing", BadgeTone::Unknown);
-    }
-    if !status.binary_found {
-        return ("Not installed", BadgeTone::NeedsSetup);
-    }
-    if !status.enabled {
-        return ("Off", BadgeTone::Disabled);
-    }
-    if status.running {
-        return ("Running", BadgeTone::Active);
-    }
-    if status.last_error.is_some() {
-        ("Failed", BadgeTone::Failed)
-    } else {
-        ("Starting", BadgeTone::Unknown)
-    }
-}
-
 pub(super) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -490,12 +544,12 @@ pub(super) fn format_paired_device_day(iso: &str, now: i64) -> String {
     if day_delta == 1 {
         return "yesterday".to_string();
     }
-    let month = time.format("%b");
-    if time.year() == now.year() {
-        format!("{month} {}", time.day())
+    let english = if time.year() == now.year() {
+        "%b %-d"
     } else {
-        format!("{month} {}, {}", time.day(), time.year())
-    }
+        "%b %-d, %Y"
+    };
+    crate::app::window::settings_modal::fields::dates::date(time, english)
 }
 
 /// `formatPairedDeviceDetail`.
@@ -503,33 +557,30 @@ pub(super) fn format_paired_device_detail(device: &PairedDevice, now: i64) -> St
     if device.legacy {
         return "Paired before Ghostex 11.1.0, so it no longer connects. Pair it again from the phone, or remove it.".to_string();
     }
-    let paired = format!(
-        "{} {}",
-        if device.over_ssh {
-            "Signs in over SSH · paired"
-        } else {
-            "Paired"
-        },
-        format_paired_device_day(&device.paired_at, now)
-    );
+    let day = |iso: &str| {
+        let day = format_paired_device_day(iso, now);
+        match day.as_str() {
+            "today" => ghostex_i18n::tr("today").to_owned(),
+            "yesterday" => ghostex_i18n::tr("yesterday").to_owned(),
+            "unknown" => ghostex_i18n::tr("unknown").to_owned(),
+            _ => day,
+        }
+    };
+    let since = day(&device.paired_at);
+    let since = [("day", since.as_str())];
+    let paired = if device.over_ssh {
+        ghostex_i18n::tr_args("Signs in over SSH · paired {day}", &since)
+    } else {
+        ghostex_i18n::tr_args("Paired {day}", &since)
+    };
+    let paired = ("paired", paired.as_str());
     if is_paired_device_connected_now(device, now) {
-        return format!("{paired} · connected now");
+        return ghostex_i18n::tr_args("{paired} · connected now", &[paired]);
     }
     if let Some(seen) = device.last_seen_at.as_deref() {
-        return format!(
-            "{paired} · last seen {}",
-            format_paired_device_day(seen, now)
-        );
+        return ghostex_i18n::tr_args("{paired} · last seen {day}", &[paired, ("day", &day(seen))]);
     }
-    format!("{paired} · not connected yet")
-}
-
-/// `isPhonePlatform`.
-pub(super) fn is_phone_platform(platform: &str) -> bool {
-    matches!(
-        platform.trim().to_lowercase().as_str(),
-        "android" | "ios" | "iphone" | "ipad" | "mobile" | "phone"
-    )
+    ghostex_i18n::tr_args("{paired} · not connected yet", &[paired])
 }
 
 /// One OS's "turn on SSH access by hand" steps (`SSH_ACCESS_INSTRUCTIONS`).
@@ -889,10 +940,7 @@ pub(super) fn read_easy_connect_code_input(input: &str) -> CodeReading {
             summary: "Looks like a pairing address. Enter the name and user of that computer below. You still need that computer's SSH login.".to_string(),
         },
         Some(PairingCode::EasyConnect(code)) => CodeReading::Accepted {
-            summary: format!(
-                "Looks like a pairing code for {} on {}. You still need that computer's SSH login.",
-                code.user, code.name
-            ),
+            summary: ghostex_i18n::tr_args("Looks like a pairing code for {user} on {name}. You still need that computer's SSH login.", &[("user", &code.user), ("name", &code.name)]),
             address: code.address,
             name: Some(code.name),
             user: Some(code.user),
@@ -1083,7 +1131,7 @@ pub(super) fn format_remote_machine_ssh_target(machine: &Value) -> String {
     let user = text(machine, "sshUser").filter(|user| !user.is_empty());
     if machine.get("transport").and_then(Value::as_str) == Some("easyConnect") {
         return match user {
-            Some(user) => format!("Easy Connect · {user}"),
+            Some(user) => ghostex_i18n::tr_args("Easy Connect · {user}", &[("user", &user)]),
             None => "Easy Connect".to_string(),
         };
     }
@@ -1126,6 +1174,25 @@ pub(super) fn machine_probe_key(machine: &Value) -> Option<String> {
         ]
         .join("|"),
     )
+}
+
+#[cfg(test)]
+mod remembered_tests {
+    use super::*;
+
+    #[test]
+    fn easy_connect_is_remembered_without_its_addresses_and_keys() {
+        let status = read_tailcat_status_result(&serde_json::json!({"status":{
+            "enabled":true,"binaryFound":true,"token":"tc1-first","allowedClientKeys":["nodekey-phone"],
+            "relay":{"mode":"ghostex","host":"relay.example.com","token":"tc1-second"}
+        }}));
+        let kept = status.unwrap().without_secrets();
+        assert!(kept.enabled && kept.binary_found);
+        let all = format!("{kept:?}");
+        for secret in ["tc1-first", "tc1-second", "nodekey-phone"] {
+            assert!(!all.contains(secret), "{secret} is remembered");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1281,7 +1348,7 @@ mod machine_tile_status_tests {
             machine_tile_status(Some(state), this_computer).map(|status| status.text)
         };
         assert_eq!(text("sshFailed", false), Some("Can't reach"));
-        assert_eq!(text("authFailed", false), Some("Sign-in refused"));
+        assert_eq!(text("authFailed", false), Some("Can't sign in"));
         assert_eq!(text("installFailed", false), Some("Setup failed"));
         assert_eq!(text("connected", true), Some("You're on it"));
         assert_eq!(text("connected", false), None);

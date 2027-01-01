@@ -1,382 +1,56 @@
-//! The working card (`workingCard`, decided in packages/gx-chat-core/src/extras/working_card.rs):
-//! the spark and the working or worked line, one row at the top of the composer's stack
-//! (composer.rs). The pills it used to carry sit in the chat box's strip (pills_strip.rs).
-//!
-//! CDXC:SessionChat 2026-10-18 SEE-ALSO:
-//! The phone draws the same card in apps/mobile/app/src/chat/native/cards/WorkingCard.tsx.
+//! What is left of the working card above the chat box: the line that says a computer can't be
+//! reached, the armed Delayed Send items, and a live activity's numbers. The agent's status itself
+//! is the chat's last row (status_row.rs).
 
-use super::{
-    appearance::ChatAppearance,
-    cursor::ChatCursor as _,
-    indicator_overlay::{self, LiftedPlace},
-    state::NativeChatView,
-    transcript::text,
-    working_spark::{css_ease_in_out, spark},
-};
-use crate::app::helpers::ThrottledAnimationExt;
+use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::assets::chat_working::VISUAL;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontFeatures, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, canvas, div, px, relative, svg,
+    StatefulInteractiveElement as _, Styled as _, div, px, relative, svg,
 };
 use serde_json::Value;
-use std::{cell::Cell, rc::Rc, time::Duration};
 
-/// The line's padding above and below (unscaled).
-const HEADER_PAD_Y: f32 = 6.0;
-
-/// The gap (unscaled) between the card's bottom edge and the chat box's top edge, when nothing else
-/// stacks between them (composer.rs).
-///
-/// CDXC:SessionChat 2026-10-23 DECISION:
-/// User, pointing at the gap between the working card and the chat box: "reduce the margin here to 9px" (2026-10-18; it was 16px: the stack's 8px gap plus the box's own 8px lead-in). User (2026-10-23): "please make the gap at B match the gap at A (for all similar cases also for cards that appear above the chat view composer": every gap in the stack above the composer is the stack's 8px gap (working card to a card, card to card, last card to the box); the box adds no lead-in under a card. Supersedes "a card or notice stacked between them keeps the usual spacing". The phone matches in apps/mobile/app/src/chat/native/cards/WorkingCard.tsx.
-pub(super) const WORKING_CARD_GAP: f32 = 9.0;
-
-/// The line's height (unscaled), the pills' 22px it was sized for, so the bar keeps its height.
+/// The line's height (unscaled).
 const LINE_HEIGHT: f32 = 22.0;
 
-/// How long a finished turn's "Worked for" line stays, in ms (`worked_line_spent`).
-const WORKED_LINE_MS: i64 = 60_000;
+/// How much of the stack's gap the line above the Inbox gives up (unscaled).
+const COMPUTER_LINE_PULL: f32 = 5.0;
 
-/// What the card measured at its last paint.
-#[derive(Default)]
-pub(super) struct WorkingCardCells {
-    /// The label did not fit its line, so hovering it shows the whole text.
-    label_truncated: Rc<Cell<bool>>,
-    /// The finished turn whose "Worked for" line has a wake-up set for when its minute is up.
-    pub(super) worked_wake: Rc<Cell<Option<i64>>>,
-    /// The capsule's lead and compaction track, where the pane draws them (indicator_overlay.rs).
-    capsule_lead: LiftedPlace,
-    capsule_track: LiftedPlace,
-}
+/// What that line and its gap take above the Inbox (unscaled; the stack's gap is 8).
+pub(super) const COMPUTER_LINE_ROOM: f32 = LINE_HEIGHT + 8.0 - COMPUTER_LINE_PULL;
 
 impl NativeChatView {
-    /// The card shows: the transcript has rows and the core has a working (or worked) line, and a
-    /// worked line has not had its minute yet (`worked_line_spent`).
-    pub(super) fn working_card_shown(&self) -> bool {
-        self.list.item_count() > 0
-            && self.snapshot["workingCard"]["visible"] == true
-            && !self.worked_line_spent()
-    }
-
-    /// The status the dock's header bar carries instead of the card (work_cards.rs
-    /// `work_dock_header`): the card's value when it would show above the chat box, `None` when
-    /// it would not.
-    pub(super) fn dock_status_card(&self) -> Option<Value> {
-        let card = &self.snapshot["workingCard"];
-        (card["visible"] == true && !self.worked_line_spent()).then(|| card.clone())
-    }
-
-    /// The turn ended more than a minute ago, so its "Worked for" line has gone (the time stays on
-    /// the turn's own row in the chat). The view draws again when the minute is up.
-    ///
-    /// CDXC:Coordinators 2026-11-11 DECISION:
-    /// User, picking on the chat box bars page: "Worked for 28s" and what changed stay for one
-    /// minute after the turn ends, then go; an idle chat with a dock shows only the count, and a
-    /// chat with no dock loses its status bar the same minute later.
-    pub(super) fn worked_line_spent(&self) -> bool {
-        let card = &self.snapshot["workingCard"];
-        if card["phase"] != "worked" {
-            return false;
-        }
-        let Some(at) = card["workedAtMs"].as_i64() else {
-            return false;
-        };
-        let now = web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as i64);
-        now - at >= WORKED_LINE_MS
-    }
-
-    /// Draws the chat again when a showing "Worked for" line's minute is up, so it goes on time;
-    /// once per finished turn.
-    pub(super) fn wake_when_worked_line_ends(&self, cx: &mut Context<Self>) {
-        let card = &self.snapshot["workingCard"];
-        let Some(at) = card["workedAtMs"]
-            .as_i64()
-            .filter(|_| card["phase"] == "worked")
-        else {
-            return;
-        };
-        if self.working_card.worked_wake.get() == Some(at) || self.worked_line_spent() {
-            return;
-        }
-        self.working_card.worked_wake.set(Some(at));
-        let now = web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as i64);
-        let left = (at + WORKED_LINE_MS - now).max(0) as u64 + 50;
-        cx.spawn(async move |chat, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(left))
-                .await;
-            let _ = chat.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
-    }
-
-    /// The card for the top of the composer's stack. While the scroll-to-bottom pill shows, a click
-    /// anywhere on the card jumps to the bottom like the pill does.
-    ///
-    /// CDXC:SessionChat 2026-10-20 DECISION:
-    /// User: "i want clicking anywhere on the bar that's above the composer to scroll to the bottom (when the scroll to bottom button is shown) so i dont need to click specifically on that button". With the pill hidden (already at the bottom) the card does nothing on click. The phone taps the same card (apps/mobile/app/src/chat/native/cards/WorkingCard.tsx).
-    ///
-    /// CDXC:SessionChat 2026-10-18 WHY:
-    /// The card is a row of the composer's stack, not a transcript row: a row lives in the cached transcript view (transcript_host.rs), and the card's spark animates for as long as the agent works, so every frame of it would lay out every visible row again, the cost that view exists to avoid. Outside the list, the transcript's visible area ends above it and nothing ever scrolls under it. It stays in that row in a short conversation too; lifting it under the last message left the gap above the composer the user asked about (the removed working_lane.rs, which must not come back).
-    pub(super) fn render_working_card(
-        &mut self,
+    /// "Can't reach <computer>" on a line of its own above the Inbox while the Inbox is shut and so
+    /// hides its row about it; nothing otherwise. The agent's own status is the chat's last row
+    /// (status_row.rs).
+    pub(super) fn render_computer_line(
+        &self,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.working_card_shown() {
-            return None;
-        }
-        let card = &self.snapshot["workingCard"];
-        // Read the cached edge flag instead of `list.scroll_px_offset_for_scrollbar()` so
-        // `ComposerHost` does not record a GPUI Fast scroll-offset dependency on `self.list`
-        // (which would miss `ViewCache` and re-render the composer on every scroll tick).
-        let left_bottom = self.scroll_bottom_drawn.get();
-        let header = self.working_card_header(card, p, cx);
-        let card = div()
-            .id("chat-working-card")
-            .relative()
-            .role(gpui::Role::Status)
-            .aria_label(text(card, "ariaLabel"))
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .border_1()
-            .border_color(p.input_border)
-            // A capsule (the 2026-10-18 DECISION in the core's extras/working_card.rs).
-            .rounded_full()
-            // The composer's own fill, so the card and the chat box under it always match.
-            .bg(p.composer_background)
-            .overflow_hidden()
-            .text_color(p.card_muted)
-            .when(left_bottom, |card| {
-                card.chat_cursor_pointer()
-                    .on_click(cx.listener(|chat, _, _, cx| chat.jump_to_bottom(cx)))
-            })
-            // Where the capsule's rounded edge is, for its lead drawn by the pane.
-            .child(self.working_card.capsule_lead.box_recorder())
-            .child(header)
-            .into_any_element();
-        Some(card)
-    }
-
-    /// The card's line: the lead glyph and the label, cut with an ellipsis at its end, then a live
-    /// activity's numbers.
-    pub(super) fn working_card_header(
-        &self,
-        card: &Value,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.working_line(card, true, p, cx)
-    }
-
-    /// The status line as the dock's header bar carries it (work_cards.rs `work_dock_header`): the
-    /// capsule's spark and words without the capsule's own padding, cut with an ellipsis before
-    /// anything beside it would be overlapped.
-    pub(super) fn working_line_in_bar(
-        &self,
-        card: &Value,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.working_line(card, false, p, cx)
-    }
-
-    fn working_line(
-        &self,
-        card: &Value,
-        padded: bool,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        let row = self.computer_row_while_inbox_shut()?;
         let s = p.scale;
-        let reduced_motion = crate::app::helpers::gpui_macos_reduce_motion_enabled();
-        let kind = card["labelKind"].as_str().unwrap_or_default();
-        let activity = &card["activity"];
-        let lead = self.capsule_lead(card, p, reduced_motion, cx);
-        let chat = cx.entity_id();
-        let notify_target = self
-            .composer_host
-            .as_ref()
-            .filter(|_| self.maximized_window.is_none())
-            .map(|host| host.entity_id())
-            .unwrap_or(chat);
-        // A tool's label in runs, its file paths shortened (the core's `labelParts`).
-        let parts = card["labelParts"]
-            .as_array()
-            .filter(|parts| !parts.is_empty())
-            .cloned();
-        let label = card["label"]
-            .as_str()
-            .map(|label| self.working_card_label(label.to_owned(), kind, notify_target, parts, p));
-        let mut trailing = Vec::new();
-        if kind == "activity" {
-            if let Some(hint) = activity["hint"].as_str() {
-                let hint = hint.to_owned();
-                trailing.push(
-                    div()
-                        .id("compaction-messaging-hint")
-                        .role(gpui::Role::Button)
-                        .aria_label("Messaging during compaction")
-                        .size(px(20.0 * s))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .tooltip_stays_on_press()
-                        .tooltip(move |window, cx| {
-                            crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
-                        })
-                        .child(
-                            svg()
-                                .path("titlebar/info-circle.svg")
-                                .size(px(14.0 * s))
-                                .text_color(p.muted),
-                        )
-                        .into_any_element(),
-                );
-            }
-            // The pane draws the progress track's sweep when it can (indicator_overlay.rs).
-            let sweeps = !reduced_motion
-                && activity["percent"].is_null()
-                && activity["indeterminate"] == true;
-            let lifted_track = (sweeps && self.indicators_lifted(chat))
-                .then_some(&self.working_card.capsule_track);
-            if let Some(place) = lifted_track {
-                let (place, primary, s) = (place.clone(), p.control_primary, p.scale);
-                self.indicator_overlay.set(
-                    indicator_overlay::WORKING_TRACK,
-                    Some(Rc::new(move || {
-                        place.draw(compaction_sweep(
-                            div()
-                                .w(px(48.0 * s))
-                                .h(px(4.0 * s))
-                                .rounded_full()
-                                .overflow_hidden(),
-                            primary,
-                        ))
-                    })),
-                );
-            }
-            trailing.extend(activity_trailing(activity, p, reduced_motion, lifted_track));
-        }
-        let gap = VISUAL.gap;
-        div()
-            .id("chat-working-card-header")
-            .w_full()
-            .min_w_0()
-            .when(padded, |line| {
-                line.min_h(px((LINE_HEIGHT + 2.0 * HEADER_PAD_Y) * s))
-                    .pl(px(12.0 * s))
-                    .pr(px(12.0 * s))
-                    .pt(px(HEADER_PAD_Y * s))
-                    .pb(px(HEADER_PAD_Y * s))
-            })
-            .flex()
-            .items_center()
-            .gap(px(gap * s))
-            .children(lead)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(gap * s))
-                    .flex_1()
-                    .min_w_0()
-                    .children(label)
-                    .children(trailing),
-            )
-            .into_any_element()
-    }
-
-    /// The label on one line, cut with an ellipsis at its end; when it is cut, hovering it shows the
-    /// whole text in the app's tooltip. A tool's folders take the muted colour.
-    fn working_card_label(
-        &self,
-        label: String,
-        kind: &str,
-        chat: gpui::EntityId,
-        parts: Option<Vec<Value>>,
-        p: &ChatAppearance,
-    ) -> AnyElement {
-        let s = p.scale;
-        let truncated = self.working_card.label_truncated.clone();
-        let cut = truncated.get();
-        let measured = label.clone();
-        let full = label.clone();
-        let named = matches!(kind, "tool" | "activity");
-        let (size, color, dim) = if named {
-            (VISUAL.font_size, p.foreground, p.muted)
-        } else {
-            (VISUAL.font_size, p.muted, p.muted)
-        };
-        let line_height = relative(1.5);
-        div()
-            .id("chat-working-card-label")
-            .relative()
-            .min_w_0()
-            .flex_shrink(1.0)
-            .text_size(px(size * s))
-            .line_height(line_height)
-            .text_color(color)
-            .truncate()
-            .when(cut, |this| {
-                this.tooltip(move |window, cx| {
-                    crate::app::screenshot_mode::tooltip(full.clone()).build(window, cx)
-                })
-            })
-            .child(match parts {
-                // A path's folders dimmed and shortened, its file name whole.
-                Some(parts) => {
-                    let mut text = String::new();
-                    let mut dimmed = Vec::new();
-                    for part in &parts {
-                        let run = part["text"].as_str().unwrap_or_default();
-                        if part["dim"] == true {
-                            dimmed.push((
-                                text.len()..text.len() + run.len(),
-                                gpui::HighlightStyle {
-                                    color: Some(dim),
-                                    ..Default::default()
-                                },
-                            ));
-                        }
-                        text.push_str(run);
-                    }
-                    gpui::StyledText::new(text)
-                        .with_highlights(dimmed)
-                        .into_any_element()
-                }
-                None => label.into_any_element(),
-            })
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let style = window.text_style();
-                        let font_size = style.font_size.to_pixels(window.rem_size());
-                        let run = style.to_run(measured.len());
-                        let width = window
-                            .text_system()
-                            .shape_line(measured.clone().into(), font_size, &[run], None)
-                            .width;
-                        let cut = width > bounds.size.width + px(0.5);
-                        if truncated.replace(cut) != cut {
-                            cx.notify(chat);
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .into_any_element()
+        Some(
+            div()
+                .id("chat-computer-line")
+                .role(gpui::Role::Status)
+                .aria_label(text(&row, "title"))
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .h(px(LINE_HEIGHT * s))
+                // Closer to the Inbox than the stack's gap, so the two read as one block.
+                .mb(px(-COMPUTER_LINE_PULL * s))
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                // Its mark stands over the Inbox's icon, inside the card's border.
+                .pl(px(1.0 + (12.0 - (VISUAL.spark_box - 14.0) / 2.0) * s))
+                .pr(px(12.0 * s))
+                .text_color(p.card_muted)
+                .child(self.computer_line_in_bar(&row, p, cx))
+                .into_any_element(),
+        )
     }
 
     /// CDXC:DelayedSend 2026-09-21 DECISION:
@@ -443,136 +117,8 @@ impl NativeChatView {
     }
 }
 
-/// The line's lead glyph: a live activity's, the worked check, or the spark (with its glow,
-/// bounded by the capsule's fill and border) while the agent works.
-pub(super) fn working_line_lead(
-    card: &Value,
-    p: &ChatAppearance,
-    reduced_motion: bool,
-) -> Option<AnyElement> {
-    let s = p.scale;
-    match card["labelKind"].as_str().unwrap_or_default() {
-        "" => None,
-        "activity" => Some(activity_lead(&card["activity"], p, reduced_motion)),
-        "worked" => Some(
-            div()
-                .size(px(VISUAL.spark_box * s))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path("titlebar/check.svg")
-                        .size(px(VISUAL.spark_size * s))
-                        .text_color(p.muted),
-                )
-                .into_any_element(),
-        ),
-        _ if card["working"] == true => Some(spark(p, reduced_motion, true)),
-        _ => None,
-    }
-}
-
-/// The dock header bar's status while the agent has not started or its "Worked for" minute is up:
-/// the worked line's look with a plain circle and "Idle", so the bar's left side is never empty.
-pub(super) fn idle_line_in_bar(p: &ChatAppearance) -> AnyElement {
-    let s = p.scale;
-    div()
-        .id("chat-working-card-header")
-        .w_full()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap(px(VISUAL.gap * s))
-        .child(
-            div()
-                .size(px(VISUAL.spark_box * s))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path("titlebar/circle.svg")
-                        .size(px(VISUAL.spark_size * s))
-                        .text_color(p.muted),
-                ),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .text_size(px(VISUAL.font_size * s))
-                .line_height(relative(1.5))
-                .text_color(p.muted)
-                .truncate()
-                .child("Idle"),
-        )
-        .into_any_element()
-}
-
-/// A live activity's lead: the loader while shells run, else the pulsing dot.
-fn activity_lead(activity: &Value, p: &ChatAppearance, reduced_motion: bool) -> AnyElement {
-    let s = p.scale;
-    let glyph = if activity["shellsRunning"] == true {
-        let glyph = svg()
-            .path("titlebar/loader2.svg")
-            .size(px(14.0 * s))
-            .text_color(p.control_primary);
-        if reduced_motion {
-            glyph.into_any_element()
-        } else {
-            glyph
-                .with_throttled_animation(
-                    "chat-shells-running",
-                    Duration::from_secs(1),
-                    |glyph, progress| {
-                        glyph.with_transformation(gpui::Transformation::rotate(gpui::percentage(
-                            progress,
-                        )))
-                    },
-                )
-                .keep_phase()
-                .into_any_element()
-        }
-    } else {
-        let dot = div().size(px(6.0 * s)).rounded_full().bg(p.control_primary);
-        if reduced_motion {
-            dot.into_any_element()
-        } else {
-            dot.with_throttled_animation(
-                "chat-activity-dot",
-                Duration::from_millis(1600),
-                |dot, phase| {
-                    let progress = css_ease_in_out(if phase < 0.5 {
-                        phase * 2.0
-                    } else {
-                        (1.0 - phase) * 2.0
-                    });
-                    dot.opacity(1.0 - 0.65 * progress)
-                },
-            )
-            .keep_phase()
-            .into_any_element()
-        }
-    };
-    div()
-        .size(px(VISUAL.spark_box * s))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(glyph)
-        .into_any_element()
-}
-
 /// A live activity's clock, tokens, percent and a small progress track after its label.
-fn activity_trailing(
-    activity: &Value,
-    p: &ChatAppearance,
-    reduced_motion: bool,
-    lifted: Option<&LiftedPlace>,
-) -> Vec<AnyElement> {
+pub(super) fn activity_trailing(activity: &Value, p: &ChatAppearance) -> Vec<AnyElement> {
     let s = p.scale;
     let numbers = |value: String| {
         div()
@@ -600,17 +146,12 @@ fn activity_trailing(
             track
                 .child(fill.w(relative(percent as f32 / 100.0)))
                 .into_any_element()
-        } else if reduced_motion {
+        } else {
             track
                 .flex()
                 .justify_center()
                 .child(fill.w(relative(0.35)))
                 .into_any_element()
-        } else if let Some(place) = lifted {
-            // The pane draws the sweep over the empty track.
-            track.child(place.recorder()).into_any_element()
-        } else {
-            compaction_sweep(track, primary)
         });
     }
     if let Some(elapsed) = activity["elapsedLabel"].as_str() {
@@ -623,78 +164,4 @@ fn activity_trailing(
         parts.push(numbers(format!("{percent}%")));
     }
     parts
-}
-
-/// A compaction's indeterminate sweep across `track`.
-fn compaction_sweep(track: gpui::Div, primary: gpui::Hsla) -> AnyElement {
-    track
-        .relative()
-        .with_throttled_animation(
-            "chat-compaction-progress",
-            Duration::from_millis(1800),
-            move |track, phase| {
-                track.child(
-                    div()
-                        .absolute()
-                        .h_full()
-                        .rounded_full()
-                        .bg(primary)
-                        .w(relative(0.35))
-                        .left(relative(-0.35 + 1.351 * css_ease_in_out(phase))),
-                )
-            },
-        )
-        .keep_phase()
-        .into_any_element()
-}
-
-impl NativeChatView {
-    /// Before the composer draws: no lifted spark or track until the line that has them draws, and
-    /// no rounded box until the capsule records one.
-    ///
-    /// CDXC:SessionChat 2026-11-11 WHY:
-    /// Since main's coordinator dock (merged 2026-11-11), the working line also rides on the dock's header bar (`working_line_in_bar`, work_cards.rs), where nothing rounded clips it: only that bar's status column clips it, square. The lifted spark kept the capsule's rounded box from the last time the capsule drew, so in a dock it would have been placed against a box that was no longer there. The box is forgotten here and only the capsule records it again (`render_working_card`), so in the bar the spark is clipped as it is in place.
-    pub(super) fn reset_working_lifts(&self) {
-        self.indicator_overlay
-            .set(indicator_overlay::WORKING_LEAD, None);
-        self.indicator_overlay
-            .set(indicator_overlay::WORKING_TRACK, None);
-        self.indicator_overlay
-            .set(indicator_overlay::SEND_TIP, None);
-        self.working_card.capsule_lead.forget_box();
-    }
-
-    /// The capsule's lead, or, when the pane draws it (indicator_overlay.rs), an empty box of its
-    /// size that records where it is.
-    fn capsule_lead(
-        &self,
-        card: &Value,
-        p: &ChatAppearance,
-        reduced_motion: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let lead = working_line_lead(card, p, reduced_motion)?;
-        if reduced_motion || !self.indicators_lifted(cx.entity_id()) {
-            return Some(lead);
-        }
-        let place = self.working_card.capsule_lead.clone();
-        let (card, look) = (card.clone(), p.clone());
-        self.indicator_overlay.set(
-            indicator_overlay::WORKING_LEAD,
-            Some(Rc::new(move || {
-                place.draw(
-                    working_line_lead(&card, &look, false)
-                        .unwrap_or_else(|| div().into_any_element()),
-                )
-            })),
-        );
-        Some(
-            div()
-                .relative()
-                .size(px(VISUAL.spark_box * p.scale))
-                .flex_shrink_0()
-                .child(self.working_card.capsule_lead.recorder())
-                .into_any_element(),
-        )
-    }
 }

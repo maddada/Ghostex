@@ -407,7 +407,7 @@ pub fn restore_hermes_model_id(selection: &mut SessionChatDetectedSelection) {
 /// Hermes resolves a bare `/model <name>` against the session's current provider and refuses a
 /// model from another one ("switch with `--provider <slug>`", verified live 2026-09-26), so a row
 /// this profile ran elsewhere (Harry's `claude-opus-5-5`) carries that provider: `model.provider`
-/// for the config default, else the provider its sessions billed most. The session's own provider
+/// for the config default, else the provider its sessions ran it on most. The session's own provider
 /// is the `provider` Hermes writes into `model_config` on every switch; `--provider` without
 /// `--global` is session-only too.
 pub(crate) fn hermes_switch_provider(session: &Value, model: &str) -> Option<String> {
@@ -416,36 +416,115 @@ pub(crate) fn hermes_switch_provider(session: &Value, model: &str) -> Option<Str
         .query_row(
             "SELECT model_config, billing_provider FROM sessions WHERE id = ?1",
             rusqlite::params![agent_session_id],
-            |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                ))
-            },
+            |row| Ok(session_provider(row.get(0)?, row.get(1)?)),
         )
         .ok()
-        .and_then(|(config, billing)| {
-            config
-                .and_then(|config| serde_json::from_str::<Value>(&config).ok())
-                .and_then(|config| config.get("provider")?.as_str().map(str::to_string))
-                .or(billing)
-        });
-    let config = profile_config(&state_db_path);
-    let default_provider = if hermes_default_model(&config).as_deref() == Some(model) {
-        hermes_config_value(&config, "model", "provider")
-    } else {
-        None
-    };
-    let provider = default_provider.or_else(|| {
-        connection
-            .query_row(
-                "SELECT TRIM(billing_provider) FROM sessions WHERE TRIM(model) = ?1 \
-                     AND TRIM(COALESCE(billing_provider, '')) <> '' \
-                     GROUP BY TRIM(billing_provider) ORDER BY COUNT(*) DESC LIMIT 1",
-                rusqlite::params![model],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
-    })?;
-    (current.as_deref().map(str::trim) != Some(provider.as_str())).then_some(provider)
+        .flatten();
+    let provider =
+        profile_model_provider(&profile_config(&state_db_path), Some(&connection), model)?;
+    (current.as_deref() != Some(provider.as_str())).then_some(provider)
+}
+
+/// The provider `--provider` takes for `model` in one profile: `model.provider` for the config
+/// default, else the one its sessions ran that model on most. `None` when it is unknown.
+fn profile_model_provider(
+    config: &str,
+    connection: Option<&Connection>,
+    model: &str,
+) -> Option<String> {
+    if hermes_default_model(config).as_deref() == Some(model) {
+        if let Some(provider) = hermes_config_value(config, "model", "provider")
+            .filter(|provider| names_one_provider(provider))
+        {
+            return Some(provider);
+        }
+    }
+    let mut statement = connection?
+        .prepare(
+            "SELECT model_config, billing_provider FROM sessions WHERE TRIM(model) = ?1 \
+             ORDER BY started_at DESC LIMIT 200",
+        )
+        .ok()?;
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    let rows = statement
+        .query_map(rusqlite::params![model], |row| {
+            Ok(session_provider(row.get(0)?, row.get(1)?))
+        })
+        .ok()?;
+    for provider in rows.flatten().flatten() {
+        match counts.iter_mut().find(|(known, _)| *known == provider) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((provider, 1)),
+        }
+    }
+    // The most used one, the latest of equals.
+    counts
+        .into_iter()
+        .rev()
+        .max_by_key(|(_, count)| *count)
+        .map(|(provider, _)| provider)
+}
+
+/// The provider a session row ran on: the route Hermes saved in `model_config`, else the one it
+/// was billed to.
+fn session_provider(model_config: Option<String>, billing: Option<String>) -> Option<String> {
+    let config = model_config.and_then(|config| serde_json::from_str::<Value>(&config).ok());
+    ["/provider", "/gateway_runtime/provider"]
+        .iter()
+        .find_map(|path| config.as_ref()?.pointer(path)?.as_str())
+        .map(str::to_string)
+        .or(billing)
+        .map(|provider| provider.trim().to_string())
+        .filter(|provider| names_one_provider(provider))
+}
+
+/// `custom` is what every endpoint of the user's own is billed to, and Hermes refuses it as
+/// `--provider` ("use its real name", `custom:<name>`); `auto` names none.
+fn names_one_provider(provider: &str) -> bool {
+    !provider.is_empty() && !matches!(provider, "auto" | "custom")
+}
+
+/// The folder of the profile a Hermes command runs: its `-p`, else the one `hermes profile use`
+/// made active, else the root profile.
+fn command_profile_dir(command: &str) -> PathBuf {
+    let home = hermes_home();
+    crate::acp::hermes::extract_hermes_profile_from_command(command)
+        .or_else(|| {
+            fs::read_to_string(home.join("active_profile"))
+                .ok()
+                .map(|name| name.trim().to_string())
+                .filter(|name| crate::acp::hermes::is_valid_hermes_profile(name))
+        })
+        .filter(|name| name != "default")
+        .map(|name| home.join("profiles").join(name))
+        .unwrap_or(home)
+}
+
+/// The `--provider` that goes with `--model <model>` on a Hermes command line, when known.
+///
+/// CDXC:AgentProviders 2026-12-26 WHY:
+/// GitHub #2640: `hermes --model X` alone sends X to the provider in config.yaml, so the first answers came from another provider's model (measured on Hermes 27ee5cc1: `--model deep-y` went to the default provider's endpoint, with `--provider custom:provb` it went to the right one).
+pub(crate) fn hermes_launch_provider(command: &str, model: &str) -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    let profile = command_profile_dir(command);
+    let state_db = profile.join("state.db");
+    profile_model_provider(
+        &profile_config(&state_db),
+        open_read_only_state_db(&state_db).as_ref(),
+        model,
+    )
+}
+
+/// The model and effort a Hermes command starts on by itself, from its profile's `config.yaml`.
+pub(crate) fn hermes_config_default(command: Option<&str>) -> Option<(String, Option<String>)> {
+    if cfg!(test) {
+        return None;
+    }
+    let config = profile_config(&command_profile_dir(command.unwrap_or_default()).join("state.db"));
+    Some((
+        hermes_default_model(&config)?,
+        hermes_config_value(&config, "agent", "reasoning_effort"),
+    ))
 }

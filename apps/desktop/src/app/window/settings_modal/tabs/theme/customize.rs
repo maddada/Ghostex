@@ -1,8 +1,10 @@
 //! Themes > Customize this look: the groups under the themes (Colours, Window transparency, Chat
-//! colours, Fine-tune colours, Terminal colours) as folded rows of one card. Each row has the
+//! colours, Fine-tune colours) as folded rows of one card. Terminal colours was the last of them
+//! until it moved to Settings > Terminal (CDXC:Settings 2026-12-27 in the settings catalog's
+//! general/terminal.rs). Each row has the
 //! group's icon, title, a summary of what it is set to and a chevron, and opens in place; a search
 //! opens every group with a hit and leaves the others out. Each group stays its own page block
-//! (`theming`, `transparency`, `chatColours`, `themeColours`, `terminalColours`), joined to the one
+//! (`theming`, `transparency`, `chatColours`, `themeColours`), joined to the one
 //! above it, so deep links and the rail still land on it, and a deep link opens it.
 //!
 //! CDXC:Theming 2026-12-06 DECISION:
@@ -16,7 +18,7 @@ use super::artwork;
 use super::colours::{colourfulness_name, colourfulness_step_index, preset_label};
 use super::controls::{
     CARD_INSET_X, ICON_CHAT, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_COLOURFULNESS, ICON_MORE,
-    ICON_TERMINAL, ICON_TRANSPARENCY,
+    ICON_TERMINAL, ICON_TRANSPARENCY, card_inset_x,
 };
 use super::{ThemeCx, ThemeTab};
 use ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING;
@@ -36,15 +38,19 @@ pub(super) enum Fold {
     Transparency,
     ChatColours,
     FineTune,
+    /// The pop-up's only: in Settings these rows are on Terminal.
     Terminal,
 }
 
-const FOLDS: [Fold; 5] = [
+/// How many groups there are.
+pub(super) const FOLD_COUNT: usize = 5;
+
+const FOLDS: [Fold; FOLD_COUNT] = [
     Fold::Colours,
     Fold::Transparency,
     Fold::ChatColours,
-    Fold::FineTune,
     Fold::Terminal,
+    Fold::FineTune,
 ];
 
 impl Fold {
@@ -97,7 +103,8 @@ impl Fold {
 
 thread_local! {
     /// Each group stays open or closed as it was left for the rest of this app run.
-    static REMEMBERED_FOLDS: Cell<[bool; 5]> = const { Cell::new([false; 5]) };
+    static REMEMBERED_FOLDS: Cell<[bool; FOLD_COUNT]> =
+        const { Cell::new([false; FOLD_COUNT]) };
 }
 
 /// What an open group shows: an optional line about it, then its rows.
@@ -118,7 +125,7 @@ const BODY_INDENT: f32 = 44.0;
 
 impl ThemeTab {
     /// Which groups are open, as remembered for this app run.
-    pub(super) fn remembered_folds() -> [bool; 5] {
+    pub(super) fn remembered_folds() -> [bool; FOLD_COUNT] {
         REMEMBERED_FOLDS.with(Cell::get)
     }
 
@@ -149,7 +156,7 @@ impl ThemeTab {
             Fold::Transparency => self.transparency_section(t, window, cx),
             Fold::ChatColours => self.chat_colours_section(t, window, cx),
             Fold::FineTune => self.theme_colours_section(t, window, cx),
-            Fold::Terminal => self.terminal_colours_section(t, window, cx),
+            Fold::Terminal => GroupBody::of(None, self.terminal_colour_rows(t, window, cx)),
         }
     }
 
@@ -176,14 +183,15 @@ impl ThemeTab {
                 };
                 let preset = values.string(key);
                 let colour = if preset == "custom" {
-                    "Custom".to_string()
+                    ghostex_i18n::tr("Custom").to_string()
                 } else {
-                    preset_label(dark, &preset)
+                    ghostex_i18n::tr(&preset_label(dark, &preset)).to_string()
                 };
                 let strength = if colourfulness_step_index(values).is_some() {
-                    colourfulness_name(values.f64("themeSidebarContrast")).to_lowercase()
+                    ghostex_i18n::tr(colourfulness_name(values.f64("themeSidebarContrast")))
+                        .to_lowercase()
                 } else {
-                    "set per area".to_string()
+                    ghostex_i18n::tr("set per area").to_string()
                 };
                 format!("{colour}, {strength}")
             }
@@ -202,6 +210,10 @@ impl ThemeTab {
                 "SESSION_CHAT_THEME_OPTIONS",
                 "sessionChatTheme",
             )),
+            Fold::Terminal => follows_app(option_label(
+                "SESSION_CHAT_THEME_OPTIONS",
+                "terminalColorScheme",
+            )),
             Fold::FineTune => {
                 let roles = values.value(THEME_ROLES_SETTING);
                 let set = roles
@@ -215,25 +227,11 @@ impl ThemeTab {
                     });
                 match set {
                     0 => "The theme\u{2019}s own colours".to_string(),
-                    1 => "1 colour set".to_string(),
-                    count => format!("{count} colours set"),
-                }
-            }
-            Fold::Terminal => {
-                let theme = follows_app(option_label(
-                    "SESSION_CHAT_THEME_OPTIONS",
-                    "terminalColorScheme",
-                ));
-                let palette_key = if light {
-                    "terminalGhosttyLightTheme"
-                } else {
-                    "terminalGhosttyTheme"
-                };
-                let palette = values.string(palette_key);
-                if palette.is_empty() {
-                    format!("{theme}, palette from your terminal config")
-                } else {
-                    format!("{theme}, {palette}")
+                    1 => ghostex_i18n::tr("1 colour set").to_string(),
+                    count => ghostex_i18n::tr_args(
+                        "{count} colours set",
+                        &[("count", &count.to_string())],
+                    ),
                 }
             }
         }
@@ -249,6 +247,9 @@ impl ThemeTab {
         let p = t.p;
         let mut groups: Vec<(Fold, bool, Option<GroupBody>)> = Vec::new();
         for fold in FOLDS {
+            if fold == Fold::Terminal && self.pop_up.is_none() {
+                continue;
+            }
             // Fine-tune colours is one Power User Flag (`themeRoles`): while browsing it is drawn
             // in the page's flags fold instead (mod.rs), so its group leaves this card.
             if fold == Fold::FineTune && !t.searching && !t.visible(THEME_ROLES_SETTING) {
@@ -285,7 +286,7 @@ impl ThemeTab {
             let hairline = hsla(p.hairline);
             let body_rows: Vec<AnyElement> = body
                 .map(|body| {
-                    let note = body.note.map(|note| {
+                    let note = body.note.filter(|_| !p.narrow).map(|note| {
                         div()
                             .px(px(CARD_INSET_X))
                             .pb(px(10.0))
@@ -300,7 +301,7 @@ impl ThemeTab {
                         .chain(body.rows.into_iter().enumerate().map(|(row, element)| {
                             div()
                                 .w_full()
-                                .pl(px(BODY_INDENT))
+                                .when(!p.narrow, |this| this.pl(px(BODY_INDENT)))
                                 .when(row > 0 || has_note, |this| {
                                     this.border_t_1().border_color(hairline)
                                 })
@@ -359,11 +360,11 @@ fn fold_header(
     h_flex()
         .id(SharedString::from(format!("theme-fold-{}", fold.anchor())))
         .role(gpui::Role::Button)
-        .aria_label(SharedString::from(fold.title()))
+        .aria_label(crate::app::window::native_modal_kit::tr_text(fold.title()))
         .aria_expanded(open)
         .w_full()
-        .px(px(CARD_INSET_X))
-        .py(px(12.0))
+        .px(px(card_inset_x(p)))
+        .py(px(if p.narrow { 9.0 } else { 12.0 }))
         .gap(px(12.0))
         .items_center()
         .when(toggles, |this| {
@@ -373,7 +374,7 @@ fn fold_header(
                     page.set_fold_open(fold, !open, cx)
                 }))
         })
-        .child(icon_tile(p, fold.icon()))
+        .when(!p.narrow, |this| this.child(icon_tile(p, fold.icon())))
         .child(
             v_flex()
                 .flex_1()
@@ -395,7 +396,9 @@ fn fold_header(
                         .text_size(px(13.0))
                         .line_height(px(18.57))
                         .text_color(hsla(p.muted))
-                        .child(summary.to_string()),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            summary.to_string(),
+                        )),
                 ),
         )
         .when(toggles, |this| {

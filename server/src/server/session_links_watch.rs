@@ -3,7 +3,7 @@
 //! just read, so it costs no `gh` call of its own.
 //!
 //! CDXC:SessionLinks 2026-12-03 DECISION:
-//! User (28 Nov chat features page, Q5405 "Watch a PR and wake the agent", Build now; "Watching PRs: on by default or opt in?" answered "Opt in per PR"; confirmed Build now on 3 Dec, Q5844). A watched PR sends the agent one message when its checks fail or pass, someone reviews or comments, the branch starts to conflict with its base, or it is merged or closed. The first read after Watch is switched on only records where the PR stands; a merged or closed PR stops being watched once the agent was told. This is the opt-in exception to the 2026-10-24 "dot-only" rule in session_links_sync.rs, which still holds for every PR nobody watches.
+//! User (28 Nov chat features page, Q5405 "Watch a PR and wake the agent", Build now; "Watching PRs: on by default or opt in?" answered "Opt in per PR"; confirmed Build now on 3 Dec, Q5844). A watched PR sends the agent one message when its checks fail or pass, someone reviews or comments, the branch starts to conflict with its base, or it is merged or closed. "Someone" is not the user on a PR somebody else opened: User (27 Dec, Q3064, issue #2372): "Skip them on other people’s pull requests, start a thread and post the reply". There, comments, approvals and change requests that are only the signed-in account's own are left out; if anybody else also did something, or the author or the account is not known, the message is sent. On the user's own PRs nothing is left out, because people comment there by hand to steer the agent. New commits pushed by another session here are left out too (session_links_watch_own.rs). The first read after Watch is switched on only records where the PR stands; a merged or closed PR stops being watched once the agent was told. This is the opt-in exception to the 2026-10-24 "dot-only" rule in session_links_sync.rs, which still holds for every PR nobody watches.
 //! SEE-ALSO: server/src/session_links/store.rs (`set_watched`, `watch_seen`),
 //! server/src/server/route_http/session_links.rs (`/api/watchSessionLink`).
 
@@ -13,6 +13,7 @@ use std::sync::Arc;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
+use super::session_links_watch_own::{leave_out_own_activity, pushed_from_here};
 use super::AppState;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::session_git_status::effective_session_git_cwd;
@@ -45,6 +46,14 @@ pub(crate) fn watch_snapshot(info: &WorkPullRequestInfo) -> Value {
     }
     if let Some(assignees) = &info.assignees {
         snapshot["assignees"] = json!(assignees);
+    }
+    // Up to when `activity` counted, and who approved: whose the next ones are is told from these
+    // (session_links_watch_own.rs).
+    if let Some(at) = &info.people.acts_at {
+        snapshot["activityAt"] = json!(at);
+    }
+    if let Some(names) = &info.people.approved_by {
+        snapshot["approvedBy"] = json!(names);
     }
     snapshot
 }
@@ -392,6 +401,27 @@ pub(crate) fn run_pull_request_watch(
             if on_branch(cwd.as_deref(), info.head_ref.as_deref()) {
                 events.retain(|event| *event != WatchEvent::NewCommits);
             }
+            if events.contains(&WatchEvent::NewCommits)
+                && pushed_from_here(
+                    db,
+                    &link,
+                    (project_id, session_id),
+                    info.head_ref.as_deref(),
+                    info.head_sha.as_deref(),
+                    projects_by_id,
+                    sessions,
+                )
+            {
+                events.retain(|event| *event != WatchEvent::NewCommits);
+            }
+            leave_out_own_activity(
+                &mut events,
+                &before,
+                &now,
+                &info.people,
+                viewer.as_deref(),
+                || crate::session_links::read_gitlab_merge_request_acts(&link),
+            );
             if events.is_empty() {
                 continue;
             }

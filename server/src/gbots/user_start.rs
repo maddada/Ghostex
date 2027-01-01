@@ -204,6 +204,15 @@ fn hand_to_user(
         handed.insert(key(project_id, session_id), (text, note));
     }
     forget_started(project_id, session_id);
+    if crate::session_chat_queue_suggestions::is_entry(db, prompt_id) {
+        let how = crate::session_needs_you::EntryLeaves::Sent;
+        crate::session_needs_you::settle_queued_entry(
+            db,
+            (project_id, session_id),
+            prompt_id,
+            how,
+        )?;
+    }
     db.execute(
         "DELETE FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3",
         params![prompt_id, project_id, session_id],

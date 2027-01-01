@@ -144,7 +144,7 @@ pub(crate) fn slack_manifest(
 /// Sets environment variables on the team's Convex deployment with the Convex CLI login of the
 /// person who deployed it, piping each value through stdin so it never shows in a process list.
 /// Runs in the `ghostex` CLI process (it needs the deploy folder and that login).
-pub(crate) fn set_deployment_env(
+pub fn set_deployment_env(
     paths: &GxserverPaths,
     workspace_id: &str,
     dev: bool,

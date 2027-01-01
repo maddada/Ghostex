@@ -42,6 +42,12 @@ pub(crate) fn resolve_session_chat_send_target(
         code: "internalError",
         message: format!("SQLite gxserver state error: {error}"),
     })?;
+    // Nothing is typed into a chat the user deleted, whoever asks, but the stop of its turn.
+    if operation != "interruptSessionChat"
+        && crate::session_delete::is_deleted(&project_id, &session_id)
+    {
+        return Err(crate::session_delete::gone());
+    }
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let session = repository
         .get_session(&project_id, &session_id)?
@@ -163,6 +169,7 @@ pub(crate) fn resolve_handoff_send_body(
 
 /// Stamps `routedFrom` / `routedTo` / `handoffId` / `roleAddress` onto a successful send JSON
 /// response when the message was transparently forwarded to a verified successor.
+#[crate::one_copy]
 pub(crate) async fn attach_send_route_info(
     mut routed: RoutedResponse,
     route: Option<SendRouteInfo>,
@@ -203,6 +210,7 @@ pub(crate) async fn attach_send_route_info(
 
 /// Every chat send, including gxserver's own (coordinator reports), passes the send ledger, so a
 /// repeated `sendRequestId` answers with the first attempt's result instead of typing again.
+#[crate::one_copy]
 pub(crate) async fn handle_send_session_chat_message_http(
     state: &AppState,
     endpoint_path: String,
@@ -219,19 +227,26 @@ pub(crate) async fn handle_send_session_chat_message_http(
         request_id,
         &body,
         |state, endpoint_path, request_id, body| async move {
-            send_session_chat_message_attempt(&state, endpoint_path, request_id, &body, false).await
+            send_session_chat_message_attempt(&state, endpoint_path, request_id, &body, NOT_RAISING)
+                .await
         },
     )
     .await;
     attach_send_route_info(routed, route_info).await
 }
 
+/// For a message gxserver sends itself: it never raises what the chat may do without asking.
+pub(super) const NOT_RAISING: Option<&str> = Some(crate::acp::channel::RAISE_REFUSED);
+
+/// `raise_refusal`: what the sender hears when the Shift+Tab key would raise what the chat may do
+/// without asking; `None` for one that may.
+#[crate::one_copy]
 pub(super) async fn send_session_chat_message_attempt(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
     body: &Value,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> RoutedResponse {
     // A `/compact` Ghostex sends names why (chat_compactions.rs).
     let cause = body
@@ -245,23 +260,48 @@ pub(super) async fn send_session_chat_message_attempt(
             endpoint_path,
             request_id,
             body,
-            is_user_device,
+            raise_refusal,
         )),
     )
     .await
 }
 
+/// The answer to a message whose chat is on another computer now (joined_chat/moved_away.rs).
+pub(crate) fn passed_on_response(
+    endpoint_path: String,
+    request_id: String,
+    passed: Result<Value, DomainStateError>,
+) -> RoutedResponse {
+    match passed {
+        Ok(result) => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, result),
+        ),
+        Err(error) => domain_error_response(endpoint_path, request_id, error),
+    }
+}
+
+#[crate::one_copy]
 async fn send_message_attempt(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
     body: &Value,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    if let Some(passed) =
+        crate::joined_chat::moved_away::pass_on(state, "/api/sendSessionChatMessage", &params).await
+    {
+        return passed_on_response(endpoint_path, request_id, passed);
+    }
+    if let Some(passed) = crate::server::draft_move_messages::pass_on(state, &params, false).await {
+        return passed_on_response(endpoint_path, request_id, passed);
+    }
     let target = match resolve_session_chat_send_target(state, &params, "sendSessionChatMessage") {
         Ok(target) => target,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
@@ -390,7 +430,7 @@ async fn send_message_attempt(
                         state,
                         &target.project_id,
                         &target.session_id,
-                        is_user_device,
+                        raise_refusal,
                     )
                     .await
                     {
@@ -426,7 +466,7 @@ async fn send_message_attempt(
                     DomainStateError {
                         code: "invalidParams",
                         message: format!(
-                            "Native sessions do not accept raw terminal key \"{key}\"; switch to Terminal first."
+                            "This chat has no terminal to press \"{key}\" in. Use the buttons in the chat instead."
                         ),
                     },
                 ),
@@ -602,6 +642,18 @@ async fn send_message_attempt(
         }
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    let rewind_failure_gen_at_entry = crate::session_chat_rewind::native::late_failure_generation(
+        &target.project_id,
+        &target.session_id,
+    );
+    let rewinding_at_entry =
+        crate::session_chat_rewind::rewind_in_flight(&target.project_id, &target.session_id);
+    if !rewinding_at_entry {
+        crate::session_chat_rewind::native::clear_late_failure(
+            &target.project_id,
+            &target.session_id,
+        );
+    }
     if (crate::acp::session_is_acp(&target.session)
         || crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_some())
         && !image_paths.is_empty()
@@ -649,6 +701,40 @@ async fn send_message_attempt(
         }
         return queued;
     }
+    // The chat sleeps while its account's sign-in is judged, and a Claude started now would hold that
+    // up (accounts/long_token/night_cover.rs).
+    if crate::accounts::long_token::night_cover::checks_chat(&target.project_id, &target.session_id)
+    {
+        return crate::session_chat_send_wake::queue_startup_send_with_reason(
+            state,
+            endpoint_path,
+            request_id,
+            &params,
+            &target,
+            &text,
+            Some("accountRecovery"),
+        );
+    }
+    // A sleeping chat whose saved account was removed from Ghostex and has no other usable saved
+    // account cannot wake until the user clicks "Use this computer's login" or switches accounts
+    // (CDXC:AgentProviders 2026-12-30, Q3646). Hold the message cleanly instead of failing wake.
+    if !interrupt
+        && crate::presentation::effective_lifecycle_state(&target.session) == "sleeping"
+        && crate::accounts::removed_account::blocks_without_replacement_for_state(
+            state,
+            &target.session,
+        )
+    {
+        return crate::session_chat_send_wake::queue_startup_send_with_reason(
+            state,
+            endpoint_path,
+            request_id,
+            &params,
+            &target,
+            &text,
+            Some("accountRecovery"),
+        );
+    }
     let waits_for_account =
         !interrupt && crate::accounts::limit_hold::hold_sent(state, &target.session, &text).await;
     // A message never reaches the agent ahead of the model change the user picked before it
@@ -679,7 +765,7 @@ async fn send_message_attempt(
             // (CDXC:SessionChat 2026-12-15 in session_chat_model_selection_alert.rs). An
             // options/mode-only failure has no red dot to keep, so it is cleared.
             if pending.state == "failed" {
-                if pending.model.is_empty() {
+                if pending.model.is_empty() && pending.effort.is_empty() {
                     crate::session_chat_model_selection::clear_failed_selection(
                         state,
                         &target.project_id,
@@ -702,7 +788,7 @@ async fn send_message_attempt(
     CDXC:SessionChat 2026-11-07 WHY: GitHub #479 follow-up: a message sent while Claude's
     question was open waited six seconds for an input box the question keeps off screen, then
     was queued anyway. When the screen shows the question picker the message is queued at once;
-    the queue holds it as "Waiting for you to answer the agent's question." and sends it once the
+    the queue holds it as "Answer the agent’s question first." and sends it once the
     question is answered. Interrupt and send keeps its direct path: stopping the turn is what it
     asks for.
 
@@ -715,7 +801,16 @@ async fn send_message_attempt(
     the user, across CLI and Native (ACP) sessions alike.
     */
     if !interrupt && crate::presentation::effective_lifecycle_state(&target.session) == "running" {
-        if let Some(reason) = session_prompt_open(state, &target).await {
+        // After a safety check stop the user's own message is their answer to the card
+        // (model_switch_question/take_back.rs), so it doesn't wait for one.
+        let answers_card = draft_version.is_some()
+            && crate::model_switch_question::open_card(&target.session).is_some();
+        let prompt_open = if answers_card {
+            None
+        } else {
+            session_prompt_open(state, &target).await
+        };
+        if let Some(reason) = prompt_open {
             crate::session_chat_send_diagnostics::record_send_recovery(
                 state,
                 "sessionChatSendHeldForQuestion",
@@ -747,12 +842,17 @@ async fn send_message_attempt(
             .session
             .pointer("/runtimeSettings/accountRecovery/trigger")
             .and_then(Value::as_str);
+        let switch_phase = target
+            .session
+            .pointer("/runtimeSettings/accountSwitch/phase")
+            .and_then(Value::as_str);
         let sign_in_blocked = crate::session_chat_options::cached_session_chat_terminal_notice(
             state,
             &target.project_id,
             &target.session_id,
         )
-        .is_some_and(|notice| notice.sign_in_error())
+        .is_some_and(|notice| notice.sign_in_error() || notice.account_removed_blocking())
+            || matches!(switch_phase, Some("switching" | "resuming"))
             || recovery_status == Some("retrying")
             || (recovery_trigger == Some("loginExpired")
                 && matches!(
@@ -810,6 +910,47 @@ async fn send_message_attempt(
                 Some(crate::accounts::limit_hold::QUEUED_REASON),
             );
         }
+        // Keep FIFO order when earlier sent messages are still draining from the queue (for
+        // example, right after a pending model change failed and released waiting messages).
+        let has_waiting_startup_send = crate::storage::open_gxserver_database(&state.paths)
+            .ok()
+            .is_some_and(|db| {
+                crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+                    &db,
+                    &target.project_id,
+                    &target.session_id,
+                )
+                .queue
+                .iter()
+                .any(|prompt| {
+                    prompt.startup_send
+                        && !prompt.paused
+                        && matches!(prompt.state.as_str(), "queued" | "sending")
+                })
+            });
+        if has_waiting_startup_send {
+            return crate::session_chat_send_wake::queue_startup_send(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+            );
+        }
+    }
+    if rewinding_at_entry
+        || crate::session_chat_rewind::rewind_in_flight(&target.project_id, &target.session_id)
+    {
+        return crate::session_chat_send_wake::queue_startup_send_for_rewind(
+            state,
+            endpoint_path,
+            request_id,
+            &params,
+            &target,
+            &text,
+            rewind_failure_gen_at_entry,
+        );
     }
     match crate::session_chat_queue_runtime::send_session_chat_message_with_draft(
         state,
@@ -844,15 +985,36 @@ async fn send_message_attempt(
                     | crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT
             ) =>
         {
-            crate::session_chat_send_wake::queue_startup_send_with_reason(
-                state,
-                endpoint_path,
-                request_id,
-                &params,
-                &target,
-                &text,
-                Some("agentBusy"),
-            )
+            let held_for_rewind = error.code
+                == crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY
+                && (crate::session_chat_rewind::rewind_in_flight(
+                    &target.project_id,
+                    &target.session_id,
+                ) || crate::session_chat_rewind::native::late_failure_generation(
+                    &target.project_id,
+                    &target.session_id,
+                ) != rewind_failure_gen_at_entry);
+            if held_for_rewind {
+                crate::session_chat_send_wake::queue_startup_send_for_rewind(
+                    state,
+                    endpoint_path,
+                    request_id,
+                    &params,
+                    &target,
+                    &text,
+                    rewind_failure_gen_at_entry,
+                )
+            } else {
+                crate::session_chat_send_wake::queue_startup_send_with_reason(
+                    state,
+                    endpoint_path,
+                    request_id,
+                    &params,
+                    &target,
+                    &text,
+                    Some("agentBusy"),
+                )
+            }
         }
         Err(error)
             if error.code == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING =>
@@ -877,6 +1039,25 @@ async fn send_message_attempt(
                 &target,
                 &text,
                 reason,
+            )
+        }
+        Err(error)
+            if error.code == crate::accounts::continuation::NOT_READY
+                && crate::session_chat_options::cached_session_chat_terminal_notice(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                )
+                .is_some_and(|notice| notice.sign_in_error()) =>
+        {
+            crate::session_chat_send_wake::queue_startup_send_with_reason(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+                Some("accountRecovery"),
             )
         }
         Err(error) if crate::session_chat_send_wake::holds_until_agent_takes_input(&error) => {
@@ -1136,6 +1317,7 @@ pub(super) fn interrupt_is_a_persons_stop(params: &serde_json::Map<String, Value
     )
 }
 
+#[crate::one_copy]
 pub(crate) async fn handle_interrupt_session_chat_http(
     state: &AppState,
     endpoint_path: String,
@@ -1242,6 +1424,17 @@ pub(crate) async fn handle_interrupt_session_chat_http(
         }
         let antigravity_was_active = antigravity_turn_active(&target.session);
         record_session_chat_interrupt(state, &target, &request_id);
+        // Stop on a safety check's card also takes what was stopped out of the chat.
+        if crate::model_switch_question::open_card(&target.session).is_some() {
+            return match crate::model_switch_question::take_back::go_back(state, &target).await {
+                Ok(()) => routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(request_id, json!({ "interrupted": true })),
+                ),
+                Err(error) => domain_error_response(endpoint_path, request_id, error),
+            };
+        }
         return match crate::acp::channel::abort(&target.project_id, &target.session_id).await {
             Ok(()) => {
                 if antigravity_was_active {

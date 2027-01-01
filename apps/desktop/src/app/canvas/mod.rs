@@ -34,9 +34,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::Context;
 use serde_json::json;
 
+use crate::app::core::*;
 use crate::app::gx_store::{RecordRead, RecordStore, read_record_raw, write_record};
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// The view's id: the Community Canvas extension's, so its saved tabs and numbers carry over.
 pub(crate) const CANVAS_VIEW_ID: &str = "canvas";
@@ -441,9 +448,13 @@ impl GhostexGpuiApp {
 
     /// The tab's label: the open drawing's name, or Canvas before one is open.
     pub(crate) fn canvas_tab_label(&self) -> String {
-        self.canvas_open_drawing_file()
-            .map(|file| drawing_name(&file))
-            .unwrap_or_else(|| "Canvas".to_string())
+        let project = self.canvas_project();
+        self.canvas_tab_label_of(project.as_ref().map_or("", |project| &project.id))
+    }
+
+    pub(crate) fn canvas_tab_label_of(&self, project_id: &str) -> String {
+        let open = self.canvas.open.get(project_id);
+        open.map_or_else(|| "Canvas".to_string(), |file| drawing_name(file))
     }
 
     /// Picks the drawing to show before the page is made: the one open in this project, else the
@@ -506,6 +517,7 @@ impl GhostexGpuiApp {
 
     /// Makes, replaces or hides the page after the drawing changed.
     pub(crate) fn canvas_sync_page(&mut self, cx: &mut Context<Self>) {
+        // A pane's page follows from here (`island_view_pages_due`).
         cx.notify();
         let app = cx.entity().downgrade();
         cx.defer(move |cx| {

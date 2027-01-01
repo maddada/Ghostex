@@ -21,7 +21,7 @@ impl View {
     pub(super) fn shows_section(&self, section: &str) -> bool {
         matches!(
             (self, section),
-            (View::Home, "map" | "services")
+            (View::Home, "map" | "services" | "start")
                 | (View::SignIns, "composio" | "executor" | "cli")
                 | (View::Rules, "rules")
         )
@@ -30,7 +30,10 @@ impl View {
 
 impl ConnectorsTab {
     pub(super) fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
+        let sign_ins = view == View::SignIns;
         self.view = view;
+        self.store
+            .update(cx, |store, cx| store.set_connectors_sign_ins(sign_ins, cx));
         if self.store.read(cx).is_searching() {
             self.store
                 .update(cx, |store, cx| store.set_search_query(String::new(), cx));

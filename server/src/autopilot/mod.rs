@@ -3,32 +3,50 @@
 //! server/src/server/autopilot_runtime.rs and its calls are server/src/server/autopilot_http.rs.
 
 mod allowed_folders;
+mod asked;
 pub mod card;
 mod config;
+pub(crate) mod held;
 mod log;
 mod notes;
 mod supervisor;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde_json::{json, Map, Value};
 
 pub use allowed_folders::{allowed_folder, MAX_ALLOWED_FOLDERS};
+pub use asked::{asked_about, keep as keep_asked, settle as settle_asked, Asked};
 pub use config::{
     allowed_folders_now, apply_patch, read_config, update_config, AutopilotConfig, FlaggedRemovals,
     GhCommands, HardLimits, Membership, Scope, SupervisorPick, Tier, ANSWER_WAITS, CHECKUP_MINUTES,
 };
+pub(crate) use log::used_before;
 pub use log::{append as append_log, read_recent as read_log, summary, LogEntry, Outcome};
 pub use notes::{ensure_notes, next_wake_number, notes_dir, write_wake};
 pub use supervisor::{
-    is_supervisor_project, is_supervisor_session, is_supervisor_session_for_paths,
-    is_supervisor_session_in_project, keeps_ghostex_title, read_record as read_supervisor_record,
-    starts_without_asking, supervisor_session, write_record as write_supervisor_record,
-    SupervisorRecord, SUPERVISOR_LAUNCH_KEY, SUPERVISOR_TITLE,
+    is_supervisor_project, is_supervisor_project_id, is_supervisor_session,
+    is_supervisor_session_for_paths, is_supervisor_session_in_project, keeps_ghostex_title,
+    never_asks, read_record as read_supervisor_record, starts_without_asking, supervisor_session,
+    write_record as write_supervisor_record, LeftAtLimit, SupervisorRecord, NOBODY_READS_THIS_CHAT,
+    SUPERVISOR_LAUNCH_KEY, SUPERVISOR_TITLE,
 };
 
 /// The choices as last read or written; the paths of this gxserver once the runtime started.
+static PRESENTATION_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped whenever Autopilot settings, supervisor record, or
+/// per-session hands-off/left-for-user marks that feed presentation snapshots change.
+pub(crate) fn presentation_generation() -> u64 {
+    PRESENTATION_GEN.load(Ordering::Acquire)
+}
+
+pub(super) fn bump_presentation_generation() {
+    PRESENTATION_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
 #[cfg(not(test))]
 pub fn current() -> AutopilotConfig {
     read_config(&crate::paths::get_gxserver_paths(None))
@@ -114,6 +132,10 @@ pub fn insert_chat_autopilot(frame: &mut Map<String, Value>, project_id: &str, s
     );
     if let Some(Value::Object(autopilot)) = frame.get_mut("autopilot") {
         card::insert(autopilot, project_id, session_id);
+        // Autopilot's own chat: what looks like a question there is none (`never_asks`).
+        if is_supervisor_project_id(project_id) {
+            autopilot.insert("ownChat".to_string(), Value::Bool(true));
+        }
     }
     // The pill's "Open supervisor" row, once there is a supervisor and this chat is not it.
     if let Some((supervisor_project, supervisor_session)) = supervisor_session() {
@@ -129,7 +151,7 @@ pub fn insert_chat_autopilot(frame: &mut Map<String, Value>, project_id: &str, s
 }
 
 /// The line of a thread's waiting card for its card relayed to the coordinator's chat
-/// (coordinators/relay.rs), `{ state, reason?, at?, leave }` as on the thread's own frame, while
+/// (coordinators/relay.rs), `{ state, reason?, at?, goesOnAt?, leave }` as on the thread's own frame, while
 /// Autopilot is on, covers the thread and this computer is online.
 pub fn relayed_card_line(project_id: &str, session_id: &str) -> Option<Value> {
     let config = current();
@@ -162,16 +184,30 @@ fn hands_off() -> &'static Mutex<HashMap<(String, String), i64>> {
 /// A session the user stopped on purpose ends its turn mid-task, which is exactly what Autopilot carries on; without this it would start the agent again right after the user stopped it.
 pub fn note_user_interrupt(project_id: &str, session_id: &str) {
     let key = (project_id.to_string(), session_id.to_string());
-    hands_off()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key, chrono::Utc::now().timestamp_millis());
+    let mut map = hands_off().lock().unwrap_or_else(PoisonError::into_inner);
+    map.insert(key, chrono::Utc::now().timestamp_millis());
+    bump_presentation_generation();
+}
+
+#[cfg(test)]
+pub(crate) fn clear_user_interrupt_for_tests(project_id: &str, session_id: &str) {
+    let mut map = hands_off().lock().unwrap_or_else(PoisonError::into_inner);
+    if map
+        .remove(&(project_id.to_string(), session_id.to_string()))
+        .is_some()
+    {
+        bump_presentation_generation();
+    }
 }
 
 /// Whether the user stopped this session by hand in the last `HANDS_OFF_MS`.
 pub fn user_has_it(project_id: &str, session_id: &str, now: i64) -> bool {
     let mut map = hands_off().lock().unwrap_or_else(PoisonError::into_inner);
+    let before = map.len();
     map.retain(|_, at| now - *at < HANDS_OFF_MS);
+    if map.len() != before {
+        bump_presentation_generation();
+    }
     map.contains_key(&(project_id.to_string(), session_id.to_string()))
 }
 
@@ -232,18 +268,22 @@ fn left_for_user_marks() -> &'static Mutex<HashSet<(String, String)>> {
 /// Autopilot's rules gave up on a session (`Act::Park`): until it moves again, its red dot is the
 /// user's and alerts (CDXC:Notifications 2026-11-08 in packages/gx-core/src/alert_rule.rs).
 pub fn note_left_for_user(project_id: &str, session_id: &str) {
-    left_for_user_marks()
+    let mut marks = left_for_user_marks()
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert((project_id.to_string(), session_id.to_string()));
+        .unwrap_or_else(PoisonError::into_inner);
+    if marks.insert((project_id.to_string(), session_id.to_string())) {
+        bump_presentation_generation();
+    }
 }
 
 /// The session moved again (its stuck stretch ended): Autopilot heals its next one first.
 pub fn clear_left_for_user(project_id: &str, session_id: &str) {
-    left_for_user_marks()
+    let mut marks = left_for_user_marks()
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&(project_id.to_string(), session_id.to_string()));
+        .unwrap_or_else(PoisonError::into_inner);
+    if marks.remove(&(project_id.to_string(), session_id.to_string())) {
+        bump_presentation_generation();
+    }
 }
 
 pub fn left_for_user(project_id: &str, session_id: &str) -> bool {
@@ -270,6 +310,17 @@ pub fn looks_after(project_id: &str, session_id: &str) -> bool {
         session_id,
         chrono::Utc::now().timestamp_millis(),
     )
+}
+
+/// Whether Autopilot may answer some approval card of this session, whatever its level leaves to
+/// the user. `main_project_id`: the project a worktree was made from.
+pub fn may_answer_approvals(
+    project_id: &str,
+    main_project_id: Option<&str>,
+    session_id: &str,
+) -> bool {
+    let config = current();
+    config.answer_approvals && config.covers(project_id, main_project_id, session_id)
 }
 
 /// Whether Autopilot answers this session's approval cards itself: it covers the session, may

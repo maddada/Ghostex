@@ -6,19 +6,21 @@ use crate::document::TranscriptItem;
 use crate::extras::minimap::{minimap_rows, minimap_shows};
 use crate::extras::minimap_rail::MinimapMarkerRow;
 use crate::state::{ChatContext, ChatState, TranscriptViewState, EAGER_TAIL_ITEMS};
+use crate::transcript::api_errors::open_failure;
 use crate::transcript::foreign::{is_working, order_cmp, order_key};
+use crate::transcript::internal_wake::is_error_retry;
 use crate::transcript::presentation::{
-    build_items, drop_hidden_rows, hide_running_work, item_index, latest_worked_turn, line_breaks,
-    prune_cache, Builder, Projection, ProjectionCache, ProjectionScope,
+    build_items, draw_scope_tries, drop_hidden_rows, hide_running_work, item_index,
+    latest_worked_turn, line_breaks, prune_cache, Builder, Projection, ProjectionCache,
+    ProjectionScope,
 };
 use crate::transcript::sent_message::{learn_names, resolve_recipients_after};
 use crate::transcript::thinking_card::RunningThinking;
 use crate::transcript::transcript::{project_chat_segment, project_chat_segment_with};
 
 use super::{
-    active_seams, asks_resend, newest_reply_in, projection_ids, render_len, restarts_response,
-    seams, sorted_positions, SettledPrefix, SharedChunks, Unresolved, ACTIVE_STRETCH_ROWS,
-    ACTIVE_TAIL_ROWS,
+    active_seams, asks_resend, projection_ids, restarts_response, seams, sorted_positions,
+    SettledPrefix, SharedChunks, Unresolved, ACTIVE_STRETCH_ROWS, ACTIVE_TAIL_ROWS,
 };
 
 /// The projection built on `settled`, or `None` when the prefix does not hold for this state and
@@ -105,9 +107,8 @@ fn build_after(
 ) -> Option<(Projection, SharedChunks)> {
     let composed = &state.messages.composed;
     let working = is_working(state);
-    let summary = settled.key.summary;
-    let grouped = settled.key.grouped_work && !summary;
-    let coordinator = crate::transcript::quiet_view::is_coordinator_chat(state);
+    let open = open_failure(composed).map(|row| row.id.as_str());
+    let grouped = settled.key.grouped_work;
     // The side-question card above the composer hides the newest row asking its question; while
     // it is open nothing joins the prefix, so that row is in the stretch or already settled.
     let live_side_question = crate::transcript::side_question::live_side_question(state);
@@ -129,8 +130,8 @@ fn build_after(
         settled.drop_active();
     }
     settled.quiet_finished_before = quiet_finished_before;
-    // The running turn's chunks stand only while it works, in the verbose list.
-    if settled.has_active() && (!working || summary || quiet_reads_whole) {
+    // The running turn's chunks stand only while it works.
+    if settled.has_active() && (!working || quiet_reads_whole) {
         settled.drop_active();
     }
     let mut stretch = rows_after(settled);
@@ -145,22 +146,22 @@ fn build_after(
         }
     }
     // A turn closed after the running turn's chunks: they go, and the turn joins whole below.
-    if settled.has_active() && !seams(&stretch, summary, grouped, coordinator).is_empty() {
+    if settled.has_active() && !seams(&stretch, grouped).is_empty() {
         settled.drop_active();
         stretch = rows_after(settled);
         if !settled.can_follow(&stretch) {
             return None;
         }
     }
-    let mut tail = project_chat_segment(&stretch, working, &settled.redone, grouped, coordinator);
+    let mut tail = project_chat_segment(&stretch, working, &settled.redone, grouped, open);
     // A prompt or a wake after them restarts the response, which folds what came before it.
-    if settled.has_active() && restarts_response(&tail.0) {
+    if settled.has_active() && restarts_response(&tail.0, false) {
         settled.drop_active();
         stretch = rows_after(settled);
         if !settled.can_follow(&stretch) {
             return None;
         }
-        tail = project_chat_segment(&stretch, working, &settled.redone, grouped, coordinator);
+        tail = project_chat_segment(&stretch, working, &settled.redone, grouped, open);
     }
     let later = settled.later_scans(order, &stretch);
     let scans = later.as_ref().unwrap_or(&settled.prefix_scans);
@@ -171,7 +172,7 @@ fn build_after(
         messages: composed,
         expanded_quotes: &view.expanded_quotes,
         working,
-        summary: view.summary_mode,
+        agent_name: crate::announcements::agent_display_name(state),
         deferred: &view.deferred,
         agent_path: &view.agent_path,
         working_directory: view.working_directory.as_deref(),
@@ -206,8 +207,6 @@ fn build_after(
         timeline_index: std::cell::OnceCell::new(),
         timeline_lookups: std::cell::Cell::new(0),
         running_turn: std::cell::OnceCell::new(),
-        quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
-        coordinator,
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),
         screen_mask: crate::transcript::screen_mask::mask_key(state),
         resource_index: Some(state.session.resource_index.view()),
@@ -217,49 +216,26 @@ fn build_after(
     // Turns a newer accepted prompt has closed since the prefix was settled join it, one chunk
     // each, so the stretch built below is only the newest turn.
     let mut fresh: Vec<Unresolved> = Vec::new();
-    while let Some(&next) = seams(&stretch, summary, grouped, coordinator)
+    while let Some(&next) = seams(&stretch, grouped)
         .first()
         .filter(|_| live_side_question.is_none())
     {
-        let rest = project_chat_segment(
-            &stretch[next..],
-            working,
-            &settled.redone,
-            grouped,
-            coordinator,
-        );
-        let (projection, own_redone) = project_chat_segment(
-            &stretch[..next],
-            false,
-            &settled.redone,
-            grouped,
-            coordinator,
-        );
+        let rest = project_chat_segment(&stretch[next..], working, &settled.redone, grouped, open);
+        let (projection, own_redone) =
+            project_chat_segment(&stretch[..next], false, &settled.redone, grouped, open);
         if !own_redone.is_empty() {
             break;
         }
         let start = settled.messages.len();
         // The eager tail as it stands with this turn joined: the stretch's rows are all still here.
-        let eager_from = (settled.render_count() + render_len(&tail.0, summary))
-            .saturating_sub(EAGER_TAIL_ITEMS);
-        // Summary mode: the reply that opens is the newest in the turns after this one, else its
-        // own, else the prefix's.
-        let first_turn = settled.summary_turns();
-        let newest_reply = summary
-            .then(|| {
-                newest_reply_in(&rest.0)
-                    .map(|at| first_turn + projection.summary_turns.len() + at)
-                    .or_else(|| newest_reply_in(&projection).map(|at| first_turn + at))
-                    .or_else(|| settled.newest_reply(None))
-            })
-            .flatten();
+        let eager_from =
+            (settled.render_count() + tail.0.items.len()).saturating_sub(EAGER_TAIL_ITEMS);
         let mut built = settled.build_chunk(
             &projection,
             (start, start + next),
             settled.chunks.len(),
             None,
             None,
-            newest_reply,
             eager_from,
             &scope,
             context,
@@ -293,31 +269,35 @@ fn build_after(
     // A long running turn settles all but its newest rows into active chunks, which every later
     // pass reuses while the turn keeps working.
     if working
-        && !summary
         && !quiet_reads_whole
         && live_side_question.is_none()
         && stretch.len() >= ACTIVE_STRETCH_ROWS
-        && !restarts_response(&tail.0)
+        && !restarts_response(&tail.0, true)
     {
         let keep = stretch.len() - ACTIVE_TAIL_ROWS;
+        // The tries of a failed call are one line: a turn Ghostex tried again keeps them whole in
+        // its first chunk (`seams`).
+        let tried = stretch
+            .iter()
+            .rposition(|row| is_error_retry(row))
+            .unwrap_or(0);
         if let Some(&cut) = active_seams(&stretch)
             .iter()
             .rev()
-            .find(|cut| **cut <= keep)
+            .find(|cut| **cut <= keep && **cut > tried)
         {
             let (projection, own_redone) =
-                project_chat_segment(&stretch[..cut], true, &settled.redone, grouped, coordinator);
+                project_chat_segment(&stretch[..cut], true, &settled.redone, grouped, open);
             if own_redone.is_empty() && !asks_resend(&stretch[..cut]) {
                 let start = settled.messages.len();
-                let eager_from = (settled.render_count() + render_len(&tail.0, summary))
-                    .saturating_sub(EAGER_TAIL_ITEMS);
+                let eager_from =
+                    (settled.render_count() + tail.0.items.len()).saturating_sub(EAGER_TAIL_ITEMS);
                 let mut built = settled.build_chunk(
                     &projection,
                     (start, start + cut),
                     settled.chunks.len(),
                     None,
                     Some(&running),
-                    None,
                     eager_from,
                     &scope,
                     context,
@@ -332,13 +312,7 @@ fn build_after(
                     if !settled.can_follow(&stretch) {
                         return None;
                     }
-                    tail = project_chat_segment(
-                        &stretch,
-                        working,
-                        &settled.redone,
-                        grouped,
-                        coordinator,
-                    );
+                    tail = project_chat_segment(&stretch, working, &settled.redone, grouped, open);
                 }
             }
         }
@@ -355,7 +329,7 @@ fn build_after(
                 &settled.redone,
                 Some(question),
                 grouped,
-                coordinator,
+                open,
             );
             let settled_asks = settled.chunks.iter().any(|chunk| {
                 chunk
@@ -372,17 +346,11 @@ fn build_after(
     if !own_redone.is_empty() || projection_ids(&projection).any(|id| settled.ids.contains(id)) {
         return None;
     }
-    let eager_from = (settled.render_count() + render_len(&projection, summary))
-        .saturating_sub(EAGER_TAIL_ITEMS);
+    let eager_from =
+        (settled.render_count() + projection.items.len()).saturating_sub(EAGER_TAIL_ITEMS);
 
     // Settled chunks whose own inputs moved are built again.
     let tags_moved = settled.checked_tags != scope.question_tags;
-    let newest_reply = summary
-        .then(|| {
-            settled
-                .newest_reply(newest_reply_in(&projection).map(|at| settled.summary_turns() + at))
-        })
-        .flatten();
     let moved: Vec<usize> = settled
         .chunks
         .iter()
@@ -390,28 +358,13 @@ fn build_after(
         .filter(|(index, chunk)| {
             !fresh.iter().any(|built| built.index == *index)
                 && SettledPrefix::chunk_moved(
-                    chunk,
-                    view,
-                    cache,
-                    &scope,
-                    eager_from,
-                    tags_moved,
-                    &running,
-                    newest_reply,
+                    chunk, view, cache, &scope, eager_from, tags_moved, &running,
                 )
         })
         .map(|(index, _)| index)
         .collect();
     for index in moved {
-        let built = settled.rebuild(
-            index,
-            eager_from,
-            &running,
-            newest_reply,
-            &scope,
-            context,
-            cache,
-        )?;
+        let built = settled.rebuild(index, eager_from, &running, &scope, context, cache)?;
         fresh.push(built);
     }
     settled.checked_tags = scope.question_tags.clone();
@@ -440,27 +393,21 @@ fn build_after(
         &settled.used
     };
     let mut builder = Builder::new(&scope, context, cache, eager_from, Some(prior), None);
-    let mut items = build_items(
-        &mut builder,
-        &projection,
-        &running,
-        settled.render_count(),
-        newest_reply,
-    );
+    let mut items = build_items(&mut builder, &projection, &running, settled.render_count());
     if builder.used.iter().any(|id| settled.ids.contains(id)) {
         return None;
     }
     let tail_queued = std::mem::take(&mut builder.backfill);
     let tail_used = std::mem::take(&mut builder.used);
     drop(builder);
-    drop_hidden_rows(&mut items, &projection, scope.coordinator);
+    drop_hidden_rows(&mut items, &projection);
+    draw_scope_tries(&mut items, &projection, &scope, context);
     let tail_learned = learn_names(&items);
     settled.name_chunks(
         fresh,
         &tail_learned,
         eager_from,
         &running,
-        newest_reply,
         &scope,
         context,
         cache,
@@ -500,7 +447,7 @@ fn build_after(
     // The rail counts its dashes, not the turns: a turn the user did not open gets none.
     let minimap = {
         let turns: Vec<_> = projection
-            .summary_turns
+            .prompt_turns
             .iter()
             .map(|turn| (&*turn.user, turn.final_message.as_deref()))
             .collect();

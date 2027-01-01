@@ -10,8 +10,8 @@ use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 
 pub use ghostex_gx_visual::questions::{
     answers_message, form_id, is_other_choice, is_questions_language, notes_key, parse_form,
-    resend_form_id, takes_notes, FormChoice, FormQuestion, QuestionForm, NOTE_SUFFIX, OTHER_CHOICE,
-    SKIPPED,
+    resend_form_id, takes_notes, FormChoice, FormQuestion, QuestionForm, DEFAULT_FORM_TITLE,
+    NOTE_SUFFIX, OTHER_CHOICE, SKIPPED,
 };
 
 use crate::transcript::jsstr::{js_trim, split_lf};
@@ -81,8 +81,7 @@ pub struct ContentFence {
 }
 
 /// The fences in one message's Markdown that draw generated content: question forms that ask
-/// something, published pages and drawings. Summary mode keeps the messages that hold any in view
-/// (`turns::content_rows`), and the ? pill's list names them (`questions/content.rs`).
+/// something, published pages and drawings. The ? pill's list names them (`questions/content.rs`).
 pub fn content_fences(markdown: &str) -> Vec<ContentFence> {
     if !markdown.contains("```") && !markdown.contains("~~~") {
         return Vec::new();

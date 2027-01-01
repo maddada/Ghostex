@@ -201,17 +201,23 @@ impl GhostexGpuiApp {
             self.open_ghostex_capture_prompt(cx);
             return;
         }
-        if self.ghostex_capture_has_draft() {
-            self.save_ghostex_capture_draft(true, cx);
-            let prompt = &mut self.ghostex_capture.prompt;
-            prompt.generation += 1;
-            prompt.draft.clear();
-            prompt.attachments.clear();
-            prompt.next_number = 0;
-            prompt.target = None;
-            prompt.draft_session = None;
-        }
+        self.put_away_ghostex_capture_draft(cx);
         self.open_ghostex_capture_prompt(cx);
+    }
+
+    /// Keeps what the box holds in Ghostex and empties it.
+    pub(super) fn put_away_ghostex_capture_draft(&mut self, cx: &mut Context<Self>) {
+        if !self.ghostex_capture_has_draft() {
+            return;
+        }
+        self.save_ghostex_capture_draft(true, cx);
+        let prompt = &mut self.ghostex_capture.prompt;
+        prompt.generation += 1;
+        prompt.draft.clear();
+        prompt.attachments.clear();
+        prompt.next_number = 0;
+        prompt.target = None;
+        prompt.draft_session = None;
     }
 
     /// After a send: the draft session the text was kept in has nothing left to keep.

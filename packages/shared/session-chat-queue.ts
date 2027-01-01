@@ -53,6 +53,8 @@ export interface SessionChatQueuedPrompt {
   waitReason?: string;
   /** The status chip's few words for `waitReason` (server wait_reason.rs). */
   waitLabel?: string;
+  /** The agent it waits for is slow to start: that agent's name (server session_chat_slow_start.rs). */
+  slowStart?: string;
   /** It waits for an account and can go in anyway: its card in the chat offers Send now. */
   sendNow?: boolean;
   /**
@@ -60,6 +62,11 @@ export interface SessionChatQueuedPrompt {
    * (server session_chat_queue.rs `deliverable_head`). Always written by a gxserver that can pause rows.
    */
   paused?: boolean;
+  /**
+   * What an entry of queued suggestions holds (server session_needs_you/suggestion_queue.rs); absent on a message of
+   * the user's own. `text` is then the message the agent gets for all of them.
+   */
+  suggestions?: { id: string; title: string; suggestionType: string }[];
   /** ISO-8601 millis. */
   createdAt: string;
   /** ISO-8601 millis. */
@@ -173,6 +180,8 @@ export interface GxserverQueueSessionChatPromptParams {
   text: string;
   /** See `GxserverSendSessionChatMessageParams.sendRequestId`: a repeated id is not queued twice. */
   sendRequestId?: string;
+  /** Stores the message paused. A gxserver from before it queues it to be sent. */
+  paused?: boolean;
 }
 
 export interface GxserverQueueSessionChatPromptResult extends GxserverSessionChatQueueResult {
@@ -183,7 +192,13 @@ export interface GxserverQueueSessionChatPromptResult extends GxserverSessionCha
 export interface GxserverUpdateSessionChatQueuedPromptParams {
   projectId: string;
   sessionId: string;
-  promptId: string;
+  /** Left out only beside `sendRequestId`. */
+  promptId?: string;
+  /**
+   * With `paused` alone, in place of `promptId`: the message queued under this id, which may not have
+   * arrived yet (it is stored paused then). A gxserver from before it answers an error.
+   */
+  sendRequestId?: string;
   /** New body. Omitted leaves the text alone (e.g. a pure `retry` call). */
   text?: string;
   /**

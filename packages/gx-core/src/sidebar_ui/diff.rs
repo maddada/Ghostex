@@ -33,6 +33,7 @@ pub struct SidebarCollapseDiff {
     hidden_project_machines: SetDiff,
     section_collapse: BTreeMap<String, Option<SectionCollapse>>,
     selected_space_by_section: BTreeMap<String, Option<String>>,
+    recent_spaces_by_section: BTreeMap<String, Option<Vec<String>>>,
     /// Per SECTION, not per Space: `rememberSidebarSpaceSession` rebuilds a whole section's object
     /// and this writer is the only one that touches it, so the section is the unit that is
     /// replaced. A finer diff would buy nothing and would need a third level of Option to say
@@ -106,6 +107,10 @@ impl SidebarCollapseDiff {
                 &base.selected_space_by_section,
                 &next.selected_space_by_section,
             ),
+            recent_spaces_by_section: map_diff(
+                &base.recent_spaces_by_section,
+                &next.recent_spaces_by_section,
+            ),
             recent_sessions_by_space: map_diff(
                 &base.recent_sessions_by_space,
                 &next.recent_sessions_by_space,
@@ -126,6 +131,7 @@ impl SidebarCollapseDiff {
             && self.hidden_project_machines.is_empty()
             && self.section_collapse.is_empty()
             && self.selected_space_by_section.is_empty()
+            && self.recent_spaces_by_section.is_empty()
             && self.recent_sessions_by_space.is_empty()
             && self.sidebar_mode.is_none()
             && self.extension_dock.is_none()
@@ -218,6 +224,26 @@ impl SidebarCollapseDiff {
             object.insert(
                 "selectedSpaceIdBySectionKey".to_string(),
                 Value::Object(spaces),
+            );
+        }
+        if !self.recent_spaces_by_section.is_empty() {
+            let mut sections = match object.get(super::persist::RECENT_SPACES_KEY) {
+                Some(Value::Object(object)) => object.clone(),
+                _ => Map::new(),
+            };
+            for (section_key, spaces) in &self.recent_spaces_by_section {
+                match spaces {
+                    Some(spaces) => {
+                        sections.insert(section_key.clone(), json!(spaces));
+                    }
+                    None => {
+                        sections.remove(section_key);
+                    }
+                }
+            }
+            object.insert(
+                super::persist::RECENT_SPACES_KEY.to_string(),
+                Value::Object(sections),
             );
         }
         if !self.recent_sessions_by_space.is_empty() {

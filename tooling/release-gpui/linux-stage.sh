@@ -1,9 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Usage: linux-stage.sh [--phase all|build-desktop|stage] <version> [package-root]
+#
+# CDXC:Release 2026-12-27 WHY:
+# Split into `build-desktop` (references + cargo build of ghostex-gpui and
+# ghostex-gpui-cef-helper, reading no gxserver or code-server archives) and
+# `stage` (the rest of staging). release-gpui-linux.yml runs `build-desktop`
+# before awaiting the gxserver runtime artifact so the Linux desktop compile
+# overlaps gxserver instead of sitting idle for 15-17 minutes (14.2.0 and
+# 14.3.0). Without `--phase` (or with `--phase all`), both halves run in order
+# exactly as before.
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 REPO_ROOT="$(release_gpui_repo_root)"
+PHASE="all"
+if [[ "${1:-}" == "--phase" ]]; then
+	PHASE="${2:-}"
+	[[ -n "$PHASE" ]] || {
+		echo "Usage: linux-stage.sh [--phase all|build-desktop|stage] <version> [package-root]" >&2
+		exit 2
+	}
+	shift 2
+fi
+case "$PHASE" in
+all | build-desktop | stage) ;;
+*)
+	echo "Unknown Linux release phase: $PHASE (expected all, build-desktop, or stage)" >&2
+	exit 2
+	;;
+esac
 VERSION="${1:-}"
 PACKAGE_ROOT="${2:-$REPO_ROOT/build/release-gpui/linux-package-root}"
 release_gpui_require_version "$VERSION"
@@ -17,7 +44,17 @@ release_gpui_require_command cargo
 LINUX_ARCH="$(release_gpui_linux_arch)"
 LINUX_ARCH_UPPER="$(printf '%s' "$LINUX_ARCH" | tr '[:lower:]' '[:upper:]')"
 
-"$SCRIPT_DIR/prepare-references.sh"
+if [[ "$PHASE" == "all" || "$PHASE" == "build-desktop" ]]; then
+	"$SCRIPT_DIR/prepare-references.sh"
+fi
+
+if [[ "$PHASE" == "build-desktop" ]]; then
+	GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
+		GHOSTEX_CARGO_TIMINGS="${GHOSTEX_CARGO_TIMINGS:-0}" \
+		"$REPO_ROOT/apps/desktop/scripts/build-linux-rust.sh"
+	exit 0
+fi
+
 if [[ ! -x "$REPO_ROOT/build/remote-gxserver-linux/$LINUX_ARCH/package/bin/gxserver" ]]; then
 	GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
 		"$REPO_ROOT/tooling/build-remote-gxserver-linux-release.sh" --arch "$LINUX_ARCH"
@@ -83,15 +120,20 @@ done
 	echo "Linux build is missing bundled ghostex CLI" >&2
 	exit 1
 }
-# CDXC:RemoteScreen 2026-12-17 WHY: this step used to be skipped unless a variable no workflow set
-# was on, so no Linux package through 13.6.0 could share its screen. Every package now carries the
-# remote screen helper (its own GPL program, beside gxserver), and packaging fails without it. It is
+# CDXC:RemoteScreen 2026-12-26 WHY: this step used to be skipped unless a variable no workflow set
+# was on, so no Linux package through 13.6.0 could share its screen, and nothing noticed. The remote
+# screen helper (its own GPL program) is a first-use part now: gxserver downloads the sealed one
+# (server/src/first_use.rs), and packaging fails when a package neither carries nor seals it. It is
 # not in the gxserver package: that one also goes to servers, which have no screen.
-"$REPO_ROOT/tooling/build-screen-helper.sh" --static-libs --dest "$APP_DIR/gxserver/bin"
-[[ -x "$APP_DIR/gxserver/bin/ghostex-screen" ]] || {
-	echo "Linux build is missing the remote screen helper (ghostex-screen)" >&2
-	exit 1
-}
+FIRST_USE_PARTS="$REPO_ROOT/tooling/first-use-parts/parts.mjs"
+if ! node "$FIRST_USE_PARTS" left-out screen-helper "linux-$LINUX_ARCH"; then
+	"$REPO_ROOT/tooling/build-screen-helper.sh" --static-libs --dest "$APP_DIR/gxserver/bin"
+fi
+node "$FIRST_USE_PARTS" check "linux-$LINUX_ARCH" "$APP_DIR/resources/on-demand-resources.json" \
+	"screen-helper=$APP_DIR/gxserver/bin/ghostex-screen" \
+	"code-grammars-common=$APP_DIR/resources/code-grammars-common/libghostex_code_grammars_common.so" \
+	"diagrams-maths=$APP_DIR/resources/diagrams-maths/libghostex_diagrams_maths.so" \
+	"sounds=$APP_DIR/resources/sounds/glass.mp3"
 # CDXC:RemotePairing 2026-12-03 DECISION:
 # User (Q5944, app-size page): "Linux packages: install the Easy Connect helper (tailcat) only when
 # used?": "Do it". This reverses the 2026-11-02 approval of shipping it (~20 MB installed, ~7 MB of

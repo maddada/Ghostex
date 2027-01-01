@@ -25,8 +25,16 @@ use super::conversation::{
 };
 use super::focus::VoiceFocus;
 use super::memory::{VoiceMemory, VoiceMemoryState};
+use crate::app::actions::*;
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
 #[cfg(not(target_os = "windows"))]
 use crate::app::native_chat::child_window::move_child_window;
 use crate::app::render::workarea_header::workarea_header_bottom_y;
@@ -34,8 +42,8 @@ use crate::app::window::resources_style::{
     RESOURCE_CONTROL_RADIUS, RESOURCE_PANEL_RADIUS, resource_glass_washes, resource_header,
 };
 use crate::app::window::settings_modal::catalog::settings_catalog;
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::toast::*;
+use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 
 #[path = "panel_confirm_card.rs"]
 mod confirm_card;
@@ -294,7 +302,7 @@ fn read_panel_size() -> Option<gpui::Size<Pixels>> {
             .get(key)
             .and_then(serde_json::Value::as_f64)
             .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| px(value as f32))
+            .map(|value| px(crate::app::app_zoom::from_system_points(value)))
     };
     Some(size(number("width")?, number("height")?))
 }
@@ -321,8 +329,8 @@ fn save_panel_size() {
     let _ = std::fs::write(
         panel_size_path(),
         serde_json::json!({
-            "width": kept.width.as_f32(),
-            "height": kept.height.as_f32(),
+            "width": crate::app::app_zoom::system_points(kept.width.as_f32()).round(),
+            "height": crate::app::app_zoom::system_points(kept.height.as_f32()).round(),
         })
         .to_string(),
     );
@@ -749,6 +757,7 @@ enum PanelAction {
     Close,
     StartAgain,
     OpenSettings,
+    AllowMicrophone,
     ToggleVoicePicker,
     PickVoice(String),
     /// The speed button at these bounds, in the panel's coordinates.
@@ -873,6 +882,10 @@ impl VoicePanelWindow {
                     {
                         app.show_voice_call_session(&key, cx);
                     }
+                }
+                PanelAction::AllowMicrophone => {
+                    app.close_voice_agent_panel(cx);
+                    app.allow_mac_permission_here(MacPermissionId::Microphone, cx);
                 }
                 PanelAction::OpenSettings => {
                     app.close_voice_agent_panel(cx);
@@ -2001,6 +2014,20 @@ impl VoicePanelWindow {
             VoicePhase::Ending => {}
             VoicePhase::Ended | VoicePhase::Idle => {
                 if snapshot
+                    .problem
+                    .as_ref()
+                    .is_some_and(VoiceProblem::wants_microphone)
+                {
+                    left.push(self.button(
+                        "voice-panel-allow-microphone",
+                        ICON_MIC,
+                        Some("Allow"),
+                        PanelAction::AllowMicrophone,
+                        colors,
+                        false,
+                        cx,
+                    ));
+                } else if snapshot
                     .problem
                     .as_ref()
                     .is_some_and(VoiceProblem::wants_settings)

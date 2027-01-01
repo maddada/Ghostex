@@ -50,6 +50,8 @@ impl Failure {
 pub(crate) enum SendOutcome {
     /// Expo took it; the ticket id is where its receipt will be.
     Accepted(String),
+    /// The push relay took it; there is no receipt to read.
+    Sent,
     /// The token is dead; delete it.
     DeviceNotRegistered,
     /// Worth another try: rate limited, a server error, or no answer.

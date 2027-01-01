@@ -15,7 +15,6 @@ pub(crate) trait WindowCornerPaneExt: Element + Styled + Sized {
 /// CDXC:Workarea 2026-10-15 WHY:
 /// Measured on macOS 27 from the alpha of a window capture at 2x: the mask is a continuous corner about 24pt long whose body follows a 16.5pt circle within half a device pixel, while the earlier 18pt arc sat a device pixel or two inside it near both ends and left a sliver of pane between the outline and the window's edge. GPUI only draws circular corners, so 16.5pt is the circle that hugs the mask.
 /// SEE-ALSO: app/helpers/work_area_frame.rs, whose card radius (`WORK_AREA_FRAME_RADIUS`) is this radius less the frame's gutter.
-#[cfg(target_os = "macos")]
 pub(crate) const MACOS_WINDOW_CORNER_RADIUS: f32 = 16.5;
 
 impl<E: Element + Styled> WindowCornerPaneExt for E {}

@@ -8,9 +8,12 @@ use gpui::ParentElement as _;
 use gpui::Styled as _;
 use gpui::div;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::terminal_glass::terminal_pane_ground;
+use crate::app::model::command_pane_docks::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_terminal_view_surface(&self, cx: &mut gpui::Context<Self>) -> AnyElement {
@@ -40,7 +43,7 @@ impl GhostexGpuiApp {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .bg(glass_clear(command_pane_chrome_color()))
+            .bg(terminal_pane_ground(command_pane_chrome_color()))
             .child(body)
             .into_any_element()
     }

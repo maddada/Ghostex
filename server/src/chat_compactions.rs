@@ -49,9 +49,11 @@ pub(crate) const WORKER: &str = "worker";
 pub(crate) const RESTART: &str = "restart";
 pub(crate) const LIMIT: &str = "limit";
 pub(crate) const AUTOPILOT: &str = "autopilot";
+/// The agent refused to go on with a full chat (accounts/refused_request.rs).
+pub(crate) const FULL_CHAT: &str = "fullChat";
 
 /// Every cause a send may name.
-const CAUSES: [&str; 10] = [
+const CAUSES: [&str; 11] = [
     IDLE_CLAUDE,
     "idle:antigravity",
     "idle:opencode",
@@ -61,6 +63,7 @@ const CAUSES: [&str; 10] = [
     RESTART,
     LIMIT,
     AUTOPILOT,
+    FULL_CHAT,
     rows::BEFORE_SENDING,
 ];
 
@@ -98,6 +101,19 @@ pub(crate) async fn with_cause<F: Future>(cause: Option<&str>, send: F) -> F::Ou
     match cause.and_then(known_cause) {
         Some(cause) => CAUSE.scope(cause, send).await,
         None => send.await,
+    }
+}
+
+/// The current task-local compaction cause, if any, for propagation into an off-worker thread.
+pub(crate) fn current_cause() -> Option<&'static str> {
+    CAUSE.try_with(|cause| *cause).ok()
+}
+
+/// Runs synchronous `work` with a propagated compaction cause from [`current_cause`].
+pub(crate) fn within_cause_sync<T>(cause: Option<&'static str>, work: impl FnOnce() -> T) -> T {
+    match cause {
+        Some(cause) => CAUSE.sync_scope(cause, work),
+        None => work(),
     }
 }
 

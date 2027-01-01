@@ -19,8 +19,8 @@ const LAUNCHD_LABEL: &str = "com.madda.ghostex.gxserver";
 /// zmx (its bundle and its link) is left as installed: a changed zmx needs the full start.
 /// The bundled skills are left as installed too: build-macos-app.sh stages them into the package
 /// (`Web/gxserver/skills`, which `CLI/skills` links to), and the gxserver-only build has none.
-/// The tray and screen helpers' bundles are left as installed too: only GhostexServer.app is signed here.
-const INSTALL_RSYNC_ARGS: [&str; 12] = [
+/// The tray and screen helpers' bundles and the video converter are left as installed too: only GhostexServer.app is signed here.
+const INSTALL_RSYNC_ARGS: [&str; 14] = [
     "-a",
     "--delete",
     "--exclude",
@@ -32,9 +32,14 @@ const INSTALL_RSYNC_ARGS: [&str; 12] = [
     "--exclude",
     "/GhostexScreen.app",
     "--exclude",
+    "/bin/ghostex-video-convert",
+    "--exclude",
     "/skills",
 ];
 
+/// CDXC:Build 2026-12-24 DECISION:
+/// User, on agents running this without asking: "no need to ask first just give a default which is test on throwaway usually unless i mention to rebuild my main app". So a gxserver change is proven on `cargo xtask test-server` by default, and an agent runs this only when the user mentions rebuilding their main app.
+///
 /// CDXC:Build 2026-09-24 DECISION:
 /// User: a fix that only needs gxserver should be testable without the full start, which rebuilds, closes and reopens the whole app. `cargo xtask start-server` rebuilds only the gxserver package, signs it like the start does, installs it into /Applications/Ghostex.app in place and restarts only the daemon; the open app reconnects to it.
 /// zmx is never replaced here (a changed zmx needs the full start), and the app's outer signature stays stale until the next `cargo xtask start` re-syncs the bundle.
@@ -57,6 +62,7 @@ pub fn run(args: &[String]) -> Res<i32> {
     let installed_app = Path::new(INSTALLED_APP);
     let installed_dir = installed_app.join("Contents/Resources/Web/gxserver");
     let installed_cli = installed_app.join("Contents/Resources/CLI/ghostex");
+    let installed_program = gxserver::installed_program(installed_app);
 
     if !installed_dir.exists() {
         bail!(
@@ -135,7 +141,12 @@ pub fn run(args: &[String]) -> Res<i32> {
     };
     let token = token.map(|(token, _)| token);
     if let Some(before) = &before {
-        if gxserver::build_identity_of(before) == expected {
+        let old_program = before
+            .get("pid")
+            .and_then(|pid| pid.as_u64())
+            .and_then(|pid| gxserver::runs_installed_file(pid, &installed_program))
+            == Some(false);
+        if !old_program && gxserver::build_identity_of(before) == expected {
             step(&format!(
                 "gxserver pid {} already runs this build; nothing to install.",
                 pid_of(before)
@@ -255,6 +266,11 @@ pub fn run(args: &[String]) -> Res<i32> {
             .unwrap_or_else(|| "unreachable".into());
         bail!("gxserver did not come back with the new build ({running}). See ~/.local/state/ghostex/logs/gxserver/launch.log.");
     };
+    if let Some(pid) = after.get("pid").and_then(|pid| pid.as_u64()) {
+        if gxserver::runs_installed_file(pid, &installed_program) != Some(true) {
+            bail!("{}.", gxserver::old_program_problem(pid));
+        }
+    }
     step(&format!("gxserver pid {} runs {expected}.", pid_of(after)));
     println!("The app keeps running; its outer code signature is stale until the next `cargo xtask start`.");
     Ok(0)

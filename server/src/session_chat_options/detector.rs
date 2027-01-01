@@ -188,6 +188,7 @@ impl SessionChatOptionDetector {
                 }
             }
         }
+        let reading_from = std::time::Instant::now();
         let mut auto_trust_plan = None;
         let mut bypass_consent_plan = None;
         let mut feedback_card_plan = None;
@@ -196,13 +197,26 @@ impl SessionChatOptionDetector {
             .ok()
             .map(|db| {
                 let repository = DomainRepository::new(&db, self.server_id.as_str());
-                let detected = crate::session_chat_options::detect_session_chat_terminal_state(
+                let mut detected = crate::session_chat_options::detect_session_chat_terminal_state(
                     &repository,
                     &session_chat_hook_state_directory(&self.paths),
                     project_id,
                     session_id,
                     agent,
                 );
+                if crate::agents::draft_switch_failed(project_id, session_id) {
+                    let session = repository
+                        .get_session(project_id, session_id)
+                        .ok()
+                        .flatten();
+                    detected.notice = crate::agents::failed_draft_switch_notice(
+                        project_id,
+                        session_id,
+                        session
+                            .as_ref()
+                            .and_then(crate::session_chat_start_failure::card_agent_name),
+                    );
+                }
                 auto_trust_plan = crate::session_chat_trust_memory::auto_trust_plan(
                     &repository,
                     project_id,
@@ -347,13 +361,26 @@ impl SessionChatOptionDetector {
             }
             // A notice that left the screen recently still counts as the
             // instance to inherit from; see `retired_notice`.
+            // An answered prompt that is still up is the next one in the same words: a new request, as
+            // below, though no capture saw the screen without it.
+            let asked_anew = |notice: &crate::session_chat_notice::SessionChatTerminalNotice| {
+                crate::session_chat_send::over_approvals::is_asked_anew(
+                    project_id,
+                    session_id,
+                    &notice.detected_at,
+                    reading_from,
+                )
+            };
             let recently_retired_notice = cache
                 .get(&key)
                 .and_then(|entry| entry.retired_notice.clone())
-                .filter(|(_, retired_at)| {
-                    retired_at.elapsed() < SESSION_CHAT_NOTICE_REAPPEAR_GRACE
+                .filter(|(notice, retired_at)| {
+                    retired_at.elapsed() < SESSION_CHAT_NOTICE_REAPPEAR_GRACE && !asked_anew(notice)
                 });
-            let cached_notice = cache.get(&key).and_then(|entry| entry.value.notice.clone());
+            let cached_notice = cache
+                .get(&key)
+                .and_then(|entry| entry.value.notice.clone())
+                .filter(|notice| !asked_anew(notice));
             let retired_notice = match detected.notice.as_mut() {
                 Some(notice) => {
                     notice.carry_forward_detected_at(
@@ -554,11 +581,13 @@ impl SessionChatOptionDetector {
                 session_id,
             );
         }
-        if let Some(notice) = detected
-            .notice
-            .as_ref()
-            .filter(|notice| crate::accounts::recovery::retryable(notice) || notice.sign_in_error())
-        {
+        if let Some(notice) = detected.notice.as_ref().filter(|notice| {
+            crate::accounts::recovery::retryable(notice)
+                || notice.sign_in_error()
+                || (notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+                    && notice.source
+                        == crate::session_chat_notice::SessionChatTerminalNoticeSource::Screen)
+        }) {
             if let Ok(db) = open_gxserver_database(&self.paths) {
                 let repository = DomainRepository::new(&db, self.server_id.as_str());
                 crate::session_chat_notice_progress::refresh(
@@ -673,6 +702,14 @@ impl SessionChatOptionDetector {
             self.recovery
                 .observe(project_id, session_id, detected.notice.as_ref());
         }
+        // Before the reading is remembered: a chat's first one is compared with the model it had.
+        crate::session_chat_model_trail::observe(
+            &self.app_state,
+            project_id,
+            session_id,
+            agent,
+            &detected,
+        );
         crate::agent_model_pins::observe_detection(
             &self.paths,
             self.server_id.as_str(),
@@ -681,6 +718,7 @@ impl SessionChatOptionDetector {
             agent,
             &detected,
         );
+        crate::coordinators::screen_was_read(&self.app_state, project_id, session_id);
         detected
     }
 

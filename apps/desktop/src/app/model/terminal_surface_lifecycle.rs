@@ -3,7 +3,22 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::launch_payload::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_input_handling::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 pub(crate) fn focused_agents_terminal_surface_mount_slot(
     active_mode: TitlebarMode,
@@ -191,7 +206,7 @@ pub(crate) fn terminal_close_confirm_surface_signature(
 ) -> TerminalCloseConfirmSurfaceSignature {
     /*
     CDXC:CommandPane 2026-06-23-20:04:
-    Close-confirm UI copy must stay generic while the action is enabled by the real GhosttyKit `needs_confirm_quit` ABI contract. It may identify only the safe family scope, Keep Open cancel action, and generic close action; it must not display session names, terminal titles, command text, paths, URLs, stdout/stderr, terminal content, runtime ids, tokens, raw callback payloads, or fallback close behavior.
+    Close-confirm UI copy must stay generic while the action is enabled by the terminal's real "needs confirm before quit" state. It may identify only the safe family scope, Keep Open cancel action, and generic close action; it must not display session names, terminal titles, command text, paths, URLs, stdout/stderr, terminal content, runtime ids, tokens, raw callback payloads, or fallback close behavior.
     */
     let message = match family {
         TerminalCloseConfirmSurfaceFamily::Agents => {

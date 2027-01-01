@@ -118,12 +118,15 @@ fn normalize_chord(chord: &str) -> String {
     parts.join("+")
 }
 
-/// `isReservedghostexHotkeyText`: Cmd+K belongs to the focused terminal on macOS
-/// (CDXC:Hotkeys 2026-08-22 in packages/shared/ghostex-hotkeys.ts (deleted 2026-10-01)), judged by the opening chord.
-pub(crate) fn is_reserved_hotkey(text: &str) -> bool {
+/// The id prefix of a Terminal focused row's recorder, so one action's two rows record apart.
+pub(crate) const TERMINAL_ROW_PREFIX: &str = "terminal:";
+
+/// A Terminal focused row cannot take Cmd+K on macOS, where it clears the terminal
+/// (CDXC:Hotkeys 2026-12-25 in apps/desktop/src/app/hotkeys.rs), judged by the opening chord.
+fn is_reserved_hotkey(field: &str, text: &str) -> bool {
     let normalized = normalize_hotkey_text(text);
     let opening = normalized.split(' ').next().unwrap_or_default();
-    is_mac() && opening == "cmd+k"
+    is_mac() && field.starts_with(TERMINAL_ROW_PREFIX) && opening == "cmd+k"
 }
 
 /// `ghostexHotkeyTextFromKeyboardEvent` for a GPUI keystroke: the primary modifier as `cmd`
@@ -164,8 +167,7 @@ fn hotkey_text_from_keystroke(keystroke: &Keystroke, mac: bool) -> Option<String
     Some(normalize_hotkey_text(&parts.join("+")))
 }
 
-/// `formatSidebarHotkeyLabel`: each chord in the OS convention (`⌘⌥S` on macOS, `Ctrl+Alt+S`
-/// elsewhere), chords separated by a space.
+/// `formatSidebarHotkeyLabel`: each chord as its key icons, chords separated by a space.
 pub(crate) fn format_hotkey_label(text: &str) -> String {
     format_label(text, is_mac())
 }
@@ -179,25 +181,32 @@ fn format_label(text: &str, mac: bool) -> String {
         .join(" ")
 }
 
-/// Text with `tracking-widest`: GPUI has no letter spacing, so hair spaces (`\u{200A}`, ~0.1em)
-/// separate the characters in one text run instead of laying out one `div` per character (which
-/// multiplied Settings > Hotkeys to ~10k layout nodes and >60ms/frame on scroll).
+/// A hotkey as its key icons, with the keys in words after them in the muted colour (`words`).
 ///
-/// CDXC:Hotkeys 2026-09-27 DECISION:
-/// User: Settings hotkeys must look like the shortcuts in the app's menus, and an unassigned hotkey shows just `-`. Chords use the UI font with the menu shortcut's wide tracking, not the monospace font.
-fn tracked_text(text: &str, _size: f32) -> AnyElement {
-    let mut spaced = String::with_capacity(text.len() * 4);
-    for (idx, character) in text.chars().enumerate() {
-        if idx > 0 {
-            spaced.push('\u{200A}');
-        }
-        spaced.push(character);
-    }
-    div()
+/// CDXC:Hotkeys 2026-12-24 DECISION:
+/// User: hotkeys are key icons "everywhere in the app", with no "+". This page also writes them in words, so an icon nobody knows yet can be looked up here; a hotkey whose keys are all letters already (CTRL K, 2026-12-25) is not written twice. An unassigned hotkey shows just `-` (2026-09-27).
+fn chord(label: &str, words: Option<gpui::Rgba>) -> AnyElement {
+    let in_words = ghostex_settings_catalog::key_icons::chord_words(label).replace('+', " ");
+    // Letters and keys drawn as their names (CTRL K) already are the words.
+    let has_signs = label.chars().any(|key| {
+        ghostex_settings_catalog::key_icons::is_key_icon(key)
+            && !ghostex_settings_catalog::key_icons::is_key_word(key)
+    });
+    let spelled = words.filter(|_| has_signs).map(|color| {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(12.0))
+            .text_color(hsla(color))
+            .child(in_words)
+    });
+    h_flex()
         .min_w_0()
+        .gap(px(8.0))
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(spaced)
+        .child(div().flex_none().child(label.to_owned()))
+        .children(spelled)
         .into_any_element()
 }
 
@@ -294,7 +303,7 @@ fn handle_recorded_key<V: HotkeyRecorderHost>(
         // A lone modifier: keep listening, and keep it from the rest of the window.
         return true;
     };
-    if is_reserved_hotkey(&recorded)
+    if is_reserved_hotkey(field, &recorded)
         || (ghostex_settings_catalog::hotkeys::is_reply_hotkey(field)
             && ghostex_settings_catalog::hotkeys::reply_keystroke(&recorded, reply_platform())
                 .is_none())
@@ -366,7 +375,10 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
     let modified = normalized != normalized_original;
     let label = if recording {
         match &reserved {
-            Some(reserved) => format!("{} is reserved", format_hotkey_label(reserved)),
+            Some(reserved) => ghostex_i18n::tr_args(
+                "{hotkey} is reserved",
+                &[("hotkey", &format_hotkey_label(reserved))],
+            ),
             None => "Press Shortcut".to_string(),
         }
     } else {
@@ -392,8 +404,7 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
         .id(ElementId::Name(format!("hotkey-{id}").into()))
         .w_full()
         .h(px(CONTROL_HEIGHT))
-        .pl(px(12.0))
-        .pr(px(36.0))
+        .px(px(12.0))
         .flex()
         .items_center()
         .overflow_hidden()
@@ -422,7 +433,7 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
             }),
         )
         .child(if shows_chord {
-            tracked_text(&label, 13.0)
+            chord(&label, Some(p.muted))
         } else {
             div()
                 .min_w_0()
@@ -448,7 +459,10 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
         chips.push(
             chip(p, ElementId::Name(format!("hotkey-{id}-reset").into()))
                 .px(px(8.0))
-                .tooltip(tooltip_text(format!("Reset to {original_description}")))
+                .tooltip(tooltip_text(ghostex_i18n::tr_args(
+                    "Reset to {keys}",
+                    &[("keys", &original_description)],
+                )))
                 .on_click(
                     cx.listener(move |page: &mut V, _: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
@@ -460,7 +474,7 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
                 .child(if normalized_original.is_empty() {
                     div().child(reset_label).into_any_element()
                 } else {
-                    tracked_text(&reset_label, 12.0)
+                    chord(&reset_label, None)
                 })
                 .into_any_element(),
         );

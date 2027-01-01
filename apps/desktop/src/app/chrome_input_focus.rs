@@ -1,5 +1,8 @@
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::focus_and_keyboard::*;
+use crate::cef;
 
 impl GhostexGpuiApp {
     /// CDXC:FocusRouting 2026-09-16 WHY:

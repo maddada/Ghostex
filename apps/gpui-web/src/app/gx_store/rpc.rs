@@ -74,7 +74,12 @@ async fn gx_rpc_inner(
                             .unwrap_or("gxserver rejected the request.")
                             .to_string(),
                         path: owned_path,
-                        unanswered: false,
+                        // The page's own words for a fetch that reached nobody. An answer that
+                        // was cut off or can't be read says so itself, and what was asked may
+                        // have happened.
+                        unanswered: error.get("code").is_none()
+                            && error["message"]
+                                == ghostex_gx_chat_core::session::reads::UNREACHABLE_MESSAGE,
                         approval: error
                             .get("approval")
                             .filter(|value| value.is_object())
@@ -82,7 +87,7 @@ async fn gx_rpc_inner(
                     }),
                 }
             }
-            None => Err(GxRpcError::transport(
+            None => Err(GxRpcError::unanswered(
                 &owned_path,
                 "Ghostex is not connected yet.",
             )),

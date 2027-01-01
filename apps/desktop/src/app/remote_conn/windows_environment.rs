@@ -1,4 +1,7 @@
-use crate::*;
+use crate::app::actions::RestartGhostexGpui;
+use crate::app::core::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Settings 2026-09-14 DECISION:

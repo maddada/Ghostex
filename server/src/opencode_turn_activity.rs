@@ -97,7 +97,7 @@ pub(crate) fn spawn_opencode_turn_activity_task(
         let mut seen = HashMap::new();
         loop {
             let state = state.clone();
-            seen = tokio::task::spawn_blocking(move || {
+            seen = crate::server::blocking_background(move || {
                 refresh(&state, &mut seen);
                 seen
             })
@@ -111,21 +111,35 @@ pub(crate) fn spawn_opencode_turn_activity_task(
     })
 }
 
-fn lead_state(snapshot: &crate::session_chat_opencode::Snapshot) -> LeadState {
+fn lead_state(summary: &crate::session_chat_opencode::LeadSummary) -> LeadState {
     LeadState {
-        active: snapshot.working,
-        waiting_on_user: !snapshot.permissions.is_empty() || !snapshot.forms.is_empty(),
-        idle_at: snapshot.info["time"]["idle"].as_i64(),
+        active: summary.working,
+        waiting_on_user: !summary.permissions.is_empty() || !summary.forms.is_empty(),
+        idle_at: summary.info["time"]["idle"].as_i64(),
     }
 }
 
+/// Whether the built-in agent `agent_id` is OpenCode or runs it (Neon Hub).
+pub(crate) fn runs_opencode(agent_id: &str) -> bool {
+    ghostex_gx_protocol::agent_presets::agent_cli_family(agent_id) == "opencode"
+}
+
 fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
+    let _off = crate::server::mark_off_worker();
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
     };
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
     // Every two seconds: with no OpenCode session running there is nothing to watch.
-    match repository.has_running_session_with_agent("opencode") {
+    let running = repository
+        .has_running_session_with_agent("opencode")
+        .and_then(|found| {
+            Ok(found
+                || repository.has_running_session_with_agent(
+                    ghostex_gx_protocol::agent_presets::NEON_HUB_AGENT_ID,
+                )?)
+        });
+    match running {
         Ok(true) => {}
         Ok(false) => {
             seen.clear();
@@ -138,7 +152,7 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
     };
     let mut watched = HashSet::new();
     for session in &sessions {
-        if read_session_text(session, "agentId").as_deref() != Some("opencode")
+        if !read_session_text(session, "agentId").is_some_and(|id| runs_opencode(&id))
             || crate::acp::session_is_acp(session)
         {
             continue;
@@ -152,11 +166,13 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
         };
         let key = session_observer_key(&project_id, &session_id);
         watched.insert(key.clone());
-        // The conversation read is cached and refetched only when OpenCode reports a change.
-        let Ok(snapshot) = crate::session_chat_opencode::snapshot(&conversation) else {
+        // Read only the four small O(1) endpoints (`info`, `/permission`, `/form`, `/active`) for
+        // `lead_state` so long message histories never stall or miss `SessionBusy`/`Stop` (#403,
+        // #529); messages are only fetched below if idle children need checking.
+        let Ok(summary) = crate::session_chat_opencode::lead_summary(&conversation, false) else {
             continue;
         };
-        let lead = lead_state(&snapshot);
+        let lead = lead_state(&summary);
         let Some(working_since) = crate::zcode_turn_activity::working_since_ms(session) else {
             let (send, next) = busy_step(seen.get(&key).copied(), &lead);
             match next {
@@ -165,15 +181,15 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
             };
             // CDXC:SessionStatus 2026-11-10 WHY:
             // The read above can be up to 15 seconds old (mirror.rs `freshness`). A `SessionBusy` sent from a read that predates the turn's end would start a working stint after OpenCode's idle time, which the `Stop` above never ends (it only ends a stint the idle time is not older than), and hold a finished thread as working. So the service is asked again, uncached, right before it is sent.
-            let still_running = send && {
-                crate::session_chat_opencode::invalidate(&conversation);
-                crate::session_chat_opencode::snapshot(&conversation).is_ok_and(|fresh| {
-                    let fresh = lead_state(&fresh);
-                    fresh.active && !fresh.waiting_on_user
-                })
-            };
-            if still_running {
-                report(
+            let still_running = send
+                && crate::session_chat_opencode::lead_summary(&conversation, true).is_ok_and(
+                    |fresh| {
+                        let fresh = lead_state(&fresh);
+                        fresh.active && !fresh.waiting_on_user
+                    },
+                );
+            if still_running
+                && !report(
                     state,
                     &db,
                     &repository,
@@ -181,21 +197,17 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
                     &session_id,
                     &conversation,
                     "SessionBusy",
-                );
+                )
+            {
+                seen.insert(key.clone(), Seen::Running);
             }
             continue;
         };
         // Children are asked only once the lead itself is done; an unreadable roster proves nothing.
         let now = chrono::Utc::now().timestamp_millis();
         let ended = match ended_turn(working_since, now, &lead, false) {
-            Some(_) => match crate::session_chat_opencode::fleet(&conversation, &snapshot.messages)
-            {
-                Ok(fleet) => ended_turn(
-                    working_since,
-                    now,
-                    &lead,
-                    fleet.is_some_and(|fleet| fleet.is_working()),
-                ),
+            Some(_) => match crate::session_chat_opencode::children_working(&conversation) {
+                Ok(children_working) => ended_turn(working_since, now, &lead, children_working),
                 Err(_) => continue,
             },
             None => None,
@@ -206,19 +218,17 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
             None => seen.remove(&key),
         };
         // The read may be cached (mirror.rs `freshness`); a turn that began since must not be ended.
-        let still_done = send && {
-            crate::session_chat_opencode::invalidate(&conversation);
-            crate::session_chat_opencode::snapshot(&conversation).is_ok_and(|fresh| {
+        let still_done = send
+            && crate::session_chat_opencode::lead_summary(&conversation, true).is_ok_and(|fresh| {
                 let fresh = lead_state(&fresh);
                 !fresh.active && !fresh.waiting_on_user
-            })
-        };
+            });
         if send && !still_done {
             // Not sent, so the next passes count again.
             seen.remove(&key);
         }
-        if still_done {
-            report(
+        if still_done
+            && !report(
                 state,
                 &db,
                 &repository,
@@ -226,7 +236,16 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
                 &session_id,
                 &conversation,
                 "Stop",
-            );
+            )
+        {
+            match ended {
+                Some(ended) => {
+                    seen.insert(key.clone(), Seen::Ended(ended));
+                }
+                None => {
+                    seen.remove(&key);
+                }
+            }
         }
     }
     seen.retain(|key, _| watched.contains(key));
@@ -241,13 +260,17 @@ fn report(
     session_id: &str,
     conversation: &str,
     event: &str,
-) {
+) -> bool {
     let mut params = Map::new();
     params.insert("projectId".to_string(), json!(project_id));
     params.insert("sessionId".to_string(), json!(session_id));
     params.insert("agentName".to_string(), json!("opencode"));
     params.insert("agentSessionId".to_string(), json!(conversation));
     params.insert("eventName".to_string(), json!(event));
+    params.insert(
+        "statusUpdatedAt".to_string(),
+        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+    );
     let Ok(output) = dispatch_agent_endpoint_with_presence(
         repository,
         db,
@@ -257,7 +280,7 @@ fn report(
         None,
         Some(&state.client_presence),
     ) else {
-        return;
+        return false;
     };
     if let Some((project_id, session_id)) = output.presentation_session {
         let _ = crate::server::schedule_presentation_session_delta(
@@ -268,6 +291,7 @@ fn report(
             &session_id,
         );
     }
+    true
 }
 
 #[cfg(test)]

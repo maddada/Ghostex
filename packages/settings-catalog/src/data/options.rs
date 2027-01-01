@@ -46,6 +46,10 @@ pub const LANGUAGE_OPTIONS: &[Opt] = &[
     opt("Türkçe", "tr"),
 ];
 
+/// The Time format row's choices, each as it writes the same time (CDXC:TimeFormat 2026-12-31 in
+/// packages/i18n/src/clock.rs, whose values these are).
+pub const TIME_FORMAT_OPTIONS: &[Opt] = &[opt("1:30 PM", "12h"), opt("13:30", "24h")];
+
 pub const COMMANDS_PANEL_SIDE_OPTIONS: &[Opt] = &[opt("Bottom", "bottom"), opt("Right", "right")];
 
 pub const DEFAULT_EDITOR_COMMAND_OPTIONS: &[Opt] = &[
@@ -789,6 +793,11 @@ pub const PINNED_SESSION_ORDER_OPTIONS: &[Opt] = &[
     opt("Most recently updated", "recent"),
 ];
 
+pub const SIDEBAR_WHEN_CLOSED_OPTIONS: &[Opt] = &[
+    opt("Keep a narrow column", "column"),
+    opt("Hide it fully", "hidden"),
+];
+
 /// CDXC:Sidebar 2026-10-30 DECISION:
 /// User: keep today's sidebar exactly as it is and call it "Project sidebar"; the new one is "Unified sidebar". They switch in Settings › Sidebar, and the Project sidebar is the default. On 2026-11-11 the user also asked for it in first-run setup ("add unified sidebar as an optoin"); the onboarding v2 brief (2026-12-09, "only what's needed") removed that Workspace panel, so only Settings › Sidebar switches it now. The default is unchanged.
 pub const SIDEBAR_VIEW_OPTIONS: &[Opt] = &[
@@ -852,6 +861,9 @@ pub const CHAT_INBOX_REPLY_ARROW_OPTIONS: &[Opt] = &[
     opt("Reply in the chat", "chat"),
 ];
 
+/// What tapping an answer in a chat does (`chatAnswerTap`), in the Settings control's order.
+pub const CHAT_ANSWER_TAP_OPTIONS: &[Opt] = &[opt("Send it", "send"), opt("Put in chat", "chat")];
+
 /// Where a page an agent published in chat (`ghostex show`) opens when its card is clicked, in the Settings control's order.
 pub const CHAT_PAGE_OPEN_TARGET_OPTIONS: &[Opt] = &[
     opt("Popup", "popup"),
@@ -870,10 +882,6 @@ pub const WORKER_NOTIFICATIONS_OPTIONS: &[Opt] = &[
     opt("Silent", "silent"),
     opt("Sound", "sound"),
 ];
-
-/// What a coordinator chat's Work pill opens (`coordinatorBoardView`), in the Settings control's order.
-pub const COORDINATOR_BOARD_VIEW_OPTIONS: &[Opt] =
-    &[opt("Side list", "list"), opt("Columns", "columns")];
 
 /// Message layout (`chatMessageLayout`), in the Settings control's order.
 pub const CHAT_MESSAGE_LAYOUT_OPTIONS: &[Opt] =
@@ -906,6 +914,7 @@ pub const SIDEBAR_SESSION_LINKS_OPTIONS: &[Opt] = &[
     opt("Selected session", "selected"),
     opt("Badge", "badge"),
     opt("Open work only", "open"),
+    opt("Badge while open", "openBadge"),
     opt("Off", "off"),
 ];
 

@@ -4,8 +4,8 @@
 //!
 //! CDXC:Permissions 2026-12-06 DECISION:
 //! User: "in the onboarding ux i want people to pick which mode to run agents in and i want to have a mode literally called skip permissinos which allows everything through but we show a notice that it's the users responsiblity to run agents in sandbox, backup their data, etc. ... only thing would be good to check is remove commands ran by agent i want supervisor model in auto pilot to check those ... for all stuff like trusting a folder, allow copying a file, switching from plan mode to edit mode, etc we just approve those automatically ... i want 1 cohesive ux ... I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for (stuff that needs turning it off and on when i go to sleep for example". Answers on the Permissions design page: the levels are Ask for everything / Ask for risky things / Skip permissions (Q708); Ask for risky things is picked for new users in onboarding (Q709); the level is per computer, with per-project and per-chat overrides (Q710); Settings > Security stays separate for access approvals and its log (Q711); in Skip permissions a delete command the supervisor flags as unsafe is blocked and the agent is told to try another way, with no card (Q712). Supersedes the 2026-09-04 decision that new installs start on Keep default and the 2026-10-11 two-way Agent approvals toggle in onboarding. The user, on the design page's phone section (Q720 "Yes, build it on the phone"): the phone has Settings > Permissions too, with a computer picker; a paired phone may raise a computer's level (Skip permissions after the notice and the phone's Face ID or fingerprint check, as Never stop for approvals already does), while agents, the CLI and other computers may only lower it.
-//! WHY a level over switches: the level is a preset that sets the switches gxserver already obeys (Agent approvals, Never stop for approvals, Trust project folders automatically) and two new ones (plan to edit, delete check), as Settings > Experience does; flipping one row shows Custom. So a person whose settings match no level keeps exactly what they had: [`migrate_permission_level`] only names the level, and never turns a switch on.
-//! SEE-ALSO: server/src/server/never_stop.rs (what Skip permissions answers), server/src/acp/delete_check.rs (the delete check), server/src/acp/approval.rs `resolve_explicit_starting_level` (where a chat starts), server/src/agents/launch_plan.rs (terminal flags), server/src/settings_agent_writable.rs (who may raise it), apps/desktop/src/app/window/settings_modal/tabs/permissions.rs (the page), apps/desktop/src/app/window/onboarding/permissions_step.rs (the onboarding step).
+//! WHY a level over switches: the level is a preset that sets the switches gxserver already obeys (Agent approvals, Never stop for approvals, Trust project folders automatically) and two new ones (plan to edit, delete check); flipping one row shows Custom. So a person whose settings match no level keeps exactly what they had: [`migrate_permission_level`] only names the level, and never turns a switch on.
+//! SEE-ALSO: server/src/server/never_stop.rs (what Skip permissions answers), server/src/acp/delete_check.rs (the delete check), server/src/acp/approval/starting_level.rs `resolve_explicit_starting_level` (where a chat starts), server/src/agents/launch_plan.rs (terminal flags), server/src/settings_agent_writable.rs (who may raise it), apps/desktop/src/app/window/settings_modal/tabs/permissions.rs (the page), apps/desktop/src/app/window/onboarding/permissions_step.rs (the onboarding step).
 
 use serde_json::{Map, Value};
 
@@ -28,7 +28,7 @@ pub const DELETE_CHECK_SETTING: &str = "agentCheckDeletesWithSupervisor";
 pub const ACCEPT_ALL_SETTING: &str = "agentAcceptAllEnabled";
 
 /// What a write through gxserver's API that would raise the level is told.
-pub const RAISE_REFUSAL: &str = "To raise the level, open Settings > Permissions on that computer or on a phone paired directly with it. On the phone, pick the computer at the top and confirm Skip permissions with Face ID or your fingerprint. You can lower the level from anywhere.";
+pub const RAISE_REFUSAL: &str = "To raise the level, open Settings > Agent Permissions on that computer or on a phone paired directly with it. On the phone, pick the computer at the top and confirm Skip permissions with Face ID or your fingerprint. You can lower the level from anywhere.";
 
 /// The three levels, from strictest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -296,17 +296,33 @@ pub fn api_write_raises_level(key: &str, value: &Value, settings: &Map<String, V
             .is_none_or(|next| next > computer_level(settings)),
         PERMISSION_LEVEL_CONFIRMED_SETTING => value.as_str().is_none_or(|at| !at.trim().is_empty()),
         PERMISSION_LEVEL_PROJECTS_SETTING => {
-            let Some(next) = value.as_object() else {
-                return !value.is_null();
+            let none = Map::new();
+            let next = match value {
+                Value::Object(next) => next,
+                Value::Null => &none,
+                _ => return true,
             };
-            next.iter().any(|(project, level)| {
-                let Some(level) = level.as_str().and_then(PermissionLevel::parse) else {
-                    return true;
-                };
-                let now =
-                    project_override(settings, project).unwrap_or_else(|| computer_level(settings));
-                level > now
-            })
+            // A project left out loses its own level and falls back to the computer's (or, for a
+            // worktree, its main project's), which may let its agents do more.
+            let dropped = settings
+                .get(PERMISSION_LEVEL_PROJECTS_SETTING)
+                .and_then(Value::as_object)
+                .is_some_and(|projects| {
+                    projects
+                        .keys()
+                        .filter(|project| !next.contains_key(*project))
+                        .filter_map(|project| project_override(settings, project))
+                        .any(|own| computer_level(settings) > own)
+                });
+            dropped
+                || next.iter().any(|(project, level)| {
+                    let Some(level) = level.as_str().and_then(PermissionLevel::parse) else {
+                        return true;
+                    };
+                    let now = project_override(settings, project)
+                        .unwrap_or_else(|| computer_level(settings));
+                    level > now
+                })
         }
         PLAN_EXIT_SETTING => value != &Value::Bool(false),
         // Turning the delete check off lets more through.

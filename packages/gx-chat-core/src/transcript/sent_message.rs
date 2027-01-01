@@ -1177,6 +1177,27 @@ fn dress_session_references(
     }
 }
 
+/// Names the thread of a row it sent to the Inbox (`inbox_deliveries.rs`).
+fn name_delivered(directory: &Names, hosts: &HostDirectory, message: &mut ProjectedMessage) {
+    use crate::transcript::inbox_deliveries::{name_sender, DELIVERED};
+    let Some(line) = message.get(DELIVERED).filter(|line| line.is_object()) else {
+        return;
+    };
+    let mut named = line.clone();
+    let reference = text(line, "reference");
+    // A thread on a computer that isn't in the list must not take the name of a chat here with the
+    // same ids, which the lookup falls back to.
+    let found = directory.host(hosts, reference).filter(|session| {
+        reference.split(':').count() < 3 || session.global_ref.eq_ignore_ascii_case(reference)
+    });
+    name_sender(&mut named, found, directory.hosts_loaded(hosts));
+    if named != *line {
+        if let Value::Object(fields) = Arc::make_mut(message) {
+            fields.insert(DELIVERED.to_string(), named);
+        }
+    }
+}
+
 /// Names one recipient: the session's title (the host's session list first, then its send's
 /// result, then the transcript), else its agent's name; a background agent is "<type> subagent".
 /// Empty when nothing names it, which the card reads as "another agent".
@@ -1288,22 +1309,9 @@ fn complete(directory: &Names, hosts: &HostDirectory, facts: SentFacts, cards: &
     }
 }
 
-fn messages_mut(item: &mut TranscriptItem) -> Vec<&mut ProjectedMessage> {
+pub(crate) fn messages_mut(item: &mut TranscriptItem) -> Vec<&mut ProjectedMessage> {
     match item {
         TranscriptItem::Message { message } => vec![message],
-        TranscriptItem::Summary {
-            user,
-            final_message,
-            earlier_replies,
-            work,
-            outcome,
-            ..
-        } => std::iter::once(user)
-            .chain(final_message.iter_mut())
-            .chain(earlier_replies.iter_mut())
-            .chain(work.iter_mut())
-            .chain(outcome.iter_mut())
-            .collect(),
         TranscriptItem::CompletedWork {
             work,
             artifacts,
@@ -1449,6 +1457,7 @@ fn resolve_message(
         Some(false) => {}
     }
     dress_session_references(directory, hosts, message);
+    name_delivered(directory, hosts, message);
     let cards = message
         .get("sentMessages")
         .and_then(Value::as_array)
@@ -1542,22 +1551,9 @@ impl<'a> NameCheck<'a> {
 }
 
 /// [`messages_mut`] read-only.
-fn messages_of(item: &TranscriptItem) -> Vec<&ProjectedMessage> {
+pub(crate) fn messages_of(item: &TranscriptItem) -> Vec<&ProjectedMessage> {
     match item {
         TranscriptItem::Message { message } => vec![message],
-        TranscriptItem::Summary {
-            user,
-            final_message,
-            earlier_replies,
-            work,
-            outcome,
-            ..
-        } => std::iter::once(user)
-            .chain(final_message.iter())
-            .chain(earlier_replies.iter())
-            .chain(work.iter())
-            .chain(outcome.iter())
-            .collect(),
         TranscriptItem::CompletedWork {
             work,
             artifacts,

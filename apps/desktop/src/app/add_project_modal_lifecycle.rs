@@ -7,7 +7,8 @@ use crate::*;
 impl GhostexGpuiApp {
     /// Opens the native dialog for the `addProject` open message. Every opener (the sidebar's
     /// empty state and menu, a remote machine's header, Quick Access, the menu bar) sends the
-    /// same message; a `machineId` preselects that machine and skips the machine step.
+    /// same message; a `machineId` preselects that machine and skips the machine step, and
+    /// `askAgent` opens it on Ask an agent.
     pub(crate) fn open_gpui_add_project_modal(
         &mut self,
         message: &serde_json::Value,
@@ -24,21 +25,13 @@ impl GhostexGpuiApp {
         let config = AddProjectModalConfig {
             machines: machines.clone(),
             initial_machine_id,
+            ask_agent: message["askAgent"] == true,
             active_project_cwd: None,
             client_platform: gpui_add_project_dialog_local_platform().to_string(),
             palette: self.gpui_native_dialog_palette(),
             clone_job_poll_interval: AddProjectModalConfig::CLONE_JOB_POLL_INTERVAL,
             slow_operation_notice: AddProjectModalConfig::SLOW_OPERATION_NOTICE,
-            // A handoff waits on the cloned project before it goes on, so its clone stays in the
-            // dialog; every other clone runs behind the header's jobs button.
-            background_clone: !self.git_export_add_project_waiting(),
-            // A handoff's clone of the session's repository (gx_store/git/export_handoff_remote.rs).
-            initial_clone_url: message
-                .get("cloneUrl")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|url| !url.is_empty())
-                .map(str::to_string),
+            background_clone: true,
             new_project: self.gpui_add_project_new_project_config(&machines),
         };
         let host = self.native_app_modal_host(cx, |app, command, cx| {
@@ -141,16 +134,11 @@ impl GhostexGpuiApp {
                 };
                 let empty = serde_json::Map::new();
                 let params = params.as_object().unwrap_or(&empty);
-                let added_on =
-                    (operation == GpuiAddProjectDialogOperation::Add).then(|| machine_id.clone());
                 self.run_gpui_add_project_dialog_operation(
                     operation,
                     Some(machine_id.as_str()),
                     params,
                     move |app, result, cx| {
-                        if let (Some(machine_id), Ok(answer)) = (&added_on, &result) {
-                            app.git_export_note_added_project(machine_id, answer);
-                        }
                         app.update_native_app_modal(
                             kind,
                             cx,
@@ -186,10 +174,15 @@ impl GhostexGpuiApp {
                     (machine_id != GPUI_ADD_PROJECT_DIALOG_LOCAL_MACHINE_ID).then_some(machine_id);
                 self.gx_store_open_shown_command_terminal(machine_id, command_id, None, cx);
             }
+            AddProjectModalCommand::AskAgent {
+                machine_id,
+                text,
+                request_id,
+            } => {
+                self.ask_agent_for_project(machine_id, text, request_id, cx);
+            }
             AddProjectModalCommand::Close => {
                 self.release_native_app_modal_window(kind, cx);
-                // Opened from a handoff's destination: Handoff / Export comes back now.
-                self.git_export_add_project_closed(cx);
             }
         }
     }

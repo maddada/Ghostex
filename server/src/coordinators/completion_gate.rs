@@ -55,11 +55,21 @@ pub enum CompletionGateOutcome {
     },
 }
 
-fn is_open_item(item: &WorkItem) -> bool {
+/// The steps of `item` the user can see that are not ticked. A chore is kept out of sight, so it
+/// holds nothing back.
+pub fn open_step_names(item: &WorkItem) -> Vec<String> {
+    item.steps
+        .iter()
+        .filter(|step| !step.done && !step.chore)
+        .map(|step| step.text.clone())
+        .collect()
+}
+
+pub(super) fn is_open_item(item: &WorkItem) -> bool {
     item.dropped_at.is_none() && item.finished_at.is_none() && item.status != "finished"
 }
 
-fn is_finished_item(item: &WorkItem) -> bool {
+pub(super) fn is_finished_item(item: &WorkItem) -> bool {
     item.dropped_at.is_none() && (item.finished_at.is_some() || item.status == "finished")
 }
 
@@ -137,8 +147,8 @@ pub fn assess_item_done_gate(
         return CompletionGateOutcome::PostSingle;
     };
 
-    // 1. Undone checklist steps still on this item itself (e.g. `--force` mid-flight).
-    let undone_steps = done_item.steps.iter().filter(|s| !s.done).count();
+    // 1. Undone checklist steps still on this item itself (`item done --force` past them).
+    let undone_steps = open_step_names(done_item).len();
     if undone_steps > 0 {
         return CompletionGateOutcome::HoldMidstep {
             held_for: vec![format!(
@@ -302,4 +312,20 @@ pub fn thread_midstep_hold_reason(
         }
         _ => None,
     }
+}
+
+/// The work item a thread is on (`W12`): its open one, else the one it worked on last.
+pub fn item_of_thread(
+    all_items: &[WorkItem],
+    project_id: &str,
+    session_id: &str,
+) -> Option<String> {
+    let mut own: Vec<&WorkItem> = all_items
+        .iter()
+        .filter(|item| {
+            item.dropped_at.is_none() && !item.for_thread && item.has_thread(project_id, session_id)
+        })
+        .collect();
+    own.sort_by_key(|item| (is_open_item(item), item.number));
+    own.last().map(|item| item.reference())
 }

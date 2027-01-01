@@ -18,7 +18,8 @@ thread_local! {
     static SETTLE_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
-fn scroll_in_flight() -> bool {
+/// The list was scrolled by the wheel or by fingers a moment ago.
+pub(super) fn scroll_in_flight() -> bool {
     LAST_WHEEL
         .get()
         .is_some_and(|at| at.elapsed() < SCROLL_SETTLE)
@@ -36,8 +37,7 @@ enum SessionHoverChange {
 /// Each visible row gets a non-interactive hit-test probe, and the list resolves the hovered card from the frame's hit test after every paint and on every mouse move.
 pub(super) struct SessionHoverProbes {
     probes: Vec<(String, Hitbox)>,
-    /// Whether a row is this list's to let go of.
-    owns: Box<dyn Fn(&str) -> bool>,
+    sessions: std::rc::Rc<[Arc<NativeSidebarSession>]>,
 }
 
 impl SessionHoverProbes {
@@ -47,34 +47,16 @@ impl SessionHoverProbes {
         rows: impl Iterator<Item = (usize, Bounds<Pixels>)>,
         window: &mut Window,
     ) -> Self {
-        let named = sessions.clone();
-        Self::insert_named(
-            rows.map(|(index, bounds)| (named[index].session_id.clone(), bounds)),
-            move |id| sessions.iter().any(|session| session.session_id == id),
-            window,
-        )
-    }
-
-    /// [`Self::insert`] for a list whose rows are not all sessions.
-    pub(super) fn insert_named(
-        rows: impl Iterator<Item = (String, Bounds<Pixels>)>,
-        owns: impl Fn(&str) -> bool + 'static,
-        window: &mut Window,
-    ) -> Self {
         let probes = rows
-            .map(|(session_id, bounds)| {
-                // Where a toast about this row sits beside it (window/toast/placement.rs).
-                crate::app::window::toast::note_sidebar_row(window, &session_id, bounds);
+            .map(|(index, bounds)| {
+                let session_id = sessions[index].session_id.clone();
                 (
                     session_id,
                     window.insert_hitbox(bounds, HitboxBehavior::Normal),
                 )
             })
             .collect();
-        Self {
-            probes,
-            owns: Box::new(owns),
-        }
+        Self { probes, sessions }
     }
 
     /// Called during paint, once this frame's hit test is known.
@@ -119,7 +101,11 @@ impl SessionHoverProbes {
         match under_pointer {
             Some(id) => (current != Some(id)).then(|| SessionHoverChange::Claim(id.to_owned())),
             None => current
-                .filter(|id| (self.owns)(id))
+                .filter(|id| {
+                    self.sessions
+                        .iter()
+                        .any(|session| session.session_id == *id)
+                })
                 .map(|id| SessionHoverChange::Release(id.to_owned())),
         }
     }
@@ -170,22 +156,13 @@ impl GhostexGpuiApp {
         if self.floating_sidebar_shown() {
             return;
         }
-        let opens_card = self
-            .native_sidebar
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| {
-                snapshot.groups.iter().any(|group| {
-                    group.sessions.iter().any(|session| {
-                        session.session_id == id && self.session_opens_links_card(session)
-                    })
+        let opens_card = self.native_sidebar.listed().is_some_and(|snapshot| {
+            snapshot.groups.iter().any(|group| {
+                group.sessions.iter().any(|session| {
+                    session.session_id == id && self.session_opens_links_card(session)
                 })
-            });
-        #[cfg(not(ghostex_web))]
-        let opens_card = match self.flow_lanes_listed() {
-            true => self.flow_row_opens_links_card(&id),
-            false => opens_card,
-        };
+            })
+        });
         if opens_card {
             self.open_session_links_card_after_delay(id, cx);
         }
@@ -228,8 +205,15 @@ impl GhostexGpuiApp {
         let Some(watched) = self.native_sidebar.links_card_session.clone() else {
             return;
         };
+        // From the row's menu the pointer has a way to go: four seconds instead of half a one.
+        let patience = if std::mem::take(&mut self.native_sidebar.links_card_from_menu) {
+            16
+        } else {
+            2
+        };
         cx.spawn(async move |app, cx| {
             let mut misses = 0;
+            let mut allowed = patience;
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(250))
@@ -239,20 +223,22 @@ impl GhostexGpuiApp {
                         return None;
                     }
                     let state = &app.native_sidebar;
-                    Some(
-                        state.hovered_session.as_deref() == Some(&watched)
-                            || state.links_card_hovered
-                            || app.session_links_card_holds_pointer(cx),
-                    )
+                    let on_row = state.hovered_session.as_deref() == Some(&watched);
+                    let on_card =
+                        state.links_card_hovered || app.session_links_card_holds_pointer(cx);
+                    Some((on_row, on_card))
                 }) else {
                     return;
                 };
                 match keep {
                     None => return,
-                    Some(true) => misses = 0,
-                    Some(false) => {
+                    Some((_, true)) => (misses, allowed) = (0, 2),
+                    // The row can still count as hovered just after its menu closed, so only the
+                    // card ends the longer wait.
+                    Some((true, false)) => misses = 0,
+                    Some((false, false)) => {
                         misses += 1;
-                        if misses >= 2 {
+                        if misses >= allowed {
                             let _ = app.update(cx, |app, cx| app.close_session_links_card(cx));
                             return;
                         }

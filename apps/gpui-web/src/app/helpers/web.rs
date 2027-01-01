@@ -68,9 +68,36 @@ pub(crate) fn gpui_extension_view_presentation(
     None
 }
 
+/// A view from the user's own list of websites; the page offers none (see above).
+pub(crate) struct GpuiCustomView {
+    pub(crate) url: String,
+}
+
+pub(crate) fn gpui_custom_view(_id: crate::app::model::ExtensionId) -> Option<GpuiCustomView> {
+    None
+}
+
 /// The desktop also plays its copy feedback here; the page only writes the clipboard.
 pub(crate) fn gpui_copy_to_clipboard(item: gpui::ClipboardItem, cx: &mut gpui::App) {
     cx.write_to_clipboard(item);
+}
+
+/// The desktop's copied notice says `name`; the page shows no copy feedback.
+pub(crate) fn gpui_copy_named_to_clipboard(
+    item: gpui::ClipboardItem,
+    _name: &str,
+    cx: &mut gpui::App,
+) {
+    cx.write_to_clipboard(item);
+}
+
+/// The desktop's copied notice names the other computer; the page shows no copy feedback.
+pub(crate) fn gpui_copy_path_to_clipboard(
+    path: String,
+    _computer: Option<&str>,
+    cx: &mut gpui::App,
+) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(path));
 }
 
 /// The desktop converts the picture to PNG and reads the clipboard back

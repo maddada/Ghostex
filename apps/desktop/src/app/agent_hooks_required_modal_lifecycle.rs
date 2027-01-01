@@ -13,6 +13,8 @@ struct GpuiAgentHookLaunch {
     /// Text for the new agent's chat box (a sidebar extension's `newAgent` action), which rides
     /// this launch only: closing the dialog drops it.
     first_input_draft: Option<String>,
+    /// The row of a chat that waits with its text for the answer (gx_store/create/failed_start.rs).
+    start_row: Option<String>,
 }
 
 impl GhostexGpuiApp {
@@ -45,6 +47,7 @@ impl GhostexGpuiApp {
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string),
             first_input_draft: text("firstInputDraft"),
+            start_row: text("startRow"),
         };
         let config = AgentHooksRequiredModalConfig {
             agent_name,
@@ -115,6 +118,9 @@ impl GhostexGpuiApp {
         }
         if let Some(draft) = bounded(launch.first_input_draft.as_deref(), 4000) {
             message["firstInputDraft"] = serde_json::json!(draft);
+        }
+        if let Some(row) = bounded(launch.start_row.as_deref(), 128) {
+            message["startRow"] = serde_json::json!(row);
         }
         self.dispatch_gpui_sidebar_host_message(message, cx);
     }

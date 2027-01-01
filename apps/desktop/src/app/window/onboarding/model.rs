@@ -69,6 +69,8 @@ pub(crate) struct MoreAgent {
     pub(crate) icon: String,
     /// gxserver's `canInstall`: `Some(false)` when Ghostex has no way to install the CLI here.
     pub(crate) can_install: Option<bool>,
+    /// gxserver's `terminalOnly`: the agent has no chat of its own.
+    pub(crate) terminal_only: bool,
 }
 
 /// Claude Code run on Anthropic's cloud: a way to run the first card's agent, with no CLI of its
@@ -114,6 +116,7 @@ pub(crate) fn more_agents_from_hud_answer(answer: &Value) -> Option<Vec<MoreAgen
                         .unwrap_or("acp")
                         .to_string(),
                     can_install: entry.get("canInstall").and_then(Value::as_bool),
+                    terminal_only: entry.get("terminalOnly").and_then(Value::as_bool) == Some(true),
                 })
             })
             .collect(),
@@ -226,6 +229,8 @@ pub(crate) struct OnboardingSettings {
     /// True when `preferredAgentInterface` was explicitly saved in the user's settings file.
     pub(crate) preferred_interface_explicit: bool,
     pub(crate) quick_tasks_explicit: bool,
+    /// The saved answer to "How often do you use agents in the terminal?", once there is one.
+    pub(crate) agents_in_terminal: Option<ghostex_settings_catalog::agents_in_terminal::Answer>,
     /// The star: Settings > Agents > Default agent, or before one is picked the agent of
     /// Ghostex's own prompts, which an earlier setup saved the star as.
     pub(crate) default_agent_id: String,
@@ -268,6 +273,8 @@ impl OnboardingSettings {
                 text("preferredAgentInterface"),
                 Some("chat" | "terminal")
             ),
+            agents_in_terminal: text(ghostex_settings_catalog::agents_in_terminal::KEY)
+                .and_then(ghostex_settings_catalog::agents_in_terminal::Answer::from_id),
             quick_tasks_explicit: [
                 "sessionTitleGenerationAgent",
                 "sessionTitleGenerationModel",
@@ -302,6 +309,13 @@ impl OnboardingSettings {
     pub(crate) fn apply_patch(&mut self, patch: &Map<String, Value>) {
         if patch.contains_key("sessionTitleGenerationAgent") {
             self.quick_tasks_explicit = true;
+        }
+        if let Some(answer) = patch
+            .get(ghostex_settings_catalog::agents_in_terminal::KEY)
+            .and_then(Value::as_str)
+            .and_then(ghostex_settings_catalog::agents_in_terminal::Answer::from_id)
+        {
+            self.agents_in_terminal = Some(answer);
         }
         if patch.contains_key("preferredAgentInterface") {
             self.preferred_interface_explicit = true;

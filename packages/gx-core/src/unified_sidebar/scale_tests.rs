@@ -66,13 +66,16 @@ fn group(project: &str, origin: &str, sessions: Vec<SessionRow>) -> GroupView {
                     nesting: Default::default(),
                     machine_fold: None,
                     thread_of: None,
+                    crew_working: false,
                 })
                 .collect(),
             remote_machine: None,
             is_stale: false,
             machine_names: Vec::new(),
             action_target: None,
-            folded_worktrees: Vec::new(),
+            folded_worktrees: Arc::default(),
+            lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,
@@ -80,8 +83,12 @@ fn group(project: &str, origin: &str, sessions: Vec<SessionRow>) -> GroupView {
             project_id: project.to_string(),
             parent_project_id: None,
             collection_id: None,
+            at_home: false,
+            moved_to: None,
         }),
         holds_active_session_group: false,
+        only_coordinator: None,
+        nothing_to_unfold: false,
     }
 }
 
@@ -661,19 +668,32 @@ fn new_session_aims_at_the_filtered_repository_without_activating_anything() {
         ),
         at("github.com/o/acme", "studio", "racme")
     );
-    // Elsewhere: the row's own start.
+    // Elsewhere: the open project still wins over the filter.
     assert_eq!(
         unified_new_session_target(
             &filter(&["github.com/o/acme"]),
             &choices,
             active("local", "zebra")
         ),
+        at("github.com/o/zebra", "local", "zebra")
+    );
+    // Nothing open: the one filtered repository.
+    assert_eq!(
+        unified_new_session_target(&filter(&["github.com/o/zebra"]), &choices, None),
+        at("github.com/o/zebra", "local", "zebra")
+    );
+    // Nothing open and several filtered, or one only a machine that is away has: the list's first.
+    assert_eq!(
+        unified_new_session_target(
+            &filter(&["github.com/o/bill", "github.com/o/zebra"]),
+            &choices,
+            None
+        ),
         at("github.com/o/acme", "local", "acme")
     );
-    // A repository only another machine has.
     assert_eq!(
         unified_new_session_target(&filter(&["github.com/o/bill"]), &choices, None),
-        at("github.com/o/bill", "studio", "rbill-wt")
+        at("github.com/o/acme", "local", "acme")
     );
     // A worktree you have open is "here", though the row points at the main checkout.
     assert_eq!(

@@ -1,6 +1,7 @@
 use super::drag::SidebarDrag;
 use super::drag::SidebarDropTarget;
 use super::drag_source::SidebarDragSource;
+use super::drop_lines::LineRow;
 use super::session_list::{SESSION_HEIGHT, SESSION_INSET_X, SESSION_SPACING, session_card_height};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -25,9 +26,6 @@ use crate::app::helpers::*;
 pub(crate) enum SessionRowPlace {
     ProjectList,
     UnifiedThread,
-    /// A chat of Ghostex Flow's list (native_sidebar/flow/), which decides itself where a drop goes.
-    #[cfg_attr(ghostex_web, allow(dead_code))]
-    Flow,
 }
 
 impl GhostexGpuiApp {
@@ -63,25 +61,41 @@ impl GhostexGpuiApp {
         // Every local row drags: a drop on an Agents pane splits it (session_pane_placement.rs),
         // and the reorder drop line still shows only when the sort mode allows a reorder.
         // CDXC:Sidebar 2026-11-13 WHY:
-        // User, of a project whose sessions run on another computer: "I can't drag to move a session between different sections for this project (can't reorder pinned sessions too)". Another machine's session (its project's own group, or a row of a merged project, `machineName`) takes the sidebar drops its own machine can perform: moving between Pinned, Sessions and Parked (pin and park calls go to that machine) and a place among the Pinned rows (`sidebarOrder`, gx-core sidebar_drag/session_drop.rs). Every other drop of it is refused by the store's plan (a remote row is never moved into another group or project, sidebar_drag/session_move.rs and session_handoff.rs), so it draws no line there.
+        // User, of a project whose sessions run on another computer: "I can't drag to move a session between different sections for this project (can't reorder pinned sessions too)". Another machine's session (its project's own group, or a row of a merged project, `machineName`) takes the sidebar drops its own machine can perform: moving between Pinned, Sessions and Parked (pin and park calls go to that machine) and a place among the Pinned rows (`sidebarOrder`, gx-core sidebar_drag/session_drop.rs). Where it stands in the list (with another project, or on a line of its own) is this app's to keep, so it goes there too (session_place.rs). Every other drop of it is refused by the store's plan (a remote row is never moved into another session group, sidebar_drag/session_move.rs and session_handoff.rs), so it draws no line there.
         let unified = place != SessionRowPlace::ProjectList;
+        let out_of_reach = group.is_out_of_reach(session);
         let reorders =
-            place != SessionRowPlace::UnifiedThread && !session.is_browser() && !group.is_stale;
+            place != SessionRowPlace::UnifiedThread && !session.is_browser() && !out_of_reach;
         // CDXC:RemoteMachines 2026-11-09 DECISION:
         // User: "i can't drag sessions from the sidebar onto the main work area to split it if they are remote machine projects pls fix". A session of another machine's project (its own group, as the Separate-by-machine tabs draw it, or a merged project's row) drags onto the Agents panes like a local one, pinned or not, coordinator or plain session; the sidebar still takes no drop of a row that `reorders` refuses, so it moves nowhere in this computer's list.
-        let can_drag = !session.is_browser() && !group.is_stale;
+        let can_drag = !session.is_browser() && !out_of_reach;
+        let selection = match reorders {
+            true => self.native_sidebar_drag_selection(session),
+            false => Default::default(),
+        };
+        // Several go under the name of the first, with how many they are.
+        let first = selection.first().and_then(|id| {
+            let mut groups = self.native_sidebar.listed()?.groups.iter();
+            groups.find_map(|group| {
+                let mut sessions = group.sessions.iter();
+                sessions.find(|session| session.session_id == *id).cloned()
+            })
+        });
+        let first = first.unwrap_or_else(|| session.clone());
         let dragged = SidebarDrag {
             kind: "session",
             preview: super::drag::SidebarDragPreview::Row(super::row_drag::RowDragPreview {
                 identity: super::row_drag::RowDragIdentity::Session {
-                    session: session.clone(),
+                    session: first.clone(),
                 },
+                count: selection.len(),
                 appearance: appearance.clone(),
                 width: px(0.0),
                 pointer_x: px(0.0),
             }),
             id: session_id.clone(),
-            title: session.title().to_owned(),
+            title: first.title().to_owned(),
+            selection,
             scale: appearance.scale,
             refused: Default::default(),
             hint: Default::default(),
@@ -92,7 +106,6 @@ impl GhostexGpuiApp {
             .get("isMultiSelected")
             .and_then(Value::as_bool)
             == Some(true);
-        let drop_position = self.native_sidebar_session_drop_line(&session_id);
         let scale = appearance.scale;
         let card_height = session_card_height(session, self.native_session_extra_lines(session));
         // Main Hub's per-computer fold (gx-core `MachineFold`, CDXC:Chief 2026-11-24): this
@@ -121,7 +134,6 @@ impl GhostexGpuiApp {
         // tree (plus one level for an unfolded other-computer row under Main Hub's lead row).
         let indent = 5.0
             + (super::threads::thread_depth(session)
-                + super::threads::list_level(session)
                 + if machine_fold_child.is_some() {
                     1.0
                 } else {
@@ -137,12 +149,19 @@ impl GhostexGpuiApp {
                 group.hover_actions_expanded,
                 json!({"type": "toggleHoverActions", "groupId": group.storage_id}),
             ),
-            SessionRowPlace::UnifiedThread | SessionRowPlace::Flow => (
+            SessionRowPlace::UnifiedThread => (
                 self.gx_store.unified_sidebar.saved.strip_expanded,
                 json!({"type": "unifiedHoverExpand"}),
             ),
         };
+        // What is being done to it now, said where its time is, also under the pointer that asked.
+        let work_label = session
+            .details
+            .get("workLabel")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let buttons_shown = hovered
+            && work_label.is_none()
             && !super::hover_actions::session_hover_items(session, strip_expanded).is_empty();
         // CDXC:Sidebar 2026-09-19 WHY: sidebar clicks and tab selections must show in the same frame (user decision in gx_store/local_focus.rs). The focused and visible fills of a local session row read the Rust store, which a selection changes in the same frame; the snapshot's flags arrive a sidebar projection later. This supersedes the click-only `optimistic_focus` mark and its 1.5 second timeout of earlier the same day.
         let (focused, visible) = self.gx_store_sidebar_row_focus(
@@ -158,7 +177,8 @@ impl GhostexGpuiApp {
             || machine_fold_lead
                 .as_ref()
                 .is_some_and(|(_, _, _, contains_active)| *contains_active);
-        let stale = group.is_stale && !session.is_browser();
+        let open_behind = !highlighted && self.sidebar_row_open(session);
+        let stale = out_of_reach && !session.is_browser();
         // A coordinator's thread drawn here from another computer (`computerName`, threads.rs).
         let borrowed_thread = session.details.get("computerName").is_some();
         let sleeping = session.lifecycle_state.as_deref() == Some("sleeping");
@@ -166,14 +186,11 @@ impl GhostexGpuiApp {
         let dim_sleeping = sleeping
             && !buttons_shown
             && hud["settings"]["dimSleepingSessions"].as_bool() == Some(true);
-        // CDXC:Chief 2026-11-27 DECISION: User (Q5287 B): each computer's Ghostex AI row under the
-        // Ghostex AI header reads that computer's name (gx-core `name_home_chief_rows`) and draws
-        // that computer's icon, like an unfolded other-computer row; the header keeps the flower.
-        // Each computer's named Autopilot supervisor row does the same (CDXC:Chief 2026-11-29 at
-        // gx-core `order_home_machine_rows`).
-        let chief_machine = (machine_fold_child.is_none()
-            && (session.is_chief || session.named_by_computer))
-            .then(|| {
+        // Each computer's named Autopilot supervisor row draws that computer's icon (CDXC:Chief
+        // 2026-11-29 at gx-core `order_home_machine_rows`). Ghostex AI's one row has its own flower
+        // (CDXC:Chief 2026-12-28 at gx-core `one_ghostex_ai_row`).
+        let chief_machine =
+            (machine_fold_child.is_none() && session.named_by_computer).then(|| {
                 ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
                     .and_then(|key| key.machine.remote_id().map(str::to_string))
                     .unwrap_or_else(|| ghostex_gx_core::LOCAL_MACHINE_ID.to_string())
@@ -183,15 +200,17 @@ impl GhostexGpuiApp {
             .map(|(_, machine_id)| machine_id.clone())
             .or(chief_machine);
         let icon = if let Some(ref machine_id) = icon_machine {
-            let asset = self
+            let icon = self
                 .sidebar_machine_icon_asset(machine_id)
-                .unwrap_or("titlebar/device-desktop.svg");
+                .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
             let color = if super::computer_mark::computer_offline(session) {
                 gpui::rgb(0xff9494).into()
             } else {
                 appearance.muted
             };
-            titlebar_svg_icon(asset, 13.0 * scale, color).into_any_element()
+            icon.element(13.0 * scale, scale, color)
+        } else if session.is_chief {
+            super::chief_row_view::flower(16.0 * scale, appearance.muted).into_any_element()
         } else {
             super::icons::session_icon(session, hud, appearance, buttons_shown, hovered)
         };
@@ -218,6 +237,18 @@ impl GhostexGpuiApp {
             .and_then(Value::as_str)
             .unwrap_or(session.title())
             .to_owned();
+        // Only the failure line is app text. Leave the chat title and paths as written.
+        let tooltip = if session.model_selection_failed {
+            let (reason, rest) = tooltip.split_once("\n\n").unwrap_or((&tooltip, ""));
+            let reason = ghostex_i18n::tr_sent(reason);
+            if rest.is_empty() {
+                reason
+            } else {
+                format!("{reason}\n\n{rest}")
+            }
+        } else {
+            tooltip
+        };
         // A Claude cloud row says where it runs and its status under its own lines (CDXC:ClaudeCloud in claude_cloud.rs).
         let cloud_lines = super::claude_cloud::claude_cloud_tooltip_lines(session);
         let tooltip = match &cloud_lines {
@@ -262,18 +293,22 @@ impl GhostexGpuiApp {
             Some(line) => format!("{tooltip}\n{line}"),
             None => tooltip,
         };
+        let unsent_line = super::decorations::unsent_messages_line(session);
+        let tooltip = match &unsent_line {
+            Some(line) => format!("{tooltip}\n{line}"),
+            None => tooltip,
+        };
         // CDXC:Tooltips 2026-10-29 DECISION: User: "please let me disable the tooltip for sessions in the sidebar with a toggle (advanced setting)". `showSidebarSessionTooltips` (on unless saved off) gates only this title tooltip; this one row renderer draws every sidebar session row (project lists, a coordinator's thread rows, the peek), and the Running Agents panel has no session tooltip. Chip, badge, hover-button and project-row tooltips stay.
-        let session_tooltips =
-            hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false);
+        let session_tooltips = hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false)
+                // Resting on Ghostex AI's row opens its card (chief.rs `with_main_hub_card`).
+                && !session.is_chief;
         // A worker's row draws no status dot but the yellow working one while its thread works
         // (`worker_working_dot`, CDXC:Coordinators 2026-12-07 in gx-core view.rs
         // `SessionRow::is_worker`): its coordinator's row shows what needs the user.
-        let hides_status = session.hides_status;
-        let worker_working_dot = hides_status && session.worker_working_dot;
-        // Ghostex Flow has no Pinned, Snoozed or Parked heading over its rows, so they say it.
-        let put_away = super::decorations::put_away_mark(session, appearance);
-        let pin = (place == SessionRowPlace::Flow && session.is_pinned && put_away.is_none())
-            .then(|| titlebar_svg_icon("titlebar/pin-filled.svg", 13.0 * scale, appearance.muted));
+        // Ghostex AI's one row draws another computer's more urgent dot in place of its own.
+        let elsewhere_dot = session.elsewhere_dot;
+        let hides_status = session.hides_status || elsewhere_dot.is_some();
+        let worker_working_dot = session.hides_status && session.worker_working_dot;
         let optimistic_pings = super::status::OptimisticSidebarPings::get(&session.session_id, cx);
         let server_pending_questions = session
             .details
@@ -335,7 +370,9 @@ impl GhostexGpuiApp {
         // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
         let display_label = match &machine_fold_child {
             Some((label, _)) => label.clone(),
-            None => crate::app::screenshot_mode::masked_string(session.title()),
+            None => crate::app::screenshot_mode::masked_string(
+                super::gbots_rows::bot_line(session).unwrap_or(session.title()),
+            ),
         };
         let row_aria_label = match &machine_fold_child {
             Some((label, _)) => format!("{} on {label}", session.title()),
@@ -358,15 +395,20 @@ impl GhostexGpuiApp {
             .to_owned();
         let hide_computer_icon = super::computer_mark::hide_computer_icon_until_hover(hud);
         let merged_offer = super::work_chips::row_merged_offer(session);
-        // CDXC:Chief 2026-11-29 DECISION: User (Q242 "hide"): with several computers, a Ghostex AI or
+        // Ghostex AI's one row names no computer; its tooltip does.
+        // CDXC:Chief 2026-11-29 DECISION: User (Q242 "hide"): with several computers, an
         // Autopilot row that already starts with its computer's icon (`icon_machine`) draws no
         // computer icon at its end, so the computer shows once, as on the phone.
         // CDXC:Coordinators 2026-12-07 DECISION:
-        // User, of a coordinator's worker rows: "also please show the worker threads OS always here", then "not OS I meant machine icon". A coordinator's thread row always draws its computer's icon (the machine icon, no OS logo or label: the same icon, in the same first place among the badges), at rest and while its hover buttons show, whatever Show computer icons only on hover (`hideComputerIconUntilHover`) says. As on every row, the icon shows while the sidebar has more than one computer (this computer's threads included), and a thread from a computer the sidebar does not list keeps the plain computer icon.
+        // User, of a coordinator's worker rows: "also please show the worker threads OS always here", then "not OS I meant machine icon". A coordinator's thread row always draws its computer's icon (the machine icon, no OS logo or label: the same icon), at rest and while its hover buttons show, whatever Show computer icons only on hover (`hideComputerIconUntilHover`) says. As on every row, the icon shows while the sidebar has more than one computer (this computer's threads included), and a thread from a computer the sidebar does not list keeps the plain computer icon.
         let always_computer_icon = session.is_coordinator_thread;
+        // CDXC:RemoteMachines 2026-12-30 DECISION:
+        // User, of worker rows whose PR numbers of different widths stood between the computer's icon and the time: "i want the machine logo to be switched with the pr links thing please so the alignment is better". An icon that is always drawn comes last, right before the trailing slot, so the icons line up down the list, as on the phone. One that shows only on hover still comes first among the badges, so nothing shifts when it appears (2026-11-25 below).
+        let computer_icon_last = always_computer_icon || !hide_computer_icon;
         let computer_badge = (machine_fold_child.is_none()
             && machine_fold_lead.is_none()
             && icon_machine.is_none()
+            && !session.is_chief
             && (!buttons_shown || hide_computer_icon || always_computer_icon))
             .then(|| {
                 self.session_computer_badge(
@@ -377,15 +419,21 @@ impl GhostexGpuiApp {
             })
             .flatten();
         // CDXC:RemoteMachines 2026-11-25 DECISION:
-        // User, of a row whose computer icon shows on hover: "please we should swap the machine and the #112 so #112 doesn't shift when i hover" and "same here swap machine icon to be left one pls so workers icon doesnt shift". The computer's icon comes first among the badges after the title (the links or merge badge, the workers count, the agentbox and cloud badges), and the trailing slot keeps its width whenever the row has a computer to show, drawn or not, so nothing at the right of the row moves when the icon appears on hover. Supersedes the icon's place just before the trailing slot (2026-11-12, status.rs).
+        // User, of a row whose computer icon shows on hover: "please we should swap the machine and the #112 so #112 doesn't shift when i hover" and "same here swap machine icon to be left one pls so workers icon doesnt shift". An icon that shows only on hover comes first among the badges after the title (the links or merge badge, the workers count, the agentbox and cloud badges), and the trailing slot keeps its width whenever the row has a computer to show, drawn or not, so nothing at the right of the row moves when the icon appears on hover. Supersedes the icon's place just before the trailing slot (2026-11-12, status.rs).
         let has_computer_badge = !buttons_shown
             && machine_fold_child.is_none()
             && machine_fold_lead.is_none()
             && icon_machine.is_none()
+            && !session.is_chief
             && (computer_badge.is_some()
                 || self
                     .session_computer_badge(session, appearance, true)
                     .is_some());
+        let (first_computer_badge, last_computer_badge) = if computer_icon_last {
+            (None, computer_badge)
+        } else {
+            (computer_badge, None)
+        };
         // Neutral `+N` chip on Main Hub's per-computer lead rows (Ask Ghostex AI, Autopilot
         // supervisor); stays visible on hover so clicking it never misses when hover actions open.
         let machine_fold_chip = machine_fold_lead.map(|(fold_key, count, expanded, _)| {
@@ -408,9 +456,6 @@ impl GhostexGpuiApp {
                 .h(px(17.0 * scale))
                 .px(px(5.0 * scale))
                 .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-                .border_1()
-                .border_color(chrome_ink().opacity(if expanded { 0.20 } else { 0.12 }))
-                .when(expanded, |chip| chip.bg(chrome_ink().opacity(0.08)))
                 .hover(|chip| chip.bg(chrome_ink().opacity(0.12)))
                 .text_size(px(11.0 * scale))
                 .text_color(if expanded {
@@ -473,20 +518,37 @@ impl GhostexGpuiApp {
                 scale,
             ));
         }
+        let news = session.has_unseen_news
+            && !matches!(session.activity.as_str(), "working" | "attention")
+            && !session.has_background_work
+            && !hides_status
+            && !question
+            && !approval
+            && !failed
+            && !quota_waiting
+            && timer.is_none()
+            && folded_dots.is_none()
+            && elsewhere_dot.is_none();
+        if news && !buttons_shown {
+            trailing.push(super::status::news_indicator(scale));
+        }
         if worker_working_dot && !buttons_shown {
             trailing.extend(super::status::activity_indicator(
                 "working", false, false, scale,
             ));
         }
         // CDXC:SessionStatus 2026-09-13 DECISION: User: hide Last Active while the question dot is shown so they do not overlap, including when the session is not working.
-        if !buttons_shown
+        if let Some(work_label) = &work_label {
+            trailing.push(session_time_label(work_label.clone(), false, scale).into_any_element());
+        } else if !buttons_shown
             && folded_dots.is_none()
             && !question
             && !approval
             && !failed
             && !quota_waiting
             && !worker_working_dot
-            && put_away.is_none()
+            && !news
+            && elsewhere_dot.is_none()
             && (timer.is_some()
                 || (show_time
                     && session.activity != "working"
@@ -497,6 +559,12 @@ impl GhostexGpuiApp {
         }
         if approval {
             trailing.push(super::status::approval_indicator(scale));
+        }
+        // Like the row's own: a finished one gives way to the hover buttons.
+        if let Some(status) = elsewhere_dot
+            && !(buttons_shown && status == ghostex_gx_core::TileStatus::Attention)
+        {
+            trailing.push(super::status::elsewhere_indicator(status, scale));
         }
         if question {
             trailing.push(super::status::question_indicator(
@@ -513,7 +581,6 @@ impl GhostexGpuiApp {
         }
         // CDXC:Sidebar 2026-11-14 DECISION: User, of a pinned coordinator that kept its folded status dot beside the hover buttons: "we should make hovering on this show same on the right side like we show here" (a project row, whose status dot gives way to "<" and "x"). A folded coordinator's dots give way to the hover strip like the activity dot and the age do; the question and approval dots keep showing, as on every row.
         trailing.extend(folded_dots.filter(|_| !buttons_shown));
-        trailing.extend(put_away.filter(|_| !buttons_shown));
         // What an assistive client or an e2e run reads after the title: the row's state words, which the pixels convey by colour and glyph.
         let a11y_description = [
             session.lifecycle_state.as_deref().unwrap_or(""),
@@ -527,9 +594,16 @@ impl GhostexGpuiApp {
             },
             if approval { "waiting for approval" } else { "" },
             if question { "needs an answer" } else { "" },
+            if self.row_waiting_for_its_computer() == Some(session_id.as_str()) {
+                "opens once its computer is connected"
+            } else {
+                ""
+            },
+            elsewhere_dot.map_or("", super::status::elsewhere_words),
             time.as_str(),
         ]
         .into_iter()
+        .chain(unsent_line.as_deref())
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(", ");
@@ -552,26 +626,26 @@ impl GhostexGpuiApp {
                 .when(visible || highlighted, |row| row.text_color(chrome_color(0xd8d8d8, 0x292929)))
                 .when(selected, |row| row.child(super::decorations::multi_selected_outline(scale)))
                 // CDXC:Sidebar 2026-09-24 DECISION: User: the drop line between session cards is a straight line, not a top or bottom border that bends into the card's rounded corners; it is the same line project and collection rows use, drawn in the gap beside the card.
-                .when_some(drop_position, |row, position| row.child(super::drag::drop_line(position, scale)))
-                .when(!highlighted, |row| row.hover(|row| row.bg(appearance.session_hover)))
+                .when(cx.has_active_drag(), |row| row.child(self.native_sidebar.drop_lines.note(LineRow::Session(session_id.clone()), scale, 0.0, 0.0)))
+                .when(!highlighted && question_fill.is_none(), |row| row.hover(|row| row.bg(appearance.session_hover)))
                 .when(highlighted, |row| row.child(super::decorations::session_outline(appearance)))
+                .when(open_behind, |row| row.child(super::open_in_flow::open_dot(appearance)))
                 .when_some(question_fill, |row, fill| row.bg(fill).hover(move |row| row.bg(fill)))
                 .children(super::threads::thread_tree_lines(session, card_height, anchor, appearance))
                 .children(self.render_native_session_decorations(session, appearance, cx))
                 .when_some(self.native_sidebar.reveal_flash.as_ref().filter(|(id, _)| id == &session.session_id).map(|(_, start)| *start), |row, start| row.child(super::scroll::reveal_flash(start, scale)))
                 // Line 1 is the whole card of every row without work links, and the absolute
                 // decorations above keep their tops because it starts at the card's top.
-                .child(h_flex().h(px(SESSION_HEIGHT * scale)).flex_shrink_0().w_full().min_w_0().pl(px(indent * scale)).pr(px(6.0 * scale)).gap(px(6.0 * scale))
+                .child(h_flex().h(px(SESSION_HEIGHT * scale)).flex_shrink_0().w_full().min_w_0().pl(px(indent * scale)).pr(px(6.0 * scale)).gap(px(if session.is_chief { 10.0 } else { 6.0 } * scale))
                 .child(self.render_native_session_identity(session, icon, hovered, appearance, cx))
                 .children(super::threads::thread_apart_mark(session, appearance))
                 .child(div().id(format!("native-session-title-{session_id}")).flex_1().min_w_0().h_full().flex().items_center().child(title_with_rename_shake(div().min_w_0().truncate().when_some(title_color, |title, color| title.text_color(color)).when(bold_title, |title| title.font_weight(gpui::FontWeight::SEMIBOLD)).child(display_label), &session_id, session.rename_failed_at.as_deref(), scale)).when(session_tooltips && self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag(), |row| row.managed_discrete_tooltip_with_placement(tooltip_span.placement(), appearance.tooltip_delay, move |window, cx| super::tooltips::sidebar_tooltip(tooltip.clone(), tooltip_span, scale, window, cx))))
-                .children(super::decorations::queue_badge(session, scale))
                 // CDXC:Sidebar 2026-10-29 DECISION: User: "please swap the order of these 2 things (the threads one for orchestrator with the link tag)". The links badge comes before a coordinator's workers badge; the phone's SessionRow.tsx follows.
-                // The computer's icon leads the badges, so the badges after it never move when it
-                // shows on hover (CDXC:RemoteMachines 2026-11-25 above). When hover buttons replace
+                // A computer's icon that shows on hover leads the badges, so the badges after it never
+                // move (CDXC:RemoteMachines 2026-11-25 above). When hover buttons replace
                 // the badges while hideComputerIconUntilHover is on, it still renders before the
                 // hover strip so pointing at the row reveals which computer it runs on.
-                .children(computer_badge)
+                .children(first_computer_badge)
                 // A merged PR the row offers to clean up shows as its merge badge, in the links
                 // badge's place (work_chips.rs).
                 .when(!buttons_shown, |row| match &merged_offer {
@@ -581,12 +655,11 @@ impl GhostexGpuiApp {
                 .when(!buttons_shown && !clock_fold, |row| row.children(super::threads::coordinator_badge(session, appearance, (self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag()).then_some(tooltip_span))))
                 // A Unified coordinator whose hat a clock owns folds from its count, idle or hovered too.
                 .when(clock_fold, |row| row.children(self.render_unified_crew_count(session, appearance, cx)))
-                .when(!buttons_shown, |row| row.children(super::gbots_rows::opened_by_chief_tag(session, appearance)))
                 .when(!buttons_shown, |row| row.children(self.render_voice_call_badge(&session.session_id, appearance)))
                 .when(!buttons_shown, |row| row.children(super::agentbox::agentbox_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .when(!buttons_shown, |row| row.children(super::cloud_box::cloud_box_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
+                .children(last_computer_badge)
                 .children(machine_fold_chip)
-                .children(pin.filter(|_| !buttons_shown))
                 .when(buttons_shown, |row| row.child(self.render_native_session_hover_strip(session, strip_expanded, strip_toggle, appearance, cx)))
                 .when(!trailing.is_empty() || has_computer_badge, |row| row.child(h_flex().flex_shrink_0().justify_end().gap(px(6.0 * scale)).when(has_computer_badge, |slot| slot.min_w(px(super::status::TRAILING_SLOT_WIDTH * scale))).children(trailing))))
                 .children(super::threads::worktree_branch_line(session, indent, appearance))
@@ -614,28 +687,31 @@ impl GhostexGpuiApp {
                         app.dispatch_native_sidebar_ui(json!({"type": "sessionAction", "sessionId": session_id, "action": "rename"}), cx);
                         return;
                     }
-                    if stale { return; }
                     let modifiers = event.modifiers();
                     // Shift and Cmd/Ctrl select along the Project list's order, which a Unified thread is not drawn in; a Unified card ignores them too.
                     if unified && (modifiers.shift || modifiers.platform || modifiers.control) { return; }
                     let mode = if modifiers.shift { "range" } else if modifiers.platform || modifiers.control { "additive" } else { "focus" };
+                    // A chat opens with its saved messages, a terminal once its computer is there (app/row_wait.rs).
+                    if stale && !(mode == "focus" && app.row_opens_while_away(&session_id)) { return; }
                     // A coordinator's thread nested from another computer this app has not connected to yet: connect, then open it.
+                    if mode == "focus" { app.note_row_click(&session_id, modifiers.alt); }
                     if mode == "focus" && borrowed_thread && app.open_borrowed_thread_row_when_connected(&session_id, cx) { return; }
                     // The page Claude's sidebar button opened over the sessions closes first, so the
                     // session shows (CDXC:Extensions 2026-10-25 in app/claude_web/header_buttons.rs).
                     if mode == "focus" { app.close_sidebar_extension_view(window, cx); }
                     app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "sessionId": session_id, "mode": mode}), cx);
                     if mode == "focus" {
-                        let is_pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
-                            .is_some_and(|key| ghostex_gx_core::is_pending_session_id(&key.session_id));
-                        if !is_pending {
-                            let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
+                        let pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
+                            .filter(|key| ghostex_gx_core::is_pending_session_id(&key.session_id));
+                        if let Some(row) = &pending { app.gx_store_waiting_row_clicked(row); }
+                        // Its card, when it could not be started (gx_store/create/failed_start.rs).
+                        #[cfg(not(ghostex_web))]
+                        if pending.as_ref().is_some_and(|key| app.open_failed_start(key, cx)) {
                             app.reveal_floating_sessions(cx);
-                            // Option-click (Alt on Windows and Linux) opens it in its own window too
-                            // (app/session_popup/).
-                            if modifiers.alt {
-                                app.open_session_popup_for_row(&session_id, cx);
-                            }
+                        }
+                        if pending.is_none() {
+                            let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
+                            app.reveal_opened_session(&session_id, cx);
                         }
                     }
                 }))

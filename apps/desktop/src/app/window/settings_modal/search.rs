@@ -75,10 +75,9 @@ pub(crate) fn grouped_search(
 /// `showAdvancedSettings` key are gone. This supersedes Q6 ("keep mode") of the same day.
 /// CDXC:Settings 2026-11-27 DECISION: that fold is now "Power User Flags" and holds only the rows
 /// the user picked (`ghostex_settings_catalog::power_user_flags` has their words). They render in a
-/// second pass into the collapsed fold at the bottom of their page (tabs/general/mod.rs), which
-/// shows only on Experience > Advanced or while one of the page's flags is changed; otherwise the
-/// store hides them (`hidden_keys`), from the page and from search alike. A search shows every
-/// matching row that is not hidden in its own section, and the fold stays out.
+/// second pass into the collapsed fold at the bottom of their page (tabs/general/mod.rs), for
+/// everyone since 2026-12-27. A search shows every matching row in its own section, and the fold
+/// stays out.
 /// The fold's row is plain muted text with a chevron (CDXC:Settings 2026-12-07 DECISION in
 /// fields/advanced.rs), so it doesn't invite a click.
 ///
@@ -214,7 +213,13 @@ pub(crate) fn extra_tab_search(
             section.title.as_str()
         };
         let mut result = section_search(query, title, &rows);
-        if tab_title_matches {
+        // A Devices section is found by the name of the page that shows it, too, unless every row of
+        // it is hidden (Advanced); the Overview draws the computers without any row.
+        let page_name_matches = tab == "remote"
+            && (!rows.is_empty() || section.id == super::tabs::remote::YOUR_COMPUTERS)
+            && ghostex_settings_catalog::devices_page_title(&section.id)
+                .is_some_and(|title| title_matches(query, title));
+        if tab_title_matches || page_name_matches {
             result.section_matches = true;
         }
         sections.insert(section.id.clone(), result);
@@ -398,8 +403,11 @@ pub(crate) fn general_scroll_anchor(target: &str) -> &str {
         "tools" => "fileOpening",
         "browser" => "browserAgents",
         "system" => "autoSleep",
-        "sounds" => "notifications",
+        "sounds" | "muted" => "notifications",
         "advanced" => "sleepingSessions",
+        // General's sections, where its blocks draw them (tabs/theme/general_page.rs).
+        "textFonts" | "sizeZoom" => "textSize",
+        "windowLayout" => "windowFrame",
         other => other,
     }
 }
@@ -419,6 +427,34 @@ pub(crate) fn general_page_of_section(target: &str) -> Option<super::model::Sett
     })
 }
 
+/// How the words of a search changed: typed on, taken back from the end, or replaced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchStep {
+    TypedOn,
+    TakenBack,
+    Replaced,
+}
+
+impl SearchStep {
+    pub(crate) fn between(before: &str, after: &str) -> Self {
+        if after.starts_with(before) {
+            Self::TypedOn
+        } else if before.starts_with(after) {
+            Self::TakenBack
+        } else {
+            Self::Replaced
+        }
+    }
+}
+
+/// The page a search opened by itself: the one before it, and how the words came to the name.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpenedBySearch {
+    pub(crate) from: super::model::SettingsTabId,
+    pub(crate) page: super::model::SettingsTabId,
+    pub(crate) step: SearchStep,
+}
+
 /// The pages holding a row whose whole name is `query` (in English or the picked language), among
 /// the rows `shown(page, section, key)` says a search may list.
 pub(crate) fn pages_with_row_named(
@@ -432,7 +468,7 @@ pub(crate) fn pages_with_row_named(
     }
     let catalog = settings_catalog();
     let general = catalog.general_sections.iter().filter_map(|section| {
-        // The Interface pages are one section each, named after their page (Themes' is `theming`).
+        // Themes' section is named `theming`.
         let page = match section.id.as_str() {
             "theming" => Some(SettingsTabId::Theme),
             id => general_page_of_section(id).or_else(|| SettingsTabId::from_id(id)),
@@ -448,7 +484,10 @@ pub(crate) fn pages_with_row_named(
     let mut pages = Vec::new();
     for (page, section) in general.chain(others) {
         let named = section.settings.iter().any(|row| {
-            row_matches_exact_name_with(&query, &row.title, &tr_text)
+            (row_matches_exact_name_with(&query, &row.title, &tr_text)
+                || ghostex_settings_catalog::earlier_names(&row.key)
+                    .iter()
+                    .any(|name| row_matches_exact_name_with(&query, name, &tr_text)))
                 && shown(page, &section.id, &row.key)
         });
         if named && !pages.contains(&page) {
@@ -484,7 +523,7 @@ mod tests {
     fn the_monospace_font_is_found_by_its_name_and_its_old_one() {
         for query in ["monospace", "monospace font", "font family", "ghostty font"] {
             assert!(
-                finds_row(query, "textFonts", "terminalFontFamily"),
+                finds_row(query, "terminal", "terminalFontFamily"),
                 "{query}"
             );
         }
@@ -508,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn the_moved_chat_rows_are_found_on_the_interface_pages() {
+    fn the_moved_chat_rows_are_found_on_general() {
         assert!(finds_row(
             "text strength",
             "textFonts",
@@ -592,7 +631,9 @@ mod tests {
         use super::super::model::SettingsTabId;
         let pages = |query: &str| pages_with_row_named(query, |_, _, _| true);
         assert_eq!(pages(" Default agent "), vec![SettingsTabId::Agents]);
-        assert_eq!(pages("chat zoom"), vec![SettingsTabId::SizeZoom]);
+        assert_eq!(pages("chat zoom"), vec![SettingsTabId::Experience]);
+        // A name the row had before its page was rebuilt.
+        assert_eq!(pages("worktree command"), vec![SettingsTabId::Projects]);
         assert!(pages("default").is_empty());
         assert!(pages("").is_empty());
         assert!(pages_with_row_named("default agent", |_, _, _| false).is_empty());

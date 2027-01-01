@@ -1,8 +1,5 @@
 use super::*;
 
-/// A day, in ms: a needs-you row older than this sinks below the newer ones (`dock`).
-pub(super) const DAY_MS: i64 = 86_400_000;
-
 /// The mention a work item's Mention button puts in the chat box: `[title](board:B12)`, the
 /// reference a + pick inserts.
 pub(super) fn mention_of(item: &Value) -> String {
@@ -39,37 +36,6 @@ pub(super) fn show_in_chat(turns: &[Turn], at: i64, target: &str) -> Value {
         Some(anchor) => json!({ "type": "showInChat", "messageId": anchor, "target": target }),
         None => Value::Null,
     }
-}
-
-/// A Needs you row's Jump to context: what opens the chat that asked it, when that is not the chat
-/// on screen. Today only a thread's to-do (`ghostex needs-you add` in a coordinator's thread,
-/// gxserver's `fromThread`) is: it opens that thread's chat, at its newest messages where it
-/// asked. `null` for every other row, which keeps Show in chat in its menu (`showInChat`).
-///
-/// CDXC:Coordinators 2026-11-20 DECISION:
-/// User, picking the clear-questions page's bundle A (Q4255) with a note: "At least when we have
-/// such questions on regular threads we should have a button to jump to context." Every Needs you
-/// row that came from a chat (answer links, forms, pages, item asks, a thread's questions) has a
-/// Jump to context icon button beside Details and Reply, in the dock, the Work panel and the phone.
-///
-/// CDXC:Coordinators 2026-11-20 DECISION:
-/// User, of Live page rows with Details, Reply and the jump button: "I don't want jump to context
-/// shown here, should be only shown when needed", then picked A on the jump-context page (Q4263):
-/// the button shows only when the asking message is in another chat than the one on screen. A
-/// page or form opens its own content, and an ask's, a one-click question's or the chat's own
-/// to-do's message is in the chat the dock belongs to, so those keep Show in chat in their menus.
-/// Supersedes the part above that put it on every row.
-pub(crate) fn context_of(ask: &Value) -> Value {
-    let thread = &ask["fromThread"];
-    if !text(thread, "sessionId").is_empty() {
-        return json!({
-            "type": "openCoordinatorThread",
-            "serverId": text(thread, "serverId"),
-            "projectId": text(thread, "projectId"),
-            "sessionId": text(thread, "sessionId"),
-        });
-    }
-    Value::Null
 }
 
 /// A blocked or just-finished line of work's dock row (`done_key`: the finished row's, with the x
@@ -122,7 +88,7 @@ pub(super) fn work_row(
 /// a quick question keeps its answers on the row; a form's or page's row says Answer with how
 /// many questions and opens them directly; a thread approval shows its command on its card. The
 /// phone does the same, over the air.
-/// SEE-ALSO: apps/desktop/src/app/native_chat/work_cards.rs (`dock_row_look`),
+/// SEE-ALSO: apps/desktop/src/app/native_chat/work_cards/row.rs (`dock_row_look`),
 /// apps/mobile/app/src/chat/native/cards/WorkCards.tsx (`DockRow`).
 ///
 /// CDXC:Coordinators 2026-11-20 DECISION:
@@ -135,7 +101,7 @@ pub(super) fn work_row(
 /// User, of Inbox rows above the composer drawing a second, dimmer preview line under the title:
 /// "sir showing 2 lines here is NOT A THING. please only show the title line for all these work
 /// items in inbox!!!!" `preview` stays on the shared dock row model because Work panel Needs you
-/// cards (`coordinator_board.rs` `BoardRow::dock`) read it, while Inbox renderers on desktop, web
+/// cards (`coordinator_board/` `BoardRow::dock`) read it, while Inbox renderers on desktop, web
 /// and phone (`dock_row_look` with `in_dock`, phone `DockRow`) no longer draw `preview`.
 ///
 /// CDXC:Coordinators 2026-11-25 DECISION:
@@ -208,7 +174,7 @@ pub(super) fn question_rows(
 }
 
 /// The forms and pages snoozed until a set time (not those put off For later with no end), as
-/// the dock's Snoozed rows: each with when it comes back and its Unsnooze ("Back to unanswered").
+/// the dock's Snoozed rows: each with when it comes back and its Unsnooze ("Not for later" on its card).
 pub(super) fn snoozed_question_rows(state: &ChatState, now_ms: i64) -> Vec<(i64, Value)> {
     if !crate::questions::later::has_any_later_until(state) {
         return Vec::new();
@@ -234,6 +200,11 @@ pub(super) fn snoozed_question_rows(state: &ChatState, now_ms: i64) -> Vec<(i64,
             // When it is back, in the age's place.
             row["age"] = json!(back_in(back, now_ms));
             row["unsnooze"] = json!({ "type": "questionForLater", "id": id, "later": false });
+            // One that asks nothing keeps the actions it has under Review or Finished.
+            if row["seenOnly"] == true {
+                row["seen"] = row["dismiss"].clone();
+                crate::extras::inbox_review::mark(state, &mut row, None);
+            }
             (back, row)
         })
         .collect()
@@ -253,13 +224,13 @@ fn question_rows_of(
             let open = asker.waiting(None);
             let noun = if open == 1 { "question" } else { "questions" };
             let snooze = snooze_choices(json!({ "type": "snoozeQuestion", "id": asker.id }));
-            let show_in_chat = if asker.message_id.is_empty() {
+            let show_in_chat = if !asker.in_chat() {
                 Value::Null
             } else {
                 json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
             };
             let base = json!({
-                "key": format!("dock-questions:{}", asker.id),
+                "key": format!("{}{}", crate::questions::box_answers::FORM_ROW, asker.id),
                 "status": "needs",
                 "title": if asker.title.is_empty() { "Questions" } else { asker.title.as_str() },
                 "age": crate::transcript::message_time::age_label(now_ms, at),
@@ -271,8 +242,9 @@ fn question_rows_of(
                 // next message (server/src/session_chat_dismissed.rs).
                 //
                 // CDXC:Coordinators 2026-11-25 DECISION:
-                // User (Q4918): the Inbox's Archive says "Seen" on a page and "Not needed" on a
-                // to-do, lives only in the row's menu and the phone's swipe (Q4917). Its small
+                // User (Q4918): the Inbox's Archive says "Seen" on a page (a to-do's word is Dismiss
+                // since 2026-12-24, inbox_menu.rs), lives only in the row's menu and the phone's
+                // swipe (Q4917). Its small
                 // Undo toast went on 2026-12-08 (extras/actions.rs). Statuses (pages that
                 // ask nothing) are the exception since 2026-12-06: their Seen is the row's own
                 // check and they have no menu or swipe (inbox_statuses.rs, Q706).
@@ -281,7 +253,7 @@ fn question_rows_of(
                 } else {
                     json!({ "type": "cancelQuestion", "id": asker.id })
                 },
-                "dismissLabel": if asker.seen_only { "Seen" } else { "Dismiss" },
+                "dismissLabel": if asker.seen_only { "Seen" } else { "Discard" },
                 // A page that only waits to be seen asks nothing to answer.
                 "markAnswered": if asker.seen_only { Value::Null } else { json!({ "type": "markQuestionAnswered", "id": asker.id }) },
                 "snooze": snooze,
@@ -310,13 +282,15 @@ fn question_rows_of(
                     .map(|(index, choice)| json!({
                         "label": choice.label,
                         "recommended": choice.recommended,
-                        "command": { "type": "inlineAnswer", "form": asker.id, "choice": index },
+                        // `ask` names the question for the mark on an answer that waits in the chat box.
+                        "command": { "type": "inlineAnswer", "form": asker.id, "choice": index, "ask": question.tag },
                     }))
                     .collect::<Vec<_>>());
                 row["reply"] = json!({
                     "form": asker.id,
                     "tag": question.tag,
                     "name": reply_name(&question.question),
+                    "title": reply_title(&question.question),
                 });
                 let (mention, reference) =
                     question_links(state, &question.question, &[question.tag.clone()]);
@@ -341,6 +315,15 @@ fn question_rows_of(
                 if !form {
                     row["pageId"] = json!(asker.id);
                     row["count"] = json!(page_count(state, &asker));
+                    if state
+                        .session
+                        .resource_index
+                        .view()
+                        .page_by_id_ignore_ascii_case(&asker.id)
+                        .is_some_and(|entry| entry.asks_to_merge)
+                    {
+                        row["asksMerge"] = json!(true);
+                    }
                     // The dock's Mark all read clears these (`dock_with`).
                     row["seenOnly"] = json!(asker.seen_only);
                     // Opened, it keeps its row but no longer counts as unseen: the dock's header
@@ -373,11 +356,9 @@ fn question_rows_of(
                 // A page that asks nothing waits to be marked seen (`Asker::seen_only`), unlabelled.
                 let detail = if unpasted {
                     if asker.seen_only {
-                        "Live page \u{b7} added automatically because the card was not pasted in chat".to_string()
+                        "Live page".to_string()
                     } else {
-                        format!(
-                            "Live page \u{b7} {open} {noun} \u{b7} added automatically because the card was not pasted in chat"
-                        )
+                        format!("Live page \u{b7} {open} {noun}")
                     }
                 } else if asker.seen_only {
                     "Page".to_string()
@@ -428,6 +409,7 @@ fn question_rows_of(
                     "tag": tags.join(" "),
                     "to": to,
                     "name": reply_name(&title),
+                    "title": reply_title(&title),
                 });
                 // A page's Reply in chat box pill names the page (`regarding:page:<id>`), not its
                 // open tags (CDXC:Coordinators 2026-12-10 in `questions::answer_pills`).
@@ -447,11 +429,6 @@ fn question_rows_of(
                             "title": title,
                         },
                     });
-                    row["withdraw"] = json!({
-                        "type": "withdrawPage",
-                        "id": asker.id,
-                        "title": title,
-                    });
                 }
                 // Reference in chat and Copy reference name the page itself, or a form's questions
                 // (`item_references.rs`); `mention` above stays the Reply box's name for it.
@@ -465,8 +442,6 @@ fn question_rows_of(
                 };
                 row["mention"] = json!(pointed);
                 row["reference"] = json!(copied);
-                // Its title linked to its page, with its open tags: Copy as Markdown's heading.
-                row["titleLink"] = json!(mention);
             }
             (at, row)
         })
@@ -531,13 +506,18 @@ fn questions_mention(
     }
 }
 
-/// What a Reply box calls the thing it answers (`reply.name`): a page's or form's title, or a
-/// question's own words, as plain text (no leading tag, a Markdown link as its text), cut with …
-/// past 60 characters. The user reads it; the agent gets the tags instead.
-pub(crate) fn reply_name(words: &str) -> String {
+/// What a Reply box calls the thing it answers, whole (`reply.title`): a page's or form's title, or a
+/// question's own words, as plain text (no leading tag, a Markdown link as its text). The user reads
+/// it; the agent gets the tags instead. The phone's Reply sheet shows it over as many lines as it needs.
+pub(crate) fn reply_title(words: &str) -> String {
     let words = crate::transcript::open_questions::strip_leading_tag(words.trim());
     let plain = crate::questions::form_links::plain_words(words).replace(['*', '`'], "");
-    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// [`reply_title`] cut with … past 60 characters (`reply.name`), for where there is one line for it.
+pub(crate) fn reply_name(words: &str) -> String {
+    let plain = reply_title(words);
     if plain.chars().count() <= 60 {
         return plain;
     }

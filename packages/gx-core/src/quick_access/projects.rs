@@ -148,6 +148,8 @@ pub(crate) fn project_groups(
             key: heading.clone(),
             heading,
             separated: false,
+            more: 0,
+            more_tab: "",
             rows: projects
                 .into_iter()
                 .map(|project| {
@@ -199,6 +201,7 @@ pub(crate) fn remove_message(project: &Value) -> Value {
 pub(crate) fn project_menu_items(
     project: &Value,
     machine_id: Option<&str>,
+    computer: Option<&str>,
     platform: HotkeyPlatform,
 ) -> Vec<QuickAccessMenuItem> {
     if is_open(project) {
@@ -218,7 +221,12 @@ pub(crate) fn project_menu_items(
     }
     let mut items = vec![
         item("activate", "Restore", "rotate-clockwise", platform),
-        item("copyPath", "Copy Path", "copy", platform),
+        item(
+            "copyPath",
+            &crate::copy_path::copy_path_row(computer),
+            "copy",
+            platform,
+        ),
     ];
     if machine_id.is_some() {
         items.push(action_item(

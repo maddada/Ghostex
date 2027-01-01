@@ -1,6 +1,6 @@
 /*
 CDXC:RemotePairing 2026-09-03:
-The two pairing QR payloads the desktop shows (Settings → Remote) and the
+The two pairing QR payloads the desktop shows (Settings → Devices) and the
 mobile app scans. Both are `<prefix><base64url(JSON)>` with no whitespace, so
 a paste field can validate inline and a foreign QR is rejected by its prefix
 before anything is decoded.

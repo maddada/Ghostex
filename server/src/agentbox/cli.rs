@@ -2,7 +2,7 @@
 //! timeout, never on an async executor thread.
 
 use std::{
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{mpsc, Mutex, OnceLock},
@@ -82,7 +82,7 @@ pub(crate) fn resolve_agentbox_binary(home: &Path, fresh: bool) -> Option<String
 /// PATH for an agentbox child: the folder agentbox lives in first (its `#!/usr/bin/env node`
 /// resolves the node it was installed with), then the user's login-shell PATH, which also holds the
 /// `docker`, `git`, `ssh` and `tmux` it shells out to.
-fn child_path(binary: &Path, home: &Path) -> String {
+pub(super) fn child_path(binary: &Path, home: &Path) -> String {
     let login_path = crate::agent_hooks::probing::normalize_gxserver_process_path(
         std::env::var("PATH").ok().as_deref(),
         home,
@@ -109,20 +109,47 @@ pub(crate) fn run_agentbox(
         .env("HOME", home)
         .env("PATH", child_path(&binary, home))
         .env("NO_COLOR", "1")
-        .env("FORCE_COLOR", "0")
-        .stdin(Stdio::null())
+        .env("FORCE_COLOR", "0");
+    command.current_dir(cwd.filter(|cwd| cwd.is_dir()).unwrap_or(home));
+    run(
+        command,
+        None,
+        timeout,
+        &format!("agentbox {}", args.first().copied().unwrap_or_default()),
+    )
+}
+
+/// Runs `command` with `stdin` and waits at most `timeout`. `what` names it in an error.
+pub(super) fn run(
+    mut command: std::process::Command,
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+    what: &str,
+) -> Result<AgentboxOutput, String> {
+    command
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    command.current_dir(cwd.filter(|cwd| cwd.is_dir()).unwrap_or(home));
     // CDXC:AgentBox 2026-10-01 WHY: agentbox runs docker and ssh children; a timeout that killed only agentbox left them (and the threads reading their pipes) behind on every poll of an unreachable host. Its own process group lets a timeout kill all of them.
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    let program = what.split(' ').next().unwrap_or(what);
     let mut child = command
         .spawn()
-        .map_err(|error| format!("Could not start agentbox: {error}"))?;
+        .map_err(|error| format!("Could not start {program}: {error}"))?;
+    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let bytes = bytes.to_vec();
+        thread::spawn(move || {
+            let _ = pipe.write_all(&bytes);
+        });
+    }
     let (sender, receiver) = mpsc::channel::<(bool, Vec<u8>)>();
     for (is_stdout, stream) in [
         (
@@ -176,15 +203,14 @@ pub(crate) fn run_agentbox(
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!(
-                    "agentbox {} did not finish within {} seconds.",
-                    args.first().copied().unwrap_or_default(),
+                    "{what} did not finish within {} seconds.",
                     timeout.as_secs()
                 ));
             }
             Ok(None) => thread::sleep(Duration::from_millis(25)),
             Err(error) => {
                 let _ = child.kill();
-                return Err(format!("Could not wait for agentbox: {error}"));
+                return Err(format!("Could not wait for {program}: {error}"));
             }
         }
     };

@@ -6,9 +6,22 @@
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::gx_store::Start;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::GpuiGxserverRpcError;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::hotkeys_and_palette::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn add_agents_registered_terminal_tab(
@@ -41,6 +54,19 @@ impl GhostexGpuiApp {
         startup_text: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            let Some(project_id) = self.view_project_id().map(str::to_string) else {
+                return;
+            };
+            let run = crate::app::islands::start::Run {
+                title,
+                text: startup_text.trim().to_string(),
+                working_directory,
+            };
+            self.islands_run(&project_id, run, cx);
+            return;
+        }
         self.create_registered_agents_terminal_with_launch(
             requested_pane_id,
             placement,
@@ -90,15 +116,17 @@ impl GhostexGpuiApp {
                 );
                 return;
             }
+            let start = Start::remote_terminal(
+                &remote_project.remote_machine_id,
+                &remote_project.project_id,
+            )
+            .asked_from(self.gx_store_asked_from());
             let Some(target) =
                 self.gpui_remote_gxserver_request_target(remote_project.remote_machine_id.as_str())
             else {
-                self.dispatch_gpui_workspace_action_toast(
-                    "warning",
-                    "Terminal unavailable",
-                    "Reconnect the remote machine before creating a terminal.",
-                    cx,
-                );
+                // It says that the computer isn't connected.
+                let said = GpuiGxserverRpcError::from(String::new());
+                self.gx_store_native_start_failed(start, &said, cx);
                 return;
             };
             let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
@@ -148,12 +176,9 @@ impl GhostexGpuiApp {
                             &remote_machine_id,
                         );
                     }
-                    Err(message) => this.dispatch_gpui_workspace_action_toast(
-                        "warning",
-                        "Terminal unavailable",
-                        message.as_str(),
-                        cx,
-                    ),
+                    Err(message) => {
+                        this.gx_store_native_start_failed(start, &message.into(), cx);
+                    }
                 });
             })
             .detach();
@@ -178,6 +203,14 @@ impl GhostexGpuiApp {
             }
             _ => None,
         };
+        // An extension's own terminal is started again from the extension.
+        let start = launch.is_none().then(|| {
+            Start::terminal(
+                ghostex_gx_core::ProjectKey::local(project_id.as_str()),
+                active_subgroup.as_ref().map(|(_, group)| group.clone()),
+            )
+            .asked_from(self.gx_store_asked_from())
+        });
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             // The new session joins its folder as soon as gxserver created it, while its terminal
@@ -195,6 +228,7 @@ impl GhostexGpuiApp {
                         launch,
                         on_created,
                     )
+                    .map_err(GpuiGxserverRpcError::from)
                 } else {
                     gpui_create_local_project_workspace_terminal_then(
                         project_id.as_str(),
@@ -202,7 +236,8 @@ impl GhostexGpuiApp {
                     )
                 }
             });
-            if let Ok(key) = created_rx.await
+            let made = created_rx.await.ok();
+            if let Some(key) = &made
                 && let Some((project, group_id)) = &active_subgroup
                 && project.project_id == key.project_id
             {
@@ -258,7 +293,10 @@ impl GhostexGpuiApp {
                             false
                         };
                         if !materialized {
-                            this.compensate_unmaterialized_created_workspace_terminal(&cleanup_key);
+                            this.compensate_unmaterialized_created_workspace_terminal(
+                                &cleanup_key,
+                                cx,
+                            );
                         }
                     }
                     #[cfg(not(target_os = "windows"))]
@@ -291,12 +329,21 @@ impl GhostexGpuiApp {
                         }
                     }
                 }
-                Err(message) => this.dispatch_gpui_workspace_action_toast(
-                    "warning",
-                    "Terminal unavailable",
-                    message.as_str(),
-                    cx,
-                ),
+                Err(error) => {
+                    // One that was made and has no terminal is of no use.
+                    if let Some(made) = made {
+                        this.gx_store_discard_made_terminal(&made, cx);
+                    }
+                    match start {
+                        Some(start) => this.gx_store_native_start_failed(start, &error, cx),
+                        None => this.dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Terminal didn't start",
+                            &error.message,
+                            cx,
+                        ),
+                    }
+                }
             });
         })
         .detach();

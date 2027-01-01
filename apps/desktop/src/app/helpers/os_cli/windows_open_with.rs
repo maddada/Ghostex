@@ -40,6 +40,27 @@ impl Drop for ComScope {
     }
 }
 
+/// Opens a link or file in the shell's own app for it; `Err` when nothing took it. No dialog of the
+/// shell's own comes up then, because Ghostex says it.
+pub(super) fn windows_shell_open(target: &std::ffi::OsStr) -> Result<(), ()> {
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let _com = ComScope::enter();
+    let file = HSTRING::from(target);
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    info.lpFile = file.as_ptr();
+    info.nShow = SW_SHOWNORMAL;
+    match unsafe { ShellExecuteExW(&mut info) } {
+        0 => Err(()),
+        _ => Ok(()),
+    }
+}
+
 fn take_string(text: PWSTR) -> Option<String> {
     if text.is_null() {
         return None;

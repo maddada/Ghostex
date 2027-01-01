@@ -459,6 +459,7 @@ mod tests {
                 "capabilities": { "attentionNotificationId": true, "sessionSettlement": true },
                 "ok": true,
                 "product": "gxserver",
+                "sidebarSessionLinks": "off",
                 "revision": "r1",
                 "projects": [ { "name": "Alpha", "path": "/a", "projectId": "P1" } ],
                 "recentProjects": [],
@@ -797,10 +798,35 @@ mod tests {
         );
         let projects = summary["projects"].as_array().unwrap();
         assert_eq!(projects.len(), 2);
-        assert_eq!(projects[0]["projectId"], "P1");
-        assert_eq!(projects[1]["projectId"], "PC");
+        // By name, as the computer's sidebar lists them.
+        assert_eq!(projects[0]["projectId"], "PC");
+        assert_eq!(projects[1]["projectId"], "P1");
         assert_eq!(summary["recentProjects"][0]["projectId"], "PR");
         assert!(summary["sessions"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn mobile_summary_says_autopilot_is_in_view_only_when_the_rail_shows_it() {
+        let result = json!({ "ok": true, "projects": [], "sessions": [] });
+        let said = |settings: Value| {
+            let summary = to_mobile_session_list(&result, settings.as_object().unwrap());
+            summary.get("sidebarAutopilotInView").cloned()
+        };
+        // Behind the rail's arrow until the user keeps it in view.
+        assert_eq!(said(json!({})), None);
+        let pins = json!(["search", "autopilot"]);
+        assert_eq!(
+            said(json!({ "sidebarRailPins": pins, "sidebarRailKept": ["search"] })),
+            None
+        );
+        assert_eq!(
+            said(json!({ "sidebarRailPins": ["search"], "sidebarRailKept": ["autopilot"] })),
+            None
+        );
+        let mut kept = json!({ "sidebarRailPins": pins, "sidebarRailKept": ["autopilot"] });
+        assert_eq!(said(kept.clone()), Some(json!(true)));
+        kept["sidebarRailOff"] = json!({ "autopilot": false });
+        assert_eq!(said(kept), None);
     }
 
     #[test]
@@ -956,21 +982,21 @@ mod tests {
     }
 
     #[test]
-    fn mobile_summary_carries_sidebar_session_links_only_when_not_badge() {
+    fn mobile_summary_always_carries_sidebar_session_links() {
+        // A phone reads a missing value as Badge, the old default.
         let result = json!({ "ok": true, "projects": [], "sessions": [] });
-        let unset = to_mobile_session_list(&result, &serde_json::Map::new());
-        assert!(unset.get("sidebarSessionLinks").is_none());
         let mut settings = serde_json::Map::new();
-        settings.insert("sidebarSessionLinks".to_string(), json!("badge"));
-        assert!(to_mobile_session_list(&result, &settings)
-            .get("sidebarSessionLinks")
-            .is_none());
-        // A person who picked Always keeps it on the phone too.
-        settings.insert("sidebarSessionLinks".to_string(), json!("always"));
         assert_eq!(
             to_mobile_session_list(&result, &settings)["sidebarSessionLinks"],
-            json!("always")
+            json!("off")
         );
+        for picked in ["badge", "always"] {
+            settings.insert("sidebarSessionLinks".to_string(), json!(picked));
+            assert_eq!(
+                to_mobile_session_list(&result, &settings)["sidebarSessionLinks"],
+                json!(picked)
+            );
+        }
     }
 
     #[test]

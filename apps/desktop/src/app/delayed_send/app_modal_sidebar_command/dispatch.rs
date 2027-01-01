@@ -2,8 +2,10 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_app_modal_sidebar_command(
@@ -39,6 +41,7 @@ impl GhostexGpuiApp {
             "updateSettings"
             | "updateSettingsPatch"
             | "openExternalUrl"
+            | "sendDictationTo"
             | "setAppIcon"
             | "pickTerminalBackgroundImageFile"
             | "pickWindowGlassImageFile"
@@ -76,6 +79,15 @@ impl GhostexGpuiApp {
             | "setProjectDocsDirectory" => {
                 self.handle_gpui_app_modal_settings_command(command_type, command, cx);
             }
+            "requestMacPermissions"
+            | "allowMacPermission"
+            | "allowAllMacPermissions"
+            | "stopMacPermissions"
+            | "restartForMacPermission"
+            | "showMacPermissionList"
+            | "openMacPermissions" => {
+                self.handle_mac_permissions_message(command_type, command, cx);
+            }
             "refreshDaemonSessions"
             | "killDaemonSession"
             | "killTerminalDaemon"
@@ -104,10 +116,6 @@ impl GhostexGpuiApp {
             | "uninstallSpaceo"
             | "checkSpaceoUpdate"
             | "repairSpaceo"
-            | "requestToolPermissionStatus"
-            | "grantToolPermission"
-            | "restartSpaceo"
-            | "restartCuaDriver"
             | "runManagedToolTerminalCommand"
             | "openLinuxAppImageUpdate"
             | "openShownCommandTerminal"
@@ -142,7 +150,6 @@ impl GhostexGpuiApp {
             | "updates"
             | "requestRemoteMachineConnectStates"
             | "requestDictateDevices"
-            | "hexInstallRun"
             | "hexOpen"
             | "addProjectDialogRequest"
             | "pickReplacementProjectFolder"
@@ -158,7 +165,6 @@ impl GhostexGpuiApp {
             | "commitWorktreeBeforeDelete"
             | "revealExportedTranscript"
             | "cancelExportSessionTranscript"
-            | "startExportedTranscriptConversation"
             | "runExportSessionTranscript"
             | "savePinnedPrompt"
             | "renameSession"
@@ -227,11 +233,24 @@ impl GhostexGpuiApp {
                 self.handle_gpui_app_modal_project_files_command(command_type, command, window, cx);
             }
             command_type
+                if crate::app::gx_store::QUICK_ACCESS_SEARCH_TYPES.contains(&command_type) =>
+            {
+                self.gx_store_answer_quick_access_search(command_type, command, cx);
+            }
+            command_type
+                if crate::app::quick_access::open_found::QUICK_ACCESS_FOUND_TYPES
+                    .contains(&command_type) =>
+            {
+                self.open_quick_access_found(command_type, command, window, cx);
+            }
+            command_type
                 if crate::app::quick_access::commands::QUICK_ACCESS_COMMAND_ROW_TYPES
                     .contains(&command_type) =>
             {
                 self.run_quick_access_command_row(command_type, command, window, cx);
             }
+            // Settings > Devices > Apps's Connect an app (tabs/remote/outside_apps.rs).
+            "openConnectApp" => self.open_gpui_connect_app_modal(cx),
             // Settings > Devices's Connect a phone and Connect a computer (tabs/remote/).
             "openConnectDevice" => {
                 let device = command
@@ -269,7 +288,7 @@ impl GhostexGpuiApp {
             "searchPreviousSessionsByText" => {
                 self.handle_gpui_app_modal_previous_sessions_command(command_type, command, cx);
             }
-            // Settings > Browser Profiles (app/browser_profile_settings.rs).
+            // Settings > Browser > Browser Profiles (app/browser_profile_settings.rs).
             "browserProfiles" => {
                 self.handle_browser_profiles_command(command, cx);
             }
@@ -314,6 +333,22 @@ impl GhostexGpuiApp {
                     }
                 }
             }
+            "openGrokWebLogin" => {
+                let place = crate::app::claude_web::WebPlace::Grok;
+                if place.enabled()
+                    && let Some(id) = command.get("loginId").and_then(serde_json::Value::as_str)
+                {
+                    self.select_grok_web_login(id, cx);
+                    if !self.show_web_place(place, cx) {
+                        self.dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Could not open Grok Bot",
+                            "Open a project first.",
+                            cx,
+                        );
+                    }
+                }
+            }
             "signInClaudeAccountToClaudeAi" => {
                 let text = |key: &str| command.get(key).and_then(serde_json::Value::as_str);
                 if let Some(account_id) = text("accountId") {
@@ -324,7 +359,8 @@ impl GhostexGpuiApp {
                     let email = text("email")
                         .filter(|email| email.contains('@'))
                         .map(str::to_string);
-                    self.step_settings_aside_for_claude_sign_in(&account_id, cx);
+                    let machine = text("machineId").map(str::to_string);
+                    self.step_settings_aside_for_claude_sign_in(&account_id, machine, cx);
                     self.open_claude_account_sign_in(
                         &account_id,
                         &name,
@@ -350,7 +386,7 @@ impl GhostexGpuiApp {
                         Some("connectors") => "connectors",
                         _ => "workspaces",
                     };
-                    self.step_settings_aside_for_claude_return(&account_id, return_tab, cx);
+                    self.step_settings_aside_for_claude_return(&account_id, return_tab, None, cx);
                     self.open_claude_account_connectors(
                         &account_id,
                         &name,

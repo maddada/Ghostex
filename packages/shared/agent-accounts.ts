@@ -62,6 +62,32 @@ export interface AgentAccount {
   usageError?: string;
   /** The usage shown is the last reading that refreshed successfully, taken at `usageUpdatedAt`; refreshing has failed since. */
   usageStale?: boolean;
+  /** RFC3339: when this Claude sign-in ends and needs a new one; missing when Claude Swap does not know. */
+  signInEndsAt?: string | null;
+  /** `signInEndsAt` is within a week. */
+  signInEndsSoon?: boolean;
+  /**
+   * This account runs here on a one-year token instead of a sign-in: the day it ends and the computer that sent it.
+   * Both are null for a token saved outside Ghostex; the field is missing or null for a normal sign-in.
+   */
+  longToken?: {
+    endsAt: string | null;
+    endsSoon: boolean;
+    from: string | null;
+    /** Its sign-in ended and the token took over on this computer. A sign-in ends it. */
+    nightCover?: AccountLongTokenCover | null;
+  } | null;
+  /**
+   * The one-year sign-in this account has on this computer, set up under "Sign in to Claude once a year".
+   * `now`: it takes the normal sign-in's place once the chats here are idle; the other two: when that one ends.
+   * With `keep` the user goes on signing in here. `inUse`: it has taken over.
+   */
+  oneYear?: {
+    endsAt: string | null;
+    endsSoon: boolean;
+    use: 'now' | 'atTheEnd' | 'keep';
+    inUse: boolean;
+  } | null;
   sessionCount: number;
 }
 export interface AccountHelper {
@@ -105,7 +131,9 @@ export interface AccountSwitchProgress {
   phase: 'switching' | 'resuming' | 'continuing' | 'success' | 'failed' | 'cancelled';
   accountReady?: boolean;
   fromAccountId: string | null;
+  fromAccountName?: string;
   toAccountId: string | null;
+  toOwnLogin?: boolean;
   updatedAt: string;
   reason?: string;
 }
@@ -141,6 +169,8 @@ export interface AgentAccountsState {
   session?: {
     provider: AccountProvider;
     accountId: string | null;
+    accountRemoved?: boolean;
+    removedAccountName?: string;
     policy: AccountPolicy;
     override: AccountPolicy | null;
     recovery?: AccountRecovery;
@@ -180,15 +210,70 @@ export type AgentAccountsRequest =
   | { operation: 'register'; provider: AccountProvider; selector: string; shareHistory: true; id?: string }
   | { operation: 'update'; id: string; name: string; color: AccountIconColor; eligible: boolean; indicator?: string }
   | { operation: 'remove'; id: string }
+  /** The account's workspace, the same lists as Settings > Workspaces; `newWorkspace` makes one for work. */
+  | { operation: 'setWorkspace'; id: string; workspaceId: string }
+  | { operation: 'setWorkspace'; id: string; newWorkspace: string }
+  /** Answers `apart.waitsForChats` and changes nothing while chats run on it, unless `sleepChats`. */
+  | { operation: 'setKeepApart'; id: string; keepApart: boolean; sleepChats?: boolean }
   | { operation: 'swapSlots'; firstId: string; secondId: string }
   | { operation: 'defaults'; provider: AccountProvider; policy: AccountPolicy }
   | { operation: 'defaultAccount'; provider: AccountProvider; choice: NewSessionAccountChoice }
   | { operation: 'session'; refresh?: boolean }
   | { operation: 'sessionPolicy'; policy: AccountPolicy | null }
-  | { operation: 'select'; accountId: string | null }
+  | { operation: 'select'; accountId?: string | null; useOwnLogin?: boolean }
   | { operation: 'stopRecovery' }
   | { operation: 'helperStatus'; fresh?: boolean }
   | { operation: 'helperAction'; provider: AccountProvider; action: AccountHelperToolAction };
+/**
+ * A Claude account's one-year token (`claude setup-token`) for the user's computers without a screen, from the
+ * `longToken…` operations. SEE-ALSO: packages/gx-protocol/src/long_token.rs (the same shapes).
+ */
+export interface AccountLongToken {
+  accountId: string;
+  name: string;
+  /** `waiting`: the browser approval (`authUrl`) is open. `error`: the last try to make one failed (`detail`). */
+  state: 'none' | 'waiting' | 'ready' | 'ended' | 'error';
+  authUrl?: string;
+  detail?: string;
+  /** Missing for a pasted token whose day the user didn't know, and so is `endsAt`. */
+  madeAt?: string;
+  /** When the user pasted it; missing for a token Ghostex made. */
+  addedAt?: string;
+  endsAt?: string;
+  endsSoon: boolean;
+  /** Cloud boxes use the same token. */
+  boxes: boolean;
+  /** It may take over on this computer when the account's sign-in ends (`longTokenNightCover`). */
+  nightCover: boolean;
+  /** Set while it does. */
+  cover?: AccountLongTokenCover;
+  /** Every connected computer, and those that have or still have to drop the token. */
+  computers: AccountLongTokenComputer[];
+}
+export interface AccountLongTokenCover {
+  since: string;
+  signInEndedAt: string;
+}
+export interface AccountLongTokenComputer {
+  serverId: string;
+  name: string;
+  /** The user ticked it. */
+  allowed: boolean;
+  connected: boolean;
+  state: 'off' | 'waiting' | 'ready' | 'signedInThere' | 'older' | 'error' | 'removing';
+  detail?: string;
+}
+export type AccountLongTokensRequest =
+  | { operation: 'longTokens' }
+  | { operation: 'longTokenMake' | 'longTokenCancel' | 'longTokenEnd'; id: string }
+  /** A token the user already has. `madeOn` is "2026-05-03"; `boxes` adds it for cloud boxes instead of computers. */
+  | { operation: 'longTokenPaste'; id: string; token: string; madeOn?: string; boxes?: boolean }
+  | { operation: 'longTokenComputer'; id: string; serverId: string; allowed: boolean }
+  | { operation: 'longTokenNightCover'; id: string; allowed: boolean };
+/** What each of them answers. */
+export interface AccountLongTokensResult {
+  longTokens: AccountLongToken[];
+}
 export type AccountsTransport = (request: AgentAccountsRequest) => Promise<AgentAccountsState>;
 export interface AccountSetupJob {
   createdAt: number;

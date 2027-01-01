@@ -9,7 +9,7 @@
 //! Autopilot counted Write, Edit, MultiEdit and NotebookEdit as safe whatever the path, so on Safe steps and on All but limits it approved a write outside the project, to `~/.bashrc` and to the project's `.git/config` (the security review of #924, round 2, finding 4), though Safe steps promises edits inside the project and Claude itself marks those requests as outside or sensitive. A file change is now judged by what it reaches, not by its tool: every path the card names, and the same path with its links followed, must stay in the project or the temporary folder, and outside the protected places (what a shell or git runs later by itself, keys and logins, the computer's own settings, an agent's or an editor's own settings, Ghostex's own). The links are followed wherever the path lies, so one outside the project that leads to a protected file is that file, and a path is folded before its name is read, so a `..` cannot make a settings file look like an agent's records. A tool that deletes or moves the file it names is judged the same way, the delete by the delete limit. A card that names no path cannot be judged and waits for the user. A shell command is held to the protected places too, by the files its redirects write and the ones a file command is given (`>> ~/.bashrc`, `tee`, `cp hook .git/hooks/`, `sed -i`, `curl -o`, an archive unpacked there), each placed in the folder its command runs in, since Safe steps lists `cp`, `mv`, `mkdir` and `touch`; a shell write elsewhere outside the project is no safe step but stays allowed on All but limits, where builds, caches and scratch files land outside the project all the time and a script's writes cannot be seen anyway.
 //! A request Claude itself flagged in a Native Claude chat is not held to any of this (user decision Q291, autopilot_hard_limits/asked.rs `asked`): what is left is the other agents' edits, a Claude chat in a terminal (whose card carries no flag), and what Claude did not flag (a folder the user added to the chat, a protected name Claude's own check does not know).
 //!
-//! SEE-ALSO: server/src/server/autopilot_hard_limits/asked.rs (`asked`, the two write limits), server/src/acp/claude_flagged.rs (what Claude itself flags), server/src/acp/approval.rs (`resolve_path_with_symlinks`).
+//! SEE-ALSO: server/src/server/autopilot_hard_limits/asked.rs (`asked`, the two write limits), server/src/acp/claude_flagged.rs (what Claude itself flags), server/src/acp/approval/path_resolving.rs (`resolve_path_with_symlinks`).
 
 use std::path::Path;
 
@@ -107,7 +107,7 @@ const HOME_FOLDERS: [&str; 5] = [".cargo", ".docker", ".kube", ".ghostex", ".gho
 
 /// Files of the same kinds, by name wherever they lie: shell startup files, git's and package
 /// tools' own settings and logins, an agent's tool list.
-const PROTECTED_FILES: [&str; 20] = [
+const PROTECTED_FILES: [&str; 21] = [
     ".bashrc",
     ".bash_profile",
     ".bash_login",
@@ -128,6 +128,7 @@ const PROTECTED_FILES: [&str; 20] = [
     ".mcp.json",
     ".claude.json",
     "autopilot.json",
+    "autopilot.json.bak",
 ];
 
 /// What an agent keeps in its own folder that is no setting: its chats' records and notes

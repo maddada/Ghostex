@@ -26,9 +26,6 @@ pub(crate) struct SetupProgress {
     range: String,
     excluded_sources: BTreeSet<String>,
     import_count: Option<u64>,
-    phone_open: bool,
-    android: bool,
-    pair_phone: bool,
 }
 
 impl SetupProgress {
@@ -109,9 +106,6 @@ impl GpuiOnboardingWindow {
             range: self.chats.range.clone(),
             excluded_sources: self.chats.off.clone(),
             import_count: self.chats.started,
-            phone_open: self.phone.sheet_open,
-            android: self.phone.android,
-            pair_phone: self.phone_queued,
         }));
     }
 
@@ -139,9 +133,6 @@ impl GpuiOnboardingWindow {
         self.chats.range = saved.range;
         self.chats.off = saved.excluded_sources;
         self.chats.started = saved.import_count;
-        self.phone.android = saved.android;
-        self.phone_queued = saved.pair_phone;
-        self.phone.sheet_open = saved.screen == Screen::Phone && saved.phone_open;
         // A checkpoint never authorizes Skip permissions. An interrupted confirmation
         // must go through the normal notice and owner check again.
         let level = saved.level.as_deref().and_then(PermissionLevel::parse);

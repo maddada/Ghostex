@@ -15,10 +15,14 @@ use gpui::px;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::window::native_modal_kit::{NoticeAction, NoticeCard, NoticeColors, bind_press};
-use crate::*;
 
 /// The colours of a notice card in a workspace pane (a terminal or chat tab): the pane's own
 /// placeholder card fill and hairline, with its title and message inks.

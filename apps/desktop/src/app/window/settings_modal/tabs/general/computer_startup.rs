@@ -1,4 +1,4 @@
-//! When your computer starts, first on Power & Sleep: start the server at login, and under it the
+//! When your computer starts, on General: start the server at login, and under it the
 //! two switches that only work while it is on (shown only while it is on) (CDXC:ComputerStartup 2026-11-06 in
 //! packages/settings-catalog/src/general/system.rs). gxserver adds and removes the login entry when
 //! the first switch changes (server/src/computer_startup/).

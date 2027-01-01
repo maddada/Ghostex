@@ -1,11 +1,20 @@
 //! Machine-scoped browser networking over the saved authenticated connection.
+mod passed_on_port;
 mod tcp_proxy;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::remote::browser_route::*;
+use crate::app::helpers::remote::ssh_connection_share::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::tunnel_registry::*;
+use crate::app::helpers::remote::types::*;
+#[cfg(windows)]
+use crate::app::helpers::remote::windows_client::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
+use ghostex_paths::lasting_program::{LastingChild, Stream};
 use std::{
     io::{BufRead, BufReader, ErrorKind, Read, Write},
     net::TcpListener,
-    process::{Child, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -19,13 +28,15 @@ pub(crate) struct RemoteBrowserTunnel {
     pub(crate) port: u16,
     proxy: tcp_proxy::BrowserTcpProxy,
     transport: BrowserTransport,
+    /// This computer's ports that lead to the machine's, by the port there.
+    passed_on: Mutex<HashMap<u16, passed_on_port::PassedOnPort>>,
 }
 
 enum BrowserTransport {
     Ssh {
         /// The tunnel's ssh process, which owns the forward; `None` when the forward lives in the
         /// user's own SSH master (GitHub #496).
-        child: Mutex<Option<Child>>,
+        child: Mutex<Option<LastingChild>>,
         /// The `-D` forward in the user's SSH master, taken back when the tunnel stops
         /// (GitHub #496).
         forward: Mutex<Option<GpuiRemoteSharedSshForward>>,
@@ -36,7 +47,61 @@ enum BrowserTransport {
 }
 
 impl RemoteBrowserTunnel {
+    /// This computer's port that leads to the machine's port `there`: the one that does already, or
+    /// a new one `at` that number (0 for any). `None` when `at` is taken here. Blocks for a moment.
+    pub(crate) fn pass_on(&self, there: u16, at: u16) -> Option<PassedOn> {
+        let open = |passed_on: &HashMap<u16, passed_on_port::PassedOnPort>| {
+            let here = passed_on.get(&there).filter(|port| port.is_open())?.port;
+            Some(PassedOn {
+                there,
+                here,
+                new: false,
+            })
+        };
+        if let Some(known) = open(&*self.passed_on.lock().ok()?) {
+            return Some(known);
+        }
+        // Not under the lock, which `stop` takes on the main thread.
+        let opened = passed_on_port::PassedOnPort::open(at, there, self.port).ok()?;
+        let mut passed_on = self.passed_on.lock().ok()?;
+        if let Some(known) = open(&passed_on) {
+            return Some(known);
+        }
+        let here = opened.port;
+        passed_on.insert(there, opened);
+        Some(PassedOn {
+            there,
+            here,
+            new: true,
+        })
+    }
+    /// `false` when the machine says that nothing listens on its port `there`. Blocks.
+    pub(crate) fn takes_connection(&self, there: u16) -> bool {
+        passed_on_port::takes_connection(there, self.port)
+    }
+    pub(crate) fn end_passed_on(&self, there: u16) {
+        if let Ok(mut passed_on) = self.passed_on.lock() {
+            passed_on.remove(&there);
+        }
+    }
+    pub(crate) fn passes_on(&self, there: u16) -> bool {
+        self.passed_on
+            .lock()
+            .is_ok_and(|passed_on| passed_on.get(&there).is_some_and(|port| port.is_open()))
+    }
+    /// A server of this computer got the number that led to the machine's port `there`.
+    pub(crate) fn gave_up_passed_on(&self, there: u16) -> bool {
+        self.passed_on
+            .lock()
+            .is_ok_and(|passed_on| passed_on.get(&there).is_some_and(|port| !port.is_open()))
+    }
+    pub(crate) fn end_all_passed_on(&self) {
+        if let Ok(mut passed_on) = self.passed_on.lock() {
+            passed_on.clear();
+        }
+    }
     pub(crate) fn stop(&self) {
+        self.end_all_passed_on();
         self.proxy.stop();
         self.transport.stop();
     }
@@ -59,6 +124,16 @@ impl RemoteBrowserTunnel {
         }
     }
 }
+
+/// The machine's port `there` as this computer's port `here`.
+#[derive(Clone, Copy)]
+pub(crate) struct PassedOn {
+    pub(crate) there: u16,
+    pub(crate) here: u16,
+    /// Opened by this call.
+    pub(crate) new: bool,
+}
+
 impl Drop for RemoteBrowserTunnel {
     fn drop(&mut self) {
         self.stop();
@@ -136,6 +211,7 @@ pub(crate) fn start_remote_browser_tunnel(
             port,
             proxy,
             transport,
+            passed_on: Mutex::default(),
         })
     };
     if target.execution_target == GpuiRemoteExecutionTarget::WindowsPowerShell {
@@ -191,15 +267,11 @@ pub(crate) fn start_remote_browser_tunnel(
     ]);
     args.extend(gpui_remote_ssh_target_arguments(config)?);
     let mut command = gpui_remote_background_command(&gpui_remote_ssh_executable());
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    command.args(args);
     if let Some(environment) = gpui_remote_ssh_askpass_environment(askpass.as_ref()) {
         command.envs(environment);
     }
-    let mut child = gpui_spawn_remote_process(&mut command)
+    let mut child = gpui_spawn_remote_tunnel(&mut command, Stream::Piped)
         .map_err(|_| "Could not start the browser SSH tunnel.")?;
     gpui_record_remote_tunnel(child.id(), dynamic_forward.as_str());
     let listening = Arc::new(AtomicBool::new(false));

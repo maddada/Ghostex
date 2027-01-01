@@ -24,6 +24,8 @@ const TRAY_PROTOCOL: u32 = 1;
 const TICK: Duration = Duration::from_secs(2);
 const FIRST_RETRY: Duration = Duration::from_secs(2);
 const LAST_RETRY: Duration = Duration::from_secs(300);
+/// How often a server without a desktop looks for one that was opened since.
+const DESKTOP_RETRY: Duration = Duration::from_secs(20);
 /// Turns the helper on for a test or isolated server (`on`) or off for the real one (`off`).
 const TRAY_VARIABLE: &str = "GHOSTEX_TRAY";
 /// Overrides where the helper is, for a test build.
@@ -65,21 +67,39 @@ fn supervisor() -> MutexGuard<'static, Supervisor> {
 /// GHOSTEX_TRAY=on, so a test run never puts a second icon on the user's screen.
 fn wanted(state: &AppState) -> bool {
     match std::env::var(TRAY_VARIABLE).ok().as_deref() {
-        Some("off") | Some("0") => return false,
-        Some("on") | Some("1") => return has_desktop_session(),
-        _ => {}
+        Some("off") | Some("0") => false,
+        Some("on") | Some("1") => true,
+        _ => !crate::config::is_isolated_profile(state.config.listeners.local.port),
     }
-    let port = state.config.listeners.local.port;
-    !crate::config::is_isolated_profile(port) && has_desktop_session()
 }
 
-/// A Linux server with no display (a headless box, or one reached only over SSH) has no tray.
-fn has_desktop_session() -> bool {
-    if !cfg!(target_os = "linux") {
-        return true;
+/// Whether a server started now may use the user's desktop: not a test or isolated one, unless
+/// GHOSTEX_TRAY=on.
+#[cfg(target_os = "linux")]
+pub(crate) fn may_use_desktop() -> bool {
+    matches!(
+        std::env::var(TRAY_VARIABLE).ok().as_deref(),
+        Some("on") | Some("1")
+    ) || crate::config::read_selected_local_api_port()
+        .is_ok_and(|port| !crate::config::is_isolated_profile(port))
+}
+
+/// The variables the helper needs besides gxserver's own to reach the desktop; `None` when there
+/// is no desktop. A Linux server with no display (a headless box) has no tray, but a desktop can
+/// open after it started (an SSH login started it before anyone signed in at the screen, or the
+/// user signed out and in again), so its display is looked up at each start of the helper.
+fn desktop_session() -> Option<Vec<(String, String)>> {
+    #[cfg(target_os = "linux")]
+    {
+        let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        let overrides = crate::platform::linux_desktop_env::desktop_session_overrides();
+        let display = set("WAYLAND_DISPLAY") || set("DISPLAY") || !overrides.is_empty();
+        let bus = "DBUS_SESSION_BUS_ADDRESS";
+        let bus = set(bus) || overrides.iter().any(|(name, _)| name == bus);
+        (display && bus).then_some(overrides)
     }
-    let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    (set("WAYLAND_DISPLAY") || set("DISPLAY")) && set("DBUS_SESSION_BUS_ADDRESS")
+    #[cfg(not(target_os = "linux"))]
+    Some(Vec::new())
 }
 
 /// The helper: GHOSTEX_TRAY_HELPER, else beside gxserver (on macOS, its own GhostexTray.app in
@@ -108,9 +128,8 @@ fn helper_binary() -> Option<PathBuf> {
 }
 
 /// On Windows gxserver runs from its managed copy under Ghostex's data folder, which holds only
-/// gxserver.exe and wmx.exe (apps/desktop/src/windows_terminal_backend/native_package.rs), so the
-/// helper is taken from the installed app: the folder the app last recorded, then the per-user
-/// install (the order code_server_prompt_editor_command in ghostex_cli/editors/prompt.rs uses).
+/// gxserver.exe and wmx.exe, so the helper is taken from the installed app
+/// (platform/windows_app_dirs.rs).
 #[cfg(windows)]
 fn windows_installed_helper() -> Option<PathBuf> {
     windows_helper_places()
@@ -121,18 +140,8 @@ fn windows_installed_helper() -> Option<PathBuf> {
 /// Where the installed app's helper is or will be, whether or not it is there right now.
 #[cfg(windows)]
 fn windows_helper_places() -> Vec<PathBuf> {
-    let recorded =
-        std::fs::read_to_string(crate::ghostex_cli::rpc::storage_paths().windows_app_dir_file())
-            .ok()
-            .map(|dir| dir.trim().to_string())
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from);
-    let per_user = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .map(|root| root.join("Ghostex").join("current"));
-    [recorded, per_user]
+    crate::platform::windows_app_dirs::windows_app_dirs()
         .into_iter()
-        .flatten()
         .map(|app| ghostex_paths::windows_tray_pause::helper_in(&app))
         .collect()
 }
@@ -229,7 +238,11 @@ fn supervise_once(state: &AppState) {
         supervisor().retry_at = Some(Instant::now() + LAST_RETRY);
         return;
     };
-    match spawn(state, &binary) {
+    let Some(desktop) = desktop_session() else {
+        supervisor().retry_at = Some(Instant::now() + DESKTOP_RETRY);
+        return;
+    };
+    match spawn(state, &binary, desktop) {
         Ok(running) => {
             let mut guard = supervisor();
             guard.running = Some(running);
@@ -245,7 +258,11 @@ fn supervise_once(state: &AppState) {
     }
 }
 
-fn spawn(state: &AppState, binary: &PathBuf) -> std::io::Result<Running> {
+fn spawn(
+    state: &AppState,
+    binary: &PathBuf,
+    desktop: Vec<(String, String)>,
+) -> std::io::Result<Running> {
     let exe = std::env::current_exe().unwrap_or_default();
     let ghostex = crate::ghostex_cli::launchers::package_bin_dir(
         &std::fs::canonicalize(&exe).unwrap_or(exe.clone()),
@@ -268,6 +285,7 @@ fn spawn(state: &AppState, binary: &PathBuf) -> std::io::Result<Running> {
     let mut command = Command::new(binary);
     command
         .arg("run")
+        .envs(desktop)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());

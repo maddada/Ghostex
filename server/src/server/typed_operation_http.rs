@@ -14,8 +14,11 @@ pub(crate) async fn handle_typed_operation_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    let projects = match crate::server::blocking_section(|| {
-        crate::project_git_state::operation_projects(state, &params, &endpoint_path)
+    let op_state = state.clone();
+    let op_params = params.clone();
+    let op_endpoint_path = endpoint_path.clone();
+    let projects = match crate::server::blocking_section(move || {
+        crate::project_git_state::operation_projects(&op_state, &op_params, &op_endpoint_path)
     })
     .await
     {

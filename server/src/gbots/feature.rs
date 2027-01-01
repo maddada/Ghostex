@@ -19,7 +19,7 @@ fn switch_on_in(settings: Option<&Value>) -> bool {
 }
 
 /// Whether GBots are on, read fresh from this gxserver's settings file.
-pub(crate) fn gbots_on(paths: &GxserverPaths) -> bool {
+pub fn gbots_on(paths: &GxserverPaths) -> bool {
     let settings = crate::shared_settings_file::read_shared_settings(paths);
     switch_on_in(settings.as_ref())
 }
@@ -27,7 +27,7 @@ pub(crate) fn gbots_on(paths: &GxserverPaths) -> bool {
 /// What a caller is told while GBots are off: it names Settings, and this computer, since the
 /// caller may be another computer's app (CDXC:Extensions 2026-11-21 in the settings catalog's
 /// built_in_extensions.rs).
-pub(crate) fn gbots_off_message(_paths: &GxserverPaths) -> String {
+pub fn gbots_off_message(_paths: &GxserverPaths) -> String {
     let computer = crate::connected_computers::this_computer_name();
     built_in_extensions::turned_off_on_message(GBOTS, &computer)
 }
@@ -37,7 +37,7 @@ static SHOWN: AtomicU8 = AtomicU8::new(0);
 
 /// Whether clients get the GBots fields (`gbotsBot`, `gbotsChat`); read fresh only before the
 /// sweep has, as in the `ghostex` CLI's own process.
-pub(crate) fn gbots_shown() -> bool {
+pub fn gbots_shown() -> bool {
     match SHOWN.load(Ordering::Relaxed) {
         1 => false,
         2 => true,

@@ -91,6 +91,11 @@ pub struct SidebarSpace {
     /// without the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Every project in it is muted (server/src/inbox_list/projects.rs); absent = not muted (and on
+    /// an older daemon, which drops the field). gxserver keeps a stored `true` when a client writes
+    /// the Space without the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
     /// The logo the user uploaded for this Space (`is_space_logo`), drawn in its tile in place of
     /// `icon`; absent = the icon (and on an older daemon or phone, which drop the field). gxserver
     /// keeps a stored logo when a client writes the Space without the field.
@@ -191,7 +196,14 @@ pub struct SidebarWorkspace {
     /// with; empty means follow Settings > Accounts > Account for new sessions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claude_account_ids: Vec<String>,
-    /// The remote computer id where this workspace's instructions, Claude accounts and claude.ai
+    /// The saved Codex accounts this workspace's agents may launch with, as `claude_account_ids`
+    /// (issue #2274). Absent from an older gxserver and ignored by older clients.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codex_account_ids: Vec<String>,
+    /// The saved Grok Build accounts this workspace's agents may launch with, as those of Codex.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grok_account_ids: Vec<String>,
+    /// The remote computer id where this workspace's instructions, accounts and claude.ai
     /// connectors live; absent means this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_machine_id: Option<String>,

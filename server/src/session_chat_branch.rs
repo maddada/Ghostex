@@ -20,6 +20,14 @@ them:
      resume boundaries that break the chain without ever producing two prompts
      on one parent. This subsumes the older no-descendants rule
      (CDXC:SessionChat 2026-08-18), whose subtree is empty by construction.
+     N also retracts an older ANSWER row on P: going back before the last step
+     of a job (session_chat_rewind_step.rs) leaves the step hanging there. 0 of
+     3,873 prompts in the 400 newest local transcripts sat beside one
+     (2026-12-24), so ordinary chats are untouched.
+     A `SessionStart` hook's row between P and N does not count: Claude Code
+     writes one when it is resumed (seen on 2.1.358, 2026-12-24), so after a
+     rewind that restarts Claude the next prompt hangs off that row and the
+     rewound messages came back.
   2. Explicit leaf markers. Claude's own resume loader treats a
      `{"type":"last-prompt","leafUuid":…,"explicit":true}` row as the active
      leaf when nothing was written after it, so every tree row between that
@@ -165,13 +173,100 @@ pub(crate) struct ActiveBranchScan {
     /// active leaf, which the follower needs to tell an ordinary next prompt
     /// from one that re-attaches further up the tree.
     kept_tree_rows: Vec<(u64, String)>,
+    /// The first tree row the scan saw.
+    newest_row: Option<NewestRow>,
     /// Prompt parents inherited from the page above.
     inherited_prompt_parents: HashSet<String>,
     cutoff: Option<BranchCutoff>,
     cutoff_resolved_at: Option<u64>,
     tree_rows_seen: u64,
     pending_retired: bool,
+    /// The row that tells whether the pending rewind took, while the prompt that retired it hangs
+    /// off a row not reached yet.
+    proof_at: Option<String>,
     overscan_from: Option<u64>,
+}
+
+/// The last tree row a transcript holds.
+const MAX_NEWEST_ROW_TIPS: usize = 16;
+
+#[derive(Clone, Debug)]
+pub(crate) struct NewestRow {
+    /// Row ids that a subsequent branch prompt may hang off without retracting any decoded chat
+    /// message: the newest tree row plus (when trailing non-decoded metadata rows such as
+    /// `system`/`turn_duration` or `progress` hang off it) their decoded parent tip.
+    ids: Vec<String>,
+    /// While `ActiveBranchScan` walks newest-first, the parent id of the trailing non-decoded
+    /// metadata chain still being traced back to its decoded tip.
+    chase_parent: Option<String>,
+    start_hook: bool,
+}
+
+impl NewestRow {
+    pub(crate) fn of(lineage: &TranscriptLineage, has_message: bool) -> Self {
+        Self {
+            ids: vec![lineage.id.clone()],
+            chase_parent: (!has_message && !lineage.start_hook)
+                .then(|| lineage.parent_id.clone())
+                .flatten(),
+            start_hook: lineage.start_hook,
+        }
+    }
+
+    /// Extends the tip set during a newest-first scan (`ActiveBranchScan::observe`) across
+    /// trailing non-decoded metadata rows until reaching their decoded parent tip. Stops as soon
+    /// as any other decoded message is seen, so a prompt hanging off an earlier tip cannot
+    /// silently retract that decoded message.
+    pub(crate) fn note_earlier(&mut self, lineage: &TranscriptLineage, has_message: bool) {
+        if self.start_hook {
+            return;
+        }
+        let Some(expected) = self.chase_parent.as_deref() else {
+            return;
+        };
+        if lineage.id == expected {
+            if lineage.start_hook {
+                self.start_hook = true;
+                self.chase_parent = None;
+                return;
+            }
+            if self.ids.len() < MAX_NEWEST_ROW_TIPS && !self.ids.contains(&lineage.id) {
+                self.ids.push(lineage.id.clone());
+            }
+            if has_message || self.ids.len() >= MAX_NEWEST_ROW_TIPS {
+                self.chase_parent = None;
+            } else {
+                self.chase_parent = lineage.parent_id.clone();
+            }
+        } else if has_message {
+            self.chase_parent = None;
+        }
+    }
+
+    /// Advances the tip set during a forward incremental read (`grown_page`): a trailing
+    /// non-decoded metadata row hanging off a current tip keeps the decoded tip valid, while any
+    /// decoded message or start hook resets the tip to the new row.
+    pub(crate) fn advance(&mut self, lineage: &TranscriptLineage, has_message: bool) {
+        if !has_message && !lineage.start_hook && !self.start_hook && self.is_continued_by(lineage)
+        {
+            if self.ids.len() < MAX_NEWEST_ROW_TIPS && !self.ids.contains(&lineage.id) {
+                self.ids.push(lineage.id.clone());
+            }
+            return;
+        }
+        *self = Self::of(lineage, has_message);
+    }
+
+    /// Whether a prompt with this lineage, the next tree row after this one, leaves every decoded
+    /// row before it on the branch: nothing decoded can hang off a valid tip yet. A start hook's
+    /// row does not count, since its prompt hangs off what the hook hangs off.
+    pub(crate) fn is_continued_by(&self, prompt: &TranscriptLineage) -> bool {
+        !self.start_hook
+            && prompt
+                .parent_id
+                .as_ref()
+                .is_some_and(|parent| self.ids.contains(parent))
+    }
 }
 
 /*
@@ -207,11 +302,13 @@ impl ActiveBranchScan {
             row_offset: HashMap::new(),
             prompt_parent_rows: Vec::new(),
             kept_tree_rows: Vec::new(),
+            newest_row: None,
             inherited_prompt_parents: boundary.prompt_parents,
             cutoff: boundary.cutoff,
             cutoff_resolved_at: None,
             tree_rows_seen: 0,
             pending_retired: false,
+            proof_at: None,
             overscan_from: None,
         }
     }
@@ -252,6 +349,10 @@ impl ActiveBranchScan {
             return BranchVerdict::Keep;
         }
         self.tree_rows_seen += 1;
+        match self.newest_row.as_mut() {
+            None => self.newest_row = Some(NewestRow::of(lineage, message.is_some())),
+            Some(newest) => newest.note_earlier(lineage, message.is_some()),
+        }
         self.row_offset.insert(lineage.id.clone(), offset);
         self.unresolved.remove(&lineage.id);
         if let Some(parent_id) = lineage.parent_id.as_ref() {
@@ -264,27 +365,44 @@ impl ActiveBranchScan {
         if is_prompt {
             self.retire_pending_rewind(offset, lineage);
         }
+        // Prompts sent after an earlier restart, once a newer prompt went back to before it.
+        let restart_rewound = !is_prompt && self.pass_start_hook(offset, lineage);
         if let Some(verdict) = self.cutoff_verdict(offset, lineage) {
             return verdict;
+        }
+        if restart_rewound {
+            return self.drop_subtree(&lineage.id);
         }
         if is_prompt {
             if let Some(parent_id) = lineage.parent_id.clone() {
                 self.prompt_parent_rows.push((offset, parent_id.clone()));
                 if self.prompt_parents.contains(&parent_id) {
-                    let offsets = self.subtree_offsets(&lineage.id);
-                    let dropped: HashSet<u64> = offsets.iter().copied().collect();
-                    self.kept_tree_rows
-                        .retain(|(offset, _)| !dropped.contains(offset));
-                    return BranchVerdict::DropSubtree { offsets };
+                    return self.drop_subtree(&lineage.id);
                 }
                 if !self.row_offset.contains_key(&parent_id) {
                     self.unresolved.insert(parent_id.clone());
                 }
                 self.prompt_parents.insert(parent_id);
             }
+        } else if lineage.answer
+            && lineage
+                .parent_id
+                .as_ref()
+                .is_some_and(|parent_id| self.prompt_parents.contains(parent_id))
+        {
+            return self.drop_subtree(&lineage.id);
         }
         self.kept_tree_rows.push((offset, lineage.id.clone()));
         BranchVerdict::Keep
+    }
+
+    /// Whether a rewind or a leaf marker decided what this scan kept.
+    pub(crate) fn has_cutoff(&self) -> bool {
+        self.cutoff.is_some()
+    }
+
+    pub(crate) fn newest_row(&self) -> Option<&NewestRow> {
+        self.newest_row.as_ref()
     }
 
     /// Id of the newest row that survived, which is the row an ordinary next
@@ -321,8 +439,49 @@ impl ActiveBranchScan {
         let proven = lineage.parent_id.as_deref() == cutoff.leaf.as_deref();
         clear_session_chat_pending_rewind(&self.file_path);
         if !proven {
-            self.cutoff = None;
+            self.proof_at.clone_from(&lineage.parent_id);
+            if self.proof_at.is_none() {
+                self.cutoff = None;
+            }
         }
+    }
+
+    fn drop_subtree(&mut self, root: &str) -> BranchVerdict {
+        let offsets = self.subtree_offsets(root);
+        let dropped: HashSet<u64> = offsets.iter().copied().collect();
+        self.kept_tree_rows
+            .retain(|(offset, _)| !dropped.contains(offset));
+        BranchVerdict::DropSubtree { offsets }
+    }
+
+    /// A prompt that hangs off a start hook's row hangs off what that row hangs off, for rule 1 and
+    /// for a pending rewind's proof. `true` when a newer prompt already hangs there, so the prompts
+    /// under this row were rewound.
+    fn pass_start_hook(&mut self, offset: u64, lineage: &TranscriptLineage) -> bool {
+        let parent = lineage.parent_id.as_ref().filter(|_| lineage.start_hook);
+        if self.proof_at.as_deref() == Some(lineage.id.as_str()) {
+            let leaf = self
+                .cutoff
+                .as_ref()
+                .and_then(|cutoff| cutoff.leaf.as_deref());
+            let proven = lineage.start_hook && lineage.parent_id.as_deref() == leaf;
+            self.proof_at = parent.filter(|_| !proven).cloned();
+            if !proven && self.proof_at.is_none() {
+                self.cutoff = None;
+            }
+        }
+        let Some(parent_id) = parent.filter(|_| self.prompt_parents.contains(&lineage.id)) else {
+            return false;
+        };
+        self.prompt_parent_rows.push((offset, parent_id.clone()));
+        if self.prompt_parents.contains(parent_id) {
+            return true;
+        }
+        if !self.row_offset.contains_key(parent_id) {
+            self.unresolved.insert(parent_id.clone());
+        }
+        self.prompt_parents.insert(parent_id.clone());
+        false
     }
 
     /// Rules 2 and 3 share the same cutoff shape: below it, every tree row is
@@ -542,6 +701,8 @@ struct BoundaryScan {
     head: Vec<u8>,
     ids_seen: HashSet<String>,
     prompt_parents: HashSet<String>,
+    /// The start hooks' rows seen, each with its parent.
+    start_hooks: HashMap<String, Option<String>>,
     marker_in_force: Option<TranscriptLeafMarker>,
     pending: Option<BranchCutoff>,
     pending_retired: bool,
@@ -580,7 +741,19 @@ fn line_fact(
         id: row.id.into_boxed_str(),
         parent: row.parent_id.map(String::into_boxed_str),
         prompt,
+        start_hook: row.start_hook,
     }
+}
+
+/// `parent` and, while it is a start hook's row in `start_hooks`, what that row hangs off.
+fn hangs_off(parent: Option<&str>, start_hooks: &HashMap<String, Option<String>>) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut at = parent.map(str::to_string);
+    while let Some(id) = at.filter(|id| !rows.contains(id)) {
+        at = start_hooks.get(&id).cloned().flatten();
+        rows.push(id);
+    }
+    rows
 }
 
 /// The kept line records of the transcript a pass reads, and the lines it reads into them.
@@ -618,12 +791,26 @@ impl Facts {
 
 /// Scans kept, most recently used last; each holds the ids above one page, so only a few. Tests
 /// share the list across threads, so they keep more and never lose a scan to another test.
-const BOUNDARY_SCANS_KEPT: usize = if cfg!(test) { 256 } else { 4 };
+const BOUNDARY_SCANS_KEPT: usize = if cfg!(test) { 256 } else { 32 };
 const BOUNDARY_SCAN_TAIL_BYTES: usize = 64;
+const BOUNDARY_SCAN_SLOTS: usize = 128;
 
 fn boundary_scans() -> &'static Mutex<Vec<BoundaryScan>> {
     static SCANS: OnceLock<Mutex<Vec<BoundaryScan>>> = OnceLock::new();
     SCANS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn boundary_scan_slot(path: &Path) -> std::sync::Arc<Mutex<()>> {
+    static SLOTS: OnceLock<Mutex<crate::transcript_incremental::PathSlots<()>>> = OnceLock::new();
+    SLOTS
+        .get_or_init(|| {
+            Mutex::new(crate::transcript_incremental::PathSlots::new(
+                BOUNDARY_SCAN_SLOTS,
+            ))
+        })
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .slot(path)
 }
 
 impl BoundaryScan {
@@ -647,6 +834,7 @@ impl BoundaryScan {
             head: Vec::new(),
             ids_seen: HashSet::new(),
             prompt_parents: HashSet::new(),
+            start_hooks: HashMap::new(),
             marker_in_force: None,
             pending,
             pending_retired: false,
@@ -669,27 +857,41 @@ impl BoundaryScan {
 
     /// One line's part in the pass, read before or now (`session_chat_branch_facts`).
     fn apply_fact(&mut self, line_offset: u64, fact: &LineFact) {
-        let (id, parent_id, prompt) = match fact {
+        let (id, parent_id, prompt, start_hook) = match fact {
             LineFact::Skip | LineFact::Queue => return,
             LineFact::Marker(marker) => {
                 self.marker_in_force = Some(marker.clone());
                 return;
             }
-            LineFact::Tree { id, parent, prompt } => (id, parent, *prompt),
+            LineFact::Tree {
+                id,
+                parent,
+                prompt,
+                start_hook,
+            } => (id, parent, *prompt, *start_hook),
         };
         self.marker_in_force = None;
         self.ids_seen.insert(id.to_string());
+        if start_hook {
+            self.start_hooks
+                .insert(id.to_string(), parent_id.as_deref().map(str::to_string));
+        }
         if !prompt {
             return;
         }
-        if let Some(parent_id) = parent_id {
-            self.prompt_parents.insert(parent_id.to_string());
-        }
+        let parents = hangs_off(parent_id.as_deref(), &self.start_hooks);
+        self.prompt_parents.extend(parents.iter().cloned());
         if let Some(cutoff) = self.pending.as_ref() {
             if !self.pending_retired && cutoff.pending_from.is_some_and(|from| line_offset >= from)
             {
                 self.pending_retired = true;
-                if parent_id.as_deref() != cutoff.leaf.as_deref() {
+                let proven = match &cutoff.leaf {
+                    Some(leaf) => parents.contains(leaf),
+                    None => parents
+                        .iter()
+                        .all(|parent| self.start_hooks.contains_key(parent)),
+                };
+                if !proven {
                     self.pending = None;
                 }
             }
@@ -736,8 +938,15 @@ impl BoundaryScan {
         };
         let mut ids_seen = later.ids_seen;
         ids_seen.extend(self.ids_seen);
-        let mut prompt_parents = later.prompt_parents;
+        // A later prompt may hang off a start hook's row that this pass saw.
+        let mut prompt_parents: HashSet<String> = later
+            .prompt_parents
+            .iter()
+            .flat_map(|parent| hangs_off(Some(parent), &self.start_hooks))
+            .collect();
         prompt_parents.extend(self.prompt_parents);
+        let mut start_hooks = later.start_hooks;
+        start_hooks.extend(self.start_hooks);
         let mut head = self.head;
         let room = BOUNDARY_SCAN_TAIL_BYTES.saturating_sub(head.len());
         head.extend_from_slice(&later.head[..later.head.len().min(room)]);
@@ -751,6 +960,7 @@ impl BoundaryScan {
             head,
             ids_seen,
             prompt_parents,
+            start_hooks,
             marker_in_force,
             pending,
             pending_retired,
@@ -780,6 +990,10 @@ fn scan_session_chat_branch_boundary(
     end_offset: u64,
     decode: SessionChatLineDecoder,
 ) -> std::io::Result<SessionChatBranchBoundary> {
+    let slot = boundary_scan_slot(file_path);
+    let _path_guard = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut file = std::fs::File::open(file_path)?;
     let mut facts = Facts {
         known: crate::session_chat_branch_facts::take(file_path, version, decode, &mut file),
@@ -894,7 +1108,10 @@ fn scan_forward(
         let mut read = facts.reading();
         file.seek(SeekFrom::Start(scan.scanned_to))?;
         let limit = next_known.unwrap_or(stop).saturating_sub(scan.scanned_to);
-        let mut reader = BufReader::new(std::io::Read::take(file, limit));
+        let mut reader = BufReader::with_capacity(
+            crate::transcript_incremental::adaptive_buf_reader_capacity(limit),
+            std::io::Read::take(file, limit),
+        );
         let mut offset = scan.scanned_to;
         let unfinished = loop {
             let line_offset = offset;

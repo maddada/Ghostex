@@ -1343,6 +1343,11 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
 			}
 			if (ws && ws.readyState === WebSocket.OPEN) ws.send(m.d);
 			break;
+		// Input waits for a fresh picture so nobody clicks blind. A copy made while another window
+		// covers this one (which counts as hidden) has to reach the desktop all the same.
+		case 'sendCopy':
+			if (ws && ws.readyState === WebSocket.OPEN) ws.send(m.d);
+			break;
 		case 'directPacket':
 			direct.packet(m.d);
 			break;

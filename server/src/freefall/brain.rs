@@ -3,6 +3,8 @@
 //! environment (never arguments or files). One brain at a time; it is started again when the
 //! model or a key changed, and it exits with gxserver: it is started with
 //! `FREEFALL_EXIT_WITH_APP=1` and quits when its stdin, which gxserver holds, closes.
+//!
+//! CDXC:Freefall 2026-12-24 WHY: since 0.3 a brain takes Drive, confirmations and the Live model only from the app that started it, which proves a token both got at start (neither ever sends it). gxserver makes the token, gives it to the brain in its environment and to the desktop in `/api/startFreefall`'s answer, which passes it to its helper the same way. Another program on this computer that finds the port gets no session at all.
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -25,9 +27,9 @@ pub(super) const ALLOW_DRIVE_SETTING: &str = "freefallAllowDrive";
 pub(super) const TARGET_APP_SETTING: &str = "freefallTargetApp";
 pub(super) const START_IN_SETTING: &str = "freefallStartIn";
 
-const DEFAULT_MODEL: &str = "openrouter:google/gemini-3.1-flash-lite";
+const DEFAULT_MODEL: &str = "openrouter:anthropic/claude-haiku-5.5";
 const DEFAULT_DECIDER: &str = "openai:gpt-6-luna";
-const DEFAULT_LIVE_MODEL: &str = "gemini-live:gemini-4-live";
+const DEFAULT_LIVE_MODEL: &str = "gemini-live:gemini-live-1";
 /// How long a starting brain has to answer on its port.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -86,7 +88,7 @@ impl Launch {
         .to_string();
         if !valid_spec(&model) {
             return Err(format!(
-                "\"{model}\" isn't a model Freefall knows. Write it as provider:model, such as openrouter:google/gemini-3.1-flash-lite."
+                "\"{model}\" isn't a model Freefall knows. Write it as provider:model, such as openrouter:anthropic/claude-haiku-5.5."
             ));
         }
         let decider = match text(settings, DECIDER_SETTING).unwrap_or(DEFAULT_DECIDER) {
@@ -113,6 +115,21 @@ struct Running {
     launch: Launch,
     /// A fingerprint of the keys it was started with (never kept on disk).
     keys: u64,
+    owner_token: String,
+}
+
+/// A brain that answers: its address, and the token its helper proves it was started with.
+pub(super) struct Ready {
+    pub(super) url: String,
+    pub(super) owner_token: String,
+}
+
+/// 32 random bytes as hex. Never logged or kept on disk.
+fn new_owner_token() -> String {
+    use rand::Rng as _;
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
 }
 
 fn running() -> &'static Mutex<Option<Running>> {
@@ -156,7 +173,7 @@ pub(super) fn live_key_missing(paths: &GxserverPaths, launch: &Launch) -> Option
 
 /// The brain's address, starting it (or starting it again with new settings or keys) first.
 /// Blocking: waits up to `READY_TIMEOUT` for a new brain to answer.
-pub(super) fn ensure(paths: &GxserverPaths, launch: &Launch) -> Result<String, String> {
+pub(super) fn ensure(paths: &GxserverPaths, launch: &Launch) -> Result<Ready, String> {
     let (keys, problems) = keys::brain_keys(paths);
     if keys.is_empty()
         && !launch.model.starts_with("ollama:")
@@ -177,7 +194,10 @@ pub(super) fn ensure(paths: &GxserverPaths, launch: &Launch) -> Result<String, S
     if let Some(current) = slot.as_mut() {
         let alive = matches!(current.child.try_wait(), Ok(None));
         if alive && current.launch == *launch && current.keys == print {
-            return Ok(url(current.port));
+            return Ok(Ready {
+                url: url(current.port),
+                owner_token: current.owner_token.clone(),
+            });
         }
         let _ = current.child.kill();
         let _ = current.child.wait();
@@ -193,6 +213,7 @@ pub(super) fn ensure(paths: &GxserverPaths, launch: &Launch) -> Result<String, S
         .try_clone()
         .map_err(|error| format!("Couldn't open Freefall's log: {error}"))?;
     let port_text = port.to_string();
+    let owner_token = new_owner_token();
     let mut command = Command::new(install::brain_python(paths));
     command
         .args([
@@ -211,6 +232,7 @@ pub(super) fn ensure(paths: &GxserverPaths, launch: &Launch) -> Result<String, S
         .current_dir(install::brain_cwd(paths))
         .env("FREEFALL_LIVE_PROVIDER", &launch.live_model)
         .env("FREEFALL_EXIT_WITH_APP", "1")
+        .env("FREEFALL_OWNER_TOKEN", &owner_token)
         .env("PYTHONUNBUFFERED", "1")
         .env(
             "FREEFALL_APP_KEYS",
@@ -253,8 +275,12 @@ pub(super) fn ensure(paths: &GxserverPaths, launch: &Launch) -> Result<String, S
         port,
         launch: launch.clone(),
         keys: print,
+        owner_token: owner_token.clone(),
     });
-    Ok(url(port))
+    Ok(Ready {
+        url: url(port),
+        owner_token,
+    })
 }
 
 fn url(port: u16) -> String {

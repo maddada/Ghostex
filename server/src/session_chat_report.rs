@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 
-mod mask;
+pub(crate) mod mask;
 
 use mask::{report_screen, ReportMask};
 

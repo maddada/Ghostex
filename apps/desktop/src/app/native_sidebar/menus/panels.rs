@@ -2,12 +2,13 @@
 use super::*;
 use crate::app::native_sidebar::hover_actions::{SESSION_HOVER_BUTTON, SESSION_HOVER_ICON};
 use crate::app::native_sidebar::menu_state::{
-    QUICK_BUTTON_MIN_WIDTH, SIDEBAR_MENU_SEARCH_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT,
+    QUICK_BUTTON_MIN_WIDTH, SIDEBAR_MENU_FOOT_PADDING, SIDEBAR_MENU_SEARCH_HEIGHT,
+    SIDEBAR_MENU_SEPARATOR_HEIGHT, row_has_arrow, row_has_hover_pin, row_keeps_end_column,
 };
 use crate::app::window::native_modal_kit::modal_typed_filter_field;
 use gpui::FontWeight;
 use gpui::prelude::FluentBuilder;
-use gpui_component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_component::scroll::Scrollbar;
 use gpui_component::{h_flex, v_flex};
 
 /// The hover group of a menu row whose button shows while the pointer is on it.
@@ -118,21 +119,30 @@ impl GhostexGpuiApp {
             } else {
                 surface
             };
-            let search_height = panel
-                .search
-                .as_ref()
-                .map_or(0.0, |_| SIDEBAR_MENU_SEARCH_HEIGHT);
+            let head_height = panel.head_height();
             let searchable = panel.search.is_some();
+            // Under a field or icon buttons, whose wrapper draws the panel's edge and fill.
+            let under_head = head_height > 0.0;
+            // Rows marked `foot` (New Space) stand below the scrolling ones.
+            let mut foot = v_flex()
+                .flex_shrink_0()
+                .px(px(6.0 * scale))
+                .pb(px(SIDEBAR_MENU_FOOT_PADDING * scale))
+                .text_color(foreground)
+                .text_size(px(13.0 * scale));
+            let foot_height: f32 = (panel.items.iter())
+                .filter(|item| item["foot"] == true)
+                .map(|item| panel.item_height(item))
+                .sum();
             let mut content = v_flex()
                 .on_children_prepainted(measure_menu_panel(
                     view.clone(),
                     panel_index,
-                    px((12.0 + search_height) * scale + 2.0),
+                    px((12.0 + head_height + foot_height + panel.foot_padding()) * scale + 2.0),
                 ))
                 .id(format!("native-sidebar-menu-panel-{panel_index}"))
                 .map(|content| {
-                    if searchable {
-                        // Under the field, whose wrapper draws the panel's edge and fill.
+                    if under_head {
                         content.w_full().flex_1().min_h_0()
                     } else if fill_window {
                         content.w(bounds.size.width).h_full()
@@ -144,7 +154,7 @@ impl GhostexGpuiApp {
                 .track_scroll(&panel.scroll)
                 .occlude()
                 .p(px(6.0 * scale))
-                .when(!searchable, |content| {
+                .when(!under_head, |content| {
                     content
                         .rounded(px(
                             crate::app::window::native_modal_kit::UI_RADIUS_PANEL * scale
@@ -158,28 +168,40 @@ impl GhostexGpuiApp {
                 .text_size(px(13.0 * scale))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
-            let mut offset = 6.0 + search_height;
+            let mut offset = 6.0 + head_height;
             content = content.children(panel.picker.clone());
             let rows = if panel.picker.is_some() {
                 &[]
             } else {
                 panel.items.as_slice()
             };
+            let letters = panel.letters();
+            // A menu with an arrow keeps its column in every row with a key, so the keys line up;
+            // without one they end at the row's right edge.
+            let end_column = rows.iter().any(row_keeps_end_column);
             for (item_index, item) in rows.iter().enumerate() {
+                if item["tools"].is_array() {
+                    // Drawn above the rows (tools.rs); its place keeps the rows' numbers.
+                    content = content.child(div().flex_shrink_0());
+                    continue;
+                }
                 if item["separator"] == true {
-                    content = content.child(
-                        div()
-                            .h(px(13.0 * scale))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .child(
-                                div()
-                                    .h(px(1.0))
-                                    .w_full()
-                                    .bg(titlebar_popup_menu_border_color()),
-                            ),
-                    );
+                    let line = div()
+                        .h(px(13.0 * scale))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .h(px(1.0))
+                                .w_full()
+                                .bg(titlebar_popup_menu_border_color()),
+                        );
+                    if item["foot"] == true {
+                        foot = foot.child(line);
+                    } else {
+                        content = content.child(line);
+                    }
                     offset += SIDEBAR_MENU_SEPARATOR_HEIGHT;
                     continue;
                 }
@@ -239,6 +261,12 @@ impl GhostexGpuiApp {
                                         .line_height(px(14.0 * scale))
                                         .child(label),
                                 )
+                                .relative()
+                                .children(
+                                    letters
+                                        .letter(item_index, Some(button_index))
+                                        .map(|letter| menu_tile_letter(letter, foreground, scale)),
+                                )
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     cx.stop_propagation();
                                     app.activate_native_sidebar_menu_quick(
@@ -256,14 +284,18 @@ impl GhostexGpuiApp {
                     continue;
                 }
                 // An armed row asks in its own place, its icon kept (gx-core confirm_in_place.rs).
+                let letter = letters
+                    .letter(item_index, None)
+                    .filter(|_| !panel.row_confirm_is_armed(item));
                 let label = menu_text(if panel.row_confirm_is_armed(item) {
-                    ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
+                    ghostex_gx_core::confirm_in_place::question(item)
                 } else {
                     item["label"].as_str().unwrap_or_default()
                 });
-                let icon = item["icon"]
-                    .as_str()
-                    .map(|icon| gpui_sidebar_command_icon_asset_path(Some(icon)).to_string());
+                let icon = item["iconPath"].as_str().map(str::to_string).or_else(|| {
+                    (item["icon"].as_str())
+                        .map(|icon| gpui_sidebar_command_icon_asset_path(Some(icon)).to_string())
+                });
                 let icon_color = item["iconColor"]
                     .as_str()
                     .and_then(|color| u32::from_str_radix(color.trim_start_matches('#'), 16).ok())
@@ -271,7 +303,8 @@ impl GhostexGpuiApp {
                         if !light {
                             return color;
                         }
-                        if item["icon"] == "star-filled" {
+                        // The Active projects star's icon is spelled "starFilled" (gx-core).
+                        if matches!(item["icon"].as_str(), Some("star-filled" | "starFilled")) {
                             return 0xf6c944;
                         }
                         let channel =
@@ -293,6 +326,10 @@ impl GhostexGpuiApp {
                 let icon = icon.filter(|_| !badge);
                 let disabled = item["disabled"] == true;
                 let heading = item["heading"] == true;
+                // A greyed out row whose `detail` says why (`saysWhy`) keeps that line readable:
+                // only its icon and name dim.
+                let says_why = disabled && item["saysWhy"] == true;
+                let dim = if says_why { 0.42 } else { 1.0 };
                 // A menu's main action (a computer tile's Open screen, machines.rs) is filled in
                 // the menu's text colour with its words and icon in the menu's own colour.
                 let primary = item["primary"] == true;
@@ -301,8 +338,9 @@ impl GhostexGpuiApp {
                     ..background
                 };
                 let icon_color = if primary { primary_ink } else { icon_color };
+                let icon_color = icon_color.opacity(dim);
                 let selected = panel.selected == Some(item_index);
-                // CDXC:Spaces 2026-12-09 WHY: a `current` row (the Space you are in, selectors.rs)
+                // CDXC:Spaces 2026-12-09 WHY: a `current` row (the Space you are in, space_row_fit.rs)
                 // rests on the hover fill. The pointer and the keyboard cursor lay a second coat of
                 // the same wash on it, so they still show on the tinted row.
                 let current = item["current"] == true;
@@ -332,12 +370,52 @@ impl GhostexGpuiApp {
                 // that had one; the release smoke test drives Move to New Group, Ungroup, Close
                 // Group, Snooze, Park and Advanced from here. Headings stay out: they act on nothing.
                 let order_value = super::menu_state::order_menu_command(item).is_some();
-                let accessible_label = (!heading).then(|| match item["suffix"].as_str() {
-                    Some(suffix) => format!("{label} {}", menu_text(suffix)),
-                    None => label.clone(),
+                let hotkey = item["keyLabel"]
+                    .as_str()
+                    .filter(|_| !panel.row_confirm_is_armed(item));
+                let key_waits = hotkey_waits_for_pointer(hotkey);
+                let lit = selected || menu.hovered == Some((panel_index, item_index));
+                // An x (turn_off.rs) stands where the hotkey would show.
+                let row_key = if key_waits && (!lit || item.get("turnOff").is_some()) {
+                    None
+                } else {
+                    menu_row_key(letter, hotkey)
+                };
+                // A row without a key gives the arrow's column to its label.
+                let has_key = row_key.is_some();
+                let key_cell = row_key.map(|key| menu_key_cell(key, foreground, scale));
+                // Its pin shows in the key's place, so the key is drawn with it, further down. A
+                // hotkey that shows no sooner than the pin stands beside it.
+                let hover_pin = row_has_hover_pin(item);
+                let turn_off = item.get("turnOff").is_some();
+                let pin_over_key = hover_pin && !turn_off;
+                let (key_cell, key_under_pin, key_under_x) = match key_cell {
+                    key if turn_off => (None, None, key),
+                    key if hover_pin && !key_waits => (None, key, None),
+                    key => (key, None, None),
+                };
+                let ticked = item["checked"] == true && item["secondary"]["confirm"] != true;
+                let first_click_only = item["firstClickOnly"] == true;
+                let tick_before_key = ticked && has_key && !end_column && !key_waits;
+                let tick = || titlebar_svg_icon("titlebar/check.svg", 14.0 * scale, foreground);
+                let lines = item["lines"].as_array().map(|lines| {
+                    let count = |at: usize| lines.get(at).and_then(Value::as_u64).unwrap_or(0);
+                    (count(0), count(1))
                 });
-                content = content.child(
-                    h_flex()
+                let accessible_label = (!heading).then(|| {
+                    if let Some((added, removed)) = lines {
+                        return format!("{label} +{added} \u{2212}{removed}");
+                    }
+                    let why = item["detail"].as_str().filter(|_| says_why);
+                    match why
+                        .or(item["suffix"].as_str())
+                        .or(item["keyLabel"].as_str())
+                    {
+                        Some(suffix) => format!("{label} {}", menu_text(suffix)),
+                        None => label.clone(),
+                    }
+                });
+                let row = h_flex()
                         .id(format!("native-menu-item-{panel_index}-{item_index}"))
                         .when_some(accessible_label, |row, name| {
                             row.role(gpui::Role::MenuItem)
@@ -373,8 +451,13 @@ impl GhostexGpuiApp {
                                 .border_1()
                                 .border_color(gpui::Rgba { a: 0.45, ..amber })
                         })
-                        .when(!disabled && !heading, |row| row.hover(move |row| row.bg(active_fill)))
-                        .when(disabled, |row| row.opacity(0.42))
+                        .when(!disabled && !heading && !primary, |row| row.hover(move |row| row.bg(active_fill)))
+                        .when(disabled && !says_why, |row| row.opacity(0.42))
+                        .when(item["dim"] == true, |row| {
+                            row.opacity(crate::app::native_sidebar::muted::MUTED_OPACITY)
+                        })
+                        .when_some(item["fold"].as_bool(), |row, open| row.aria_expanded(open))
+                        .when(item["picks"] == true, |row| row.aria_selected(ticked))
                         .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
                         .when(primary, |row| {
                             let fill = foreground;
@@ -388,6 +471,33 @@ impl GhostexGpuiApp {
                             row.text_color(chrome_color(0xff7b72, 0xd32f2f))
                         })
                         .when_some(icon, |row, icon| {
+                            use crate::app::window::native_modal_kit::{
+                                MODAL_MONO_FONT, is_computer_asset, lettered_computer,
+                            };
+                            // A computer's icon, with its letters if it has any.
+                            if is_computer_asset(&icon) {
+                                let mark = gpui::svg()
+                                    .path(icon)
+                                    .text_color(icon_color)
+                                    .size(px(16.0 * scale))
+                                    .flex_shrink_0();
+                                return match item["iconLetters"]
+                                    .as_str()
+                                    .filter(|letters| !letters.is_empty())
+                                {
+                                    Some(letters) => row.child(
+                                        lettered_computer(
+                                            mark,
+                                            letters.to_string(),
+                                            icon_color,
+                                            MODAL_MONO_FONT,
+                                            16.0 * scale,
+                                            scale,
+                                        ),
+                                    ),
+                                    None => row.child(mark),
+                                };
+                            }
                             row.child(
                                 gpui::svg()
                                     .path(icon)
@@ -401,6 +511,7 @@ impl GhostexGpuiApp {
                                 gpui::img(image)
                                     .size(px(16.0 * scale))
                                     .flex_shrink_0()
+                                    .opacity(dim)
                                     // A Space logo keeps its tile's rounded corners (selectors.rs).
                                     .when(item["imageRounded"] == true, |image| {
                                         image.rounded(px(3.0 * scale))
@@ -426,6 +537,7 @@ impl GhostexGpuiApp {
                                     h_flex()
                                         .min_w_0()
                                         .overflow_hidden()
+                                        .opacity(dim)
                                         .when(order_value, |row| row.w_full().justify_between())
                                         .gap(px(4.0 * scale))
                                         .child(
@@ -441,7 +553,7 @@ impl GhostexGpuiApp {
                                                 })
                                                 .child(label),
                                         )
-                                        // A row's small chip ("New" on Import Chats...), in the
+                                        // A row's small chip ("main" on a project's main folder), in the
                                         // onboarding New chip's look: neutral, never a colour.
                                         .when_some(item["tag"].as_str(), |row, tag| {
                                             let light = crate::app::helpers::chrome_palette::chrome_uses_light_appearance();
@@ -465,6 +577,11 @@ impl GhostexGpuiApp {
                                                     .text_size(px(11.0 * scale))
                                                     .child(ghostex_i18n::tr(tag).to_owned()),
                                             )
+                                        })
+                                        // The computer of a project its name alone doesn't tell apart.
+                                        .when_some(item["computer"].as_str(), |row, machine| {
+                                            let icon = crate::app::gx_chat::session_directory::machine_icon(machine);
+                                            row.child(icon.element(13.0 * scale, scale, icon_color.into()))
                                         })
                                         .when_some(item["suffix"].as_str(), |row, suffix| {
                                             row.child(
@@ -504,6 +621,15 @@ impl GhostexGpuiApp {
                                     },
                                 ),
                         )
+                        // Commit's lines added and removed.
+                        .children(lines.and_then(|(added, removed)| {
+                            use crate::app::native_sidebar::project_status::{
+                                commit_lines, compact_count,
+                            };
+                            commit_lines(added, removed, 12.0 * scale, compact_count)
+                        }))
+                        .when(tick_before_key, |row| row.child(tick()))
+                        .children(key_cell)
                         // A row's (i) (Remove Active projects' way back): its note as a
                         // tooltip on the icon alone, never a second line under the label.
                         .when_some(
@@ -628,7 +754,7 @@ impl GhostexGpuiApp {
                             let armed = panel.row_is_armed(item);
                             // A button only the row under the pointer or the keyboard shows (the
                             // rail's ⋯ menu pins an unpinned row with it, app/sidebar_rail/menu.rs).
-                            let hover_only = secondary["hoverOnly"] == true && !selected;
+                            let hover_only = hover_pin && !selected;
                             // Painted over its column rather than added and removed, so no row
                             // changes size as it appears.
                             let revealed = !confirm || armed || selected || row_menu_open;
@@ -640,104 +766,153 @@ impl GhostexGpuiApp {
                                     .items_center()
                                     .justify_center()
                             };
-                            row.child(
-                                h_flex()
-                                    .id(format!("native-menu-secondary-{panel_index}-{item_index}"))
-                                    .role(gpui::Role::Button)
-                                    .when_some(secondary["ariaLabel"].as_str(), |button, name| {
-                                        button.aria_label(if armed {
-                                            format!("Click again: {name}")
-                                        } else {
-                                            name.to_owned()
-                                        })
+                            let button = h_flex()
+                                .id(format!("native-menu-secondary-{panel_index}-{item_index}"))
+                                .role(gpui::Role::Button)
+                                .when_some(secondary["ariaLabel"].as_str(), |button, name| {
+                                    button.aria_label(if armed {
+                                        format!("Click again: {name}")
+                                    } else {
+                                        name.to_owned()
                                     })
-                                    .relative()
-                                    .flex_shrink_0()
-                                    .rounded(px(4.0 * scale))
-                                    .hover(|button| button.bg(hover))
-                                    .map(|button| {
-                                        // A two-click button is a session row's hover button, its
-                                        // icon centred on the tick's column: half the difference
-                                        // between it and the 14px tick hangs past the row's padding.
-                                        if confirm {
-                                            button
-                                                .size(px(SESSION_HOVER_BUTTON * scale))
-                                                .justify_center()
-                                                .mr(px((14.0 - SESSION_HOVER_BUTTON) / 2.0 * scale))
-                                        } else {
-                                            button.h(px(28.0 * scale))
-                                        }
-                                    })
-                                    // An icon-only button (the workspace menu's new-window button)
-                                    // is a square whose icon centre lines up with the checkmark
-                                    // other rows show at the same right edge (14px wide, flush).
-                                    .when(icon_only && !confirm, |button| {
+                                })
+                                .map(|button| {
+                                    // Over the key it stands in for, its icon ending where the
+                                    // key does.
+                                    if pin_over_key {
+                                        button.absolute().right_0()
+                                    } else {
+                                        button.relative()
+                                    }
+                                })
+                                .flex_shrink_0()
+                                .rounded(px(4.0 * scale))
+                                .hover(move |button| {
+                                    button.bg(if armed { gpui::rgb(0xdc2626).into() } else { hover })
+                                })
+                                .map(|button| {
+                                    // A two-click button is a session row's hover button, its
+                                    // icon centred on the tick's column: half the difference
+                                    // between it and the 14px tick hangs past the row's padding.
+                                    if confirm {
                                         button
-                                            .w(px(22.0 * scale))
+                                            .size(px(SESSION_HOVER_BUTTON * scale))
                                             .justify_center()
-                                            .mr(px(-4.0 * scale))
-                                    })
-                                    .when(!icon_only, |button| {
-                                        button.px(px(5.0 * scale)).gap(px(3.0 * scale))
-                                    })
-                                    .when(armed, |button| {
-                                        let red = gpui::rgb(0xdc2626);
-                                        button.bg(red).hover(move |button| button.bg(red))
-                                    })
-                                    .map(|button| {
-                                        let icon_size =
-                                            if confirm { SESSION_HOVER_ICON } else { 14.0 };
-                                        let icon =
-                                            gpui::svg().path(icon_path).size(px(icon_size * scale));
-                                        if confirm {
-                                            button
-                                                .when(item["checked"] == true, |button| {
-                                                    button.child(
-                                                        overlay()
-                                                            .when(revealed, |tick| {
-                                                                tick.opacity(0.0)
-                                                            })
-                                                            .group_hover(MENU_ROW_GROUP, |tick| {
-                                                                tick.opacity(0.0)
-                                                            })
-                                                            .child(titlebar_svg_icon(
-                                                                "titlebar/check.svg",
-                                                                14.0 * scale,
-                                                                foreground,
-                                                            )),
-                                                    )
-                                                })
-                                                .child(
+                                            .mr(px((14.0 - SESSION_HOVER_BUTTON) / 2.0 * scale))
+                                    } else {
+                                        button.h(px(28.0 * scale))
+                                    }
+                                })
+                                // An icon-only button (the workspace menu's new-window button)
+                                // is a square whose icon centre lines up with the checkmark
+                                // other rows show at the same right edge (14px wide, flush).
+                                .when(icon_only && !confirm, |button| {
+                                    button
+                                        .w(px(22.0 * scale))
+                                        .justify_center()
+                                        .mr(px(-4.0 * scale))
+                                })
+                                .when(!icon_only, |button| {
+                                    button.px(px(5.0 * scale)).gap(px(3.0 * scale))
+                                })
+                                .when(armed, |button| button.bg(gpui::rgb(0xdc2626)))
+                                .map(|button| {
+                                    let icon_size =
+                                        if confirm { SESSION_HOVER_ICON } else { 14.0 };
+                                    let icon =
+                                        gpui::svg().path(icon_path).size(px(icon_size * scale));
+                                    if confirm {
+                                        button
+                                            .when(item["checked"] == true, |button| {
+                                                button.child(
                                                     overlay()
-                                                        .when(!revealed, |mark| mark.opacity(0.0))
-                                                        .group_hover(MENU_ROW_GROUP, |mark| {
-                                                            mark.opacity(1.0)
+                                                        .when(revealed, |tick| {
+                                                            tick.opacity(0.0)
                                                         })
-                                                        .child(icon.text_color(if armed {
-                                                            gpui::white()
-                                                        } else {
-                                                            foreground.opacity(0.55)
-                                                        })),
+                                                        .group_hover(MENU_ROW_GROUP, |tick| {
+                                                            tick.opacity(0.0)
+                                                        })
+                                                        .child(titlebar_svg_icon(
+                                                            "titlebar/check.svg",
+                                                            14.0 * scale,
+                                                            foreground,
+                                                        )),
                                                 )
-                                        } else {
-                                            button.child(icon.text_color(foreground))
-                                        }
+                                            })
+                                            .child(
+                                                overlay()
+                                                    .when(!revealed, |mark| mark.opacity(0.0))
+                                                    .group_hover(MENU_ROW_GROUP, |mark| {
+                                                        mark.opacity(1.0)
+                                                    })
+                                                    .child(icon.text_color(if armed {
+                                                        gpui::white()
+                                                    } else {
+                                                        foreground.opacity(0.55)
+                                                    })),
+                                            )
+                                    } else {
+                                        button.child(icon.text_color(foreground))
+                                    }
+                                })
+                                .when(!icon_only, |button| button.child(label))
+                                .when(hover_only, |button| {
+                                    button.opacity(0.0).group_hover(MENU_ROW_GROUP, |button| {
+                                        button.opacity(1.0)
                                     })
-                                    .when(!icon_only, |button| button.child(label))
-                                    .when(hover_only, |button| {
-                                        button.opacity(0.0).group_hover(MENU_ROW_GROUP, |button| {
-                                            button.opacity(1.0)
-                                        })
-                                    })
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        cx.stop_propagation();
-                                        app.activate_native_sidebar_menu_secondary(
-                                            panel_index,
-                                            item_index,
-                                            cx,
-                                        );
-                                    })),
-                            )
+                                })
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.activate_native_sidebar_menu_secondary(
+                                        panel_index,
+                                        item_index,
+                                        cx,
+                                    );
+                                }));
+                            if pin_over_key {
+                                row.child(
+                                    menu_key_under_pin(
+                                        key_under_pin,
+                                        14.0 * scale,
+                                        selected,
+                                        Some(MENU_ROW_GROUP),
+                                    )
+                                    .h(px(28.0 * scale))
+                                    .child(button),
+                                )
+                            } else {
+                                row.child(button)
+                            }
+                        })
+                        // Its x (turn_off.rs) stands in the key's place, right of its pin.
+                        .when(turn_off, |row| {
+                            let lit = selected || row_menu_open;
+                            row.group(MENU_ROW_GROUP)
+                                .child(
+                                    menu_key_under_pin(
+                                        key_under_x,
+                                        14.0 * scale,
+                                        lit || panel.turn_off_is_armed(item),
+                                        Some(MENU_ROW_GROUP),
+                                    )
+                                    .h(px(28.0 * scale))
+                                    .child(self.native_sidebar_menu_turn_off_button(
+                                        (panel_index, item_index),
+                                        item,
+                                        lit,
+                                        panel.turn_off_is_armed(item),
+                                        MENU_ROW_GROUP,
+                                        foreground,
+                                        hover,
+                                        scale,
+                                        cx,
+                                    )),
+                                )
+                                .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                                    if !*hovered {
+                                        app.disarm_native_sidebar_menu_row(panel_index, None, cx);
+                                    }
+                                }))
                         })
                         // A button that takes two clicks stands down as the pointer leaves, and
                         // shows while the pointer is on its row.
@@ -754,33 +929,95 @@ impl GhostexGpuiApp {
                         .when(confirm, |row| {
                             row.group(MENU_ROW_GROUP).on_hover(cx.listener(
                                 move |app, hovered: &bool, _, cx| {
+                                    app.set_native_sidebar_menu_hovered_row(
+                                        (panel_index, item_index),
+                                        *hovered,
+                                        cx,
+                                    );
                                     if !*hovered {
                                         app.disarm_native_sidebar_menu_row(panel_index, None, cx);
                                     }
                                 },
                             ))
                         })
-                        .when(item["checked"] == true && !confirm, |row| {
+                        // What a pick does, beside the menu while the pointer rests on the row.
+                        .when_some(
+                            item["tooltip"].as_str().filter(|_| !confirm).map(menu_text),
+                            |row, hint| {
+                                self.native_sidebar_menu_row_hint(
+                                    row,
+                                    (panel_index, item_index),
+                                    hint,
+                                    px(0.0),
+                                    cx,
+                                )
+                            },
+                        )
+                        .when(
+                            key_waits && !confirm && !turn_off && !item["tooltip"].is_string(),
+                            |row| {
+                                row.on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                                    app.set_native_sidebar_menu_hovered_row(
+                                        (panel_index, item_index),
+                                        *hovered,
+                                        cx,
+                                    );
+                                }))
+                            },
+                        )
+                        .when_some(item.get("only"), |row, only| {
+                            let button = self.native_sidebar_menu_only_button(
+                                (panel_index, item_index),
+                                only,
+                                selected,
+                                MENU_ROW_GROUP,
+                                hover,
+                                scale,
+                                cx,
+                            );
+                            row.group(MENU_ROW_GROUP).children(button)
+                        })
+                        .when(ticked && !tick_before_key, |row| row.child(tick()))
+                        // The room its tick takes, so its Only stands where every row's does.
+                        .when(item["picks"] == true && !ticked, |row| {
+                            row.child(div().flex_none().w(px(14.0 * scale)))
+                        })
+                        .when_some(item["fold"].as_bool(), |row, open| {
+                            let chevron = if open {
+                                "titlebar/chevron-down.svg"
+                            } else {
+                                "titlebar/chevron-right.svg"
+                            };
+                            row.child(titlebar_svg_icon(chevron, 14.0 * scale, foreground))
+                        })
+                        .when(row_has_arrow(item), |row| {
                             row.child(titlebar_svg_icon(
-                                "titlebar/check.svg",
+                                "titlebar/chevron-right.svg",
                                 14.0 * scale,
                                 foreground,
                             ))
                         })
                         .when(
-                            item.get("children").is_some()
-                                || item["command"]["type"] == "sessionAccounts"
-                                    && item["command"]["action"] == "load",
-                            |row| {
-                                row.child(titlebar_svg_icon(
-                                    "titlebar/chevron-right.svg",
-                                    14.0 * scale,
-                                    foreground,
-                                ))
-                            },
+                            end_column
+                                && !heading
+                                && !row_has_arrow(item)
+                                && has_key
+                                && !key_waits
+                                && item["checked"] != true
+                                && (hover_pin || item.get("secondary").is_none()),
+                            |row| row.child(div().flex_none().w(px(14.0 * scale))),
                         )
-                        .on_click(cx.listener(move |app, _, window, cx| {
+                        .on_click(cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
                             cx.stop_propagation();
+                            // Its first click puts another row under the pointer.
+                            if first_click_only && event.click_count() > 1 {
+                                return;
+                            }
+                            if first_click_only {
+                                // Its hint goes with it.
+                                let at = (panel_index, item_index);
+                                app.leave_native_sidebar_menu_row_hint(at, window, cx);
+                            }
                             app.activate_native_sidebar_menu_item(
                                 panel_index,
                                 item_index,
@@ -789,13 +1026,28 @@ impl GhostexGpuiApp {
                                 window,
                                 cx,
                             );
-                        })),
-                );
+                        }));
+                if item["foot"] == true {
+                    foot = foot.child(row);
+                } else {
+                    content = content.child(self.native_space_menu_row(
+                        row,
+                        panel_index,
+                        panel,
+                        item,
+                        scale,
+                        cx,
+                    ));
+                }
                 offset += row_height;
             }
-            // The bar shows only while the rows scroll, like the agent picker's (new_thread_picker.rs).
+            if searchable {
+                content = self.native_space_menu_list(content, panel_index, scale, cx);
+            }
+            let tools =
+                self.native_sidebar_menu_tools(panel_index, panel, foreground, hover, scale, cx);
             let scrollbar = Scrollbar::vertical(&panel.scroll)
-                .mode(ScrollbarMode::Scrolling)
+                .mode(panel.scrollbar_mode(bounds.size, scale))
                 .thickness(px(crate::app::consts::TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH));
             layers = layers.child(
                 div()
@@ -803,8 +1055,8 @@ impl GhostexGpuiApp {
                     .left(relative.x)
                     .top(relative.y)
                     .when(fill_window, |panel| panel.size_full())
-                    .map(|layer| match &panel.search {
-                        Some(search) => layer.child(
+                    .map(|layer| match under_head {
+                        true => layer.child(
                             v_flex()
                                 .id(format!("native-sidebar-menu-search-{panel_index}"))
                                 .w(bounds.size.width)
@@ -827,13 +1079,23 @@ impl GhostexGpuiApp {
                                 .children(backdrop)
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                                .child(
-                                    div()
+                                .children(panel.search.as_ref().map(|search| {
+                                    h_flex()
                                         .h(px(SIDEBAR_MENU_SEARCH_HEIGHT * scale))
                                         .flex_shrink_0()
+                                        .gap(px(4.0 * scale))
                                         .px(px(6.0 * scale))
                                         .pt(px(6.0 * scale))
                                         .pb(px(2.0 * scale))
+                                        .children(panel.is_search_page().then(|| {
+                                            self.native_sidebar_menu_page_back(
+                                                panel_index,
+                                                foreground,
+                                                hover,
+                                                scale,
+                                                cx,
+                                            )
+                                        }))
                                         .child(
                                             modal_typed_filter_field(
                                                 light,
@@ -845,10 +1107,13 @@ impl GhostexGpuiApp {
                                                 14.0 * scale,
                                                 16.0 * scale,
                                             )
+                                            .flex_1()
+                                            .min_w_0()
                                             .h(px(32.0 * scale))
                                             .text_size(px(13.0 * scale)),
-                                        ),
-                                )
+                                        )
+                                }))
+                                .children(tools)
                                 .child(
                                     div()
                                         .relative()
@@ -858,9 +1123,10 @@ impl GhostexGpuiApp {
                                         .min_h_0()
                                         .child(content)
                                         .child(scrollbar),
-                                ),
+                                )
+                                .when(foot_height > 0.0, |column| column.child(foot)),
                         ),
-                        None => layer.children(backdrop).child(content).child(scrollbar),
+                        false => layer.children(backdrop).child(content).child(scrollbar),
                     }),
             );
         }

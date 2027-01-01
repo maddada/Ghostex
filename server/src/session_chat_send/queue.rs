@@ -45,6 +45,9 @@ pub enum SessionChatSendFailure {
     /// raised) and typed nothing into it (session_chat_send/guarded_write.rs). Callers map it to
     /// `promptWaiting`: the message waits for the answer, which is no missing input box.
     PromptWaiting,
+    /// `GuardShellPrompt` found the terminal busy, so nothing was typed. `NotAttempted` can't say
+    /// that: it also stands for a worker that stopped halfway.
+    TerminalBusy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -225,6 +228,7 @@ pub(crate) fn enqueue_session_write_sequence_with_completion(
 /// sends, but resolves only after every preservation/write step has completed.
 /// Chat message HTTP calls use this so the composer is cleared only after the
 /// terminal draft is safe and the new prompt was actually submitted.
+#[crate::one_copy]
 pub async fn execute_session_chat_send(
     project_id: &str,
     session_id: &str,

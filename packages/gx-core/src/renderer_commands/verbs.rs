@@ -40,61 +40,38 @@ use crate::workspace_groups::{SessionGroupOp, SessionGroupRequest};
 /// was removed on 2026-11-28 (user: "take it out no need anymore").
 /// SEE-ALSO: apps/desktop/src/app/native_mode_intro.rs (`open_native_mode_intro_preview`),
 /// server/src/ghostex_cli/debug.rs.
-pub const DEBUG_SHOW_MODALS: [&str; 3] =
-    ["native-mode-intro", "coordinators-v2-intro", "ghostex-way"];
-
-/// The tabs `ghostex settings open --tab` may name: every `SettingsTabId` id
-/// (apps/desktop/src/app/window/settings_modal/model.rs) plus the old ids it still opens
-/// (`settings`, `interface`, `voice`). The `ghostex` CLI checks `--tab` against this same list
-/// (server/src/ghostex_cli/settings.rs) before the desktop app checks it again.
-pub const SETTINGS_MODAL_TABS: [&str; 46] = [
-    "settings",
-    "updates",
-    "experience",
-    "chat",
-    "sidebar",
-    "terminal",
-    "notifications",
-    "tools",
-    "browser",
-    "system",
-    "theme",
-    "interface",
-    "textFonts",
-    "sizeZoom",
-    "windowLayout",
-    "broadcastMode",
-    "integrations",
-    "browserUse",
-    "computerUse",
-    "grokBot",
-    "voiceAgent",
-    "voice",
-    "dictation",
-    "connectors",
-    "collab",
-    "sharing",
-    "workspaces",
-    "cloudBoxes",
-    "extensions",
-    "osIntegration",
-    "remote",
-    "sync",
-    "projects",
-    "agents",
-    "accounts",
-    "coordinators",
-    "autopilot",
-    "boosts",
-    "secrets",
-    "security",
-    "actions",
-    "openTargets",
-    "beads",
-    "hotkeys",
-    "debugging",
-    "about",
+pub const DEBUG_SHOW_MODALS: [&str; 4] = [
+    "native-mode-intro",
+    "coordinators-v2-intro",
+    "ghostex-way",
+    "flow-hello",
 ];
+
+/// The pages of the app `ghostex open-page <page>` may open, by the word the command takes, with
+/// what the user calls each. Settings and the docs have their own commands.
+pub const APP_PAGES: [(&str, &str); 16] = [
+    ("usage", "Usage"),
+    ("notifications", "Notifications"),
+    ("inbox", "the Inbox"),
+    ("control-panel", "the Control panel"),
+    ("agents-hub", "Agents Hub"),
+    ("automations", "All Automations"),
+    ("storage", "Storage"),
+    ("library", "the Library"),
+    ("media", "Media Gen"),
+    ("achievements", "Achievements"),
+    ("live-pages", "the Live pages"),
+    ("devices", "Devices"),
+    ("theme", "Theme"),
+    ("commands", "Commands"),
+    ("gbots", "GBots"),
+    ("ask-ghostex", "Ask Ghostex AI"),
+];
+
+/// Whether `ghostex open-page <page>` offers `page` in this version.
+pub fn app_page_ready(page: &str) -> bool {
+    page != "automations" || crate::sidebar_rail::rail_item_ready("allAutomations")
+}
 
 const RENAME_TITLE_MAX_UTF16: usize = 120;
 const OPEN_BROWSER_URL_MAX_UTF16: usize = 16 * 1024;
@@ -106,6 +83,8 @@ const SETTINGS_PATCH_MAX_HOTKEYS: usize = 512;
 const SETTINGS_PATCH_MAX_AGENT_OVERRIDES: usize = 256;
 /// The longest list setting a patch carries (`unifiedProjectOrder`, `sidebarSessionTagListItems`).
 const SETTINGS_PATCH_MAX_LIST_ITEMS: usize = 1024;
+/// Maximum number of saved looks in `savedThemes` (`ghostex theme save` and Appearance sync).
+const SETTINGS_PATCH_MAX_SAVED_THEMES: usize = 256;
 
 /// What `/api/appUpdate*` asks this computer's app updater (server/src/app_update/).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,8 +93,12 @@ pub enum AppUpdateOp {
     Status,
     /// Look for an update now.
     Check,
-    /// Download and install the update without asking, then restart.
-    Install,
+    /// Download and install the update without asking, then restart. When `auto` is true,
+    /// the app holds right before restarting so gxserver can re-check that nobody came back
+    /// during the download.
+    Install { auto: bool },
+    /// Open the update window, for somebody at this computer.
+    Show,
 }
 
 pub use ghostex_gx_protocol::freefall::FreefallCommandOp;
@@ -167,6 +150,17 @@ pub enum RendererVerb {
         route: Option<String>,
         section: Option<String>,
     },
+    /// `openPage` (`ghostex open-page`, and its toast's Open): one of [`APP_PAGES`]. The Control
+    /// panel is one coordinator's, named by its project and session.
+    OpenPage {
+        page: &'static str,
+        coordinator: Option<(String, String)>,
+    },
+    /// `reconnectComputer`, sent only by gxserver's own `/api/agentControls`: connect again to the
+    /// saved computer with this name or server id.
+    ReconnectComputer {
+        computer: String,
+    },
     /// `readFocusedSession`: the session the window shows focused, and every one on screen (the
     /// voice agent's "this session", server/src/voice_agent/screen.rs).
     ReadFocusedSession,
@@ -191,6 +185,8 @@ pub enum RendererVerb {
         easy_connect_address: String,
         ssh_user: String,
         ssh_port: u16,
+        /// The id of the pairing key that computer asked with.
+        asking_key: Option<String>,
     },
     /// `ghostex settings open`.
     OpenSettings {
@@ -261,10 +257,23 @@ pub enum RendererVerb {
     OpenExtensionView {
         extension_id: String,
         project_id: String,
+        /// The chat it opens beside in Ghostex Flow.
+        session_id: Option<String>,
         mode: ExtensionViewOpenMode,
         /// Bring the project on screen when it is not (the user asked, or clicked Open).
         switch_project: bool,
+        /// Who opens it without a click of the user's, which a toast then says.
+        asked_by: Option<ExtensionViewAskedBy>,
     },
+}
+
+/// Who opens a view without a click of the user's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExtensionViewAskedBy {
+    /// An agent, by its chat's title when it has one.
+    Agent(Option<String>),
+    /// The extension's own server.
+    Extension,
 }
 
 /// How `openExtensionView` opens the view (server/src/extensions/open_view.rs `OpenViewMode`).
@@ -382,6 +391,21 @@ pub fn plan_renderer_command(
             }
             Ok(RendererVerb::OpenDocs { route, section })
         }
+        "openPage" => {
+            let wanted = trimmed(payload, "page").ok_or(RendererCommandError::Failed)?;
+            let (page, _) = APP_PAGES
+                .iter()
+                .find(|(id, _)| *id == wanted)
+                .ok_or(RendererCommandError::Failed)?;
+            let coordinator = trimmed(payload, "projectId").zip(trimmed(payload, "sessionId"));
+            if *page == "control-panel" && coordinator.is_none() {
+                return Err(RendererCommandError::Failed);
+            }
+            Ok(RendererVerb::OpenPage { page, coordinator })
+        }
+        "reconnectComputer" => trimmed(payload, "computer")
+            .map(|computer| RendererVerb::ReconnectComputer { computer })
+            .ok_or(RendererCommandError::Failed),
         "readFocusedSession" => Ok(RendererVerb::ReadFocusedSession),
         "updateSettingsPatch" => settings_patch(payload),
         "addRemoteMachine" => {
@@ -401,6 +425,7 @@ pub fn plan_renderer_command(
                         easy_connect_address,
                         ssh_user,
                         ssh_port: port,
+                        asking_key: trimmed(payload, "askingKey"),
                     })
                 }
                 _ => Err(RendererCommandError::Unsupported),
@@ -408,7 +433,7 @@ pub fn plan_renderer_command(
         }
         "openSettings" => {
             let tab = trimmed(payload, "tab").unwrap_or_else(|| "settings".to_string());
-            if !SETTINGS_MODAL_TABS.contains(&tab.as_str()) {
+            if ghostex_settings_catalog::settings_page(&tab).is_none() {
                 return Err(RendererCommandError::InvalidSettingsTab);
             }
             let search_query = string(payload, "searchQuery")
@@ -482,7 +507,10 @@ pub fn plan_renderer_command(
         "appUpdate" => match trimmed(payload, "op").as_deref() {
             Some("status") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Status)),
             Some("check") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Check)),
-            Some("install") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Install)),
+            Some("install") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Install {
+                auto: payload.get("auto").and_then(Value::as_bool) == Some(true),
+            })),
+            Some("show") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Show)),
             _ => Err(RendererCommandError::Unsupported),
         },
         "freefallCommand" => freefall_command(payload),
@@ -505,8 +533,17 @@ pub fn plan_renderer_command(
             Ok(RendererVerb::OpenExtensionView {
                 extension_id,
                 project_id,
+                session_id: trimmed(payload, "sessionId"),
                 mode,
                 switch_project: payload.get("switchProject").and_then(Value::as_bool) == Some(true),
+                asked_by: match string(payload, "askedBy") {
+                    Some("agent") => Some(ExtensionViewAskedBy::Agent(trimmed(
+                        payload,
+                        "askedByTitle",
+                    ))),
+                    Some("extension") => Some(ExtensionViewAskedBy::Extension),
+                    _ => None,
+                },
             })
         }
         _ => Err(RendererCommandError::Unsupported),
@@ -611,8 +648,8 @@ fn settings_patch(payload: &Value) -> Result<RendererVerb, RendererCommandError>
 }
 
 /// A value `updateSettingsPatch` takes for `key`: a boolean, string or finite number, the
-/// `hotkeys` / `themeRoles` / per-agent override maps, or one of the sidebar's two lists.
-/// Settings sync carries only these (gx-core settings_sync/settings_keys.rs).
+/// `hotkeys` / `themeRoles` / per-agent override maps, `savedThemes`, or one of the sidebar's
+/// two lists. Settings sync carries only these (gx-core settings_sync/settings_keys.rs).
 pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
     match value {
         // The Claude and Codex sign-ins choice, saved whole by the phone and carried by sync: `{}`
@@ -623,6 +660,13 @@ pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
             matches!(value, Value::Object(choice) if sign_ins_choice_allowed(choice))
         }
         _ if key == "readChatsOutsideGhostex" => value.is_boolean(),
+        // Saved looks (`ghostex theme save` and Appearance sync): `[{ id, name, savedAt, settings }]`.
+        _ if key == "savedThemes" => matches!(
+            value,
+            Value::Array(themes)
+                if themes.len() <= SETTINGS_PATCH_MAX_SAVED_THEMES
+                    && themes.iter().all(saved_theme_entry_allowed)
+        ),
         Value::Bool(_) | Value::String(_) => true,
         Value::Number(number) => number.as_f64().is_some_and(f64::is_finite),
         Value::Object(hotkeys) if key == "hotkeys" => {
@@ -674,6 +718,53 @@ pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// One saved look in `savedThemes`: `{ id, name, savedAt, settings }`, matching
+/// `apps/desktop/src/app/window/settings_modal/tabs/theme/user_themes.rs` and
+/// `server/src/theme/endpoint.rs`.
+fn saved_theme_entry_allowed(entry: &Value) -> bool {
+    let Some(object) = entry.as_object() else {
+        return false;
+    };
+    if !object
+        .keys()
+        .all(|field| matches!(field.as_str(), "id" | "name" | "savedAt" | "settings"))
+    {
+        return false;
+    }
+    let Some(id) = object.get("id").and_then(Value::as_str) else {
+        return false;
+    };
+    if id.trim().is_empty() || id.len() > 200 {
+        return false;
+    }
+    if object
+        .get("name")
+        .is_some_and(|value| value.as_str().is_none_or(|name| name.len() > 200))
+    {
+        return false;
+    }
+    if object
+        .get("savedAt")
+        .is_some_and(|value| value.as_str().is_none_or(|ts| ts.len() > 100))
+    {
+        return false;
+    }
+    let Some(settings) = object.get("settings").and_then(Value::as_object) else {
+        return false;
+    };
+    if settings.len() > 200 {
+        return false;
+    }
+    settings.iter().all(|(key, value)| match value {
+        Value::Bool(_) | Value::String(_) => true,
+        Value::Number(number) => number.as_f64().is_some_and(f64::is_finite),
+        Value::Object(_) if key == ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING => {
+            ghostex_settings_catalog::theme_roles::theme_roles_value_allowed(value)
+        }
+        _ => false,
+    })
 }
 
 /// `agentSignIns`: empty, or `choice` (`allow` / `deny`) with an optional short `computer` and
@@ -829,5 +920,50 @@ mod tests {
             .err(),
             Some(RendererCommandError::NoMatchingProject)
         );
+    }
+
+    #[test]
+    fn settings_patch_accepts_saved_themes_and_rejects_malformed_entries() {
+        let valid = json!({
+            "patch": {
+                "savedThemes": [
+                    {
+                        "id": "theme-1735300000000",
+                        "name": "Midnight Lake",
+                        "savedAt": "2026-12-27T12:00:00Z",
+                        "settings": {
+                            "sidebarTheme": "dark-2",
+                            "darkThemePreset": "ocean",
+                            "windowArtDim": 25,
+                            "windowArtMonochrome": false,
+                            "themeRoles": {
+                                "dark": { "accent": "#7dd3fc" }
+                            }
+                        }
+                    }
+                ]
+            },
+            "source": "cli:theme"
+        });
+        assert!(matches!(
+            plan_renderer_command(&Core::new(), "updateSettingsPatch", &valid),
+            Ok(RendererVerb::UpdateSettingsPatch { .. })
+        ));
+        assert!(settings_patch_value_allowed("savedThemes", &json!([])));
+
+        for invalid in [
+            json!("not-an-array"),
+            json!([{"name": "Missing id", "settings": {}}]),
+            json!([{"id": "   ", "name": "Blank id", "settings": {}}]),
+            json!([{"id": "t1", "name": "Missing settings"}]),
+            json!([{"id": "t1", "name": "Extra", "settings": {}, "unexpected": true}]),
+            json!([{"id": "t1", "name": "Nested array", "settings": {"savedThemes": []}}]),
+            json!([{"id": "t1", "name": "Bad role", "settings": {"themeRoles": {"invalid": {}}}}]),
+        ] {
+            assert!(
+                !settings_patch_value_allowed("savedThemes", &invalid),
+                "should reject malformed savedThemes: {invalid}"
+            );
+        }
     }
 }

@@ -59,9 +59,56 @@ fn read_stored(db: &Connection) -> HashMap<Pair, Pair> {
 /// Reads the recorded moves into memory; at gxserver start.
 pub(crate) fn load(db: &Connection) {
     let stored = read_stored(db);
-    if let Ok(mut moves) = moves().write() {
-        *moves = stored;
+    let changed = match moves().write() {
+        Ok(mut moves) if *moves != stored => {
+            *moves = stored;
+            true
+        }
+        _ => false,
+    };
+    if changed {
+        crate::visual_pages::note_page_owners_moved();
     }
+}
+
+static OWN_SERVER_ID: OnceLock<String> = OnceLock::new();
+
+/// [`load`] before anything serves, with the id this gxserver's own refs start with.
+pub(crate) fn load_at_start(db: &Connection, server_id: &str) {
+    let _ = OWN_SERVER_ID.set(server_id.to_string());
+    load(db);
+}
+
+/// Where the session a global ref of this gxserver names (`S90:P9ny1:G0ns9`) went, when it moved.
+pub(crate) fn followed_ref(session_ref: &str) -> Option<String> {
+    let moves = moves().read().ok()?;
+    if moves.is_empty() {
+        return None;
+    }
+    let mut parts = session_ref.trim().splitn(3, ':');
+    let (server, project, session) = (parts.next()?, parts.next()?, parts.next()?);
+    if OWN_SERVER_ID.get().map(String::as_str) != Some(server) {
+        return None;
+    }
+    let (to_project, to_session) = moves.get(&(project.to_string(), session.to_string()))?;
+    Some(format!("{server}:{to_project}:{to_session}"))
+}
+
+/// Whether the chat that had this address goes on at another one.
+pub(crate) fn has_moved(project_id: &str, session_id: &str) -> bool {
+    moves()
+        .read()
+        .is_ok_and(|moves| moves.contains_key(&(project_id.to_string(), session_id.to_string())))
+}
+
+/// Where the session `(project, session)` is now.
+pub(crate) fn followed_pair(project: &str, session: &str) -> (String, String) {
+    let pair = (project.to_string(), session.to_string());
+    let moved = moves()
+        .read()
+        .ok()
+        .and_then(|moves| moves.get(&pair).cloned());
+    moved.unwrap_or(pair)
 }
 
 /// Records sessions moved from project `from` to `to` (`(old session id, new session id)`), and
@@ -96,6 +143,70 @@ pub(crate) fn record(
             params![old_ref, to, new_id],
         )?;
     }
+    store(db, all)
+}
+
+/// The id `session` had in project `target` before it moved away from there. Its own ref still
+/// leads to it, so it can have it back, unless another session in any project got that id meanwhile
+/// (the phone finds a session by its id alone). Of several, `last` is the one it had most recently.
+pub(super) fn earlier_id(
+    db: &Connection,
+    session: (&str, &str),
+    target: &str,
+    last: Option<&str>,
+) -> Option<String> {
+    read_stored(db)
+        .into_iter()
+        .filter(|(from, to)| from.0 == target && (to.0.as_str(), to.1.as_str()) == session)
+        .map(|(from, _)| from.1)
+        .filter(|id| !used_by_another(db, session, id))
+        .max_by_key(|id| Some(id.as_str()) == last)
+}
+
+/// Whether a session other than `session` has this id, in any project (`idx_sessions_session_id`).
+fn used_by_another(db: &Connection, session: (&str, &str), id: &str) -> bool {
+    db.query_row(
+        "SELECT 1 FROM sessions WHERE sessionId = ?1 AND NOT (projectId = ?2 AND sessionId = ?3)",
+        params![id, session.0, session.1],
+        |_| Ok(()),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
+}
+
+/// Records that the chat `refs` named on other computers goes on here as `project_id` +
+/// `session_id` (joined_chat/computer.rs, which lists the refs on the row). A pair this gxserver
+/// has a row of its own for keeps naming that row, such as the closed one a chat left behind here
+/// before it came back: deleting it must not reach the chat.
+pub(crate) fn record_from_elsewhere(
+    db: &Connection,
+    refs: &[String],
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<()> {
+    let mut all = read_stored(db);
+    for old in refs {
+        let mut parts = old.split(':').skip(1).map(str::to_string);
+        let (Some(project), Some(session), None) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let taken = db
+            .prepare_cached("SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2")?
+            .exists([&project, &session])?;
+        if !taken {
+            all.insert(
+                (project, session),
+                (project_id.to_string(), session_id.to_string()),
+            );
+        }
+    }
+    store(db, all)
+}
+
+fn store(db: &Connection, mut all: HashMap<Pair, Pair>) -> rusqlite::Result<()> {
     // A session moved back to where it was (home_threads.rs) leaves no ref pointing at itself.
     all.retain(|from, to| from != to);
     let stored: Map<String, Value> = all

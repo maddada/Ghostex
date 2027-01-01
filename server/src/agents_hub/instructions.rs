@@ -21,7 +21,15 @@ const AGENTS_MD: &str = "AGENTS.md";
 const CLAUDE_MD: &str = "CLAUDE.md";
 /// Agents that read a folder's AGENTS.md.
 const AGENTS_MD_READERS: &[&str] = &[
-    "codex", "opencode", "cursor", "pi", "copilot", "droid", "amp", "omp",
+    "codex",
+    "antigravity",
+    "opencode",
+    "cursor",
+    "pi",
+    "copilot",
+    "droid",
+    "amp",
+    "omp",
 ];
 /// How many folder files the Hub lists, and how deep it looks without git.
 const MAX_FOLDER_FILES: usize = 200;
@@ -88,10 +96,9 @@ fn file_row(file: PathBuf, project: &Path, agents: &[HubAgent]) -> HubInstructio
 /// AGENTS.md and CLAUDE.md files in folders inside `project` (not its top folder): from git when
 /// the project is a repository (so ignored folders stay out), else a short walk.
 fn folder_files(project: &Path) -> Vec<PathBuf> {
-    let from_git = crate::platform::process::background_command("git")
-        .arg("-C")
-        .arg(project)
-        .args([
+    let from_git = crate::platform::git_program::git_command(
+        project,
+        &[
             "ls-files",
             "--cached",
             "--others",
@@ -99,10 +106,11 @@ fn folder_files(project: &Path) -> Vec<PathBuf> {
             "--",
             ":(glob)**/AGENTS.md",
             ":(glob)**/CLAUDE.md",
-        ])
-        .output()
-        .ok()
-        .filter(|output| output.status.success());
+        ],
+    )
+    .output()
+    .ok()
+    .filter(|output| output.status.success());
     let mut files: Vec<PathBuf> = match from_git {
         Some(output) => String::from_utf8_lossy(&output.stdout)
             .lines()

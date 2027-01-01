@@ -9,9 +9,11 @@
 // types). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 pub(crate) mod app_modal_bridge;
 pub(crate) mod app_update;
+pub(crate) mod app_update_question;
 pub(crate) mod attach_request;
 pub(crate) mod attach_terminal;
 pub(crate) mod chat_computers;
+mod chat_from_row;
 pub(crate) mod clone_job_and_preview;
 pub(crate) mod connected_computers;
 pub(crate) mod coordinator_catalog;

@@ -73,3 +73,22 @@ pub(super) fn chief_offer_message(apps: &str) -> String {
         "Ghostex: the user's {apps} connected in Settings > Connectors, and nobody has offered to keep an eye on their day yet. Offer it once, now, in one short question: a GBot, {BOT_NAME}, would read (never send or change) their mail and calendar, give them a daily brief here every morning at {DEFAULT_BRIEF_TIME} (Needs you, Your day, Important emails, Routines), and tell them when a meeting is about to start or an important email comes in. If they say yes, run `ghostex gbots day-watch on` (with `--brief-time HH:MM` when they name another time). If they say no, tell them they can ask you to keep an eye on their day any time, and don't offer again. Ghostex sends this once."
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_the_brief_without_what_ghostex_ai_is_told_to_do() {
+        shows(&chief_offer_message("Gmail"), "");
+        shows(
+            &chief_brief_message("Nova", "24 December", "Two mails need you.", "S1u:P1:G1"),
+            "Ghostex daily brief from Nova, for 24 December.\n\nTwo mails need you.",
+        );
+        shows(
+            &chief_heads_up_message("Nova", "Standup in 5 minutes.", "S1u:P1:G1"),
+            "Ghostex heads-up from Nova.\n\nStandup in 5 minutes.",
+        );
+    }
+}

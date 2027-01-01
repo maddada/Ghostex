@@ -76,7 +76,7 @@ const DEFINITIONS: &[Definition] = &[
     },
     Definition {
         id: "exportTranscript",
-        label: "Handoff / Export",
+        label: "Export",
         hotkey: Some("exportTranscript"),
     },
     // CDXC:Coordinators 2026-11-09 WHY: the user: "i still don't know how a user can see the
@@ -96,9 +96,10 @@ const DEFINITIONS: &[Definition] = &[
 /// CDXC:SessionChat 2026-11-12 DECISION:
 /// User, shortening the chat's More actions menu on the phone and the computer (layout A of the
 /// "phone chat menu cleanup" page, then Q2725 "Which rows should go?"): Close After Done and
-/// Handoff / Export leave the menu. Both stay where else they are (the sidebar's and the sessions
-/// list's session menu, their hotkeys, and the model menu's handoff to another agent), so they are
-/// still `DEFINITIONS` for `is_host_action`.
+/// Export leave the menu. Both stay where else they are (the sidebar's and the sessions list's
+/// session menu, and their hotkeys), so they are still `DEFINITIONS` for `is_host_action`.
+/// Called just Export since 2026-12-23 (Q2393: "just call it export and put it bit hidden in the
+/// menus"); another agent is the model picker's (`menus/chat_switch.rs`).
 const COMPOSER_MENU_EXCLUDED: &[&str] = &[
     "attachPath",
     "promptEditor",

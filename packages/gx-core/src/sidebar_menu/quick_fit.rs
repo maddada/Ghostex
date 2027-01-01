@@ -59,7 +59,9 @@ pub fn is_quick_overflow(item: &Value) -> bool {
 pub fn fit_quick_rows(items: &mut Vec<Value>, fit: usize) -> bool {
     let mut fitted = Vec::with_capacity(items.len());
     for mut item in restore_quick_rows(items) {
-        let Some(tiles) = item["quick"].as_array_mut() else {
+        // `get_mut`, not `item["quick"]`: indexing a row that has none would add a null `quick` to
+        // it, and the renderers take a row with that key for tiles (no width, skipped by the arrows).
+        let Some(tiles) = item.get_mut("quick").and_then(Value::as_array_mut) else {
             fitted.push(item);
             continue;
         };
@@ -114,4 +116,22 @@ fn restore_quick_rows(items: &[Value]) -> Vec<Value> {
         out.push(row);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fit_leaves_rows_without_tiles_as_they_were() {
+        let mut items = vec![
+            serde_json::json!({"quick": [{"label": "Rename"}, {"label": "Pin"}]}),
+            serde_json::json!({"label": "Add to Favorites"}),
+        ];
+        assert!(!fit_quick_rows(&mut items, 3));
+        assert!(items[1].get("quick").is_none());
+        assert!(fit_quick_rows(&mut items, 0));
+        assert_eq!(items.len(), 3);
+        assert!(items.iter().all(|item| item.get("quick").is_none()));
+    }
 }

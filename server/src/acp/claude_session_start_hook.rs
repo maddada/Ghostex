@@ -19,12 +19,48 @@
 
 use std::{env, io::Read, path::Path, sync::mpsc, time::Duration};
 
+use ghostex_agent_tools::session_token::{self, Held};
 use serde_json::{json, Value};
 
 use crate::constants::{GXSERVER_PROTOCOL_HEADER, GXSERVER_PROTOCOL_VERSION};
 
 pub const NATIVE_CLAUDE_SESSION_START_COMMAND: &str = "acp-claude-session-start";
 pub const READ_SESSION_START_CONTEXT_ENDPOINT: &str = "/api/readSessionStartContext";
+
+/// What a coordinator's compaction is told to keep: Claude Code adds a `PreCompact` hook's output
+/// to its instructions for the summary, its automatic compactions and Quick Compact's prepared
+/// ones included.
+///
+/// CDXC:Coordinators 2026-12-24 DECISION:
+/// User (Q2585 "Yes, automatic"): "When it compacts, Ghostex tells it to keep your instructions in your words, with the reason." A coordinator's "Codex on one computer only, because Neon isn't signed in there" had lost its reason over four summaries and come out as "use Codex". Its rules and memory notes come back by themselves (coordinators/playbook/guide_reads.rs `rules_after_compaction`), so the summary leaves them out. Codex takes no instructions for a compaction.
+/// CDXC:Coordinators 2026-12-27 DECISION:
+/// User (Q1139 RT-3 "keep-and-fix-leaks"): keep forced post-compaction injection intact, and tell
+/// `PreCompact` to drop decisions/quotes for already-finished, merged, or Memory-saved work (and
+/// standing rules, which also come back via `rules_after_compaction`) so long-running summaries do
+/// not snowball by ~700 tokens per compaction.
+pub(crate) const COORDINATOR_COMPACT_INSTRUCTIONS: &str = "This chat is a Ghostex coordinator. Keep every active instruction and decision the user gave that still holds, in the user's own words, with its date and its reason; an exception stays an exception, with the reason it was made. Drop decisions and quotes for work that is already finished, merged, or saved in Memory, and when the user changed their mind, keep only the newest. Keep every safety or security limit that is not a memory note. Leave out the coordinator playbook, how to use Ghostex's commands, and memory notes (and on Coordinator v2, standing rules): Ghostex shows the current ones again right after this.";
+
+/// Earlier wordings kept only so `without_compact_receipt` keeps stripping older transcripts cleanly.
+const LEGACY_COORDINATOR_COMPACT_INSTRUCTIONS: &[&str] = &[
+    "This chat is a Ghostex coordinator. Keep every active instruction and decision the user gave that still holds, in the user's own words, with its date and its reason; an exception stays an exception, with the reason it was made. Drop decisions and quotes for work that is already finished, merged, or saved in Memory, and when the user changed their mind, keep only the newest. Keep every safety or security limit that is not a memory note. Leave out the coordinator playbook, how to use Ghostex's commands, standing rules, and memory notes: Ghostex shows the current ones again right after this.",
+    "This chat is a Ghostex coordinator. Keep every instruction and decision the user gave that still holds, in the user's own words, with its date and its reason; an exception stays an exception, with the reason it was made. When the user changed their mind, keep only the newest. Keep every safety or security limit that is not a memory note. Leave out the coordinator playbook, how to use Ghostex's commands, and the memory notes: Ghostex shows the current ones again right after this.",
+];
+
+/// `text` without the receipt Claude Code prints for that hook under `/compact`'s output, which
+/// would show the instructions in the chat as a raw command row.
+pub(crate) fn without_compact_receipt(text: &str) -> Option<String> {
+    for needle in std::iter::once(&COORDINATOR_COMPACT_INSTRUCTIONS)
+        .chain(LEGACY_COORDINATOR_COMPACT_INSTRUCTIONS.iter())
+    {
+        if let Some(end) = text.find(needle) {
+            if let Some(start) = text[..end].rfind("PreCompact [") {
+                let rest = &text[end + needle.len()..];
+                return Some(format!("{}{rest}", &text[..start]));
+            }
+        }
+    }
+    None
+}
 
 const STDIN_READ_TIMEOUT: Duration = Duration::from_millis(1000);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -34,38 +70,55 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
 /// [`NATIVE_CLAUDE_SESSION_START_COMMAND`]; never takes commands from caller input.
 pub(crate) fn hook_settings_value() -> Option<Value> {
     let exe = env::current_exe().ok()?;
-    let command = hook_command_for_executable(&exe);
-    let timeout = if cfg!(windows) { 30 } else { 5 };
-    Some(json!({
-        "SessionStart": [
-            {
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": command,
-                        "timeout": timeout,
-                    }
-                ]
-            }
-        ]
-    }))
+    let hook = json!([{ "hooks": [hook_for_executable(&exe)] }]);
+    Some(json!({ "SessionStart": hook, "PreCompact": hook }))
 }
 
 #[cfg(not(windows))]
-fn hook_command_for_executable(executable: &Path) -> String {
+fn hook_for_executable(executable: &Path) -> Value {
     let quoted = executable.to_string_lossy().replace('\'', "'\\''");
-    format!("'{quoted}' {NATIVE_CLAUDE_SESSION_START_COMMAND}")
+    json!({
+        "type": "command",
+        "command": format!("'{quoted}' {NATIVE_CLAUDE_SESSION_START_COMMAND}"),
+        "timeout": 5,
+    })
 }
 
 #[cfg(windows)]
-fn hook_command_for_executable(executable: &Path) -> String {
-    if let Some(short) = crate::agent_hooks::windows::bare_command_path(executable) {
-        return format!("{short} {NATIVE_CLAUDE_SESSION_START_COMMAND}");
+fn hook_for_executable(executable: &Path) -> Value {
+    let plain = ghostex_paths::chat_link::plain_windows_path(executable.to_path_buf());
+    let short = crate::agent_hooks::windows::bare_command_path(&plain);
+    windows_hook(&plain, short.as_deref())
+}
+
+/// The Windows `SessionStart`/`PreCompact` hook.
+///
+/// CDXC:AgentHooks 2026-12-28 WHY (GitHub #2800):
+/// On Windows, `env::current_exe()` can carry the verbatim `\\?\` prefix (`\\?\C:\...`). Passing
+/// that prefix raw to `GetShortPathNameW` returned `//?/...`, which failed the bare-path check.
+/// Stripping it first lets the 8.3 short-path form succeed when the volume keeps short names.
+///
+/// CDXC:AgentHooks 2026-12-30 WHY:
+/// Without such a form the path may hold spaces and quotes, and Claude Code runs a hook's text in
+/// Git Bash or PowerShell, which no single quoting suits. With `args`, Claude Code (2.1.139 and
+/// newer) starts the program itself, without a shell, so the path needs no quoting. Keep this
+/// start plain: no PowerShell wrapper, hidden window or encoded command.
+#[cfg(any(windows, test))]
+fn windows_hook(executable: &Path, bare_short_path: Option<&str>) -> Value {
+    if let Some(short) = bare_short_path {
+        return json!({
+            "type": "command",
+            "command": format!("{short} {NATIVE_CLAUDE_SESSION_START_COMMAND}"),
+            "timeout": 30,
+        });
     }
-    let quoted = crate::platform::shell::powershell_single_quote(&executable.to_string_lossy());
-    format!(
-        "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"& {quoted} {NATIVE_CLAUDE_SESSION_START_COMMAND}\""
-    )
+    let plain = ghostex_paths::chat_link::plain_windows_path(executable.to_path_buf());
+    json!({
+        "type": "command",
+        "command": plain.to_string_lossy(),
+        "args": [NATIVE_CLAUDE_SESSION_START_COMMAND],
+        "timeout": 30,
+    })
 }
 
 /// Entry point for `<ghostex|gxserver> acp-claude-session-start`.
@@ -73,7 +126,19 @@ fn hook_command_for_executable(executable: &Path) -> String {
 /// `hookSpecificOutput.additionalContext`) and exits 0 so a transient gxserver hiccup never blocks
 /// Claude startup, `/compact`, or `/clear`.
 pub fn run() -> anyhow::Result<()> {
-    if let Some(context) = fetch_context_from_stdin_and_env() {
+    let payload = read_stdin_json();
+    if payload
+        .as_ref()
+        .is_some_and(|payload| payload["hook_event_name"] == "PreCompact")
+    {
+        let coordinator = env::var(crate::coordinators::COORDINATOR_ROLE_ENV)
+            .is_ok_and(|role| role == "coordinator");
+        if coordinator {
+            println!("{COORDINATOR_COMPACT_INSTRUCTIONS}");
+        }
+        return Ok(());
+    }
+    if let Some(context) = fetch_context(payload) {
         let output = json!({
             "continue": true,
             "hookSpecificOutput": {
@@ -88,14 +153,13 @@ pub fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn fetch_context_from_stdin_and_env() -> Option<String> {
+fn fetch_context(payload: Option<Value>) -> Option<String> {
     if env::var("GHOSTEX_INTERNAL_PROMPT_GENERATION").as_deref() == Ok("1")
         || env::var("GHOSTEX_INTERNAL_TITLE_GENERATION").as_deref() == Ok("1")
     {
         return None;
     }
 
-    let payload = read_stdin_json();
     let source = payload
         .as_ref()
         .and_then(|v| v.get("source"))
@@ -210,12 +274,10 @@ fn gxserver_base_url() -> String {
 }
 
 fn gxserver_bearer_token() -> Option<String> {
-    if let Some(token) = env::var(crate::security::SESSION_TOKEN_ENV)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| v.starts_with(crate::security::SESSION_TOKEN_PREFIX))
-    {
-        return Some(token);
+    match session_token::held() {
+        Held::Token { token, .. } => return Some(token),
+        Held::Ended => return None,
+        Held::None => {}
     }
     let token_path = env::var("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
         .ok()
@@ -227,4 +289,40 @@ fn gxserver_bearer_token() -> Option<String> {
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_hook_starts_ghostex_without_a_shell_when_the_path_has_no_short_form() {
+        let verbatim = Path::new(
+            r"\\?\C:\Users\Alice O'Neil\AppData\Local\Ghostex\current\resources\native\ghostex.exe",
+        );
+        assert_eq!(
+            windows_hook(verbatim, None),
+            json!({
+                "type": "command",
+                "command": r"C:\Users\Alice O'Neil\AppData\Local\Ghostex\current\resources\native\ghostex.exe",
+                "args": ["acp-claude-session-start"],
+                "timeout": 30,
+            })
+        );
+        assert_eq!(
+            windows_hook(
+                Path::new(r"\\?\UNC\fileserver\share\Ghostex\ghostex.exe"),
+                None
+            )["command"],
+            r"\\fileserver\share\Ghostex\ghostex.exe"
+        );
+        assert_eq!(
+            windows_hook(verbatim, Some("C:/Users/ALICEO~1/ghostex.exe")),
+            json!({
+                "type": "command",
+                "command": "C:/Users/ALICEO~1/ghostex.exe acp-claude-session-start",
+                "timeout": 30,
+            })
+        );
+    }
 }

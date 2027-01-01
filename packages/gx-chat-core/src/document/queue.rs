@@ -23,6 +23,9 @@ pub struct Queue {
 pub struct QueueCapabilities {
     pub supported: bool,
     pub can_queue: bool,
+    /// True when gxserver can queue a message directly as paused (Stash, Q3826), even while idle.
+    #[serde(default)]
+    pub can_stash: bool,
     pub can_edit: bool,
     pub can_remove: bool,
     pub can_reorder: bool,
@@ -36,6 +39,18 @@ pub struct QueueCapabilities {
 #[serde(rename_all = "camelCase")]
 pub struct QueuedPrompt {
     pub id: String,
+    /// What a renderer knows the row by: the same from the frame a message is queued in to its last,
+    /// while `id` changes when gxserver's row takes the place of the one drawn at Enter.
+    #[serde(default)]
+    pub key: String,
+    /// The `sendRequestId` the message was queued under, on a row gxserver took lately. Absent from
+    /// a gxserver older than it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub send_request_id: String,
+    /// gxserver has not answered for the row yet. Its buttons work all the same
+    /// (`composer/queue_early.rs`); it can't be dragged.
+    #[serde(default)]
+    pub arriving: bool,
     /// A normal send held during startup, which is drawn in the transcript rather than above the
     /// composer.
     ///
@@ -72,7 +87,8 @@ pub struct QueuedPrompt {
     /// line (`composer::queue::queue_row_more`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub more_lines: String,
-    /// The whole message the row's tooltip shows (a press on the phone), set with `more_lines`.
+    /// The whole message the row's tooltip shows (a press on the phone), set with `more_lines`, or
+    /// every title of an entry of suggestions, which needs no count beside it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub full_text: String,
     /// The queue's own copies of the message's pictures (server/src/session_chat_queue_attachments.rs).
@@ -116,6 +132,13 @@ pub struct QueuedPrompt {
     /// pause rows, this host can update one, and the row is not mid-flight.
     #[serde(default)]
     pub can_pause: bool,
+    /// What an entry of queued suggestions holds, one `{id, title, suggestionType: {id, word,
+    /// icon}, takeBack: {label, command}}` each (`extras::suggestion_queue`); empty for a message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<Value>,
+    /// What the row's Delete is called when it is not one: an entry's "Take back".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub remove_label: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }

@@ -25,6 +25,7 @@ struct Observed {
     path: PathBuf,
     modified: SystemTime,
     state: Option<TurnState>,
+    pending_event: Option<&'static str>,
 }
 
 pub(crate) fn spawn_freebuff_activity_task(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
@@ -34,7 +35,7 @@ pub(crate) fn spawn_freebuff_activity_task(state: &Arc<AppState>) -> tokio::task
         let mut observed = HashMap::new();
         loop {
             let state = state.clone();
-            observed = tokio::task::spawn_blocking(move || {
+            observed = crate::server::blocking_background(move || {
                 refresh(&state, &mut observed);
                 observed
             })
@@ -88,6 +89,7 @@ fn chat_messages_path(
 }
 
 fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
+    let _off = crate::server::mark_off_worker();
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
     };
@@ -124,10 +126,9 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
         let Ok(modified) = std::fs::metadata(&path).and_then(|metadata| metadata.modified()) else {
             continue;
         };
-        if observed
-            .get(&key)
-            .is_some_and(|seen| seen.path == path && seen.modified == modified)
-        {
+        if observed.get(&key).is_some_and(|seen| {
+            seen.pending_event.is_none() && seen.path == path && seen.modified == modified
+        }) {
             continue;
         }
         // A torn read mid-rewrite fails to parse; the next pass sees the finished file.
@@ -138,27 +139,38 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
             continue;
         };
         let next = turn_state(&messages);
-        let previous = observed.get(&key).map(|seen| seen.state);
-        observed.insert(
-            key,
-            Observed {
-                path,
-                modified,
-                state: next,
-            },
-        );
+        let (previous, pending) = observed
+            .get(&key)
+            .map(|seen| (seen.state, seen.pending_event))
+            .unwrap_or((None, None));
         let event = match (previous, next) {
-            (Some(previous), Some(next)) if previous == Some(next) => continue,
-            (_, Some(TurnState::Working)) => "UserPromptSubmit",
+            (Some(previous), Some(next)) if previous == next => pending,
+            (_, Some(TurnState::Working)) => Some("UserPromptSubmit"),
             // A turn that was already finished when first seen (a woken session) is not news.
-            (Some(Some(TurnState::Working)), Some(TurnState::Complete)) => "Stop",
-            _ => continue,
+            (Some(TurnState::Working), Some(TurnState::Complete)) => Some("Stop"),
+            _ => None,
+        };
+        let Some(event) = event else {
+            observed.insert(
+                key,
+                Observed {
+                    path,
+                    modified,
+                    state: next,
+                    pending_event: None,
+                },
+            );
+            continue;
         };
         let mut params = Map::new();
         params.insert("projectId".to_string(), json!(project_id));
         params.insert("sessionId".to_string(), json!(session_id));
         params.insert("agentName".to_string(), json!("freebuff"));
         params.insert("eventName".to_string(), json!(event));
+        params.insert(
+            "statusUpdatedAt".to_string(),
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        );
         let Ok(output) = dispatch_agent_endpoint_with_presence(
             &repository,
             &db,
@@ -168,8 +180,26 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
             None,
             Some(&state.client_presence),
         ) else {
+            observed.insert(
+                key,
+                Observed {
+                    path,
+                    modified,
+                    state: next,
+                    pending_event: Some(event),
+                },
+            );
             continue;
         };
+        observed.insert(
+            key,
+            Observed {
+                path,
+                modified,
+                state: next,
+                pending_event: None,
+            },
+        );
         if let Some((project_id, session_id)) = output.presentation_session {
             let _ = crate::server::schedule_presentation_session_delta(
                 state,

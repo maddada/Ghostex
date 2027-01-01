@@ -182,6 +182,17 @@ impl SessionChatTerminalNoticeAction {
         }
     }
 
+    /// Try again on the card of an agent that could not start or stopped for good: starts it again
+    /// (`retryStart`, session_chat_agent_restart.rs).
+    pub fn try_again() -> Self {
+        Self {
+            id: super::SESSION_CHAT_NOTICE_ACTION_RETRY_START.to_string(),
+            label: "Try again".to_string(),
+            kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        }
+    }
+
     pub fn send_keys(id: &str, label: &str, send: &str) -> Self {
         Self {
             id: id.to_string(),
@@ -223,6 +234,32 @@ impl SessionChatTerminalNoticeAction {
         }
     }
 
+    /// CDXC:SessionChat 2026-12-28 DECISION:
+    /// User (Q3355, "Add the two small extras too"): put a one-click Rewind button directly on the
+    /// `inputRejected` error card. Rides the `restartAgent` answer lane so desktop, web, and every
+    /// installed phone (including 11.2.1+) render and send it without a new app build; kept
+    /// click-only in `gx-chat-core` so Cmd+Enter never rewinds by accident.
+    /// SEE-ALSO: packages/gx-chat-core/src/questions/terminal_prompts.rs (`terminal_notice_action_shortcut_eligible`), server/src/session_chat_rewind.rs (`rewind_last_message_for_input_rejected`).
+    pub fn rewind_last_message() -> Self {
+        Self {
+            id: super::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE.to_string(),
+            label: "Rewind last message".to_string(),
+            kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        }
+    }
+
+    /// Compact a full chat and go on (server/src/accounts/refused_request.rs `compact_now`). Rides
+    /// the `restartAgent` answer lane every installed client already sends.
+    pub fn compact_full_chat(label: &str) -> Self {
+        Self {
+            id: super::SESSION_CHAT_NOTICE_ACTION_COMPACT_FULL_CHAT.to_string(),
+            label: label.to_string(),
+            kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        }
+    }
+
     /// A button that opens `url` in the browser.
     pub fn open_link(id: &str, label: &str, url: &str) -> Self {
         Self {
@@ -247,6 +284,9 @@ impl SessionChatTerminalNoticeAction {
         map.insert("id".to_string(), json!(self.id));
         map.insert("label".to_string(), json!(self.label));
         map.insert("kind".to_string(), json!(self.kind.as_str()));
+        if self.id == crate::accounts::removed_account::ACTION_USE_OWN_LOGIN {
+            map.insert("primary".to_string(), json!(true));
+        }
         if let Some(send) = self.send.as_deref() {
             let key = match self.kind {
                 SessionChatTerminalNoticeActionKind::OpenLink => "url",
@@ -354,6 +394,9 @@ pub struct SessionChatTerminalNotice {
     /// The card's own actions already close it (a "Not now" that gxserver answers), so clients
     /// leave out their own Dismiss (`ownsDismiss`); older clients ignore it and keep both.
     pub owns_dismiss: bool,
+    /// The card of an agent that did not start: a chat with no replies yet may go on with another
+    /// one (`offersOtherAgent`; the chat core adds the button, questions/other_agent.rs).
+    pub offers_other_agent: bool,
     /// The failed queue row this card stands for (session_chat_send_failure.rs).
     pub send_failure_prompt_id: Option<String>,
     /// The agent's own sign-in this card offers or waits on (`signIn`: `agent`, `state`
@@ -361,12 +404,25 @@ pub struct SessionChatTerminalNotice {
     /// from session_chat_agent_sign_in.rs. The chat core words and draws it for the device; older
     /// clients ignore it and show `title`, `detail` and `actions`, which name the computer.
     pub sign_in: Option<Value>,
+    /// The service refused the request itself (refused_request.rs), so sending it again can't work.
+    /// Never sent to a client.
+    pub(crate) refused: Option<super::RefusedRequest>,
     /// Server-side delivery policy for this particular detected state.
     blocks_input: bool,
     /// The identity of the exact request an OMP approval's rows answer (`omp_request_identity` in
     /// session_chat_omp_blocking.rs): part of what makes two readings the same notice, never sent
     /// to a client.
     request_identity: Option<String>,
+    /// `detected_at` is when the agent itself recorded this, not when Ghostex first saw it, so a
+    /// later one in the same words is another notice (`with_recorded_at`). Never sent to a client.
+    recorded: bool,
+    /// Informational removed-account card shown on a healthy running chat whose live agent still
+    /// works (`accounts/removed_account.rs`). Never blocks sends, queue delivery, or coordinators;
+    /// cleared when an actual agent login/start failure decorates the notice. Never sent on wire.
+    pub(crate) passive_account_removed: bool,
+    /// Set on a removed-account card whose conversation was kept apart (`accounts/removed_account.rs`),
+    /// which carries no actions on a Native chat. Never sent on wire.
+    pub(crate) removed_account_stays: crate::accounts::apart::Stays,
 }
 
 impl SessionChatTerminalNotice {
@@ -403,11 +459,38 @@ impl SessionChatTerminalNotice {
             checkboxes: None,
             checkboxes_detail: None,
             owns_dismiss: false,
+            offers_other_agent: false,
             send_failure_prompt_id: None,
             sign_in: None,
+            refused: None,
             blocks_input: session_chat_notice_kind_blocks_input(kind),
             request_identity: None,
+            recorded: false,
+            passive_account_removed: false,
+            removed_account_stays: Default::default(),
         }
+    }
+
+    /// Dates the notice by the agent's own record of it instead of by when it was seen.
+    pub fn with_recorded_at(mut self, at: String) -> Self {
+        self.detected_at = at;
+        self.recorded = true;
+        self
+    }
+
+    /// Whether `detected_at` is the agent's own record of when it happened.
+    pub fn is_recorded(&self) -> bool {
+        self.recorded
+    }
+
+    pub(crate) fn with_refused(mut self, refused: Option<super::RefusedRequest>) -> Self {
+        self.refused = refused;
+        self
+    }
+
+    /// Whether the agent refuses to go on because its conversation is full.
+    pub(crate) fn chat_full(&self) -> bool {
+        self.refused.is_some_and(super::RefusedRequest::chat_full)
     }
 
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
@@ -476,6 +559,11 @@ impl SessionChatTerminalNotice {
             (chrono::Utc::now() + chrono::Duration::seconds(seconds as i64))
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
         });
+        self
+    }
+
+    pub fn with_other_agent(mut self) -> Self {
+        self.offers_other_agent = true;
         self
     }
 
@@ -556,6 +644,8 @@ impl SessionChatTerminalNotice {
                 && self.plan == other.plan
                 && self.source == other.source
                 && self.blocks_input == other.blocks_input
+                && self.passive_account_removed == other.passive_account_removed
+                && self.removed_account_stays == other.removed_account_stays
                 && self.actions == other.actions
                 && self.dialog == other.dialog
                 && self.conversation_lock == other.conversation_lock
@@ -563,6 +653,7 @@ impl SessionChatTerminalNotice {
                 // The exact request, which the words can show alike for two requests
                 // (CDXC:SessionChat 2026-11-26 in session_chat_omp_blocking.rs).
                 && self.request_identity == other.request_identity
+                && (!self.recorded || self.detected_at == other.detected_at)
                 // Labels only: the highlight moves whenever the user arrows
                 // around in the terminal, and re-minting `detectedAt` for that
                 // would resurrect a card they just dismissed.
@@ -584,6 +675,7 @@ impl SessionChatTerminalNotice {
                     && self.checkboxes == other.checkboxes
                     && self.checkboxes_detail == other.checkboxes_detail
                     && self.owns_dismiss == other.owns_dismiss
+                    && self.offers_other_agent == other.offers_other_agent
                     && self.sign_in == other.sign_in
                     && self.same_permission_request(other)
             })
@@ -665,7 +757,11 @@ impl SessionChatTerminalNotice {
     /// leaves to the terminal is one too.
     pub fn is_screen_approval(&self) -> bool {
         !self.auto_trust
-            && (self.kind == SESSION_CHAT_NOTICE_PERMISSION_PROMPT && self.blocks_input
+            && ((self.kind == SESSION_CHAT_NOTICE_PERMISSION_PROMPT
+                // A safety check stopped Claude in a terminal: the user asked for the red dot on
+                // it too (CDXC:SessionChat 2026-12-24 DECISION in model_switch_question.rs).
+                || self.kind == SESSION_CHAT_NOTICE_SESSION_PAUSED_PROMPT)
+                && self.blocks_input
                 || self.kind == SESSION_CHAT_NOTICE_OMP_INPUT_BLOCKED
                     && self.is_permission_request())
     }
@@ -696,12 +792,16 @@ impl SessionChatTerminalNotice {
     }
 
     pub fn blocks_queued_delivery(&self) -> bool {
+        if self.passive_account_removed {
+            return false;
+        }
         self.blocks_input()
             || matches!(
                 self.kind.as_str(),
                 SESSION_CHAT_NOTICE_USAGE_LIMIT
                     | SESSION_CHAT_NOTICE_LOGIN_EXPIRED
                     | SESSION_CHAT_NOTICE_AGENT_ERROR
+                    | SESSION_CHAT_NOTICE_INPUT_REJECTED
             )
     }
 
@@ -823,6 +923,9 @@ impl SessionChatTerminalNotice {
         }
         if self.owns_dismiss {
             map.insert("ownsDismiss".to_string(), json!(true));
+        }
+        if self.offers_other_agent {
+            map.insert("offersOtherAgent".to_string(), json!(true));
         }
         if let Some(prompt_id) = self.send_failure_prompt_id.as_deref() {
             map.insert("sendFailure".to_string(), json!({ "promptId": prompt_id }));

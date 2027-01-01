@@ -32,6 +32,19 @@ pub(super) fn normalize_title(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// The same open to-do in both coordinators. A title alone does not say so: two threads ask "Merge
+/// it?" about different things.
+pub(super) fn asks_the_same(left: &NeedsYouItem, right: &NeedsYouItem) -> bool {
+    let mut left = left.clone();
+    // What says when and how it was asked, not what it asks.
+    left.tag.clone_from(&right.tag);
+    left.asked_at.clone_from(&right.asked_at);
+    left.snoozed_until.clone_from(&right.snoozed_until);
+    left.kind.clone_from(&right.kind);
+    left.notified = right.notified;
+    left == *right
+}
+
 pub(super) fn is_hex_page_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -40,6 +53,7 @@ pub(super) fn build_dest_tag_state(
     root_dir: &Path,
     db: &Connection,
     dest_key: &SessionKey,
+    cancel_restore: bool,
 ) -> Result<TransferTagState, DomainStateError> {
     let mut state = TransferTagState::default();
     let mut add = |raw: &str| {
@@ -49,17 +63,32 @@ pub(super) fn build_dest_tag_state(
         }
     };
     for item in list_work_items(db, dest_key)? {
+        if cancel_restore && item.dropped_at.is_some() {
+            continue;
+        }
         for ask in &item.asks {
+            if cancel_restore && !ask.is_open() {
+                continue;
+            }
             add(&ask.tag);
         }
     }
     for tag in crate::session_needs_you::todo_tags(db, dest_key) {
         add(&tag);
     }
-    for tag in crate::session_chat_open_questions::asked_question_tags(&dest_key.0, &dest_key.1)
-        .into_keys()
-    {
-        add(&tag);
+    // The chat's own reading below is in memory only: gone after a start, until its first sweep.
+    for entry in crate::session_chat_resources::read_entries(db, &dest_key.0, &dest_key.1) {
+        if cancel_restore && entry.status != "waiting" {
+            continue;
+        }
+        entry.tags.iter().for_each(|tag| add(tag));
+    }
+    if !cancel_restore {
+        for tag in crate::session_chat_open_questions::asked_question_tags(&dest_key.0, &dest_key.1)
+            .into_keys()
+        {
+            add(&tag);
+        }
     }
     for tag in
         crate::session_chat_open_questions::published_page_tags(root_dir, db, dest_key).into_keys()
@@ -70,6 +99,51 @@ pub(super) fn build_dest_tag_state(
         .floor
         .max(crate::session_needs_you::highest_tag(db, dest_key));
     Ok(state)
+}
+
+/// The pages the chat counts as over, also those without an answer of their own: answered in words,
+/// or with every question withdrawn. Lowercased ids.
+pub(super) fn settled_pages(
+    resources: &[ghostex_gx_chat_core::questions::resource_index::ResourceEntry],
+) -> HashSet<String> {
+    resources
+        .iter()
+        .filter(|entry| entry.kind == "page")
+        .filter(|entry| matches!(entry.status.as_str(), "answered" | "withdrawn"))
+        .map(|entry| entry.id.to_ascii_lowercase())
+        .collect()
+}
+
+/// Whether page `id` waits in one of the threads that move, which published it itself.
+pub(super) fn moved_threads_page(root_dir: &Path, id: &str, moved_threads: &[Value]) -> bool {
+    let publisher = crate::visual_pages::page_session_ref(root_dir, id);
+    publisher.is_some_and(|publisher| {
+        (moved_threads.iter()).any(|thread| thread["ref"].as_str() == Some(publisher.as_str()))
+    }) && crate::visual_pages::another_sessions_page_waits(root_dir, id, ("", ""))
+}
+
+/// When what is snoozed in this chat comes back (epoch ms), whatever it is.
+pub(super) fn snooze_ends(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+) -> Vec<i64> {
+    let session = repository.get_session(&key.0, &key.1).ok().flatten();
+    let todos = session
+        .map(|session| NeedsYouRecord::of(&session).open)
+        .unwrap_or_default();
+    let items = list_work_items(db, key).unwrap_or_default();
+    let written = (todos.into_iter().map(|todo| todo.snoozed_until))
+        .chain((items.into_iter().flat_map(|item| item.asks)).map(|ask| ask.snoozed_until))
+        .flatten()
+        .filter_map(|at| chrono::DateTime::parse_from_rfc3339(&at).ok())
+        .map(|at| at.timestamp_millis());
+    crate::session_chat_open_questions::put_offs(db, &key.0, &key.1)
+        .into_iter()
+        .filter_map(|put_off| put_off.until)
+        .chain(written)
+        .filter(|end| *end > chrono::Utc::now().timestamp_millis())
+        .collect()
 }
 
 /// Discovers active (unanswered, unretired, unremoved) Live pages owned by `source_key` from the
@@ -86,13 +160,23 @@ pub(super) fn discover_active_pages(
 ) -> (Vec<crate::visual_pages::ImportPageRecord>, Vec<String>) {
     let mut candidate_ids: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+    // A cover goes along for a section of it that still waits.
+    let mut settled = settled_pages(source_resources);
+    for entry in (source_resources.iter()).filter(|entry| entry.status == "waiting") {
+        if let Some(cover) = &entry.linked_from {
+            settled.remove(&cover.to_ascii_lowercase());
+        }
+    }
     let mut push_id = |id: &str| {
         let trimmed = id.trim();
         if !is_hex_page_id(trimmed) {
             return;
         }
         let lower = trimmed.to_ascii_lowercase();
-        if source_removed.contains(&lower) || source_retired.contains(&lower) {
+        if source_removed.contains(&lower)
+            || source_retired.contains(&lower)
+            || settled.contains(&lower)
+        {
             return;
         }
         if seen.insert(lower) {
@@ -339,7 +423,10 @@ pub(super) fn expand_suggestion_note(
     source_title: &str,
 ) -> Vec<PlannedLaterItem> {
     let title_lower = note.title.trim().to_ascii_lowercase();
-    let is_grouped = title_lower.contains(" and ") && title_lower.ends_with(" more");
+    // What joined it from other chats comes along whole.
+    let is_grouped = title_lower.contains(" and ")
+        && title_lower.ends_with(" more")
+        && note.reported_by.len() < 2;
     if is_grouped && !note.detail.trim().is_empty() {
         let lines: Vec<&str> = note
             .detail
@@ -367,11 +454,12 @@ pub(super) fn expand_suggestion_note(
                 .collect();
         }
     }
-    let clean_title = strip_suggestion_prefix(&note.title);
-    let detail = if note.detail.trim().is_empty() {
+    let clean_title = note.plain_title();
+    let whole = note.whole_detail();
+    let detail = if whole.is_empty() {
         format!("Imported suggestion from {source_title} ({}).", note.id)
     } else {
-        note.detail.trim().to_string()
+        whole
     };
     vec![PlannedLaterItem {
         title: clip_chars(&capitalize_first(clean_title), LATER_TITLE_MAX_CHARS),
@@ -379,15 +467,6 @@ pub(super) fn expand_suggestion_note(
         source_kind: "suggestion",
         source_label: note.id.clone(),
     }]
-}
-
-pub(super) fn strip_suggestion_prefix(title: &str) -> &str {
-    let trimmed = title.trim();
-    if trimmed.len() >= 11 && trimmed[..11].eq_ignore_ascii_case("suggestion:") {
-        trimmed[11..].trim()
-    } else {
-        trimmed
-    }
 }
 
 pub(super) fn parse_bold_bullet(line: &str) -> Option<(String, String)> {
@@ -407,12 +486,26 @@ pub(super) fn parse_bold_bullet(line: &str) -> Option<(String, String)> {
     Some((head.to_string(), tail.to_string()))
 }
 
-pub(super) fn build_skipped_policy(
-    db: &Connection,
-    source: &CoordinatorRecord,
-    source_key: &SessionKey,
-    memory_rules_skipped: usize,
-) -> Value {
+pub(super) struct SkippedPolicyContext<'a> {
+    pub(super) source: &'a CoordinatorRecord,
+    pub(super) source_key: &'a SessionKey,
+    pub(super) memory_rules_skipped: usize,
+    pub(super) goal_moved: bool,
+    pub(super) instructions_moved: bool,
+    pub(super) standing_rules_moved: bool,
+    pub(super) control_settings_moved: bool,
+    pub(super) item_outcomes_skipped: usize,
+    pub(super) work_numbers_reset: bool,
+    pub(super) finished_work_left_behind: usize,
+    pub(super) automations_on_source: &'a [(String, String)],
+    pub(super) automations_move_on_commit: bool,
+    pub(super) model_fallback: Option<&'a super::super::v2_rollout::ModelFallbackInfo>,
+    pub(super) approval_not_raised: Option<&'a str>,
+    pub(super) v2_full_handoff: bool,
+    pub(super) extra_left_behind_lines: &'a [String],
+}
+
+pub(super) fn build_skipped_policy(db: &Connection, ctx: &SkippedPolicyContext<'_>) -> Value {
     let raw_playbooks: Option<String> = db
         .query_row(
             "SELECT value FROM metadata WHERE key = ?1",
@@ -426,38 +519,165 @@ pub(super) fn build_skipped_policy(
         .as_deref()
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or_else(|| json!({}));
-    let global_overrides_chars = parsed_pb
-        .pointer("/overrides/text")
-        .and_then(Value::as_str)
-        .map(|s| s.trim().chars().count())
-        .unwrap_or(0);
-    let global_section_overrides = parsed_pb
-        .get("sectionOverrides")
-        .and_then(Value::as_object)
-        .map(Map::len)
-        .unwrap_or(0);
-    let project_section_overrides = parsed_pb
-        .pointer(&format!("/projectSectionOverrides/{}", source_key.0))
-        .and_then(Value::as_object)
-        .map(Map::len)
-        .unwrap_or(0);
-    let legacy_copy_present = parsed_pb
-        .pointer(&format!("/projects/{}/text", source_key.0))
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty())
-        || parsed_pb
-            .pointer("/all/text")
+    let global_overrides_chars = if ctx.v2_full_handoff {
+        0
+    } else {
+        parsed_pb
+            .pointer("/overrides/text")
             .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty());
+            .map(|s| s.trim().chars().count())
+            .unwrap_or(0)
+    };
+    let global_section_overrides = if ctx.v2_full_handoff {
+        0
+    } else {
+        parsed_pb
+            .get("sectionOverrides")
+            .and_then(Value::as_object)
+            .map(Map::len)
+            .unwrap_or(0)
+    };
+    let project_section_overrides = if ctx.v2_full_handoff {
+        0
+    } else {
+        parsed_pb
+            .pointer(&format!("/projectSectionOverrides/{}", ctx.source_key.0))
+            .and_then(Value::as_object)
+            .map(Map::len)
+            .unwrap_or(0)
+    };
+    let legacy_copy_present = !ctx.v2_full_handoff
+        && (parsed_pb
+            .pointer(&format!("/projects/{}/text", ctx.source_key.0))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+            || parsed_pb
+                .pointer("/all/text")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty()));
 
-    json!({
-        "goalSkipped": !source.goal.trim().is_empty(),
-        "instructionsCharsSkipped": source.instructions.trim().chars().count(),
-        "memoryRulesSkipped": memory_rules_skipped,
+    let goal_skipped = !ctx.goal_moved && !ctx.source.goal.trim().is_empty();
+    let instructions_chars_skipped = if ctx.instructions_moved {
+        0
+    } else {
+        ctx.source.instructions.trim().chars().count()
+    };
+    let standing_rules_skipped = if ctx.standing_rules_moved {
+        0
+    } else {
+        super::super::standing_rules::read_standing_rules(db, ctx.source_key).len()
+    };
+    let control_settings_skipped =
+        !ctx.control_settings_moved && super::super::control::has_custom_config(db, ctx.source_key);
+    let automations_left_behind: Vec<Value> = if ctx.automations_move_on_commit {
+        Vec::new()
+    } else {
+        ctx.automations_on_source
+            .iter()
+            .map(|(id, name)| json!({ "id": id, "name": name }))
+            .collect()
+    };
+    let automations_moving_on_commit: Vec<Value> = if ctx.automations_move_on_commit {
+        ctx.automations_on_source
+            .iter()
+            .map(|(id, name)| json!({ "id": id, "name": name }))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut lines: Vec<String> = Vec::new();
+    if goal_skipped {
+        lines.push("Coordinator goal".to_string());
+    }
+    if instructions_chars_skipped > 0 {
+        lines.push(format!(
+            "Standing instructions ({instructions_chars_skipped} chars)"
+        ));
+    }
+    if ctx.memory_rules_skipped > 0 {
+        lines.push(format!(
+            "Memory notes/rules ({})",
+            plural(ctx.memory_rules_skipped, "note")
+        ));
+    }
+    if standing_rules_skipped > 0 {
+        lines.push(format!(
+            "Coordinator standing rules ({})",
+            plural(standing_rules_skipped, "rule")
+        ));
+    }
+    if control_settings_skipped {
+        lines.push("Control panel settings".to_string());
+    }
+    if ctx.item_outcomes_skipped > 0 {
+        lines.push(format!(
+            "Work item targets and \"done when\" criteria ({})",
+            plural(ctx.item_outcomes_skipped, "item")
+        ));
+    }
+    if ctx.work_numbers_reset {
+        lines.push("Work item numbers start again at W1".to_string());
+    }
+    if ctx.finished_work_left_behind > 0 {
+        lines.push(format!(
+            "Finished work stays in the old chat ({})",
+            plural(ctx.finished_work_left_behind, "item")
+        ));
+    }
+    let section_overrides = global_section_overrides + project_section_overrides;
+    if global_overrides_chars > 0 || section_overrides > 0 || legacy_copy_present {
+        lines.push(format!(
+            "Playbook overrides ({global_overrides_chars} chars, {section_overrides} section overrides)"
+        ));
+    }
+    if !automations_left_behind.is_empty() {
+        let names: Vec<&str> = ctx
+            .automations_on_source
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect();
+        lines.push(format!(
+            "Automations reporting to the old chat ({}): {}",
+            names.len(),
+            names.join(", ")
+        ));
+    }
+    if let Some(desc) = ctx.model_fallback.and_then(|fb| fb.describe()) {
+        lines.push(desc);
+    }
+    if let Some(notice) = ctx.approval_not_raised {
+        lines.push(notice.to_string());
+    }
+    for extra in ctx.extra_left_behind_lines {
+        if !extra.trim().is_empty() {
+            lines.push(extra.clone());
+        }
+    }
+
+    let mut out = json!({
+        "goalSkipped": goal_skipped,
+        "instructionsCharsSkipped": instructions_chars_skipped,
+        "memoryRulesSkipped": ctx.memory_rules_skipped,
         "playbookOverridesCharsSkipped": global_overrides_chars,
-        "sectionOverridesSkipped": global_section_overrides + project_section_overrides,
+        "sectionOverridesSkipped": section_overrides,
         "legacyPlaybookCopySkipped": legacy_copy_present,
-    })
+        "standingRulesSkipped": standing_rules_skipped,
+        "controlSettingsSkipped": control_settings_skipped,
+        "itemOutcomesSkipped": ctx.item_outcomes_skipped,
+        "workNumbersReset": ctx.work_numbers_reset,
+        "finishedWorkLeftBehind": ctx.finished_work_left_behind,
+        "automationsLeftBehind": automations_left_behind,
+        "automationsMovingOnCommit": automations_moving_on_commit,
+        "lines": lines,
+    });
+    if let Some(fb) = ctx.model_fallback {
+        out["modelFallback"] = json!(fb);
+    }
+    if let Some(notice) = ctx.approval_not_raised {
+        out["approvalNotRaised"] = json!(notice);
+    }
+    out
 }
 
 /// Fallback for ancient v1 databases that still contain open `coordinator_board_items` rows not
@@ -567,12 +787,9 @@ pub(super) fn migrate_legacy_board_items(
         } else {
             vec![link.trim().to_string()]
         };
-        let new_num = next_num;
-        next_num += 1;
-        let new_ref = format!("W{new_num}");
-        if !dry_run {
-            let item = WorkItem {
-                number: new_num,
+        let new_ref = if !dry_run {
+            let mut item = WorkItem {
+                number: 0,
                 title: title_trimmed.to_string(),
                 status: status.to_string(),
                 reason: reason.to_string(),
@@ -600,14 +817,19 @@ pub(super) fn migrate_legacy_board_items(
                 updated_at: now.to_string(),
                 ..WorkItem::default()
             };
-            write_work_item(db, dest_key, &item)?;
+            let new_num = insert_new_work_item_in_tx(db, dest_key, &mut item)?;
             db.execute(
                 "UPDATE coordinator_board_items SET removedAt = ?4, updatedAt = ?4 \
                  WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND itemNumber = ?3",
                 params![source_key.0, source_key.1, old_num, now],
             )
             .map_err(sql_error)?;
-        }
+            format!("W{new_num}")
+        } else {
+            let new_num = next_num;
+            next_num += 1;
+            format!("W{new_num}")
+        };
         out.push(json!({
             "from": format!("B{old_num}"),
             "to": new_ref,
@@ -660,10 +882,14 @@ pub(super) fn render_import_summary_html(
     coming_pages: &[Value],
     suggestions: &[Value],
     reminders: &[Value],
+    scheduled_reminders: &[Value],
+    skipped_scheduled_reminders: &[Value],
     statuses: &[Value],
     skipped_sleeping: &[Value],
     left_resolved_or_closed: usize,
     skipped_policy: &Value,
+    v2_state_moved: Option<&Value>,
+    merged_from_v2: Option<&Value>,
     warnings: &[String],
 ) -> String {
     let mut chips = Vec::new();
@@ -692,9 +918,114 @@ pub(super) fn render_import_summary_html(
     if !reminders.is_empty() {
         chips.push(plural(reminders.len(), "reminder"));
     }
-    chips.push("0 rules copied".to_string());
+    if !scheduled_reminders.is_empty() {
+        chips.push(plural(scheduled_reminders.len(), "scheduled reminder"));
+    }
+    if v2_state_moved.is_some() {
+        chips.push("v2 settings moved".to_string());
+    } else if merged_from_v2.is_some() {
+        chips.push("merged into main".to_string());
+    } else {
+        chips.push("0 rules copied".to_string());
+    }
 
     let mut sections = String::new();
+
+    if let Some(moved_v2) = v2_state_moved {
+        let mut items = Vec::new();
+        if moved_v2["goal"] == true {
+            items.push("Coordinator goal".to_string());
+        }
+        if moved_v2["instructions"] == true {
+            items.push("Standing instructions".to_string());
+        }
+        let notes = moved_v2["memoryNotes"].as_u64().unwrap_or(0) as usize;
+        if notes > 0 {
+            items.push(format!("Memory notes ({})", plural(notes, "note")));
+        }
+        let rules = moved_v2["standingRules"].as_u64().unwrap_or(0) as usize;
+        if rules > 0 {
+            items.push(format!("Standing rules ({})", plural(rules, "rule")));
+        }
+        if moved_v2["controlSettings"] == true {
+            items.push("Control panel settings".to_string());
+        }
+        let outcomes = moved_v2["itemOutcomes"].as_u64().unwrap_or(0) as usize;
+        if outcomes > 0 {
+            items.push(format!(
+                "Item targets and \"done when\" criteria ({})",
+                plural(outcomes, "item")
+            ));
+        }
+        if moved_v2["numbersPreserved"] == true && !work_items.is_empty() {
+            items.push("Work item numbers preserved".to_string());
+        }
+        if let Some(autos) = skipped_policy["automationsMovingOnCommit"]
+            .as_array()
+            .filter(|a| !a.is_empty())
+        {
+            let names: Vec<&str> = autos.iter().filter_map(|a| a["name"].as_str()).collect();
+            if !names.is_empty() {
+                items.push(format!(
+                    "Automations moving on commit ({}): {}",
+                    names.len(),
+                    names.join(", ")
+                ));
+            }
+        }
+        if !items.is_empty() {
+            sections.push_str(
+                "  <section class=\"imp-sec\">\n    <h2>Coordinator state moved</h2>\n    <ul class=\"imp-list\">\n",
+            );
+            for line in &items {
+                sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
+            }
+            sections.push_str("    </ul>\n  </section>\n");
+        }
+    }
+
+    if let Some(merged) = merged_from_v2 {
+        let mut items = Vec::new();
+        if merged["goalAdded"] == true {
+            items.push(format!("Goal from {source_title} (added with attribution)"));
+        }
+        if merged["instructionsAdded"] == true {
+            items.push(format!(
+                "Standing instructions from {source_title} (added with attribution)"
+            ));
+        }
+        let notes = merged["memoryNotesAdded"].as_u64().unwrap_or(0) as usize;
+        if notes > 0 {
+            items.push(format!(
+                "Memory notes from {source_title} ({}, each attributed)",
+                plural(notes, "note")
+            ));
+        }
+        let rules = merged["standingRulesAdded"].as_u64().unwrap_or(0) as usize;
+        if rules > 0 {
+            items.push(format!(
+                "Standing rules from {source_title} ({}, unconfirmed stay unconfirmed)",
+                plural(rules, "rule")
+            ));
+        }
+        let outcomes = merged["itemOutcomesMoved"].as_u64().unwrap_or(0) as usize;
+        if outcomes > 0 {
+            items.push(format!(
+                "Item targets and \"done when\" criteria ({})",
+                plural(outcomes, "item")
+            ));
+        }
+        if !items.is_empty() {
+            sections.push_str(&format!(
+                "  <section class=\"imp-sec\">\n    <h2>Merged from {}</h2>\n    <ul class=\"imp-list\">\n",
+                esc_html(source_title)
+            ));
+            for line in &items {
+                sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
+            }
+            sections.push_str("    </ul>\n  </section>\n");
+        }
+    }
 
     if !work_items.is_empty() {
         sections.push_str(&format!(
@@ -801,9 +1132,12 @@ pub(super) fn render_import_summary_html(
         for form in forms {
             let tag = form["tag"].as_str().unwrap_or("");
             let title = form["title"].as_str().unwrap_or("");
+            let name = match form["url"].as_str() {
+                Some(url) => format!("<a href=\"{}\">{}</a>", esc_html(url), esc_html(title)),
+                None => format!("<b>{}</b>", esc_html(title)),
+            };
             sections.push_str(&format!(
-                "      <li><b>{}</b> <span class=\"imp-meta\">{} · inline form</span></li>\n",
-                esc_html(title),
+                "      <li>{name} <span class=\"imp-meta\">{} · inline form</span></li>\n",
                 esc_html(tag),
             ));
         }
@@ -902,6 +1236,44 @@ pub(super) fn render_import_summary_html(
         sections.push_str("    </ul>\n  </section>\n");
     }
 
+    if !scheduled_reminders.is_empty() {
+        sections.push_str(&format!(
+            "  <section class=\"imp-sec\">\n    <h2>Scheduled reminders moved ({})</h2>\n    <ul class=\"imp-list\">\n",
+            scheduled_reminders.len()
+        ));
+        for rm in scheduled_reminders {
+            let tag = rm["tag"].as_str().unwrap_or("");
+            let message = rm["message"].as_str().unwrap_or("");
+            let due_at = rm["dueAt"].as_str().unwrap_or("");
+            sections.push_str(&format!(
+                "      <li><b>{}</b> <span class=\"imp-meta\">{} · due {}</span></li>\n",
+                esc_html(message),
+                esc_html(tag),
+                esc_html(due_at),
+            ));
+        }
+        sections.push_str("    </ul>\n  </section>\n");
+    }
+
+    if !skipped_scheduled_reminders.is_empty() {
+        sections.push_str(&format!(
+            "  <section class=\"imp-sec\">\n    <h2>Scheduled reminders left on old coordinator ({})</h2>\n    <ul class=\"imp-list\">\n",
+            skipped_scheduled_reminders.len()
+        ));
+        for rm in skipped_scheduled_reminders {
+            let tag = rm["tag"].as_str().unwrap_or("");
+            let message = rm["message"].as_str().unwrap_or("");
+            let due_at = rm["dueAt"].as_str().unwrap_or("");
+            sections.push_str(&format!(
+                "      <li><b>{}</b> <span class=\"imp-meta\">{} · due {} · stayed on old coordinator</span></li>\n",
+                esc_html(message),
+                esc_html(tag),
+                esc_html(due_at),
+            ));
+        }
+        sections.push_str("    </ul>\n  </section>\n");
+    }
+
     if !statuses.is_empty() {
         sections.push_str(&format!(
             "  <section class=\"imp-sec\">\n    <h2>Unread statuses moved ({})</h2>\n    <ul class=\"imp-list\">\n",
@@ -919,28 +1291,16 @@ pub(super) fn render_import_summary_html(
         sections.push_str("    </ul>\n  </section>\n");
     }
 
-    // Left behind (never copied)
-    let instr_chars = skipped_policy["instructionsCharsSkipped"]
-        .as_u64()
-        .unwrap_or(0);
-    let rules_skipped = skipped_policy["memoryRulesSkipped"].as_u64().unwrap_or(0);
-    let pb_chars = skipped_policy["playbookOverridesCharsSkipped"]
-        .as_u64()
-        .unwrap_or(0);
-    let sec_overrides = skipped_policy["sectionOverridesSkipped"]
-        .as_u64()
-        .unwrap_or(0);
-    let goal_skipped = skipped_policy["goalSkipped"].as_bool().unwrap_or(false);
-    let mut left_lines = vec![
-        format!("Standing instructions: skipped ({instr_chars} chars)"),
-        format!("Memory rules: skipped ({rules_skipped} notes)"),
-        format!(
-            "Playbook overrides: skipped ({pb_chars} chars, {sec_overrides} section overrides)"
-        ),
-    ];
-    if goal_skipped {
-        left_lines.push("Coordinator goal: skipped".to_string());
-    }
+    // Left behind
+    let mut left_lines: Vec<String> = skipped_policy["lines"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     if left_resolved_or_closed > 0 {
         left_lines.push(format!(
             "Resolved or closed threads left on {}: {}",
@@ -954,11 +1314,13 @@ pub(super) fn render_import_summary_html(
             skipped_sleeping.len()
         ));
     }
-    sections.push_str("  <section class=\"imp-sec imp-muted-sec\">\n    <h2>Not copied</h2>\n    <ul class=\"imp-list\">\n");
-    for line in &left_lines {
-        sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
+    if !left_lines.is_empty() {
+        sections.push_str("  <section class=\"imp-sec imp-muted-sec\">\n    <h2>Left behind</h2>\n    <ul class=\"imp-list\">\n");
+        for line in &left_lines {
+            sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
+        }
+        sections.push_str("    </ul>\n  </section>\n");
     }
-    sections.push_str("    </ul>\n  </section>\n");
 
     if !warnings.is_empty() {
         sections.push_str(
@@ -974,6 +1336,19 @@ pub(super) fn render_import_summary_html(
         .iter()
         .map(|c| format!("<span class=\"gx-chip\">{}</span>", esc_html(c)))
         .collect();
+    let lede = if v2_state_moved.is_some() {
+        format!(
+            "Moved coordinator settings and open work from {source_title} ({source_ref}, Coordinator {source_version}). Finished work stays in the old chat."
+        )
+    } else if merged_from_v2.is_some() {
+        format!(
+            "Merged open work, goal, instructions, memory notes, and standing rules from {source_title} ({source_ref}, Coordinator {source_version}) into the main coordinator (which kept its own goal and Control panel settings)."
+        )
+    } else {
+        format!(
+            "Moved open work from {source_title} ({source_ref}, Coordinator {source_version}). See Left behind below for everything that stayed in the old chat."
+        )
+    };
 
     format!(
         "<!doctype html>
@@ -999,7 +1374,7 @@ pub(super) fn render_import_summary_html(
   <header>
     <span class=\"gx-eyebrow\">Coordinator import</span>
     <h1>{title}</h1>
-    <p class=\"gx-lede\">Moved open work from {src_title} ({src_ref}, Coordinator {src_ver}). Instructions, memory rules and playbook overrides were left behind.</p>
+    <p class=\"gx-lede\">{lede}</p>
     <div class=\"gx-chips\">{chips_html}</div>
   </header>
 {sections}</gx-page>
@@ -1007,8 +1382,6 @@ pub(super) fn render_import_summary_html(
 </html>
 ",
         title = esc_html(page_title),
-        src_title = esc_html(source_title),
-        src_ref = esc_html(source_ref),
-        src_ver = esc_html(source_version),
+        lede = esc_html(&lede),
     )
 }

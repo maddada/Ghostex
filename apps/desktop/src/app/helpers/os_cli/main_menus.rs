@@ -2,8 +2,17 @@ use std::sync::atomic::Ordering;
 
 use gpui::App;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::actions::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+#[cfg(target_os = "macos")]
+use crate::app::ffi::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::native_event_queue::*;
+use crate::app::model::app_modal_kind::*;
+#[cfg(target_os = "macos")]
+use crate::cef;
 
 thread_local! {
     /// The menu variant last installed, so the Window menu's list of windows can be rebuilt
@@ -50,6 +59,17 @@ pub(crate) fn register_ghostex_gpui_main_menu_actions(
         unsafe {
             GhostexGpuiShowStandardAboutPanel()
         };
+    });
+    cx.on_action({
+        let app = app.clone();
+        move |_: &WhatsNewGpui, cx| {
+            let (window, app) = menu_target_window(main_window, &app, cx);
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, _window, cx| {
+                    let _ = app.update(cx, |app, cx| app.open_whats_new(cx));
+                });
+            });
+        }
     });
     cx.on_action({
         let app = app.clone();
@@ -176,7 +196,7 @@ fn menu_target_window(
 }
 
 /// Native app menu bar (macOS `installMainMenu` parity, AppDelegate.swift
-/// :2533-2663): App (About/Check for Updates/Settings/Hide/Restart/Quit),
+/// :2533-2663): App (About/What's New/Check for Updates/Settings/Hide/Restart/Quit),
 /// File → New Window ⇧⌘N and Close Pane ⌘W, the Edit clipboard set (first-responder OS actions so
 /// CEF and Ghostty views handle them natively), and Window → Minimize/Zoom, Cycle Through Windows
 /// and the open windows.
@@ -207,6 +227,7 @@ pub(crate) fn ghostex_gpui_main_menus_for_source_focus(
     vec![
         Menu::new("Ghostex").items(vec![
             MenuItem::action(ghostex_i18n::tr("About Ghostex"), AboutGhostexGpui),
+            MenuItem::action(ghostex_i18n::tr("What's New"), WhatsNewGpui),
             MenuItem::action(
                 ghostex_i18n::tr("Check for Updates…"),
                 CheckForGhostexGpuiUpdates,

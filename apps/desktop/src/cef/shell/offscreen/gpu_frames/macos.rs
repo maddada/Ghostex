@@ -62,39 +62,107 @@ fn wrap(info: &AcceleratedPaintInfo) -> Result<Frame> {
     Ok(Frame(buffer))
 }
 
+/// Where the page is in a view's picture, in pixels.
+#[derive(Clone, Copy)]
+struct PageInPicture {
+    /// The rectangle of the picture the page fills; the rest is black.
+    origin: (f32, f32),
+    size: (f32, f32),
+    /// The page's own size.
+    page: (u32, u32),
+}
+
+impl PageInPicture {
+    /// CDXC:Browser 2026-12-28 WHY:
+    /// While a page changes its size, Chromium hands over pictures still as large as the page was, with the page at its new size squeezed or widened into them between black bars. Drawn as they came, the text of a Live page changed its size for single frames while its window grew. Each is drawn so that the page in it has its own size again.
+    fn of(info: &AcceleratedPaintInfo) -> Option<Self> {
+        let (content, page) = (&info.extra.content_rect, &info.extra.source_size);
+        (info.extra.has_source_size != 0
+            && content.width > 0
+            && content.height > 0
+            && page.width > 0
+            && page.height > 0
+            && (content.width, content.height) != (page.width, page.height))
+            .then_some(Self {
+                origin: (content.x as f32, content.y as f32),
+                size: (content.width as f32, content.height as f32),
+                page: (page.width as u32, page.height as u32),
+            })
+    }
+
+    /// Where a picture of `picture` pixels goes for the page in it to fill `bounds`.
+    fn picture_bounds(&self, bounds: Bounds<Pixels>, picture: (f32, f32)) -> Bounds<Pixels> {
+        let (x, y) = (
+            bounds.size.width / self.size.0,
+            bounds.size.height / self.size.1,
+        );
+        Bounds::new(
+            gpui::point(
+                bounds.origin.x - x * self.origin.0,
+                bounds.origin.y - y * self.origin.1,
+            ),
+            gpui::size(x * picture.0, y * picture.1),
+        )
+    }
+}
+
+/// Buffers removed under `PageTextures::frames`, dropped after releasing the lock.
+#[derive(Default)]
+pub(super) struct Retired {
+    _frames: Vec<Frame>,
+}
+
 #[derive(Default)]
 pub(super) struct Frames {
     view: Option<Frame>,
+    /// Set when the page does not fill the view's picture at its own size.
+    squeezed: Option<PageInPicture>,
     popup: Option<Frame>,
 }
 
 impl Frames {
-    /// Keeps a frame; returns the view's size in pixels.
-    /// `_check_visible`: IOSurfaces are not read back; a frame that comes is trusted.
+    /// Keeps a frame; returns the view's size in pixels and any replaced buffer to drop outside
+    /// the `frames` lock. `_check_visible`: IOSurfaces are not read back; a frame that comes is
+    /// trusted.
     pub(super) fn accept(
         &mut self,
         popup: bool,
         info: &AcceleratedPaintInfo,
         _check_visible: bool,
-    ) -> Result<(u32, u32)> {
-        let frame = wrap(info)?;
-        if popup {
-            self.popup = Some(frame);
-        } else {
-            self.view = Some(frame);
-        }
-        let view = self
-            .view
-            .as_ref()
-            .context("a popup before the page's first frame")?;
-        Ok((
-            CVPixelBufferGetWidth(&view.0) as u32,
-            CVPixelBufferGetHeight(&view.0) as u32,
-        ))
+    ) -> (Result<(u32, u32)>, Retired) {
+        let mut retired = Retired::default();
+        let result = (|| -> Result<(u32, u32)> {
+            let frame = wrap(info)?;
+            let old = if popup {
+                self.popup.replace(frame)
+            } else {
+                self.squeezed = PageInPicture::of(info);
+                self.view.replace(frame)
+            };
+            if let Some(old) = old {
+                retired._frames.push(old);
+            }
+            let view = self
+                .view
+                .as_ref()
+                .context("a popup before the page's first frame")?;
+            if let Some(squeezed) = self.squeezed {
+                return Ok(squeezed.page);
+            }
+            Ok((
+                CVPixelBufferGetWidth(&view.0) as u32,
+                CVPixelBufferGetHeight(&view.0) as u32,
+            ))
+        })();
+        (result, retired)
     }
 
-    pub(super) fn clear_popup(&mut self) {
-        self.popup = None;
+    pub(super) fn clear_popup(&mut self) -> Retired {
+        let mut retired = Retired::default();
+        if let Some(old) = self.popup.take() {
+            retired._frames.push(old);
+        }
+        retired
     }
 
     /// Draws the view, then the popup over it. Surfaces have no rounded corners in GPUI, so
@@ -107,7 +175,17 @@ impl Frames {
         popup_bounds: Option<Bounds<Pixels>>,
     ) -> Result<()> {
         let view = self.view.as_ref().context("no frame to draw")?;
-        window.paint_surface(bounds, view.0.clone());
+        let picture_bounds = self.squeezed.map_or(bounds, |squeezed| {
+            let picture = (
+                CVPixelBufferGetWidth(&view.0) as f32,
+                CVPixelBufferGetHeight(&view.0) as f32,
+            );
+            squeezed.picture_bounds(bounds, picture)
+        });
+        // The bars around a squeezed page stay outside.
+        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            window.paint_surface(picture_bounds, view.0.clone())
+        });
         if let (Some(popup), Some(popup_bounds)) = (&self.popup, popup_bounds) {
             window.paint_surface(popup_bounds, popup.0.clone());
         }

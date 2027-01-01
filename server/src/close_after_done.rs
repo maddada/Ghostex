@@ -5,14 +5,18 @@
 //! CDXC:Sessions 2026-09-25 DECISION:
 //! User (question 1, answer 1A): auto-sleep and Close After Done run in gxserver, always, with the same settings. The runtime's timer (`close-after-done.ts`) ran only while the app window was open and only for the sessions that one app armed; the daemon now owns the armed set, so a phone or the CLI (`ghostex close-after-done`) arms the same timer and it fires with the app closed.
 //!
+//! CDXC:Sessions 2026-12-24 DECISION:
+//! User, told that an armed session closed three minutes after its agent asked for permission: "fix this". A session that waits for the user's permission, or for an answer to a question, is not Done: it is never closed, and a countdown that already runs stops. A finished turn the user has not read yet still counts as Done.
+//!
 //! CDXC:Sessions 2026-09-25 WHY:
-//! The rule and the numbers are the runtime's: a session is Done while it asks for attention, or while it is not working and has an agent identity; the countdown starts when it becomes Done, starts over whenever it stops being Done, and the close is the ordinary `/api/transitionSession` close. The armed set survives a daemon restart (the runtime kept it in client storage); a running countdown does not, and starts over, as the runtime's did after an app restart. Presentation carries `closeAfterDone: true` (the phone already paints it) and `closeAfterDoneDeadlineAt` while the countdown runs.
+//! The numbers are the runtime's: a session is Done while a finished turn asks for attention, or while it is not working and has an agent identity, unless it waits for the user (the 2026-12-24 decision); the countdown starts when it becomes Done, starts over whenever it stops being Done, and the close is the ordinary `/api/transitionSession` close. The armed set survives a daemon restart (the runtime kept it in client storage); a running countdown does not, and starts over, as the runtime's did after an app restart. Presentation carries `closeAfterDone: true` (the phone already paints it) and `closeAfterDoneDeadlineAt` while the countdown runs.
 //!
 //! SEE-ALSO: server/src/server/close_after_done_runtime.rs,
 //! packages/gx-core/src/sidebar_view/armed_actions.rs (the row and chat countdowns),
 //! apps/desktop/src/app/gx_store/terminal_lifecycle/close_after_done.rs (the desktop's toggle).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use chrono::{SecondsFormat, TimeZone, Utc};
@@ -32,6 +36,14 @@ type SessionKey = (String, String);
 fn deadlines() -> &'static Mutex<BTreeMap<SessionKey, i64>> {
     static DEADLINES: OnceLock<Mutex<BTreeMap<SessionKey, i64>>> = OnceLock::new();
     DEADLINES.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+static DEADLINES_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped whenever running Close After Done countdown deadlines
+/// change in memory.
+pub(crate) fn deadlines_generation() -> u64 {
+    DEADLINES_GEN.load(Ordering::Acquire)
 }
 
 fn sql_error(error: rusqlite::Error) -> DomainStateError {
@@ -123,7 +135,7 @@ pub fn toggle(
         });
     if !is_terminal {
         return Err(DomainStateError::not_found(
-            "Close After Done is only available for terminal sessions.",
+            "Close After Done works only on chats and terminals.",
         ));
     }
     let key = (project_id.clone(), session_id.clone());
@@ -176,11 +188,14 @@ pub fn disarm(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError>
 
 fn clear_deadline(key: &SessionKey) {
     if let Ok(mut deadlines) = deadlines().lock() {
-        deadlines.remove(key);
+        if deadlines.remove(key).is_some() {
+            DEADLINES_GEN.fetch_add(1, Ordering::AcqRel);
+        }
     }
 }
 
-/// `isGpuiCloseAfterDonePresentationSessionDone`, over a presentation session.
+/// `isGpuiCloseAfterDonePresentationSessionDone`, over a presentation session. It reads any
+/// attention as Done, so its caller asks `session_approval::session_waits_on_user` as well.
 pub fn is_done(presentation_session: &Value) -> bool {
     let activity = presentation_session.get("activity").and_then(Value::as_str);
     if activity == Some("attention") {
@@ -223,10 +238,12 @@ pub fn step(key: &SessionKey, done: bool, now_ms: i64) -> CountdownStep {
         (false, None) => CountdownStep::Unchanged,
         (false, Some(_)) => {
             deadlines.remove(key);
+            DEADLINES_GEN.fetch_add(1, Ordering::AcqRel);
             CountdownStep::Changed
         }
         (true, None) => {
             deadlines.insert(key.clone(), now_ms + CLOSE_AFTER_DONE_DELAY_MS);
+            DEADLINES_GEN.fetch_add(1, Ordering::AcqRel);
             CountdownStep::Changed
         }
         (true, Some(deadline)) if now_ms >= deadline => CountdownStep::Close,

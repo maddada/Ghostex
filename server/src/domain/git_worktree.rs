@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -207,9 +206,8 @@ fn normalize_git_worktree_branch(branch: Option<&str>) -> String {
 /// Only reads (`rev-parse`, `worktree list`), so the real git (CDXC:Git 2026-11-04 in
 /// platform/git_program.rs).
 fn run_git(cwd: &str, args: &[&str]) -> String {
-    let mut command = Command::new(crate::platform::git_program::git_for_reads());
-    command.args(args).current_dir(cwd);
-    crate::platform::process::NoConsoleWindow::no_console_window(&mut command);
+    let mut command =
+        crate::platform::git_program::own_git_command(std::path::Path::new(cwd), args);
     let Ok(output) = command.output() else {
         return String::new();
     };

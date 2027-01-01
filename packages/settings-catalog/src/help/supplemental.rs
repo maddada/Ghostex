@@ -8,22 +8,10 @@ use crate::json::{opt, Opt};
 /// A Settings page as the Help files name it: its id and title.
 pub(crate) type Tab = (&'static str, &'static str);
 
-/// The rail's Interface group (the catalog's `appearance` group): one page per section, Themes
-/// keeping the `theme` id (CDXC:Settings 2026-11-18 in general/theme.rs).
+/// Themes, the catalog's `appearance` group, which keeps the `theme` id.
 pub(crate) const THEME: Tab = ("theme", "Themes");
-const TEXT_FONTS: Tab = ("textFonts", "Text & Fonts");
-const SIZE_ZOOM: Tab = ("sizeZoom", "Size & Zoom");
-const WINDOW_LAYOUT: Tab = ("windowLayout", "Window & Layout");
-
-/// The page of the Interface group that renders catalog section `section`.
-pub(crate) fn interface_tab(section: &str) -> Tab {
-    match section {
-        "textFonts" => TEXT_FONTS,
-        "sizeZoom" => SIZE_ZOOM,
-        "windowLayout" => WINDOW_LAYOUT,
-        _ => THEME,
-    }
-}
+/// The General page, which keeps the `experience` id (layout.rs).
+const GENERAL: Tab = ("experience", "General");
 /// The Terminal page, one of the pages General split into (layout.rs).
 const TERMINAL: Tab = ("terminal", "Terminal");
 const EXTENSIONS: Tab = ("extensions", "Extensions");
@@ -31,7 +19,7 @@ const AGENTS: Tab = ("agents", "Agents");
 const BACKGROUND_MODEL: Tab = ("backgroundModel", "Background model");
 const PROJECTS: Tab = ("projects", "Projects");
 const OPEN_TARGETS: Tab = ("openTargets", "Open In");
-const HOTKEYS: Tab = ("hotkeys", "Hotkeys");
+pub(super) const HOTKEYS: Tab = ("hotkeys", "Hotkeys");
 const INTEGRATIONS: Tab = ("integrations", "Integrations");
 pub(crate) const ABOUT: Tab = ("about", "About");
 const REMOTE: Tab = ("remote", "Devices");
@@ -68,7 +56,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "config",
         section_title: "Config",
         title: "Agent approvals: Full permissions",
-        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
+        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Agent Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
         options: &[],
         user_only: false,
     },
@@ -79,7 +67,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "agentRoles",
         section_title: "Agent roles",
         title: "Agent for Ghostex's own prompts",
-        subtitle: "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with Default agent (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
+        subtitle: "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with New chats start with (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
         options: &[],
         user_only: false,
     },
@@ -167,7 +155,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "viewOrder",
         section_title: "Views",
         title: "Hide Beads view",
-        subtitle: "Stop offering the Beads view, so it is missing from the view panel tab strip, its + menu and the view picker.",
+        subtitle: "Stop offering the Beads view and hide Settings > Beads from the sidebar, view panel tab strip, + menu and view picker. Off by default; turn Beads on in Settings > Extensions > Views (or with `ghostex features on Beads`).",
         options: &[],
         user_only: false,
     },
@@ -190,6 +178,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section_title: "Views",
         title: "Hide Changes view",
         subtitle: "Stop offering the Changes view, so it is missing from the view panel tab strip, its + menu and the view picker.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
+        key: "issuesViewTabHidden",
+        tab: EXTENSIONS,
+        group: None,
+        section: "viewOrder",
+        section_title: "Views",
+        title: "Hide Issues view",
+        subtitle: "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
         options: &[],
         user_only: false,
     },
@@ -363,9 +362,9 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         tab: EXTENSIONS,
         group: None,
         section: "official",
-        section_title: "Built-in",
+        section_title: "Beta",
         title: "GBots",
-        subtitle: "Turn GBots on or off: your own team of bots with their own space on the rail, running on any agent you have turned on. Off by default.",
+        subtitle: "Turn GBots on or off: your own team of bots, each a row in the sidebar in any Space you like, running on any agent you have turned on. Beta, off by default; found in Settings > Extensions (Staff picks or Beta).",
         options: &[],
         user_only: false,
     },
@@ -447,13 +446,24 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "workTitlebarButtonHidden",
+        tab: EXTENSIONS,
+        group: None,
+        section: "viewOrder",
+        section_title: "Views",
+        title: "Hide Work",
+        subtitle: "Hide Work from the ⋯ menu at the top of a chat, and the Work button from a popup.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "actionsHidden",
         tab: EXTENSIONS,
         group: None,
         section: "official",
         section_title: "Built-in",
         title: "Turn off Actions",
-        subtitle: "Turn off Actions everywhere: the Start button, the Actions page in Settings, Actions pinned to project rows, the Start Action hotkeys and the Quick Access rows. Off by default; your saved actions are kept.",
+        subtitle: "Turn off Actions everywhere: the Start button, the Actions page in Settings, Actions pinned to project rows, the Start Action hotkeys and the Quick Access rows. Off by default; turn it on in Settings > Extensions (Staff picks or Built-in) to unlock Settings > Actions. Your saved actions are kept.",
         options: &[],
         user_only: false,
     },
@@ -475,7 +485,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "official",
         section_title: "Built-in",
         title: "Cloud Boxes",
-        subtitle: "Turn Cloud Boxes on or off everywhere: the Cloud Boxes page in Settings, the Cloud Box choice in a new chat's setup bar, Run in a Box in a project header's chat menu, and the cloud and agentbox commands. Off by default; your boxes and box settings are kept while it is off.",
+        subtitle: "Turn Cloud Boxes on or off everywhere: the Cloud Boxes page in Settings, the Cloud Box choice in a new chat's setup bar, Run in a Box in a project header's chat menu, and the cloud and agentbox commands. Off by default; turn it on in Settings > Extensions (Staff picks or Built-in) to show Settings > Cloud Boxes in the sidebar. Your boxes and box settings are kept while it is off.",
         options: &[],
         user_only: false,
     },
@@ -486,7 +496,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "official",
         section_title: "Beta",
         title: "Turn off Workspaces",
-        subtitle: "Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Beta, off by default; your workspaces, keys and team connections are kept.",
+        subtitle: "Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Beta, off by default; turn it on in Settings > Extensions (Staff picks or Beta) to unlock Settings > Workspaces. Your workspaces, keys and team connections are kept.",
         options: &[],
         user_only: false,
     },
@@ -495,9 +505,9 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         tab: EXTENSIONS,
         group: None,
         section: "official",
-        section_title: "Built-in",
+        section_title: "Beta",
         title: "Turn off Read aloud",
-        subtitle: "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; your Voice and Speed are kept.",
+        subtitle: "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; found in Settings > Extensions (Staff picks or Beta). Your Voice and Speed are kept.",
         options: &[],
         user_only: false,
     },
@@ -640,9 +650,9 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         tab: EXTENSIONS,
         group: None,
         section: "official",
-        section_title: "Built-in",
+        section_title: "Beta",
         title: "Turn off Connectors",
-        subtitle: "Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Beta, off by default; your sign-ins and connected apps are kept.",
+        subtitle: "Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Beta, off by default; turn it on in Settings > Extensions (Staff picks or Beta) to unlock Settings > Connectors. Your sign-ins and connected apps are kept.",
         options: &[],
         user_only: false,
     },
@@ -651,9 +661,9 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         tab: EXTENSIONS,
         group: None,
         section: "official",
-        section_title: "Built-in",
+        section_title: "Beta",
         title: "Turn off Default Apps",
-        subtitle: "Leave the Default Apps page out of Settings. Beta, off by default.",
+        subtitle: "Leave the Default Apps page out of Settings. Beta, off by default; turn it on in Settings > Extensions (Staff picks or Beta) to unlock Settings > Default Apps.",
         options: &[],
         user_only: false,
     },
@@ -713,24 +723,24 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
-        key: "terminalShadersEnabled",
+        key: "coordinatorControlPanelEnabled",
         tab: EXTENSIONS,
         group: None,
         section: "official",
         section_title: "Beta",
-        title: "Terminal shaders",
-        subtitle: "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
+        title: "Coordinator control panel",
+        subtitle: "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
         options: &[],
         user_only: false,
     },
     Supplemental {
-        key: "islandsEnabled",
+        key: "gxAirEnabled",
         tab: EXTENSIONS,
         group: None,
         section: "official",
         section_title: "Beta",
-        title: "Ghostex Flow",
-        subtitle: "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
+        title: "Bots mode",
+        subtitle: "A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.",
         options: &[],
         user_only: false,
     },
@@ -851,19 +861,19 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
     // (general/theme.rs), and the Help files describe the macOS one.
     Supplemental {
         key: "linuxDisplayScale",
-        tab: SIZE_ZOOM,
-        group: Some("appearance"),
+        tab: GENERAL,
+        group: None,
         section: "sizeZoom",
-        section_title: "Size & Zoom",
+        section_title: "Text and size",
         title: "Display scale",
-        subtitle: "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). UI Scale applies on top. Default: Automatic.",
+        subtitle: "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic.",
         options: crate::interface_scale::LINUX_DISPLAY_SCALE_OPTIONS,
         user_only: false,
     },
     Supplemental {
         key: "workspacePaneGap",
-        tab: WINDOW_LAYOUT,
-        group: Some("appearance"),
+        tab: GENERAL,
+        group: None,
         section: "windowLayout",
         section_title: "Window & Layout",
         title: "Pane gap",
@@ -900,7 +910,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "theming",
         section_title: "Themes",
         title: "Sidebar foreground color (derived)",
-        subtitle: "Derived from Background Contrast and Background Tint; change those instead.",
+        subtitle: "Worked out from your theme; change its colours in Settings > Themes instead.",
         options: &[],
         user_only: true,
     },
@@ -911,7 +921,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "theming",
         section_title: "Themes",
         title: "Sidebar background color (derived)",
-        subtitle: "Derived from Background Contrast and Background Tint; change those instead.",
+        subtitle: "Worked out from your theme; change its colours in Settings > Themes instead.",
         options: &[],
         user_only: true,
     },

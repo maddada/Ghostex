@@ -47,6 +47,19 @@ pub(super) async fn route_agents_http(
                 rpc_success(request_id, reading),
             )
         }
+        crate::accounts::reset_asks::READ_ENDPOINT => {
+            let blocking = state.clone();
+            let asks = tokio::task::spawn_blocking(move || {
+                crate::accounts::reset_asks::read_endpoint_value(&blocking)
+            })
+            .await
+            .unwrap_or_default();
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, asks),
+            )
+        }
         crate::free_computers::LIST_ENDPOINT => {
             let params = read_domain_rpc_params(&body_json).unwrap_or_default();
             let computers = crate::free_computers::list_computer_states(&state, &params).await;
@@ -128,6 +141,19 @@ pub(super) async fn route_agents_http(
                 ),
             ),
         ),
+        "/api/readSettingsPagesInUse" => {
+            let blocking = state.clone();
+            let pages = tokio::task::spawn_blocking(move || {
+                crate::settings_pages_in_use::read_endpoint_value(&blocking)
+            })
+            .await
+            .unwrap_or_default();
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, pages),
+            )
+        }
         crate::acp::command_check::CHECK_ENDPOINT => {
             let params = match read_domain_rpc_params(&body_json) {
                 Ok(params) => params,
@@ -169,7 +195,45 @@ pub(super) async fn route_agents_http(
             agentbox_http::handle(&state, endpoint.path, request_id, &body_json).await
         }
         "/api/cloudBoxes" => {
-            agentbox_http::handle_cloud_boxes(state, endpoint.path, request_id, &body_json).await
+            agentbox_http::handle_cloud_boxes(state, &caller, endpoint.path, request_id, &body_json)
+                .await
+        }
+        crate::accounts::long_token::ENDPOINT => {
+            let (state, caller) = (state.clone(), caller.clone());
+            let answer = match read_domain_rpc_params(&body_json) {
+                Ok(params) => tokio::task::spawn_blocking(move || {
+                    crate::accounts::long_token::handle(&state, &caller, &params)
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    Err(DomainStateError::corrupt_state(
+                        "Changing the account's token stopped unexpectedly.",
+                    ))
+                }),
+                Err(error) => Err(error),
+            };
+            match answer {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
+        crate::accounts::shape::ENDPOINT => {
+            let shape = match read_domain_rpc_params(&body_json) {
+                Ok(params) => crate::accounts::shape::read(&state, &params).await,
+                Err(error) => Err(error),
+            };
+            match shape {
+                Ok(shape) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, shape),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
         }
         "/api/agentAccounts" => {
             accounts_http::handle_accounts_http(
@@ -186,11 +250,11 @@ pub(super) async fn route_agents_http(
                 return Ok(domain_error_response(endpoint.path, request_id, error));
             }
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| {
+                body_json,
+                move |repository, _, params, _| {
                     let project_id = crate::domain::read_project_id(params)?;
                     let session_id = crate::domain::read_session_id(params)?;
                     let agent_name = params
@@ -315,26 +379,39 @@ pub(super) async fn route_agents_http(
                         },
                     ));
                 }
-                // An ACP child agent inherits `GHOSTEX_SESSION_TOKEN` and must never impersonate
+                // An ACP child agent shares its session's token and must never impersonate
                 // `acp-host` on its own `/api/agentChatChannel` to steal or fake-ACK `"mode"`
                 // downgrades. Require the per-session host channel secret (which `acp-host`
-                // strips from the child subprocess environment before spawning the agent).
-                let agent_is_acp = params
-                    .get("agent")
-                    .and_then(Value::as_str)
-                    .is_some_and(|a| a.starts_with("acp:"));
-                let live_is_acp = crate::pi_chat_channel::live(own_project, own_session)
-                    .is_some_and(|info| info.agent.starts_with("acp:"));
-                let stored_is_acp =
-                    crate::acp::channel::session_is_acp_in_db(&state, own_project, own_session);
-                if agent_is_acp || live_is_acp || stored_is_acp {
-                    let provided = params.get("channelSecret").and_then(Value::as_str);
-                    if !crate::acp::channel::verify_channel_secret(
-                        &state.auth_token,
-                        own_project,
-                        own_session,
-                        provided,
-                    ) {
+                // takes from a one-shot file and never hands to the agent).
+                // Verify the secret first so authenticated `acp-host` traffic (the hot path)
+                // never touches SQLite, and short-circuit `agent_is_acp`/`live_is_acp` before
+                // running `session_is_acp_in_db` off the async runtime.
+                let provided = params.get("channelSecret").and_then(Value::as_str);
+                if !crate::acp::channel::verify_channel_secret(
+                    &state.auth_token,
+                    &state.security.session_tokens,
+                    own_project,
+                    own_session,
+                    provided,
+                ) {
+                    let agent_is_acp = params
+                        .get("agent")
+                        .and_then(Value::as_str)
+                        .is_some_and(|a| a.starts_with("acp:"));
+                    let is_acp = agent_is_acp
+                        || crate::pi_chat_channel::live(own_project, own_session)
+                            .is_some_and(|info| info.agent.starts_with("acp:"))
+                        || {
+                            let state = state.clone();
+                            let pid = own_project.clone();
+                            let sid = own_session.clone();
+                            tokio::task::spawn_blocking(move || {
+                                crate::acp::channel::session_is_acp_in_db(&state, &pid, &sid)
+                            })
+                            .await
+                            .unwrap_or(true)
+                        };
+                    if is_acp {
                         return Ok(domain_error_response(
                             endpoint.path,
                             request_id,
@@ -374,35 +451,20 @@ pub(super) async fn route_agents_http(
                 .get("operation")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            // The agent id as `dispatch` reads it (trimmed), so no spelling passes here and
-            // means the profile there.
             let agent = params
                 .get("agentId")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .unwrap_or("");
-            // CDXC:Security 2026-11-30 WHY: Antigravity's private profile (acp/antigravity_profile.rs) is the user's in every operation, `status` and `check` included: its check runs agy with the profile's sign-in, and the security review of PR #888 found any agent session could ask for it. `signOut` exists for the profile only.
-            let profile = agent == crate::acp::antigravity_profile::SIGN_IN_AGENT;
-            if profile || matches!(operation, "start" | "cancel" | "signOut") {
-                let (what, why) = if matches!(operation, "start" | "cancel" | "signOut") {
-                    (
-                        "Start or stop an agent CLI's sign-in",
-                        "Only the user can start or stop an agent CLI's sign-in, in Ghostex's setup or Settings on the computer it runs on.",
-                    )
-                } else {
-                    (
-                        "Read the private Antigravity profile's sign-in",
-                        "Only the user can check the private Antigravity profile's sign-in, in Settings on the computer it runs on.",
-                    )
-                };
+            if matches!(operation, "start" | "cancel") {
                 if let Some(error) = accounts_http::refuse_unless_user_here(
                     &caller,
                     &format!(
                         "agentSignIn.{}",
                         operation.chars().take(32).collect::<String>()
                     ),
-                    what,
-                    why,
+                    "Start or stop an agent CLI's sign-in",
+                    "Only the user can start or stop an agent CLI's sign-in, in Ghostex's setup or Settings on the computer it runs on.",
                     agent.chars().take(64).collect(),
                 ) {
                     return Ok(domain_error_response(endpoint.path, request_id, error));
@@ -454,7 +516,7 @@ pub(super) async fn route_agents_http(
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
             }
         }
-        // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it") and Q216 ("On the phone"): the code an agent's sign-in page shows is pasted into the sign-in card (or setup) and goes into that agent's running login here. Only callers the server counts as the user's own send it (`is_users_own_caller`): this computer's app, the token file outside a Ghostex pane, the owner's paired phones, and the owner's other desktop over an SSH tunnel (which hides the box itself). Agent sessions, connected computers' agents, extensions and Collab guests are refused. Antigravity's private profile takes it only from the user on this computer, as `/api/agentSignIn` does. The check and the write run on the request task; the security log gets the agent and the outcome, never the code (agent_sign_in.rs `send_code`).
+        // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it") and Q216 ("On the phone"): the code an agent's sign-in page shows is pasted into the sign-in card (or setup) and goes into that agent's running login here. Only callers the server counts as the user's own send it (`is_users_own_caller`): this computer's app, the token file outside a Ghostex pane, the owner's paired phones, and the owner's other desktop over an SSH tunnel (a chat there hides the box itself; its Settings › Accounts shows it for Antigravity, GitHub #2960). Agent sessions, connected computers' agents, extensions and Collab guests are refused. Antigravity's private profile takes it only from the user on this computer, as `/api/agentSignIn` does. The check and the write run on the request task; the security log gets the agent and the outcome, never the code (agent_sign_in.rs `send_code`).
         "/api/agentSignInCode" => {
             let params = match read_domain_rpc_params(&body_json) {
                 Ok(params) => params,
@@ -468,23 +530,13 @@ pub(super) async fn route_agents_http(
                 .chars()
                 .take(64)
                 .collect();
-            let refused = if agent == crate::acp::antigravity_profile::SIGN_IN_AGENT {
-                accounts_http::refuse_unless_user_here(
-                    &caller,
-                    "agentSignIn.code",
-                    "Send a sign-in code to an agent CLI",
-                    "Only the user can finish the private Antigravity profile's sign-in, in Settings on the computer it runs on.",
-                    agent.clone(),
-                )
-            } else {
-                accounts_http::refuse_unless_user(
+            let refused = accounts_http::refuse_unless_user(
                     &caller,
                     "agentSignIn.code",
                     "Send a sign-in code to an agent CLI",
                     "Only the user can finish an agent CLI's sign-in, in Ghostex on their computer or paired phone.",
                     agent.clone(),
-                )
-            };
+                );
             if let Some(error) = refused {
                 return Ok(domain_error_response(endpoint.path, request_id, error));
             }
@@ -557,11 +609,30 @@ pub(super) async fn route_agents_http(
         | "/api/transitionSession"
         | "/api/sleepSession"
         | "/api/wakeSession"
-        | "/api/killSession" => {
+        | "/api/killSession"
+        | "/api/closeSessions" => {
+            // A chat on Skip permissions starts its own new terminal with a command; everyone else
+            // goes on into the refusal below.
+            if crate::agents::own_terminal::lets_through(
+                &state,
+                &caller,
+                &endpoint.path,
+                &body_json,
+            )
+            .await
+            {
+                return Ok(handle_zmx_lifecycle_http(
+                    &state,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+                .await);
+            }
             if matches!(
                 endpoint.path.as_str(),
                 "/api/startSessionProvider" | "/api/wakeSession" | "/api/attachSessionMetadata"
-            ) && !caller.is_user_device()
+            ) && !caller.may_raise_level()
             {
                 if let Ok(params) = read_domain_rpc_params(&body_json) {
                     let has_startup_text = params
@@ -569,22 +640,53 @@ pub(super) async fn route_agents_http(
                         .and_then(Value::as_str)
                         .is_some_and(|s| !s.trim().is_empty());
                     if has_startup_text {
+                        let message =
+                            crate::connected_computers::user_acted::start_refusal(&caller);
+                        if message.is_some() && endpoint.path == "/api/startSessionProvider" {
+                            let (state, caller) = (state.clone(), caller.clone());
+                            let removed = crate::server::blocking_section(move || {
+                                crate::server::remove_unstarted_terminal(&state, &caller, &params)
+                            });
+                            if let Err(error) = removed.await {
+                                eprintln!("take back a refused terminal failed: {}", error.message);
+                            }
+                        }
                         return Ok(domain_error_response(
                             endpoint.path,
                             request_id,
                             DomainStateError {
                                 code: "forbidden",
-                                message: "Only your own devices can pass a custom startup command."
-                                    .to_string(),
+                                message: message.unwrap_or_else(|| {
+                                    "Only your own devices can pass a custom startup command."
+                                        .to_string()
+                                }),
                             },
                         ));
                     }
                 }
             }
             let mut body_json = body_json;
+            // `ghostex attach`.
+            if body_json.pointer("/params/showsTerminal") == Some(&Value::Bool(true)) {
+                let id = |name: &str| {
+                    let id = body_json["params"][name].as_str();
+                    id.unwrap_or_default().to_string()
+                };
+                let (state, chat) = (state.clone(), (id("projectId"), id("sessionId")));
+                crate::server::blocking_section(move || {
+                    crate::new_chat_openers::note_in(
+                        &state.paths,
+                        &state.metadata.server_id,
+                        &chat.0,
+                        &chat.1,
+                        crate::new_chat_openers::TERMINAL,
+                    );
+                })
+                .await;
+            }
             if matches!(
                 endpoint.path.as_str(),
-                "/api/killSession" | "/api/transitionSession"
+                "/api/killSession" | "/api/transitionSession" | "/api/closeSessions"
             ) {
                 if let crate::security::Principal::Session {
                     project_id,

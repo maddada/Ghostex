@@ -78,8 +78,10 @@ impl ArtifactKind {
 pub(crate) fn focus_and_select_all(input: &gpui::Entity<InputState>, window: &mut Window) {
     let input = input.clone();
     window.on_next_frame(move |window, cx| {
-        input.update(cx, |input, cx| input.focus(window, cx));
-        window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
     });
 }
 
@@ -401,16 +403,10 @@ impl GhostexGpuiApp {
                 busy,
                 command("copyFullPath"),
             );
-        // A file on another computer has no location to open here: it is downloaded instead.
-        menu = if is_file && self.native_docs_can_download(path) {
-            menu.menu_with_icon(
-                self.native_docs_download_label(path),
-                "titlebar/download.svg",
-                false,
-                command("download"),
-            )
-        } else {
-            menu.menu_with_icon(
+        // A file on another computer has no location to open here, only Download.
+        let downloadable = is_file && self.native_docs_can_download(path);
+        if !(downloadable && self.native_docs_on_another_computer()) {
+            menu = menu.menu_with_icon(
                 if running("revealInFinder") {
                     "Opening"
                 } else {
@@ -419,8 +415,16 @@ impl GhostexGpuiApp {
                 "titlebar/folder-open.svg",
                 busy,
                 command("revealInFinder"),
-            )
-        };
+            );
+        }
+        if downloadable {
+            menu = menu.menu_with_icon(
+                self.native_docs_download_label(path),
+                "titlebar/download.svg",
+                false,
+                command("download"),
+            );
+        }
         // CDXC:Docs 2026-12-23 DECISION:
         // User: "change add to session context to say "Reference in Session"". The label only; the action keeps its id and its behaviour.
         if is_file {
@@ -706,12 +710,14 @@ impl GhostexGpuiApp {
         self.native_docs_notify(cx);
     }
 
-    /// Configure docs folders: Settings on the Projects page, where the Docs folders live.
+    /// Configure docs folders: Settings > Projects with its For every project fold open, where the
+    /// folders Files looks in are.
     fn native_docs_open_folders_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let modal = crate::app::model::GpuiAppModalKind::Settings;
         let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
         let mut open_message = json!({
             "initialTab": "projects",
+            "initialSection": "everyProject",
             "modal": modal.modal_id(),
             "type": "open",
         });

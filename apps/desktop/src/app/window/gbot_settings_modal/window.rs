@@ -672,7 +672,7 @@ impl Render for GpuiGbotSettingsModalWindow {
             GbotSettingsTab::Department => self.render_department(window, cx),
             GbotSettingsTab::Memory => self.render_memory(window, cx),
             GbotSettingsTab::Routines => self.render_routines(cx),
-            GbotSettingsTab::Computer => self.render_computer(cx),
+            GbotSettingsTab::Computer => self.render_computer(window, cx),
             GbotSettingsTab::BotApi => self.render_bot_api(cx),
         };
         let footer = self.render_footer(cx);

@@ -51,7 +51,7 @@ pub(crate) async fn save(state: Arc<AppState>, path: String, body: Body) -> Rout
     if !looks_like_image(&bytes) {
         return reply(
             StatusCode::BAD_REQUEST,
-            json!({"ok": false, "error": "Only PNG, JPEG, GIF, WebP and BMP images can be pasted here."}),
+            json!({"ok": false, "error": "Only PNG, JPEG, GIF, WebP and BMP images can be added here."}),
         );
     }
     let received = started.elapsed();
@@ -70,7 +70,7 @@ pub(crate) async fn save(state: Arc<AppState>, path: String, body: Body) -> Rout
             return Err("The session that published this page is unknown.");
         }
         write_session_chat_image(&data_dir, &bytes, None)
-            .map_err(|_| "The pasted image could not be saved.")
+            .map_err(|_| "The image could not be saved.")
     })
     .await;
     super::delivery::log_timing(
@@ -94,7 +94,7 @@ pub(crate) async fn save(state: Arc<AppState>, path: String, body: Body) -> Rout
         ),
         Err(_) => reply(
             StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"ok": false, "error": "The pasted image could not be saved."}),
+            json!({"ok": false, "error": "The image could not be saved."}),
         ),
     }
 }
@@ -215,7 +215,7 @@ fn image_type(bytes: &[u8]) -> &'static str {
 }
 
 /// PNG, JPEG, GIF, WebP or BMP, the formats `session_chat_image_extension` names.
-fn looks_like_image(bytes: &[u8]) -> bool {
+pub(super) fn looks_like_image(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG")
         || bytes.starts_with(b"\xff\xd8\xff")
         || bytes.starts_with(b"GIF8")

@@ -90,6 +90,17 @@ impl GhostexGpuiApp {
         self.refresh_extensions_in_background(cx);
     }
 
+    /// gxserver said an extension was installed, updated, removed or switched on or off, or the
+    /// server of a view has started.
+    ///
+    /// CDXC:Extensions 2026-12-30 WHY:
+    /// Installing over an extension ends its server, and the next one has another address. The app only read the extensions again when something else in the window changed, so an open page of the extension stayed on the dead address until then, or for good when its server was running again by that time. A read that is under way may be from before the change, so another follows it.
+    pub(crate) fn extensions_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        crate::app::native_sidebar::extension_panel::forget_extension_icons();
+        self.extensions_refresh_again = self.extensions_refresh_in_flight;
+        self.refresh_extensions_in_background(cx);
+    }
+
     pub(crate) fn refresh_extensions_in_background(&mut self, cx: &mut gpui::Context<Self>) {
         if self.extensions_refresh_in_flight {
             return;
@@ -124,6 +135,10 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.extensions_refresh_in_flight = false;
+                if std::mem::take(&mut this.extensions_refresh_again) {
+                    this.refresh_extensions_in_background(cx);
+                    return;
+                }
                 if let Ok((snapshot, projects, session_details)) = result {
                     let pinned_popup_runtimes = snapshot
                         .installed
@@ -152,7 +167,13 @@ impl GhostexGpuiApp {
                     // The first read after the app starts is no change: what was on stays as the
                     // user left it in the header.
                     let seen_before = EXTENSIONS_SNAPSHOT_SEEN.swap(true, Ordering::Relaxed);
+                    // Most refreshes return what is already shown; only a change redraws the window.
+                    let changed = this.extensions_snapshot != snapshot
+                        || this.extension_projects != projects
+                        || this.extension_session_details != session_details;
                     this.extensions_snapshot = snapshot;
+                    this.clear_failed_extension_web_blocks_for_installed();
+                    this.sidebar_rail_extensions_answered(None, cx);
                     this.forget_stopped_extension_view_runtimes(cx);
                     if seen_before {
                         this.pin_newly_enabled_extension_views(&views_before, &views_now, cx);
@@ -162,7 +183,9 @@ impl GhostexGpuiApp {
                     this.coerce_active_mode_to_available_project_context(cx);
                     this.broadcast_extension_context_changes(cx);
                     this.start_pinned_extension_runtimes(pinned_popup_runtimes, cx);
-                    cx.notify();
+                    if changed {
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -441,13 +464,15 @@ fn text(value: Option<&serde_json::Value>) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
-fn copy_details_from_presentation_session(
+pub(super) fn copy_details_from_presentation_session(
     value: &serde_json::Value,
     projects: &HashMap<String, GpuiExtensionProjectMetadata>,
 ) -> Option<(String, serde_json::Value)> {
     let session = value.as_object()?;
     let session_id = text(session.get("sessionId"))?.to_string();
-    let project = text(session.get("projectId")).and_then(|id| projects.get(id));
+    let project_id = text(session.get("projectId"));
+    let project = project_id.and_then(|id| projects.get(id));
+    let session_ref = project_id.map(|project_id| format!("{project_id}:{session_id}"));
     let title = text(session.get("displayTitle"))
         .or_else(|| text(session.get("primaryTitle")))
         .or_else(|| text(session.get("alias")))
@@ -468,6 +493,7 @@ fn copy_details_from_presentation_session(
     Some((
         session_id.clone(),
         serde_json::json!({
+            "session": session_ref,
             "title": title,
             "alias": alias,
             "sessionId": session_id,

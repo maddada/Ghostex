@@ -88,6 +88,8 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
 
     let root_cache_path = cef_root_cache_path()?;
     drain_pending_workspace_profile_clears(&root_cache_path);
+    #[cfg(unix)]
+    cleanup_stale_singleton_socket_dir(&root_cache_path);
     super::remote_browser::drain_pending_remote_profile_clears(&root_cache_path);
     /*
     CDXC:Telemetry 2026-06-23-13:18:
@@ -155,6 +157,10 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
             }
             anyhow::bail!("CEF initialization returned false (exit code {exit_code})");
         }
+        // Chromium's `InstallShutdownSignalHandlers()` overwrites Linux's `SIGTERM` handler during
+        // `cef::initialize()`, so restore Ghostex's self-pipe handler right after init succeeds.
+        #[cfg(target_os = "linux")]
+        crate::reinstall_linux_sigterm_handler();
         CEF_INITIALIZED.store(true, Ordering::Release);
         crate::crash_report::note_cef_phase("initializeDone");
         start_cef_devtools_relay();
@@ -329,6 +335,221 @@ pub fn context_initialized() -> bool {
     CEF_CONTEXT_INITIALIZED.load(Ordering::Acquire)
 }
 
+/// `max_time_slice_` of CEF's external pump is 10 ms; a step at least this long may have been cut off.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const PUMP_FULL_STEP: std::time::Duration = std::time::Duration::from_millis(9);
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+thread_local! {
+    static PUMP_STEP_WAS_FULL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs one step of Chromium's work and notes whether it may have been cut off.
+///
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// `do_message_loop_work` stops after 10 ms with tasks still waiting (`MessagePumpExternal::Run` in CEF's browser_message_loop.cc) and does not ask for another call. Until that call comes, Chromium counts it as promised and asks for nothing more, whatever arrives. The relaxed idle caps (1 s with a page visible, 30 s without) then left the whole browser asleep: the first page took up to 34 seconds, and with no page visible an agent waited 25 to 35 seconds for an answer. A step shorter than the slice ended because nothing was left, so only then may the pump sleep long. A window of time after the last request is not enough: one long task or a long run of full steps outlasts it.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn run_pump_step() {
+    let started = std::time::Instant::now();
+    cef::do_message_loop_work();
+    PUMP_STEP_WAS_FULL.set(started.elapsed() >= PUMP_FULL_STEP);
+}
+
+/// Whether the last step may have left work behind (`run_pump_step`).
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn pump_may_have_leftover_work() -> bool {
+    PUMP_STEP_WAS_FULL.get() || has_pending_download_closes()
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CefPumpPageCounts {
+    pub(crate) visible: usize,
+    #[cfg(target_os = "linux")]
+    pub(crate) visible_windowed: usize,
+}
+
+/// Counts visible browser pages (and visible windowed native-view pages) on the main thread so the
+/// Windows and Linux external CEF message pumps can relax their fallback safety cap when idle or
+/// dormant without starving Chromium's Linux X11 glib event source.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn pump_page_counts() -> CefPumpPageCounts {
+    CEF_BROWSERS_BY_NATIVE_VIEW.with(|browsers| {
+        let Ok(browsers) = browsers.try_borrow() else {
+            return CefPumpPageCounts {
+                visible: 1,
+                #[cfg(target_os = "linux")]
+                visible_windowed: 1,
+            };
+        };
+        HIDDEN_CEF_NATIVE_VIEWS.with(|hidden| {
+            let Ok(hidden) = hidden.try_borrow() else {
+                return CefPumpPageCounts {
+                    visible: browsers.len().max(1),
+                    #[cfg(target_os = "linux")]
+                    visible_windowed: browsers.len().max(1),
+                };
+            };
+            let mut counts = CefPumpPageCounts::default();
+            for &view_key in browsers.keys() {
+                if !hidden.contains(&view_key) {
+                    counts.visible += 1;
+                    #[cfg(target_os = "linux")]
+                    if !is_windowless_view_key(view_key as *mut c_void) {
+                        counts.visible_windowed += 1;
+                    }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            if has_pending_linux_deferred_closes() {
+                counts.visible += 1;
+                counts.visible_windowed += 1;
+            }
+            counts
+        })
+    })
+}
+
+/// True for an isolated `GHOSTEX_HOME` / test-server run (or an explicit CEF cache override),
+/// excluding normal Ghostex installs and Windows portable copies so Widevine and Component Updater
+/// stay enabled for normal users.
+fn is_isolated_test_cef_profile() -> bool {
+    let has_explicit_home = std::env::var_os("GHOSTEX_HOME")
+        .is_some_and(|value| !value.is_empty() && std::path::Path::new(&value).is_absolute());
+    let has_custom_cef_cache =
+        std::env::var_os("GHOSTEX_GPUI_CEF_CACHE_DIR").is_some_and(|value| !value.is_empty());
+    has_explicit_home || has_custom_cef_cache
+}
+
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// When Ghostex is killed without running `cef::shutdown()`, Chromium leaves its per-instance
+/// `<temp_dir>/org.chromium.Chromium.XXXXXX` socket directory behind; on the next launch Chromium
+/// unlinks the stale `SingletonSocket` symlink without removing that target directory, leaking one
+/// directory per abnormal exit. Before `cef::initialize()`, safely remove the previous target
+/// directory if `SingletonLock` points to a dead PID (or the socket has no live listener and is
+/// not a brand-new concurrent startup).
+#[cfg(unix)]
+fn cleanup_stale_singleton_socket_dir(root_cache_path: &std::path::Path) {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let Ok(target) = std::fs::read_link(root_cache_path.join("SingletonSocket")) else {
+        return;
+    };
+    if !target.is_absolute() {
+        return;
+    }
+    let Some(socket_dir) = target.parent() else {
+        return;
+    };
+    let Ok(temp_canon) = std::fs::canonicalize(std::env::temp_dir()) else {
+        return;
+    };
+    let Some(socket_dir_parent) = socket_dir.parent() else {
+        return;
+    };
+    let Ok(parent_canon) = std::fs::canonicalize(socket_dir_parent) else {
+        return;
+    };
+    if parent_canon != temp_canon {
+        return;
+    }
+    let Some(name) = socket_dir.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    if !name.starts_with("org.chromium.") {
+        return;
+    }
+    let Ok(dir_meta) = std::fs::symlink_metadata(socket_dir) else {
+        return;
+    };
+    // SAFETY: `getuid` has no preconditions.
+    let current_uid = unsafe { libc::getuid() };
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() || dir_meta.uid() != current_uid {
+        return;
+    }
+
+    let lock_pid_alive = singleton_lock_pid(root_cache_path).is_some_and(is_pid_alive);
+    if lock_pid_alive {
+        // Avoid racing a concurrent Ghostex instance that just created SingletonLock and has not
+        // yet finished binding SingletonSocket.
+        let recently_modified = dir_meta
+            .modified()
+            .ok()
+            .and_then(|mtime| std::time::SystemTime::now().duration_since(mtime).ok())
+            .is_none_or(|age| age < std::time::Duration::from_secs(10));
+        if recently_modified {
+            return;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    if unix_socket_listed_in_proc(&target, socket_dir) {
+        return;
+    }
+
+    match std::os::unix::net::UnixStream::connect(&target) {
+        Ok(_) => return,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            ) => {}
+        Err(_) => return,
+    }
+
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+#[cfg(unix)]
+fn singleton_lock_pid(root_cache_path: &std::path::Path) -> Option<u32> {
+    let target = std::fs::read_link(root_cache_path.join("SingletonLock")).ok()?;
+    let target = target.to_str()?;
+    let (_, pid_str) = target.rsplit_once('-')?;
+    pid_str.parse::<u32>().ok()
+}
+
+#[cfg(unix)]
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return false;
+    }
+    // SAFETY: `kill(pid, 0)` only probes process existence without delivering a signal.
+    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    if rc == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(target_os = "linux")]
+fn proc_net_unix_path(line: &str) -> Option<&str> {
+    let mut rest = line.trim_start();
+    for _ in 0..7 {
+        let ws = rest.find(char::is_whitespace)?;
+        rest = rest[ws..].trim_start();
+    }
+    let path = rest.trim_end();
+    (!path.is_empty()).then_some(path)
+}
+
+#[cfg(target_os = "linux")]
+fn unix_socket_listed_in_proc(target: &std::path::Path, socket_dir: &std::path::Path) -> bool {
+    let Ok(contents) = std::fs::read_to_string("/proc/net/unix") else {
+        return false;
+    };
+    let target_str = target.to_string_lossy();
+    let canonical_target = std::fs::canonicalize(socket_dir)
+        .ok()
+        .and_then(|dir| target.file_name().map(|name| dir.join(name)));
+    let canonical_str = canonical_target.as_ref().map(|path| path.to_string_lossy());
+    contents.lines().skip(1).any(|line| {
+        let Some(path) = proc_net_unix_path(line) else {
+            return false;
+        };
+        path == target_str.as_ref() || canonical_str.as_deref().is_some_and(|canon| path == canon)
+    })
+}
+
 struct CefRuntimeDemand {
     sender: futures::channel::mpsc::UnboundedSender<()>,
     receiver: Mutex<Option<futures::channel::mpsc::UnboundedReceiver<()>>>,
@@ -449,6 +670,35 @@ wrap_app! {
                 Chromium draws a page's one-tap sign-in (the Federated Credential Management API, which sign-in pages such as Trello's use for Google One Tap) on a Chrome browser window. Every Ghostex page is an embedded (Alloy-style) view with no such window, so CEF 158 has nowhere to put the account chooser (GitHub issues 870 and 871). With the feature off on every OS a page is not offered the API at all and uses its ordinary sign-in button, whose window opens as a sign-in popup (sign_in_popup.rs). Keep it off until embedded pages can show that chooser.
                 */
                 append_chromium_feature(command_line, "disable-features", "FedCm");
+                /*
+                CDXC:Browser 2026-12-30 WHY:
+                Chromium's `FileChooserMinWindowSize` rejects Save As dialogs and `<input type="file">`
+                choosers when `WebContentsBasedCanceller::GetTopLevelWindowSize` is smaller than
+                400x300 DIPs. Every Ghostex page is an embedded Alloy view with no Chrome browser
+                window, so Chromium reads the child view's own size instead of Ghostex's window. That
+                silently cancelled downloads in new tabs (created at 1x1 until GPUI lays them out and
+                X11 delivers `ConfigureNotify`) and in any narrow split Browser or Files pane (< 400 px
+                wide). Ghostex never lets a page open tiny popup windows (`on_before_popup` opens tabs
+                or fixed-size sign-in windows) and guards hidden/unasked pages itself
+                (`GhostexHiddenPageDialogHandler`, `hold_hidden_page_download`, `press_allows_download`,
+                `tab_downloads`). Disabling this feature sets only the minimum size to 0x0; visibility,
+                active-frame and destruction checks in `WebContentsBasedCanceller` remain on.
+                */
+                append_chromium_feature(
+                    command_line,
+                    "disable-features",
+                    "FileChooserMinWindowSize",
+                );
+                /*
+                CDXC:CefRuntime 2026-12-25 DECISION:
+                User (Q6/Q7): keep Widevine and Chromium's Component Updater enabled in normal
+                Ghostex installs, and disable Component Updater only in isolated `GHOSTEX_HOME` /
+                test-server runs so throwaway test copies do not perform background component
+                downloads or leave extra runtime state behind.
+                */
+                if is_isolated_test_cef_profile() {
+                    command_line.append_switch(Some(&CefString::from("disable-component-update")));
+                }
             }
         }
     }
@@ -477,6 +727,7 @@ wrap_browser_process_handler! {
 
         fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
             if let Some(command_line) = command_line {
+                offscreen::note_child_process_launch(command_line);
                 command_line.append_switch(Some(&CefString::from("disable-background-mode")));
                 command_line.append_switch(Some(&CefString::from(
                     "disable-backgrounding-occluded-windows",
@@ -750,6 +1001,30 @@ wrap_keyboard_handler! {
                 edit_command_in_browser(browser, command);
                 return 1;
             }
+            // CDXC:FocusRouting 2026-12-28 WHY:
+            // A windowed page that was clicked holds the keyboard natively, so GPUI never hears a key it leaves alone: Escape did nothing in Catch up until the reader clicked beside its Live page. Taken here and not in `on_pre_key_event`, so the page's own use of Escape comes first. A windowless page's Escape goes back to GPUI below, which can't tell that it came from a text field and closed the whole Catch up or page window from one, so that one is taken here too.
+            if let Some(event) = event
+                && (!self.windowless || event.focus_on_editable_field != 0)
+                && event.type_ == KeyEventType::RAWKEYDOWN
+                && event.windows_key_code == 0x1B
+                && event.modifiers & key_modifiers() == 0
+            {
+                let callbacks = self
+                    .find_sink
+                    .as_ref()
+                    .and_then(|sink| sink.borrow().clone());
+                if let Some(callbacks) = callbacks {
+                    // A video (or another part of the page) that fills the page gives it back first.
+                    if let Some(host) = browser.as_deref().and_then(|browser| browser.host())
+                        && host.is_fullscreen() != 0
+                    {
+                        host.exit_fullscreen(0);
+                        return 1;
+                    }
+                    (callbacks.escaped)(event.focus_on_editable_field != 0);
+                    return 1;
+                }
+            }
             // CDXC:Hotkeys 2026-12-12 WHY: User, on a Live page: "when i hit the d key i get
             // 'start dictation' toggling on and off". A 0 here lets CEF hand the key it rebuilt to
             // `[NSApp mainMenu] performKeyEquivalent:`, and CEF has no Fn flag, so a plain "d"
@@ -793,11 +1068,19 @@ wrap_keyboard_handler! {
             if event.type_ != KeyEventType::RAWKEYDOWN && event.type_ != KeyEventType::KEYDOWN {
                 return 0;
             }
+            crate::app::gx_store::client_presence::note_key();
+            if let Some(browser) = &browser {
+                note_typed_in_frame(browser, event);
+            }
             let control = cef::sys::cef_event_flags_t::EVENTFLAG_CONTROL_DOWN.0 as u32;
             let command = cef::sys::cef_event_flags_t::EVENTFLAG_COMMAND_DOWN.0 as u32;
             let alt = cef::sys::cef_event_flags_t::EVENTFLAG_ALT_DOWN.0 as u32;
             let shift = cef::sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN.0 as u32;
-            let modifiers = event.modifiers & (control | command | alt | shift);
+            let modifiers = event.modifiers & key_modifiers();
+            crate::app::voice_agent::typing::note_typed_in_page(
+                event.windows_key_code,
+                modifiers & command != 0,
+            );
             let (history_key, history_modifier) = if cfg!(target_os = "macos") {
                 (0x59, command)
             } else {
@@ -939,8 +1222,18 @@ wrap_keyboard_handler! {
     }
 }
 
-/// `find_sink` gives every windowed page on Windows and Linux a handler, so Ctrl+F reaches a page's
-/// find even without a page metadata handler; every other key it leaves to the page.
+/// The modifier keys of a page's key event.
+fn key_modifiers() -> u32 {
+    use cef::sys::cef_event_flags_t as flag;
+    (flag::EVENTFLAG_CONTROL_DOWN.0
+        | flag::EVENTFLAG_COMMAND_DOWN.0
+        | flag::EVENTFLAG_ALT_DOWN.0
+        | flag::EVENTFLAG_SHIFT_DOWN.0) as u32
+}
+
+/// `find_sink` gives every windowed page a handler, so Ctrl+F (Windows and Linux) and an Escape the
+/// page left alone reach its owner even without a page metadata handler; every other key it leaves
+/// to the page.
 /// `page_owns_clipboard_keys` matters only on macOS for a windowed page.
 pub(crate) fn surface_keyboard_handler(
     zoom_enabled: bool,
@@ -955,16 +1248,17 @@ pub(crate) fn surface_keyboard_handler(
     (windowless
         || page_metadata_handler.is_some()
         || page_clipboard_keys.is_some()
-        || (cfg!(not(target_os = "macos")) && (zoom_enabled || find_sink.is_some())))
-    .then(|| {
-        GhostexGpuiSurfaceKeyboardHandler::new(
-            zoom_enabled,
-            page_metadata_handler,
-            windowless,
-            find_sink,
-            page_clipboard_keys,
-        )
-    })
+        || find_sink.is_some()
+        || (cfg!(not(target_os = "macos")) && zoom_enabled))
+        .then(|| {
+            GhostexGpuiSurfaceKeyboardHandler::new(
+                zoom_enabled,
+                page_metadata_handler,
+                windowless,
+                find_sink,
+                page_clipboard_keys,
+            )
+        })
 }
 pub(crate) fn cef_normalized_origin(value: &str) -> Option<String> {
     // Mirrors macOS `GhostexCEFNormalizedOrigin`: lowercased scheme://host with
@@ -1060,8 +1354,11 @@ pub fn shutdown() {
     }
 
     CEF_SHUTDOWN_IN_PROGRESS.store(true, Ordering::Release);
+    flush_pending_download_closes();
     flush_macos_deferred_closes();
+    flush_linux_deferred_closes();
     cef::shutdown();
+    offscreen::gpu_frames::shutdown();
     CEF_CONTEXT_INITIALIZED.store(false, Ordering::Release);
     // Drop `PlatformCefRuntime` only after `cef::shutdown()` finishes.
     *state = CefRuntimeState::NotStarted;

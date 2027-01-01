@@ -19,9 +19,19 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane_action_run::*;
+use crate::app::model::command_pane_docks::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 const COMMAND_PANE_MINIMIZE_TOOLTIP: &str = "Right click an empty spot in the tabs bar to toggle minimizing.\nAlso double click to create a new tab.";
 
@@ -340,6 +350,7 @@ impl GhostexGpuiApp {
         &self,
         group_id: CommandPaneGroupId,
         session_id: CommandSessionId,
+        collapsed: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         div()
@@ -375,7 +386,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseUpEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.close_command_pane_tab(group_id, session_id, cx);
+                    this.close_command_pane_tab_by_mouse(group_id, session_id, collapsed, cx);
                 }),
             )
             .child(titlebar_svg_icon(

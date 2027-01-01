@@ -149,7 +149,7 @@ pub fn shell_quote(value: &str) -> String {
 /// PowerShell ends a single-quoted string at U+0027 and also at the typographic quotes U+2018, U+2019, U+201A and U+201B. Doubling only the ASCII quote let a folder name, session title or prompt holding a curly quote close the literal, so the session startup failed to parse or ran the rest of the value as script (security audit 2026-10-25). Every PowerShell script Ghostex writes quotes values through this or `powershell_single_quote`.
 /// SEE-ALSO: apps/desktop/src/app/helpers/remote/windows.rs, apps/mobile/app/src/remote/powershell.ts.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn powershell_single_quoted_content(text: &str) -> String {
+pub fn powershell_single_quoted_content(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len() + 2);
     for ch in text.chars() {
         if matches!(ch, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
@@ -246,6 +246,30 @@ pub(crate) fn read_powershell_native_arg(text: &str) -> Option<(String, usize)> 
     rest[legacy_len..].strip_prefix(NATIVE_ARG_END)?;
     let len = text.len() - rest.len() + legacy_len + NATIVE_ARG_END.len();
     Some((value, len))
+}
+
+/// `command` with each [`powershell_native_arg`] expression as a plain literal of the same value,
+/// for a reader that knows only literals. Not a command to run.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn with_plain_native_args(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut rest = command;
+    while let Some(at) = rest.find("$(if ($PSNativeCommandArgumentPassing") {
+        let (before, expression) = rest.split_at(at);
+        out.push_str(before);
+        match read_powershell_native_arg(expression) {
+            Some((value, len)) => {
+                out.push_str(&powershell_single_quote(&value));
+                rest = &expression[len..];
+            }
+            None => {
+                out.push_str(&expression[..2]);
+                rest = &expression[2..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The value of the single-quoted literal at the start of `text` (as `powershell_single_quote`

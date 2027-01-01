@@ -54,11 +54,26 @@ pub(crate) struct SettingsPalette {
     pub(crate) popup_hover: Rgba,
     /// `--ring`.
     pub(crate) ring: Rgba,
+    /// The rows are drawn in the narrow Themes pop-up (theme_editor/): tighter sides, no icon
+    /// tiles, shorter controls and no lines of explanation under headings.
+    pub(crate) narrow: bool,
 }
 
 /// `--ghostex-accent` for the default tint: the sky accent the React modal host publishes before
 /// the settings arrive.
 const DEFAULT_GHOSTEX_ACCENT: u32 = 0x86d3f8;
+
+impl From<&SettingsPalette> for MarkdownColors {
+    fn from(p: &SettingsPalette) -> Self {
+        Self {
+            light: p.light,
+            foreground: hsla(p.foreground),
+            muted: hsla(p.muted),
+            panel: hsla(p.raised),
+            hairline: hsla(p.hairline),
+        }
+    }
+}
 
 impl SettingsPalette {
     pub(crate) fn resolve(modal: &ModalPalette) -> Self {
@@ -180,6 +195,7 @@ impl SettingsPalette {
                 popup_selected_foreground: foreground,
                 popup_hover: css_mix(ink, 0.085, popup),
                 ring: modal.focus_border,
+                narrow: false,
             };
         }
         // Glass off: use the theme's own opaque elevated surface (`modal.solid_surface`) and
@@ -205,6 +221,15 @@ impl SettingsPalette {
             popup_selected_foreground: foreground,
             popup_hover: modal.raised_hover,
             ring: modal.focus_border,
+            narrow: false,
+        }
+    }
+
+    /// This palette for rows drawn in the narrow Themes pop-up ([`Self::narrow`]).
+    pub(crate) fn for_pop_up(self) -> Self {
+        Self {
+            narrow: true,
+            ..self
         }
     }
 

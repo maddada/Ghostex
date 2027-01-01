@@ -1,8 +1,11 @@
 //! Open, close and link plumbing for the native Markdown table popup.
 //! SEE-ALSO: apps/desktop/src/app/window/markdown_table_modal.rs (the window entity), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path).
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::native_chat::table_preview::{CHAT_PREVIEW_HEIGHT, CHAT_PREVIEW_WIDTH};
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::markdown_table_modal::*;
+use crate::app::window::native_modal_kit::shell::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Opens the popup for the `markdownTable` open message the React Markdown renderer posts
@@ -20,7 +23,7 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let palette = self.gpui_native_modal_palette();
+        let palette = self.gpui_native_dialog_palette();
         let host = self.native_app_modal_host(cx, |app, command, cx| {
             app.handle_gpui_markdown_table_modal_command(command, cx);
         });
@@ -139,8 +142,9 @@ impl GhostexGpuiApp {
         }
         let width = f32::from(frame.size.width).min(right - left);
         let height = f32::from(frame.size.height).min(bottom - top);
-        let x = f32::from(frame.origin.x).clamp(left, right - width);
-        let y = f32::from(frame.origin.y).clamp(top, bottom - height);
+        // `right - (right - left)` can round to just under `left`, and `clamp` panics on that.
+        let x = f32::from(frame.origin.x).clamp(left, (right - width).max(left));
+        let y = f32::from(frame.origin.y).clamp(top, (bottom - height).max(top));
         gpui::Bounds::new(
             gpui::point(gpui::px(x), gpui::px(y)),
             gpui::size(gpui::px(width), gpui::px(height)),

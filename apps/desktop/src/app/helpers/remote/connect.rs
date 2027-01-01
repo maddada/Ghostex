@@ -15,8 +15,24 @@ use std::{
 use flate2::{Compression, write::GzEncoder};
 use futures::channel::mpsc;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::os_cli::spaceo_status::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::easy_connect_forward::*;
+use crate::app::helpers::remote::install::*;
+use crate::app::helpers::remote::machine_urls::*;
+use crate::app::helpers::remote::ssh_connection_share::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::windows::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
+use crate::support_logs;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ExecutionTargetFingerprint {
@@ -888,6 +904,8 @@ pub(crate) const GPUI_REMOTE_PACKAGE_INCOMPLETE_MARKER: &str =
     "__ghostex_remote_package_incomplete__";
 pub(crate) const GPUI_REMOTE_PACKAGE_INCOMPLETE_MESSAGE: &str = "The gxserver package for that machine is incomplete: zmx, ghostex or gxserver is missing or does not run, so the machine was left as it was. Update or reinstall Ghostex on this computer, then reconnect.";
 pub(crate) const GPUI_REMOTE_NO_SAVED_PASSWORD_MESSAGE: &str = "The machine refused the login: no SSH password is saved for it, and it accepted no SSH key from this computer. Enter its SSH password in Settings > Devices > this machine. On Windows, that is the account password, not the Windows Hello PIN.";
+/// CDXC:RemoteMachines 2026-12-28 WHY: on the user's MacBook, Keychain refused every saved password because the app had been signed again after it started: Reconnect failed twice, and only an app started after the signing can read them. So starting it again comes first.
+pub(crate) const GPUI_REMOTE_PASSWORD_UNREADABLE_MESSAGE: &str = "Ghostex couldn't read the saved SSH password. Quit Ghostex and open it again; if that doesn't help, save the password again in Settings › Devices › Saved computers.";
 pub(crate) const GPUI_REMOTE_RUNTIME_BROKEN_MESSAGE: &str = "Ghostex on that machine answers, but it can't find its session program (zmx), so new sessions there can't start.";
 
 /// What the saved-password helper prints when ssh runs it after its sign-in window ended
@@ -935,6 +953,35 @@ pub(crate) fn gpui_remote_stderr_is_unreachable(stderr: &str) -> bool {
         .any(|needle| stderr.contains(needle))
 }
 
+/// The words for a computer in the home network that this Mac got "no route to host" for.
+///
+/// CDXC:RemoteMachines 2026-12-29 DECISION:
+/// PM: name the setting instead of Tailscale and the VPN, without a button. macOS refuses an app
+/// that may not use the local network with the same error a computer that is off gives, and
+/// nothing tells the two apart, so the text says to check the computer first. SEE-ALSO:
+/// NSLocalNetworkUsageDescription in scripts/build-macos-app.sh, the words of macOS's question.
+fn gpui_remote_home_network_message() -> String {
+    ghostex_i18n::tr("Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.").to_string()
+}
+
+/// ssh said "no route to host" for an address in the home network, e.g. "ssh: connect to host
+/// 192.168.1.20 port 22: No route to host".
+fn gpui_remote_no_route_in_home_network(stderr: &str) -> bool {
+    stderr.to_ascii_lowercase().lines().any(|line| {
+        let Some((_, rest)) = line.split_once("connect to host ") else {
+            return false;
+        };
+        let Some((host, rest)) = rest.split_once(' ') else {
+            return false;
+        };
+        rest.contains("no route to host")
+            && match host.parse::<std::net::Ipv4Addr>() {
+                Ok(address) => address.is_private(),
+                Err(_) => host.trim_end_matches('.').ends_with(".local"),
+            }
+    })
+}
+
 pub(crate) fn gpui_remote_sanitized_process_failure(
     default_message: &str,
     result: &GpuiRemoteProcessResult,
@@ -967,7 +1014,7 @@ pub(crate) fn gpui_remote_sanitized_process_failure(
         return "SSH took more than a minute to ask for the password, so Ghostex no longer answered it. The saved password is fine; connect again.".to_string();
     }
     if stderr.contains("saved ssh password") || stderr.contains("ssh password helper") {
-        return "Ghostex could not read the saved SSH password from secure system storage. Open Settings › Devices and save the password again.".to_string();
+        return GPUI_REMOTE_PASSWORD_UNREADABLE_MESSAGE.to_string();
     }
     if stderr.is_empty() {
         if result.exit_code == 124 {
@@ -980,6 +1027,9 @@ pub(crate) fn gpui_remote_sanitized_process_failure(
     }
     if stderr.contains("could not resolve hostname") {
         return "SSH could not resolve the remote host.".to_string();
+    }
+    if cfg!(target_os = "macos") && gpui_remote_no_route_in_home_network(&stderr) {
+        return gpui_remote_home_network_message();
     }
     if gpui_remote_stderr_is_unreachable(&stderr) {
         return GPUI_REMOTE_UNREACHABLE_MESSAGE.to_string();
@@ -1601,6 +1651,14 @@ pub(crate) fn gpui_remote_windows_wsl_gxserver_owner_command() -> &'static str {
     )
 }
 
+/// Prints the release the package in `GHOSTEX_REMOTE_PACKAGE_DIR` is from
+/// ([`gpui_remote_package_is_newer`]); its build-identity.json reads 0.1.0 for every release.
+macro_rules! gpui_remote_package_version_line {
+    () => {
+        "printf '__GHOSTEX_REMOTE_PACKAGE_VERSION__%s\\n' \"$(\"$GHOSTEX_REMOTE_PACKAGE_DIR/bin/gxserver\" --version 2>/dev/null | head -n 1)\"; "
+    };
+}
+
 /// Collapses the POSIX identity, platform, managed build-identity, and token-read probes into one
 /// non-interactive `/bin/sh -lc` command so a normal remote connect runs 1 SSH exec instead of 4-5.
 ///
@@ -1645,6 +1703,7 @@ pub(crate) fn gpui_remote_posix_connect_probe_command(
         "cat \"$GHOSTEX_REMOTE_BUILD_ID_FILE\"; ",
         "printf '\\n__GHOSTEX_REMOTE_BUILD_IDENTITY_END__\\n'; ",
         "GHOSTEX_REMOTE_PACKAGE_DIR=\"$(dirname \"$GHOSTEX_REMOTE_BUILD_ID_FILE\")\"; ",
+        gpui_remote_package_version_line!(),
         "for ghostex_tool in zmx ghostex; do ",
         "if [ ! -x \"$GHOSTEX_REMOTE_PACKAGE_DIR/bin/$ghostex_tool\" ]; then printf '__GHOSTEX_REMOTE_RUNTIME_BROKEN__\\n'; fi; ",
         "done; ",
@@ -1671,6 +1730,7 @@ pub(crate) fn gpui_remote_managed_gxserver_build_identity_command() -> &'static 
         "printf '\\n__GHOSTEX_REMOTE_BUILD_IDENTITY_END__\\n'; ",
         // `-x` follows links, so a dangling link reads as broken. Printed outside the markers.
         "GHOSTEX_REMOTE_PACKAGE_DIR=\"$(dirname \"$GHOSTEX_REMOTE_IDENTITY_FILE\")\"; ",
+        gpui_remote_package_version_line!(),
         "for ghostex_tool in zmx ghostex; do ",
         "if [ ! -x \"$GHOSTEX_REMOTE_PACKAGE_DIR/bin/$ghostex_tool\" ]; then printf '__GHOSTEX_REMOTE_RUNTIME_BROKEN__\\n'; fi; ",
         "done"
@@ -1680,7 +1740,7 @@ pub(crate) fn gpui_remote_managed_gxserver_build_identity_command() -> &'static 
 /// Why an installed Ghostex-managed package has to be installed again on connect.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GpuiRemoteManagedPackageUpdate {
-    /// Another build than the one this app carries.
+    /// Another build than the one this app carries, and not of a newer release.
     BuildIdentity,
     /// Its zmx or ghostex is missing, dangling or not executable, whatever its build.
     BrokenRuntime,
@@ -1697,10 +1757,29 @@ pub(crate) fn gpui_remote_managed_package_update_from_probe(
     if stdout.contains("__GHOSTEX_REMOTE_RUNTIME_BROKEN__") {
         return Some(GpuiRemoteManagedPackageUpdate::BrokenRuntime);
     }
+    if gpui_remote_package_is_newer(stdout, env!("GHOSTEX_BUILD_MARKETING_VERSION")) {
+        return None;
+    }
     let expected = expected_identity?;
     gpui_extract_remote_managed_gxserver_build_identity(stdout)
         .is_some_and(|identity| identity != expected)
         .then_some(GpuiRemoteManagedPackageUpdate::BuildIdentity)
+}
+
+/// Whether the package installed there is from a newer release than `this_app`.
+///
+/// CDXC:RemoteMachines 2026-12-24 WHY: any other build used to be replaced on connect, so a computer
+/// still on an older Ghostex put its older gxserver over a newer one, and two computers on different
+/// versions took turns replacing it on every connect. An older app talks to a newer gxserver, so it
+/// leaves that one alone; the user's own Reinstall still replaces it.
+fn gpui_remote_package_is_newer(stdout: &str, this_app: &str) -> bool {
+    stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("__GHOSTEX_REMOTE_PACKAGE_VERSION__"))
+        .and_then(gpui_sanitized_remote_gxserver_version)
+        .is_some_and(|installed| {
+            gpui_compare_release_versions(&installed, this_app) == std::cmp::Ordering::Greater
+        })
 }
 
 pub(crate) fn gpui_extract_remote_managed_gxserver_build_identity(stdout: &str) -> Option<String> {
@@ -1819,6 +1898,52 @@ pub(crate) fn gpui_sanitized_remote_gxserver_version(raw: &str) -> Option<String
             character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_' | '+')
         })
         .then_some(version)
+}
+
+#[cfg(test)]
+mod home_network_tests {
+    use super::*;
+
+    fn words(stderr: &str) -> String {
+        gpui_remote_sanitized_process_failure(
+            "Remote gxserver connect failed.",
+            &GpuiRemoteProcessResult {
+                exit_code: 255,
+                stderr: stderr.to_string(),
+                stdout: String::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn a_mac_names_the_local_network_setting_for_a_home_address_only() {
+        let at_home = [
+            "ssh: connect to host 192.168.1.20 port 22: No route to host\r\n",
+            "ssh: connect to host 10.0.0.7 port 2222: No route to host",
+            "Warning: something else\nssh: connect to host kitchen.local port 22: No route to host",
+        ];
+        for stderr in at_home {
+            assert!(gpui_remote_no_route_in_home_network(stderr), "{stderr}");
+            let expected = if cfg!(target_os = "macos") {
+                gpui_remote_home_network_message()
+            } else {
+                GPUI_REMOTE_UNREACHABLE_MESSAGE.to_string()
+            };
+            assert_eq!(words(stderr), expected);
+        }
+        let elsewhere = [
+            // Tailscale, a public address and a plain name keep the text about both computers.
+            "ssh: connect to host 100.101.102.103 port 22: No route to host",
+            "ssh: connect to host 203.0.113.9 port 22: No route to host",
+            "ssh: connect to host kitchen port 22: No route to host",
+            "ssh: connect to host 192.168.1.20 port 22: Connection refused",
+            "ssh: connect to host 192.168.1.20 port 22: Operation timed out",
+        ];
+        for stderr in elsewhere {
+            assert!(!gpui_remote_no_route_in_home_network(stderr), "{stderr}");
+            assert_eq!(words(stderr), GPUI_REMOTE_UNREACHABLE_MESSAGE);
+        }
+    }
 }
 
 #[cfg(test)]

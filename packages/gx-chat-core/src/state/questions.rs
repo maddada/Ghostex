@@ -48,6 +48,8 @@ pub struct QuestionsState {
     pub answering: bool,
     /// The answer call in flight, and what it dismisses when it succeeds.
     pub answer_request: Option<AnswerRequest>,
+    /// The safety check card answered on this device last, whose new chat this device opens.
+    pub answered_safety_stop: Option<String>,
     /// The interrupt a cancelled question card asked for.
     pub cancel_request: Option<u64>,
     /// The sign-in card's code on its way to gxserver (`questions::sign_in::send_code`), and the
@@ -66,6 +68,8 @@ pub struct QuestionsState {
     pub draft_write_content_key: Option<String>,
     /// That write was a single-select pick, so landing it moves the card on.
     pub advance_after_write: bool,
+    /// The card's age and the last answer, for a second click meant for neither.
+    pub press_guard: crate::questions::press_guard::PressGuard,
 
     // ---- notices ----------------------------------------------------------
     /// `kind:detectedAt` of the notice currently on screen.
@@ -85,6 +89,8 @@ pub struct QuestionsState {
     /// The approval answer on its way, which keeps its card drawn dimmed until the prompt is gone
     /// (`crate::questions::pending_approval`).
     pub pending_approval: Option<crate::questions::pending_approval::PendingApproval>,
+    /// The request whose card shows the Skip permissions notice (`crate::questions::approval_why`).
+    pub stop_asking_open: Option<crate::questions::approval_why::StopNotice>,
     /// The "Approved" / "Denied" row an answered approval left in the dock, until
     /// `settled_until` (`extras::dock_approvals`).
     pub settled_approval: Option<serde_json::Value>,
@@ -131,6 +137,9 @@ pub struct QuestionsState {
     pub untracked_indexed_claims: std::collections::BTreeMap<String, UntrackedIndexedClaim>,
     /// One-click answers being changed (`crate::questions::inline_answers`).
     pub inline_answers: crate::state::Stamped<crate::questions::inline_answers::InlineAnswersState>,
+
+    /// Tapped answers on their way into the chat box (`crate::questions::box_answers`).
+    pub box_answers: crate::questions::box_answers::BoxAnswersState,
 
     // ---- unanswered questions --------------------------------------------
     /// The Previous question pill's place and the last jump (`crate::questions::open_questions`).
@@ -274,6 +283,9 @@ pub struct AsyncQuestionsState {
     pub load_started: bool,
     /// The send or skip in flight.
     pub submit: Option<AsyncSubmit>,
+    /// The question keys the user typed an answer to in this view, or whose answer was refused
+    /// here (`crate::questions::past_questions::give_back`).
+    pub answering_here: Vec<String>,
 }
 
 impl Default for AsyncQuestionsState {
@@ -293,6 +305,7 @@ impl Default for AsyncQuestionsState {
             pending_reads: 0,
             load_started: false,
             submit: None,
+            answering_here: Vec::new(),
         }
     }
 }

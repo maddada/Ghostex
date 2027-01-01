@@ -150,6 +150,7 @@ pub(crate) async fn ensure_for_agent(
                 clipboard_setting: crate::remote_screen::gate::remote_screen_clipboard_setting(
                     paths,
                 ),
+                shares_clipboard: crate::remote_screen::gate::remote_screen_shares_clipboard(paths),
                 file_transfers_enabled:
                     crate::remote_screen::gate::remote_screen_file_transfer_enabled(paths),
                 sound_enabled: crate::remote_screen::gate::remote_screen_sound_enabled(paths),
@@ -389,6 +390,7 @@ pub(in crate::remote_screen) async fn start_viewer(
             agent_last_used: None,
             preserve_session_state: false,
             clipboard_setting: options.clipboard_setting,
+            shares_clipboard: options.shares_clipboard,
             file_transfers_enabled: options.file_transfers,
             sound_enabled: options.sound,
             mic_enabled: options.mic,

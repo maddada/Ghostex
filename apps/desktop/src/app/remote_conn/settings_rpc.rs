@@ -9,12 +9,17 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use crate::app::helpers::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::window::settings_modal::model::GxserverRpcReply;
+use crate::prelude::*;
 use crate::{GhostexGpuiApp, shared_settings};
 
-/// The keys each remote Settings path may carry, all text but the `fresh` and
-/// `includeDesktopControl` switches.
+/// The keys each remote Settings path may carry, all text but the switches (`fresh`,
+/// `includeDesktopControl`, `addParts`, `includeRemovable`).
 fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
     Some(match path {
         "/api/executorSetup" => &["action", "serverId"],
@@ -25,6 +30,8 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
             "operation",
             "fresh",
             "includeDesktopControl",
+            "addParts",
+            "includeRemovable",
         ],
         "/api/machineIntegrations" => &["action", "skillName"],
         // Settings › Extensions with a remote machine picked: that computer's own switches (Main
@@ -76,7 +83,8 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
             "readOut",
         ],
         // Settings › Accounts with a remote machine picked: that computer's saved accounts, their
-        // sign-ins and settings (tabs/accounts/client.rs). Usage-only sign-ins stay local.
+        // sign-ins and settings (tabs/accounts/client.rs). Of the usage-only sign-ins only
+        // Antigravity's crosses ([`crosses_for_antigravity_only`]).
         "/api/agentAccounts" => &[
             "operation",
             "owner",
@@ -114,7 +122,20 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
             "codexBrowser",
             "policy",
             "sleepSessions",
+            "workspaceId",
+            "newWorkspace",
+            "keepApart",
+            "sleepChats",
+            "token",
+            "madeOn",
+            "boxes",
+            "serverId",
+            "allowed",
+            "now",
         ],
+        // The code Google's page shows at the end of Antigravity's sign-in on that computer
+        // (tabs/accounts/add_wizard.rs); its gxserver takes it only for the sign-in it is for.
+        "/api/agentSignInCode" => &["agentId", "signInId", "code"],
         _ => return None,
     })
 }
@@ -132,6 +153,8 @@ const REMOTE_ACCOUNT_OPERATIONS: &[&str] = &[
     "setTitlebar",
     "register",
     "swapSlots",
+    "setWorkspace",
+    "setKeepApart",
     "remove",
     "defaults",
     "defaultAccount",
@@ -149,7 +172,32 @@ const REMOTE_ACCOUNT_OPERATIONS: &[&str] = &[
     "hubAccountSetEnabled",
     "hubAccountResetCooldown",
     "hubSetSessionAffinity",
+    // A Claude account's one-year sign-in. Not `longTokenMake` or the wizard's operations: Claude's
+    // approval page would open in that computer's browser.
+    "longTokens",
+    "longTokenPaste",
+    "longTokenCancel",
+    "longTokenComputer",
+    "longTokenNightCover",
+    "longTokenEnd",
+    // Add account's Antigravity step (tabs/accounts/add_wizard.rs): the Antigravity CLI's own
+    // sign-in there, then the read of its usage that saves the account. Not the operations of
+    // Switch Google account, which stays on the computer itself.
+    "cliLoginStatus",
+    "cliLoginStart",
+    "cliLoginCancel",
+    "usageSignInStart",
+    "usageSignInStatus",
+    "usageSignInCancel",
+    "usageSignInAcknowledge",
 ];
+
+/// The operations of [`REMOTE_ACCOUNT_OPERATIONS`] that name their agent and cross only for
+/// Antigravity: Grok Build's and Copilot's sign-ins would open that computer's browser, and
+/// Cursor's reads its browser profiles.
+fn crosses_for_antigravity_only(operation: &str) -> bool {
+    operation.starts_with("cliLogin") || operation == "usageSignInStart"
+}
 
 /// The Accounts switches that cross as booleans.
 const ACCOUNT_SWITCHES: &[&str] = &[
@@ -165,6 +213,11 @@ const ACCOUNT_SWITCHES: &[&str] = &[
     "codexBrowser",
     "clearManagementKey",
     "localCallback",
+    "allowed",
+    "boxes",
+    "now",
+    "keepApart",
+    "sleepChats",
 ];
 
 /// Settings › Coordinators with another computer picked (tabs/coordinators.rs): that computer's
@@ -176,9 +229,7 @@ fn coordinator_remote_params(path: &str, params: &Map<String, Value>) -> Option<
         // Copy from <main> (server/src/coordinators/copy_from.rs): the other computer's copyable
         // setup rides in `source`, bounded by the overall size check.
         "/api/copyCoordinatorSettings" => &["op", "source"],
-        "/api/setCoordinatorSettings" => {
-            &["work", "lowUsage", "otherAgent", "weeklyCap", "computer"]
-        }
+        "/api/setCoordinatorSettings" => &["work", "lowUsage", "otherAgent", "computer"],
         "/api/coordinatorWorkMenu" => &[
             "op",
             "kind",
@@ -210,7 +261,6 @@ fn coordinator_remote_params(path: &str, params: &Map<String, Value>) -> Option<
         let allowed = match key.as_str() {
             "work" | "computer" | "trait" => small_object(value),
             "source" => value.is_object(),
-            "weeklyCap" => value.is_null() || value.is_number(),
             "legacyOpen" => value.is_boolean(),
             "tab" => value.is_null() || short(value),
             "favorites" => value
@@ -307,17 +357,26 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
         }
     }
     let accounts = path == "/api/agentAccounts";
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
     if accounts
-        && !params
-            .get("operation")
-            .and_then(Value::as_str)
-            .is_some_and(|operation| REMOTE_ACCOUNT_OPERATIONS.contains(&operation))
+        && !text("operation").is_some_and(|operation| {
+            REMOTE_ACCOUNT_OPERATIONS.contains(&operation)
+                && (!crosses_for_antigravity_only(operation)
+                    || text("provider") == Some("antigravity"))
+        })
     {
+        return None;
+    }
+    let sign_in_code = path == "/api/agentSignInCode";
+    if sign_in_code && text("agentId") != Some("antigravity") {
         return None;
     }
     let mut shaped = Map::new();
     for (key, value) in params {
-        if !keys.contains(&key.as_str()) {
+        // An account that isn't saved yet has no id, and a step without a pasted code no input:
+        // their `null` crosses as a key left out.
+        let left_out = accounts && value.is_null() && matches!(key.as_str(), "accountId" | "input");
+        if left_out || !keys.contains(&key.as_str()) {
             continue;
         }
         let allowed = match value {
@@ -325,8 +384,11 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                 let limit = if accounts
                     && matches!(
                         key.as_str(),
-                        "input" | "url" | "clientKey" | "managementKey" | "state"
+                        "input" | "url" | "clientKey" | "managementKey" | "state" | "token"
                     ) {
+                    2048
+                } else if sign_in_code && key == "code" {
+                    // A pasted page address is longer than its code (gxserver bounds the code).
                     2048
                 } else if path == "/api/setVoiceAgentKey" && key == "apiKey" {
                     // gxserver's own bound (voice_agent/http.rs); a ChatGPT token is ~1,700.
@@ -391,7 +453,7 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
 }
 
 /// The saved name of a machine, for the sentences below.
-fn machine_name(machine_id: &str) -> String {
+pub(crate) fn machine_name(machine_id: &str) -> String {
     shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("remoteMachines")
@@ -418,14 +480,14 @@ pub(crate) fn settings_remote_answer(
         return parse_gpui_gxserver_rpc_result(body)
             .map_err(|_| format!("{name} sent an answer this Ghostex cannot read."));
     }
-    // A gxserver from before the endpoint does not know the path.
-    if status_code == 404 {
+    let said = gpui_gxserver_rejection_message(body);
+    // A gxserver from before the endpoint does not know the path, or the accounts operation.
+    if status_code == 404 || said.as_deref() == Some("Unknown account operation.") {
         return Err(format!(
             "{name} runs an older Ghostex that can't do this yet. Update Ghostex on {name} (Settings > Devices), then try again."
         ));
     }
-    Err(gpui_gxserver_rejection_message(body)
-        .unwrap_or_else(|| format!("{name} did not accept the request.")))
+    Err(said.unwrap_or_else(|| format!("{name} did not accept the request.")))
 }
 
 impl GhostexGpuiApp {
@@ -591,8 +653,62 @@ mod tests {
     }
 
     #[test]
+    fn only_antigravitys_own_sign_in_crosses_and_never_its_switch() {
+        let cross = |params: Value| settings_remote_params("/api/agentAccounts", &params);
+        for operation in ["cliLoginStatus", "cliLoginStart", "cliLoginCancel"] {
+            let params = json!({ "operation": operation, "provider": "antigravity", "now": true, "fromAnotherDevice": true });
+            assert_eq!(cross(params.clone()), Some(params));
+            for provider in ["grok", "copilot", "cursor"] {
+                assert_eq!(
+                    cross(json!({ "operation": operation, "provider": provider })),
+                    None
+                );
+            }
+            assert_eq!(cross(json!({ "operation": operation })), None);
+        }
+        assert_eq!(
+            cross(
+                json!({ "operation": "usageSignInStart", "owner": "me", "provider": "antigravity", "accountId": null })
+            ),
+            Some(
+                json!({ "operation": "usageSignInStart", "owner": "me", "provider": "antigravity" })
+            )
+        );
+        assert_eq!(
+            cross(json!({ "operation": "usageSignInStart", "owner": "me", "provider": "cursor" })),
+            None
+        );
+        assert_eq!(cross(json!({ "operation": "update", "name": null })), None);
+        for operation in [
+            "switchAntigravityAccount",
+            "signInAntigravity",
+            "antigravitySignInStatus",
+            "cancelAntigravitySignIn",
+        ] {
+            assert_eq!(
+                cross(json!({ "operation": operation, "id": "antigravity-1" })),
+                None
+            );
+        }
+        let code = |agent: &str, code: &str| {
+            settings_remote_params(
+                "/api/agentSignInCode",
+                &json!({ "agentId": agent, "signInId": "a1", "code": code }),
+            )
+        };
+        assert!(code("antigravity", &"4".repeat(900)).is_some());
+        assert!(code("antigravity", &"4".repeat(2049)).is_none());
+        assert!(code("claude", "4/abc").is_none());
+    }
+
+    #[test]
     fn an_older_gxserver_names_the_machine_to_update() {
         let error = settings_remote_answer("Kubuntu VM", 404, "").expect_err("404");
+        assert!(error.contains("Update Ghostex on Kubuntu VM"));
+        let unknown =
+            json!({ "ok": false, "error": "badRequest", "message": "Unknown account operation." });
+        let error = settings_remote_answer("Kubuntu VM", 400, &unknown.to_string())
+            .expect_err("an operation from before Add account's sign-in step");
         assert!(error.contains("Update Ghostex on Kubuntu VM"));
         let error = settings_remote_answer(
             "Kubuntu VM",

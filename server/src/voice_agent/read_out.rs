@@ -4,11 +4,11 @@
 //!
 //! CDXC:VoiceMode 2026-11-28 WHY: the read-out is configurable, with today's behaviour as the default: diffs, commands, code and paths are summarized, and only questions and options are read whole. Diffs, commands, code, paths and long answers offer "summarize" or "omit"; questions and options offer "whole", "summarize" or "omit", where "whole" is the whole question and every option in plain words, with code, paths, commands, URLs and ids inside them still summarized, because the instructions in prompt.rs never have those read aloud. The existing caps stay. Where two settings meet, the stricter one wins for what is spoken (omit, then summarize, then whole). An approval's diff or command reaches the voice provider only while its setting is not "omit", and such an approval can still be answered by voice, unheard, where it can be answered by voice at all, after the agent says its content is hidden. Nothing new goes to the provider.
 //!
-//! CDXC:VoiceMode 2026-11-28 WHY: gxserver can only withhold what it can tell apart: an approval's structured title, detail and rows. Code, paths, long answers and questions arrive inside free text (a session's own messages, a question's words), so for them "omit" is a line in the model's instructions only, and the provider still receives that text. An approval whose kind is unknown (a tool name or screen prompt that names neither a command nor a change) is hidden when either diffs or commands is "omit", since its content can be either.
+//! CDXC:VoiceMode 2026-11-28 WHY: gxserver can only withhold what it can tell apart: an approval's structured title, detail and rows. Code, paths, long answers and questions arrive inside free text (a session's own messages, a question's words), so for them "omit" is a line in the model's instructions only, and the provider still receives that text. What a card or a Needs you to-do asks is told apart (inbox.rs), so with questions on "omit" it is withheld. An approval whose kind is unknown (a tool name or screen prompt that names neither a command nor a change) is hidden when either diffs or commands is "omit", since its content can be either.
 //!
 //! CDXC:VoiceMode 2026-11-28 WHY: with every setting at its default the instructions gain nothing (`instructions` is empty), so a computer with no saved setting, and an older phone that never sends one, get exactly what calls got before these settings.
 //!
-//! CDXC:VoiceMode 2026-11-29 WHY: when the system refuses to read the settings file (an error other than a missing file, which the settings layer logs), gxserver cannot tell what the user saved, so it keeps diffs and commands from the provider as if both were "omit" and leaves the other kinds at their defaults. Such a read never counts as letting content through (`ReadOut::for_provider`), its hidden texts say the read-out settings could not be read instead of naming the user's setting, and `readVoiceAgent` leaves out `readOut`, so no client shows levels nobody saved. A missing file reads as the defaults, as before, and a damaged one is repaired by the settings layer before it gets here (packages/paths/src/settings_file.rs).
+//! CDXC:VoiceMode 2026-11-29 WHY: when the system refuses to read the settings file (an error other than a missing file, which the settings layer logs), gxserver cannot tell what the user saved, so it keeps diffs, commands and what cards and to-dos ask from the provider as if they were "omit" and leaves the rest at its defaults. Such a read never counts as letting content through (`ReadOut::for_provider`), an approval's hidden texts say the read-out settings could not be read instead of naming the user's setting, and `readVoiceAgent` leaves out `readOut`, so no client shows levels nobody saved. A missing file reads as the defaults, as before, and a damaged one is repaired by the settings layer before it gets here (packages/paths/src/settings_file.rs).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -145,10 +145,10 @@ impl ReadOut {
     }
 
     /// The settings, read to decide what of an approval goes to the provider (the session rows,
-    /// `get_pending_prompt` and `answer_prompt`). Each read that lets diffs, or commands, through
+    /// `get_pending_prompt` and `answer_prompt`). Each read that lets one of `Omitted` through
     /// is counted (`Shown`), so a call can tell whether such content was built for the provider
     /// while it ran, even when the settings changed before that content was recorded. An
-    /// unreadable read omits both, so it is never counted.
+    /// unreadable read omits them all, so it is never counted.
     pub(super) fn for_provider(paths: &GxserverPaths) -> Self {
         let read = Self::read(paths);
         let omitted = read.omitted();
@@ -159,6 +159,9 @@ impl ReadOut {
         }
         if !omitted.commands {
             counts[1] += 1;
+        }
+        if !omitted.questions {
+            counts[2] += 1;
         }
         read
     }
@@ -203,11 +206,18 @@ impl ReadOut {
         }
     }
 
-    /// Which of diffs and commands are kept from the provider.
+    /// Whether what a card or a Needs you to-do asks is kept from the provider (`inbox.rs`), also
+    /// while the settings file, which may say so, cannot be read.
+    pub(super) fn hides_questions(self) -> bool {
+        self.unreadable || self.levels[QUESTIONS] == Level::Omit
+    }
+
+    /// Which of diffs, commands and what cards and to-dos ask are kept from the provider.
     pub(super) fn omitted(self) -> Omitted {
         Omitted {
             diffs: self.levels[DIFFS] == Level::Omit,
             commands: self.levels[COMMANDS] == Level::Omit,
+            questions: self.hides_questions(),
         }
     }
 
@@ -215,7 +225,9 @@ impl ReadOut {
     /// kind kept from it now must have been kept from it then too.
     pub(super) fn allows_notes(self, made: Omitted) -> bool {
         let now = self.omitted();
-        (!now.diffs || made.diffs) && (!now.commands || made.commands)
+        (!now.diffs || made.diffs)
+            && (!now.commands || made.commands)
+            && (!now.questions || made.questions)
     }
 
     /// The `## Read-out settings` section of the call's instructions; empty while every setting
@@ -260,12 +272,15 @@ impl ReadOut {
     }
 }
 
-/// Which of diffs and commands were kept from the provider for a whole call, recorded with its
-/// notes (`readOutOmitted` in memory.rs). Notes recorded before these settings read as neither.
+/// Which of diffs, commands and what cards and to-dos ask were kept from the provider for a whole
+/// call, recorded with its notes (`readOutOmitted` in memory.rs). Notes recorded before these
+/// settings read as none, and older ones that do not tell about `questions` as not kept back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Omitted {
     pub(super) diffs: bool,
     pub(super) commands: bool,
+    #[serde(default)]
+    pub(super) questions: bool,
 }
 
 impl Omitted {
@@ -278,6 +293,7 @@ impl Omitted {
         Self {
             diffs: self.diffs && now.0[0] == since.0[0],
             commands: self.commands && now.0[1] == since.0[1],
+            questions: self.questions && now.0[2] == since.0[2],
         }
     }
 
@@ -286,14 +302,15 @@ impl Omitted {
         Self {
             diffs: self.diffs && other.diffs,
             commands: self.commands && other.commands,
+            questions: self.questions && other.questions,
         }
     }
 }
 
-/// How many reads of `ReadOut::for_provider` let diffs, and commands, through, by gxserver home
-/// (one per computer; each test's own home keeps its counts apart).
-fn shown_counts() -> std::sync::MutexGuard<'static, HashMap<PathBuf, [u64; 2]>> {
-    static SHOWN: LazyLock<Mutex<HashMap<PathBuf, [u64; 2]>>> =
+/// How many reads of `ReadOut::for_provider` let diffs, commands, and what cards and to-dos ask,
+/// through, by gxserver home (one per computer; each test's own home keeps its counts apart).
+fn shown_counts() -> std::sync::MutexGuard<'static, HashMap<PathBuf, [u64; 3]>> {
+    static SHOWN: LazyLock<Mutex<HashMap<PathBuf, [u64; 3]>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
     SHOWN
         .lock()
@@ -302,7 +319,7 @@ fn shown_counts() -> std::sync::MutexGuard<'static, HashMap<PathBuf, [u64; 2]>> 
 
 /// The counts of `ReadOut::for_provider` for one gxserver home at one moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Shown([u64; 2]);
+pub(super) struct Shown([u64; 3]);
 
 impl Shown {
     pub(super) fn now(paths: &GxserverPaths) -> Self {
@@ -447,7 +464,7 @@ pub(super) fn tool_content(tool: &str) -> Content {
 ///
 /// CDXC:VoiceMode 2026-12-02 WHY: some agents put an approval's own words where its tool's name goes (Grok's Native chat its command, its description or its title; Cursor the title of a tool call whose kind it does not map; Pi a confirmation's title; OMP a yes/no question's title), and the hidden title repeated them to the provider with diffs or commands on Omit. So an entry here is said only when the value equals it exactly, and a value that is not here, that [`tool_content`] does not classify and that is not an MCP tool's name is said as "a tool", also when it is a real tool's name.
 const NAMED_TOOLS: &[&str] = &[
-    // Claude's read and fetch tools (`claude_tool_kind`, acp/driver_claude.rs).
+    // Claude's read and fetch tools (`claude_tool_kind`, acp/driver_claude/).
     "Read",
     "Glob",
     "Grep",
@@ -457,13 +474,13 @@ const NAMED_TOOLS: &[&str] = &[
     "TodoRead",
     "WebSearch",
     "WebFetch",
-    // A plan's approval (acp/driver_grok/approvals.rs, acp/driver_claude.rs).
+    // A plan's approval (acp/driver_grok/approvals.rs, acp/driver_claude/).
     "ExitPlanMode",
     // Grok's tool variants (`resolve_xai_tool_title`, acp/driver_grok/protocol.rs).
     "Task",
     "Monitor",
     "Task output",
-    // Codex's permissions request (acp/driver_codex.rs) and Cursor's delete
+    // Codex's permissions request (acp/driver_codex/) and Cursor's delete
     // (acp/driver_cursor/permissions.rs).
     "Permissions",
     "Delete",
@@ -479,10 +496,10 @@ const NAMED_TOOLS: &[&str] = &[
     "Muse Code",
     "web_fetch",
     "web_search",
-    // The ACP kinds the host names a call by when it has no name (acp/host.rs).
+    // The ACP kinds the host names a call by when it has no name (acp/host/).
     "execute",
     "delete",
-    // A question that carries no questions, stored as an approval (acp/host.rs).
+    // A question that carries no questions, stored as an approval (acp/host/).
     "AskUserQuestion",
 ];
 

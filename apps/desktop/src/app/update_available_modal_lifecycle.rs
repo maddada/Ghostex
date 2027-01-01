@@ -1,7 +1,9 @@
 //! Open and close plumbing for the native Ghostex Update dialog.
 //! SEE-ALSO: apps/desktop/src/app/window/update_available_modal.rs (the window entity and its decision record), apps/desktop/src/app/os_integration/updater.rs (the Windows updater that opens it and runs its two actions), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path).
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::update_available_modal::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Opens the native dialog for the `updateAvailable` open message the
@@ -30,7 +32,15 @@ impl GhostexGpuiApp {
             Some("notify") => UpdateAvailableState::Notify,
             _ => return,
         };
+        let app = cx.weak_entity();
         let config = UpdateAvailableModalConfig {
+            load_news: Arc::new(crate::whats_new::coming::news),
+            load_picture: Arc::new(crate::whats_new::pictures::load),
+            show_big: std::rc::Rc::new(move |pictures, index, cx| {
+                let _ = app.update(cx, |app, cx| {
+                    app.open_whats_new_picture(pictures, index, cx);
+                });
+            }),
             version,
             state,
             notes_markdown: message
@@ -39,6 +49,7 @@ impl GhostexGpuiApp {
                 .unwrap_or_default()
                 .to_string(),
             portable: message.get("portable").and_then(serde_json::Value::as_bool) == Some(true),
+            ends_sessions: self.sessions_app_update_ends(),
             linux_command: message
                 .get("linuxCommand")
                 .and_then(serde_json::Value::as_str)
@@ -71,11 +82,13 @@ impl GhostexGpuiApp {
             },
             cx,
         );
+        if self.native_app_modal_kind() == Some(GpuiAppModalKind::UpdateAvailable) {
+            self.own_update_window_opened(cx);
+        }
     }
 
     /// The dialog has already removed its window. `Download` and `Restart`
-    /// are the `downloadGhostexUpdate` / `restartAndUpdateGhostex` bridge
-    /// commands the React page posted, on Windows and the Linux AppImage;
+    /// are for Windows and the Linux AppImage;
     /// `OpenDownloadPage` is the Linux packages' Release page (their Copy command stays in the dialog),
     /// and `RunInTerminal` their Main Hub terminal with the command typed in.
     fn handle_gpui_update_available_modal_command(
@@ -84,18 +97,36 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let kind = GpuiAppModalKind::UpdateAvailable;
+        self.close_whats_new_picture(cx);
         self.release_native_app_modal_window(kind, cx);
         match command {
             UpdateAvailableModalCommand::Cancel => {}
-            UpdateAvailableModalCommand::Download => {
+            UpdateAvailableModalCommand::Download(_version) => {
+                #[cfg(target_os = "macos")]
+                if let Ok(version) = std::ffi::CString::new(_version) {
+                    unsafe {
+                        crate::app::helpers::GhostexGpuiSparkleInstallChosen(version.as_ptr())
+                    };
+                }
                 #[cfg(target_os = "windows")]
-                self.download_windows_update(cx);
+                {
+                    self.own_update_runs(cx);
+                    self.download_windows_update(cx);
+                    if !self.update_downloading {
+                        crate::app::updates::note_own_update_step_ended();
+                    }
+                }
                 #[cfg(target_os = "linux")]
                 self.download_linux_appimage_update(cx);
             }
-            UpdateAvailableModalCommand::Restart => {
+            UpdateAvailableModalCommand::Restart(_said) => {
+                // What started since the window opened wasn't said: it opens again.
                 #[cfg(target_os = "windows")]
-                self.restart_and_apply_windows_update(cx);
+                if self.sessions_app_update_ends().more_than(_said) {
+                    self.open_windows_update_modal(None, cx);
+                } else {
+                    self.restart_and_apply_windows_update(cx);
+                }
                 #[cfg(target_os = "linux")]
                 self.restart_and_apply_linux_appimage_update(cx);
             }
@@ -107,7 +138,5 @@ impl GhostexGpuiApp {
                 self.gx_store_open_shown_command_terminal(None, command_id, None, cx);
             }
         }
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let _ = cx;
     }
 }

@@ -6,14 +6,15 @@
 //! CDXC:Changes 2026-10-25 DECISION:
 //! User: "we need to remove the old floating diff thing we had from before and just use this one instead". The commit review window and the standalone file diff window are gone; every place that opened them (the header's Commit button and Git menu, the Git hotkeys, the sidebar's Git rows, Delete worktree's Commit first, Session details' Commit and Create PR) opens the Changes tab instead with its commit bar ready, on Uncommitted for Commit and Push and on Against main for a pull request. This supersedes the 2026-09-28 Git decision that kept that window "looking and working exactly as now".
 
+use futures::channel::oneshot;
 use ghostex_gx_core::git_menu::{
-    GitRemoteProject, GitReviewAction, GitState, GitToastLevel, PendingGitReview,
+    GitRemoteProject, GitReviewAction, GitState, GitToastLevel, PendingGitReview, started_title,
 };
 use serde_json::Value;
 
-use super::review::GitReviewConfirm;
+use super::review::{CommitRun, GitReviewConfirm};
 use super::scope::ScopeMiss;
-use super::toasts::ToastOptions;
+use super::toasts::{ToastOptions, new_toast_id};
 use crate::GhostexGpuiApp;
 use crate::app::native_changes::{ChangesScope, ChangesTarget, CommitAction, RepoResults};
 
@@ -157,6 +158,7 @@ impl GhostexGpuiApp {
         file_paths: Option<Vec<String>>,
         new_branch: bool,
         multi_repo: bool,
+        done: oneshot::Sender<bool>,
         cx: &mut gpui::Context<Self>,
     ) {
         let review_action = match action {
@@ -164,6 +166,33 @@ impl GhostexGpuiApp {
             CommitAction::CommitPush => GitReviewAction::Push,
             CommitAction::CommitPushPr => GitReviewAction::Pr,
         };
+        // CDXC:Changes 2026-12-24 DECISION:
+        // User, on the page "What else can feel instant", picked "Commit": the press shows "Committing…" at once with the message still in the box, and says it is committed only when it is. If it fails, the message is still there and the notice says why. Before, the box emptied on the press and nothing showed until the project's Git state had been read twice.
+        // A pull request by an agent says when the agent has started instead.
+        let commits = file_paths.as_ref().is_none_or(|paths| !paths.is_empty());
+        let by_agent = review_action == GitReviewAction::Pr && !multi_repo;
+        let toast_id = (!by_agent).then(|| new_toast_id("git"));
+        if let Some(toast_id) = &toast_id {
+            self.git_toast(
+                GitToastLevel::Info,
+                started_title(review_action, commits, self.gx_store.git.state.provider()),
+                ToastOptions::persistent(toast_id),
+                cx,
+            );
+        }
+        let (run_done, ended) = oneshot::channel();
+        let run = CommitRun {
+            toast_id: toast_id.clone(),
+            done: run_done,
+        };
+        cx.spawn(async move |this, cx| {
+            let ended = ended.await;
+            if let (Err(_), Some(toast_id)) = (&ended, toast_id) {
+                let _ = this.update(cx, |this, cx| this.remove_gpui_app_toast(&toast_id, cx));
+            }
+            let _ = done.send(ended.unwrap_or(false));
+        })
+        .detach();
         let project_key_owned = project_key.to_string();
         self.changes_review_then(
             project_key,
@@ -180,6 +209,7 @@ impl GhostexGpuiApp {
                         delete_worktree_after: false,
                         multi_repo: multi_repo.then(|| (project_key_owned, action)),
                         merge_repo_count: 0,
+                        run: Some(run),
                     },
                     cx,
                 );
@@ -227,6 +257,7 @@ impl GhostexGpuiApp {
                         delete_worktree_after: false,
                         multi_repo: None,
                         merge_repo_count: repo_count,
+                        run: None,
                     },
                     cx,
                 );

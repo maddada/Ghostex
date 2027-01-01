@@ -51,6 +51,9 @@ pub fn document_with(
             let mut decorated = decorate_notice(raw, notice, state.session.agent.as_deref());
             if let Some(object) = decorated.as_object_mut() {
                 crate::questions::trust_card::decorate(object);
+                if state.core.screenshot_mode {
+                    crate::questions::removed_account::unname(object);
+                }
                 crate::questions::account_wait::decorate(
                     object,
                     state.core.hide_account_emails,
@@ -59,6 +62,7 @@ pub fn document_with(
                     context.clock_format,
                 );
                 crate::questions::notice_checkboxes::decorate(object);
+                crate::questions::other_agent::decorate(object, state);
                 crate::questions::sign_in::decorate(
                     object,
                     state
@@ -86,7 +90,7 @@ pub fn document_with(
                     object.remove("plan");
                 }
             }
-            // On Regular a Native chat's cards offer no way to Terminal-based (native_switch.rs).
+            // A Native chat's cards offer no way to Terminal-based (native_switch.rs).
             crate::extras::native_switch::strip_switch_to_terminal(state, &mut decorated);
             Tri::Value(decorated)
         }
@@ -108,8 +112,10 @@ pub fn document_with(
     };
 
     let card = gates::card_projection(state, prompt.as_ref());
+    into.safety_stop = crate::questions::model_switch::project(state);
     into.question_card = QuestionCard {
-        visible: gates::question_card_visible(state, prompt.as_ref(), notice.as_ref()),
+        visible: into.safety_stop.is_none()
+            && gates::question_card_visible(state, prompt.as_ref(), notice.as_ref()),
         question_index: card.index as u32,
         controls: question_answer_controls(
             &card.drafts,
@@ -131,6 +137,9 @@ pub fn document_with(
         autopilot: crate::extras::autopilot_card::line(state, context),
         real: Default::default(),
         loading: card.loading,
+        permission: prompt
+            .as_ref()
+            .is_some_and(InteractivePrompt::is_permission_card),
         approval_ask: match prompt.as_ref() {
             Some(InteractivePrompt::Approval { tool, .. }) => approval_ask(tool).to_string(),
             _ => String::new(),
@@ -153,6 +162,7 @@ pub fn document_with(
             ),
             _ => String::new(),
         },
+        approval_why: crate::questions::approval_why::project(state),
         approval_reason: match prompt.as_ref() {
             Some(InteractivePrompt::Approval { reason, .. }) => reason
                 .as_deref()
@@ -226,9 +236,7 @@ pub fn document_with(
 /// of what is asked, and gxserver already shortens long values field by field
 /// (server/src/connectors/agent/calls.rs `card_input`).
 fn decorate_prompt(raw: &Value, parsed: Option<&InteractivePrompt>) -> Value {
-    let is_connector_approval = parsed
-        .and_then(InteractivePrompt::tool_use_id)
-        .is_some_and(|id| id.starts_with("connectorcard:"));
+    let is_connector_approval = parsed.is_some_and(InteractivePrompt::is_permission_card);
     if !is_connector_approval {
         return raw.clone();
     }
@@ -267,6 +275,12 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
     // One wording for a message that did not go out, on every card (composer/delivery_card.rs).
     if notice.send_failure.is_some() {
         object.insert("title".to_string(), json!("Not sent"));
+        if let Some(reason) = raw.get("detail").and_then(Value::as_str) {
+            object.insert(
+                "detail".to_string(),
+                json!(crate::composer::delivery_words::note_words(reason)),
+            );
+        }
     }
     object.insert(
         "collapsedChoiceCount".to_string(),
@@ -551,6 +565,11 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
                         .cloned()
                         .unwrap_or_default();
                     row.insert("answer".to_string(), answer.unwrap_or(Value::Null));
+                    if !crate::questions::terminal_prompts::terminal_notice_action_shortcut_eligible(
+                        action,
+                    ) {
+                        row.insert("shortcutEligible".to_string(), json!(false));
+                    }
                     if is_approval_notice {
                         let visible = row
                             .get("label")

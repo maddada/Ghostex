@@ -50,6 +50,9 @@ pub struct SearchFolds {
     /// Agent work is Quiet: a grouped row's opened work sits right under the reply that carries
     /// its button (`workCarrier`), after that reply, as the renderers draw it.
     pub hidden: bool,
+    /// The Summary view's folds (`transcript/reply_folds.rs`): an older reply is out of sight until
+    /// its "Agent reply" line is opened. The core sets it.
+    pub replies: Option<crate::transcript::reply_folds::ReplyFolds>,
 }
 
 impl SearchFolds {
@@ -72,7 +75,16 @@ impl SearchFolds {
             work_open: action.get("workOpen") == Some(&Value::Bool(true)),
             quiet_style: false,
             hidden: false,
+            replies: None,
         }
+    }
+
+    /// Whether the Summary view draws this reply shut, and the reader has not opened it.
+    fn shuts_reply(&self, id: &str) -> bool {
+        self.replies.as_ref().is_some_and(|folds| {
+            folds.replies.iter().any(|reply| reply == id)
+                && !self.open(&crate::transcript::reply_folds::key(id), false)
+        })
     }
 
     /// The renderers' `is_expanded(key, default)`.
@@ -90,51 +102,10 @@ pub struct Segment {
 }
 
 /// CDXC:SessionChat 2026-10-20 DECISION:
-/// User: "please don't search inside the collapsed areas when i do cmd + f in the gpui chat view". Find searches only what the reader can see with the folds as they are: a closed "Worked for" turn, "Agent reply" or "Active work" fold, tool-call disclosure, "+N previous tool calls" run, thinking fold, folded card or a long prompt's hidden tail ("Show more") is skipped, and the count counts only what is left. A block capped to a scroll box (a long code block, a long thought) counts whole, since its text is on screen and scrolls to the match. Card chrome (labels, file paths, "Worked for") is not searched. The renderers walk the same keys and defaults (desktop `native_chat/transcript.rs`, `tool_run.rs`, `completed_work_row.rs`; phone `transcript/MessageRow.tsx`, `ToolRows.tsx`, `TranscriptItemRow.tsx`) and report their fold state with `searchFolds`.
+/// User: "please don't search inside the collapsed areas when i do cmd + f in the gpui chat view". Find searches only what the reader can see with the folds as they are: a closed "Worked for" turn or "Agent reply" fold, tool-call disclosure, "+N previous tool calls" run, thinking fold, folded card or a long prompt's hidden tail ("Show more") is skipped, and the count counts only what is left. A block capped to a scroll box (a long code block, a long thought) counts whole, since its text is on screen and scrolls to the match. Card chrome (labels, file paths, "Worked for") is not searched. The renderers walk the same keys and defaults (desktop `native_chat/transcript.rs`, `tool_run.rs`, `completed_work_row.rs`; phone `transcript/MessageRow.tsx`, `ToolRows.tsx`, `TranscriptItemRow.tsx`) and report their fold state with `searchFolds`.
 pub fn visible_segments(item: &Value, folds: &SearchFolds) -> Vec<Segment> {
     let mut out = Vec::new();
     match item.get("kind").and_then(Value::as_str) {
-        Some("summary") => {
-            let id = str_of(item, "id");
-            message_segments(&item["user"], folds, false, &mut out);
-            for message in array(item, "outcome") {
-                message_segments(message, folds, false, &mut out);
-            }
-            // The rows drawn in full under the prompt, which the folds below leave out
-            // (`turns::content_rows`, `grouped_work::keep_in_view_while_shut`).
-            let cards = array(item, "cards");
-            for message in cards {
-                message_segments(message, folds, false, &mut out);
-            }
-            let carded = |message: &Value| cards.iter().any(|card| card["id"] == message["id"]);
-            let has_final = item["final"].is_object();
-            if has_final || item["active"] == true {
-                let key = if has_final {
-                    format!("summary:{id}")
-                } else {
-                    format!("active-work:{id}")
-                };
-                let default = item["latestReply"] == true || item["workOpen"] == true;
-                if folds.open(&key, default) {
-                    if has_final {
-                        for reply in array(item, "earlierReplies") {
-                            if !carded(reply) {
-                                message_segments(reply, folds, false, &mut out);
-                            }
-                        }
-                        if !carded(&item["final"]) {
-                            message_segments(&item["final"], folds, false, &mut out);
-                        }
-                    } else {
-                        for message in array(item, "work") {
-                            if !carded(message) {
-                                message_segments(message, folds, false, &mut out);
-                            }
-                        }
-                    }
-                }
-            }
-        }
         Some("completed-work") => {
             let id = str_of(item, "id");
             if folds.open(&format!("work:{id}"), folds.work_open) {
@@ -224,6 +195,9 @@ fn message_segments(
         return;
     }
     let id = str_of(message, "id");
+    if folds.shuts_reply(&id) {
+        return;
+    }
     let body = message_body(message);
     let user = message["role"] == "user";
     let markdown = |text: String| Segment { text, label: None };
@@ -250,17 +224,30 @@ fn message_segments(
     if message["suppressed"].is_object() {
         // Status and inline rows are one-line cards; the rest fold their text away.
         let kind = message["suppressed"]["kind"].as_str().unwrap_or_default();
-        // An automatic compaction's row says what happened and why, so its words are found.
-        let compaction = &message["suppressed"]["compaction"];
-        if compaction.is_object() {
+        // An automatic compaction's row says what happened and why, and so does a model the agent
+        // changed by itself (`transcript/model_change.rs`), so their words are found.
+        let suppressed = &message["suppressed"];
+        let compaction = &suppressed["compaction"];
+        let noted = if compaction.is_object() {
+            compaction
+        } else {
+            suppressed
+        };
+        if compaction.is_object() || suppressed["note"].is_string() {
             out.push(Segment {
-                text: str_of(&message["suppressed"], "label"),
+                text: str_of(suppressed, "label"),
                 label: Some(format!("compaction:{id}")),
             });
-            out.push(Segment {
-                text: str_of(compaction, "note"),
-                label: Some(format!("compaction-note:{id}")),
-            });
+            // A compaction's reason is its tooltip until a change made from its menu shows it.
+            if !compaction.is_object()
+                || compaction["undo"].is_object()
+                || compaction["failed"] == true
+            {
+                out.push(Segment {
+                    text: str_of(noted, "note"),
+                    label: Some(format!("compaction-note:{id}")),
+                });
+            }
             return;
         }
         if kind != "status" && kind != "inline" && folds.open(&format!("suppressed:{id}"), false) {
@@ -269,6 +256,13 @@ fn message_segments(
         return;
     }
     if message["apiError"].is_object() {
+        return;
+    }
+    if message["systemCard"]["kind"] == crate::transcript::inbox_deliveries::CARD_KIND {
+        out.push(Segment {
+            text: str_of(&message["systemCard"], "title"),
+            label: Some(format!("inbox-delivery:{id}")),
+        });
         return;
     }
     if message["systemCard"].is_object() {

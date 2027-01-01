@@ -47,7 +47,7 @@ pub struct QueueTakeBack {
 /// Agents whose own queue gxserver can take a message back out of (Claude Code with Up and its
 /// transcript, Grok Build with its queue panel's `x`). Only their terminal apps have that queue.
 ///
-/// CDXC:SessionChat 2026-12-12 WHY: A Native chat writes a message sent mid-turn straight into the agent's input stream (driver_claude.rs `mid_turn_send`), which has no way to take one back, and its pane has no terminal input box for the take-back to read. Offering Unsend there failed with "Claude is not showing its input box, so nothing was taken back" under the "Not sent" card.
+/// CDXC:SessionChat 2026-12-12 WHY: A Native chat writes a message sent mid-turn straight into the agent's input stream (driver_claude/run.rs `mid_turn_send`), which has no way to take one back, and its pane has no terminal input box for the take-back to read. Offering Unsend there failed with "Claude is not showing its input box, so nothing was taken back" under the "Not sent" card.
 fn agent_supports_take_back(state: &ChatState) -> bool {
     !state.session.is_native() && matches!(state.session.agent.as_deref(), Some("claude" | "grok"))
 }

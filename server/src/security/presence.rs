@@ -57,7 +57,11 @@ impl SecurityState {
                 by_policy: true,
             });
         }
-        if let Some(id) = presented_approval_id.filter(|id| !id.trim().is_empty()) {
+        // One gxserver carries out itself is never spent by the asker, which could change more with
+        // it than the owner said yes to.
+        if let Some(id) = presented_approval_id
+            .filter(|id| !id.trim().is_empty() && !action.action.is_made_on_approval())
+        {
             match self.approvals.consume(id.trim(), caller, &action, now_ms) {
                 Ok(approval) => {
                     self.publish(SecurityEvent::SensitiveActionAuthorized {
@@ -115,6 +119,7 @@ fn policy_approval(
         params_digest: action.params_digest(),
         nonce: String::new(),
         requested_by: requester_for(caller, label),
+        also_asked_by: Vec::new(),
         created_at_ms: now_ms,
         expires_at_ms: now_ms,
         status: ApprovalStatus::Consumed,
@@ -123,7 +128,15 @@ fn policy_approval(
         replaced_by: None,
         decided_by_kind: Some("policy".to_string()),
         decided_understanding: Vec::new(),
-        pin: action.pin.clone(),
+        phone_answers_until_ms: None,
+        pin: action.short_pin(),
+        full_pin: action.full_pin(),
+        choices: Vec::new(),
+        approve_label: None,
+        decided_choice: None,
+        not_needed: false,
+        mesh_change: action.mesh_change.clone(),
+        asking_key: action.asking_key.clone(),
     }
 }
 

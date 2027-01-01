@@ -57,6 +57,10 @@ fn main() {
         );
         let script = Path::new(&manifest).join("../desktop/scripts/build-libghostty-vt.sh");
         println!("cargo:rerun-if-changed={}", script.display());
+        println!(
+            "cargo:rerun-if-changed={}",
+            script.with_file_name("macos-zig-sdk.sh").display()
+        );
         let ghostty = Path::new(&manifest).join("../../.dependencies/ghostty");
         for input in ["build.zig", "build.zig.zon", "src", "include"] {
             println!("cargo:rerun-if-changed={}", ghostty.join(input).display());

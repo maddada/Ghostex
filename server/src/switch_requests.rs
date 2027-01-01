@@ -31,6 +31,7 @@ pub(crate) fn is_agent_switch_request_action(action: &str) -> bool {
             | "openBrowserPane"
             | "openPaths"
             | "openSettings"
+            | "openPage"
             | "renameCommand"
     )
 }
@@ -359,7 +360,7 @@ pub(crate) fn emit_renderer_command_toast(
             let tab = str_in_map(&payload, "tab");
             let search = str_in_map(&payload, "searchQuery");
             let target = match tab.as_deref() {
-                Some(tab) => format!("Settings > {}", title_case_tab(tab)),
+                Some(tab) => format!("Settings > {}", settings_page_name(tab)),
                 None => "Settings".to_string(),
             };
             let title = match requester_prefix {
@@ -369,6 +370,26 @@ pub(crate) fn emit_renderer_command_toast(
             (
                 title,
                 search,
+                "Open".to_string(),
+                requester_icon.clone(),
+                None,
+                None,
+                None,
+            )
+        }
+        "openPage" => {
+            let page = str_in_map(&payload, "page").unwrap_or_default();
+            let target = ghostex_gx_core::APP_PAGES
+                .iter()
+                .find(|(id, _)| *id == page)
+                .map_or("a page", |(_, title)| *title);
+            let title = match requester_prefix {
+                Some(requester) => format!("{requester} wants to open {target}"),
+                None => format!("Open {target}"),
+            };
+            (
+                title,
+                None,
                 "Open".to_string(),
                 requester_icon.clone(),
                 None,
@@ -570,7 +591,7 @@ fn broadcast_switch_request(state: &AppState, request: &SwitchRequest) {
     }));
 }
 
-fn lookup_requester(
+pub(crate) fn lookup_requester(
     state: &AppState,
     project_id: &str,
     session_id: &str,
@@ -629,6 +650,8 @@ fn session_icon_slug(session: &Value) -> Option<String> {
         Some("codex".to_string())
     } else if lower.contains("opencode") {
         Some("opencode".to_string())
+    } else if ghostex_gx_protocol::agent_presets::is_neon_hub(&lower) {
+        Some(ghostex_gx_protocol::agent_presets::NEON_HUB_ICON.to_string())
     } else if lower.contains("antigravity") {
         Some("antigravity-cli".to_string())
     } else if lower.contains("cursor") {
@@ -680,7 +703,18 @@ fn extract_url_host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_string())
 }
 
-fn title_case_tab(tab: &str) -> String {
+/// The page's name as Settings shows it: `remote` is Devices.
+fn settings_page_name(tab: &str) -> String {
+    use ghostex_settings_catalog::{devices_page_title, extra_pages, settings_page, Platform};
+    let id = settings_page(tab).unwrap_or(tab);
+    let mut pages = extra_pages(Platform::current()).into_iter();
+    let page = pages.find(|page| page.id == id);
+    if let Some(page) = page {
+        return page.title.to_string();
+    }
+    if let Some(page) = devices_page_title(tab) {
+        return format!("Devices > {page}");
+    }
     let mut chars = tab.chars();
     match chars.next() {
         Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),

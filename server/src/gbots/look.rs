@@ -1,7 +1,7 @@
 //! A GBot's place in the GBots space: its face (a ghost with an expression, an emoji, or a small
 //! picture), whether it is pinned or paused, its main chat, the last thing it said, its next
-//! routine run, and the hello a new GBot sends. `/api/gbots` ops `setFace`, `pin`, `pause`,
-//! `openMain`, `clearMain`.
+//! routine run, and the hello a new GBot sends. `/api/gbots` ops `setFace`, `pin`, `leaveActive`,
+//! `pause`, `openMain`, `clearMain`.
 //!
 //! CDXC:GBots 2026-12-10 DECISION:
 //! User (Live page "Gbots: their own space and a personal look", Q1210-Q1214): GBots get their own space on the rail, friendly rows ("show next run in tooltip and other details like that"), faces that are a ghost in the bot's colour (the default), an emoji or "a picture you add", and "1 main conversation basically which can be cleared if i want but i still want other sub sessions with him", each bot keeping its own memory and schedule; "when i start a new bot it should send me a message". So every chat may carry `runtimeSettings.gbot.main`, at most one open chat per bot has it, `openMain` opens or makes it and `clearMain` closes it and starts a fresh one; New GBot asks the new bot to say hello in its main chat.
@@ -14,8 +14,8 @@ use std::time::SystemTime;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
-use super::record::{require_bot, Bot};
-use crate::coordinators::now_iso;
+use super::record::{read_bot, require_bot, Bot};
+use crate::coordinators::{now_iso, read_metadata, write_metadata};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 
@@ -137,6 +137,7 @@ fn checked_picture(picture: &str) -> Result<&str, DomainStateError> {
 
 /// Adds `face`, `picture`, `pinned` and `nextRun` to every presented bot.
 pub(super) fn decorate_presented_bots(db: &Connection, bots: &mut HashMap<String, Value>) {
+    let left_active = left_active(db);
     for (bot_id, look_json) in bots.iter_mut() {
         let Some(object) = look_json.as_object_mut() else {
             continue;
@@ -165,6 +166,19 @@ pub(super) fn decorate_presented_bots(db: &Connection, bots: &mut HashMap<String
         if let Some(next) = next_run(db, bot_id) {
             object.insert("nextRun".into(), next);
         }
+        if let Some(at) = left_active.get(bot_id.as_str()) {
+            object.insert("leftActiveAt".into(), at.clone());
+        }
+    }
+}
+
+/// Bot id to when the user took it out of Active projects, in the `metadata` table.
+const LEFT_ACTIVE_KEY: &str = "gbotsLeftActive";
+
+fn left_active(db: &Connection) -> serde_json::Map<String, Value> {
+    match read_metadata(db, LEFT_ACTIVE_KEY) {
+        Ok(Value::Object(left)) => left,
+        _ => serde_json::Map::new(),
     }
 }
 
@@ -236,8 +250,10 @@ fn transcript_stamp(session: &Value) -> Option<SystemTime> {
 /// Unwraps `<ghostex-page-change>` and strips `<ghostex-system>`/`<ghostex-page-withdrawn>`.
 fn one_line(text: &str, max: usize) -> String {
     let cleaned = ghostex_gx_chat_core::transcript::page_change::preview_line(
-        &ghostex_gx_chat_core::session::appended_notes::without_notes(text),
+        &ghostex_gx_chat_core::session::appended_notes::without_added_notes(text),
     );
+    let cleaned = ghostex_gx_chat_core::transcript::reference_words::reference_words(&cleaned);
+    let cleaned = without_fenced_blocks(&cleaned);
     let plain: String = cleaned
         .lines()
         .map(|line| {
@@ -255,6 +271,29 @@ fn one_line(text: &str, max: usize) -> String {
     }
     let cut: String = folded.chars().take(max).collect();
     format!("{}…", cut.trim_end())
+}
+
+/// `text` with its fenced blocks left out; a Live page's card is read as the page's title.
+fn without_fenced_blocks(text: &str) -> String {
+    const FENCE: &str = "```";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(FENCE) {
+        out.push_str(&rest[..start]);
+        let block = &rest[start + FENCE.len()..];
+        let end = block.find(FENCE).unwrap_or(block.len());
+        let title = block[..end]
+            .strip_prefix("visual")
+            .and_then(|json| serde_json::from_str::<Value>(json.trim()).ok())
+            .and_then(|card| Some(card["page"]["title"].as_str()?.to_string()));
+        out.push('\n');
+        if let Some(title) = title {
+            out.push_str(&title);
+            out.push('\n');
+        }
+        rest = block.get(end + FENCE.len()..).unwrap_or_default();
+    }
+    out + rest
 }
 
 /// Whether `session` is its bot's main chat.
@@ -340,7 +379,10 @@ pub(crate) fn open_main(
 
 /// The `/api/gbots` ops this file answers.
 pub(super) fn handles(op: &str) -> bool {
-    matches!(op, "setFace" | "pin" | "pause" | "openMain" | "clearMain")
+    matches!(
+        op,
+        "setFace" | "pin" | "leaveActive" | "pause" | "openMain" | "clearMain"
+    )
 }
 
 pub(super) fn run(
@@ -403,6 +445,19 @@ pub(super) fn run(
             .map_err(sql)?;
             json!({ "botId": bot.bot_id, "pinned": pinned })
         }
+        "leaveActive" => {
+            let mut left = left_active(db);
+            // A bot that is gone needs no entry.
+            left.retain(|bot_id, _| matches!(read_bot(db, bot_id), Ok(Some(_))));
+            left.insert(bot.bot_id.clone(), json!(now_iso()));
+            write_metadata(db, LEFT_ACTIVE_KEY, &Value::Object(left))?;
+            db.execute(
+                "UPDATE gbots_bots SET pinnedAt = NULL WHERE botId = ?1",
+                [&bot.bot_id],
+            )
+            .map_err(sql)?;
+            json!({ "botId": bot.bot_id })
+        }
         "pause" => {
             // A paused GBot opens no chat and runs no routine (routine_runs.rs, assign.rs).
             let paused = params
@@ -425,6 +480,14 @@ pub(super) fn run(
             }));
         }
         "clearMain" => {
+            let opening = super::session::ChatOpening {
+                opened_by: by,
+                purpose: Some("chat"),
+                title: Some(&bot.name),
+                main: true,
+                ..Default::default()
+            };
+            super::computer::box_may_start(state, db, &bot, &opening)?;
             let chats = super::session::bot_chats(repository, &bot)?;
             if let Some(main) = main_chat(&chats) {
                 super::session::close_chat(
@@ -433,19 +496,8 @@ pub(super) fn run(
                     main["sessionId"].as_str().unwrap_or_default(),
                 )?;
             }
-            let (chat, started) = super::session::create_bot_chat_with(
-                state,
-                db,
-                repository,
-                &bot,
-                &super::session::ChatOpening {
-                    opened_by: by,
-                    purpose: Some("chat"),
-                    title: Some(&bot.name),
-                    main: true,
-                    ..Default::default()
-                },
-            )?;
+            let (chat, started) =
+                super::session::create_bot_chat_with(state, db, repository, &bot, &opening)?;
             return Ok(json!({
                 "chat": super::session::chat_summary(&state.metadata.server_id, &chat),
                 "providerStarted": started,

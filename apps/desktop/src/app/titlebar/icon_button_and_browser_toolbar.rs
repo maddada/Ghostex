@@ -26,9 +26,14 @@ use gpui_component::h_flex;
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::remote::browser_route::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_toolbar_and_media::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_browser_toolbar(
@@ -112,7 +117,7 @@ impl GhostexGpuiApp {
             .as_ref()
             .is_some_and(|surface| runtime_can_go_forward || surface.read(cx).can_go_forward());
         let can_reload = active_browser_surface.is_some();
-        let can_open_externally = self.browser_pane_can_open_externally(pane_id);
+        let can_open_externally = self.browser_pane_can_open_externally(pane_id, cx);
         let open_externally_tooltip: gpui::SharedString = if can_open_externally {
             self.view_pop_out_label(TitlebarMode::Browser, false).into()
         } else {
@@ -178,12 +183,11 @@ impl GhostexGpuiApp {
                         .flex_shrink_0()
                         .px(px(9.0))
                         .items_center()
-                        .child(
-                            svg()
-                                .path(mark.asset)
-                                .size(px(14.0))
-                                .text_color(chrome_color(0xb7b7b7, 0x525252)),
-                        ),
+                        .child(mark.icon.element(
+                            14.0,
+                            1.0,
+                            chrome_color(0xb7b7b7, 0x525252).into(),
+                        )),
                 )
             })
             .child(
@@ -245,7 +249,7 @@ impl GhostexGpuiApp {
                     // CDXC:Browser 2026-11-27 DECISION:
                     // User: "replace this button with the open page externally button please" (of the toolbar's DevTools button) and "move devtools inside the 3 dots pls". Open Externally takes that spot and leaves the view tab strip for the Browser, so it is not shown twice; DevTools is a row of the ⋯ menu (browser_menu.rs). Asked whether the ⋯ menu's Open in External Browser row should go too, the user picked "Remove the menu row": this button is the only Open Externally in the toolbar and its menu.
                     // CDXC:Browser 2026-11-27 DECISION:
-                    // User (of Open Externally): "move this here pls", the first spot after the address bar; "also change cursor icon for annotating to a pen please"; "also please put history and mobile under the 3 dots" (titlebar/browser_menu.rs). The row reads Open Externally, the page's zoom and media resets while they apply, Annotate, Profile, ⋯.
+                    // User (of Open Externally): "move this here pls", the first spot after the address bar; "also change cursor icon for annotating to a pen please"; "also please put history and mobile under the 3 dots" (titlebar/browser_menu.rs). The row reads Open Externally, the page's zoom and media resets while they apply, Annotate, Profile, ⋯. Since 2026-12-27 it also closes the tab here (CDXC:Browser 2026-12-27 DECISION in app/open_outside.rs).
                     .child(self.render_browser_toolbar_button(
                         "open-externally",
                         TITLEBAR_ICON_EXTERNAL_LINK,

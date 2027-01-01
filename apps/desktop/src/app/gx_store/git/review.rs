@@ -9,6 +9,7 @@
 //! inspects must be one that review listed; renderer paths, branch text and modal labels are never
 //! authority for side effects.
 
+use futures::channel::oneshot;
 use ghostex_gx_core::git_menu::{
     GIT_MULTIPLE_COMMITS_PROMPT, GitReviewAction, GitState, GitToastLevel, PendingGitReview,
     finished_title, resolve_trusted_file_selection, started_title,
@@ -22,7 +23,7 @@ use super::toasts::ToastOptions;
 use crate::GhostexGpuiApp;
 
 /// A confirmed review: the Changes view's commit bar (`confirmSidebarGitCommit`, `confirmSidebarGitDirectMerge`).
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct GitReviewConfirm {
     pub(crate) request_id: String,
     pub(crate) message: String,
@@ -35,6 +36,24 @@ pub(crate) struct GitReviewConfirm {
     pub(crate) multi_repo: Option<(String, crate::app::native_changes::CommitAction)>,
     /// A Merge in a project that spans several repos: how many repos it reaches, for its toast.
     pub(crate) merge_repo_count: usize,
+    /// The commit bar's Commit this confirms.
+    pub(crate) run: Option<CommitRun>,
+}
+
+/// A press on the commit bar's Commit, on its way. Dropped without `end`, nothing was committed and
+/// the notice that says so is already up.
+#[derive(Debug)]
+pub(crate) struct CommitRun {
+    /// The "Committing…" notice shown on the press, which the result replaces.
+    pub(crate) toast_id: Option<String>,
+    /// Gets whether the commit went through.
+    pub(crate) done: oneshot::Sender<bool>,
+}
+
+impl CommitRun {
+    pub(crate) fn end(self, committed: bool) {
+        let _ = self.done.send(committed);
+    }
 }
 
 impl GhostexGpuiApp {
@@ -49,7 +68,11 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if !self.git_scope_is_active(scope) {
-            self.git_focus_project(&scope.key, cx);
+            self.git_go_to_project(&scope.key, cx);
+        }
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() && !self.git_scope_is_active(scope) {
+            return self.git_refuse_other_project(scope, cx);
         }
         let (changes_scope, commit_action) = Self::changes_preset_for_review(action);
         self.open_changes_view(
@@ -57,6 +80,7 @@ impl GhostexGpuiApp {
                 scope: changes_scope,
                 action: Some(commit_action),
                 reveal: None,
+                project_key: Some(scope.scoped_id()),
             }),
             cx,
         );
@@ -67,6 +91,19 @@ impl GhostexGpuiApp {
             };
             self.git_publish_menu_state(cx);
         }
+    }
+
+    /// CDXC:Islands 2026-12-25 WHY:
+    /// Changes commits what it shows. Commit in Flow's row once left Flow for Classic's window, which was on another project, with that project's commit bar ready to press. So a review opens on the project it was asked for or not at all.
+    #[cfg(not(ghostex_web))]
+    fn git_refuse_other_project(&mut self, scope: &GitScope, cx: &mut gpui::Context<Self>) {
+        let name = &scope.title;
+        self.git_toast(
+            GitToastLevel::Warning,
+            "Nothing was committed",
+            ToastOptions::described(format!("Open a chat of {name} first, then try again.")),
+            cx,
+        );
     }
 
     /// The review's scope, or the toast that says why there is none.
@@ -157,7 +194,7 @@ impl GhostexGpuiApp {
         &mut self,
         scope: GitScope,
         review: PendingGitReview,
-        confirm: GitReviewConfirm,
+        mut confirm: GitReviewConfirm,
         state: GitState,
         remote: bool,
         cx: &mut gpui::Context<Self>,
@@ -234,6 +271,7 @@ impl GhostexGpuiApp {
                     has_commit,
                     message: confirm.message.clone(),
                     create_branch: confirm.commit_on_new_ref,
+                    run: confirm.run,
                 },
                 cx,
             );
@@ -254,13 +292,18 @@ impl GhostexGpuiApp {
         }
         let started = started_title(review.action, has_commit, provider);
         let finished = finished_title(review.action, provider);
-        let mutation = self.git_run_mutation(&scope, started, finished, params, cx);
+        let run = confirm.run.take();
+        let toast_id = run.as_ref().and_then(|run| run.toast_id.clone());
+        let mutation = self.git_run_mutation(&scope, started, finished, params, toast_id, cx);
         let action = review.action;
         let delete_after = confirm.delete_worktree_after;
         let multi_repo = confirm.multi_repo.clone();
         let message = confirm.message.clone();
         cx.spawn(async move |this, cx| {
             let result = mutation.await;
+            if let Some(run) = run {
+                run.end(result.is_some());
+            }
             let _ = this.update(cx, |this, cx| {
                 if let Some((project_key, commit_action)) = multi_repo {
                     if let Some(answer) = &result {

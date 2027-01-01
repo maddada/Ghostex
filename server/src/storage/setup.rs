@@ -129,6 +129,21 @@ pub(super) fn apply_wal_durability(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// CDXC:ServerDaemon 2026-12-27 WHY:
+/// SQLite sorts whole rows and puts a sort of more than about 2 MB in temporary files (`/var/tmp`). The list of open chats passes that on a long-used computer and is read several times a second: 137 files and about 300 MB a minute written to the disk of a computer with 50 running chats, 300 GB a day (issue #2587). A sort needs that memory only while it runs.
+pub(super) fn sort_in_memory(db: &Connection) -> Result<()> {
+    db.pragma_update(None, "temp_store", "MEMORY")?;
+    Ok(())
+}
+
+/// `VACUUM` builds the whole new database in its temporary place, so that one stays a file.
+pub(super) fn vacuum(db: &Connection) -> Result<()> {
+    db.pragma_update(None, "temp_store", "FILE")?;
+    let vacuumed = db.execute_batch("VACUUM");
+    sort_in_memory(db)?;
+    Ok(vacuumed?)
+}
+
 /// A state.db connection from the pool (see `GxserverDatabase`); it is returned to the pool when dropped.
 pub fn open_gxserver_database(paths: &GxserverPaths) -> Result<GxserverDatabase> {
     borrow_gxserver_database(&paths.state_db_file, None)
@@ -144,6 +159,16 @@ pub fn open_gxserver_database_with_busy_timeout(
     designed for concurrent writers opt into lock waiting.
     */
     borrow_gxserver_database(&paths.state_db_file, Some(busy_timeout))
+}
+
+/// A connection for a caller that knows only the file of a state.db that is already set up. Every
+/// writer has to open it here or through `open_gxserver_database`: rows written by a connection of
+/// its own go unseen by `kept_rows`, whose readers would go on with the old ones.
+pub(crate) fn open_state_db_file(
+    state_db_file: &Path,
+    busy_timeout: Duration,
+) -> Result<GxserverDatabase> {
+    borrow_gxserver_database(state_db_file, Some(busy_timeout))
 }
 
 pub fn run_gxserver_migrations(db: &mut Connection) -> Result<Vec<String>> {

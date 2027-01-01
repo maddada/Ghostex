@@ -1,18 +1,56 @@
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Transaction, TransactionBehavior};
 use serde_json::{Map, Value};
 
 static SESSIONS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
 
-/// Monotonic in-process generation bumped on every `DomainRepository` write to `sessions`.
+/// Number of active/uncommitted writers to `sessions` (tracked via pooled connection `update_hook`
+/// + `Drop`/`rollback_hook` and [`SessionsWriteGuard`] for explicit transactions). While non-zero,
+/// session-row caches and `ifRevision` fast paths bypass both cache hits and cache admission so
+/// another WAL connection can never cache pre-commit rows under a post-write generation.
+static SESSIONS_ACTIVE_WRITERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Monotonic in-process generation bumped on every write to `sessions`.
 pub(crate) fn sessions_write_generation() -> u64 {
     SESSIONS_WRITE_GEN.load(Ordering::Acquire)
 }
 
+pub(crate) fn sessions_active_writers() -> usize {
+    SESSIONS_ACTIVE_WRITERS.load(Ordering::Acquire)
+}
+
+pub(crate) fn note_sessions_write_started() {
+    SESSIONS_ACTIVE_WRITERS.fetch_add(1, Ordering::AcqRel);
+    SESSIONS_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
+
+pub(crate) fn note_sessions_write_finished() {
+    SESSIONS_WRITE_GEN.fetch_add(1, Ordering::Release);
+    SESSIONS_ACTIVE_WRITERS.fetch_sub(1, Ordering::AcqRel);
+}
+
 pub(crate) fn note_sessions_written() {
     SESSIONS_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
+/// RAII guard for multi-statement transactions that write `sessions`: keeps
+/// `SESSIONS_ACTIVE_WRITERS` non-zero until dropped strictly after `commit()` (or rollback),
+/// guaranteeing no concurrent WAL reader caches pre-commit session rows.
+pub(crate) struct SessionsWriteGuard;
+
+impl SessionsWriteGuard {
+    pub(crate) fn new() -> Self {
+        note_sessions_write_started();
+        Self
+    }
+}
+
+impl Drop for SessionsWriteGuard {
+    fn drop(&mut self) {
+        note_sessions_write_finished();
+    }
 }
 
 /// Index-only (`idx_sessions_lifecycle_updated`) stamp of currently running rows.
@@ -30,6 +68,7 @@ pub(crate) fn running_sessions_index_stamp(db: &rusqlite::Connection) -> (i64, O
     .unwrap_or((0, None))
 }
 
+use crate::domain::repository::kept_session::{list_kept_sessions, Listed};
 use crate::domain::repository::project::MAX_ID_GENERATION_ATTEMPTS;
 use crate::domain::{
     insert_optional_string, merge_session_update, normalize_create_agent_session_params,
@@ -37,9 +76,9 @@ use crate::domain::{
     normalize_session_order_ids, normalize_settled_override, normalize_zmx_provider_state, now_iso,
     path_basename, project_path_state, read_optional_text, read_project_id, read_string_field,
     read_unvalidated_project_lookup_id, read_unvalidated_session_lookup_id,
-    reject_stopped_session_revive, session_from_row, session_insert_params, session_row_from_sql,
-    sql_error, DomainRepository, DomainResult, DomainStateError, ProjectPathState,
-    SessionLifecycleFields,
+    reject_stopped_session_revive, session_column_values, session_from_row, session_insert_params,
+    session_row_from_sql, sql_error, DomainRepository, DomainResult, DomainStateError,
+    ProjectPathState, SessionLifecycleFields,
 };
 use crate::ids::{create_session_id, create_zmx_session_name, is_gxserver_project_id};
 
@@ -194,67 +233,46 @@ impl<'a> DomainRepository<'a> {
         create_agent_session: bool,
     ) -> DomainResult<Value> {
         let project_id = read_string_field(project, "projectId")?;
-        let session_id = self.create_unique_session_id(&project_id)?;
         let timestamp = now_iso();
-        let mut normalized_params = if create_agent_session {
+        let normalized_params = if create_agent_session {
             normalize_create_agent_session_params(params)
         } else {
             params.clone()
         };
-        /*
-        A project-backed terminal starts in the project directory whenever the
-        caller does not request a more specific cwd. Persist that effective
-        launch directory on the session row as well: Linux shells commonly
-        publish only its final path component as their OSC title, and title
-        ingestion needs the daemon-owned cwd to distinguish that shell label
-        from a real terminal or agent session name.
-        */
-        if read_optional_text(normalized_params.get("cwd")).is_none() {
-            // A chat in No project starts in the home folder, not in its project's empty managed
-            // folder (CDXC:Projects 2026-11-27 in no_project/project.rs).
-            if crate::no_project::is_no_project_project(project) {
-                normalized_params.insert(
-                    "cwd".to_string(),
-                    Value::String(
-                        crate::resume_lookup::home_dir()
-                            .to_string_lossy()
-                            .to_string(),
-                    ),
-                );
-            } else if let Some(project_path) = read_optional_text(project.get("path")) {
-                normalized_params.insert("cwd".to_string(), Value::String(project_path));
+        let normalized_params = with_launch_folder(project, normalized_params);
+        // Allocate a globally-unique `Gxxxx` session ID, insert into `sessions`, and record
+        // `id_allocations` inside one short `BEGIN IMMEDIATE` write transaction (reusing any
+        // caller-owned transaction) so concurrent session creates across connections or processes
+        // can never collide on `sessionId` (within or across projects).
+        let (session_id, session) = crate::coordinators::in_write_transaction(self.db, |db| {
+            let tx_repo = DomainRepository::new(db, self.server_id.as_str());
+            for _ in 0..MAX_ID_GENERATION_ATTEMPTS {
+                let candidate_id = tx_repo.create_unique_session_id(&project_id)?;
+                let candidate = normalize_session_input(
+                    &self.server_id,
+                    &project_id,
+                    &candidate_id,
+                    &timestamp,
+                    &normalized_params,
+                )?;
+                if insert_session_row(db, &candidate)? {
+                    tx_repo.record_id_allocation(
+                        "session",
+                        &project_id,
+                        &candidate_id,
+                        &timestamp,
+                    )?;
+                    if crate::agents::session_is_draft(&candidate) {
+                        crate::new_chat_openers::begin(db, &project_id, &candidate_id)?;
+                    }
+                    return Ok((candidate_id, candidate));
+                }
             }
-        }
-        stamp_custom_agent_icon(project, &mut normalized_params);
-        let session = normalize_session_input(
-            &self.server_id,
-            &project_id,
-            &session_id,
-            &timestamp,
-            &normalized_params,
-        )?;
-        self.db
-            .execute(
-                r#"
-                INSERT INTO sessions (
-                  projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, cwd,
-                  agentId, commandId, isPinned, isFavorite, sessionTag, restoredFromSessionId, restoredFromHistoryId,
-                  launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson,
-                  notificationRulesJson, worktreeJson, createdAt, updatedAt, lastActiveAt, sidebarOrder,
-                  settledAt, settledOverride, settledOverrideAt, snoozedAt, snoozedUntil, isParked
-                ) VALUES (
-                  ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                  ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                  ?16, ?17, ?18, ?19,
-                  ?20, ?21, ?22, ?23, ?24, ?25,
-                  ?26, ?27, ?28, ?29, ?30, ?31
-                )
-                "#,
-                session_insert_params(&session)?,
-            )
-            .map_err(sql_error)?;
+            Err(DomainStateError::bad_request(
+                "Unable to generate a unique gxserver session ID.",
+            ))
+        })?;
         note_sessions_written();
-        self.record_id_allocation("session", &project_id, &session_id, &timestamp)?;
         let is_stopped_external_import = session
             .pointer("/runtimeSettings/externalSession")
             .and_then(Value::as_bool)
@@ -293,6 +311,62 @@ impl<'a> DomainRepository<'a> {
         Ok(session)
     }
 
+    /// Gives out an id for a session whose row comes later ([`Self::insert_kept_session`]). Nothing else gets it. In the caller's transaction.
+    /// `wanted` is the one it has to be, refused when it isn't free.
+    pub(crate) fn keep_session_id(
+        &self,
+        project_id: &str,
+        wanted: Option<&str>,
+    ) -> DomainResult<String> {
+        let session_id = match wanted {
+            None => self.create_unique_session_id(project_id)?,
+            Some(id) => {
+                // It came from another computer, and names a folder here.
+                if !crate::ids::is_gxserver_session_id(id) {
+                    return Err(DomainStateError::bad_request("That is no session's id."));
+                }
+                let given_out = self.given_out_session_ids(project_id)?.contains(id);
+                if given_out || self.session_id_in_use(id)? {
+                    return Err(DomainStateError::bad_request(
+                        "That session's id belongs to another one on this computer.",
+                    ));
+                }
+                id.to_string()
+            }
+        };
+        self.record_id_allocation("session", project_id, &session_id, &now_iso())?;
+        Ok(session_id)
+    }
+
+    /// The row a session gets under an id that was kept for it, not stored yet.
+    pub(crate) fn kept_session_row(
+        &self,
+        project: &Value,
+        params: &Map<String, Value>,
+        session_id: &str,
+    ) -> DomainResult<Value> {
+        validate_project_path_for_session(project)?;
+        normalize_session_input(
+            &self.server_id,
+            &read_string_field(project, "projectId")?,
+            session_id,
+            &now_iso(),
+            &with_launch_folder(project, params.clone()),
+        )
+    }
+
+    /// Stores that row, in the caller's transaction. It isn't counted as a session started: it is
+    /// one that came from another computer (coordinator_move/arriving.rs).
+    pub(crate) fn insert_kept_session(&self, row: &Value) -> DomainResult<()> {
+        if !insert_session_row(self.db, row)? {
+            return Err(DomainStateError::bad_request(
+                "That session is on this computer already.",
+            ));
+        }
+        note_sessions_written();
+        Ok(())
+    }
+
     pub(crate) fn create_session_transactional(
         &self,
         params: &Map<String, Value>,
@@ -314,12 +388,13 @@ impl<'a> DomainRepository<'a> {
         cannot invalidate this connection's WAL snapshot between allocation
         reads and inserts.
         */
+        let _sessions_guard = SessionsWriteGuard::new();
         let transaction = Transaction::new_unchecked(self.db, TransactionBehavior::Immediate)
             .map_err(sql_error)?;
         let repository = DomainRepository::new(&transaction, self.server_id.as_str());
         let session = repository.create_session(params, create_agent_session)?;
         transaction.commit().map_err(sql_error)?;
-        note_sessions_written();
+        drop(_sessions_guard);
         Ok(session)
     }
 
@@ -340,12 +415,13 @@ impl<'a> DomainRepository<'a> {
         if !self.db.is_autocommit() {
             return self.update_session_row(params, allow_stopped_lifecycle_revive);
         }
+        let _sessions_guard = SessionsWriteGuard::new();
         let transaction = Transaction::new_unchecked(self.db, TransactionBehavior::Immediate)
             .map_err(sql_error)?;
         let session = DomainRepository::new(&transaction, self.server_id.as_str())
             .update_session_row(params, allow_stopped_lifecycle_revive)?;
         transaction.commit().map_err(sql_error)?;
-        note_sessions_written();
+        drop(_sessions_guard);
         Ok(session)
     }
 
@@ -384,45 +460,10 @@ impl<'a> DomainRepository<'a> {
                 object.insert("sidebarOrder".to_string(), Value::from(order));
             }
         }
-        self.db
-            .execute(
-                r#"
-                UPDATE sessions SET
-                  kind = ?3,
-                  title = ?4,
-                  lifecycleState = ?5,
-                  providerStateJson = ?6,
-                  zmxName = ?7,
-                  cwd = ?8,
-                  agentId = ?9,
-                  commandId = ?10,
-                  isPinned = ?11,
-                  isFavorite = ?12,
-                  sessionTag = ?13,
-                  restoredFromSessionId = ?14,
-                  restoredFromHistoryId = ?15,
-                  launchSettingsJson = ?16,
-                  runtimeSettingsJson = ?17,
-                  completionRulesJson = ?18,
-                  attentionRulesJson = ?19,
-                  notificationRulesJson = ?20,
-                  worktreeJson = ?21,
-                  createdAt = ?22,
-                  updatedAt = ?23,
-                  lastActiveAt = ?24,
-                  sidebarOrder = ?25,
-                  settledAt = ?26,
-                  settledOverride = ?27,
-                  settledOverrideAt = ?28,
-                  snoozedAt = ?29,
-                  snoozedUntil = ?30,
-                  isParked = ?31
-                WHERE projectId = ?1 AND sessionId = ?2
-                "#,
-                session_insert_params(&session)?,
-            )
+        super::session_columns::write_changed_columns(self.db, &session_column_values(&session)?)
             .map_err(sql_error)?;
         note_sessions_written();
+        crate::joined_chat::registry::note_session(&session);
         // CDXC:SessionIdentity 2026-11-05: every identity change reaches SQLite here or at the
         // INSERT below; see server/src/session_identity_log.rs.
         crate::session_identity_log::log_identity_change(
@@ -471,10 +512,12 @@ impl<'a> DomainRepository<'a> {
     }
 
     pub fn update_session_order(&self, params: &Map<String, Value>) -> DomainResult<Vec<Value>> {
+        let _sessions_guard = SessionsWriteGuard::new();
         let tx = Transaction::new_unchecked(self.db, TransactionBehavior::Immediate)
             .map_err(sql_error)?;
         let sessions = self.update_session_order_in_transaction(params, |_, _| Ok(()))?;
         tx.commit().map_err(sql_error)?;
+        drop(_sessions_guard);
         Ok(sessions)
     }
     pub(crate) fn update_session_order_in_transaction(
@@ -648,44 +691,12 @@ impl<'a> DomainRepository<'a> {
     ) -> DomainResult<Vec<T>> {
         let mut statement = self
             .db
-            .prepare_cached(
-                r#"
-                SELECT projectId, sessionId, lifecycleState,
-                       CASE WHEN json_type(providerStateJson, '$.lifecycleState') = 'text'
-                            THEN json_extract(providerStateJson, '$.lifecycleState') END,
-                       CASE WHEN json_type(launchSettingsJson, '$.forkedFromSessionId') = 'text'
-                            THEN json_extract(launchSettingsJson, '$.forkedFromSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.forkedFromSessionId') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.forkedFromSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.agentSessionId') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.agentSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.sessionPersistenceProvider') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.sessionPersistenceProvider') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.previousAgentSessionIds') = 'array'
-                            THEN json_extract(runtimeSettingsJson, '$.previousAgentSessionIds') END,
-                       restoredFromSessionId, createdAt, lastActiveAt
-                FROM sessions
-                ORDER BY updatedAt DESC, projectId ASC, sessionId ASC
-                "#,
-            )
+            .prepare_cached(&format!(
+                "SELECT {SESSION_FORK_COLUMNS} FROM sessions ORDER BY updatedAt DESC, projectId ASC, sessionId ASC"
+            ))
             .map_err(sql_error)?;
         let rows = statement
-            .query_map([], |row| {
-                Ok(SessionForkRow {
-                    project_id: row.get(0)?,
-                    session_id: row.get(1)?,
-                    lifecycle_state: row.get(2)?,
-                    provider_lifecycle_state: row.get(3)?,
-                    launch_forked_from_session_id: row.get(4)?,
-                    runtime_forked_from_session_id: row.get(5)?,
-                    agent_session_id: row.get(6)?,
-                    session_persistence_provider: row.get(7)?,
-                    previous_agent_session_ids_json: row.get(8)?,
-                    restored_from_session_id: row.get(9)?,
-                    created_at: row.get(10)?,
-                    last_active_at: row.get(11)?,
-                })
-            })
+            .query_map([], SessionForkRow::from_sql)
             .map_err(sql_error)?;
         let mut mapped = Vec::new();
         for row in rows {
@@ -695,6 +706,24 @@ impl<'a> DomainRepository<'a> {
             )?));
         }
         Ok(mapped)
+    }
+
+    /// Project id, session id and `updatedAt` of every session changed at or after `since`, newest
+    /// first: what the Library's slow run reads (library/old_files.rs), without hydrating a row.
+    pub(crate) fn sessions_changed_since(
+        &self,
+        since: &str,
+    ) -> DomainResult<Vec<(String, String, String)>> {
+        self.db
+            .prepare_cached(
+                "SELECT projectId, sessionId, updatedAt FROM sessions
+                 WHERE updatedAt >= ?1 ORDER BY updatedAt DESC, sessionId ASC",
+            )
+            .map_err(sql_error)?
+            .query_map([since], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(sql_error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(sql_error)
     }
 
     /// Full session rows whose `runtimeSettings.<key>` is a JSON object, in `list_sessions`
@@ -742,7 +771,7 @@ impl<'a> DomainRepository<'a> {
                     lifecycle_state: row.get(0)?,
                     agent_id: row.get(1)?,
                     agent_command: row.get(2)?,
-                    is_non_cli: row.get::<_, bool>(3)?,
+                    is_non_cli: row.get::<_, Option<bool>>(3)?.unwrap_or(false),
                 })
             })
             .map_err(sql_error)?
@@ -819,50 +848,6 @@ impl<'a> DomainRepository<'a> {
         Ok(ids)
     }
 
-    /// The project's rows that can satisfy `identities_match_strength` for an
-    /// agent identity: same agent session id or same agent session path. A
-    /// superset of the in-memory match (agent-family checks and the
-    /// shared-store carve-out stay with the caller), read without hydrating
-    /// the rest of the project.
-    ///
-    /// CDXC:SessionIdentity 2026-09-11 WHY:
-    /// The live-process identity pass runs on every presentation poll and, while a session's title is still a placeholder, re-hunts a trusted title among the project's other rows each time.
-    /// That hunt hydrated the whole project, 7,000 stopped rows included, for every such session on every poll; it was the largest CPU cost left in gxserver after the presentation reads were scoped.
-    /// SEE-ALSO: `select_trusted_title_for_identity` in agents/identity/trusted_titles.rs and `live_process_identity_update_is_noop` in agents/identity/state_update.rs.
-    pub fn list_sessions_matching_identity(
-        &self,
-        project_id: &str,
-        agent_session_id: Option<&str>,
-        agent_session_path: Option<&str>,
-    ) -> DomainResult<Vec<Value>> {
-        if agent_session_id.is_none() && agent_session_path.is_none() {
-            return Ok(Vec::new());
-        }
-        let mut statement = self
-            .db
-            .prepare(
-                r#"
-                SELECT * FROM sessions
-                WHERE projectId = ?1
-                  AND (trim(json_extract(runtimeSettingsJson, '$.agentSessionId')) = ?2
-                       OR trim(json_extract(runtimeSettingsJson, '$.agentSessionPath')) = ?3)
-                ORDER BY updatedAt DESC, sessionId ASC
-                "#,
-            )
-            .map_err(sql_error)?;
-        let rows = statement
-            .query_map(
-                params![project_id, agent_session_id, agent_session_path],
-                session_row_from_sql,
-            )
-            .map_err(sql_error)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(sql_error)?;
-        rows.into_iter()
-            .map(|row| session_from_row(&self.server_id, row))
-            .collect()
-    }
-
     /// `list_sessions` narrowed to the rows a presentation snapshot can
     /// publish: every row that is not durably `stopped`, plus the stopped rows
     /// `should_include_presentation_session` keeps (pinned, parked, favorite,
@@ -883,6 +868,9 @@ impl<'a> DomainRepository<'a> {
     /// so SQLite can use it. The `+` keeps the planner off the lifecycle index for `stopped`, which
     /// would visit all 10,000+ stopped rows.
     pub fn list_presentation_sessions(&self) -> DomainResult<Vec<Value>> {
+        if let Some(sessions) = self.kept_sessions(Listed::Presented) {
+            return sessions;
+        }
         let mut statement = self
             .db
             .prepare_cached(
@@ -975,6 +963,11 @@ impl<'a> DomainRepository<'a> {
         &self,
         project_id: Option<&str>,
     ) -> DomainResult<Vec<Value>> {
+        if project_id.is_none() {
+            if let Some(sessions) = self.kept_sessions(Listed::Live) {
+                return sessions;
+            }
+        }
         let rows = if let Some(project_id) = project_id {
             let mut statement = self
                 .db
@@ -1005,6 +998,23 @@ impl<'a> DomainRepository<'a> {
         rows.into_iter()
             .map(|row| session_from_row(&self.server_id, row))
             .collect()
+    }
+
+    /// The `(projectId, sessionId)` pairs of every session row that is not durably `stopped`
+    /// (`running`, `sleeping`, `missing`, `unknown`), without hydrating any session row.
+    pub fn list_open_session_keys(&self) -> DomainResult<Vec<(String, String)>> {
+        let mut statement = self
+            .db
+            .prepare_cached(
+                "SELECT projectId, sessionId FROM sessions WHERE lifecycleState IN ('running', 'sleeping', 'missing', 'unknown')",
+            )
+            .map_err(sql_error)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(sql_error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(sql_error)?;
+        Ok(rows)
     }
 
     /// One ordered read for the selected projects, including missing and unknown rows.
@@ -1047,71 +1057,43 @@ impl<'a> DomainRepository<'a> {
     }
 
     /// The `running` sessions as `list_sessions_with_lifecycle_state("running")` lists them,
-    /// shared: parsed once and reused while their stored rows are unchanged.
+    /// shared: the same list as last time while none of their rows was written.
     ///
-    /// CDXC:SessionStatus 2026-11-12 WHY:
-    /// Seven background loops (title sync every 1 s, async questions 2 s, self-heal 3 s, fleet status 5 s, stall and open questions 10 s, hookless activity 2 s) each read every running row and parsed its six JSON columns, about 130 full rebuilds a minute on an idle Mac, and that JSON churn was much of gxserver's CPU and freed-page growth. Each call now hashes the stored rows (no JSON parsing) and returns the parsed list from the last call when the hash is unchanged, so a change to any column of any running row, or a row starting or stopping, is seen on the next call as before.
+    /// CDXC:SessionStatus 2026-12-27 WHY:
+    /// Seven background loops (title sync every 1 s, async questions 2 s, self-heal 3 s, fleet status 5 s, stall and open questions 10 s, hookless activity 2 s) ask for this list, and parsing every running row's JSON for each was much of gxserver's CPU. The parsed chats come from `kept_session`, so a change to any column of a running row, or a row starting or stopping, is seen on the next call.
     pub fn running_sessions(&self) -> DomainResult<std::sync::Arc<Vec<Value>>> {
-        use std::sync::{Arc, Mutex, OnceLock};
-        struct Snapshot {
-            database: String,
-            server_id: String,
-            fingerprint: u64,
-            sessions: Arc<Vec<Value>>,
-        }
-        static SNAPSHOT: OnceLock<Mutex<Option<Snapshot>>> = OnceLock::new();
-        let snapshot = SNAPSHOT.get_or_init(|| Mutex::new(None));
-        let database = self.db.path().unwrap_or_default().to_string();
-        let fingerprint = self.running_rows_fingerprint()?;
-        if let Ok(held) = snapshot.lock() {
-            if let Some(held) = held.as_ref().filter(|held| {
-                held.fingerprint == fingerprint
-                    && held.database == database
-                    && held.server_id == self.server_id
-            }) {
-                return Ok(Arc::clone(&held.sessions));
+        use std::sync::{Arc, Mutex};
+        /// The chats the list was made of, and the list.
+        type Made = (Vec<Arc<Value>>, Arc<Vec<Value>>);
+        static LAST: Mutex<Option<Made>> = Mutex::new(None);
+        let Some(chats) = list_kept_sessions(self.db, &self.server_id, Listed::Running) else {
+            return self
+                .read_sessions_with_lifecycle_state("running")
+                .map(Arc::new);
+        };
+        let chats = chats?;
+        let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((made_of, list)) = last.as_ref() {
+            if made_of.len() == chats.len()
+                && made_of.iter().zip(&chats).all(|(a, b)| Arc::ptr_eq(a, b))
+            {
+                return Ok(Arc::clone(list));
             }
         }
-        // Read after the fingerprint: a write in between leaves rows newer than it, which only
-        // makes the next call read again.
-        let sessions = Arc::new(self.read_sessions_with_lifecycle_state("running")?);
-        if let Ok(mut held) = snapshot.lock() {
-            *held = Some(Snapshot {
-                database,
-                server_id: self.server_id.clone(),
-                fingerprint,
-                sessions: Arc::clone(&sessions),
-            });
-        }
-        Ok(sessions)
+        let list = Arc::new(chats.iter().map(|chat| chat.as_ref().clone()).collect());
+        *last = Some((chats, Arc::clone(&list)));
+        Ok(list)
     }
 
-    /// A hash of every stored column of every `running` row, in listing order.
-    fn running_rows_fingerprint(&self) -> DomainResult<u64> {
-        use rusqlite::types::ValueRef;
-        use std::hash::{Hash, Hasher};
-        let mut statement = self
-            .db
-            .prepare_cached(
-                "SELECT * FROM sessions WHERE lifecycleState = 'running' ORDER BY updatedAt DESC, projectId ASC, sessionId ASC",
-            )
-            .map_err(sql_error)?;
-        let columns = statement.column_count();
-        let mut rows = statement.query([]).map_err(sql_error)?;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        while let Some(row) = rows.next().map_err(sql_error)? {
-            0xff_u8.hash(&mut hasher);
-            for index in 0..columns {
-                match row.get_ref(index).map_err(sql_error)? {
-                    ValueRef::Null => 0_u8.hash(&mut hasher),
-                    ValueRef::Integer(value) => (1_u8, value).hash(&mut hasher),
-                    ValueRef::Real(value) => (2_u8, value.to_bits()).hash(&mut hasher),
-                    ValueRef::Text(bytes) => (3_u8, bytes).hash(&mut hasher),
-                    ValueRef::Blob(bytes) => (4_u8, bytes).hash(&mut hasher),
-                }
-            }
-        }
-        Ok(hasher.finish())
+    /// A list from the chats kept in memory; `None` when it has to be read here.
+    fn kept_sessions(&self, listed: Listed) -> Option<DomainResult<Vec<Value>>> {
+        let sessions = list_kept_sessions(self.db, &self.server_id, listed)?;
+        Some(sessions.map(|sessions| {
+            sessions
+                .iter()
+                .map(|session| session.as_ref().clone())
+                .collect()
+        }))
     }
 
     fn read_sessions_with_lifecycle_state(
@@ -1136,21 +1118,40 @@ impl<'a> DomainRepository<'a> {
 
     /// Whether a `running` session's trimmed `agentId` is `agent_id`: the rows a
     /// `list_sessions_with_lifecycle_state("running")` caller keeps with
-    /// `read_session_text(session, "agentId") == Some(agent_id)`, read from the lifecycle index
-    /// and one column instead of hydrating every running row.
+    /// `read_session_text(session, "agentId") == Some(agent_id)`.
     pub fn has_running_session_with_agent(&self, agent_id: &str) -> DomainResult<bool> {
-        let mut statement = self
-            .db
-            .prepare_cached("SELECT agentId FROM sessions WHERE lifecycleState = 'running'")
-            .map_err(sql_error)?;
-        let mut rows = statement.query([]).map_err(sql_error)?;
-        while let Some(row) = rows.next().map_err(sql_error)? {
-            let stored: Option<String> = row.get(0).map_err(sql_error)?;
-            if stored.as_deref().map(str::trim) == Some(agent_id) {
-                return Ok(true);
+        let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+        Ok(chats.iter().any(|chat| {
+            chat.lifecycle == "running" && chat.agent_id.as_deref().map(str::trim) == Some(agent_id)
+        }))
+    }
+
+    /// Cached in-memory keys of OpenCode / Neon Hub sessions from `session_marks`:
+    /// `(running_or_sleeping, all_opencode)`. Lets the OpenCode mirror refresher exit early on
+    /// computers without OpenCode and avoid hydrating non-OpenCode sessions.
+    pub fn opencode_session_keys(
+        &self,
+    ) -> DomainResult<(
+        std::collections::HashSet<(String, String)>,
+        std::collections::HashSet<(String, String)>,
+    )> {
+        let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+        let mut live = std::collections::HashSet::new();
+        let mut all = std::collections::HashSet::new();
+        for chat in chats.iter() {
+            let Some(agent_id) = chat.agent_id.as_deref().map(str::trim) else {
+                continue;
+            };
+            if !crate::opencode_turn_activity::runs_opencode(agent_id) {
+                continue;
             }
+            let key = (chat.project_id.clone(), chat.session_id.clone());
+            if matches!(chat.lifecycle.as_str(), "running" | "sleeping") {
+                live.insert(key.clone());
+            }
+            all.insert(key);
         }
-        Ok(false)
+        Ok((live, all))
     }
 
     /// Full session rows whose recorded agent conversation is `agent_session_id`, in `list_sessions` order.
@@ -1200,14 +1201,19 @@ impl<'a> DomainRepository<'a> {
     }
 
     pub fn get_session(&self, project_id: &str, session_id: &str) -> DomainResult<Option<Value>> {
-        let row = self
-            .db
-            .prepare_cached("SELECT * FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
-            .map_err(sql_error)?
-            .query_row(params![project_id, session_id], session_row_from_sql)
-            .optional()
-            .map_err(sql_error)?;
-        row.map(|row| session_from_row(&self.server_id, row))
+        let session = self.get_shared_session(project_id, session_id)?;
+        Ok(session.map(std::sync::Arc::unwrap_or_clone))
+    }
+
+    /// `get_session` for a caller that only reads it: a chat read lately comes from memory
+    /// (`kept_session`), and is not copied.
+    pub(crate) fn get_shared_session(
+        &self,
+        project_id: &str,
+        session_id: &str,
+    ) -> DomainResult<Option<std::sync::Arc<Value>>> {
+        super::kept_session::read_stored_session(self.db, &self.server_id, project_id, session_id)?
+            .map(|stored| stored.session)
             .transpose()
     }
 
@@ -1219,6 +1225,7 @@ impl<'a> DomainRepository<'a> {
                 "Session {project_id}/{session_id} does not exist."
             ))
         })?;
+        crate::coordinator_move::check_removal(self.db, &project_id, Some(&session_id))?;
         self.db
             .execute(
                 "DELETE FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
@@ -1289,11 +1296,14 @@ impl<'a> DomainRepository<'a> {
         ))
     }
 
-    fn create_unique_session_id(&self, project_id: &str) -> DomainResult<String> {
-        let existing = self.existing_session_ids(project_id)?;
+    /// CDXC:SessionIdentity 2026-12-23 WHY:
+    /// The phone finds a session by its id alone, so a new id must be free in every project here.
+    /// Each candidate is looked up, since an import would otherwise load every id on the computer for each session.
+    pub(crate) fn create_unique_session_id(&self, project_id: &str) -> DomainResult<String> {
+        let given_out = self.given_out_session_ids(project_id)?;
         for _ in 0..MAX_ID_GENERATION_ATTEMPTS {
             let candidate = create_session_id();
-            if !existing.contains(&candidate) {
+            if !given_out.contains(&candidate) && !self.session_id_in_use(&candidate)? {
                 return Ok(candidate);
             }
         }
@@ -1302,21 +1312,44 @@ impl<'a> DomainRepository<'a> {
         ))
     }
 
-    fn existing_session_ids(&self, project_id: &str) -> DomainResult<HashSet<String>> {
+    /// Whether a session in any project has this id (`idx_sessions_session_id`).
+    fn session_id_in_use(&self, session_id: &str) -> DomainResult<bool> {
+        self.db
+            .prepare_cached("SELECT 1 FROM sessions WHERE sessionId = ?1")
+            .and_then(|mut statement| statement.exists([session_id]))
+            .map_err(sql_error)
+    }
+
+    /// Every id this project gave out, also for sessions that are gone.
+    fn given_out_session_ids(&self, project_id: &str) -> DomainResult<HashSet<String>> {
         let mut statement = self
             .db
-            .prepare("SELECT sessionId AS id FROM sessions WHERE projectId = ?1 UNION SELECT id FROM id_allocations WHERE kind = 'session' AND parentId = ?2")
+            .prepare("SELECT id FROM id_allocations WHERE kind = 'session' AND parentId = ?1")
             .map_err(sql_error)?;
         let ids = statement
-            .query_map(params![project_id, project_id], |row| {
-                row.get::<_, String>(0)
-            })
+            .query_map([project_id], |row| row.get::<_, String>(0))
             .map_err(sql_error)?
             .collect::<std::result::Result<HashSet<_>, _>>()
             .map_err(sql_error)?;
         Ok(ids)
     }
 }
+
+/// What a fork row (`list_session_fork_rows`) reads of a chat's row.
+pub(crate) const SESSION_FORK_COLUMNS: &str = "projectId, sessionId, lifecycleState,
+    CASE WHEN json_type(providerStateJson, '$.lifecycleState') = 'text'
+         THEN json_extract(providerStateJson, '$.lifecycleState') END AS providerLifecycle,
+    CASE WHEN json_type(launchSettingsJson, '$.forkedFromSessionId') = 'text'
+         THEN json_extract(launchSettingsJson, '$.forkedFromSessionId') END AS launchFork,
+    CASE WHEN json_type(runtimeSettingsJson, '$.forkedFromSessionId') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.forkedFromSessionId') END AS runtimeFork,
+    CASE WHEN json_type(runtimeSettingsJson, '$.agentSessionId') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.agentSessionId') END AS agentSession,
+    CASE WHEN json_type(runtimeSettingsJson, '$.sessionPersistenceProvider') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.sessionPersistenceProvider') END AS persistence,
+    CASE WHEN json_type(runtimeSettingsJson, '$.previousAgentSessionIds') = 'array'
+         THEN json_extract(runtimeSettingsJson, '$.previousAgentSessionIds') END AS previousAgentSessions,
+    restoredFromSessionId, createdAt, lastActiveAt, updatedAt";
 
 struct SessionForkRow {
     project_id: String,
@@ -1333,6 +1366,31 @@ struct SessionForkRow {
     restored_from_session_id: Option<String>,
     created_at: Option<String>,
     last_active_at: Option<String>,
+}
+
+impl SessionForkRow {
+    fn from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            project_id: row.get("projectId")?,
+            session_id: row.get("sessionId")?,
+            lifecycle_state: row.get("lifecycleState")?,
+            provider_lifecycle_state: row.get("providerLifecycle")?,
+            launch_forked_from_session_id: row.get("launchFork")?,
+            runtime_forked_from_session_id: row.get("runtimeFork")?,
+            agent_session_id: row.get("agentSession")?,
+            session_persistence_provider: row.get("persistence")?,
+            previous_agent_session_ids_json: row.get("previousAgentSessions")?,
+            restored_from_session_id: row.get("restoredFromSessionId")?,
+            created_at: row.get("createdAt")?,
+            last_active_at: row.get("lastActiveAt")?,
+        })
+    }
+}
+
+/// One fork row (`SESSION_FORK_COLUMNS`) as `list_session_fork_rows` gives it.
+pub(crate) fn read_session_fork_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    session_fork_row_value("", SessionForkRow::from_sql(row)?)
+        .map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
 fn session_fork_row_value(server_id: &str, row: SessionForkRow) -> DomainResult<Value> {
@@ -1400,6 +1458,63 @@ fn session_fork_row_value(server_id: &str, row: SessionForkRow) -> DomainResult<
     );
     session.insert("sessionId".to_string(), Value::String(row.session_id));
     Ok(Value::Object(session))
+}
+
+/// `params` with the folder the session starts in and its custom agent's icon.
+fn with_launch_folder(project: &Value, mut params: Map<String, Value>) -> Map<String, Value> {
+    /*
+    A project-backed terminal starts in the project directory whenever the
+    caller does not request a more specific cwd. Persist that effective
+    launch directory on the session row as well: Linux shells commonly
+    publish only its final path component as their OSC title, and title
+    ingestion needs the daemon-owned cwd to distinguish that shell label
+    from a real terminal or agent session name.
+    */
+    if read_optional_text(params.get("cwd")).is_none() {
+        // A chat in No project starts in the home folder, not in its project's empty managed
+        // folder (CDXC:Projects 2026-11-27 in no_project/project.rs).
+        if crate::no_project::is_no_project_project(project) {
+            params.insert(
+                "cwd".to_string(),
+                Value::String(
+                    crate::resume_lookup::home_dir()
+                        .to_string_lossy()
+                        .to_string(),
+                ),
+            );
+        } else if let Some(project_path) = read_optional_text(project.get("path")) {
+            params.insert("cwd".to_string(), Value::String(project_path));
+        }
+    }
+    stamp_custom_agent_icon(project, &mut params);
+    params
+}
+
+/// Stores a new session's row. False when its id is taken.
+fn insert_session_row(db: &rusqlite::Connection, session: &Value) -> DomainResult<bool> {
+    let inserted = db.execute(
+        r#"
+        INSERT INTO sessions (
+          projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, cwd,
+          agentId, commandId, isPinned, isFavorite, sessionTag, restoredFromSessionId, restoredFromHistoryId,
+          launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson,
+          notificationRulesJson, worktreeJson, createdAt, updatedAt, lastActiveAt, sidebarOrder,
+          settledAt, settledOverride, settledOverrideAt, snoozedAt, snoozedUntil, isParked
+        ) VALUES (
+          ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+          ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+          ?16, ?17, ?18, ?19,
+          ?20, ?21, ?22, ?23, ?24, ?25,
+          ?26, ?27, ?28, ?29, ?30, ?31
+        )
+        "#,
+        session_insert_params(session)?,
+    );
+    match inserted {
+        Ok(_) => Ok(true),
+        Err(error) if crate::coordinators::is_unique_constraint_error(&error) => Ok(false),
+        Err(error) => Err(sql_error(error)),
+    }
 }
 
 fn validate_project_path_for_session(project: &Value) -> DomainResult<()> {

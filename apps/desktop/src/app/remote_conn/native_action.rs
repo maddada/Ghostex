@@ -1,10 +1,23 @@
 use std::time::Duration;
 
-use gpui::ClipboardItem;
-
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::cloud_box_attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::ports::*;
+use crate::app::helpers::remote::previous_sessions::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn connected_gpui_remote_previous_session_sources(
@@ -24,11 +37,7 @@ impl GhostexGpuiApp {
                 let remote_machine_id = gpui_remote_machine_id_from_value(machine)?;
                 let target =
                     self.gpui_remote_gxserver_request_target(remote_machine_id.as_str())?;
-                let machine_name = machine
-                    .as_object()
-                    .and_then(|machine| gpui_remote_machine_string_field(machine, "name"));
                 Some(GpuiRemotePreviousSessionSource {
-                    machine_name,
                     remote_machine_id,
                     target,
                 })
@@ -44,7 +53,7 @@ impl GhostexGpuiApp {
         let Some(reference) =
             gpui_remote_attach_session_reference_from_project_id(message.project_id.as_str())
         else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Ghostex couldn't identify the remote terminal.",
@@ -57,9 +66,15 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let Some(target) = self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
+        let Some(target) = self.gpui_remote_gxserver_chat_target(&reference.remote_machine_id)
         else {
-            self.dispatch_gpui_app_modal_toast(
+            if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal
+                && (self.open_remote_chat_while_away(&reference, &message, cx)
+                    || self.keep_open_until_connected(&reference, &message, cx))
+            {
+                return;
+            }
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Reconnect that computer from the sidebar, then try again.",
@@ -78,7 +93,7 @@ impl GhostexGpuiApp {
             settings_snapshot.object(),
             reference.remote_machine_id.as_str(),
         ) else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -88,69 +103,88 @@ impl GhostexGpuiApp {
         };
 
         if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal {
-            let remote_key = GpuiRemoteAttachSessionKey::from(&reference);
-            // CDXC:Drafts 2026-12-22 WHY:
-            // GitHub #2073: a project switch drops every pending Chat intent, so one armed before the switch was gone when the chat opened, its first message was never claimed and a handoff to another computer opened an empty chat. The switch comes first, and an intent the caller armed for this session is carried across it. The tab check below also needs the session's own project on screen: tab numbers are per project. The previous selection's follow-up is finished before the switch: left waiting, the open below runs it in the middle, and it publishes the old project, which switches back and drops the intent again (seen from one project of a connected computer to another).
-            let workspace_key = GpuiWorkspaceTerminalSessionKey::Remote(remote_key.clone());
-            let armed = self
-                .pending_agents_chat_launch_intents
-                .contains(&workspace_key);
-            let follow_view = self
-                .pending_agents_chat_launch_follow_view
-                .contains(&workspace_key);
-            self.gx_store_flush_local_selection(cx);
-            self.swap_agents_workspace_to_project_id(
-                Some(gpui_remote_scoped_project_id(
-                    remote_key.remote_machine_id.as_str(),
-                    remote_key.project_id.as_str(),
-                )),
-                cx,
-            );
-            if armed {
-                self.pending_agents_chat_launch_intents
-                    .insert(workspace_key.clone());
-            }
-            if follow_view {
-                self.pending_agents_chat_launch_follow_view
-                    .insert(workspace_key.clone());
-            }
-            // CDXC:SessionChat 2026-09-20 WHY:
-            // A remote session click now carries the agent's Default Agent View like a local one, so the same rule
-            // applies: a session that already has a tab owns its recorded view, and only one without a tab yet
-            // takes the launch intent (see `focus_local_workspace_terminal_from_message`). A session this app just
-            // created takes it either way: its tab came from the new row, not from a view the user chose
-            // (see `arm_created_session_chat_launch_intent`).
-            let session_has_tab = self
-                .remote_attach_sessions
-                .get(&remote_key)
-                .copied()
-                .is_some_and(|shell_session_id| {
-                    self.agents_workspace
-                        .pane_id_for_session(shell_session_id)
-                        .is_some()
-                });
-            if message.preferred_interface == GpuiPreferredAgentInterface::Chat
-                && (message.created || !session_has_tab)
-            {
-                self.pending_agents_chat_launch_intents
-                    .insert(workspace_key);
-            }
-            // Every open re-decides the intent, so a stale keep-view left by
-            // a failed plan cannot silence a later plain click.
-            if message.keep_view {
-                self.pending_keep_view_remote_focus.insert(remote_key);
+            let key = self.arm_remote_session_open(&reference, &message, cx);
+            let beside = self.remote_opens_beside(&key);
+            let chat = message.preferred_interface == GpuiPreferredAgentInterface::Chat
+                && self.remote_chat_metadata(&key).is_some();
+            // A terminal gets its pane once it is attached, a chat has it right away.
+            let placement = if beside.is_some() && !chat {
+                AgentsWorkspaceNewTerminalPlacement::SplitRight
             } else {
-                self.pending_keep_view_remote_focus.remove(&remote_key);
-            }
+                AgentsWorkspaceNewTerminalPlacement::Tab
+            };
             self.begin_gpui_remote_attach_terminal_open(
-                reference,
-                config,
-                target,
-                None,
-                AgentsWorkspaceNewTerminalPlacement::Tab,
-                cx,
+                reference, config, target, None, placement, cx,
             );
+            if let Some(front) = beside {
+                self.split_remote_beside(&key, front, cx);
+            }
         }
+    }
+
+    /// Puts a remote session's own project on screen and records how its tab is to open.
+    pub(super) fn arm_remote_session_open(
+        &mut self,
+        reference: &GpuiRemoteAttachSessionReference,
+        message: &GpuiSidebarNativeProjectPathActionMessage,
+        cx: &mut gpui::Context<Self>,
+    ) -> GpuiRemoteAttachSessionKey {
+        let remote_key = GpuiRemoteAttachSessionKey::from(reference);
+        // CDXC:Drafts 2026-12-22 WHY:
+        // GitHub #2073: a project switch drops every pending Chat intent, so one armed before the switch was gone when the chat opened, its first message was never claimed and a handoff to another computer opened an empty chat. The switch comes first, and an intent the caller armed for this session is carried across it. The tab check below also needs the session's own project on screen: tab numbers are per project. The previous selection's follow-up is finished before the switch: left waiting, the open below runs it in the middle, and it publishes the old project, which switches back and drops the intent again (seen from one project of a connected computer to another).
+        let workspace_key = GpuiWorkspaceTerminalSessionKey::Remote(remote_key.clone());
+        let armed = self
+            .pending_agents_chat_launch_intents
+            .contains(&workspace_key);
+        let follow_view = self
+            .pending_agents_chat_launch_follow_view
+            .contains(&workspace_key);
+        self.gx_store_flush_local_selection(cx);
+        self.swap_agents_workspace_to_project_id(
+            Some(gpui_remote_scoped_project_id(
+                remote_key.remote_machine_id.as_str(),
+                remote_key.project_id.as_str(),
+            )),
+            cx,
+        );
+        if armed {
+            self.pending_agents_chat_launch_intents
+                .insert(workspace_key.clone());
+        }
+        if follow_view {
+            self.pending_agents_chat_launch_follow_view
+                .insert(workspace_key.clone());
+        }
+        // CDXC:SessionChat 2026-09-20 WHY:
+        // A remote session click now carries the agent's Default Agent View like a local one, so the same rule
+        // applies: a session that already has a tab owns its recorded view, and only one without a tab yet
+        // takes the launch intent (see `focus_local_workspace_terminal_from_message`). A session this app just
+        // created takes it either way: its tab came from the new row, not from a view the user chose
+        // (see `arm_created_session_chat_launch_intent`).
+        let session_has_tab = self
+            .remote_attach_sessions
+            .get(&remote_key)
+            .copied()
+            .is_some_and(|shell_session_id| {
+                self.agents_workspace
+                    .pane_id_for_session(shell_session_id)
+                    .is_some()
+            });
+        if message.preferred_interface == GpuiPreferredAgentInterface::Chat
+            && (message.created || !session_has_tab)
+        {
+            self.pending_agents_chat_launch_intents
+                .insert(workspace_key);
+        }
+        // Every open re-decides the intent, so a stale keep-view left by
+        // a failed plan cannot silence a later plain click.
+        if message.keep_view {
+            self.pending_keep_view_remote_focus
+                .insert(remote_key.clone());
+        } else {
+            self.pending_keep_view_remote_focus.remove(&remote_key);
+        }
+        remote_key
     }
 
     pub(crate) fn handle_gpui_remote_project_native_action(
@@ -161,7 +195,7 @@ impl GhostexGpuiApp {
         let Some(reference) =
             gpui_remote_project_reference_from_project_id(message.project_id.as_str())
         else {
-            self.dispatch_gpui_workspace_action_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Ghostex couldn't identify the remote project.",
@@ -171,7 +205,17 @@ impl GhostexGpuiApp {
         };
         let Some(target) = self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
         else {
-            self.dispatch_gpui_workspace_action_toast(
+            if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteProjectTerminal {
+                let start = crate::app::gx_store::Start::remote_terminal(
+                    &reference.remote_machine_id,
+                    &reference.project_id,
+                )
+                .asked_from(self.gx_store_asked_from());
+                // It says that the computer isn't connected.
+                self.gx_store_native_start_failed(start, &String::new().into(), cx);
+                return;
+            }
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Reconnect the remote machine before using that project.",
@@ -183,6 +227,7 @@ impl GhostexGpuiApp {
         match message.action {
             GpuiSidebarNativeProjectPathAction::CopyRemoteProjectPath => {
                 let background = cx.background_executor().clone();
+                let reference_machine_id = reference.remote_machine_id.clone();
                 cx.spawn(async move |this, cx| {
                     let result = background
                         .spawn(async move {
@@ -194,15 +239,12 @@ impl GhostexGpuiApp {
                         .await;
                     let _ = this.update(cx, |this, cx| match result {
                         Ok(path) => {
-                            gpui_copy_to_clipboard(ClipboardItem::new_string(path), cx);
-                            this.dispatch_gpui_workspace_action_toast(
-                                "info",
-                                "Remote project path copied",
-                                "Remote path copied to the clipboard.",
-                                cx,
+                            let computer = this.coordinator_remote_computer_name(
+                                &ghostex_gx_core::MachineId::Remote(reference_machine_id.clone()),
                             );
+                            gpui_copy_path_to_clipboard(path, computer.as_deref(), cx);
                         }
-                        Err(message) => this.dispatch_gpui_workspace_action_toast(
+                        Err(message) => this.dispatch_gpui_sidebar_toast(
                             "warning",
                             "Remote path unavailable",
                             message.as_str(),
@@ -218,7 +260,7 @@ impl GhostexGpuiApp {
                     settings_snapshot.object(),
                     reference.remote_machine_id.as_str(),
                 ) else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote terminal unavailable",
                         "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -226,6 +268,11 @@ impl GhostexGpuiApp {
                     );
                     return;
                 };
+                let start = crate::app::gx_store::Start::remote_terminal(
+                    &reference.remote_machine_id,
+                    &reference.project_id,
+                )
+                .asked_from(self.gx_store_asked_from());
                 let remote_machine_id = reference.remote_machine_id.clone();
                 let background = cx.background_executor().clone();
                 cx.spawn(async move |this, cx| {
@@ -264,12 +311,9 @@ impl GhostexGpuiApp {
                                 &remote_machine_id,
                             );
                         }
-                        Err(message) => this.dispatch_gpui_workspace_action_toast(
-                            "warning",
-                            "Remote terminal unavailable",
-                            message.as_str(),
-                            cx,
-                        ),
+                        Err(message) => {
+                            this.gx_store_native_start_failed(start, &message.into(), cx);
+                        }
                     });
                 })
                 .detach();
@@ -282,7 +326,7 @@ impl GhostexGpuiApp {
                     settings_snapshot.object(),
                     reference.remote_machine_id.as_str(),
                 ) else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote IDE open unavailable",
                         "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -305,7 +349,7 @@ impl GhostexGpuiApp {
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(message) = result {
-                            this.dispatch_gpui_workspace_action_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Remote IDE open unavailable",
                                 message.as_str(),
@@ -328,7 +372,7 @@ impl GhostexGpuiApp {
                     settings_snapshot.object(),
                     reference.remote_machine_id.as_str(),
                 ) else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote open unavailable",
                         "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -358,7 +402,7 @@ impl GhostexGpuiApp {
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(message) = result {
-                            this.dispatch_gpui_workspace_action_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Remote open unavailable",
                                 message.as_str(),
@@ -382,7 +426,7 @@ impl GhostexGpuiApp {
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(message) = result {
-                            this.dispatch_gpui_workspace_action_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Remote pull request unavailable",
                                 message.as_str(),
@@ -395,7 +439,7 @@ impl GhostexGpuiApp {
             }
             GpuiSidebarNativeProjectPathAction::OpenRemoteSidebarGitChangedFileInIde => {
                 let Some(file_path) = message.file_path else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote file open unavailable",
                         "Choose a changed file from the current remote Git review.",
@@ -408,7 +452,7 @@ impl GhostexGpuiApp {
                     settings_snapshot.object(),
                     reference.remote_machine_id.as_str(),
                 ) else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote file open unavailable",
                         "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -430,7 +474,7 @@ impl GhostexGpuiApp {
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(message) = result {
-                            this.dispatch_gpui_workspace_action_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Remote file open unavailable",
                                 message.as_str(),
@@ -457,7 +501,7 @@ impl GhostexGpuiApp {
                     settings_snapshot.object(),
                     reference.remote_machine_id.as_str(),
                 ) else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote browser unavailable",
                         "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -490,7 +534,7 @@ impl GhostexGpuiApp {
                                 cx,
                             );
                         }
-                        Err(message) => this.dispatch_gpui_workspace_action_toast(
+                        Err(message) => this.dispatch_gpui_sidebar_toast(
                             "warning",
                             "Remote ports unavailable",
                             message.as_str(),

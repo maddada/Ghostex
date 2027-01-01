@@ -7,13 +7,14 @@
 //! CDXC:Extensions 2026-12-09 WHY:
 //! The menu opens over the chat box inside the chat's window (`deferred(anchored)`, as Send's
 //! popup in send_popup.rs) rather than as a menu window: floating pieces draw inside their window
-//! (CDXC 2026-11-29 in AGENTS.md), and the slots above the chat box are windowless pages the menu
+//! (CDXC 2026-11-29 in ai/ui-rules.md), and the slots above the chat box are windowless pages the menu
 //! can draw over.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/chat_extensions.rs,
 //! apps/mobile/app/src/chat/native/extensions/ (the phone's sheet).
 
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::menu_press::MenuClosed;
 use ghostex_gx_chat_core::extras::chat_extensions::EXTENSIONS_PILL;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -38,7 +39,7 @@ pub(crate) struct ChatExtensionsView {
     open: bool,
     /// When a press outside closed the menu, so the same press landing on the pill does not open
     /// it again.
-    closed_outside_at: Option<web_time::Instant>,
+    closed_outside: Option<MenuClosed>,
     raised_undo: Option<u64>,
 }
 
@@ -113,7 +114,8 @@ fn key_label(chord: &str) -> String {
 }
 
 /// A chat notice's title and detail in the app's language: the ones an extension's refused or failed
-/// action raises (gx-chat-core `extras/chat_extensions.rs`). Anything else stays as it came.
+/// action raises (gx-chat-core `extras/chat_extensions.rs`), and any other the app has a translation for.
+/// The rest stays as it came.
 pub(super) fn translated_notice(title: String, detail: String) -> (String, String) {
     // A long action title leaves the whole message in the title (`toast_title_and_detail`).
     let (title, detail) = match title.split_once(" didn't finish. ") {
@@ -126,7 +128,8 @@ pub(super) fn translated_notice(title: String, detail: String) -> (String, Strin
         Some(extension) => {
             ghostex_i18n::tr_args("{extension} didn't finish", &[("extension", extension)])
         }
-        None => title,
+        // The toast of a press that came too late (gx-chat-core `composer/queue_early.rs`).
+        None => ghostex_i18n::tr(&title).to_owned(),
     };
     let detail = ghostex_i18n::tr(&detail).to_owned();
     (title, detail)
@@ -148,9 +151,9 @@ impl NativeChatView {
     pub(super) fn toggle_chat_extensions_menu(&mut self, cx: &mut Context<Self>) {
         let just_closed = self
             .chat_extensions
-            .closed_outside_at
+            .closed_outside
             .take()
-            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(400));
+            .is_some_and(MenuClosed::by_this_press);
         self.chat_extensions.open = !self.chat_extensions.open && !just_closed;
         cx.notify();
     }
@@ -311,7 +314,7 @@ impl NativeChatView {
             .occlude()
             .on_mouse_down_out(cx.listener(|chat, _: &gpui::MouseDownEvent, _, cx| {
                 if chat.close_chat_extensions_menu(cx) {
-                    chat.chat_extensions.closed_outside_at = Some(web_time::Instant::now());
+                    chat.chat_extensions.closed_outside = Some(MenuClosed::now());
                 }
             }))
             .children(rows);

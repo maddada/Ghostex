@@ -1,5 +1,5 @@
 //! A row's actions menu: the list the controller (gx-core `quick_access`) sends back for a right-click, for the footer's
-//! Actions panel (Cmd+K), and for a submenu one of those items opens (Tag…).
+//! Actions panel (the right arrow), and for a submenu one of those items opens (Tag…).
 //!
 //! The pointer menu opens where the click landed. The Actions panel opens above the footer's
 //! right edge, is driven from the keyboard, and filters as the user types, like Raycast's.
@@ -109,15 +109,22 @@ impl QuickAccessOpenMenu {
 impl GpuiQuickAccessWindow {
     /// The controller's answer to the last menu request. An empty list closes whatever is showing.
     pub(crate) fn apply_menu(&mut self, items: Vec<QuickAccessMenuItem>, cx: &mut Context<Self>) {
+        // A row pressed by its key asks as if it had been pressed here. The key doesn't answer it:
+        // one held down comes as fresh presses on X11. Return or a click does.
+        let asking = items.iter().position(|item| item.asking);
         self.context_menu = match self.menu_request {
             Some(request) if !items.is_empty() => {
                 let mut menu = QuickAccessOpenMenu {
                     request,
                     items,
                     query: String::new(),
-                    highlight: 0,
+                    highlight: asking.unwrap_or_default(),
                     armed: None,
                 };
+                if let Some(item) = asking.and_then(|asking| menu.items.get(asking)) {
+                    menu.armed = Some((item.id.clone(), web_time::Instant::now()));
+                    Self::stand_down_later(cx);
+                }
                 menu.clamp_highlight();
                 Some(menu)
             }
@@ -147,7 +154,7 @@ impl GpuiQuickAccessWindow {
         cx.notify();
     }
 
-    /// Cmd+K and the footer's Actions button: toggles the panel for the selected row.
+    /// The right arrow and the footer's Actions button: toggles the panel for the selected row.
     pub(super) fn open_actions_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .context_menu
@@ -168,15 +175,25 @@ impl GpuiQuickAccessWindow {
             .is_some_and(QuickAccessOpenMenu::is_panel)
     }
 
+    /// An armed row reads its own words again once its time is over.
+    fn stand_down_later(cx: &mut Context<Self>) {
+        use ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT;
+        cx.spawn(async move |window, cx| {
+            cx.background_executor()
+                .timer(CONFIRM_IN_PLACE_TIMEOUT)
+                .await;
+            let _ = window.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
     fn choose_menu_item(&mut self, id: String, cx: &mut Context<Self>) {
         // A row that confirms in place (gx-core confirm_in_place.rs): the first press arms it and
         // the menu stays up; a second under 200 ms counts for nothing; it stands down after 4 s.
         if let Some(menu) = self.context_menu.as_mut()
             && menu.items.iter().any(|item| item.id == id && item.confirm)
         {
-            use ghostex_gx_core::confirm_in_place::{
-                CONFIRM_IN_PLACE_TIMEOUT, ConfirmPress, confirm_press,
-            };
+            use ghostex_gx_core::confirm_in_place::{ConfirmPress, confirm_press};
             let since = menu
                 .armed
                 .as_ref()
@@ -185,13 +202,7 @@ impl GpuiQuickAccessWindow {
             match confirm_press(since) {
                 ConfirmPress::Arm => {
                     menu.armed = Some((id, web_time::Instant::now()));
-                    cx.spawn(async move |window, cx| {
-                        cx.background_executor()
-                            .timer(CONFIRM_IN_PLACE_TIMEOUT)
-                            .await;
-                        let _ = window.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
+                    Self::stand_down_later(cx);
                     cx.notify();
                     return;
                 }
@@ -207,6 +218,23 @@ impl GpuiQuickAccessWindow {
     }
 
     /// An open menu owns the keyboard: Up/Down/Return/Escape, and the panel's typed filter.
+    /// A key the search field would take for itself while the Actions panel is open over it.
+    pub(super) fn panel_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(menu) = self.context_menu.as_mut() else {
+            return;
+        };
+        cx.stop_propagation();
+        match key {
+            "left" if menu.query.is_empty() => self.context_menu = None,
+            "backspace" if menu.is_panel() => {
+                menu.query.pop();
+                menu.clamp_highlight();
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
     pub(super) fn actions_menu_key(
         &mut self,
         event: &KeyDownEvent,
@@ -221,7 +249,7 @@ impl GpuiQuickAccessWindow {
             "escape" => {
                 self.context_menu = None;
             }
-            "k" if modifiers.secondary(cx) => {
+            "left" if menu.is_panel() && menu.query.is_empty() => {
                 self.context_menu = None;
             }
             "up" | "down" => {

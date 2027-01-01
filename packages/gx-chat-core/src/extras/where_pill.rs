@@ -13,7 +13,7 @@
 //! above the box says where it will run.
 //!
 //! CDXC:SessionChat 2026-11-17 DECISION:
-//! User, from the where pill mockups: Q3781 H, the two-part pill ("I love the popup you show on hover in A", so hovering it shows A's card); Q3782 the pill always shows the project, the machine and the branch; Q3783 the card and the details show the project, machine, Cloud Box, branch, worktree, pull request, counts, folder, agent and terminal; Q3784 a click opens the details with actions (Copy branch and Open folder, no Move to another computer); Q3785 it sits at the left end of the pill strip. The phone is not part of this yet.
+//! User, from the where pill mockups: Q3781 H, the two-part pill ("I love the popup you show on hover in A", so hovering it shows A's card); Q3782 the pill always shows the project, the machine and the branch; Q3783 the card and the details show the project, machine, Cloud Box, branch, worktree, pull request, counts, folder, agent and terminal; Q3784 a click opens the details with actions (Copy branch and Open folder, no Move to another computer, superseded 2026-12-23: extras/chat_move.rs); Q3785 it sits at the left end of the pill strip. The phone is not part of this yet.
 //! CDXC:SessionChat 2026-11-18 DECISION:
 //! User, of the details' Copy branch and Open folder buttons: "remove the buttons at the bottom,
 //! instead make clicking on different values there copy them also make folder have 2 buttons next to
@@ -38,6 +38,10 @@ const RETRY_MS: f64 = 60_000.0;
 /// How soon the facts are read once more after a branch move: gxserver answers the first read with
 /// the branch at once and the lines changed it still had.
 const CATCH_UP_MS: f64 = 4_000.0;
+/// How often a look is asked again while its lines are still old. In a big repository an agent writes
+/// in, each read takes long and the next one finds the folder changed again, so without an end the
+/// app would start git for as long as the chat is on screen (GitHub #3524).
+const LOOK_REPEATS: u8 = 3;
 
 /// What the pill remembers between frames.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,6 +62,12 @@ pub struct WherePillState {
     /// The read in flight follows a branch move: the next one comes [`CATCH_UP_MS`] later, for the
     /// counts gxserver was still reading.
     pub catch_up: bool,
+    /// Somebody looks at the card while a read without its counts is in flight.
+    pub look: bool,
+    /// The read in flight is for somebody who looks at the card.
+    pub looked: bool,
+    /// How often this look was asked again already ([`LOOK_REPEATS`]).
+    pub look_repeats: u8,
 }
 
 /// The pill applies to this chat: a started chat over a running session, not a draft.
@@ -86,13 +96,28 @@ fn applies(state: &ChatState) -> bool {
     started(state) && linked_computer(state).is_none() && !state.extras.where_pill.unsupported
 }
 
+/// CDXC:Git 2026-12-30 DECISION:
+/// User (Q4025, "i think we can reduce git checks a lot", their pick "Only what shows, keep the
+/// numbers"): the line shows the project and the branch, which need no git. The changed files and
+/// lines are only in its card, so a host that says when somebody looks at the card
+/// (`counts_on_look`, the desktop) gets them read then. The phone doesn't say so yet and reads them
+/// every time, as before.
 fn read(state: &mut ChatState, request_id: u64) -> Effect {
+    let looked = std::mem::take(&mut state.extras.where_pill.look);
+    state.extras.where_pill.looked = looked;
+    let params = if looked {
+        json!({ "look": true })
+    } else if !state.core.counts_on_look {
+        json!({})
+    } else {
+        json!({ "counts": false })
+    };
     state.extras.where_pill.request = Some(request_id);
     state.extras.where_pill.started = true;
     Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::ReadSessionWhere,
-        params: Box::new(json!({})),
+        params: Box::new(params),
     }
 }
 
@@ -117,7 +142,8 @@ pub fn read_if_due(state: &mut ChatState, next_request_id: impl FnOnce() -> u64)
         return None;
     }
     state.extras.where_pill.reread_for = Some(said);
-    state.extras.where_pill.catch_up = true;
+    // Without the counts there is nothing to catch up on.
+    state.extras.where_pill.catch_up = !state.core.counts_on_look;
     Some(read(state, next_request_id()))
 }
 
@@ -130,6 +156,33 @@ pub fn settle_tick(state: &mut ChatState, next_request_id: impl FnOnce() -> u64)
         return Vec::new();
     }
     vec![read(state, next_request_id())]
+}
+
+/// `answer`, with the last counts of its branch when it came without them: the card shows those until
+/// somebody looks at it and new ones are read.
+fn with_known_counts(answer: &Value, known: Option<&Value>) -> Value {
+    let mut answer = answer.clone();
+    if answer["git"]["countsLeftOut"] != true {
+        return answer;
+    }
+    let known = known
+        .filter(|known| known["folder"] == answer["folder"])
+        .and_then(|known| known.get("git"))
+        .filter(|git| git.is_object() && git["branch"] == answer["git"]["branch"]);
+    if let Some(known) = known {
+        answer["git"] = known.clone();
+    }
+    answer
+}
+
+/// Whether the lines in the answer to a look are still the old ones, so it is asked once more: the
+/// read took gxserver too long (`fresh: false`), or it is one from before `look`, which hands out its
+/// kept lines while it reads new ones and doesn't say so (that one is asked again once).
+fn lines_still_old(answer: &Value, repeats: u8) -> bool {
+    match answer["git"]["fresh"].as_bool() {
+        Some(fresh) => !fresh && repeats < LOOK_REPEATS,
+        None => answer["git"].is_object() && repeats == 0,
+    }
 }
 
 /// An answer to the pill's read, or `None` when it was not the pill's.
@@ -147,11 +200,24 @@ pub fn settle_rpc(
     pill.request = None;
     let delay = match outcome {
         RpcOutcome::Ok { result } => {
-            if pill.data.as_ref() != Some(result) {
-                pill.data = Some(result.clone());
+            let still_old =
+                std::mem::take(&mut pill.looked) && lines_still_old(result, pill.look_repeats);
+            let mut result = with_known_counts(result, pill.data.as_ref());
+            if let Some(git) = result.get_mut("git").and_then(Value::as_object_mut) {
+                git.remove("fresh");
+            }
+            if pill.data.as_ref() != Some(&result) {
+                pill.data = Some(result);
                 state.core.request_publish();
             }
-            if std::mem::take(&mut pill.catch_up) {
+            let catch_up = std::mem::take(&mut pill.catch_up);
+            if pill.look {
+                0.0
+            } else if still_old {
+                pill.look = true;
+                pill.look_repeats += 1;
+                CATCH_UP_MS
+            } else if catch_up {
                 CATCH_UP_MS
             } else {
                 POLL_MS
@@ -165,7 +231,13 @@ pub fn settle_rpc(
             return Some(Vec::new());
         }
         // A read that failed keeps the facts it had and tries again later.
-        RpcOutcome::Err { .. } => RETRY_MS,
+        RpcOutcome::Err { .. } => {
+            if std::mem::take(&mut pill.looked) && pill.look_repeats < LOOK_REPEATS {
+                pill.look = true;
+                pill.look_repeats += 1;
+            }
+            RETRY_MS
+        }
     };
     state
         .core
@@ -182,17 +254,30 @@ pub fn settle_rpc(
 /// computer cannot be revealed in the local file manager.
 /// The branch half's clicks are the picker's (`extras/branch_picker.rs`): `{do: "branches"}` reads
 /// the list the chip opens, `{do: "switchBranch", folderBranch, remote?, create?}` is a row.
+/// `{do: "move", ...}` is a row of the details' project or computer list (`extras/chat_move.rs`).
 pub fn handle(
     state: &mut ChatState,
     action: &UserAction,
     mut next_request_id: impl FnMut() -> u64,
 ) -> Vec<Effect> {
     match action.param("do").and_then(Value::as_str) {
+        Some("look") => {
+            state.extras.where_pill.look = true;
+            state.extras.where_pill.look_repeats = 0;
+            // One in flight is followed by one with the counts (`settle_rpc`).
+            if state.extras.where_pill.request.is_some() || !applies(state) {
+                return Vec::new();
+            }
+            return vec![read(state, next_request_id())];
+        }
         Some("branches") => {
             return crate::extras::branch_picker::read(state, next_request_id());
         }
         Some("switchBranch") => {
             return crate::extras::branch_picker::pick(state, action, next_request_id());
+        }
+        Some("move" | "moved" | "moveStopped") => {
+            return crate::extras::chat_move::handle(state, action)
         }
         _ => {}
     }
@@ -442,6 +527,8 @@ pub fn document(state: &ChatState) -> Value {
                         changes.push(format!("{behind} behind"));
                     }
                 }
+                // Nothing is known of what was not read.
+                _ if git["countsLeftOut"] == true => {}
                 _ if branch.is_some() => changes.push("not pushed".to_string()),
                 _ => {}
             }
@@ -569,6 +656,8 @@ pub fn document(state: &ChatState) -> Value {
         "machine": machine,
         "branch": if detached { json!("No branch") } else { json!(branch) },
         "detached": detached,
+        // The details' project and computer are lists that move the chat.
+        "movable": crate::extras::chat_move::offered(state),
         "branchMenu": if branch.is_some() || detached { branch_menu } else { Value::Null },
         "worktree": worktree.is_some(),
         "ariaLabel": aria,

@@ -16,7 +16,7 @@ use crate::ghostex_cli::sessions;
 const USAGE: &str = "Usage: ghostex help ask \"<question>\" [--new] [--timeout-seconds N] [--json]
 
 Ask a Ghostex Help session (the agent for Ghostex's own prompts following `ghostex help guide`, in the
-Ghostex project, like Ask Ghostex AI in the sidebar's ⋯ menu) and print its answer once it finishes.
+Ghostex project, like Ask Ghostex AI in the sidebar's menu) and print its answer once it finishes.
 Later questions go to the same session while it is idle, so it keeps the conversation; asking
 again while your earlier question is still being answered waits for that answer instead of starting
 another session. --new starts a fresh one. Waits up to 10 minutes unless --timeout-seconds says
@@ -48,6 +48,10 @@ pub fn help_command(args: &[String]) -> CliResult<()> {
             Ok(())
         }
         Some("ask") => ask(&args[1..]),
+        Some("--all" | "-a" | "all") => {
+            println!("{}", crate::ghostex_cli::usage::usage_all());
+            Ok(())
+        }
         _ => {
             println!("{}", crate::ghostex_cli::usage::usage());
             Ok(())
@@ -244,6 +248,7 @@ fn read_answer(session: &Value, question: &str, flags: &Flags) -> Option<String>
         &json!({
             "globalRef": session["globalRef"], "projectId": session["projectId"], "sessionId": session["sessionId"],
             "limit": READ_LIMIT,
+            "omitPictures": true,
         }),
         flags,
     )
@@ -262,6 +267,7 @@ fn wait_until_idle(session: &Value, deadline: Instant, flags: &Flags) -> bool {
         let mut params = json!({
             "globalRef": session["globalRef"], "projectId": session["projectId"], "sessionId": session["sessionId"],
             "limit": 1,
+            "omitPictures": true,
         });
         if let Some(fingerprint) = &fingerprint {
             params["fingerprint"] = json!(fingerprint);
@@ -537,6 +543,7 @@ fn wait_for_answer(
         let mut params = json!({
             "globalRef": session["globalRef"], "projectId": session["projectId"], "sessionId": session["sessionId"],
             "limit": READ_LIMIT,
+            "omitPictures": true,
         });
         if let Some(fingerprint) = &fingerprint {
             params["fingerprint"] = json!(fingerprint);

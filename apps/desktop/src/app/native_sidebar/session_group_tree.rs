@@ -18,13 +18,13 @@ use crate::GhostexGpuiApp;
 use crate::app::helpers::chrome_color;
 
 /// How far a session group sits right of its project.
-const CHILD_INDENT: f32 = 14.0;
+const CHILD_INDENT: f32 = 19.0;
 /// The gap above each session group.
 const GROUP_GAP: f32 = 2.0;
 /// The project header box reaches 15px left of its block (project_header.rs,
-/// `PROJECT_HEADER_CHEVRON_INSET`) and its chevron is 16px wide, so the chevron's centre is 7px
-/// left of the block. The 1px line is centred on it.
-const LINE_X: f32 = -7.5;
+/// `PROJECT_HEADER_CHEVRON_INSET`) and its 16px chevron starts 5px into it
+/// (`PROJECT_HEADER_CHEVRON_LEFT`), so the chevron's centre is 2px left of the block. The 1px line is centred on it.
+const LINE_X: f32 = -2.5;
 /// How far the project's fold reaches left of its block, so the line sits inside the box the fold
 /// clips to while it moves (GPUI clips both axes of an `overflow_hidden` box).
 const FOLD_REACH: f32 = 12.0;

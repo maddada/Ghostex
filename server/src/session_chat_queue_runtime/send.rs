@@ -10,6 +10,9 @@ pub(crate) enum SessionChatMessageSource {
     /// Ghostex's own notes to a coordinator, sent as a message of their own right after the user's
     /// (`send_ghostex_notes`).
     GhostexNote,
+    /// The words of an app outside Ghostex, by the id under which outside_apps/send.rs holds them:
+    /// they are handed over now or refused, never kept or queued by a send.
+    OutsideApp(uuid::Uuid),
 }
 
 /*
@@ -144,7 +147,7 @@ pub(super) fn with_single_paste_guard(
 
 /// CDXC:SessionChat 2026-10-05 WHY:
 /// The clear-and-retype attempt only runs when two paste checks found no message in the input box, so nothing was submitted; but an agent that takes a paste without the Return (or a screen read that missed a submitted turn) would get the message twice from it. The retype first asks the agent's transcript whether a user turn since this send already carries the message, and settles the send as delivered when it does.
-pub(super) async fn paste_already_recorded(session: &Value, text: &str, since_ms: i64) -> bool {
+pub(crate) async fn paste_already_recorded(session: &Value, text: &str, since_ms: i64) -> bool {
     let needles = crate::coordinators::delivery_needles(text);
     let session = session.clone();
     tokio::task::spawn_blocking(move || {
@@ -186,6 +189,17 @@ struct CoordinatorNotes {
     /// (`coordinators/digest.rs`): push notes, worker self-updates, and user answers routed
     /// directly to worker threads. Info-only: never wakes an idle agent.
     digest: Option<(Vec<String>, String)>,
+    /// What finished workers left open when they closed (`coordinators/left_over_points.rs`). It
+    /// never goes on its own: a coordinator nobody writes to is woken once for all of it.
+    left_over: Option<(Vec<crate::coordinators::LeftOverPoint>, String)>,
+    /// Whether pictures go in as they are, when this session was not told yet or it changed
+    /// (agents/picture_rule.rs). Any session, and it never wakes one.
+    pictures: Option<crate::agents::picture_rule::PictureNote>,
+    /// How to write times of day, under the same rule (agents/time_rule.rs).
+    times: Option<crate::agents::time_rule::TimeNote>,
+    /// The user's request looks too big for one worker: its parts and the hint
+    /// (coordinators/huge_prompt.rs). It is about this very message, so it goes at once.
+    huge_prompt: Option<(usize, String)>,
 }
 
 impl CoordinatorNotes {
@@ -207,6 +221,7 @@ impl CoordinatorNotes {
                 .as_ref()
                 .is_some_and(|drift| !drift.notes.is_empty())
             || self.standing_role.is_some()
+            || self.huge_prompt.is_some()
     }
 
     /// Every note, in the order they go: the playbook note, the drift reminder, the standing role
@@ -225,13 +240,17 @@ impl CoordinatorNotes {
             .chain(self.dismissed.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.withdrawn_pages.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.unlinked_pages.as_deref())
+            .chain(self.left_over.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.digest.as_ref().map(|(_, note)| note.as_str()))
+            .chain(self.pictures.as_ref().map(|note| note.line))
+            .chain(self.times.as_ref().map(|note| note.line))
+            .chain(self.huge_prompt.as_ref().map(|(_, note)| note.as_str()))
             .collect()
     }
 }
 
 /// The notes that go under this message to an orchestrator (CDXC:Coordinators 2026-11-05 in
-/// coordinators/playbook.rs, CDXC:Coordinators 2026-11-13 in coordinators/drift.rs), and to any
+/// coordinators/playbook/, CDXC:Coordinators 2026-11-13 in coordinators/drift.rs), and to any
 /// session its post-compaction standing role note (agents/standing_role.rs) and the questions the
 /// user dismissed since its last note (session_chat_dismissed.rs).
 /// Only messages someone sent (the chat box, thread reports, `ghostex agents send`, queued rows)
@@ -281,11 +300,8 @@ fn coordinator_playbook_note(
     let drift = session.as_ref().and_then(|session| {
         crate::coordinators::coordinator_drift_delivery(&db, &state.paths, &key, session)
     });
-    let coordinator_compaction_noted = drift.as_ref().is_some_and(|drift| {
-        drift.notes.iter().any(|note| {
-            note == ghostex_gx_chat_core::session::appended_notes::CONTEXT_COMPACTED_NOTE
-        })
-    });
+    let playbook = playbook.filter(|_| !drift.as_ref().is_some_and(|drift| drift.shows_rules()));
+    let coordinator_compaction_noted = drift.as_ref().is_some_and(|drift| drift.compaction_noted);
     let standing_role = session.as_ref().and_then(|session| {
         crate::agents::standing_role::standing_role_compaction_delivery(
             &db,
@@ -321,8 +337,28 @@ fn coordinator_playbook_note(
     };
     let digest = {
         let lines = crate::coordinators::untold_coordinator_digest(&db, &key);
-        crate::coordinators::format_coordinator_digest(&lines).map(|note| (lines, note))
+        let note = if coordinator_compaction_noted
+            || drift.as_ref().is_some_and(|drift| drift.shows_rules())
+        {
+            crate::coordinators::format_coordinator_digest_capped(
+                &lines,
+                crate::coordinators::POST_COMPACT_DIGEST_MAX_LINES,
+            )
+        } else {
+            crate::coordinators::format_coordinator_digest(&lines)
+        };
+        note.map(|note| (lines, note))
     };
+    let left_over = crate::coordinators::untold_left_over_points(&db, &key);
+    let pictures = session.as_ref().and_then(|session| {
+        crate::agents::picture_rule::picture_note_due(&db, &state.paths, &key, session)
+    });
+    let times = session
+        .as_ref()
+        .and_then(|session| crate::agents::time_rule::time_note_due(&db, &key, session));
+    let huge_prompt = (reminders && crate::coordinators::is_coordinator_v2(&db, &key))
+        .then(|| crate::coordinators::huge_prompt_hint(text))
+        .flatten();
     (playbook.is_some()
         || drift.is_some()
         || standing_role.is_some()
@@ -330,7 +366,11 @@ fn coordinator_playbook_note(
         || dismissed.is_some()
         || withdrawn_pages.is_some()
         || unlinked_pages.is_some()
-        || digest.is_some())
+        || digest.is_some()
+        || left_over.is_some()
+        || pictures.is_some()
+        || times.is_some()
+        || huge_prompt.is_some())
     .then_some(CoordinatorNotes {
         playbook,
         drift,
@@ -340,6 +380,10 @@ fn coordinator_playbook_note(
         withdrawn_pages,
         unlinked_pages,
         digest,
+        left_over,
+        pictures,
+        times,
+        huge_prompt,
     })
 }
 
@@ -553,6 +597,18 @@ fn record_coordinator_playbook_note(
         if let Some((lines, _)) = &notes.digest {
             crate::coordinators::forget_coordinator_digest(&db, &key, lines);
         }
+        if let Some((points, _)) = &notes.left_over {
+            crate::coordinators::forget_left_over_points(&db, &key, points);
+        }
+        if let Some(note) = &notes.pictures {
+            crate::agents::picture_rule::record_picture_note(&db, &key, note);
+        }
+        if let Some(note) = &notes.times {
+            crate::agents::time_rule::record_time_note(&db, &key, note);
+        }
+        if let Some((parts, _)) = &notes.huge_prompt {
+            crate::coordinators::record_huge_prompt_hint(&db, &key, *parts);
+        }
     }
 }
 
@@ -589,6 +645,7 @@ fn session_send_lock(project_id: &str, session_id: &str) -> Arc<tokio::sync::Mut
 /// arrived, and each reads the screen and the transcript as the previous one left them.
 /// SEE-ALSO: session_chat_watchdog/delivery_match.rs (a message Ghostex typed is never "a
 /// different message").
+#[crate::one_copy]
 pub(crate) async fn send_session_chat_message_with_draft(
     state: &AppState,
     project_id: &str,
@@ -679,7 +736,7 @@ pub(crate) async fn send_session_chat_message_with_draft(
     let held = if !version_update && carries_held_notes(read_as, source) {
         crate::session_chat_send::take_held_with_next(state, project_id, session_id)
     } else {
-        Vec::new()
+        crate::session_chat_send::TakenNotes::default()
     };
     // Claude Code gets both inside this message's `<ghostex-system>` block: a second submit typed
     // while it works is queued and, after a reply with no tool call, run as a turn of its own.
@@ -690,7 +747,7 @@ pub(crate) async fn send_session_chat_message_with_draft(
             .iter()
             .flat_map(CoordinatorNotes::all)
             .map(str::to_string)
-            .chain(crate::session_chat_send::held_notes_block(&held))
+            .chain(crate::session_chat_send::held_notes_block(held.notes()))
             .collect()
     } else {
         Vec::new()
@@ -698,6 +755,8 @@ pub(crate) async fn send_session_chat_message_with_draft(
     // Who asked for a `/compact`, written down before it is typed (chat_compactions.rs).
     let compaction =
         crate::chat_compactions::record_request(&state.paths, project_id, session_id, text);
+    let named = source != SessionChatMessageSource::GhostexNote
+        && note_first_message_words(state, project_id, session_id, text);
     let sent = send_session_chat_message_locked(
         state,
         project_id,
@@ -713,8 +772,13 @@ pub(crate) async fn send_session_chat_message_with_draft(
     .await;
     if sent.is_err() {
         crate::chat_compactions::withdraw_request(&state.paths, compaction);
+        take_back_first_message_words(state, project_id, session_id, named);
     }
     if sent.is_ok() {
+        if inside {
+            let all = 0..held.notes().len();
+            crate::session_chat_send::held_went_in(state, project_id, session_id, &held, all);
+        }
         // Record real user requests before `settle_work_replies` consumes `sender_mark`
         // (work-items review Card 1).
         record_coordinator_user_request(state, project_id, session_id, text, read_as, source);
@@ -741,7 +805,6 @@ pub(crate) async fn send_session_chat_message_with_draft(
             })
             .await;
         }
-        crate::session_chat_send::put_back_held_with_next(state, project_id, session_id, &held);
         crate::session_chat_open_questions::take_back_answers_sent(
             state, project_id, session_id, &answered,
         );
@@ -788,10 +851,11 @@ fn carries_held_notes(text: &str, source: SessionChatMessageSource) -> bool {
     ) && !matches!(text.trim_start().chars().next(), Some('/' | '!'))
 }
 
-/// Whether the held messages and Ghostex system notes go inside the releasing message: Claude Code
-/// and Codex both run a separate follow-up message submitted mid-turn or right after a reply as an
-/// extra turn of its own (GitHub #677 for Claude Code; CDXC:Coordinators 2026-12-13 DECISION Q1115
-/// for Codex, where separate `<ghostex-system>` follow-ups added ~20% extra token overhead on
+/// Whether the held messages and Ghostex system notes go inside the releasing message: Claude Code,
+/// Codex, and Antigravity all run a separate follow-up message submitted mid-turn or right after a
+/// reply as an extra turn of its own (GitHub #677 for Claude Code; CDXC:Coordinators 2026-12-13
+/// DECISION Q1115 for Codex; CDXC:Coordinators 2026-12-27 DECISION Q1135 RT-1 for Antigravity,
+/// where separate `<ghostex-system>` ACP `session/prompt` submits added 39% extra turns on
 /// long-running coordinators). `gx-chat-core` and 11.2.1+ phones already strip `<ghostex-system>`
 /// blocks from the user's visible chat row.
 fn takes_held_notes_inside(state: &AppState, project_id: &str, session_id: &str) -> bool {
@@ -806,22 +870,23 @@ fn takes_held_notes_inside(state: &AppState, project_id: &str, session_id: &str)
         .is_some_and(|session| {
             matches!(
                 session_chat_agent_for_session(&session).as_deref(),
-                Some("claude" | "codex")
+                Some("claude" | "codex" | "antigravity")
             )
         })
 }
 
 /// The messages `agents send --with-next` held for this session, each typed as a message of its
 /// own right after the one just sent, under the same send lock (session_chat_send/with_next.rs).
-/// One that does not go is held again for the next.
+/// One that does not go, and those after it, are held again for the next.
+#[crate::one_copy]
 async fn send_held_with_next(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    held: Vec<Value>,
+    held: crate::session_chat_send::TakenNotes,
     source: SessionChatMessageSource,
 ) {
-    for (index, note) in held.iter().enumerate() {
+    for (index, note) in held.notes().iter().enumerate() {
         let message = crate::session_chat_send::held_note_message(note);
         let sent = Box::pin(send_session_chat_message_locked(
             state,
@@ -837,14 +902,10 @@ async fn send_held_with_next(
         ))
         .await;
         if sent.is_err() {
-            crate::session_chat_send::put_back_held_with_next(
-                state,
-                project_id,
-                session_id,
-                &held[index..],
-            );
             return;
         }
+        let this = index..index + 1;
+        crate::session_chat_send::held_went_in(state, project_id, session_id, &held, this);
     }
 }
 
@@ -985,6 +1046,18 @@ fn record_coordinator_user_request(
         return;
     }
     if let Ok(db) = open_gxserver_database(&state.paths) {
+        // The coordinator's threads wait with their reports until it has answered this.
+        if crate::coordinators::extract_recordable_request_text(read_as).is_some()
+            && matches!(
+                crate::coordinators::read_coordinator(&db, project_id, session_id),
+                Ok(Some(_))
+            )
+        {
+            crate::coordinators::user_first::note_sent(
+                &(project_id.to_string(), session_id.to_string()),
+                chrono::Utc::now().timestamp_millis(),
+            );
+        }
         // With the project's Coordinator reminders off, the user's messages are not logged as R#
         // requests the coordinator is reminded to add, link or skip (coordinators/project_checks.rs).
         let repository =
@@ -1015,8 +1088,9 @@ fn settle_work_replies(
     );
     let work_replies = !crate::coordinators::chat_replies(text).is_empty();
     let todo_answers = !crate::session_needs_you::todo_pill_answers(text).is_empty();
+    let suggestion = crate::session_needs_you::names_queued_suggestion(text);
     if !from_user
-        || (!work_replies && !todo_answers)
+        || (!work_replies && !todo_answers && !suggestion)
         || text
             .lines()
             .any(|line| line.trim() == crate::coordinators::AGENT_MESSAGE_OPENER)
@@ -1032,6 +1106,14 @@ fn settle_work_replies(
         return;
     }
     if let Ok(db) = open_gxserver_database(&state.paths) {
+        if suggestion {
+            let _ = crate::session_needs_you::sent_from_chat_box(
+                &db,
+                state.metadata.server_id.as_str(),
+                (project_id, session_id),
+                text,
+            );
+        }
         if work_replies {
             let key = (project_id.to_string(), session_id.to_string());
             let _ = crate::coordinators::settle_chat_replies(&db, &key, text, image_paths.len());
@@ -1049,6 +1131,8 @@ fn settle_work_replies(
     }
 }
 
+/// [`send_session_chat_message_to_agent`], putting back the conversation-so-far a message carried
+/// for a chat's new agent when that message did not reach it (joined_chat/lead_in.rs).
 #[allow(clippy::too_many_arguments)]
 async fn send_session_chat_message_locked(
     state: &AppState,
@@ -1061,6 +1145,67 @@ async fn send_session_chat_message_locked(
     interrupt: bool,
     riders: &[String],
     leading_note: Option<&str>,
+) -> std::result::Result<usize, DomainStateError> {
+    let started = chrono::Utc::now().timestamp_millis();
+    note_send_over_unread_answer(state, project_id, session_id, text, source);
+    let handing = crate::joined_chat::handed_over::Handing::begin();
+    let sent = Box::pin(send_session_chat_message_to_agent(
+        state,
+        project_id,
+        session_id,
+        text,
+        image_paths,
+        source,
+        draft_version,
+        interrupt,
+        riders,
+        leading_note,
+        &handing,
+    ))
+    .await;
+    if sent.is_err() {
+        crate::joined_chat::lead_in::not_delivered(state, project_id, session_id, started);
+        let key = (project_id.to_string(), session_id.to_string());
+        crate::joined_chat::handed_over::forget(&key, &handing);
+    }
+    sent
+}
+
+/// Before the send, because the turn it starts can report itself before the send is answered.
+fn note_send_over_unread_answer(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    source: SessionChatMessageSource,
+) {
+    let users = users_own_words(state, project_id, session_id, text, source);
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let session = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(project_id, session_id);
+    if let Ok(Some(session)) = session {
+        if let Some(seen) = crate::coordinators::note_send(&db, &session, text, users) {
+            crate::notification_feed::producer::read_event_rows(state, &seen);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[crate::one_copy]
+async fn send_session_chat_message_to_agent(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    image_paths: &[String],
+    source: SessionChatMessageSource,
+    draft_version: Option<&crate::session_chat_draft_versions::DraftVersion>,
+    interrupt: bool,
+    riders: &[String],
+    leading_note: Option<&str>,
+    handing: &crate::joined_chat::handed_over::Handing,
 ) -> std::result::Result<usize, DomainStateError> {
     if let Some(version) = draft_version {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -1115,16 +1260,43 @@ async fn send_session_chat_message_locked(
     // Only the user's own words carry Boosts: an agent's or a thread's message never adds one
     // (`users_own_words`).
     let (boosts_built_in, expanded) = if own_words {
-        crate::boosts::expand_and_built_in(&state.paths, text, &expanded)
+        let boost_db = (text.contains("](boost:") || expanded.contains("](boost:"))
+            .then(|| open_gxserver_database(&state.paths).ok())
+            .flatten();
+        crate::boosts::expand_and_built_in_for_session(
+            &state.paths,
+            boost_db.as_deref(),
+            Some((project_id, session_id)),
+            text,
+            &expanded,
+        )
     } else {
         (Vec::new(), expanded)
     };
+    for (boost, badge) in [
+        ("fix-and-prove", "prove-it"),
+        ("second-opinion", "second-opinion"),
+    ] {
+        if boosts_built_in.contains(&boost) {
+            crate::achievements::note(state, badge);
+        }
+    }
+    let without_notes = expanded.clone();
+    let send_began_ms = chrono::Utc::now().timestamp_millis();
     // Ghostex's notes and the held `--with-next` messages for Claude Code, in the block every chat
     // leaves out of the user's row (`takes_held_notes_inside`; CDXC:SessionChat 2026-11-20 in
     // with_next.rs, CDXC:Coordinators 2026-11-20 at `send_ghostex_notes`).
     // Under a typed skill's note (coordinators/skill_to_thread.rs) they all go before the message,
     // so one that opens with `/` is read as a message and never run as a command.
-    let riders: Vec<&str> = riders.iter().map(String::as_str).collect();
+    let mut riders: Vec<&str> = riders.iter().map(String::as_str).collect();
+    // First, where the chat looks for it. A message under a typed skill's note is the user's own.
+    let mark = leading_note
+        .is_none()
+        .then(|| super::ghostex_mark::note(&expanded, source, own_words))
+        .flatten();
+    if let Some(mark) = &mark {
+        riders.insert(0, mark);
+    }
     let expanded = match leading_note {
         Some(note) => {
             let notes: Vec<&str> = riders.into_iter().chain([note]).collect();
@@ -1136,6 +1308,7 @@ async fn send_session_chat_message_locked(
             ghostex_gx_chat_core::session::appended_notes::with_system_notes(&expanded, &riders)
         }
     };
+    let as_written = text;
     let text = expanded.as_str();
     let mut params = Map::new();
     params.insert("projectId".to_string(), json!(project_id));
@@ -1161,7 +1334,14 @@ async fn send_session_chat_message_locked(
             });
         }
     };
+    // Let go before the lock above, which a move waits for (joined_chat/computer.rs `settled`).
+    let _sending = crate::joined_chat::computer::Sending::begin(project_id, session_id);
     let target = resolve_session_chat_send_target(state, &params, "sendSessionChatMessage")?;
+    let outside_app = matches!(source, SessionChatMessageSource::OutsideApp(_));
+    // Before every way out below: most of them hand a text over without looking at the chat.
+    if let SessionChatMessageSource::OutsideApp(id) = source {
+        crate::outside_apps::may_go_on(state, id, &target).await?;
+    }
     let incoming_report = draft_version.is_none()
         && !own_words
         && crate::coordinators::split_agent_message(text).is_some();
@@ -1187,6 +1367,9 @@ async fn send_session_chat_message_locked(
     } else {
         target
     };
+    if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+        return Err(crate::accounts::continuation::not_ready_error());
+    }
     // A draft whose Run on row picked a box has no agent to type into yet: its first message
     // creates the box (agents/draft_run_location.rs).
     if let Some(sent) = super::box_first_send::send_pending_box_first_message(
@@ -1200,8 +1383,12 @@ async fn send_session_chat_message_locked(
         draft_version,
         crate::telemetry::BoostUsage {
             session: target.session.clone(),
-            source: prompt_source_for_message_source(source),
-            built_in: boosts_built_in.clone(),
+            source: prompt_source_for_message_source(source).unwrap_or("ghostexNote"),
+            built_in: if source == SessionChatMessageSource::GhostexNote {
+                Vec::new()
+            } else {
+                boosts_built_in.clone()
+            },
         },
     )
     .await
@@ -1214,6 +1401,9 @@ async fn send_session_chat_message_locked(
         .pointer("/runtimeSettings/claudeCloud")
         .is_some_and(Value::is_object)
     {
+        if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+            return Err(crate::accounts::continuation::not_ready_error());
+        }
         super::cloud_send::send_claude_cloud_message(
             state,
             project_id,
@@ -1225,8 +1415,12 @@ async fn send_session_chat_message_locked(
             draft_version,
             crate::telemetry::BoostUsage {
                 session: target.session.clone(),
-                source: prompt_source_for_message_source(source),
-                built_in: boosts_built_in.clone(),
+                source: prompt_source_for_message_source(source).unwrap_or("ghostexNote"),
+                built_in: if source == SessionChatMessageSource::GhostexNote {
+                    Vec::new()
+                } else {
+                    boosts_built_in.clone()
+                },
             },
         )
         .await
@@ -1236,6 +1430,12 @@ async fn send_session_chat_message_locked(
     if let Some(sent) = cloud_send {
         return sent;
     }
+    // The draft was checked against the text as written; everything below sees what the agent is
+    // actually handed. A chat that changed its agent or computer hands the new one the
+    // conversation so far with this message (joined_chat/lead_in.rs).
+    let drafted_text = text;
+    let with_lead_in = crate::joined_chat::lead_in::before_message(state, &target.session, text)?;
+    let text = with_lead_in.as_deref().unwrap_or(text);
     let agent = session_chat_agent_for_session(&target.session);
     let terminal_agent =
         crate::session_chat_composer::session_chat_composer_agent_id(&target.session)
@@ -1265,6 +1465,8 @@ async fn send_session_chat_message_locked(
                 hex::encode(Sha256::digest(identity.as_bytes()))
             )
         });
+        let delivery_wanted =
+            crate::session_chat_queue::current_delivery_wanted_check(&state.paths);
         let archive = tokio::task::spawn_blocking(move || {
             let mut archive =
                 crate::session_chat_local_command::prepare_session_chat_local_command(&message);
@@ -1275,6 +1477,9 @@ async fn send_session_chat_message_locked(
             }
             let client =
                 crate::session_chat_opencode::ensure_conversation(&send_id, directory.as_deref())?;
+            if delivery_wanted.as_ref().is_some_and(|wanted| !wanted()) {
+                return Err(crate::accounts::continuation::not_ready_error());
+            }
             if interrupt {
                 crate::session_chat_opencode::interrupt(&send_id, None)?;
             }
@@ -1297,9 +1502,10 @@ async fn send_session_chat_message_locked(
             );
         }
         crate::session_chat_opencode::invalidate(&id);
-        let prompt_source = prompt_source_for_message_source(source);
-        crate::telemetry::prompt_sent(&target.session, prompt_source);
-        crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
+        if let Some(prompt_source) = prompt_source_for_message_source(source) {
+            crate::telemetry::prompt_sent(&target.session, prompt_source);
+            crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
+        }
         promote_draft_session_after_send(state, project_id, session_id);
         unpark_session_after_send(state, project_id, session_id);
         crate::session_chat_returned_prompt::record_session_chat_send_submitted(
@@ -1315,17 +1521,16 @@ async fn send_session_chat_message_locked(
                 state,
                 project_id,
                 session_id,
-                text,
+                drafted_text,
                 draft_before_send.as_ref(),
             );
         }
         schedule_session_chat_option_redetect(state, project_id, session_id, Some("opencode"));
+        settle_wake_recovery_after_send(state, project_id, session_id, source).await;
         return Ok(text.len());
     }
-    // The draft was checked against the text as written; the terminal, the delivery watchdog and
-    // the local-command archive see what the agent is actually handed (a Claude skill pill typed as
-    // its bare `/name`, a Hermes `/rename` as `/title`).
-    let drafted_text = text;
+    // The terminal, the delivery watchdog and the local-command archive see what the agent is
+    // actually handed (a Claude skill pill typed as its bare `/name`, a Hermes `/rename` as `/title`).
     let agent_text =
         crate::session_chat_skill_invocation::agent_skill_text(terminal_agent.as_deref(), text);
     let agent_text = crate::server::title_generation::chat_rename_as_agent_title_command(
@@ -1339,6 +1544,22 @@ async fn send_session_chat_message_locked(
             std::borrow::Cow::Borrowed(_) => agent_text,
         };
     let text = agent_text.as_ref();
+    // What a move that stops the agent brings along when nobody can tell whether it was taken.
+    if matches!(
+        source,
+        SessionChatMessageSource::Composer
+            | SessionChatMessageSource::AutomaticQueue
+            | SessionChatMessageSource::ManualQueue
+    ) {
+        let words = [as_written, &without_notes, text];
+        crate::joined_chat::handed_over::note(
+            handing,
+            &target.session,
+            words,
+            image_paths,
+            send_began_ms,
+        );
+    }
     // An ACP-mode session running inside `ghostex acp-host` takes messages directly over ACP
     // (`session/prompt`) without typing into a terminal (CDXC:AgentProviders 2026-11-22 in acp/mod.rs).
     // If a live authenticated `acp-host` channel is open while stored `nonCliMode` is out of sync,
@@ -1369,6 +1590,31 @@ async fn send_session_chat_message_locked(
             {
                 return Err(refusal);
             }
+        }
+        // The user's own message while a safety check's card waits is their answer to it: what was
+        // stopped leaves the chat first, so it can't stop this message too.
+        if source == SessionChatMessageSource::Composer && draft_version.is_some() {
+            crate::model_switch_question::take_back::go_back(state, &target).await?;
+        }
+        if crate::session_chat_rewind::rewind_in_flight(&target.project_id, &target.session_id) {
+            return Err(DomainStateError {
+                code: crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY,
+                message: "This chat is going back to an earlier message; this message is queued until it has.".to_string(),
+            });
+        }
+        if matches!(
+            target
+                .session
+                .pointer("/runtimeSettings/accountSwitch/phase")
+                .and_then(Value::as_str),
+            Some("switching" | "resuming")
+        ) {
+            return Err(DomainStateError {
+                code: crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY,
+                message:
+                    "This chat is switching accounts; this message is queued until it finishes."
+                        .to_string(),
+            });
         }
         let acp_now_iso = chrono::Utc::now().to_rfc3339();
         // Keep strict FIFO order: if an earlier send is already queued for this Native session,
@@ -1435,11 +1681,73 @@ async fn send_session_chat_message_locked(
             let _ = crate::accounts::recovery::user_action(state, project_id, session_id, false);
         }
         // The terminal path below checks this on its fresh screen reading; here the check runs as the
-        // message is handed over, so Stop always wins (CDXC:AgentProviders 2026-12-23 in
-        // accounts/continuation.rs).
-        let wanted = crate::accounts::continuation::still_wanted_check(state, &target, source);
+        // message is handed over, so Stop, Pause and a late rewind failure always win
+        // (CDXC:AgentProviders 2026-12-23 in accounts/continuation.rs; CDXC:SessionChat 2026-12-30
+        // in session_chat_queue.rs).
+        let wanted = combine_still_wanted(
+            crate::accounts::continuation::still_wanted_check(state, &target, source),
+            crate::session_chat_queue::current_delivery_wanted_check(&state.paths),
+        );
+        if let SessionChatMessageSource::OutsideApp(id) = source {
+            crate::outside_apps::native_takes(state, id, &target).await?;
+        }
         if wanted.as_ref().is_some_and(|wanted| !wanted()) {
             return Err(crate::accounts::continuation::not_ready_error());
+        }
+        // CDXC:AgentProviders 2026-12-31 WHY:
+        // GitHub #3251: after a gxserver restart (or while option_cache holds a reading from before
+        // the last turn failed), `session_chat_option_cache` can be empty/stale while the live
+        // `acp-host` already holds `authError`. For a chat on the computer's own login (which has
+        // no saved-account `accountRecovery` row in SQLite), the scheduler saw `notice == None` on
+        // its first tick and fired waiting rows into the expired agent, dropping them. Probe the
+        // host's state before sending over ACP; if it reports `authError`, refresh option detection
+        // now and hold the message instead of sending into a dead login.
+        // The card is the one this detection returns, not the one in the cache: a host that just
+        // reconnected gets its cached reading dropped (`reconcile_live_host_activity`), and a
+        // message went out when that happened between the two. A host that gives no answer may be
+        // signed out as well, so the message waits for the next try. An interrupt goes on: it
+        // belongs to a turn that runs.
+        if crate::acp::channel::live(&target.project_id, &target.session_id, "state").is_some() {
+            let owned = state.clone();
+            let (pid, sid) = (target.project_id.clone(), target.session_id.clone());
+            let agent = terminal_agent.clone();
+            // `None` when the host or the detection gave no answer.
+            let signed_out = tokio::task::spawn_blocking(move || {
+                let host = crate::acp::channel::channel_state(&pid, &sid)?;
+                let has_auth_error = host
+                    .get("authError")
+                    .and_then(Value::as_str)
+                    .is_some_and(|err| !err.trim().is_empty());
+                if !has_auth_error {
+                    return Some(false);
+                }
+                let detector = crate::session_chat_options::SessionChatOptionDetector::new(&owned);
+                let detected = detector.detect_blocking(&pid, &sid, agent.as_deref(), true);
+                detected
+                    .captured
+                    .then(|| detected.notice.is_some_and(|notice| notice.sign_in_error()))
+            })
+            .await
+            .ok()
+            .flatten();
+            if signed_out == Some(true) {
+                state
+                    .accounts
+                    .recovery
+                    .wake(&target.project_id, &target.session_id);
+                return Err(DomainStateError {
+                    code: crate::accounts::continuation::NOT_READY,
+                    message: "Sign in to send this.".to_string(),
+                });
+            }
+            if signed_out.is_none() && !interrupt {
+                return Err(DomainStateError {
+                    code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
+                    message:
+                        "The agent is reconnecting. Your message will be retried automatically."
+                            .to_string(),
+                });
+            }
         }
         return match crate::acp::channel::send_while(
             &state.paths,
@@ -1451,32 +1759,60 @@ async fn send_session_chat_message_locked(
         )
         .await
         {
-            Ok(_) => {
-                // The message a sign-in failure ate goes out once more after the chat's sign-in.
-                crate::session_chat_agent_sign_in::remember_sent(
-                    &target.session,
-                    &target.project_id,
-                    &target.session_id,
-                    text,
-                    !image_paths.is_empty(),
-                );
+            Ok(answer) => {
+                if !matches!(
+                    source,
+                    SessionChatMessageSource::GhostexNote
+                        | SessionChatMessageSource::AutomaticRecovery
+                        | SessionChatMessageSource::AccountSwitch(_)
+                        | SessionChatMessageSource::OutsideApp(_)
+                ) {
+                    crate::session_chat_native_watch::accepted(
+                        state,
+                        &target,
+                        terminal_agent.as_deref(),
+                        drafted_text,
+                        &without_notes,
+                        text,
+                        image_paths,
+                        send_began_ms,
+                        interrupt,
+                        &answer,
+                    );
+                }
+                if source != SessionChatMessageSource::GhostexNote {
+                    crate::session_chat_send::remember_claude_sent_pictures(
+                        &target.project_id,
+                        &target.session_id,
+                        text,
+                        image_paths,
+                    );
+                }
+                // The message a sign-in failure ate goes out once more after the chat's sign-in. An
+                // app's never does: it went to the chat as it was then.
+                if outside_app {
+                    crate::session_chat_agent_sign_in::forget_sent(
+                        &target.project_id,
+                        &target.session_id,
+                    );
+                } else {
+                    crate::session_chat_agent_sign_in::remember_sent(
+                        &target.session,
+                        &target.project_id,
+                        &target.session_id,
+                        text,
+                        !image_paths.is_empty(),
+                    );
+                }
                 crate::session_chat_send::clear_session_chat_interrupt(
                     state,
                     &target,
                     "session-chat-send-clear-interrupt",
                 );
-                crate::telemetry::prompt_sent(
-                    &target.session,
-                    match source {
-                        SessionChatMessageSource::Composer => "chat",
-                        _ => "queue",
-                    },
-                );
-                crate::telemetry::boosts_used(
-                    &target.session,
-                    prompt_source_for_message_source(source),
-                    boosts_built_in,
-                );
+                if let Some(prompt_source) = prompt_source_for_message_source(source) {
+                    crate::telemetry::prompt_sent(&target.session, prompt_source);
+                    crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
+                }
                 promote_draft_session_after_send(state, &target.project_id, &target.session_id);
                 unpark_session_after_send(state, &target.project_id, &target.session_id);
                 crate::session_chat_returned_prompt::record_session_chat_send_submitted(
@@ -1506,6 +1842,13 @@ async fn send_session_chat_message_locked(
                         draft_before_send.as_ref(),
                     );
                 }
+                settle_wake_recovery_after_send(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                    source,
+                )
+                .await;
                 Ok(text.len())
             }
             Err(error) => Err(error),
@@ -1528,11 +1871,16 @@ async fn send_session_chat_message_locked(
         .await
         {
             if sent.is_ok() {
-                crate::telemetry::boosts_used(
-                    &target.session,
-                    prompt_source_for_message_source(source),
-                    boosts_built_in,
-                );
+                if let Some(prompt_source) = prompt_source_for_message_source(source) {
+                    crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
+                }
+                settle_wake_recovery_after_send(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                    source,
+                )
+                .await;
             }
             return sent;
         }
@@ -1540,6 +1888,9 @@ async fn send_session_chat_message_locked(
     // DeepSeek Harness takes it through Ghostex's dsh-tui plugin or dsh-tui's inject socket
     // (CDXC:DshChatChannel 2026-11-05 in dsh_chat_plugin.rs).
     if terminal_agent.as_deref() == Some("dsh") {
+        if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+            return Err(crate::accounts::continuation::not_ready_error());
+        }
         if let Some(sent) = super::dsh_channel_send::send_dsh_channel_message(
             state,
             &target,
@@ -1554,11 +1905,16 @@ async fn send_session_chat_message_locked(
         .await
         {
             if sent.is_ok() {
-                crate::telemetry::boosts_used(
-                    &target.session,
-                    prompt_source_for_message_source(source),
-                    boosts_built_in,
-                );
+                if let Some(prompt_source) = prompt_source_for_message_source(source) {
+                    crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
+                }
+                settle_wake_recovery_after_send(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                    source,
+                )
+                .await;
             }
             return sent;
         }
@@ -1715,7 +2071,14 @@ async fn send_session_chat_message_locked(
             return Err(crate::accounts::continuation::not_ready_error());
         }
     }
-    if source == SessionChatMessageSource::AutomaticQueue {
+    if let SessionChatMessageSource::OutsideApp(id) = source {
+        let agent = terminal_agent.as_deref();
+        crate::outside_apps::terminal_takes(state, id, &target, &detection, agent).await?;
+    }
+    if matches!(
+        source,
+        SessionChatMessageSource::AutomaticQueue | SessionChatMessageSource::OutsideApp(_)
+    ) {
         if let Some(notice) = detection.notice.as_ref().filter(|notice| {
             notice.blocks_queued_delivery()
                 // The send restarts an exited agent below, or holds the message for its Restart.
@@ -1906,6 +2269,9 @@ async fn send_session_chat_message_locked(
     );
     let mid_turn_probe = super::agent_mid_turn_probe(state, &target, terminal_agent.as_deref());
     if interrupt && !claude_send_now && mid_turn_probe.mid_turn().await {
+        if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+            return Err(crate::accounts::continuation::not_ready_error());
+        }
         let mut interrupt_steps =
             crate::session_chat_send::session_chat_interrupt_escape_steps(agent.as_deref());
         interrupt_steps.push(crate::session_chat_send::SessionChatSendStep::SleepMs(
@@ -1944,8 +2310,37 @@ async fn send_session_chat_message_locked(
             image_paths,
         );
     }
+    let submitted_in_box = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let outgoing = (!ghostex_note)
+        .then(|| {
+            crate::session_chat_send::is_submittable_in_box(
+                terminal_agent.as_deref(),
+                text,
+                image_paths,
+            )
+        })
+        .flatten()
+        .map(|agent| crate::session_chat_send::OutgoingMessage {
+            agent,
+            text: text.to_string(),
+            session: target.session.clone(),
+            project_id: target.project_id.clone(),
+            session_id: target.session_id.clone(),
+            submitted_in_box: submitted_in_box.clone(),
+        });
+    if let Some(outgoing) = &outgoing {
+        steps.insert(
+            0,
+            crate::session_chat_send::SessionChatSendStep::OutgoingMessage(Box::new(
+                outgoing.clone(),
+            )),
+        );
+    }
     let retry_steps = (image_paths.is_empty() && !capture_local_output).then(|| steps.clone());
     let heal_steps = retry_steps.clone();
+    if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+        return Err(crate::accounts::continuation::not_ready_error());
+    }
     let send_started_ms = chrono::Utc::now().timestamp_millis();
     let mut sent = crate::session_chat_send::execute_session_chat_send(
         &target.project_id,
@@ -2004,7 +2399,8 @@ async fn send_session_chat_message_locked(
                 );
                 sent = Ok(());
             }
-            if sent.as_ref().err().is_some_and(paste_not_accepted) {
+            // An app's words are typed once: the chat was looked at for that one time.
+            if !outside_app && sent.as_ref().err().is_some_and(paste_not_accepted) {
                 crate::session_chat_send_diagnostics::record_send_recovery_from_worker(
                     "sessionChatSendRetriedPaste",
                     &target.project_id,
@@ -2041,6 +2437,7 @@ async fn send_session_chat_message_locked(
                 send_started_ms,
                 error.message == crate::session_chat_send::SESSION_CHAT_BUSY_AGENT_STALLED,
                 crate::session_chat_send_submit::is_not_submitted_failure(&error.message),
+                outgoing.as_ref(),
             )
             .await
             {
@@ -2049,6 +2446,32 @@ async fn send_session_chat_message_locked(
                 super::send_heal::SendHeal::Exited => agent_exited = true,
                 super::send_heal::SendHeal::ToolsMissing => tools_missing = true,
                 super::send_heal::SendHeal::GaveUp(reason) => heal_gave_up = reason,
+            }
+        }
+    }
+    // A message submitted from the box as it stood was not seen typed by this send, so only the
+    // transcript says Claude took it (session_chat_send/message_in_box.rs). A turn in progress may
+    // hold it queued; the delivery watchdog below follows that one. Claude's prompt hook has already
+    // answered for a message it blocked, which is no longer an unfinished send.
+    if sent.is_ok() && submitted_in_box.load(std::sync::atomic::Ordering::SeqCst) {
+        let unfinished = crate::session_chat_returned_prompt::unfinished_session_chat_send(
+            &target.project_id,
+            &target.session_id,
+            text,
+        )
+        .is_some();
+        if let Some(probe) = send_probe.as_ref().filter(|_| unfinished) {
+            if !crate::session_chat_watchdog::send_recorded(
+                probe,
+                &session_chat_watchdog_state_reader(state, &target.project_id, &target.session_id),
+            )
+            .await
+                && !mid_turn_probe.mid_turn().await
+            {
+                sent = Err(crate::session_chat_send::SessionChatSendError::new(
+                    crate::session_chat_send::SessionChatSendFailure::Write,
+                    crate::session_chat_send::UNFINISHED_MESSAGE_NOT_TAKEN.to_string(),
+                ));
             }
         }
     }
@@ -2125,7 +2548,23 @@ async fn send_session_chat_message_locked(
                 );
             }
         }
-        if error.failure == crate::session_chat_send::SessionChatSendFailure::DraftInProgress {
+        let draft_in_progress =
+            error.failure == crate::session_chat_send::SessionChatSendFailure::DraftInProgress;
+        if outside_app {
+            let (project, session) = (&target.project_id, &target.session_id);
+            let typed = crate::session_chat_returned_prompt::unfinished_session_chat_send(
+                project, session, text,
+            )
+            .is_some_and(|send| send.typed);
+            // A later Escape must not hand an app's words back as the user's own draft.
+            crate::session_chat_returned_prompt::cancel_returned_prompt_detection(project, session);
+            // These say that Return wasn't pressed. After every other error it may have been.
+            if typed && (draft_in_progress || error.composer_not_ready() || error.prompt_waiting())
+            {
+                return Err(crate::outside_apps::left_in_box());
+            }
+        }
+        if draft_in_progress {
             return Err(DomainStateError {
                 code: crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT,
                 message: error.message,
@@ -2187,7 +2626,13 @@ async fn send_session_chat_message_locked(
         })
         .await;
     }
-    if !ghostex_note {
+    if outside_app {
+        // Handed back by an Escape, it must not become the user's own draft.
+        crate::session_chat_returned_prompt::cancel_returned_prompt_detection(
+            &target.project_id,
+            &target.session_id,
+        );
+    } else if !ghostex_note {
         crate::session_chat_returned_prompt::record_session_chat_send_submitted(
             &target.project_id,
             &target.session_id,
@@ -2231,7 +2676,12 @@ async fn send_session_chat_message_locked(
                     "session-chat-watchdog",
                 );
             }),
-            exited_agent_healer(state, &target, drafted_text, image_paths),
+            if outside_app {
+                // The watchdog's way out would queue the text for the restarted agent.
+                Arc::new(|| Box::pin(async { false }))
+            } else {
+                exited_agent_healer(state, &target, drafted_text, image_paths)
+            },
         );
     }
     /*
@@ -2241,9 +2691,10 @@ async fn send_session_chat_message_locked(
     are all that leave; the prompt text is not in scope for the emitter and
     cannot be.
     */
-    let prompt_source = prompt_source_for_message_source(source);
-    crate::telemetry::prompt_sent(&target.session, prompt_source);
-    crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
+    if let Some(prompt_source) = prompt_source_for_message_source(source) {
+        crate::telemetry::prompt_sent(&target.session, prompt_source);
+        crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
+    }
     /*
     An option command changes what the statusline reports: read it back. It is
     also NOT a user prompt — Ghostex itself typed it on the user's behalf when
@@ -2283,6 +2734,19 @@ async fn send_session_chat_message_locked(
     } else {
         promote_draft_session_after_send(state, &target.project_id, &target.session_id);
         unpark_session_after_send(state, &target.project_id, &target.session_id);
+        let (recover_state, pid, sid) = (
+            state.clone(),
+            target.project_id.clone(),
+            target.session_id.clone(),
+        );
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready(
+                &recover_state,
+                &pid,
+                &sid,
+            );
+        })
+        .await;
     }
     if let Some(version) = draft_version {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -2325,13 +2789,51 @@ async fn send_session_chat_message_locked(
     Ok(text.len())
 }
 
-fn prompt_source_for_message_source(source: SessionChatMessageSource) -> &'static str {
+pub(super) fn prompt_source_for_message_source(
+    source: SessionChatMessageSource,
+) -> Option<&'static str> {
     match source {
-        SessionChatMessageSource::Composer => "chat",
+        SessionChatMessageSource::Composer => Some("chat"),
         SessionChatMessageSource::AutomaticQueue
         | SessionChatMessageSource::AutomaticRecovery
         | SessionChatMessageSource::AccountSwitch(_)
-        | SessionChatMessageSource::ManualQueue => "queue",
-        SessionChatMessageSource::GhostexNote => "ghostexNote",
+        | SessionChatMessageSource::ManualQueue => Some("queue"),
+        SessionChatMessageSource::GhostexNote | SessionChatMessageSource::OutsideApp(_) => None,
+    }
+}
+
+async fn settle_wake_recovery_after_send(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    source: SessionChatMessageSource,
+) {
+    if source == SessionChatMessageSource::Composer {
+        crate::session_chat_send_failure::clear_send_failure(state, project_id, session_id);
+    }
+    let (recover_state, pid, sid) = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready(
+            &recover_state,
+            &pid,
+            &sid,
+        );
+    })
+    .await;
+}
+
+fn combine_still_wanted(
+    first: Option<crate::pi_chat_channel::StillWanted>,
+    second: Option<crate::pi_chat_channel::StillWanted>,
+) -> Option<crate::pi_chat_channel::StillWanted> {
+    match (first, second) {
+        (Some(a), Some(b)) => Some(Arc::new(move || a() && b())),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
     }
 }

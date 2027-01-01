@@ -291,7 +291,8 @@ pub(crate) fn authorize_screen_caller(
             ));
         }
     }
-    if super::watch::locked() {
+    // CDXC:RemoteScreen 2026-12-31 WHY: a lock keeps no agent's session from the window list (the DECISION on `lock_refuses` in endpoint/access.rs). The token file stays refused here: a phone connected over SSH without a key of its own signs with it too, and phones do ask for windows.
+    if !matches!(caller, Principal::Session { .. }) && super::watch::locked() {
         return Err((
             StatusCode::LOCKED,
             "remoteScreenLocked",
@@ -306,6 +307,15 @@ pub(crate) fn authorize_screen_caller(
 pub(crate) async fn list_windows(_paths: &GxserverPaths) -> Result<WindowListResult, WindowError> {
     #[cfg(target_os = "macos")]
     {
+        helper::fetch_helper().await.map_err(|error| match error {
+            helper::StartError::Diagnosed(problems) => WindowError::Failed(
+                problems
+                    .first()
+                    .map(diagnose::Problem::message)
+                    .unwrap_or_default(),
+            ),
+            _ => WindowError::HelperMissing,
+        })?;
         list_windows_macos().await
     }
     // Single-window capture is currently macOS-only; never offer windows that cannot be shared.
@@ -363,6 +373,7 @@ fn run_helper_list_windows() -> Result<WindowListResult, WindowError> {
 
 #[cfg(target_os = "macos")]
 fn read_helper_window_list() -> Result<Value, WindowError> {
+    helper::wait_for_helper(Duration::from_secs(60));
     let Some(binary) = helper::helper_binary() else {
         return Err(WindowError::HelperMissing);
     };

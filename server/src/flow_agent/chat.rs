@@ -21,7 +21,7 @@ use crate::server::{
     queue_session_chat_prompt, schedule_presentation_session_delta, AppState,
 };
 
-use super::file::open;
+use super::store::open;
 
 const FLOW_CHAT_TITLE: &str = "Flow";
 

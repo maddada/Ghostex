@@ -20,6 +20,7 @@
 //!   tracking (`agentFleet`), wake continuation turns, context usage, `gxserver` reload survival,
 //!   and Switch to Terminal (`grok -r <sessionId>`).
 
+pub(crate) use models::grok_catalog_with_context_windows;
 use std::time::Duration;
 
 mod approvals;

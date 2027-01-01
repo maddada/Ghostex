@@ -28,6 +28,25 @@ pub(crate) const OFFER_COMPACT_BEFORE_SENDING_SETTING: &str = "offerCompactBefor
 /// The size that offer starts at.
 const COMPACT_BEFORE_SENDING_ABOVE_SETTING: &str = "compactBeforeSendingAbove";
 
+/// CDXC:AgentProviders 2026-12-31 DECISION:
+/// The token usage review chose about 250K for Claude coordinators, workers and standing roles, while ordinary chats keep their existing compaction behaviour.
+const MANAGED_COMPACT_TOKENS: u64 = 250_000;
+/// What Claude Code keeps free below its automatic window: it compacts this far before the window is full (`/context` calls it the autocompact buffer; 400K compacts at 367K).
+const CLAUDE_AUTO_COMPACT_BUFFER: u64 = 33_000;
+/// The window that makes Claude compact at [`MANAGED_COMPACT_TOKENS`] during a turn.
+pub(crate) const MANAGED_COMPACT_WINDOW: u64 = MANAGED_COMPACT_TOKENS + CLAUDE_AUTO_COMPACT_BUFFER;
+
+/// The idle point for a Claude coordinator, lead or standing role. An explicitly saved Claude or
+/// shared size still sets the idle point. Claude's automatic window during a turn is separate.
+pub(crate) fn managed_idle_min_tokens(settings: Option<&Value>) -> u64 {
+    super::idle_compaction::own_min_tokens(settings, OWN_IDLE_COMPACT_MIN_TOKENS_SETTING)
+        .or_else(|| {
+            super::idle_compaction::own_min_tokens(settings, IDLE_COMPACT_MIN_TOKENS_SETTING)
+        })
+        .unwrap_or(MANAGED_COMPACT_TOKENS)
+        .max(CLAUDE_MIN_TOKENS_FLOOR)
+}
+
 /// Claude Code's own size floor when nothing sets one.
 const CLAUDE_DEFAULT_MIN_TOKENS: u64 = 200_000;
 /// Claude Code's hard lower bound for `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` (100K).
@@ -157,10 +176,10 @@ pub(crate) fn compact_before_sending_above(settings: Option<&Value>) -> String {
 
 /// `/api/readClaudeCompaction`: the values as Settings shows them, for the phone's Settings >
 /// Chat, which changes them on a computer through `updateSettingsPatch` like any settings write
-/// (apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx). It also carries
+/// (apps/mobile/app/src/screens/settings/AgentCompactionRows.tsx). It also carries
 /// `antigravityIdleCompaction`, `opencodeIdleCompaction` and `grokIdleCompaction`, each
 /// agent's own Compact chats above, and Claude Code's Suggested prompts (`promptSuggestions`).
-/// `paysByToken` and `terminalChatOpen` say which Claude rows Settings shows
+/// `paysByToken`, `terminalChatOpen` and `hookFreeTerminalChatOpen` say which rows Settings shows
 /// (claude_rows_shown.rs); a client that predates them shows them all.
 pub(crate) fn read_endpoint_value(paths: &crate::paths::GxserverPaths, server_id: &str) -> Value {
     let compaction = ClaudeCompaction::read();
@@ -174,7 +193,8 @@ pub(crate) fn read_endpoint_value(paths: &crate::paths::GxserverPaths, server_id
         // Disable suggested prompts. A phone that predates it ignores the field.
         "promptSuggestions": super::claude_prompt_suggestions::enabled(),
         "paysByToken": super::claude_rows_shown::pays_by_token(paths),
-        "terminalChatOpen": super::claude_rows_shown::terminal_chat_open(paths, server_id),
+        "terminalChatOpen": super::claude_rows_shown::terminal_chat_open(paths, server_id, &["claude"]),
+        "hookFreeTerminalChatOpen": super::claude_rows_shown::terminal_chat_open(paths, server_id, crate::agent_hooks::hook_free::HOOK_FREE_AGENTS),
     });
     // The Compact idle chats switches of the agents Ghostex compacts itself, under their settings
     // keys (idle_compaction.rs). A phone that predates them ignores the extra fields.

@@ -241,13 +241,14 @@ fn turn_on(
             create.insert("soul".into(), json!(SOUL));
             create.insert("icon".into(), json!(BOT_ICON));
             create.insert("color".into(), json!(BOT_COLOR));
-            let created = super::super::endpoint::create(
+            let created = super::super::endpoint::create_starting_at(
                 state,
                 db,
                 repository,
                 asker,
                 &create,
                 asker.label(),
+                super::super::session::unattended_approval,
             )?;
             let bot_id = created["bot"]["botId"].as_str().unwrap_or_default();
             let bot = read_bot(db, bot_id)?.ok_or_else(|| {

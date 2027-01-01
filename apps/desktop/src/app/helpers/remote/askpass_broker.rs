@@ -36,7 +36,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::types::*;
 
 /// How long a tunnel's or a one-shot command's helper is answered after it is made. ssh connects
 /// within `ConnectTimeout=8` and signs in with one password prompt

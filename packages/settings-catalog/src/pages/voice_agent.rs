@@ -50,7 +50,7 @@ pub(crate) fn provider() -> Section {
                 opt("1×", "1"), opt("1.2×", "1.2"), opt("1.4×", "1.4"), opt("1.6×", "1.6"), opt("1.8×", "1.8"), opt("2×", "2"),
             ]),
             row("voiceAgentLanguage", "Language", "The language the voice agent speaks and listens for, English by default. Same as the calling device follows the language of the phone or computer that starts the call, and English when that language isn't one the agent speaks. A change applies to your next call."),
-            row("voiceAgentCallMode", "Call mode", "Regular calls listen hands-free; on Grok they're billed for the whole time the call is connected, quiet and muted time included (about $0.08 a minute). Push-to-talk calls listen only while you hold the talk button next to Mute (or Space, or the Hold to Talk hotkey); on Grok you pay only for the audio you send and the agent's replies. In a muted Regular call, holding it unmutes you for as long as you hold. GPT Realtime bills only audio in both modes. A change applies to your next call; the gear in the voice panel changes it too.").options(&[
+            row("voiceAgentCallMode", "Call mode", "Regular calls listen hands-free; on Grok they're billed for the whole time the call is connected, quiet and muted time included (about $0.08 a minute). Push-to-talk calls listen only while you hold the talk button next to Mute (or Space, or the Hold to Talk hotkey); on Grok you pay only for the audio you send and the agent's replies. In a muted Regular call, holding it unmutes you for as long as you hold. GPT Realtime bills only audio in both modes. A change during a call switches that call at once; the gear in the voice panel changes it too.").options(&[
                 opt("Regular", "regular"), opt("Push-to-talk", "pushToTalk"),
             ]),
             row("voiceAgentWaitForReply", "The agent answers", "When I pause: the voice agent answers when you stop speaking. When I say a turn word: it keeps listening until you end with one of the call language's turn words (English \"reply\", \"over\" or \"go ahead\", German \"fertig\" or \"antworte\", and the English ones for any other language until you set some), then answers, and each Regular call starts with it asking you to say one of them when you finish speaking. Shown while the call mode is Regular: a push-to-talk turn ends when you let go of the talk button. A change applies to your next call."),
@@ -59,13 +59,13 @@ pub(crate) fn provider() -> Section {
     )
 }
 
-/// CDXC:VoiceMode 2026-11-28 SEE-ALSO: what each level does, the defaults (today's read-out) and why "omit" withholds only an approval's diff or command from the provider are in server/src/voice_agent/read_out.rs, which reads these six keys and checks them for `/api/setVoiceAgentSettings`.
+/// CDXC:VoiceMode 2026-11-28 SEE-ALSO: what each level does, the defaults (today's read-out) and why "omit" withholds only an approval's diff or command and what cards and Needs you to-dos ask from the provider are in server/src/voice_agent/read_out.rs, which reads these six keys and checks them for `/api/setVoiceAgentSettings`.
 pub(crate) fn read_out() -> Section {
     section(
         "readOut",
         "Read-out",
         vec![
-            row("voiceAgentReadQuestions", "Questions and options", "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.").options(&[
+            row("voiceAgentReadQuestions", "Questions and options", "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. What cards and Needs you to-dos ask is not sent then. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.").options(&[
                 opt("Whole", "whole"), opt("Summarize", "summarize"), opt("Omit", "omit"),
             ]),
             row("voiceAgentReadDiffs", "Diffs", "Summarize: the agent says in a few words what an approval would change. Omit: Ghostex doesn't send an approval's change to the voice provider, and the agent says it is hidden. Where the approval can be answered by voice, you can still approve or deny it without hearing it; some approvals can only be answered in the terminal. Chat text still reaches the provider and can contain the change: a session's own messages, which the agent reads when you ask and, in a call about one session, at its start.").options(&[

@@ -96,7 +96,7 @@ fn with_meta(hint: &str, meta: &str) -> String {
 /// Session details panel is on screen and lists the tasks and the background commands itself.
 ///
 /// CDXC:SessionChat 2026-10-28 DECISION:
-/// User: "show the new resources button between threads and ? pills in the bar and give resources a different icon". Resources is the first of these pills, ahead of Threads (since 2026-11-06 the Board pill goes before it, extras/document.rs); it opens the Chat Resources list (questions/open_questions.rs) and shows while the list has any row, with the row count.
+/// User: "show the new resources button between threads and ? pills in the bar and give resources a different icon". Resources is the first of these pills, ahead of Threads (since 2026-11-06 the Board pill goes before it, extras/document.rs); it opens the Chat Resources list (questions/open_questions/) and shows while the list has any row, with the row count.
 pub fn chat_pills(
     resources: &OpenQuestions,
     threads: &Value,
@@ -318,6 +318,7 @@ pub const SAVED_DRAFT_PREVIEW_CHARS: usize = 600;
 pub fn saved_draft_pill(
     draft: Option<&IncomingDraft>,
     composer_text: &str,
+    native: bool,
 ) -> Option<SavedDraftPill> {
     let draft = draft?;
     let preview: String = draft
@@ -330,11 +331,17 @@ pub fn saved_draft_pill(
         return None;
     }
     let replaces = !composer_text.trim().is_empty();
+    // A Native chat has no terminal input box a draft could come from.
+    let origin = if native {
+        "from another device"
+    } else {
+        "from another device or the terminal"
+    };
     Some(SavedDraftPill {
         label: "Saved draft".to_string(),
         short_label: "Draft".to_string(),
-        aria_label: "Saved draft from another device or the terminal. Show it".to_string(),
-        detail: "from another device or the terminal".to_string(),
+        aria_label: format!("Saved draft {origin}. Show it"),
+        detail: origin.to_string(),
         preview,
         hint: if replaces {
             "Replaces what's in the box".to_string()
@@ -529,9 +536,9 @@ mod tests {
 
     #[test]
     fn the_saved_draft_pill_shows_only_while_a_draft_is_offered() {
-        assert_eq!(saved_draft_pill(None, ""), None);
-        assert_eq!(saved_draft_pill(Some(&draft("  \n ")), ""), None);
-        let pill = saved_draft_pill(Some(&draft("  fix the toast\n")), "").unwrap();
+        assert_eq!(saved_draft_pill(None, "", false), None);
+        assert_eq!(saved_draft_pill(Some(&draft("  \n ")), "", false), None);
+        let pill = saved_draft_pill(Some(&draft("  fix the toast\n")), "", false).unwrap();
         assert_eq!(pill.label, "Saved draft");
         assert_eq!(pill.short_label, "Draft");
         assert_eq!(pill.preview, "fix the toast");
@@ -540,9 +547,12 @@ mod tests {
     #[test]
     fn the_saved_draft_menu_warns_only_when_use_would_replace_typed_text() {
         let offered = draft("make the crew count clickable");
-        assert_eq!(saved_draft_pill(Some(&offered), " \n").unwrap().hint, "");
         assert_eq!(
-            saved_draft_pill(Some(&offered), "half a thought")
+            saved_draft_pill(Some(&offered), " \n", false).unwrap().hint,
+            ""
+        );
+        assert_eq!(
+            saved_draft_pill(Some(&offered), "half a thought", false)
                 .unwrap()
                 .hint,
             "Replaces what's in the box"
@@ -552,7 +562,7 @@ mod tests {
     #[test]
     fn the_saved_draft_preview_stops_at_600_characters() {
         let long = "é".repeat(700);
-        let pill = saved_draft_pill(Some(&draft(&long)), "").unwrap();
+        let pill = saved_draft_pill(Some(&draft(&long)), "", false).unwrap();
         assert_eq!(
             pill.preview.chars().count(),
             super::SAVED_DRAFT_PREVIEW_CHARS

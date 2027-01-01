@@ -90,6 +90,12 @@ pub(crate) struct CreatedSessionInfo {
     result: Option<Value>,
 }
 
+impl CreatedSessionInfo {
+    pub(crate) fn key(&self) -> (String, String) {
+        (self.project_id.clone(), self.session_id.clone())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct CompletedRelayCall {
     pub(crate) status: u16,
@@ -103,8 +109,9 @@ pub(crate) struct CompletedRelayCall {
 enum RelayCallStage {
     /// This gxserver is still checking and preparing the call.
     LocalPrep,
-    /// Sent; waiting for the other computer's answer.
-    Forwarding,
+    /// Sent; waiting for the other computer's answer. `over_link`: over an approved pair or mesh
+    /// link, which has no address of its own to ask for a health check.
+    Forwarding { over_link: bool },
     Completed {
         call: CompletedRelayCall,
         finished_at: Instant,
@@ -117,9 +124,9 @@ struct PendingStartWatch {
     /// The coordinator told when the start fails, and linked to the thread when `link` is set.
     coordinator: Option<(String, String)>,
     link: bool,
-    /// Optional local lead to link the remote session under (`leadLink: true`), plus optional
-    /// `--report-marker`.
-    lead_link: Option<((String, String), Option<String>)>,
+    /// Optional local lead to link the remote session under (`leadLink: true`), its optional
+    /// `--report-marker`, and whether an agent session asked.
+    lead_link: Option<((String, String), Option<String>, bool)>,
     title: String,
     task: String,
     message: Option<String>,
@@ -207,9 +214,9 @@ pub(crate) fn track(
     true
 }
 
-pub(crate) fn mark_forwarding(request_id: &str) {
+pub(crate) fn mark_forwarding(request_id: &str, over_link: bool) {
     if let Some(entry) = calls().get_mut(request_id) {
-        entry.stage = RelayCallStage::Forwarding;
+        entry.stage = RelayCallStage::Forwarding { over_link };
     }
 }
 
@@ -377,7 +384,20 @@ pub(crate) async fn handle_status(
     });
     match stage {
         RelayCallStage::LocalPrep => result["state"] = json!("localPrep"),
-        RelayCallStage::Forwarding => {
+        RelayCallStage::Forwarding { over_link: true } => {
+            let server_id = server_id.to_string();
+            let probe = tokio::task::spawn_blocking(move || link_answers_health(&server_id));
+            let reachable = matches!(
+                tokio::time::timeout(STATUS_PROBE_TIMEOUT, probe).await,
+                Ok(Ok(true))
+            );
+            result["state"] = json!(if reachable {
+                "otherComputerSlow"
+            } else {
+                "connectionStalled"
+            });
+        }
+        RelayCallStage::Forwarding { over_link: false } => {
             // The other computer answers a health check while the call is out: it has the call
             // and is slow with it. No answer: the connection, or its gxserver, is stalled.
             let reachable = match computer
@@ -407,6 +427,11 @@ pub(crate) async fn handle_status(
         }
     }
     answer(request_id, result)
+}
+
+fn link_answers_health(server_id: &str) -> bool {
+    super::relay::send_over_link(server_id, "/api/health/server", b"", false)
+        .is_ok_and(|(status, ..)| (200..300).contains(&status))
 }
 
 fn answers_health(computer: &ConnectedComputer) -> bool {
@@ -518,13 +543,12 @@ pub(crate) async fn handle_watch_start(
     let lead_link = if flag("leadLink") {
         match (text("leadProjectId"), text("leadSessionId")) {
             (Some(project_id), Some(session_id)) => {
-                if let Principal::Session {
-                    project_id: caller_pid,
-                    session_id: caller_sid,
-                    ..
-                } = caller
-                {
-                    if (caller_pid, caller_sid) != (&project_id, &session_id) {
+                let lead = (project_id, session_id);
+                // Settled while the request is served: the link is made later, outside it.
+                let by_session = match crate::agents::lead_links::linking_session(caller) {
+                    Ok(None) => false,
+                    Ok(Some(own)) if own == lead => true,
+                    Ok(Some(_)) => {
                         return refuse(
                             StatusCode::FORBIDDEN,
                             "forbidden",
@@ -532,12 +556,15 @@ pub(crate) async fn handle_watch_start(
                             request_id,
                         );
                     }
-                }
+                    Err(message) => {
+                        return refuse(StatusCode::FORBIDDEN, "forbidden", message, request_id);
+                    }
+                };
                 let marker = params
                     .get("reportMarker")
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                Some(((project_id, session_id), marker))
+                Some((lead, marker, by_session))
             }
             _ => {
                 return refuse(
@@ -748,7 +775,7 @@ impl StartWatchRun {
     /// Links the remote session to its local lead with the checks `linkRemote` makes
     /// (`lead_links::link_remote_checked`): Lead consent, may-lead, already linked elsewhere.
     async fn link_remote_lead(&self, created: &CreatedSessionInfo) -> Result<(), String> {
-        let Some((lead, report_marker)) = self.watch.lead_link.clone() else {
+        let Some((lead, report_marker, by_session)) = self.watch.lead_link.clone() else {
             return Ok(());
         };
         let state = self.state.clone();
@@ -759,7 +786,6 @@ impl StartWatchRun {
         );
         let title = self.watch.title.clone();
         let owed = self.watch.message.is_some();
-        let by_session = matches!(self.caller, Principal::Session { .. });
         tokio::task::spawn_blocking(move || {
             let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
             crate::agents::lead_links::link_remote_checked(
@@ -868,7 +894,7 @@ impl StartWatchRun {
             .watch
             .lead_link
             .as_ref()
-            .map(|(lead, _)| lead)
+            .map(|(lead, _, _)| lead)
             .or(self.watch.coordinator.as_ref())
         else {
             return;
@@ -884,5 +910,28 @@ impl StartWatchRun {
             &format!("late-start:{}", self.request_id),
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_call_out_over_a_link_is_not_blamed_on_this_computer() {
+        let _serial = crate::connected_computers::tests::serial();
+        crate::connected_computers::tests::reset();
+        let (id, me) = ("w933-over-a-link", Principal::LocalAgent);
+        let state = || async {
+            let query = format!("requestId={id}");
+            let routed = handle_status(&Method::GET, &me, "S2", Some(&query), id.into()).await;
+            let body = to_bytes(routed.response.into_body(), 64 * 1024).await;
+            serde_json::from_slice::<Value>(&body.unwrap()).unwrap()["result"]["state"].clone()
+        };
+        assert!(track(id, &me, "S2", "Desk", "/api/listSessions"));
+        assert_eq!(state().await, json!("localPrep"));
+        mark_forwarding(id, true);
+        assert_eq!(state().await, json!("connectionStalled"));
+        calls().remove(id);
     }
 }

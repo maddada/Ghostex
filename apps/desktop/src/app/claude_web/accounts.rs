@@ -16,14 +16,24 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 use serde_json::{Value, json};
 
+use super::place::WebPlace;
 use super::view::claude_web_view_id;
 use crate::app::claude_cloud_page::{
     claude_account_browser_profile, claude_account_signin_email, note_claude_account_signin,
 };
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::titlebar::account_usage::account_display_text;
-use crate::*;
+use crate::prelude::*;
 
 const SELECTION_FILE: &str = "claude-web-account.json";
 
@@ -259,13 +269,7 @@ impl GhostexGpuiApp {
         let AccountChoice::Account(account) = account_choice() else {
             return None;
         };
-        let surface = self
-            .project_workarea_runtime_cef_surfaces
-            .get(&ProjectWorkareaCefSurfaceSlotKey::Extension(
-                claude_web_view_id(),
-            ))?
-            .surface
-            .clone();
+        let surface = self.web_place_page(WebPlace::Claude)?.surface.clone();
         let account = known_account(&account.id).unwrap_or(account);
         let opened = OPENED_ON.with(|opened| opened.borrow().clone());
         (opened == Some(claude_account_browser_profile(&account.id))).then_some((account, surface))
@@ -312,13 +316,15 @@ impl GhostexGpuiApp {
             AccountChoice::Account(account) => claude_account_browser_profile(&account.id),
         };
         let opened = OPENED_ON.with(|opened| opened.borrow().clone());
-        if opened.is_some_and(|opened| opened != wanted) {
-            self.remove_project_workarea_runtime_cef_surface(slot, cx);
-            self.parked_project_workarea_surfaces
-                .retain(|parked| parked.slot_key != slot);
-            OPENED_ON.with(|opened| *opened.borrow_mut() = None);
-        }
-        self.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
+        self.in_web_place(WebPlace::Claude, cx, |this, cx| {
+            if opened.is_some_and(|opened| opened != wanted) {
+                this.remove_project_workarea_runtime_cef_surface(slot, cx);
+                this.parked_project_workarea_surfaces
+                    .retain(|parked| parked.slot_key != slot);
+                OPENED_ON.with(|opened| *opened.borrow_mut() = None);
+            }
+            this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
+        });
     }
 
     /// A row of the bar's account menu.

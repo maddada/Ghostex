@@ -14,6 +14,7 @@ gpui_platform = { git = "https://github.com/zed-industries/zed" }
 gpui-component = { path = "../../.dependencies/gpui-component/crates/component", default-features = false }
 gpui-component-assets = { path = "component-assets" }
 rust-embed = { version = "8.7.2", features = ["debug-embed", "include-exclude"] }
+ghostex-islands-core = { path = "../../packages/islands-core" }
 ghostex-gx-core = { path = "../../packages/gx-core" }
 ghostex-gx-protocol = { path = "../../packages/gx-protocol" }
 ghostex-settings-catalog = { path = "../../packages/settings-catalog" }
@@ -30,7 +31,7 @@ url = "2"
 uuid = { version = "1", features = ["v4", "js"] }
 ghostex-paths = { path = "../../packages/paths" }
 # The Space editor rasterizes a picked SVG logo (space_editor_logo.rs); the version gpui already locks, without the desktop's system-font features a page cannot use.
-resvg = { version = "0.45", default-features = false }
+resvg = { version = "0.50.0", default-features = false }
 base64 = "0.23"
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "wasmbind"] }
 icu_normalizer = "2"
@@ -41,6 +42,8 @@ instant = { version = "0.1", features = ["wasm-bindgen"] }
 log = "0.4"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
+# The desktop's Markdown box (native_modal_kit/markdown_box.rs) reads the text's pictures with it.
+markdown = "1"
 serde_json = "1"
 console_error_panic_hook = "0.1"
 console_log = "1.0"
@@ -51,6 +54,8 @@ web-sys = { version = "0.3", features = [
     "AbortController",
     "AbortSignal",
     "BinaryType",
+    "Blob",
+    "BlobPropertyBag",
     "ClipboardEvent",
     "DataTransfer",
     "DataTransferItem",
@@ -73,7 +78,12 @@ web-sys = { version = "0.3", features = [
     "HtmlIFrameElement",
     "Document",
     "Element",
+    "HtmlAudioElement",
     "HtmlElement",
+    "HtmlMediaElement",
+    "MediaError",
+    "Url",
+    "History",
     "CssStyleDeclaration",
     "Crypto",
     "Navigator",
@@ -82,6 +92,10 @@ web-sys = { version = "0.3", features = [
     "SpeechSynthesisVoice",
     "Window",
 ] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# The page picks which letters the browser draws (src/lib.rs `run`).
+gpui_web = { git = "https://github.com/zed-industries/zed", default-features = false }
 
 # Same redirects as apps/desktop so both apps build one gpui, plus the web-only crates the desktop never needs.
 [patch."https://github.com/zed-industries/zed"]

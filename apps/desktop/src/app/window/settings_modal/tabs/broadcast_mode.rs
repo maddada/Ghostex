@@ -1,5 +1,5 @@
 //! Settings > Interface > Broadcast Mode: its switches (Broadcast mode, turning it on by itself,
-//! Hide emails), then what Broadcast mode hides and what still shows. The lists are plain words,
+//! Agents hide private things in pictures, Hide emails), then what Broadcast mode hides and what still shows. The lists are plain words,
 //! not settings: they name what the screen mask and the covers do today, so change them together.
 //!
 //! CDXC:ScreenshotMode 2026-12-23 SEE-ALSO: app/screenshot_mode.rs (the decisions and the switch),
@@ -24,7 +24,7 @@ const TAB: SettingsTabId = SettingsTabId::BroadcastMode;
 const SECTION: &str = "broadcastMode";
 
 /// The switches: key, label and the line under it.
-const SWITCHES: [(&str, &str, &str); 3] = [
+const SWITCHES: [(&str, &str, &str); 4] = [
     (
         "screenshotMode",
         "Broadcast mode",
@@ -34,6 +34,11 @@ const SWITCHES: [(&str, &str, &str); 3] = [
         "broadcastAutoOn",
         "Turn on Broadcast mode automatically",
         "While Ghostex shares this computer's screen, or your phone records its screen. It turns off again when that stops.",
+    ),
+    (
+        "agentsHideInPictures",
+        "Agents hide private things in pictures",
+        "On, agents blur or cover names, emails and keys in the pictures they show you. Off, pictures stay as they are, which saves tokens.",
     ),
     (
         "hideAccountEmails",

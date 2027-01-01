@@ -60,7 +60,7 @@ pub(crate) fn switch_at_limit(
         &snapshot,
         provider,
         current.as_deref(),
-        "",
+        super::reset_used::session_model(&session).unwrap_or_default(),
         policy.priority,
         workspace_pool.as_deref(),
     )
@@ -168,10 +168,9 @@ pub(super) fn provider_has_eligible_room_for_model_in_pool(
     }
     let has_window_room = |account: &DiscoveredAccount| {
         account.status == "ready"
-            && account.usage_error.is_none()
+            && (account.usage_error.is_none() || account.long_token && account.usage_stale)
             && account
-                .usage
-                .iter()
+                .limits()
                 .filter(|window| window_applies_to_model(window, model))
                 .all(|window| window.used_percent < 100.0)
     };
@@ -196,7 +195,7 @@ pub(super) fn provider_has_eligible_room_for_model_in_pool(
     }
     saved
         .into_iter()
-        .filter(|account| account.auto_switchable())
+        .filter(|account| account.takes_chats())
         .any(|saved| {
             snapshot.accounts.iter().any(|discovered| {
                 super::endpoint::account_id(discovered) == saved.id && has_window_room(discovered)
@@ -276,7 +275,7 @@ fn untracked_at_limit(agent: &str, model: Option<&str>, now_ms: i64) -> bool {
 /// Whether an agent has room to start or wake on, for `model` when known.
 ///
 /// Claude and Codex: an eligible auto-switchable account with room: no saved account at all (it
-/// runs on the plain login), or an `auto_switchable()` ready one with every usage window that
+/// runs on the plain login), or a `takes_chats()` ready one with every usage window that
 /// applies to `model` under its limit. Never counts manual-only or disabled accounts. Every other
 /// agent: unless it was seen at its usage limit on that model and the limit has not reset
 /// ([`note_untracked_limit`]).
@@ -301,6 +300,166 @@ pub(crate) fn agent_has_room(
     provider_has_eligible_room_for_model(&registry, &snapshot, provider, model)
 }
 
+/// How full an account may be at most for the supervisor to come back to its agent: close to the
+/// limit it would only have to leave again.
+const ROOM_TO_COME_BACK_PERCENT: f64 = 90.0;
+
+/// What Ghostex knows about an agent's room for `model`, for the supervisor that already runs on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AgentRoom {
+    /// An account it may use has room ([`agent_has_room`]).
+    Room,
+    /// No account it may use has a current reading with room, but one of them could not be read
+    /// just now (its login is being renewed, its usage page did not answer) and was not full when
+    /// last read.
+    Unread,
+    /// No account it may use has room, but one that was not full when last read shows as signed out
+    /// or is missing: a login that is just being renewed looks like that for a moment.
+    SignedOut,
+    /// Every account it may use was at its limit when last read.
+    Full,
+}
+
+/// Whether `account`'s last reading, however old, has no window that is still full: a full one whose
+/// reset has passed since counts as free again.
+fn was_not_full(account: &DiscoveredAccount, model: Option<&str>, now_ms: i64) -> bool {
+    account
+        .limits()
+        .filter(|window| window_applies_to_model(window, model))
+        .all(|window| {
+            window.used_percent < 100.0
+                || window
+                    .resets_at
+                    .as_deref()
+                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                    .is_some_and(|at| at.timestamp_millis() <= now_ms)
+        })
+}
+
+fn provider_room_for_model(
+    registry: &Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    model: Option<&str>,
+    now_ms: i64,
+) -> AgentRoom {
+    if provider_has_eligible_room_for_model(registry, snapshot, provider, model) {
+        return AgentRoom::Room;
+    }
+    let accounts = eligible_accounts(registry, snapshot, provider);
+    let mut not_full = accounts
+        .iter()
+        .filter(|account| account.status != "disabled" && was_not_full(account, model, now_ms));
+    if not_full
+        .clone()
+        .any(|account| account.status == "ready" && account.usage_error.is_some())
+    {
+        AgentRoom::Unread
+    } else if accounts.is_empty() || not_full.next().is_some() {
+        AgentRoom::SignedOut
+    } else {
+        AgentRoom::Full
+    }
+}
+
+/// The accounts of `provider` Autopilot may use, as last read: the saved ones it may switch to, or
+/// every one found when none is saved.
+fn eligible_accounts<'a>(
+    registry: &Registry,
+    snapshot: &'a Snapshot,
+    provider: Provider,
+) -> Vec<&'a DiscoveredAccount> {
+    let saved: Vec<_> = registry
+        .accounts
+        .iter()
+        .filter(|account| account.provider == provider)
+        .collect();
+    snapshot
+        .accounts
+        .iter()
+        .filter(|account| account.provider == provider)
+        .filter(|account| {
+            saved.is_empty()
+                || saved.iter().any(|saved| {
+                    saved.takes_chats() && super::endpoint::account_id(account) == saved.id
+                })
+        })
+        .collect()
+}
+
+fn provider_has_room_to_come_back(
+    registry: &Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    model: Option<&str>,
+) -> bool {
+    // Nothing read yet says nothing about room.
+    if snapshot.fetched_at.is_none() {
+        return false;
+    }
+    let accounts = eligible_accounts(registry, snapshot, provider);
+    if accounts.is_empty() {
+        // The agent's plain login: Ghostex reads no usage for it.
+        return provider_has_eligible_room_for_model(registry, snapshot, provider, model);
+    }
+    accounts.iter().any(|account| {
+        account.status == "ready"
+            && (account.usage_error.is_none() || account.long_token && account.usage_stale)
+            && !account.usage.is_empty()
+            && account
+                .limits()
+                .filter(|window| window_applies_to_model(window, model))
+                .all(|window| window.used_percent <= ROOM_TO_COME_BACK_PERCENT)
+    })
+}
+
+/// What Ghostex knows about `agent`'s room on `model`.
+///
+/// CDXC:Autopilot 2026-12-30 WHY:
+/// The supervisor left Claude for Codex while two Claude accounts had most of their week left: an account whose usage could not be read for a moment counted like one at its limit. A supervisor leaves its agent only when that agent was at its limit when last read ([`AgentRoom::Full`]), or stayed signed out for a while ([`AgentRoom::SignedOut`], server/src/server/autopilot_judge.rs `stays_on`).
+pub(crate) fn agent_room(
+    paths: &crate::paths::GxserverPaths,
+    agent: &str,
+    model: Option<&str>,
+) -> AgentRoom {
+    if let (Some(provider), Some((registry, snapshot))) = (tracked_provider(agent), read_now(paths))
+    {
+        return provider_room_for_model(
+            &registry,
+            &snapshot,
+            provider,
+            model,
+            chrono::Utc::now().timestamp_millis(),
+        );
+    }
+    if agent_has_room(paths, agent, model) {
+        AgentRoom::Room
+    } else {
+        AgentRoom::Full
+    }
+}
+
+/// Whether `agent` has enough room on `model` for the supervisor to come back to it: an account it
+/// may use with a current reading and every window at most [`ROOM_TO_COME_BACK_PERCENT`] used.
+pub(crate) fn agent_has_room_to_come_back(
+    paths: &crate::paths::GxserverPaths,
+    agent: &str,
+    model: Option<&str>,
+) -> bool {
+    let Some(provider) = tracked_provider(agent) else {
+        return agent_has_room(paths, agent, model);
+    };
+    read_now(paths).is_some_and(|(registry, snapshot)| {
+        provider_has_room_to_come_back(&registry, &snapshot, provider, model)
+    })
+}
+
+fn read_now(paths: &crate::paths::GxserverPaths) -> Option<(Registry, Snapshot)> {
+    let snapshot = super::runtime::current_snapshot();
+    let db = crate::storage::open_gxserver_database(paths).ok()?;
+    Some((store::read(&db).ok()?, snapshot))
+}
+
 thread_local! {
     static SWITCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -312,4 +471,67 @@ thread_local! {
 /// User (Q513 A, Q524 A): the usage-limit switch card names Autopilot while it switches and after ("Autopilot is switching to Work", then "Autopilot switched to Work"). Autopilot's switch was filed as one the user made, so its card also said "Send your next message" although Autopilot already sent one. An older chat core reads the new source as a switch made by hand, as before.
 pub(crate) fn switching() -> bool {
     SWITCHING.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    /// One Claude account, as a reading leaves it.
+    fn room(status: &str, used: &[f64], error: bool) -> AgentRoom {
+        let account = DiscoveredAccount {
+            provider: Provider::Claude,
+            selector: "1".into(),
+            identity: "a".into(),
+            name: "A".into(),
+            email: String::new(),
+            status: status.into(),
+            shared_history: true,
+            usage: used
+                .iter()
+                .map(|used_percent| UsageWindow {
+                    id: "sevenDay".into(),
+                    label: "7d".into(),
+                    used_percent: *used_percent,
+                    limit_window_seconds: None,
+                    resets_at: None,
+                    model: None,
+                })
+                .collect(),
+            reset_credits: None,
+            reset_credit_details: None,
+            reset_credits_error: None,
+            usage_updated_at: None,
+            usage_error: error.then(|| "Usage could not be read.".into()),
+            usage_stale: error,
+            plan: None,
+            login_ends_at: None,
+            long_token: false,
+        };
+        let snapshot = Snapshot {
+            accounts: vec![account],
+            errors: Default::default(),
+            fetched_at: Some(std::time::Instant::now()),
+        };
+        provider_room_for_model(
+            &Registry::default(),
+            &snapshot,
+            Provider::Claude,
+            Some("opus[1m]"),
+            0,
+        )
+    }
+
+    #[test]
+    fn usage_that_cannot_be_read_is_not_a_full_account() {
+        assert_eq!(room("ready", &[40.0], false), AgentRoom::Room);
+        assert_eq!(room("ready", &[100.0], false), AgentRoom::Full);
+        // The last known reading decides; without any, nothing says it is full.
+        assert_eq!(room("ready", &[40.0], true), AgentRoom::Unread);
+        assert_eq!(room("ready", &[], true), AgentRoom::Unread);
+        assert_eq!(room("ready", &[100.0], true), AgentRoom::Full);
+        // A login being renewed.
+        assert_eq!(room("loginRequired", &[40.0], true), AgentRoom::SignedOut);
+        assert_eq!(room("loginRequired", &[100.0], true), AgentRoom::Full);
+    }
 }

@@ -18,18 +18,25 @@ use super::focus::{VoiceMenuPick, voice_menu_rows};
 use crate::app::actions::{VoiceCallAboutSession, VoiceCallAllSessions};
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar_split_button::*;
+use crate::prelude::*;
 
 const ICON_HEADSET: &str = "titlebar/headset.svg";
 /// The hotkey of "Voice call about this session" (no default key).
 pub(crate) const VOICE_CALL_ABOUT_SESSION_HOTKEY: &str = "voiceCallAboutSession";
 
 impl GhostexGpuiApp {
+    /// `scale` times as big as in Classic's header, for a pane's bar in Ghostex Flow.
     pub(crate) fn render_workarea_header_voice_button(
         &self,
+        scale: f32,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
+        let at_scale = |length: f32| px(length * scale);
+        let segment_radius = px(TITLEBAR_SPLIT_BUTTON_RADIUS * scale - 1.0);
         let agent = &self.voice_agent;
         let active = agent.active();
         let stopped = agent.phase == VoicePhase::Ended;
@@ -54,11 +61,9 @@ impl GhostexGpuiApp {
             .h_full()
             .items_center()
             .justify_center()
-            .pl(px(8.0))
-            .pr(px(6.0))
-            .rounded_l(titlebar_split_button_segment_radius(
-                TITLEBAR_CONTROL_HEIGHT,
-            ))
+            .pl(at_scale(8.0))
+            .pr(at_scale(6.0))
+            .rounded_l(segment_radius)
             .when(cfg!(target_os = "windows"), |this| this.occlude())
             .cursor_default()
             .when(active, |this| this.bg(titlebar_active_segment_color()))
@@ -91,7 +96,7 @@ impl GhostexGpuiApp {
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Auto, move |window, cx| {
                 titlebar_tooltip(tooltip.clone(), window, cx)
             })
-            .child(titlebar_svg_icon(ICON_HEADSET, 15.0, icon_color));
+            .child(titlebar_svg_icon(ICON_HEADSET, 15.0 * scale, icon_color));
         let caret = div()
             .id("ghostex-gpui-workarea-header-voice-menu")
             .role(gpui::Role::Button)
@@ -100,11 +105,9 @@ impl GhostexGpuiApp {
             .h_full()
             .items_center()
             .justify_center()
-            .pl(px(4.0))
-            .pr(px(5.0))
-            .rounded_r(titlebar_split_button_segment_radius(
-                TITLEBAR_CONTROL_HEIGHT,
-            ))
+            .pl(at_scale(4.0))
+            .pr(at_scale(5.0))
+            .rounded_r(segment_radius)
             .when(cfg!(target_os = "windows"), |this| this.occlude())
             .cursor_default()
             .hover(|this| this.bg(titlebar_split_button_hover_color()))
@@ -113,6 +116,15 @@ impl GhostexGpuiApp {
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
+                    this.toggle_voice_agent_menu(cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.header_pins.voice_unpin_row.set(true);
                     this.toggle_voice_agent_menu(cx);
                 }),
             )
@@ -127,16 +139,17 @@ impl GhostexGpuiApp {
             })
             .child(titlebar_svg_icon(
                 TITLEBAR_ICON_CHEVRON_DOWN,
-                11.0,
+                11.0 * scale,
                 titlebar_icon_color(),
             ));
         titlebar_split_button_frame(
             h_flex().id("ghostex-gpui-workarea-header-voice-split"),
-            TITLEBAR_CONTROL_HEIGHT,
+            TITLEBAR_CONTROL_HEIGHT * scale,
         )
+        .rounded(at_scale(TITLEBAR_SPLIT_BUTTON_RADIUS))
         .relative()
         .flex_shrink_0()
-        .ml(px(4.0))
+        .ml(at_scale(4.0))
         .items_center()
         .overflow_hidden()
         .child(main)
@@ -155,7 +168,7 @@ impl GhostexGpuiApp {
             return;
         };
         let target = self.voice_call_target();
-        let all_label = titlebar_tooltip_label("All sessions", "toggleVoiceAgent");
+        let all_label = menu_label_with_hotkey("All sessions", "toggleVoiceAgent");
         let rows = voice_menu_rows(self.voice_open_call(), target.as_ref(), &all_label);
         let mut menu = GpuiContextMenu::new();
         for row in rows {
@@ -171,7 +184,7 @@ impl GhostexGpuiApp {
             menu = if row.disabled {
                 menu.menu_with_disabled(row.label, true, action)
             } else if row.pick == VoiceMenuPick::ThisSession {
-                let label = titlebar_tooltip_label(&row.label, VOICE_CALL_ABOUT_SESSION_HOTKEY);
+                let label = menu_label_with_hotkey(&row.label, VOICE_CALL_ABOUT_SESSION_HOTKEY);
                 menu.menu_with_check(label, row.checked, action)
             } else {
                 menu.menu_with_check(row.label, row.checked, action)

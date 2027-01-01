@@ -2,7 +2,7 @@
 //! in the `session_chat_resources` table and sent to the chat as `resourceIndex` on its frames, so
 //! the Resources pill and list cover the conversation and not only the rows the chat has loaded.
 //!
-//! The index is fed by the open-questions ledger (`session_chat_open_questions.rs`), which already
+//! The index is fed by the open-questions ledger (`session_chat_open_questions/`), which already
 //! reads each session's transcript incrementally off every UI path, a sweep every few seconds and
 //! each turn end; it is never read on a UI path. A session's first read of a long transcript is the
 //! backfill: it runs on a background thread, and a stopped thread of a coordinator that has no
@@ -22,8 +22,13 @@ use ghostex_gx_chat_core::questions::resource_index::{merge, ResourceEntry, Thre
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
-use crate::domain::DomainRepository;
+use crate::domain::{
+    repository::kept_session::{json_setting, read_any_session},
+    DomainRepository,
+};
 use crate::server::AppState;
+use crate::session_chat_open_questions::ANSWERS_SENT_KEY;
+use crate::storage::kept_rows::{kept, FollowedTable, KeptTable, Rows, Store};
 
 /// How many entries a session's index keeps at most; the oldest are dropped first.
 const ENTRY_LIMIT: usize = 2_000;
@@ -136,7 +141,7 @@ pub(crate) fn invalidate_session(project_id: &str, session_id: &str) {
     invalidate_matching(|owner, index| owner == &key || index.threads.contains(&key));
 }
 
-fn invalidate_page(id: &str) {
+pub(crate) fn invalidate_page(id: &str) {
     let id = id.trim().to_ascii_lowercase();
     invalidate_matching(|_, index| index.pages.contains(&id));
 }
@@ -291,6 +296,10 @@ fn merge_and_write_with(
                         entry.status = "answered".to_string();
                     } else if crate::visual_pages::is_page_retired(root_dir, &entry.id)
                         || moved_away
+                        // A page this gxserver stored itself (`linked_from`) whose files are gone
+                        // has nothing left to open; one a reply holds may live on another computer.
+                        || (entry.linked_from.is_some()
+                            && crate::visual_pages::is_page_gone(root_dir, &entry.id))
                     {
                         entry.status = "withdrawn".to_string();
                     }
@@ -301,7 +310,9 @@ fn merge_and_write_with(
                     None
                 };
                 let local_settled = settled_map.get(&entry.id.to_ascii_lowercase()).copied();
-                entry.settled_at_ms = [disk_answered, local_settled].into_iter().flatten().max();
+                // An answered page is handled when it was answered: publishing its file again
+                // takes the old page off the lists later, which is no new answer.
+                entry.settled_at_ms = disk_answered.or(local_settled);
                 if entry.from_thread.is_none() {
                     if let Some(from) = crate::visual_pages::page_from_thread(root_dir, &entry.id) {
                         let title = from
@@ -381,6 +392,13 @@ pub(crate) fn store(
     stored: &mut Option<Vec<ResourceEntry>>,
     read: Vec<ResourceEntry>,
 ) -> bool {
+    let waiting = |entries: &Option<Vec<ResourceEntry>>| -> HashSet<String> {
+        (entries.iter().flatten())
+            .filter(|entry| entry.kind == "page" && entry.status == "waiting")
+            .map(|entry| entry.id.clone())
+            .collect()
+    };
+    let before = waiting(stored);
     match merge_and_write_with(
         db,
         project_id,
@@ -392,6 +410,9 @@ pub(crate) fn store(
         Ok(changed) => {
             if changed {
                 announce(state, db, project_id, session_id);
+                if !waiting(stored).is_subset(&before) {
+                    crate::inbox_list::hurry();
+                }
             }
             true
         }
@@ -427,6 +448,43 @@ pub(crate) fn mark_entries_withdrawn(
     }
 }
 
+/// Settles the stored waiting entries of the deleted pages `ids` and answers the chats that had one.
+pub(crate) fn settle_gone_pages(
+    db: &rusqlite::Connection,
+    root_dir: &std::path::Path,
+    ids: &[String],
+) -> Vec<(String, String)> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let chats: Vec<(String, String)> = db
+        .prepare(
+            "SELECT projectId, sessionId FROM session_chat_resources
+            WHERE instr(pagesJson, '\"status\":\"waiting\"') > 0",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .unwrap_or_default();
+    let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    chats
+        .into_iter()
+        .filter(|(project_id, session_id)| {
+            let mut entries = read_entries(db, project_id, session_id);
+            let waiting = entries.iter().any(|entry| {
+                entry.kind == "page" && entry.status == "waiting" && ids.contains(entry.id.as_str())
+            });
+            if !waiting {
+                return false;
+            }
+            repair_linked_pages(root_dir, &mut entries);
+            write_entries(db, project_id, session_id, &entries).is_ok()
+        })
+        .collect()
+}
+
 /// Restores a withdrawn Live page entry in `session_chat_resources` back to `"waiting"` when the
 /// user undoes "Withdraw page" within the 10-second Undo window.
 pub(crate) fn restore_withdrawn_page(
@@ -453,9 +511,40 @@ pub(crate) fn restore_withdrawn_page(
     }
 }
 
+/// Opens the entry of a page whose answer was taken back again (visual_pages/take_back.rs), before
+/// the chat's transcript is next read.
+pub(crate) fn reopen_answered_page(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+) {
+    let mut entries = read_entries(db, project_id, session_id);
+    let mut changed = false;
+    for entry in &mut entries {
+        if entry.kind == "page"
+            && matches!(entry.status.as_str(), "answered" | "seen")
+            && entry.id.eq_ignore_ascii_case(page_id)
+        {
+            entry.status = "waiting".to_string();
+            entry.settled_at_ms = None;
+            entry.answers_offset = None;
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = write_entries(db, project_id, session_id, &entries);
+    }
+}
+
 /// Pushes a state frame to the session's open chats, and to its coordinator's when it is a thread
 /// (its pages are listed there).
-fn announce(state: &AppState, db: &rusqlite::Connection, project_id: &str, session_id: &str) {
+pub(crate) fn announce(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) {
     let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
     let mut targets = vec![(project_id.to_string(), session_id.to_string())];
     if let Ok(Some(thread)) = crate::coordinators::read_thread(db, project_id, session_id) {
@@ -464,6 +553,49 @@ fn announce(state: &AppState, db: &rusqlite::Connection, project_id: &str, sessi
     for (project, session) in targets {
         if let Ok(Some(session)) = repository.get_session(&project, &session) {
             crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &session);
+        }
+    }
+}
+
+/// A waiting page this gxserver stored itself (`linked_from`) always has an address, and any waiting
+/// page leaves the list once its files are deleted here (visual_pages/gone.rs).
+///
+/// CDXC:LivePages 2026-12-24 WHY:
+/// Only a running session's chat is read again on its own, so a sleeping coordinator kept the rows written before linked pages had an address (session_chat_open_questions/unpasted_pages.rs `linked_pages`), and a tap on them still said "That question isn't in this chat any more." after the update. So the rows are put right as they are sent, too.
+fn repair_linked_pages(root_dir: &std::path::Path, entries: &mut [ResourceEntry]) {
+    let bases: Vec<(String, String, bool)> = entries
+        .iter()
+        .filter(|entry| entry.kind == "page")
+        .filter_map(|entry| {
+            let base = entry.url.as_deref()?.rsplit_once("/visual/")?.0;
+            Some((
+                entry.id.clone(),
+                base.to_string(),
+                entry.linked_from.is_some(),
+            ))
+        })
+        .collect();
+    for entry in entries
+        .iter_mut()
+        .filter(|entry| entry.kind == "page" && entry.status == "waiting")
+    {
+        if crate::visual_pages::has_gone_note(root_dir, &entry.id) {
+            let answered = crate::visual_pages::page_answered(root_dir, &entry.id);
+            entry.status = if answered { "answered" } else { "withdrawn" }.to_string();
+            continue;
+        }
+        if entry.linked_from.is_none() {
+            continue;
+        }
+        if crate::visual_pages::is_page_gone(root_dir, &entry.id) {
+            entry.status = "withdrawn".to_string();
+        } else if entry.url.is_none() {
+            // Its cover's, else any page's this gxserver stored: they share its address.
+            entry.url = bases
+                .iter()
+                .find(|(id, ..)| Some(id) == entry.linked_from.as_ref())
+                .or(bases.iter().find(|(.., stored_here)| *stored_here))
+                .map(|(_, base, _)| format!("{base}/visual/{}", entry.id));
         }
     }
 }
@@ -505,7 +637,7 @@ pub(crate) fn frame_index_with_digest(
             .map(|id| id.to_ascii_lowercase())
             .collect();
     let root_dir = crate::paths::get_gxserver_paths(None).root_dir;
-    let mut entries: Vec<Value> = read_entries(db, project_id, session_id)
+    let mut own: Vec<ResourceEntry> = read_entries(db, project_id, session_id)
         .into_iter()
         .map(|mut entry| {
             // Normalize legacy coordinator-owned rows written with `thread` (`c5972a619`) on read,
@@ -527,13 +659,21 @@ pub(crate) fn frame_index_with_digest(
                 } else {
                     None
                 };
-            entry.settled_at_ms = [overlay_or_answered_at, local_settled]
-                .into_iter()
-                .flatten()
-                .max();
+            entry.settled_at_ms = if entry.status == "answered" {
+                overlay_or_answered_at.or(local_settled)
+            } else {
+                [overlay_or_answered_at, local_settled]
+                    .into_iter()
+                    .flatten()
+                    .max()
+            };
             crate::visual_pages::hydrate_page_resource_entry(&root_dir, &mut entry);
             entry
         })
+        .collect();
+    repair_linked_pages(&root_dir, &mut own);
+    let mut entries: Vec<Value> = own
+        .into_iter()
         .filter_map(|entry| serde_json::to_value(entry).ok())
         .collect();
     let own_ids: HashSet<String> = entries
@@ -602,6 +742,103 @@ fn thread_pages(db: &rusqlite::Connection, project_id: &str, session_id: &str) -
     .unwrap_or_default()
 }
 
+/// The stored pages of every session that has an index; `None` for one without pages. Few sessions
+/// have any (116 of 1,689 threads on a long-used computer), so the whole list is about a megabyte.
+struct KeptPages(HashMap<(String, String), Option<Arc<str>>>);
+
+#[derive(PartialEq)]
+struct StoredPages {
+    session: (String, String),
+    pages: Option<Arc<str>>,
+}
+
+impl KeptTable for KeptPages {
+    type Row = StoredPages;
+    const TABLE: FollowedTable = FollowedTable::SessionChatResources;
+    const NAME: &'static str = "session_chat_resources";
+    const COLUMNS: &'static str =
+        "projectId, sessionId, CASE WHEN pagesJson <> '[]' THEN pagesJson END AS pages";
+
+    fn store() -> &'static Store<Self> {
+        static STORE: Store<KeptPages> = Store::new();
+        &STORE
+    }
+
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredPages> {
+        Ok(StoredPages {
+            session: (row.get("projectId")?, row.get("sessionId")?),
+            pages: row.get::<_, Option<String>>("pages")?.map(Arc::from),
+        })
+    }
+
+    fn shape(rows: &Rows<StoredPages>, _before: Option<&Self>) -> Self {
+        Self(
+            rows.values()
+                .map(|row| (row.session.clone(), row.pages.clone()))
+                .collect(),
+        )
+    }
+}
+
+fn read_pages(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<Option<String>> {
+    db.prepare_cached(
+        "SELECT pagesJson FROM session_chat_resources WHERE projectId = ?1 AND sessionId = ?2 AND pagesJson <> '[]'",
+    )?
+    .query_row([project_id, session_id], |row| row.get(0))
+    .optional()
+}
+
+fn read_forwarded_pages(
+    db: &rusqlite::Connection,
+    thread: &str,
+) -> rusqlite::Result<HashSet<String>> {
+    let stored: Option<String> = db
+        .prepare_cached("SELECT value FROM metadata WHERE key = ?1")?
+        .query_row(
+            [crate::visual_pages::forwarded_thread_pages_key(thread)],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .map(lower_case_ids)
+        .unwrap_or_default())
+}
+
+fn read_answers_sent(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<Option<Value>> {
+    let stored: Option<Option<String>> = db
+        .prepare_cached(
+            "SELECT CASE WHEN json_valid(runtimeSettingsJson)
+                         THEN json_extract(runtimeSettingsJson, ?3) END
+             FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+        )?
+        .query_row(
+            rusqlite::params![project_id, session_id, format!("$.{ANSWERS_SENT_KEY}")],
+            |row| Ok(row.get(0).ok().flatten()),
+        )
+        .optional()?;
+    Ok(stored
+        .flatten()
+        .and_then(|text| serde_json::from_str(&text).ok()))
+}
+
+/// A list of ids in lower case, empty when it is not a list of texts.
+fn lower_case_ids(ids: Value) -> HashSet<String> {
+    serde_json::from_value::<Vec<String>>(ids)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect()
+}
+
 fn thread_pages_with_overlay(
     db: &rusqlite::Connection,
     root_dir: &std::path::Path,
@@ -613,73 +850,51 @@ fn thread_pages_with_overlay(
     // Keep even threads with no pages as dependencies. Fetch the session
     // and forwarding record only for threads whose page lists are nonempty.
     let mut pages = Vec::new();
-    {
-        let mut statement = db.prepare_cached(
-            "SELECT t.projectId AS threadProject, t.sessionId AS threadSession,
-                    r.pagesJson, f.value AS forwarded,
-                    CASE WHEN json_valid(s.runtimeSettingsJson)
-                         THEN json_extract(s.runtimeSettingsJson, ?4) END AS answersSent,
-                    s.*
-             FROM coordinator_threads t
-             LEFT JOIN session_chat_resources r
-               ON r.projectId=t.projectId AND r.sessionId=t.sessionId AND r.pagesJson <> '[]'
-             LEFT JOIN sessions s
-               ON r.projectId=s.projectId AND r.sessionId=s.sessionId
-             LEFT JOIN metadata f ON f.key = ?3 || r.projectId || ':' || r.sessionId
-             WHERE t.coordinatorProjectId=?1 AND t.coordinatorSessionId=?2
-             ORDER BY t.createdAt",
-        )?;
-        let mut rows = statement.query(rusqlite::params![
+    let coordinator = (project_id.to_string(), session_id.to_string());
+    let kept = kept::<KeptPages>(db);
+    for (project_id, session_id) in crate::coordinators::list_thread_keys_for(db, &coordinator)? {
+        let key = (project_id, session_id);
+        let stored = match &kept {
+            Some(kept) => kept.0.get(&key).cloned().flatten(),
+            None => read_pages(db, &key.0, &key.1)?.map(Arc::from),
+        };
+        sources.insert(key.clone());
+        let (project_id, session_id) = key;
+        let Some(mut entries) =
+            stored.and_then(|text| serde_json::from_str::<Vec<ResourceEntry>>(&text).ok())
+        else {
+            continue;
+        };
+        let forwarded = read_forwarded_pages(db, &format!("{project_id}:{session_id}"))?;
+        entries.retain(|entry| !is_forwarded_unpasted(entry, &forwarded));
+        if entries.is_empty() {
+            continue;
+        }
+        let session = read_any_session(db, &project_id, &session_id)?;
+        let title = session
+            .as_deref()
+            .map(crate::coordinators::session_title_of)
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| "Worker".to_string());
+        let sent = match &session {
+            Some(session) => json_setting(&session["runtimeSettings"], ANSWERS_SENT_KEY),
+            // A row this version cannot read as a chat (a newer one wrote it) still counts here.
+            None => read_answers_sent(db, &project_id, &session_id)?,
+        }
+        .map(lower_case_ids)
+        .unwrap_or_default();
+        let reference = ThreadRef {
+            title,
             project_id,
             session_id,
-            crate::visual_pages::forwarded_thread_pages_key(""),
-            format!("$.{}", crate::session_chat_open_questions::ANSWERS_SENT_KEY),
-        ])?;
-        while let Some(row) = rows.next()? {
-            let project_id: String = row.get("threadProject")?;
-            let session_id: String = row.get("threadSession")?;
-            sources.insert((project_id.clone(), session_id.clone()));
-            let Some(text) = row.get::<_, Option<String>>("pagesJson")? else {
-                continue;
-            };
-            let Ok(mut entries) = serde_json::from_str::<Vec<ResourceEntry>>(&text) else {
-                continue;
-            };
-            let ids = |name: &str| -> HashSet<String> {
-                row.get::<_, String>(name)
-                    .ok()
-                    .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|id| id.to_ascii_lowercase())
-                    .collect()
-            };
-            let forwarded = ids("forwarded");
-            entries.retain(|entry| !is_forwarded_unpasted(entry, &forwarded));
-            if entries.is_empty() {
-                continue;
-            }
-            let title = crate::domain::session_row_from_sql(row)
-                .ok()
-                .and_then(|session| crate::domain::session_from_row("", session).ok())
-                .map(|session| crate::coordinators::session_title_of(&session))
-                .filter(|title| !title.trim().is_empty())
-                .unwrap_or_else(|| "Worker".to_string());
-            let reference = ThreadRef {
-                title,
-                project_id,
-                session_id,
-            };
-            let sent = ids("answersSent");
-            for mut entry in entries {
-                apply_immediate_page_settlement(&mut entry, overlay, &sent);
-                entry.thread = Some(reference.clone());
-                pages.push(entry);
-            }
+        };
+        for mut entry in entries {
+            apply_immediate_page_settlement(&mut entry, overlay, &sent);
+            entry.thread = Some(reference.clone());
+            pages.push(entry);
         }
     }
-    // Looking up withdrawal and replacement information can read files.
-    // Release the SQLite cursor before doing that work.
+    repair_linked_pages(root_dir, &mut pages);
     Ok(pages
         .into_iter()
         .filter_map(|mut page| {
@@ -687,6 +902,23 @@ fn thread_pages_with_overlay(
             serde_json::to_value(page).ok()
         })
         .collect())
+}
+
+/// The session's own pages that ask nothing and still wait to be looked at (lower case ids), as
+/// every client lists them.
+///
+/// CDXC:Coordinators 2026-12-28 WHY:
+/// Nine pages the user had opened on 10 December stood in Review as new again on the 28th, and each page published added one more. A session's own list of published pages holds the newest 80 (`PUBLISHED_LIMIT`), and the refresh forgot that a page was opened once it had left that list, while this index, which the Inbox reads, still had it waiting. What keeps an open is that the Inbox still lists the page.
+pub(crate) fn waiting_status_page_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> HashSet<String> {
+    read_entries(db, project_id, session_id)
+        .into_iter()
+        .filter(|entry| entry.status == "waiting" && entry.seen_only())
+        .map(|entry| entry.id.to_ascii_lowercase())
+        .collect()
 }
 
 /// The pages the threads of coordinator `project_id`/`session_id` published without pasting their
@@ -697,7 +929,7 @@ fn thread_pages_with_overlay(
 /// User, of a status from a stopped thread that came back after every open ("WTF man please
 /// fix!!"): the open was saved on the coordinator (`pageOpened`), then forgotten by the very next
 /// refresh, which keeps only opens of pages the coordinator's own transcript or `ghostex show`
-/// list holds (session_chat_open_questions.rs `opened_still_open`). A thread's own page is in
+/// list holds (session_chat_open_questions/opened_pages.rs `opened_still_open`). A thread's own page is in
 /// neither, so the refresh now also keeps opens of these.
 pub(crate) fn waiting_thread_page_ids(
     db: &rusqlite::Connection,
@@ -790,6 +1022,70 @@ pub(crate) fn ensure_indexed(
     }
 }
 
+struct InFlightGuard((String, String));
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut flying) = in_flight().lock() {
+            flying.remove(&self.0);
+        }
+    }
+}
+
+type IndexJob = (AppState, String, String);
+
+type IndexQueue = std::sync::Arc<(
+    std::sync::Mutex<std::collections::VecDeque<IndexJob>>,
+    std::sync::Condvar,
+)>;
+
+fn index_worker_queue() -> &'static IndexQueue {
+    static QUEUE: std::sync::OnceLock<IndexQueue> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let pair = std::sync::Arc::new((
+            std::sync::Mutex::new(std::collections::VecDeque::<IndexJob>::new()),
+            std::sync::Condvar::new(),
+        ));
+        // Bounded background pool prevents a 2,000-thread spawn storm when opening a large coordinator.
+        for index in 0..4 {
+            let worker_pair = std::sync::Arc::clone(&pair);
+            let _ = std::thread::Builder::new()
+                .name(format!("ghostex-resource-index-{index}"))
+                .spawn(move || loop {
+                    let job = {
+                        let (lock, wake) = &*worker_pair;
+                        let mut queue =
+                            lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        loop {
+                            if let Some(job) = queue.pop_front() {
+                                break job;
+                            }
+                            queue = wake
+                                .wait(queue)
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        }
+                    };
+                    let (state, project_id, session_id) = job;
+                    let _guard = InFlightGuard((project_id.clone(), session_id.clone()));
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        crate::session_chat_open_questions::index_only(
+                            &state,
+                            &project_id,
+                            &session_id,
+                        );
+                    }))
+                    .is_err()
+                    {
+                        eprintln!(
+                            "[gxserver] Resource index worker panicked for {project_id}/{session_id}"
+                        );
+                    }
+                });
+        }
+        pair
+    })
+}
+
 fn start_index(state: &AppState, project_id: &str, session_id: &str) {
     let key = (project_id.to_string(), session_id.to_string());
     let started = in_flight()
@@ -799,13 +1095,13 @@ fn start_index(state: &AppState, project_id: &str, session_id: &str) {
     if !started {
         return;
     }
-    let state = state.clone();
-    std::thread::spawn(move || {
-        crate::session_chat_open_questions::index_only(&state, &key.0, &key.1);
-        if let Ok(mut flying) = in_flight().lock() {
-            flying.remove(&key);
-        }
-    });
+    let (lock, wake) = &**index_worker_queue();
+    if let Ok(mut queue) = lock.lock() {
+        queue.push_back((state.clone(), key.0, key.1));
+        wake.notify_one();
+    } else if let Ok(mut flying) = in_flight().lock() {
+        flying.remove(&key);
+    }
 }
 
 /// The largest reply read back for one resource; a bigger one is not a form someone wrote.
@@ -921,33 +1217,37 @@ pub(crate) fn wait_for_index_for_test(project_id: &str, session_id: &str) {
 /// coordinator every ten seconds. It read each thread's whole record and asked for its index row
 /// one by one (1,972 threads on the profiled Mac), and started a read for every thread whose
 /// session is gone, which `index_only` drops without writing the index, so those were started
-/// again every sweep. One query now lists the threads with no index whose session still exists.
+/// again every sweep.
+/// CDXC:SessionChat 2026-12-27 WHY: the one query that replaced it still read the wide row of every
+/// thread for its key, 300 MB a minute with 40 working agents (issue #2587), to find nothing nearly
+/// always. Both lists now come from memory, and only a thread without an index is looked up.
 pub(crate) fn backfill_threads(
     state: &AppState,
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
 ) {
-    let Ok(mut statement) = db.prepare_cached(
-        "SELECT t.projectId, t.sessionId FROM coordinator_threads t \
-         WHERE t.coordinatorProjectId = ?1 AND t.coordinatorSessionId = ?2 \
-         AND NOT EXISTS (SELECT 1 FROM session_chat_resources r WHERE r.projectId = t.projectId AND r.sessionId = t.sessionId) \
-         AND EXISTS (SELECT 1 FROM sessions s WHERE s.projectId = t.projectId AND s.sessionId = t.sessionId) \
-         ORDER BY t.createdAt",
-    ) else {
+    let coordinator = (project_id.to_string(), session_id.to_string());
+    let Ok(threads) = crate::coordinators::list_thread_keys_for(db, &coordinator) else {
         return;
     };
-    let Ok(threads) = statement
-        .query_map(rusqlite::params![project_id, session_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
-    else {
-        return;
-    };
+    let indexed = kept::<KeptPages>(db);
     for (thread_project_id, thread_session_id) in threads {
-        start_index(state, &thread_project_id, &thread_session_id);
+        let key = (thread_project_id, thread_session_id);
+        let has_index = match &indexed {
+            Some(indexed) => indexed.0.contains_key(&key),
+            None => has_row(db, &key.0, &key.1),
+        };
+        if !has_index && session_exists(db, &key.0, &key.1) {
+            start_index(state, &key.0, &key.1);
+        }
     }
+}
+
+fn session_exists(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> bool {
+    db.prepare_cached("SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
+        .and_then(|mut statement| statement.exists([project_id, session_id]))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -1147,6 +1447,58 @@ mod tests {
         assert_eq!(next()[0]["thread"]["sessionId"], "late-source");
         unlink_thread(&db, "worker", "late-source").unwrap();
         assert!(next().is_empty());
+    }
+
+    #[test]
+    fn a_linked_page_stored_without_an_address_is_sent_with_its_covers() {
+        let (_temp, db) = database();
+        let mut cover = entry("cover", "page", "waiting", 1);
+        cover.linked_from = Some("published".into());
+        cover.url = Some("http://127.0.0.1:58744/visual/cover".into());
+        let mut section = entry("section", "page", "waiting", 2);
+        section.linked_from = Some("cover".into());
+        section.url = None;
+        write_entries(&db, "asleep", "linked", &[cover, section]).unwrap();
+        let sent = frame_index(&db, "asleep", "linked");
+        assert_eq!(sent[1]["url"], "http://127.0.0.1:58744/visual/section");
+    }
+
+    /// The open of a page that left the newest 80 is kept for as long as the Inbox lists the page.
+    #[test]
+    fn a_status_page_waits_until_it_is_settled_however_old_it_is() {
+        let (_temp, db) = database();
+        let mut old = entry("Old-Status", "page", "waiting", 1);
+        old.linked_from = Some("published".into());
+        old.awaits_seen = true;
+        let mut asks = entry("asks", "page", "waiting", 2);
+        asks.untagged_questions = true;
+        let mut read = entry("read", "page", "answered", 3);
+        read.awaits_seen = true;
+        write_entries(&db, "statuses", "own", &[old, asks, read]).unwrap();
+        assert_eq!(
+            waiting_status_page_ids(&db, "statuses", "own"),
+            HashSet::from(["old-status".to_string()])
+        );
+    }
+
+    #[test]
+    fn only_a_stored_page_whose_files_are_gone_leaves_the_list() {
+        let root = tempfile::tempdir().unwrap();
+        let gone = "0123456789abcdef0123456789abcdef";
+        let list = || {
+            let mut stored = entry(gone, "page", "waiting", 1);
+            stored.linked_from = Some("published".into());
+            // One a reply holds may live on another computer.
+            let pasted = entry(gone, "page", "waiting", 1);
+            vec![stored, pasted]
+        };
+        let mut entries = list();
+        repair_linked_pages(root.path(), &mut entries);
+        assert_eq!(entries[0].status, "waiting", "no pages folder at all");
+        std::fs::create_dir_all(root.path().join("visual-pages")).unwrap();
+        repair_linked_pages(root.path(), &mut entries);
+        assert_eq!(entries[0].status, "withdrawn");
+        assert_eq!(entries[1].status, "waiting");
     }
 
     #[test]
@@ -1367,6 +1719,9 @@ mod tests {
         let v2 = crate::session_chat_queue::bump_inbox_version("p-test", "s-test");
         let v3 = crate::session_chat_queue::bump_inbox_version("p-test", "s-test");
         assert!(v2 > v1 && v3 > v2);
+        // And a later gxserver run starts ahead of every version this one can reach, so a client
+        // that kept a sleeping chat never takes the new run's Inbox for an old one.
+        assert!(v1 > 1_700_000_000_000);
 
         // Forgetting restores waiting state (for Mark as unread on seen-only pages).
         forget_page_answered_immediately(page_id);

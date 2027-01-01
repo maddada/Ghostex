@@ -255,22 +255,24 @@ impl GpuiGbotSettingsModalWindow {
 
     fn render_approval(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let items: Vec<ModalSegmentedItem> = GBOT_APPROVALS
+        let choices = self.draft.approval_choices();
+        let items: Vec<ModalSegmentedItem> = choices
             .iter()
-            .map(|(_, label, _)| ModalSegmentedItem { icon: None, label })
+            .map(|(_, label)| ModalSegmentedItem { icon: None, label })
             .collect();
-        let selected = GBOT_APPROVALS
+        let selected = choices
             .iter()
-            .position(|(id, _, _)| *id == self.draft.approval)
+            .position(|(id, _)| *id == self.draft.approval)
             .unwrap_or(0);
+        let picked = choices[selected].0;
         let control = modal_segmented_control(
             &self.kit,
             "gbot-settings-approval",
             &items,
             selected,
-            |this: &mut Self, index, _window, cx| {
+            move |this: &mut Self, index, _window, cx| {
                 if !this.saving {
-                    this.draft.approval = GBOT_APPROVALS[index].0.to_string();
+                    this.draft.approval = choices[index].0.to_string();
                     cx.notify();
                 }
             },
@@ -278,7 +280,9 @@ impl GpuiGbotSettingsModalWindow {
         );
         let agent = &self.draft.agent_id;
         let hint = gbot_approval_hint(
-            GBOT_APPROVALS[selected].0,
+            picked,
+            self.draft.followed_level.as_deref(),
+            self.draft.runs_elsewhere,
             &self.agent_name(),
             self.screen_held_agents.contains(agent),
             self.skips_asking_agents.contains(agent),

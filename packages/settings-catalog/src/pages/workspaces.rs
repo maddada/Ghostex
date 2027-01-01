@@ -55,7 +55,7 @@ pub(crate) fn workspaces() -> Section {
             row(
                 "workspaceHomeMachine",
                 "Workspace computer",
-                "Which computer owns this workspace's agent instructions, Claude accounts and claude.ai connectors (no multi-PC sync).",
+                "Which computer owns this workspace's agent instructions, Claude and Codex accounts and claude.ai connectors (no multi-PC sync).",
             ),
             row(
                 "workspaceAgentInstructions",
@@ -71,6 +71,11 @@ pub(crate) fn workspaces() -> Section {
                 "workspaceClaudeConnectors",
                 "claude.ai connectors",
                 "Slack, Linear and other apps seen on claude.ai per Claude account, with one-click setup in that account's isolated Browser profile.",
+            ),
+            row(
+                "workspaceCodexAccount",
+                "Codex accounts",
+                "Which of your Codex accounts agents in this workspace's projects use, including automatic rotation and usage-limit switches.",
             ),
             row(
                 "workspaceShowSpaces",

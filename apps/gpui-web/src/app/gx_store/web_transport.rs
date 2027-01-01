@@ -209,6 +209,11 @@ pub(crate) async fn bootstrap() -> Result<GxserverEndpoint, String> {
         super::computer_icons::set_local_picked_short_name(
             answer.get("shortName").and_then(Value::as_str),
         );
+        super::computer_icons::note_serving_computer_icon(answer);
+        crate::host_name::set_served_system_logo(
+            answer.get("logo").and_then(Value::as_str),
+            answer.get("platform").and_then(Value::as_str),
+        );
     }
     // The built-in features on for this computer; an older `ghostex web` sends none (all off).
     crate::app::read_aloud::set_computer_features(

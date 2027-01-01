@@ -133,6 +133,9 @@ pub(crate) struct DisclosureMotions {
     /// A disclosure opened by a reader scrolled up, whose end is scrolled into view as it grows
     /// (`disclosure_anchor.rs`, `disclosure_reveal.rs`).
     pub(super) reveal: Option<Reveal>,
+    /// The moment every motion is drawn at while the transcript lays out twice in one frame
+    /// (reply_folds.rs): both passes get the same heights.
+    clock: Option<Instant>,
     /// Which folds were drawn inside which, so closing one closes its insides (gx-chat-core
     /// `transcript/fold_nesting.rs`, where the user's decision is).
     pub(super) nesting: ghostex_gx_chat_core::transcript::fold_nesting::FoldNesting,
@@ -229,6 +232,16 @@ impl DisclosureMotions {
         self.frame(key)
     }
 
+    /// What is drawn next is how the disclosures stand, not a change from how they were drawn
+    /// before: the chat was out of sight in between. A pause of following stays, for the next
+    /// frame ends it with nothing moving (disclosure_anchor.rs).
+    pub(super) fn forget_drawn(&mut self) {
+        self.live.clear();
+        self.observed.clear();
+        self.motions.clear();
+        self.awaiting = None;
+    }
+
     /// True while any disclosure still needs frames.
     ///
     /// CDXC:SessionChat 2026-11-19 WHY:
@@ -268,7 +281,10 @@ impl DisclosureMotions {
     pub(super) fn frame(&mut self, key: &str) -> Option<FoldFrame> {
         let motion = self.motions.get(key)?;
         let metrics = &*METRICS;
-        let elapsed = motion.elapsed_ms();
+        let elapsed = match self.clock {
+            Some(at) => at.saturating_duration_since(motion.started).as_secs_f32() * 1000.0,
+            None => motion.elapsed_ms(),
+        };
         let end = motion.span_ms();
         let frame = match motion.kind {
             FoldMotionKind::Fold => {
@@ -349,6 +365,19 @@ impl DisclosureMotions {
         self.observed.retain(|key, _| !key.starts_with(prefix));
         self.motions.retain(|key, _| !key.starts_with(prefix));
         self.heights.retain(|key, _| !key.starts_with(prefix));
+    }
+
+    /// Sets or releases `clock`.
+    pub(super) fn hold_clock(&mut self, at: Option<Instant>) {
+        self.clock = at;
+    }
+
+    /// Records how a disclosure stood on screen before it had a line of its own, so its next draw
+    /// moves from there. One that is moving keeps its motion.
+    pub(super) fn drawn_as(&mut self, key: &str, open: bool) {
+        if !self.motions.contains_key(key) {
+            self.observed.insert(key.to_string(), open);
+        }
     }
 
     /// Forget one disclosure so its next draw starts settled in its current state.

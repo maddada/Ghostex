@@ -15,6 +15,8 @@ use gpui::{
 use gpui_component::{ElementExt as _, h_flex};
 use serde_json::json;
 
+use ghostex_gx_core::CoordinatorBadgeTone;
+
 /*
 CDXC:Sidebar 2026-11-21 DECISION:
 User: the sidebar's gaps, buttons and text like another app's sidebar (spacing and sizes only).
@@ -40,12 +42,16 @@ pub(super) const SECTION_HEADING_GAP_BELOW: f32 = 2.0;
 /// Above a heading under another section, open or folded.
 pub(super) const SECTION_GAP_ABOVE: f32 = 6.0;
 
-/// A section's heading text: its id in sentence case ("pinned" → "Pinned"), except No project's
-/// "sessions" section which reads "Chats" (2026-11-24 Main Hub Part 2 option A, moved with the
-/// chats to No project on 2026-11-27, Q5260 C).
-pub(super) fn section_heading_title(id: &str, is_no_project: bool) -> String {
-    if is_no_project && id == "sessions" {
+/// A section's heading text: its id in sentence case ("pinned" → "Pinned"), except the "sessions" of a
+/// chat's own line, which reads "Chats". The list of the chats without a project is called Chats
+/// itself (CDXC:Projects 2026-12-28 in gx-core selectors.rs), so its sections read like a project's.
+pub(super) fn section_heading_title(id: &str, own_line: bool) -> String {
+    if own_line && id == "sessions" {
         return "Chats".to_string();
+    }
+    // What a chat's own line has beside a project's sections (gx-core `sidebar_view/lanes.rs`).
+    if id == "threads" {
+        return ghostex_i18n::tr("Threads").to_string();
     }
     let mut chars = id.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -67,16 +73,26 @@ impl GhostexGpuiApp {
         let key = format!("{}-{}", group.group_id, section.id);
         let hovered = self.native_sidebar.hovered_section.as_ref() == Some(&key);
         let drop_target = self.native_sidebar_section_drop_target(&group.group_id, &section.id);
+        // What folds a coordinator's threads away has the badge its row has among the chats.
+        let crew = (section.id == "threads" && section.collapsed)
+            .then(|| group.lane.as_ref()?.lead.as_ref())
+            .flatten()
+            .map(|lead| lead.nesting.coordinator_badge())
+            .filter(|badge| badge.tone != CoordinatorBadgeTone::Idle && badge.count > 0);
+        let not_in_crew =
+            |tone: CoordinatorBadgeTone| crew.as_ref().is_none_or(|badge| badge.tone != tone);
+        let working = section.working_count > 0 && not_in_crew(CoordinatorBadgeTone::Working);
+        let approval = section.approval_count > 0 && not_in_crew(CoordinatorBadgeTone::Approval);
         // CDXC:Sidebar 2026-09-19 DECISION:
         // User: the working, attention and question dots next to a section title show only while that section is collapsed, not always; an expanded section already shows the state on its rows.
         // CDXC:Sidebar 2026-11-24 DECISION:
         // User: multiple status dots always overlap like a coordinator row's stack (`status::folded_status_indicator`), never side by side with a gap; on section headers they sit at the far right in place of the count, and hovering swaps them for the count.
         let has_status_dots = section.collapsed
-            && (section.working_count > 0
+            && (working
                 || section.attention_count > 0
                 || section.background_work_count > 0
                 || section.question_count > 0
-                || section.approval_count > 0);
+                || approval);
         let dot_ring = if drop_target {
             titlebar_background().blend(rgb(0x60a5fa).opacity(0.18).into())
         } else {
@@ -96,7 +112,7 @@ impl GhostexGpuiApp {
         let owner = super::menus::MenuOwner::default();
         let menu_owner = owner.clone();
         let stop_key = format!("section:{key}");
-        let title = section_heading_title(&section.id, group.is_no_project);
+        let title = section_heading_title(&section.id, group.lane.is_some());
         h_flex()
             .id(format!("native-sidebar-section-{key}"))
             .on_prepaint(super::menus::record_menu_owner(&owner))
@@ -141,21 +157,31 @@ impl GhostexGpuiApp {
                 active_ring
             })
             .child(div().flex_1())
-            .when(section.collapsed, |row| {
-                if has_status_dots && !hovered {
-                    row.child(super::status::folded_status_indicator(
-                        section.working_count > 0,
-                        section.attention_count > 0,
-                        section.background_work_count > 0,
-                        section.question_count > 0,
-                        section.approval_count > 0,
-                        scale,
-                        dot_ring,
-                    ))
-                } else {
-                    row.child(super::sessions::section_count_label(section.count, scale))
-                }
+            .when_some(crew.as_ref(), |row, badge| {
+                row.child(super::threads::crew_badge(
+                    u64::from(badge.count),
+                    super::threads::crew_tint(badge.tone, appearance),
+                    appearance,
+                ))
             })
+            .when(
+                section.collapsed && (crew.is_none() || has_status_dots),
+                |row| {
+                    if has_status_dots && !hovered {
+                        row.child(super::status::folded_status_indicator(
+                            working,
+                            section.attention_count > 0,
+                            section.background_work_count > 0,
+                            section.question_count > 0,
+                            approval,
+                            scale,
+                            dot_ring,
+                        ))
+                    } else {
+                        row.child(super::sessions::section_count_label(section.count, scale))
+                    }
+                },
+            )
             .on_hover(cx.listener(move |app, hovered, _, cx| {
                 if *hovered {
                     app.native_sidebar.hovered_section = Some(key.clone());
@@ -201,9 +227,14 @@ impl GhostexGpuiApp {
     }
 }
 
-/// The accent a section heading (or a group header, `project_header.rs`) takes while a dragged
-/// session would land in it.
+/// The blue of what a drop would land in.
+pub(super) fn drop_tint() -> gpui::Hsla {
+    gpui::Hsla::from(rgb(0x60a5fa)).opacity(0.18)
+}
+
+/// The accent a section heading or a Space's button takes while a dragged session would land in it.
+/// A project's header is tinted over the sidebar instead (drop_lines.rs).
 pub(super) fn section_drop_highlight<E: Styled>(row: E, _scale: f32) -> E {
-    row.bg(rgb(0x60a5fa).opacity(0.18))
+    row.bg(drop_tint())
         .text_color(chrome_color(0xd8d8d8, 0x292929).opacity(0.9))
 }

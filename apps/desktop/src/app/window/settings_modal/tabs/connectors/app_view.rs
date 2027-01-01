@@ -71,7 +71,11 @@ impl ConnectorsTab {
             let share = settings_button(
                 p,
                 SharedString::from(format!("connectors-share-{workspace_id}-{service}")),
-                "Share with all agents",
+                if service == "slack" {
+                    "Set up"
+                } else {
+                    "Share with all agents"
+                },
                 None,
                 ButtonVariant::Primary,
                 !self.rpc_available(cx),
@@ -88,10 +92,20 @@ impl ConnectorsTab {
                 None,
                 vec![settings_list_item_wrapped(
                     p,
-                    format!("Share {name} with all agents"),
-                    detail(format!(
-                        "Sign in once and every agent gets it. Agents that have their own {name} keep it too."
-                    )),
+                    if service == "slack" {
+                        "Slack for this workspace".to_string()
+                    } else {
+                        ghostex_i18n::tr_args("Share {name} with all agents", &[("name", &name)])
+                    },
+                    detail(if service == "slack" {
+                        "Sign in your Claude accounts, or connect it for every agent through Composio."
+                            .to_string()
+                    } else {
+                        ghostex_i18n::tr_args(
+                            "Sign in once and every agent gets it. Agents that have their own {name} keep it too.",
+                            &[("name", &name)],
+                        )
+                    }),
                     Some(share),
                 )],
             ) {
@@ -118,6 +132,9 @@ impl ConnectorsTab {
         }
         if in_hub && let Some(section) = self.shared_how_section(p, workspace_id, &row, cx) {
             sections.push(("app-how".to_string(), section));
+        }
+        if in_hub && let Some(read) = self.connectors_workspace(workspace_id) {
+            sections.extend(self.service_rules_sections(p, &read, service, cx));
         }
         let copies = self.own_copy_rows(
             p,
@@ -302,7 +319,8 @@ impl ConnectorsTab {
                 text(&found, "address")
             };
             if flag(&found, "secretsInline") {
-                line.push_str(" · a key is written in this file");
+                line.push_str(" · ");
+                line.push_str(ghostex_i18n::tr("a key is written in this file"));
             }
             let share = found
                 .get("moveToHub")
@@ -363,7 +381,10 @@ impl ConnectorsTab {
                 store.toast(
                     "error",
                     "Sign in to Composio first",
-                    &format!("Then share {service} from its page in Connectors."),
+                    &ghostex_i18n::tr_args(
+                        "Then share {service} from its page in Connectors.",
+                        &[("service", &service)],
+                    ),
                     cx,
                 )
             });

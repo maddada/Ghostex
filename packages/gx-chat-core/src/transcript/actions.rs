@@ -181,10 +181,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
     // the same view (`view_sync.rs`).
     if matches!(
         action.kind,
-        ActionKind::ToggleSummary
-            | ActionKind::SetVerbose
-            | ActionKind::SetDetailLevel
-            | ActionKind::SetQuietView
+        ActionKind::ToggleSummary | ActionKind::SetVerbose | ActionKind::SetDetailLevel
     ) {
         let sync = crate::transcript::view_sync::picked(state, context, &effects);
         effects.extend(sync);
@@ -204,7 +201,7 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
         // `Event::StorageWritten`), so a refused write leaves the transcript as it was.
         // Turning Summary off goes to Normal (transcript/view_level.rs has the user's words).
         ActionKind::ToggleSummary => {
-            let next = if state.transcript_view.summary_mode {
+            let next = if view_level::is_summary(&state.transcript_view) {
                 view_level::NORMAL
             } else {
                 view_level::SUMMARY
@@ -226,10 +223,6 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
         ActionKind::SetDetailLevel => {
             let level = view_level::parse(&text(action, "level"));
             set_view_level(state, level)
-        }
-        ActionKind::SetQuietView => {
-            let on = param(action, "on").and_then(Value::as_bool);
-            crate::transcript::quiet_view::set(state, on)
         }
         ActionKind::LoadWork => load_work(state, action),
         ActionKind::RewindOpen => {
@@ -353,6 +346,15 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
             if let Some(id) = crate::transcript::item_references::parse_page_href(&href) {
                 return crate::transcript::item_references::open_page(state, &id);
             }
+            // A project, also on another computer: the host shows it in the sidebar there.
+            if let Some((server_id, project_id)) =
+                crate::transcript::item_references::parse_project_href(&href)
+            {
+                return vec![Effect::HostAction {
+                    action: "openProject".to_string(),
+                    params: Box::new(json!({ "serverId": server_id, "projectId": project_id })),
+                }];
+            }
             // One of the user's earlier messages (`message_numbers.rs`): scrolls to it when it is
             // in the loaded part of this chat.
             if let Some(reference) = href
@@ -374,6 +376,7 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
                     effects.push(Effect::Open(OpenTarget::Url {
                         url,
                         external: param(action, "external").and_then(Value::as_bool) == Some(true),
+                        step: None,
                     }));
                     effects
                 }

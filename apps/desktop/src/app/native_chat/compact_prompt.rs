@@ -139,11 +139,7 @@ impl NativeChatView {
         let s = p.scale;
         let title = text(offer, "title");
         let detail = text(offer, "detail");
-        let compact_hint = if super::keyboard::chat_mac_keys() {
-            "⌥↵"
-        } else {
-            "Alt+↵"
-        };
+        let compact_hint = super::keyboard::chat_chord_label("alt+enter");
         let look = ToneLook {
             hue: tone_look("info", p).hue,
             icon: "titlebar/arrows-diagonal-minimize.svg".to_string(),

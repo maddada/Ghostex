@@ -226,12 +226,23 @@ pub(crate) fn discover_commandcode_session_for_session(
         .iter()
         .filter_map(|(row, ..)| row.get("zmxName")?.as_str().map(str::to_string))
         .collect();
-    // Without the other sessions' processes nobody can say what they could have begun: bind nothing.
-    let processes = crate::zmx::read_cached_zmx_session_process_identities(
-        &names,
-        &crate::resume_lookup::home_dir(),
-    )
-    .ok()?;
+    // Without a fresh read of the other sessions' processes nobody can say what they could have
+    // begun: bind nothing. Avoid the cached probe here because an existing rival daemon can appear
+    // in a stale snapshot without its newly spawned Command Code child and falsely rule it out.
+    let home_dir = crate::resume_lookup::home_dir();
+    let processes = match names.as_slice() {
+        [] => std::collections::HashMap::new(),
+        [only] => {
+            let mut map = std::collections::HashMap::new();
+            if let Some(identity) =
+                crate::zmx::read_proven_zmx_session_process_identity(only, &home_dir).ok()?
+            {
+                map.insert(only.clone(), identity);
+            }
+            map
+        }
+        many => crate::zmx::read_zmx_session_process_identities(many, &home_dir).ok()?,
+    };
     let peers: Vec<Peer> = rivals
         .iter()
         .filter_map(|(row, created_ms, bound, is_commandcode_row)| {

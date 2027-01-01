@@ -50,8 +50,8 @@ fn sidebar_section(
             cx,
         ));
     }
-    // Sidebar width on double-click, Animations and Close side panel with its last tab are on Size &
-    // Zoom and Window & Layout since CDXC:Settings 2026-11-19 (the settings catalog's general/theme.rs).
+    // Sidebar width on double-click, Animations and Close side panel with its last tab are in
+    // General's Power User Flags (CDXC:Settings 2026-12-28 in the settings catalog's layout.rs).
     // CDXC:Settings 2026-10-29 DECISION (cleanup Q14): the old tab strip's Hide New Terminal and
     // Hide New Browser Tab rows are gone with it.
     // The Project sidebar's own.

@@ -3,8 +3,15 @@
 #[cfg(target_os = "windows")]
 use std::path::Path;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+#[cfg(target_os = "windows")]
+use crate::app::helpers::project::add_project_dialog::*;
+use crate::app::helpers::remote::config::*;
+use crate::app_icon;
+use crate::shared_settings;
+use crate::support_logs;
+#[cfg(target_os = "windows")]
+use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_set_app_icon_message(
@@ -208,7 +215,7 @@ impl GhostexGpuiApp {
                     Ok(path) => path,
                     Err(message) => {
                         let _ = this.update(cx, |this, cx| {
-                            this.dispatch_gpui_app_modal_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Could not use that project folder",
                                 &message,

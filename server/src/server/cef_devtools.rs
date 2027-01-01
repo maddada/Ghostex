@@ -379,6 +379,7 @@ pub(crate) async fn handle_cef_devtools_pages(
 
 /// `GET /api/cefDevtools/page/<id>`: one DevTools session with that page. A session's own token
 /// reaches only its project's Browser tabs and the browser tools' commands (cef_devtools_scope.rs).
+#[crate::one_copy]
 pub(crate) async fn handle_cef_devtools_page(
     State(state): State<Arc<AppState>>,
     Path(page_id): Path<String>,

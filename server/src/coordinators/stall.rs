@@ -1,7 +1,7 @@
 //! A working agent session that has gone quiet: no new transcript row (its own, or one of its
 //! subagents', see subagent_output.rs) and no change on its screen
 //! for a long stretch. One `StallWatch` per working session keeps its output clock. The coordinator
-//! supervisor (server/coordinator_runtime.rs) owns its threads' watches: at 8 minutes it nudges the
+//! supervisor (server/coordinator_runtime/) owns its threads' watches: at 8 minutes it nudges the
 //! thread and reports to its coordinator, it reports again every 8 minutes until the thread moves,
 //! and 8 minutes after the nudge the thread counts as stuck. The sidebar-wide watch
 //! (server/session_stall_runtime.rs) owns every other agent session, which counts as stuck at 8
@@ -16,6 +16,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
@@ -190,7 +191,10 @@ impl StallWatch {
             *self = Self::new(now);
         }
         self.run = Some(run);
-        if crate::network_status::session_offline(session) || super::task_wait::active(session) {
+        if crate::network_status::session_offline(session)
+            || super::task_wait::active(session)
+            || crate::owner_asks::waits_for_user(session)
+        {
             self.hold(now);
             return None;
         }
@@ -359,6 +363,14 @@ pub struct StuckChanges {
     pub cleared: Vec<SessionKey>,
 }
 
+static STUCK_SESSIONS_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic generation bumped only when the stuck-session set or any stuck timestamp
+/// (`session_stuck_since`) changes.
+pub fn stuck_sessions_generation() -> u64 {
+    STUCK_SESSIONS_GEN.load(Ordering::Acquire)
+}
+
 /// Replaces an owner's output clocks with its latest reading.
 pub fn replace_session_quiet(
     owner: QuietOwner,
@@ -367,19 +379,46 @@ pub fn replace_session_quiet(
     let Ok(mut maps) = quiet_maps().lock() else {
         return StuckChanges::default();
     };
-    let stuck_keys = |map: &HashMap<SessionKey, SessionQuiet>| {
+    let stuck_entries = |map: &HashMap<SessionKey, SessionQuiet>| {
         map.iter()
             .filter(|(_, quiet)| quiet.stuck)
-            .map(|(key, _)| key.clone())
-            .collect::<HashSet<_>>()
+            .map(|(key, quiet)| (key.clone(), quiet.quiet_since))
+            .collect::<HashMap<_, _>>()
     };
-    let before = maps.get(&owner).map(stuck_keys).unwrap_or_default();
-    let after = stuck_keys(&quiet);
+    let before_entries = maps.get(&owner).map(stuck_entries).unwrap_or_default();
+    let after_entries = stuck_entries(&quiet);
+    let stuck_changed = before_entries != after_entries;
+    let before: HashSet<SessionKey> = before_entries.into_keys().collect();
+    let after: HashSet<SessionKey> = after_entries.into_keys().collect();
     maps.insert(owner, quiet);
+    if stuck_changed {
+        STUCK_SESSIONS_GEN.fetch_add(1, Ordering::Release);
+    }
     StuckChanges {
         became_stuck: after.difference(&before).cloned().collect(),
         cleared: before.difference(&after).cloned().collect(),
     }
+}
+
+#[cfg(test)]
+pub(crate) fn set_session_quiet_for_test(
+    owner: QuietOwner,
+    key: SessionKey,
+    quiet: Option<SessionQuiet>,
+) {
+    let Ok(mut maps) = quiet_maps().lock() else {
+        return;
+    };
+    let map = maps.entry(owner).or_default();
+    match quiet {
+        Some(value) => {
+            map.insert(key, value);
+        }
+        None => {
+            map.remove(&key);
+        }
+    }
+    STUCK_SESSIONS_GEN.fetch_add(1, Ordering::Release);
 }
 
 /// The latest output clock of a working session, whoever keeps it.
@@ -403,6 +442,30 @@ pub fn watched_as_thread(project_id: &str, session_id: &str) -> bool {
                 .map(|map| map.contains_key(&key))
         })
         .unwrap_or(false)
+}
+
+/// Since when a coordinator's thread is stuck by its supervisor's watch. A session Ghostex's restarts
+/// gave up on (`QuietOwner::Heal`) is not one: that has told the user itself.
+pub(super) fn thread_stuck_since(project_id: &str, session_id: &str) -> Option<i64> {
+    let key = (project_id.to_string(), session_id.to_string());
+    let maps = quiet_maps().lock().ok()?;
+    let quiet_of = |owner| {
+        maps.get(&owner)
+            .and_then(|map| map.get(&key))
+            .filter(|quiet| quiet.stuck)
+    };
+    if quiet_of(QuietOwner::Heal).is_some() {
+        return None;
+    }
+    quiet_of(QuietOwner::Threads).map(|quiet| quiet.quiet_since)
+}
+
+pub(super) fn any_session_stuck() -> bool {
+    quiet_maps().lock().is_ok_and(|maps| {
+        maps.values()
+            .flat_map(HashMap::values)
+            .any(|quiet| quiet.stuck)
+    })
 }
 
 /// Since when a stuck session has shown no output; `None` while it is not stuck.
@@ -471,21 +534,25 @@ fn transcript_activity_at(
     transcript_activity(session, path).0
 }
 
-/// BLOCKING. `transcript_activity_at`, and the newest row the agent wrote itself (not Ghostex's
-/// nudge).
+/// BLOCKING (disk-only). `transcript_activity_at`, and the newest row the agent wrote itself (not
+/// Ghostex's nudge).
 fn transcript_activity(
     session: &Value,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> (Option<i64>, Option<i64>) {
-    let Some(agent) = super::delivery::resolve_thread_transcript(session, path) else {
+    let Some(agent) = super::delivery::resolve_thread_transcript_local(session, path) else {
         return (None, None);
     };
     let Some(path) = path.file() else {
         return (None, None);
     };
-    let page =
-        crate::session_chat_tail::read_session_chat_tail_page(agent, path, QUIET_TAIL_ROWS, None)
-            .ok();
+    let page = crate::session_chat_tail::read_session_chat_tail_page_local(
+        agent,
+        path,
+        QUIET_TAIL_ROWS,
+        None,
+    )
+    .ok();
     let messages: &[SessionChatMessage] = match page.as_deref() {
         Some(SessionChatTailPage::Page { messages, .. }) => messages.as_slice(),
         _ => &[],
@@ -667,16 +734,16 @@ fn moved_after(messages: &[SessionChatMessage], since: i64) -> bool {
         .any(|at| at > since)
 }
 
-/// BLOCKING. The newest rows of the thread's transcript, empty when it cannot be read.
+/// BLOCKING (disk-only). The newest rows of the thread's transcript, empty when it cannot be read.
 fn transcript_tail(
     session: &Value,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> Vec<SessionChatMessage> {
-    let agent = super::delivery::resolve_thread_transcript(session, path);
+    let agent = super::delivery::resolve_thread_transcript_local(session, path);
     agent
         .zip(path.file())
         .and_then(|(agent, path)| {
-            crate::session_chat_tail::read_session_chat_tail_page(
+            crate::session_chat_tail::read_session_chat_tail_page_local(
                 agent,
                 path,
                 LAST_ROW_TAIL_ROWS,
@@ -720,7 +787,7 @@ pub(super) fn describe_row(message: &SessionChatMessage) -> Option<String> {
             }
         }),
         SessionChatBlock::Text { text } => first_line(text).map(|line| format!("It wrote: {line}")),
-        SessionChatBlock::ImageRef { .. } => None,
+        SessionChatBlock::ImageRef { .. } | SessionChatBlock::SoundRef { .. } => None,
     })?;
     let mut line = line
         .chars()

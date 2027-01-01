@@ -108,6 +108,7 @@ pub(crate) fn add_create_project_path(
     state: &AppState,
     db: &Connection,
     repository: &DomainRepository<'_>,
+    caller: &crate::security::Principal,
     params: &mut Map<String, Value>,
 ) -> Result<(), DomainStateError> {
     let named = params
@@ -127,7 +128,14 @@ pub(crate) fn add_create_project_path(
     let project = match repository.find_project_by_path(&path)? {
         Some(project) => project,
         None => {
-            let add = object_from_value(json!({ "path": path }));
+            let mut add = object_from_value(json!({ "path": path }));
+            // A worker's folder is no project of the user's (agents/worker_folders.rs).
+            if crate::agents::worker_folders::starts_worker(db, repository, caller, params) {
+                add.insert(
+                    "launchSettings".into(),
+                    json!({ crate::agents::worker_folders::ADDED_BY_AGENT_KEY: true }),
+                );
+            }
             let project = repository.add_project_path(&add)?;
             let project = crate::workspaces::place_added_project(repository, db, project, &add)?;
             if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {

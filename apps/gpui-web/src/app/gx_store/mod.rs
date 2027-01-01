@@ -1,18 +1,22 @@
 //! The Rust store (`ghostex-gx-core`) running in the browser. `host.rs` is this build's host: it owns the core, pumps the daemon's frames into it and installs the list. The symlinked files are the desktop's own executor files (`sidebar_snapshot.rs`, `sidebar_actions.rs`, `sidebar_modals.rs`, `terminal_lifecycle/`), which call gxserver only through `gx_rpc`; `sidebar_list.rs` and `diagnostics.rs` give them the desktop's names for the page's list and its (absent) record lines. The desktop files that drive its pane workspace are left out on purpose.
 // The desktop's executor files are compiled here for the paths a page takes; their remote-machine, board and pane paths stay unused.
 #![allow(dead_code, unused_imports)]
+mod chat_follow;
+pub(crate) mod chat_move;
+pub(crate) mod chat_places;
 mod client_document;
 pub(crate) mod client_presence;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
 mod computer_presence;
-mod coordinator_actions;
+pub(crate) mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
 mod default_agent;
 mod diagnostics;
 mod draft_arrivals;
+mod draft_send_move;
 /// Items of desktop store files the page does not compile whole (`extracted-items.txt`).
 #[allow(dead_code, unused_imports)]
 mod gx_store_lifted {
@@ -34,6 +38,8 @@ mod primary_launcher;
 mod project_docs;
 mod quick_access_data;
 mod quick_access_files;
+mod quick_access_search;
+mod row_work;
 mod rpc;
 mod rpc_types;
 mod runtime_facts;
@@ -71,6 +77,7 @@ mod sidebar_bulk;
 mod sidebar_clock;
 mod sidebar_close_confirm;
 pub(crate) use sidebar_close_confirm::close_confirm_mode;
+mod mute;
 mod sidebar_close_project;
 mod sidebar_drag;
 mod sidebar_drop_queue;
@@ -93,6 +100,7 @@ mod web_commands;
 pub(crate) mod web_transport;
 mod work_links;
 mod work_mode;
+mod worker_resort;
 mod workspace_groups;
 mod workspace_return;
 mod workspaces;
@@ -101,13 +109,20 @@ pub(crate) use cloud_boxes::{
     cloud_box_endpoint, cloud_box_request_target, cloud_box_send_target,
     resolve_remote_visual_page_url,
 };
+pub(crate) use computer_icons::computer_picked_short_name;
+pub(crate) use create::AskedFrom;
 pub(crate) use host::GxStoreHost;
-pub(crate) use inbox::InboxItemRef;
+pub(crate) use inbox::{
+    AS_WORDS, InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings,
+    can_sweep, done_words, inbox_answer_can_be_undone, inbox_chat_opened, merge_picks, offered,
+    queued_in, sweep_count, watch_inbox_page,
+};
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, write_agent_choices,
 };
 #[allow(unused_imports)]
+pub(crate) use quick_access_search::{QUICK_ACCESS_SEARCH_TYPES, why_unanswered};
 pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]
 pub(crate) use rpc_types::GxRpcError;

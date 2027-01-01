@@ -13,7 +13,7 @@
 //! 'Waiting for Hermes to finish updating', and the message is sent automatically once the update
 //! finishes (with a sensible timeout and a clear error if it never comes back)". Desktop and phone
 //! show the same waiting state.
-//! SEE-ALSO: host.rs `run` (the retry loop), pi_chat_channel.rs `agent_updating` (the report),
+//! SEE-ALSO: host/entry.rs `run` (the retry loop), pi_chat_channel.rs `agent_updating` (the report),
 //! session_chat_queue_runtime/scheduler.rs and wait_reason.rs (`WaitReason::AgentUpdating`),
 //! startup_error.rs (the card after the timeout).
 

@@ -15,7 +15,8 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 use super::{PanelAction, PanelColors, PanelSnapshot, VoicePanelWindow};
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 
 const ICON_WIDEN: &str = "titlebar/arrows-diagonal.svg";
 const ICON_SESSION: &str = "titlebar/terminal-2.svg";

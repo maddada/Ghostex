@@ -4,7 +4,7 @@
 //! CDXC:Notifications 2026-12-05 DECISION:
 //! User: "i sent a /compact then when it finished the thread gave me an attention (done) notification, let's not do this please". A `/compact`, manual or automatic, never raises the finished notice: the chat goes back to idle quietly, as it was before. A real turn that ends still notifies. The same holds for `/clear` and every other command that runs no model turn.
 //! WHY: a Native chat's hooks are dropped (agent_hooks/nested_agent.rs), so its host reports every turn end as `Stop`, which reads as a finished reply. Two signals cover it. gxserver marks the turn a Native `/compact` or `/clear` send starts, the way it marks its own idle compaction (agents/idle_compaction.rs); that covers every Native agent, hosts started before an update included, and keeps an unread reply unread. The Claude host also says when a command's turn ran no model reply (`noModelTurn`, from `num_turns: 0` on the turn's result), which covers `/context`, `/usage` and the rest without a list of names. A Terminal-based Claude chat's turns end through Claude Code's program-status reports, where program_status/command_turn.rs reads the transcript and adds the same `noModelTurn`.
-//! SEE-ALSO: server/src/acp/channel.rs `send`, server/src/acp/driver_claude.rs (the `result` arm), server/src/acp/host.rs `report_activity_with_error`, server/src/program_status/command_turn.rs.
+//! SEE-ALSO: server/src/acp/channel.rs `send`, server/src/acp/driver_claude/ (the `result` arm), server/src/acp/host/endpoint.rs `report_activity_with_error`, server/src/program_status/command_turn.rs.
 
 use serde_json::{Map, Value};
 

@@ -1,6 +1,18 @@
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::easy_connect_forward::*;
+use crate::app::helpers::remote::install::*;
+#[cfg(target_os = "linux")]
+use crate::app::helpers::remote::linux_credentials::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+#[cfg(windows)]
+use crate::app::helpers::remote::windows_client::*;
 use crate::app::hotkeys::*;
-use crate::*;
+use crate::app_icon;
+use crate::shared_settings;
+#[cfg(target_os = "windows")]
+use crate::windows_terminal_backend;
 
 /*
 CDXC:RemoteMachines 2026-11-08 WHY:
@@ -122,10 +134,32 @@ impl GhostexGpuiApp {
         let broadcast_changed = previous_settings_object
             .get(crate::app::screenshot_mode::SCREENSHOT_MODE_KEY)
             != settings_object.get(crate::app::screenshot_mode::SCREENSHOT_MODE_KEY);
-        let Ok(write_result) =
-            shared_settings::write_shared_sidebar_settings_object(settings_object)
-        else {
-            return;
+        let memory_only = crate::app::modals::settings_save::only_settings_window_memory_changed(
+            &previous_settings_object,
+            &settings_object,
+        );
+        let write_result = match shared_settings::write_shared_sidebar_settings_object(
+            settings_object,
+        ) {
+            Ok(write_result) => write_result,
+            Err(error) => {
+                crate::support_logs::append_always(
+                    crate::support_logs::GpuiSupportLog::HostLifecycle,
+                    "settingsSaveFailed",
+                    serde_json::json!({ "error": format!("{error:?}") }),
+                );
+                // The window already shows the new value: say it was not kept and show what is.
+                if !memory_only {
+                    self.dispatch_gpui_app_modal_toast(
+                        "error",
+                        ghostex_i18n::tr("Couldn't save the setting"),
+                        ghostex_i18n::tr("The old choice is back. Check that your disk isn't full, then try again."),
+                        cx,
+                    );
+                    self.refresh_gpui_window_settings_consumers(&previous_settings_snapshot, cx);
+                }
+                return;
+            }
         };
         if broadcast_turned_on {
             self.show_broadcast_mode_on_toast(cx);
@@ -137,20 +171,8 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if source == "settings:control" {
             let effective_native = |obj: &serde_json::Map<String, serde_json::Value>,
-                                    family: &str| match obj
-                .get("agentSessionMode")
-                .and_then(serde_json::Value::as_object)
-                .and_then(|map| map.get(family))
-                .and_then(serde_json::Value::as_str)
-            {
-                Some(v) => v.eq_ignore_ascii_case("non-cli"),
-                None => {
-                    obj.get("agentAcpMode")
-                        .and_then(serde_json::Value::as_object)
-                        .and_then(|map| map.get(family))
-                        .and_then(serde_json::Value::as_bool)
-                        == Some(true)
-                }
+                                    family: &str| {
+                ghostex_settings_catalog::agents_in_terminal::runs_native(obj, family) == Some(true)
             };
             for family in ghostex_settings_catalog::NATIVE_MODE_FAMILIES {
                 let prev = effective_native(&previous_settings_object, family);
@@ -332,6 +354,7 @@ impl GhostexGpuiApp {
         }
         // A machine that is turned off or removed gives up its Easy Connect forwarder too.
         gpui_stop_easy_connect_forwards_of_unsaved_machines(next_settings);
+        crate::app::remote_browser::close_passed_on_ports_of_unsaved_machines(next_settings);
     }
 
     pub(crate) fn handle_gpui_save_remote_machine_password_message(

@@ -3,17 +3,18 @@
 //! saved theme's Submit to Community themes (`communitySubmit`).
 //!
 //! gxserver owns the catalog, the downloads and their hash check, and applying (artwork included);
-//! this page lists what gxserver answers, draws the pictures it sends and asks it to apply or
-//! submit. A card the list sent without its picture (a first visit to a large catalog answers
-//! before every picture is downloaded; one list call carries at most 8 MB of them) asks for it with
-//! `communityPreview`.
+//! this page lists what gxserver answers, draws each theme from its settings (mini_window.rs) and
+//! asks gxserver to apply or submit. Only the cards on show ask for a small copy of their artwork
+//! (`communityThumbnail`), because the first ask downloads that artwork; a card is drawn in the
+//! theme's colours alone until it is there.
 //! SEE-ALSO: server/src/theme/ (the community ops), library.rs (the cards), submit.rs (the form).
 use super::super::super::store::{SettingsValues, store_gxserver_rpc};
 use super::ThemeTab;
+use super::mini_window::community_theme_values;
 use base64::Engine as _;
 use gpui::{Context, Image, ImageFormat};
 use serde_json::{Value, json};
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,13 +26,14 @@ const APPLY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long the settings must stay unchanged before the list is read again.
 const REREAD_SETTLE: Duration = Duration::from_millis(700);
 pub(super) const SUBMIT_TIMEOUT: Duration = Duration::from_secs(30);
-/// How many `communityPreview` calls run at once.
-const PREVIEWS_AT_ONCE: usize = 4;
+/// The first ask for a thumbnail downloads the artwork, for which gxserver takes up to two minutes.
+const THUMBNAIL_TIMEOUT: Duration = Duration::from_secs(130);
 
 /// One theme of the community catalog.
 #[derive(Clone)]
 pub(crate) struct CommunityTheme {
     pub(crate) id: String,
+    pub(crate) version: String,
     pub(crate) name: String,
     pub(crate) author: String,
     pub(crate) description: String,
@@ -40,10 +42,10 @@ pub(crate) struct CommunityTheme {
     pub(crate) dark: bool,
     /// gxserver's own answer: the settings show this theme now.
     pub(crate) applied: bool,
-    /// Its checked picture, when gxserver had one.
-    pub(crate) picture: Option<Arc<Image>>,
-    /// The tint it paints the window with, for a card without a picture.
-    pub(crate) tint: Option<String>,
+    /// Whether it comes with an artwork.
+    pub(crate) artwork: bool,
+    /// What the settings show with it applied, for its little window.
+    pub(crate) values: SettingsValues,
 }
 
 impl CommunityTheme {
@@ -62,25 +64,20 @@ impl CommunityTheme {
         }
         let credits = text("credits");
         let dark = text("mode") != "light";
-        let picture = raw
-            .get("previewBase64")
-            .and_then(Value::as_str)
-            .and_then(decode_picture);
-        let tint_key = if dark {
-            "customSidebarTitlebarBackgroundTintColor"
-        } else {
-            "customSidebarTitlebarLightBackgroundTintColor"
-        };
+        let artwork = raw.get("artwork").is_some_and(Value::is_object);
+        let changes = raw.get("changes").and_then(Value::as_object)?;
+        let values = community_theme_values(changes, dark, artwork);
         Some(Self {
             id,
+            version: text("version"),
             name,
             author: text("author"),
             description: text("description"),
             credits: (!credits.is_empty()).then_some(credits),
             dark,
             applied: raw.get("applied").and_then(Value::as_bool) == Some(true),
-            picture,
-            tint: raw["changes"][tint_key].as_str().map(str::to_string),
+            artwork,
+            values,
         })
     }
 }
@@ -110,11 +107,15 @@ pub(super) struct Community {
     read_against: Option<u64>,
     /// A re-read after a settings change is waiting for the changes to settle.
     reread_pending: bool,
-    /// Themes whose picture is still to be asked for, the ones asked for on this page (each once),
-    /// and how many calls are out.
-    preview_queue: VecDeque<String>,
-    preview_asked: HashSet<String>,
-    previews_out: usize,
+    /// The small copies of the artworks asked for on this page, by theme id and version.
+    thumbnails: HashMap<(String, String), Thumbnail>,
+}
+
+enum Thumbnail {
+    OnItsWay,
+    Ready(Arc<Image>),
+    /// It could not be had. Asked for again with a fresh list and when the tab is opened again.
+    Failed,
 }
 
 impl Community {
@@ -123,6 +124,20 @@ impl Community {
             CatalogState::Ready(themes) => themes,
             _ => &[],
         }
+    }
+
+    /// Whether the list has been read, or won't be: what is applied is known then.
+    pub(super) fn is_read(&self) -> bool {
+        !matches!(self.catalog, CatalogState::Idle | CatalogState::Loading)
+    }
+
+    pub(super) fn is_ready(&self) -> bool {
+        matches!(self.catalog, CatalogState::Ready(_))
+    }
+
+    pub(super) fn forget_failed_thumbnails(&mut self) {
+        self.thumbnails
+            .retain(|_, thumbnail| !matches!(thumbnail, Thumbnail::Failed));
     }
 
     /// The community theme the settings show now.
@@ -198,6 +213,7 @@ impl ThemeTab {
         }
         if refresh {
             self.community.refreshed = true;
+            self.community.forget_failed_thumbnails();
         }
         self.community.read_against = Some(fingerprint);
         // A re-read keeps the cards on screen while it runs.
@@ -208,27 +224,18 @@ impl ThemeTab {
         store_gxserver_rpc(
             &self.store,
             THEME_ENDPOINT,
-            json!({ "op": "communityList", "refresh": refresh, "inline": true }),
+            json!({ "op": "communityList", "refresh": refresh, "pictures": false }),
             LIST_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.community.catalog = match result {
                         Ok(answer) => {
-                            let mut themes: Vec<CommunityTheme> = answer["themes"]
+                            let themes = answer["themes"]
                                 .as_array()
                                 .map(|list| {
                                     list.iter().filter_map(CommunityTheme::from_json).collect()
                                 })
                                 .unwrap_or_default();
-                            // A re-read keeps the pictures this page already has.
-                            for theme in themes.iter_mut().filter(|theme| theme.picture.is_none()) {
-                                theme.picture = page
-                                    .community
-                                    .themes()
-                                    .iter()
-                                    .find(|old| old.id == theme.id)
-                                    .and_then(|old| old.picture.clone());
-                            }
                             CatalogState::Ready(themes)
                         }
                         Err(message) if message.contains("Unknown theme op") => {
@@ -236,7 +243,6 @@ impl ThemeTab {
                         }
                         Err(message) => CatalogState::Failed(short_line(&message)),
                     };
-                    page.queue_missing_previews(cx);
                     cx.notify();
                 });
             },
@@ -245,55 +251,43 @@ impl ThemeTab {
         cx.notify();
     }
 
-    /// Asks for the pictures the list came without, each theme once per page.
-    fn queue_missing_previews(&mut self, cx: &mut Context<Self>) {
-        let missing: Vec<String> = self
-            .community
-            .themes()
-            .iter()
-            .filter(|theme| theme.picture.is_none())
-            .map(|theme| theme.id.clone())
-            .collect();
-        for id in missing {
-            if self.community.preview_asked.insert(id.clone()) {
-                self.community.preview_queue.push_back(id);
-            }
-        }
-        self.ask_next_previews(cx);
-    }
-
-    fn ask_next_previews(&mut self, cx: &mut Context<Self>) {
-        while self.community.previews_out < PREVIEWS_AT_ONCE {
-            let Some(id) = self.community.preview_queue.pop_front() else {
-                return;
+    /// The small copy of the artwork of community theme `id` in `version`, for a card on show: asked
+    /// for the first time that card is drawn, `None` until it is here.
+    pub(super) fn community_thumbnail(
+        &mut self,
+        id: &str,
+        version: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<Image>> {
+        let key = (id.to_string(), version.to_string());
+        if let Some(known) = self.community.thumbnails.get(&key) {
+            return match known {
+                Thumbnail::Ready(picture) => Some(picture.clone()),
+                Thumbnail::OnItsWay | Thumbnail::Failed => None,
             };
-            self.community.previews_out += 1;
-            let this = cx.weak_entity();
-            store_gxserver_rpc(
-                &self.store,
-                THEME_ENDPOINT,
-                json!({ "op": "communityPreview", "theme": id, "inline": true }),
-                LIST_TIMEOUT,
-                move |result, cx| {
-                    let _ = this.update(cx, |page, cx| {
-                        page.community.previews_out -= 1;
-                        let picture = result.ok().and_then(|answer| {
-                            answer["bytesBase64"].as_str().and_then(decode_picture)
-                        });
-                        if let (Some(picture), CatalogState::Ready(themes)) =
-                            (picture, &mut page.community.catalog)
-                        {
-                            if let Some(theme) = themes.iter_mut().find(|theme| theme.id == id) {
-                                theme.picture = Some(picture);
-                            }
-                        }
-                        page.ask_next_previews(cx);
-                        cx.notify();
-                    });
-                },
-                cx,
-            );
         }
+        self.community
+            .thumbnails
+            .insert(key.clone(), Thumbnail::OnItsWay);
+        let this = cx.weak_entity();
+        store_gxserver_rpc(
+            &self.store,
+            THEME_ENDPOINT,
+            json!({ "op": "communityThumbnail", "theme": id }),
+            THUMBNAIL_TIMEOUT,
+            move |result, cx| {
+                let picture = result
+                    .ok()
+                    .and_then(|answer| answer["bytesBase64"].as_str().and_then(decode_picture));
+                let _ = this.update(cx, |page, cx| {
+                    let thumbnail = picture.map_or(Thumbnail::Failed, Thumbnail::Ready);
+                    page.community.thumbnails.insert(key, thumbnail);
+                    cx.notify();
+                });
+            },
+            cx,
+        );
+        None
     }
 
     /// Applies community theme `id` through gxserver, which downloads and checks its artwork first.
@@ -322,6 +316,7 @@ impl ThemeTab {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.community.busy = None;
+                    page.theme_answered(result.is_ok(), cx);
                     match result {
                         Ok(_) => {
                             // gxserver's Applied changed even if the new settings haven't reached

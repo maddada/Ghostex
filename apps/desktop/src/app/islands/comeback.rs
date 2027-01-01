@@ -2,11 +2,13 @@
 //! The strip gives it the closed one's place.
 
 use ghostex_gx_core::SessionKey;
+use ghostex_gx_core::flow_lanes::FlowList;
 use ghostex_islands_core::{ContentId, TileId, Was};
 use gpui::Context;
 
 use super::saved;
 use crate::GhostexGpuiApp;
+use crate::app::gx_store::flow_lanes::{GHOSTEX_AI_STRIP, NO_PROJECT_STRIP};
 
 /// The strip remembers this many places.
 const KEPT: usize = 30;
@@ -76,6 +78,17 @@ impl GhostexGpuiApp {
         undone && self.islands_on() && !focused
     }
 
+    /// `session` was deleted and is back by Undo, as the same session: its island goes where it was,
+    /// in every window that had it.
+    pub(crate) fn islands_undeleted(&mut self, session: &SessionKey, cx: &mut Context<Self>) {
+        for app in crate::app::workspace_windows::other_workspace_window_apps(cx.entity_id()) {
+            app.update(cx, |app, cx| {
+                app.islands_put_back(session, session, cx);
+            });
+        }
+        self.islands_put_back(session, session, cx);
+    }
+
     /// Returns whether it has the focus in a lane.
     fn islands_put_back(
         &mut self,
@@ -83,6 +96,10 @@ impl GhostexGpuiApp {
         now: &SessionKey,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Brought back before the strip heard that it was gone.
+        if closed == now && self.islands.contents.id_of(now).is_some() {
+            return false;
+        }
         let Some(stage) = self.islands.stage.clone() else {
             if saved::rename(&mut self.islands.saved, closed, now) {
                 self.persist_shell_layout_state();
@@ -96,6 +113,7 @@ impl GhostexGpuiApp {
                 app.islands_reconcile(cx);
             });
         }
+        self.islands.contents.opener_came_back(closed, now);
         let known = &mut self.islands.closed;
         let at = known.iter().rposition(|known| known.session == *closed);
         let Some(Closed {
@@ -109,14 +127,18 @@ impl GhostexGpuiApp {
             return false;
         };
         let lane = self.islands.lanes.flow(was.lane());
-        // Classic has no list of the lanes. What is not right then follows once Flow has it.
-        let gone = self.gx_store_flow_list().is_some()
-            && lane.is_some_and(|lane| self.gx_store_flow_lane_now(lane).is_none());
+        // Classic has no list of the strips. What is not right then follows once Flow has it.
+        let list = self.gx_store_flow_list();
+        let is_strip = |list: &FlowList, lane: &str| {
+            [GHOSTEX_AI_STRIP, NO_PROJECT_STRIP].contains(&lane) || list.lane(lane).is_some()
+        };
+        let gone = list.is_some_and(|list| lane.is_some_and(|lane| !is_strip(&list, lane)));
         let open = self.islands.contents.id_of(now).is_some();
         if open || (gone && !was.ungrouped()) {
             return false;
         }
         let listed = self.gx_store.core.presentation().session(now).is_some();
+        self.take_back_finishing(now);
         let contents = &mut self.islands.contents;
         let content = contents.came_back(now.clone(), was.kind(), listed);
         for page in pages {

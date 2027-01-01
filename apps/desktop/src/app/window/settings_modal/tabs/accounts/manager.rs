@@ -37,13 +37,17 @@ impl AccountsTab {
             .as_ref()
             .is_some_and(|helper| helper["installed"].as_bool() == Some(true));
         let mut body: Vec<AnyElement> = Vec::new();
-        let intro = if registered.is_empty() {
-            format!(
-                "{label} uses your current CLI login until you add an account. Adding one shows its usage and reset times in Ghostex and lets sessions switch accounts at a limit."
+        let intro = if provider == "grok" && registered.iter().all(Account::usage_only) {
+            ghostex_i18n::tr("Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.").to_string()
+        } else if registered.is_empty() {
+            ghostex_i18n::tr_args(
+                "{label} uses your current CLI login until you add an account. Adding one shows its usage and reset times in Ghostex and lets sessions switch accounts at a limit.",
+                &[("label", &label)],
             )
         } else {
-            format!(
-                "Sign in with the {label} account you want to add. Ghostex opens your browser and saves the account when you finish."
+            ghostex_i18n::tr_args(
+                "Sign in with the {label} account you want to add. Ghostex opens your browser and saves the account when you finish.",
+                &[("label", &label)],
             )
         };
         body.push(muted(p, intro));
@@ -53,9 +57,12 @@ impl AccountsTab {
         } else if !installed && helper.is_some() && self.helper_offers_install(provider) {
             body.push(muted(
                 p,
-                format!(
-                    "Ghostex needs {} to keep several {label} logins. It installs it on this computer, then continues here.",
-                    helper_label(provider)
+                self.here_or_there(
+                    &ghostex_i18n::tr_args("Ghostex needs {helper} to keep several {label} logins. It installs it on this computer, then continues here.", &[("helper", &helper_label(provider)), ("label", &label)]),
+                    |name| {
+                        ghostex_i18n::tr_args("Ghostex needs {helper} to keep several {label} logins. It installs it on {name}, then continues here.", &[("helper", &helper_label(provider)), ("label", &label), ("name", &name)])
+                    },
+                    cx,
                 ),
             ));
             if let Some(button) = self.render_helper_install_button(p, provider, "setup", cx) {
@@ -65,9 +72,18 @@ impl AccountsTab {
             if let Some(helper) = helper {
                 body.push(muted(
                     p,
-                    format!(
-                        "Install {} on this computer, then refresh accounts.",
-                        helper_label(provider)
+                    self.here_or_there(
+                        &ghostex_i18n::tr_args(
+                            "Install {helper} on this computer, then refresh accounts.",
+                            &[("helper", &helper_label(provider))],
+                        ),
+                        |name| {
+                            ghostex_i18n::tr_args(
+                                "Install {helper} on {name}, then refresh accounts.",
+                                &[("helper", &helper_label(provider)), ("name", &name)],
+                            )
+                        },
+                        cx,
                     ),
                 ));
                 let command = helper["installCommand"]
@@ -152,7 +168,10 @@ impl AccountsTab {
         }
         let mut rows = vec![muted(
             p,
-            format!("Already signed in on {}:", self.helper_place(cx)),
+            ghostex_i18n::tr_args(
+                "Already signed in on {computer}:",
+                &[("computer", &self.helper_place(cx))],
+            ),
         )];
         for account in saved {
             let name = account_text(
@@ -172,7 +191,7 @@ impl AccountsTab {
                 None,
                 super::super::super::fields::SizedButtonVariant::Outline,
                 super::super::super::fields::SizedButtonSize::Sm,
-                self.client.read(cx).busy,
+                self.client.read(cx).off(cx),
                 None,
                 move |page: &mut Self, _window, cx| {
                     page.register_existing(provider, selector.clone(), cx)
@@ -205,10 +224,12 @@ impl AccountsTab {
                                     .child(name),
                             )
                             .child(div().text_size(px(11.5)).text_color(hsla(p.muted)).child(
-                                format!(
-                                    "{} · kept by {}",
-                                    provider_label(provider),
-                                    helper_label(provider)
+                                ghostex_i18n::tr_args(
+                                    "{agent} · kept by {helper}",
+                                    &[
+                                        ("agent", &provider_label(provider)),
+                                        ("helper", &helper_label(provider)),
+                                    ],
                                 ),
                             )),
                     )
@@ -249,13 +270,21 @@ impl AccountsTab {
         );
     }
 
-    /// The usage-only providers Add account offers. Cursor and Copilot sign in through this
-    /// computer's browser profiles and Antigravity reads this computer's agy, so another computer
-    /// offers none of them; Antigravity is offered on Linux, macOS and Windows (gxserver's
-    /// `antigravity::supported_here`).
+    /// The usage-only providers Add account offers. Antigravity is offered on Linux, macOS and
+    /// Windows (gxserver's `antigravity::supported_here`).
+    ///
+    /// CDXC:AgentProviders 2026-12-29 DECISION:
+    /// User, on GitHub #2960 (Antigravity couldn't be added for a connected computer without a screen): "build this for 15.1 please tell him we'll do it see how t3code does it pls". As in T3 Code, the sign-in runs on the picked computer, Google's page opens on this one, and the code that page shows is pasted here. Switch Google account stays on the computer itself (Q230). Another computer offers Antigravity only when it says it can (`usageProvidersOffered`), and none of the others: Cursor and Copilot sign in through this computer's browser, and Grok Build opens its page on the computer it runs on.
     pub(crate) fn offered_usage_providers(&self, cx: &gpui::App) -> Vec<&'static str> {
         if self.shown_machine_name(cx).is_some() {
-            return Vec::new();
+            let offered = self
+                .client
+                .read(cx)
+                .data
+                .as_ref()
+                .and_then(|data| data.raw["usageProvidersOffered"].as_array())
+                .is_some_and(|list| list.iter().any(|key| key == "antigravity"));
+            return offered.then_some("antigravity").into_iter().collect();
         }
         super::data::USAGE_PROVIDERS
             .into_iter()
@@ -288,16 +317,20 @@ impl AccountsTab {
         data: &AccountsState,
         cx: &mut Context<Self>,
     ) {
-        if super::data::USAGE_PROVIDERS.contains(&provider) {
+        if super::data::USAGE_PROVIDERS.contains(&provider)
+            && !(provider == "grok" && data.adds_grok_account())
+        {
             self.select_pane(Pane::AddUsage(provider), cx);
             self.start_cli_login_step(provider, cx);
             return;
         }
         self.select_pane(Pane::Add(provider), cx);
         let helper = data.helper(provider);
-        let ready = helper.as_ref().is_some_and(|helper| {
-            helper["installed"] == true && helper["codexSwapNeedsUpdate"] != true
-        });
+        // Grok Build keeps its accounts itself.
+        let ready = provider == "grok"
+            || helper.as_ref().is_some_and(|helper| {
+                helper["installed"] == true && helper["codexSwapNeedsUpdate"] != true
+            });
         if ready && unregistered_logins(provider, data).is_empty() {
             let key = format!("setup:{provider}:new");
             self.flows.insert(
@@ -383,7 +416,7 @@ fn muted(p: &SettingsPalette, text: String) -> AnyElement {
         .text_size(px(13.0))
         .line_height(px(19.0))
         .text_color(hsla(p.muted))
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 

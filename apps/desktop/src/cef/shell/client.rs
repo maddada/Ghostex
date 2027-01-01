@@ -25,11 +25,17 @@ wrap_client! {
         app_initiated_close: StdRc<Cell<bool>>,
         // A windowless page's frames, cursor, popups and IME boxes (offscreen/render_handler.rs).
         render_handler: Option<cef::RenderHandler>,
+        // A Browser page's (page_sound.rs).
+        page_sound: Option<StdRc<page_sound::PageSound>>,
     }
 
     impl Client {
         fn render_handler(&self) -> Option<cef::RenderHandler> {
             self.render_handler.clone()
+        }
+
+        fn audio_handler(&self) -> Option<cef::AudioHandler> {
+            self.page_sound.as_ref().map(|sound| sound.audio_handler())
         }
 
         fn focus_handler(&self) -> Option<FocusHandler> {
@@ -99,6 +105,17 @@ wrap_client! {
                 return 0;
             };
             let message_name = CefString::from(&message.name()).to_string();
+            let mut frame = frame;
+            if let Some(sound) = &self.page_sound
+                && sound.take_message(
+                    browser,
+                    frame.as_deref_mut(),
+                    &message_name,
+                    message,
+                )
+            {
+                return 1;
+            }
             let project_workarea_event_kind =
                 project_workarea_bridge_event_kind_for_process_message(&message_name);
             let is_extension_bridge_message =
@@ -204,9 +221,25 @@ wrap_load_handler! {
         code_editor_origin: Option<String>,
         page_load_end_handler: Option<PageLoadEndHandler>,
         app_initiated_close: StdRc<Cell<bool>>,
+        page_sound: Option<StdRc<page_sound::PageSound>>,
     }
 
     impl LoadHandler {
+        fn on_load_error(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            error_code: cef::Errorcode,
+            _error_text: Option<&CefString>,
+            _failed_url: Option<&CefString>,
+        ) {
+            if let (Some(browser), Some(frame)) = (browser, frame)
+                && frame.is_main() != 0
+            {
+                note_page_load_failed(browser.identifier(), error_code);
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             _browser: Option<&mut cef::Browser>,
@@ -238,11 +271,28 @@ wrap_load_handler! {
             if let (Some(browser), Some(frame)) = (browser, frame)
                 && frame.is_main() != 0
             {
+                forget_typed_in_frame(browser.identifier());
+                // Only a page that arrived gets here, not Chromium's error page.
+                forget_page_load_failed(browser.identifier());
+                if let Some(sound) = &self.page_sound {
+                    sound.mute_new_document(browser);
+                }
                 // A navigation can swap the page's renderer for one that starts unfocused; the
                 // page the user has in front gets Chromium's focus back (CDXC:FocusRouting
                 // 2026-12-09 in app/element/page_frame.rs).
                 if windowless_page_has_focus(browser.identifier())
                     && let Some(host) = browser.host()
+                {
+                    host.set_focus(1);
+                }
+                // CDXC:FocusRouting 2026-12-28 WHY:
+                // On Windows a new page's window takes the keyboard while it is made, before its first navigation, whose own focus request is refused (lifecycle.rs `on_set_focus`). Chromium then thinks the page has no focus and drops every key: Escape and Page Down did nothing in a Live page's window until the first click in it.
+                #[cfg(target_os = "windows")]
+                if let Some(host) = browser.host()
+                    && !is_windowless_view_key(host_view_key(&host))
+                    && platform::native_view_owns_first_responder(platform::native_view_ptr(
+                        host.window_handle(),
+                    ))
                 {
                     host.set_focus(1);
                 }
@@ -305,6 +355,39 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_load_start(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: cef::TransitionType,
+        ) {
+            if let (Some(browser), Some(frame)) = (browser, frame)
+                && frame.is_main() != 0
+            {
+                // Only a page that arrived gets here, not Chromium's error page.
+                forget_extension_server_gone(browser.identifier());
+            }
+        }
+
+        fn on_load_error(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            error_code: cef::Errorcode,
+            _error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            if let (Some(browser), Some(frame), Some(url)) = (browser, frame, failed_url)
+                && frame.is_main() != 0
+                && !self.app_initiated_close.get()
+                && self.surface.matches_url(&url.to_string())
+                && note_extension_server_gone(browser.identifier(), error_code)
+            {
+                // What the page shows changes before Chromium's error page is there.
+                report_main_frame_load_end(&self.page_load_end_handler);
+            }
+        }
+
         fn on_load_end(
             &self,
             browser: Option<&mut cef::Browser>,
@@ -488,11 +571,21 @@ wrap_render_process_handler! {
             browser: Option<&mut cef::Browser>,
             extra_info: Option<&mut DictionaryValue>,
         ) {
-            super::super::offscreen_slot_bridge::slot_browser_created(browser, extra_info);
+            let mut browser = browser;
+            let mut extra_info = extra_info;
+            super::super::offscreen_slot_bridge::slot_browser_created(browser.as_deref_mut(), extra_info.as_deref_mut());
+            crate::cef::extension_sandbox_bridge::sandbox_browser_created(
+                browser.as_deref_mut(),
+                extra_info.as_deref_mut(),
+            );
+            crate::cef::page_sound_bridge::sound_browser_created(browser, extra_info);
         }
 
         fn on_browser_destroyed(&self, browser: Option<&mut cef::Browser>) {
-            super::super::offscreen_slot_bridge::slot_browser_destroyed(browser);
+            let mut browser = browser;
+            super::super::offscreen_slot_bridge::slot_browser_destroyed(browser.as_deref_mut());
+            crate::cef::extension_sandbox_bridge::sandbox_browser_destroyed(browser.as_deref_mut());
+            crate::cef::page_sound_bridge::sound_browser_destroyed(browser);
         }
 
         fn on_context_created(
@@ -501,7 +594,14 @@ wrap_render_process_handler! {
             frame: Option<&mut Frame>,
             context: Option<&mut cef::V8Context>,
         ) {
-            super::super::offscreen_slot_bridge::slot_context_created(browser, frame, context);
+            let mut browser = browser;
+            let mut context = context;
+            super::super::offscreen_slot_bridge::slot_context_created(browser.as_deref_mut(), frame, context.as_deref_mut());
+            crate::cef::extension_sandbox_bridge::sandbox_context_created(
+                browser.as_deref_mut(),
+                context.as_deref_mut(),
+            );
+            crate::cef::page_sound_bridge::sound_context_created(browser, context);
         }
 
         fn on_process_message_received(

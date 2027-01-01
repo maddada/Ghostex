@@ -23,6 +23,7 @@ pub(super) static JOBS: LazyLock<Mutex<HashMap<(PathBuf, String), Job>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
+#[crate::one_copy]
 pub(crate) async fn dispatch(
     paths: &GxserverPaths,
     params: &Map<String, Value>,
@@ -72,6 +73,7 @@ pub(crate) async fn dispatch_with(
 
 /// One agent's state as the Agents page reads it: the copy a new terminal runs, its version, how it was
 /// installed and the update command for it.
+#[crate::one_copy]
 pub(crate) async fn read_agent(home: &Path, agent_id: &str) -> Result<Value, DomainStateError> {
     let definition = CATALOG
         .iter()
@@ -145,6 +147,7 @@ pub(crate) async fn install_default_and_wait(
     run_and_wait(paths, agent_id, "install", &method_id).await
 }
 
+#[crate::one_copy]
 async fn run_and_wait(
     paths: &GxserverPaths,
     agent_id: &str,
@@ -225,6 +228,7 @@ pub(super) fn is_active(progress: &Value) -> bool {
     matches!(progress["status"].as_str(), Some("queued" | "running"))
 }
 
+#[crate::one_copy]
 async fn read(definition: &'static Definition, home: &Path) -> Result<Value, DomainStateError> {
     // A password update whose terminal was closed puts its row back first.
     super::password_runs::sweep(home);
@@ -274,6 +278,7 @@ async fn add_to_path(
     read(definition, home).await
 }
 
+#[crate::one_copy]
 async fn start(
     definition: &'static Definition,
     paths: &GxserverPaths,
@@ -672,25 +677,20 @@ async fn install_chat_hooks(
     let paths = paths.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         let settings = crate::session_lifecycle::read_sidebar_settings(&paths);
-        let interface = |value: Option<&Value>| {
+        use ghostex_settings_catalog::agents_in_terminal;
+        let interface = |value: Option<&str>| {
             value
-                .and_then(Value::as_str)
                 .filter(|value| matches!(*value, "chat" | "terminal"))
                 .map(str::to_string)
         };
+        let saved = settings.as_ref().and_then(Value::as_object);
         let chat = interface(
-            settings
-                .as_ref()
-                .and_then(|settings| settings.pointer("/preferredAgentInterfaceOverrides"))
-                .and_then(|overrides| overrides.get(&agent_id)),
+            saved
+                .and_then(agents_in_terminal::view_overrides)
+                .and_then(|overrides| overrides.get(&agent_id))
+                .and_then(Value::as_str),
         )
-        .or_else(|| {
-            interface(
-                settings
-                    .as_ref()
-                    .and_then(|s| s.get("preferredAgentInterface")),
-            )
-        })
+        .or_else(|| interface(saved.and_then(agents_in_terminal::default_view)))
         .is_none_or(|view| view == "chat");
         // Claude, Codex and OpenCode need no hook while Use agent hooks is off (agent_hooks/hook_free.rs).
         if !chat || crate::agent_hooks::hook_free::hook_free(&paths, &agent_id) {
@@ -768,6 +768,7 @@ pub(super) async fn read_state(
 const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
 const VERSION_TIMEOUT_AFTER_INSTALL: Duration = Duration::from_secs(60);
 
+#[crate::one_copy]
 async fn read_state_with(
     definition: &'static Definition,
     home: &Path,
@@ -934,10 +935,11 @@ async fn read_state_with(
     match version {
         Ok(()) => {
             let text = output.lock().map_err(error)?.clone();
-            if let Some(line) = text
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty() && line.chars().any(|ch| ch.is_ascii_digit()))
+            let lines = || text.lines().map(str::trim);
+            // A CLI may print a warning first, and a folder's name in it can hold digits too.
+            if let Some(line) = lines()
+                .find(|line| latest::version_in(line).is_some())
+                .or_else(|| lines().find(|line| line.chars().any(|ch| ch.is_ascii_digit())))
             {
                 state["version"] = json!(line.chars().take(160).collect::<String>());
                 // A new agy version is when its model list is read again (Q5210).

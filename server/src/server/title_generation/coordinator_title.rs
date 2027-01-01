@@ -92,80 +92,76 @@ fn coordinator_request(session: &Value, hook_prompt: Option<&str>) -> Option<Str
         .or_else(|| crate::coordinators::coordinator_title_source(hook_prompt))
 }
 
-/// Names the coordinator if it still needs a name; answers whether to try again on a later prompt.
-async fn run_coordinator_auto_title(
+enum CoordinatorAutoTitlePrep {
+    Retry,
+    Stop,
+    Generate {
+        session: Value,
+        project_path: String,
+        project_name: String,
+        request: String,
+    },
+}
+
+fn prepare_coordinator_auto_title_blocking(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    hook_prompt: Option<String>,
-) -> bool {
+    hook_prompt: Option<&str>,
+) -> CoordinatorAutoTitlePrep {
     // Off: name nothing now, and try again later in case it is turned back on (CDXC:SessionTitles
     // 2026-12-09 DECISION on `quick_tasks_off` in title_command.rs).
     if quick_tasks_off_here(&state.paths)
         || !background_job_enabled_here(&state.paths, BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY)
     {
-        return true;
+        return CoordinatorAutoTitlePrep::Retry;
     }
     let (session, project) = {
         let Ok(db) = open_gxserver_database(&state.paths) else {
-            return false;
+            return CoordinatorAutoTitlePrep::Stop;
         };
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
         let (Ok(Some(session)), Ok(Some(project))) = (
             repository.get_session(project_id, session_id),
             repository.get_project(project_id),
         ) else {
-            return false;
+            return CoordinatorAutoTitlePrep::Stop;
         };
         if !crate::coordinators::coordinator_auto_title_eligible(&db, &session) {
-            return false;
+            return CoordinatorAutoTitlePrep::Stop;
         }
         (session, project)
     };
-    let Some(request) = coordinator_request(&session, hook_prompt.as_deref()) else {
-        return true;
+    let Some(request) = coordinator_request(&session, hook_prompt) else {
+        return CoordinatorAutoTitlePrep::Retry;
     };
     let project_path = read_session_text(&project, "path")
         .unwrap_or_else(|| state.paths.home_dir.to_string_lossy().to_string());
     let project_name = read_session_text(&project, "name").unwrap_or_default();
-    let source = js_string_slice_prefix(&request, GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MAX_LENGTH);
-    let topic = match run_title_generation_for_job(
-        state,
-        Some(&project_path),
-        build_coordinator_title_generation_prompt(&project_name, &source),
-        &session,
-        "Coordinator title",
-    )
-    .await
-    {
-        Ok(topic) => topic,
-        Err(error) => {
-            let _ = state.logger.log(GxserverLogInput {
-                level: LogLevel::Warn,
-                event: "coordinatorAutoTitleFailed".to_string(),
-                server_id: Some(state.metadata.server_id.clone()),
-                request_id: None,
-                client: None,
-                duration_ms: None,
-                error: Some(error),
-                details: Some(json!({ "projectId": project_id, "sessionId": session_id })),
-            });
-            return false;
-        }
-    };
-    let Some(title) = crate::coordinators::coordinator_title_from_topic(&topic) else {
-        return false;
-    };
+    CoordinatorAutoTitlePrep::Generate {
+        session,
+        project_path,
+        project_name,
+        request,
+    }
+}
+
+fn apply_coordinator_auto_title_blocking(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+) {
     let Ok(db) = open_gxserver_database(&state.paths) else {
-        return false;
+        return;
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let Ok(Some(latest)) = repository.get_session(project_id, session_id) else {
-        return false;
+        return;
     };
     // The user may have named it while the title model ran.
     if !crate::coordinators::coordinator_auto_title_eligible(&db, &latest) {
-        return false;
+        return;
     }
     let mut runtime_settings = latest
         .get("runtimeSettings")
@@ -186,8 +182,90 @@ async fn run_coordinator_auto_title(
     );
     update.insert("title".to_string(), json!(title));
     if repository.update_session(&update).is_ok() {
-        schedule_delta_for_ids(state, project_id, session_id);
+        let _ =
+            schedule_presentation_session_delta(state, &db, &repository, project_id, session_id);
     }
+}
+
+/// Names the coordinator if it still needs a name; answers whether to try again on a later prompt.
+async fn run_coordinator_auto_title(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    hook_prompt: Option<String>,
+) -> bool {
+    let prep_state = state.clone();
+    let prep_project_id = project_id.to_string();
+    let prep_session_id = session_id.to_string();
+    let prep = tokio::task::spawn_blocking(move || {
+        prepare_coordinator_auto_title_blocking(
+            &prep_state,
+            &prep_project_id,
+            &prep_session_id,
+            hook_prompt.as_deref(),
+        )
+    })
+    .await
+    .unwrap_or(CoordinatorAutoTitlePrep::Stop);
+    let (session, project_path, project_name, request) = match prep {
+        CoordinatorAutoTitlePrep::Retry => return true,
+        CoordinatorAutoTitlePrep::Stop => return false,
+        CoordinatorAutoTitlePrep::Generate {
+            session,
+            project_path,
+            project_name,
+            request,
+        } => (session, project_path, project_name, request),
+    };
+    let source = js_string_slice_prefix(&request, GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MAX_LENGTH);
+    let topic = match run_title_generation_for_job(
+        state,
+        Some(&project_path),
+        build_coordinator_title_generation_prompt(&project_name, &source),
+        &session,
+        "Coordinator title",
+    )
+    .await
+    {
+        Ok(topic) => topic,
+        Err(error) => {
+            let log_state = state.clone();
+            let log_project_id = project_id.to_string();
+            let log_session_id = session_id.to_string();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = log_state.logger.log(GxserverLogInput {
+                    level: LogLevel::Warn,
+                    event: "coordinatorAutoTitleFailed".to_string(),
+                    server_id: Some(log_state.metadata.server_id.clone()),
+                    request_id: None,
+                    client: None,
+                    duration_ms: None,
+                    error: Some(error),
+                    details: Some(json!({
+                        "projectId": log_project_id,
+                        "sessionId": log_session_id,
+                    })),
+                });
+            })
+            .await;
+            return false;
+        }
+    };
+    let Some(title) = crate::coordinators::coordinator_title_from_topic(&topic) else {
+        return false;
+    };
+    let apply_state = state.clone();
+    let apply_project_id = project_id.to_string();
+    let apply_session_id = session_id.to_string();
+    let _ = tokio::task::spawn_blocking(move || {
+        apply_coordinator_auto_title_blocking(
+            &apply_state,
+            &apply_project_id,
+            &apply_session_id,
+            &title,
+        );
+    })
+    .await;
     false
 }
 

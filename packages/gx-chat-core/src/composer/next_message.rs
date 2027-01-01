@@ -2,7 +2,7 @@
 //! in the empty chat box after a reply.
 //!
 //! CDXC:SessionChat 2026-12-03 DECISION:
-//! User (build page Q5820 "faint": "Faint text in the empty box. Like Claude's own terminal. Tab puts it in the box to edit or send."; plan: "typing anything hides it, Esc dismisses it"; Q5821 ["claude"]; note: "Keep in mind all care about is native chat no need support this for terminal based"). The guess shows only while the chat box is empty, the agent is idle and the box shows its usual hint (never over a question, a held box or a guest's box). Tab puts it in the box to edit or send; Esc hides that guess until the agent makes another. Only Native Claude chats send one (`promptSuggestion` in the detected options, CDXC:SessionChat 2026-12-03 in server/src/acp/driver_claude.rs).
+//! User (build page Q5820 "faint": "Faint text in the empty box. Like Claude's own terminal. Tab puts it in the box to edit or send."; plan: "typing anything hides it, Esc dismisses it"; Q5821 ["claude"]; note: "Keep in mind all care about is native chat no need support this for terminal based"). The guess shows only while the chat box is empty, the agent is idle and the box shows its usual hint (never over a question, a held box or a guest's box). Tab puts it in the box to edit or send; Esc hides that guess until the agent makes another. Only Native Claude chats send one (`promptSuggestion` in the detected options, CDXC:SessionChat 2026-12-03 in server/src/acp/driver_claude/launch.rs).
 //! SEE-ALSO: apps/desktop/src/app/native_chat/ (the faint text and its Tab hint, Tab and Esc).
 
 use crate::effect::Effect;

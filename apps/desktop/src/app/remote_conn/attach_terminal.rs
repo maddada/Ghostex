@@ -12,7 +12,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let key = GpuiRemoteAttachSessionKey::from(reference);
-        let Some(target) = self.gpui_remote_gxserver_request_target(&key.remote_machine_id) else {
+        let Some(target) = self.gpui_remote_gxserver_chat_target(&key.remote_machine_id) else {
             return;
         };
         let generation = self.gx_store.remote.linked_open_generation.wrapping_add(1);
@@ -45,7 +45,7 @@ impl GhostexGpuiApp {
             let result = crate::app::gx_store::gx_rpc(
                 Some(target.clone()),
                 "/api/readPresentationSnapshot",
-                serde_json::json!({}),
+                serde_json::json!({ "probe": true, "iconRefs": true }),
             )
             .await;
             let row = result
@@ -110,11 +110,11 @@ impl GhostexGpuiApp {
                     return;
                 }
                 if let Some(reason) = wake_error {
-                    app.dispatch_gpui_app_modal_toast("warning", "Chat unavailable", &reason, cx);
+                    app.dispatch_gpui_sidebar_toast("warning", "Chat unavailable", &reason, cx);
                     return;
                 }
                 let Some(metadata) = metadata else {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Chat unavailable",
                         "Check the computer link and Agent access, then try again.",
@@ -173,7 +173,7 @@ impl GhostexGpuiApp {
                 .gpui_remote_gxserver_request_target(&reference.remote_machine_id)
                 .is_none()
         {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "info",
                 "Cloud box stopped",
                 "This cloud box is stopped. Send a message in its chat to wake it.",
@@ -188,7 +188,7 @@ impl GhostexGpuiApp {
                 .map(String::as_str)
                 != Some(GpuiRemoteGxserverConnectState::Connected.wire_status_state())
         {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Reconnect that computer from the sidebar, then try again.",
@@ -198,7 +198,7 @@ impl GhostexGpuiApp {
         }
         let Some(target) = self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
         else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Reconnect that computer from the sidebar, then try again.",
@@ -211,7 +211,7 @@ impl GhostexGpuiApp {
             settings_snapshot.object(),
             reference.remote_machine_id.as_str(),
         ) else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -279,6 +279,9 @@ impl GhostexGpuiApp {
                 .pending_agents_chat_launch_intents
                 .contains(&GpuiWorkspaceTerminalSessionKey::Remote(key.clone()));
         let preview_pane_id = requested_pane_id.unwrap_or(self.agents_workspace.focused_pane);
+        // Only a session whose row can't tell waits for its computer to describe it.
+        let open_chat_early =
+            open_chat_early && !self.show_remote_chat_from_row(&key, preview_pane_id, cx);
         self.prepare_gpui_remote_attach_request(
             reference,
             config,
@@ -297,7 +300,7 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:RemoteMachines 2026-09-27 WHY:
     /// Such a click used to change nothing on screen until `/api/wakeSession` answered over the tunnel, which takes from a few milliseconds to several seconds, so a second click in that gap dropped the first open and the session never switched. The tab is selected in the click's own frame, as a local restored tab is (CDXC:FocusRouting 2026-07-11), and the prepared plan re-arms this same tab when it lands (`open_gpui_remote_attach_terminal`). The keep-view intent is left for that re-arm to consume.
-    fn show_rearming_gpui_remote_attach_tab(
+    pub(super) fn show_rearming_gpui_remote_attach_tab(
         &mut self,
         key: &GpuiRemoteAttachSessionKey,
         cx: &mut gpui::Context<Self>,
@@ -493,7 +496,7 @@ impl GhostexGpuiApp {
             wait_after_command: false,
         };
         if payload.validate_launch_strings().is_err() {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 crate::app::remote_conn::attach_request::REMOTE_OPEN_FAILED_TITLE,
                 "Ghostex couldn't open the remote terminal.",
@@ -526,7 +529,7 @@ impl GhostexGpuiApp {
                         placement,
                     )
                 else {
-                    self.dispatch_gpui_app_modal_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         crate::app::remote_conn::attach_request::REMOTE_OPEN_FAILED_TITLE,
                         "Ghostex couldn't place the remote terminal in the requested pane.",
@@ -614,7 +617,7 @@ impl GhostexGpuiApp {
                 }),
         };
         let Some((pane_id, session_id)) = created else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 crate::app::remote_conn::attach_request::REMOTE_OPEN_FAILED_TITLE,
                 "Ghostex couldn't create a pane for the remote terminal.",

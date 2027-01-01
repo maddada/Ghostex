@@ -15,8 +15,14 @@ use gpui::{
 use gpui_component::input::InputState;
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::native_chat::start_failure_card::StartFailureCard;
 use crate::app::render::sleeping_card::{sleeping_card, sleeping_card_layer};
 use crate::app::render::terminal_content_layout::terminal_content_frame;
 use crate::app::render::terminal_placeholders_and_editor_shell::{
@@ -43,6 +49,8 @@ pub(super) enum Shows {
     Asleep(String),
     /// Its process ended, or it could not be reached.
     Gone,
+    /// It could not be attached.
+    Refused(Entity<StartFailureCard>),
 }
 
 /// The open search bar: what is searched for and the field it is typed in.
@@ -62,7 +70,7 @@ pub(crate) struct TerminalPane {
     /// What the live terminal last told zmx: on screen or not.
     told: Option<bool>,
     on_screen: bool,
-    /// The strip moves or a gap is held (`IslandsStage::busy`).
+    /// The strip moves or a gap is held (`IslandsStage::busy`); never in a popup.
     busy: Rc<Cell<bool>>,
     /// The room the terminal has, for starting it at its size.
     room: Rc<Cell<Option<Size<Pixels>>>>,
@@ -92,6 +100,11 @@ impl TerminalPane {
         }
     }
 
+    pub(super) fn slide_with(&mut self, busy: Rc<Cell<bool>>, cx: &mut Context<Self>) {
+        self.busy = busy;
+        cx.notify();
+    }
+
     pub(super) fn room(&self) -> Option<Size<Pixels>> {
         self.room.get()
     }
@@ -99,12 +112,19 @@ impl TerminalPane {
     pub(super) fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
         match &self.shows {
             Shows::Live(view) => Some(view.focus_handle(cx)),
+            Shows::Refused(card) => Some(card.read(cx).focus_handle()),
             _ => None,
         }
     }
 
     pub(super) fn waits(&self) -> bool {
         matches!(self.shows, Shows::Nothing | Shows::Starting)
+    }
+
+    /// It has nothing to show yet: what runs in it has not been heard from.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn was_blank(&self, cx: &App) -> bool {
+        matches!(&self.shows, Shows::Live(view) if view.read(cx).was_blank())
     }
 
     pub(super) fn sleeps(&self) -> bool {
@@ -287,9 +307,10 @@ impl Render for TerminalPane {
             .pl(px(ROOM_LEFT))
             .pr(px(ROOM_AROUND))
             .pb(px(ROOM_AROUND))
-            .bg(workspace_terminal_body_color(Some(
-                TerminalSessionPresentationState::Running,
-            )));
+            .bg(workspace_terminal_body_color(Some(match &shows {
+                Shows::Live(_) => TerminalSessionPresentationState::Running,
+                _ => TerminalSessionPresentationState::Mounting,
+            })));
         let body = match shows {
             Shows::Nothing => body.child(frame(inside)),
             Shows::Starting => body
@@ -311,6 +332,9 @@ impl Render for TerminalPane {
             Shows::Gone => body
                 .child(frame(inside))
                 .child(div().absolute().inset_0().flex().child(self.gone())),
+            Shows::Refused(card) => body
+                .child(frame(inside))
+                .child(div().absolute().inset_0().child(card)),
         };
         div()
             .size_full()

@@ -20,24 +20,72 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const MOBILE_APP = 'apps/mobile/app';
-export const OTA_PLATFORMS = ['android', 'ios'];
+/**
+ * What an update is exported and published for, each a folder of ota-export.sh's output. The update
+ * server and expo-updates know two platforms; Android has two apps with their own runtime versions,
+ * the direct download (`android`, the GitHub APK) and the Google Play app (`android-play`).
+ *
+ * CDXC:Release 2026-12-25 DECISION: phones with Ghostex from Google Play get the same updates as the
+ * others, with a release and with `release:ota` (user: "Yes, send them there too"). The Play app's
+ * update is exported with GHOSTEX_ANDROID_SELF_UPDATE=0, because the update's own app config
+ * (`extra.androidSelfUpdate`) decides whether the JavaScript offers an APK, which Google forbids.
+ */
+export const OTA_TARGETS = ['android', 'android-play', 'ios'];
+export const PLAY_TARGET = 'android-play';
 export const DEFAULT_CHANNEL = 'production';
 
 export function otaServer(env = process.env) {
   return (env.GHOSTEX_OTA_SERVER || 'https://ota.ghostex.dev').replace(/\/+$/, '');
 }
 
-/** `both` | `android` | `ios` (the workflow's choice input) → the platform list. */
+/** The platform (`expo-platform`, the update server's route) a target's phones ask for. */
+export function targetPlatform(target) {
+  return target === PLAY_TARGET ? 'android' : target;
+}
+
+/**
+ * The workflow's choice input → the target list: `both` is every phone, `android` both Android apps,
+ * `android-play` only the Google Play app.
+ */
 export function parsePlatforms(value) {
-  if (value === undefined || value === '' || value === 'both') return [...OTA_PLATFORMS];
-  if (OTA_PLATFORMS.includes(value)) return [value];
-  throw new Error(`platforms must be both, android or ios, got ${value}`);
+  if (value === undefined || value === '' || value === 'both') return [...OTA_TARGETS];
+  if (value === 'android') return ['android', PLAY_TARGET];
+  if (OTA_TARGETS.includes(value)) return [value];
+  throw new Error(`platforms must be both, android, android-play or ios, got ${value}`);
+}
+
+export const PLAY_PRODUCTION_FILE = 'tooling/release-mobile/play-store/production.json';
+
+/** The app on Google Play's production track: `{ version, playRuntime, ... }`. */
+export function playProduction() {
+  return JSON.parse(readFileSync(path.join(REPO_ROOT, PLAY_PRODUCTION_FILE), 'utf8'));
+}
+
+/**
+ * Why the Play app can't take an update for `runtime`, or null when it can.
+ *
+ * CDXC:Release 2026-12-25 WHY: a Play runtime with no update on the server yet is normal (every new
+ * Play version starts that way, and the first one ever did), so "the server has a record" can't say
+ * whether phones run it. The Play app's own build can: only the runtime recorded from the bundle on
+ * the production track counts, never any other. A recorded direct-download runtime (production.json
+ * held that until 2026-12-25) fails here too, because the two hashes always differ.
+ */
+export function playRefusal(runtime, production) {
+  if (typeof production?.playRuntime !== 'string' || !/^[0-9a-f]{16}$/.test(production.playRuntime)) {
+    return `${PLAY_PRODUCTION_FILE} names no playRuntime`;
+  }
+  if (runtime === production.playRuntime) return null;
+  return (
+    `the app on Google Play (${production.version}) runs runtime ${production.playRuntime}, this checkout's is ${runtime}. ` +
+    `Send a new Play version first, or record it in ${PLAY_PRODUCTION_FILE} when it is already there`
+  );
 }
 
 /**
@@ -72,7 +120,7 @@ export function parseManifestResponse(status, contentType, text) {
 
 /** What the update server serves phones on `runtime` (the public route phones use; no token). */
 export async function fetchServed({
-  platform,
+  target,
   runtime,
   channel = DEFAULT_CHANNEL,
   server = otaServer(),
@@ -82,7 +130,7 @@ export async function fetchServed({
     headers: {
       accept: 'multipart/mixed',
       'expo-protocol-version': '1',
-      'expo-platform': platform,
+      'expo-platform': targetPlatform(target),
       'expo-runtime-version': runtime,
     },
   });
@@ -90,17 +138,25 @@ export async function fetchServed({
 }
 
 /**
- * Whether this checkout's JavaScript may go over the air, and as which version.
+ * Whether this checkout's JavaScript may go over the air, and as which version. The Play app has its
+ * own rule (`playRefusal`): when it can't take the update the others still go out, with a warning,
+ * and it is refused only when it was the only target asked for.
  * @param {{
  *   platforms: string[],
  *   runtimes: Record<string, string>,
  *   served: Record<string, ReturnType<typeof parseManifestResponse>>,
  *   latestRelease: string,
+ *   production?: { version: string, playRuntime: string },
  * }} input
  */
-export function planOtaRelease({ platforms, runtimes, served, latestRelease }) {
+export function planOtaRelease({ platforms: requested, runtimes, served, latestRelease, production }) {
   const refusals = [];
   const warnings = [];
+  const playProblem = requested.includes(PLAY_TARGET) ? playRefusal(runtimes[PLAY_TARGET], production) : null;
+  const skipPlay = playProblem !== null && requested.length > 1;
+  const platforms = skipPlay ? requested.filter((target) => target !== PLAY_TARGET) : requested;
+  if (skipPlay) warnings.push(`Google Play phones get NO update: ${playProblem}`);
+  else if (playProblem !== null) refusals.push(`${PLAY_TARGET}: ${playProblem}`);
   if (!/^\d+\.\d+\.\d+$/.test(latestRelease ?? '')) {
     refusals.push(`the newest GitHub release is ${latestRelease || 'missing'}, not a MAJOR.MINOR.PATCH version`);
   }
@@ -110,6 +166,7 @@ export function planOtaRelease({ platforms, runtimes, served, latestRelease }) {
     if (!runtime) {
       refusals.push(`${platform}: no runtime version was computed`);
     } else if (record === undefined || record.kind === 'none') {
+      if (platform === PLAY_TARGET) continue; // playRefusal decided; its first update has no record.
       refusals.push(
         `${platform}: no installed app runs runtime ${runtime}. The phone's native side changed since the last app build ` +
           '(Kotlin, Swift, config plugins, native dependencies or the tailcat bridge), and an ' +
@@ -154,7 +211,7 @@ export function verifyExport(plan, exported) {
     problems.push(`the export holds ${names.join(', ') || 'nothing'}, the check approved ${plan.platforms.join(', ')}`);
   }
   for (const [platform, info] of Object.entries(exported)) {
-    if (info.platform !== platform) problems.push(`${platform}/ota.json is for ${info.platform}`);
+    if (info.platform !== targetPlatform(platform)) problems.push(`${platform}/ota.json is for ${info.platform}`);
     if (info.runtimeVersion !== plan.runtimes[platform]) {
       problems.push(
         `${platform}: exported runtime ${info.runtimeVersion}, the check approved ${plan.runtimes[platform]}`
@@ -171,6 +228,19 @@ export function verifyExport(plan, exported) {
     }
   }
   return problems;
+}
+
+/**
+ * Why an exported app config must not go to `target`'s phones, or null. The JavaScript reads
+ * `extra.androidSelfUpdate` from the update it runs: `true` on the Google Play app would offer to
+ * download and install an APK (Google removes apps for that), `false` on the direct download would
+ * send its owner to Google Play.
+ */
+export function appConfigProblem(target, expoConfig) {
+  if (targetPlatform(target) !== 'android') return null;
+  const expected = target !== PLAY_TARGET;
+  const actual = expoConfig?.extra?.androidSelfUpdate;
+  return actual === expected ? null : `${target}: extra.androidSelfUpdate is ${actual}, it must be ${expected}`;
 }
 
 /**
@@ -262,13 +332,16 @@ function runtimeModule() {
 }
 
 /**
- * This checkout's runtime version per platform, with the native choices of the GitHub APK
- * (ota-export.sh sets GHOSTEX_ANDROID_SELF_UPDATE=1; the Play bundle publishes nothing).
+ * This checkout's runtime version per target, with the native choices each app is built with
+ * (GHOSTEX_ANDROID_SELF_UPDATE is 0 for the Play app, in android.sh and in ota-export.sh).
  */
-export function checkoutRuntimes(platforms) {
+export function checkoutRuntimes(targets) {
   const { otaRuntimeVersion } = runtimeModule();
   return Object.fromEntries(
-    platforms.map((platform) => [platform, otaRuntimeVersion(platform, { androidSelfUpdate: true })])
+    targets.map((target) => [
+      target,
+      otaRuntimeVersion(targetPlatform(target), { androidSelfUpdate: target !== PLAY_TARGET }),
+    ])
   );
 }
 
@@ -276,7 +349,7 @@ export function checkoutRuntimes(platforms) {
 export function runtimeInputFiles(platforms) {
   const { otaRuntimeInputs } = runtimeModule();
   const files = new Set();
-  for (const platform of platforms) {
+  for (const platform of new Set(platforms.map(targetPlatform))) {
     for (const group of otaRuntimeInputs(platform, { androidSelfUpdate: true }).groups) {
       for (const file of group.files) files.add(group.label === 'app' ? `${MOBILE_APP}/${file}` : file);
     }

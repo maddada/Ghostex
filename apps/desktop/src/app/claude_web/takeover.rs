@@ -12,7 +12,9 @@ use gpui::Window;
 use serde_json::{Value, json};
 
 use super::place::{TakeoverPage, WebPlace};
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
 
 /// The side panel as Claude found it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,6 +287,9 @@ impl GhostexGpuiApp {
 
     /// Which page the takeover shows, if one is on.
     pub(crate) fn takeover_page_on(&self) -> Option<TakeoverPage> {
+        if self.islands_on() {
+            return self.islands_full_page();
+        }
         self.claude_takeover.as_ref().map(ClaudeTakeover::view)
     }
 
@@ -303,6 +308,9 @@ impl GhostexGpuiApp {
     /// sessions column's place. Visibility, keyboard and focus ask this instead of comparing
     /// `active_mode`, which only ever names the side panel's view.
     pub(crate) fn view_page_on_screen(&self, mode: TitlebarMode) -> bool {
+        if let Some(shows) = self.view_scope_shows(mode) {
+            return shows;
+        }
         !self.islands_on()
             && (self.active_mode == mode
                 || WebPlace::from_mode(mode)
@@ -424,9 +432,12 @@ impl GhostexGpuiApp {
             | TakeoverPage::AllAutomations
             | TakeoverPage::Usage
             | TakeoverPage::Storage
+            | TakeoverPage::Library
             | TakeoverPage::MediaGen
+            | TakeoverPage::Achievements
+            | TakeoverPage::LivePages
             | TakeoverPage::Inbox => {
-                if self.takeover_page_on() == Some(page) && !self.islands_on() {
+                if self.takeover_page_on() == Some(page) {
                     self.turn_claude_off(cx);
                 } else {
                     self.show_takeover_page(page, cx);
@@ -448,7 +459,19 @@ impl GhostexGpuiApp {
         {
             return false;
         }
-        self.leave_islands_for_todays_window(cx);
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
+        if page == TakeoverPage::Achievements
+            && self.takeover_page_on() != Some(TakeoverPage::Achievements)
+        {
+            crate::app::helpers::record_gpui_surface_opened_telemetry(
+                crate::app::helpers::GpuiTelemetrySurface::Achievements,
+                cx.background_executor(),
+            );
+        }
+        if self.islands_on() {
+            return self.islands_show_takeover(page, cx);
+        }
         if page != TakeoverPage::AgentsHub {
             self.agents_hub_takeover = None;
         }
@@ -458,8 +481,14 @@ impl GhostexGpuiApp {
         if page != TakeoverPage::Storage {
             self.storage_takeover = None;
         }
-        if page != TakeoverPage::MediaGen {
-            self.media_gen_takeover = None;
+        if !page.is_library() {
+            self.library_takeover = None;
+        }
+        if page != TakeoverPage::Achievements {
+            self.achievements_takeover = None;
+        }
+        if page != TakeoverPage::LivePages {
+            self.live_pages_takeover = None;
         }
         if page != TakeoverPage::Inbox {
             self.inbox_takeover = None;
@@ -527,6 +556,10 @@ impl GhostexGpuiApp {
     /// loaded until the awake cap puts it to sleep, so turning Claude on again shows it at once.
     /// Returns whether Claude was on.
     pub(crate) fn turn_claude_off(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        // Flow has a page of its own in the strip's place; Classic's stays as it was left.
+        if self.islands_on() {
+            return self.islands_leave_full_page(cx);
+        }
         let Some(takeover) = self.claude_takeover.take() else {
             return false;
         };
@@ -544,7 +577,9 @@ impl GhostexGpuiApp {
         self.usage_takeover = None;
         // And Storage, which reads each computer's last scan again (native_storage/).
         self.storage_takeover = None;
-        self.media_gen_takeover = None;
+        self.library_takeover = None;
+        self.achievements_takeover = None;
+        self.live_pages_takeover = None;
         self.inbox_takeover = None;
         self.focus_default_surface_for_active_mode(cx);
         self.reconcile_agents_pane_surfaces(cx);
@@ -559,7 +594,8 @@ impl GhostexGpuiApp {
     pub(crate) fn toggle_sidebar_from_user(&mut self, cx: &mut gpui::Context<Self>) {
         // A sidebar hidden only because the window is too narrow floats out instead, leaving the
         // setting alone (CDXC:Workarea 2026-12-10 in sidebar_dispatch/sidebar_divider.rs).
-        if !self.sidebar_collapsed && self.sidebar_hidden_for_narrow_window {
+        // In Flow that is the only way it opens there: the column stays (sidebar_rail/closed.rs).
+        if self.sidebar_hidden_for_narrow_window && (!self.sidebar_collapsed || self.islands_on()) {
             self.toggle_floating_sidebar_for_narrow_window(cx);
             return;
         }

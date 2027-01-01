@@ -13,6 +13,104 @@ use crate::{
 
 use super::*;
 
+fn poll_revision_boot_nonce() -> u64 {
+    static NONCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *NONCE.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos() as u64)
+            .unwrap_or(0);
+        let pid = u64::from(std::process::id());
+        nanos ^ pid.rotate_left(21) ^ 0x9e37_79b9_7f4a_7c15
+    })
+}
+
+fn parse_only_sessions_param(
+    params: &serde_json::Map<String, Value>,
+) -> Option<Vec<(String, String)>> {
+    params
+        .get("onlySessions")
+        .and_then(Value::as_array)
+        .map(|keys| {
+            keys.iter()
+                .filter_map(|key| {
+                    Some((
+                        key.get("projectId")?.as_str()?.to_string(),
+                        key.get("sessionId")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+}
+
+/// Whether any SQLite table reflected by `sessions_only_poll_revision` currently has an active or
+/// uncommitted WAL writer. While true, `ifRevision` fast paths and `pollRevision` emission are
+/// bypassed so another WAL connection can never cache pre-commit rows under a post-write token.
+fn poll_writers_active() -> bool {
+    crate::domain::sessions_active_writers() != 0
+        || crate::coordinators::coordinator_threads_active_writers() != 0
+        || crate::coordinators::work_items_active_writers() != 0
+        || crate::notification_feed::store::notification_feed_active_writers() != 0
+}
+
+/// Whether any requested session is currently inside the 8-second wall-clock optimistic rename
+/// window (`pending_session_rename_title`), whose projected title can change without a DB write.
+fn sessions_have_pending_rename(sessions: &[Value]) -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    sessions
+        .iter()
+        .any(|session| crate::presentation::pending_session_rename_title(session, now).is_some())
+}
+
+/// Opaque per-process revision token for `onlySessions` + `sessionsOnly` peer polls.
+/// Changes whenever any SQLite session row, presentation revision, presentation delta broadcast,
+/// coordinator thread/work/live/rollout/screen-wait/stall state, pending host-mode switch,
+/// self-heal give-up state, notification feed write, sidebar setting, or requested session
+/// key/flag tuple changes, and resets across daemon restarts via `poll_revision_boot_nonce()`.
+fn sessions_only_poll_revision(
+    state: &AppState,
+    keys: &[(String, String)],
+    slim: bool,
+    icon_refs: bool,
+    sidebar_v2_selected: bool,
+) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let mut sorted: Vec<(&str, &str)> = keys
+        .iter()
+        .map(|(project_id, session_id)| (project_id.as_str(), session_id.as_str()))
+        .collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+
+    let mut hasher = DefaultHasher::new();
+    poll_revision_boot_nonce().hash(&mut hasher);
+    state.metadata.server_id.hash(&mut hasher);
+    state.paths.state_db_file.hash(&mut hasher);
+    crate::domain::sessions_write_generation().hash(&mut hasher);
+    crate::presentation::presentation_revision_write_generation().hash(&mut hasher);
+    state
+        .event_hub
+        .presentation_change_count()
+        .hash(&mut hasher);
+    crate::coordinators::coordinator_threads_write_generation().hash(&mut hasher);
+    crate::coordinators::work_items_write_generation().hash(&mut hasher);
+    crate::coordinators::live_generation().hash(&mut hasher);
+    crate::coordinators::rollout_write_generation().hash(&mut hasher);
+    crate::coordinators::thread_screen_waits_generation().hash(&mut hasher);
+    crate::coordinators::stuck_sessions_generation().hash(&mut hasher);
+    crate::acp::pending_switch::generation().hash(&mut hasher);
+    crate::acp::host_mode_switching::changes().hash(&mut hasher);
+    crate::session_self_heal::gave_up_generation().hash(&mut hasher);
+    crate::notification_feed::store::notification_feed_write_generation().hash(&mut hasher);
+    slim.hash(&mut hasher);
+    icon_refs.hash(&mut hasher);
+    sidebar_v2_selected.hash(&mut hasher);
+    sorted.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 pub(super) async fn route_sessions_http(
     request: RouteHttpRequest,
 ) -> Result<RoutedResponse, RouteHttpRequest> {
@@ -26,19 +124,15 @@ pub(super) async fn route_sessions_http(
     } = request;
     Ok(match endpoint.path.as_str() {
         "/api/createSession" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 // Only gxserver makes a box session (a box create, or reopening one from history).
                 let mut params = crate::agentbox::without_client_agentbox_record(params);
                 // Guard client-supplied `acpApprovalLevel` / `acceptAllMode` / raw launch plans.
-                params = crate::acp::approval::guard_create_session_params(
-                    &params,
-                    caller.is_user_device(),
-                    true,
-                )?;
+                params = crate::acp::approval::guard_create_from(&caller, &params, true)?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
                 crate::no_project::place_create_alias(
                     &state,
@@ -67,7 +161,11 @@ pub(super) async fn route_sessions_http(
                 let params = &params;
                 crate::gbots::refuse_bot_project_create(&target, params)?;
                 let created_session = repository.create_session(params, false)?;
+                crate::agents::worker_folders::note_create(
+                    &state, db, repository, &caller, params, &target,
+                )?;
                 let session = apply_created_session_identity(repository, &created_session, params)?;
+                let session = crate::agents::own_terminal::note_opener(repository, &caller, session)?;
                 let project_id = value_text(&session, "projectId")?;
                 let session_id = value_text(&session, "sessionId")?;
                 if let Some(closed) = params.get("restoredFromSessionId").and_then(Value::as_str) {
@@ -88,22 +186,25 @@ pub(super) async fn route_sessions_http(
                     &project_id,
                     &session_id,
                 )?;
+                crate::server::note_made_there(&caller, &session);
                 Ok(json!({ "session": session }))
             },
         ).await,
         "/api/createAgentSession" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 // `--path <folder>` is added as a project first (gbots/project.rs).
-                let mut placed = crate::acp::approval::guard_create_session_params(
-                    params,
-                    caller.is_user_device(),
-                    false,
+                let mut placed = crate::acp::approval::guard_create_from(&caller, params, false)?;
+                crate::gbots::add_create_project_path(
+                    &state,
+                    db,
+                    repository,
+                    &caller,
+                    &mut placed,
                 )?;
-                crate::gbots::add_create_project_path(&state, db, repository, &mut placed)?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
                 crate::no_project::place_create_alias(
                     &state,
@@ -125,6 +226,11 @@ pub(super) async fn route_sessions_http(
                 let params = &placed;
                 // A Claude cloud create goes to the repo's main checkout project (claude_cloud/create.rs).
                 let cloud_params = crate::claude_cloud::cloud_create_params(repository, params)?;
+                if cloud_params.is_some() {
+                    crate::claude_cloud::refuse_one_more_subworker(
+                        db, repository, &caller, params,
+                    )?;
+                }
                 let params = cloud_params.as_ref().unwrap_or(params);
                 // `create-agent --group-id` needs the session in the group's own project, and a
                 // cloud session moves to the main checkout's, so that create is refused up front.
@@ -148,7 +254,7 @@ pub(super) async fn route_sessions_http(
                     &caller,
                 )?;
                 // A named account is checked against a current usage reading (launch.rs `requested_account`).
-                if params.contains_key("account") {
+                if crate::accounts::named_by::names_account(params) {
                     state.accounts.refresh(&state.paths.home_dir, false);
                 }
                 if params
@@ -189,6 +295,9 @@ pub(super) async fn route_sessions_http(
                 crate::coordinators::refuse_duplicate_chief_create(db, params)?;
                 let create_params = create_agent_session_params_for_project(db, &project, params)?;
                 let created_session = repository.create_session(&create_params, false)?;
+                crate::agents::worker_folders::note_create(
+                    &state, db, repository, &caller, params, &project,
+                )?;
                 crate::agents::turn_create_cap::record_turn_create(turn_create);
                 let session =
                     apply_created_session_identity(repository, &created_session, &create_params)?;
@@ -277,6 +386,16 @@ pub(super) async fn route_sessions_http(
                     &session,
                     Some((*state).clone()),
                 );
+                if !is_coordinator && crate::agents::subworker_links::create_makes_subworker(params) {
+                    crate::server::worktree_ops::note_subworker(
+                        &state,
+                        db,
+                        repository,
+                        &caller,
+                        &project_id,
+                        &session_id,
+                    );
+                }
                 restore_parked_project_for_new_session(&state, db, repository, &project_id)?;
                 schedule_presentation_session_delta(
                     &state,
@@ -322,6 +441,7 @@ pub(super) async fn route_sessions_http(
                     }
                 }
                 let mut response = json!({ "session": session, "launchPresentation": launch });
+                response[crate::coordinators::KNOWS_WORKER_WORDS] = json!(true);
                 if let Some(role) = saved_standing_role {
                     response["standingRole"] = json!(role);
                 }
@@ -332,11 +452,11 @@ pub(super) async fn route_sessions_http(
             },
         ).await,
         "/api/readResourceSessionOwners" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, _, params, _| {
+            body_json,
+            move |repository, _, params, _| {
                 let names = params
                     .get("zmxNames")
                     .and_then(Value::as_array)
@@ -358,9 +478,27 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "sessions": repository.resource_session_owners(&names)? }))
             },
         ).await,
-        // Move to project: a chat leaves No project for one of the user's projects.
-        "/api/moveSessionToProject" => {
-            crate::no_project::handle_move_session_to_project(
+        // Ask an agent in Add Project: a chat that gets the project the user describes.
+        crate::project_chat::START_PROJECT_CHAT_ENDPOINT => {
+            let own_state = state.clone();
+            let users_own = caller.is_users_own_caller();
+            handle_domain_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                body_json,
+                move |repository, db, params, _| {
+                    if !users_own {
+                        return Err(crate::project_chat::owner_only());
+                    }
+                    crate::project_chat::start(&own_state, db, repository, params)
+                },
+            )
+            .await
+        }
+        // What the apps ask before a chat goes to another project.
+        "/api/checkProjectMove" => {
+            crate::no_project::handle_check_project_move(
                 state.clone(),
                 endpoint.path,
                 request_id,
@@ -368,12 +506,55 @@ pub(super) async fn route_sessions_http(
             )
             .await
         }
+        // Move to Project: a chat goes to another of the user's projects.
+        "/api/moveSessionToProject" => {
+            crate::no_project::handle_move_session_to_project(
+                state.clone(),
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        // The same chat goes to another computer (joined_chat/computer.rs).
+        path if crate::joined_chat::computer::is_endpoint(path) => {
+            crate::joined_chat::computer::handle(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        // Move Coordinator…: a coordinator goes to another computer (coordinator_move/http.rs).
+        crate::coordinator_move::ENDPOINT => {
+            crate::coordinator_move::handle(
+                state.clone(),
+                &caller,
+                endpoint.path,
+                request_id,
+                body_json,
+            )
+            .await
+        }
+        // Another agent takes over a chat that already has a conversation, in the same chat.
+        "/api/switchChatAgent" => {
+            crate::joined_chat::switch::handle_switch_chat_agent(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+                &caller,
+            )
+            .await
+        }
         "/api/listSessions" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 let project_id = read_optional_project_id(params)?;
                 /*
                 CDXC:StateSync 2026-09-01:
@@ -405,8 +586,31 @@ pub(super) async fn route_sessions_http(
                     .get("includeStopped")
                     .and_then(Value::as_bool)
                     .unwrap_or(true);
+                // CDXC:StateSync 2026-12-29 WHY:
+                // Every `ghostex` command an agent runs first reads its own row, and asking for one
+                // row listed them all: 1.4 MB and about 0.3 s of processor time with 400 open
+                // sessions, about once a second with 40 agents (an estimated third of its steady use).
+                // `onlySessions` names the rows wanted, as on `/api/readPresentationSnapshot`; a
+                // gxserver from before it ignores it and lists every row, which the caller filters.
+                let only_sessions = parse_only_sessions_param(params);
                 let list_sessions = |project_id: Option<&str>| {
-                    if include_stopped {
+                    if let Some(keys) = only_sessions.as_deref() {
+                        let mut sessions = Vec::with_capacity(keys.len());
+                        for (key_project_id, key_session_id) in keys {
+                            if project_id.is_some_and(|wanted| wanted != key_project_id) {
+                                continue;
+                            }
+                            sessions.extend(
+                                repository
+                                    .get_session(key_project_id, key_session_id)?
+                                    .filter(|session| {
+                                        include_stopped
+                                            || session["lifecycleState"].as_str() != Some("stopped")
+                                    }),
+                            );
+                        }
+                        Ok(sessions)
+                    } else if include_stopped {
                         repository.list_sessions(project_id)
                     } else {
                         repository.list_sessions_excluding_stopped(project_id)
@@ -418,6 +622,9 @@ pub(super) async fn route_sessions_http(
                 response. The passes can mutate rows, so re-read only when one
                 of them reports an actual change.
                 */
+                if only_sessions.is_some() {
+                    repair_all_sometimes(&state, db, repository, "list-named-sessions");
+                }
                 let sessions = list_sessions(project_id.as_deref())?;
                 // The three repair passes run on this list's rows that are due, at most every 5
                 // seconds per session (server/session_repair_gate.rs). Every write gxserver makes
@@ -430,6 +637,14 @@ pub(super) async fn route_sessions_http(
                 } else {
                     sessions
                 };
+                // A chat the user deleted is in no list. One asked for by its id is still answered,
+                // and a coordinator on another computer takes a thread that is missing here for
+                // closed, so it is told once the chat is gone: until then an Undo brings it back.
+                if only_sessions.is_none()
+                    && !matches!(caller, crate::security::Principal::Peer { .. })
+                {
+                    sessions.retain(|session| !crate::session_delete::is_deleted_session(session));
+                }
                 // Opt-in: rows without the bulky texts no list caller reads (slim_payloads.rs).
                 if slim_payloads::wants(params, "slim") {
                     slim_payloads::slim_listed_sessions(&mut sessions);
@@ -457,11 +672,11 @@ pub(super) async fn route_sessions_http(
         ).await,
         // The sessions a CLI selector can name by an id (domain/repository/session_find.rs).
         "/api/findSessions" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 let selector = params
                     .get("selector")
                     .and_then(Value::as_str)
@@ -519,17 +734,20 @@ pub(super) async fn route_sessions_http(
                 if changed {
                     found = repository.find_session_candidates(selector, &hooked)?;
                 }
+                found
+                    .sessions
+                    .retain(|session| !crate::session_delete::is_deleted_session(session));
                 let mut result = moved_result("sessions", Value::Array(found.sessions));
                 result["complete"] = Value::Bool(found.complete);
                 Ok(result)
             },
         ).await,
         "/api/updateSession" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 // Every guard below reads the stored session by these ids as text, so they must be
                 // text (session_own_limits.rs, re-check 2 of #762, R1).
                 crate::session_own_limits::require_string_ids(params, &["projectId", "sessionId"])?;
@@ -557,12 +775,13 @@ pub(super) async fn route_sessions_http(
                     crate::acp::approval::global_accept_all_enabled_in_shared_settings(
                         &state.paths,
                     );
-                let params = crate::acp::approval::guard_update_session_params(
+                let mut params = crate::acp::approval::guard_update_session_params(
                     current_session.as_ref(),
                     &params,
                     caller.is_user_device(),
                     global_accept_all_enabled,
                 )?;
+                crate::accounts::named_by::keep_stored(current_session.as_ref(), &mut params);
                 let (session, project_id, session_id) = presentation_write(&state, db, |events| {
                     let session = repository.update_session(&params)?;
                     let project_id = value_text(&session, "projectId")?;
@@ -575,11 +794,11 @@ pub(super) async fn route_sessions_http(
             },
         ).await,
         "/api/updateSessionOrder" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 let sessions = presentation_write(&state, db, |events| {
                     repository.update_session_order_in_transaction(params, |pid, sid| {
                         queue_session_change(events, repository, pid, sid)
@@ -604,10 +823,10 @@ pub(super) async fn route_sessions_http(
             let lifecycle_path = endpoint.path.clone();
             let lifecycle_state = state.clone();
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
+                body_json,
                 move |repository, db, params, _| {
                     let project_id = read_project_id(params)?;
                     let session_id = read_session_id(params)?;
@@ -669,25 +888,90 @@ pub(super) async fn route_sessions_http(
             ).await
         }
         "/api/removeSession" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 let session = remove_session_row(&state, db, repository, params)?;
                 Ok(json!({ "session": session }))
             },
         ).await,
-        "/api/readPresentationSnapshot" => handle_domain_http_as(
-            &state,
+        crate::session_delete::DELETE_ENDPOINT | crate::session_delete::UNDO_ENDPOINT => {
+            super::super::session_delete_http::handle_session_delete_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        "/api/readPresentationSnapshot" => {
+            // Fast path for peer `onlySessions` + `sessionsOnly` polls carrying `ifRevision`:
+            // when no writer is active, every requested session was repaired within `REPAIR_EVERY`,
+            // and none of the write/broadcast/in-memory generations moved, answer
+            // `{ unchanged: true }` without borrowing SQLite or serializing a snapshot payload.
+            // Older peers and callers that omit `ifRevision` bypass this completely.
+            if let Ok(pre_params) = crate::domain::read_domain_rpc_params(&body_json) {
+                if let (Some(keys), Some(if_revision)) = (
+                    parse_only_sessions_param(&pre_params)
+                        .filter(|_| slim_payloads::wants(&pre_params, "sessionsOnly")),
+                    pre_params
+                        .get("ifRevision")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty()),
+                ) {
+                    if !poll_writers_active()
+                        && crate::server::session_repair_gate::all_session_keys_fresh(
+                            &state.paths.state_db_file,
+                            &keys,
+                        )
+                    {
+                        let slim = slim_payloads::wants(&pre_params, "slim");
+                        let icon_refs = slim_payloads::wants(&pre_params, "iconRefs");
+                        // Avoid blocking `std::fs::metadata`/file read on the Tokio async worker:
+                        // read the watcher's in-memory value when active, else use `blocking_section`.
+                        let sidebar_v2 = match super::shared_settings_watch::cached_watched_sidebar_v2_selected(&state.paths) {
+                            Some(selected) => selected,
+                            None => {
+                                let paths = state.paths.clone();
+                                blocking_section(move || {
+                                    session_lifecycle::read_sidebar_v2_selected(&paths)
+                                })
+                                .await
+                            }
+                        };
+                        if !poll_writers_active() {
+                            let current_rev = sessions_only_poll_revision(
+                                &state, &keys, slim, icon_refs, sidebar_v2,
+                            );
+                            if if_revision == current_rev && !poll_writers_active() {
+                                return Ok(routed_json(
+                                    Some(endpoint.path),
+                                    StatusCode::OK,
+                                    rpc_success(
+                                        request_id,
+                                        json!({ "unchanged": true, "pollRevision": current_rev }),
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            handle_domain_http_as(
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, server_id| {
+            body_json,
+            move |repository, db, params, server_id| {
                 #[derive(serde::Serialize)]
                 #[serde(untagged)]
                 enum SnapshotHttpResponse {
                     Shared { snapshot: Arc<Value> },
+                    SlimShared { snapshot: slim_payloads::SlimSnapshotView },
+                    FilteredShared { snapshot: slim_payloads::FilteredSnapshotView },
                     Owned(Value),
                 }
                 if slim_payloads::wants(params,"projectsOnly"){
@@ -719,33 +1003,43 @@ pub(super) async fn route_sessions_http(
                 only them. A gxserver from before this ignores it and sends the whole snapshot,
                 which the asker searches the same way.
                 */
-                let only_sessions: Option<Vec<(String, String)>> = params
-                    .get("onlySessions")
-                    .and_then(Value::as_array)
-                    .map(|keys| {
-                        keys.iter()
-                            .filter_map(|key| {
-                                Some((
-                                    key.get("projectId")?.as_str()?.to_string(),
-                                    key.get("sessionId")?.as_str()?.to_string(),
-                                ))
-                            })
-                            .collect()
-                    });
+                let only_sessions = parse_only_sessions_param(params);
                 let slim = slim_payloads::wants(params, "slim");
                 let icon_refs = slim_payloads::wants(params, "iconRefs");
+                let sessions_only = slim_payloads::wants(params, "sessionsOnly");
                 if only_sessions.is_none() {
+                    // A linked computer's app asks every three seconds and names the revision it
+                    // shows, the same rule as a socket's `lastRevision` (ws.rs).
+                    // CDXC:StateSync 2026-12-26 WHY:
+                    // Previously `unlessRevision` was checked only AFTER rebuilding the entire
+                    // presentation snapshot on every snapshot cache miss (which happened on every
+                    // unrelated WAL write or 5s repair window), paying ~42 MB of SQLite reads and
+                    // ~110 ms of CPU just to throw the snapshot away and answer `{ unchanged: true }`.
+                    // Checking `presentationRevision` before building skips the snapshot build
+                    // whenever the revision still matches (while still running due repair passes
+                    // once per 5s repair window so an external zmx/sidecar change can bump it).
+                    let holds = params.get("unlessRevision").and_then(Value::as_i64);
+                    let fresh_repair = has_fresh_full_repair(db);
+                    if let Some(holds) = holds {
+                        if has_fresh_full_repair_at_revision(db, holds)
+                            && crate::presentation::read_presentation_revision(db)? == holds
+                        {
+                            return Ok(SnapshotHttpResponse::Owned(
+                                json!({ "unchanged": true, "revision": holds }),
+                            ));
+                        }
+                    }
                     // When all presentation sessions in the cached snapshot were already repaired
                     // within REPAIR_EVERY and the in-memory revision cache hits, serve the
                     // Arc<Value> directly without re-reading SQLite or cloning the full tree.
                     // Verifying every session row in the cached snapshot against `repaired_at()`
                     // ensures a marker from an earlier inventory cannot validate a WS-cached
                     // snapshot containing newly included sessions that still need repair.
-                    let cached = if has_fresh_full_repair(db) {
+                    let cached = if fresh_repair {
                         try_get_cached_full_presentation_snapshot_in_sequence(
                             &state, db, server_id,
                         )?
-                        .filter(|cached| all_snapshot_sessions_fresh(&cached.snapshot(false)))
+                        .filter(|cached| all_snapshot_sessions_fresh(db, &cached.snapshot(false)))
                     } else {
                         None
                     };
@@ -754,6 +1048,12 @@ pub(super) async fn route_sessions_http(
                         None => {
                             let revision_before =
                                 crate::presentation::read_presentation_revision(db)?;
+                            let clean_before = (db.is_autocommit()
+                                && crate::domain::sessions_active_writers() == 0)
+                                .then_some((
+                                    crate::domain::sessions_write_generation(),
+                                    revision_before,
+                                ));
                             let data_version_before = read_db_data_version(db);
                             let total_changes_before = db.total_changes();
                             let sessions = repository.list_presentation_sessions()?;
@@ -763,6 +1063,99 @@ pub(super) async fn route_sessions_http(
                                 repository,
                                 &sessions,
                                 "read-presentation-snapshot",
+                                clean_before,
+                            )?;
+                            if let Some(holds) = holds {
+                                if !sessions_changed
+                                    && crate::presentation::read_presentation_revision(db)? == holds
+                                {
+                                    return Ok(SnapshotHttpResponse::Owned(
+                                        json!({ "unchanged": true, "revision": holds }),
+                                    ));
+                                }
+                            }
+                            let prefetched = (!sessions_changed
+                                && db.total_changes() == total_changes_before)
+                                .then_some((
+                                    revision_before,
+                                    data_version_before,
+                                    total_changes_before,
+                                    sessions,
+                                ));
+                            read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
+                                &state, db, server_id, prefetched,
+                            )?
+                        }
+                    };
+                    if holds.is_some() && cached.snapshot(false)["revision"].as_i64() == holds {
+                        return Ok(SnapshotHttpResponse::Owned(
+                            json!({ "unchanged": true, "revision": holds }),
+                        ));
+                    }
+                    if !slim {
+                        return Ok(SnapshotHttpResponse::Shared {
+                            // `iconsByRef`: each icon once, in a map beside the projects, as on
+                            // the socket. Its own name, so a gxserver from before it sends the
+                            // icons inline instead of refs without their pictures.
+                            snapshot: if slim_payloads::wants(params, "iconsByRef") {
+                                cached.snapshot(true)
+                            } else if icon_refs {
+                                cached.http_icon_refs_snapshot()
+                            } else {
+                                cached.snapshot(false)
+                            },
+                        });
+                    }
+                    // For `slim: true` (CLI inventory style), stream directly from the cached
+                    // `Arc<Value>` (`http_icon_refs_snapshot()` when `iconRefs: true`) via a
+                    // zero-clone Serialize view that drops `groups`/`tooltip`/`subtitle`.
+                    return Ok(SnapshotHttpResponse::SlimShared {
+                        snapshot: slim_payloads::SlimSnapshotView::new(if icon_refs {
+                            cached.http_icon_refs_snapshot()
+                        } else {
+                            cached.snapshot(false)
+                        }),
+                    });
+                }
+                let keys = only_sessions.as_deref().unwrap_or(&[]);
+                if !sessions_only {
+                    // CDXC:StateSync 2026-12-26 WHY:
+                    // `sessionsList` stream and `ghostex sessions --mobile-summary` request
+                    // `onlySessions: [...all open sessions...]` with `sessionsOnly: false`. On a
+                    // cache miss or stale `has_fresh_full_repair`, falling through ran N individual
+                    // SQLite queries (`list_presentation_sessions_for`), rebuilt all projects and
+                    // icons uncached, and never refreshed the shared full snapshot cache. Populate
+                    // and filter the shared cached full snapshot instead, falling back to the
+                    // keyed read only when a requested session isn't in the full presentation set.
+                    let cached = if has_fresh_full_repair(db) {
+                        try_get_cached_full_presentation_snapshot_in_sequence(
+                            &state, db, server_id,
+                        )?
+                        .filter(|cached| all_snapshot_sessions_fresh(db, &cached.snapshot(false)))
+                    } else {
+                        None
+                    };
+                    let cached = match cached {
+                        Some(cached) => cached,
+                        None => {
+                            let revision_before =
+                                crate::presentation::read_presentation_revision(db)?;
+                            let clean_before = (db.is_autocommit()
+                                && crate::domain::sessions_active_writers() == 0)
+                                .then_some((
+                                    crate::domain::sessions_write_generation(),
+                                    revision_before,
+                                ));
+                            let data_version_before = read_db_data_version(db);
+                            let total_changes_before = db.total_changes();
+                            let sessions = repository.list_presentation_sessions()?;
+                            let sessions_changed = run_due_full_repair_passes(
+                                &state,
+                                db,
+                                repository,
+                                &sessions,
+                                "read-presentation-snapshot",
+                                clean_before,
                             )?;
                             let prefetched = (!sessions_changed
                                 && db.total_changes() == total_changes_before)
@@ -777,28 +1170,30 @@ pub(super) async fn route_sessions_http(
                             )?
                         }
                     };
-                    if !slim {
-                        return Ok(SnapshotHttpResponse::Shared {
-                            snapshot: if icon_refs {
-                                cached.http_icon_refs_snapshot()
-                            } else {
-                                cached.snapshot(false)
-                            },
-                        });
-                    }
-                    // For `slim: true` (CLI inventory style), start from `http_icon_refs_snapshot()`
-                    // when `iconRefs: true` so we never clone inline base64 icons or build/drop
-                    // `iconsByRef`, then drop `groups`/`tooltip`/`subtitle`.
-                    let snapshot = if icon_refs {
-                        (*cached.http_icon_refs_snapshot()).clone()
+                    let base = if icon_refs {
+                        cached.http_icon_refs_snapshot()
                     } else {
-                        (*cached.snapshot(false)).clone()
+                        cached.snapshot(false)
                     };
-                    let mut result = json!({ "snapshot": snapshot });
-                    slim_payloads::slim_presentation_snapshot(&mut result, true, false);
-                    return Ok(SnapshotHttpResponse::Owned(result));
+                    if let Some(filtered) =
+                        slim_payloads::FilteredSnapshotView::try_new(base, keys, slim)
+                    {
+                        return Ok(SnapshotHttpResponse::FilteredShared { snapshot: filtered });
+                    }
                 }
-                let keys = only_sessions.as_deref().unwrap_or(&[]);
+                let if_revision = params
+                    .get("ifRevision")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty());
+                let sidebar_v2_selected = sessions_only
+                    .then(|| session_lifecycle::read_sidebar_v2_selected(&state.paths));
+                // Capture active-writer state and revision BEFORE reading sessions from SQLite so
+                // any uncommitted WAL write or concurrent mutation prevents caching pre-commit rows.
+                let writers_active_before = sessions_only && poll_writers_active();
+                let pre_rev = sidebar_v2_selected.map(|sidebar_v2| {
+                    sessions_only_poll_revision(&state, keys, slim, icon_refs, sidebar_v2)
+                });
+                let mut revision = crate::presentation::read_presentation_revision(db)?;
                 let sessions = repository.list_presentation_sessions_for(keys)?;
                 let sessions_changed = run_due_repair_passes(
                     &state,
@@ -807,25 +1202,72 @@ pub(super) async fn route_sessions_http(
                     &sessions,
                     "read-presentation-snapshot",
                 )?;
+                let has_pending_rename =
+                    sessions_only && sessions_have_pending_rename(&sessions);
+                if sessions_only
+                    && !sessions_changed
+                    && !writers_active_before
+                    && !poll_writers_active()
+                    && !has_pending_rename
+                {
+                    if let (Some(requested), Some(pre_rev), Some(sidebar_v2)) = (
+                        if_revision,
+                        pre_rev.as_deref(),
+                        sidebar_v2_selected,
+                    ) {
+                        let post_rev = sessions_only_poll_revision(
+                            &state, keys, slim, icon_refs, sidebar_v2,
+                        );
+                        if requested == pre_rev && post_rev == pre_rev {
+                            return Ok(SnapshotHttpResponse::Owned(json!({
+                                "unchanged": true,
+                                "pollRevision": pre_rev,
+                            })));
+                        }
+                    }
+                }
                 let sessions = if sessions_changed {
+                    revision = crate::presentation::read_presentation_revision(db)?;
                     repository.list_presentation_sessions_for(keys)?
                 } else {
                     sessions
                 };
-                let sessions_only = slim_payloads::wants(params, "sessionsOnly");
                 let snapshot = if sessions_only {
                     read_sessions_only_presentation_snapshot_in_sequence(
                         &state, db, server_id, sessions,
                     )?
                 } else {
-                    read_presentation_snapshot_in_sequence(&state, db, server_id, sessions)?
+                    read_presentation_snapshot_in_sequence(
+                        &state, db, server_id, revision, sessions,
+                    )?
                 };
                 let mut result = json!({ "snapshot": snapshot });
                 // Opt-in trims for the CLI inventory (slim_payloads.rs).
                 slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
+                // Only emit `pollRevision` when no writer was active before, during, or after the
+                // read, no repair mutated `sessions`, no requested session is inside a wall-clock
+                // pending rename window, and the revision token stayed stable across the build.
+                if sessions_only
+                    && !sessions_changed
+                    && !writers_active_before
+                    && !poll_writers_active()
+                    && !has_pending_rename
+                {
+                    if let (Some(pre_rev), Some(sidebar_v2)) = (pre_rev, sidebar_v2_selected) {
+                        let post_rev = sessions_only_poll_revision(
+                            &state, keys, slim, icon_refs, sidebar_v2,
+                        );
+                        if post_rev == pre_rev {
+                            if let Some(object) = result.as_object_mut() {
+                                object.insert("pollRevision".to_string(), Value::String(pre_rev));
+                            }
+                        }
+                    }
+                }
                 Ok(SnapshotHttpResponse::Owned(result))
             },
-        ).await,
+        ).await
+        },
         // A board card's Mark done on a thread here resolves it as Mark Thread Done does (the chat's
         // own calls carry the coordinator's ids, so the thread's ride as `thread*`).
         "/api/coordinatorBoard" if board_card_resolves_thread(&body_json).is_some() => {
@@ -847,32 +1289,55 @@ pub(super) async fn route_sessions_http(
                     .get("params")
                     .and_then(|params| params.get("op"))
                     .and_then(Value::as_str),
-                Some("runCommand" | "stopCommand")
+                Some("runCommand" | "stopCommand" | "connectOpened")
             ) =>
         {
             let caller = caller.clone();
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     crate::session_needs_you::handle_board_command_op(
                         &state, &caller, db, repository, params,
                     )
                 },
             ).await
         }
-        // `ghostex sessions search`: every chat's messages (chat_search/).
-        crate::chat_search::SEARCH_ENDPOINT => {
-            let search_state = state.clone();
-            handle_domain_http(
-                &state,
-                endpoint.path,
-                request_id,
-                &body_json,
-                move |_, db, params, _| Ok(crate::chat_search::search(&search_state, db, params)),
-            ).await
+        // The one search and `ghostex sessions search`: every chat's messages, a preview of one
+        // chat (chat_search/), the Live pages by their words (page_search/) and the names to look
+        // through (search_names.rs). Off the async
+        // workers: a search reads the disk for some milliseconds at every key press.
+        crate::chat_search::SEARCH_ENDPOINT
+        | crate::chat_search::PREVIEW_ENDPOINT
+        | crate::page_search::SEARCH_ENDPOINT
+        | crate::search_names::SEARCH_NAMES_ENDPOINT => {
+            let (path, id) = (endpoint.path.clone(), request_id.clone());
+            tokio::task::spawn_blocking(move || {
+                handle_domain_http_blocking(&state, path, id, &body_json, |_, db, params, _| {
+                    match endpoint.path.as_str() {
+                        crate::chat_search::SEARCH_ENDPOINT => {
+                            Ok(crate::chat_search::search(&state, db, params))
+                        }
+                        crate::chat_search::PREVIEW_ENDPOINT => {
+                            Ok(crate::chat_search::preview(&state, db, params))
+                        }
+                        crate::page_search::SEARCH_ENDPOINT => {
+                            crate::page_search::search(&state, db, params)
+                        }
+                        _ => crate::search_names::read(&state, db, params),
+                    }
+                })
+            })
+            .await
+            .unwrap_or_else(|error| {
+                domain_error_response(
+                    crate::chat_search::SEARCH_ENDPOINT.to_string(),
+                    request_id,
+                    DomainStateError::corrupt_state(format!("Search failed: {error}")),
+                )
+            })
         }
         // `ghostex message show` and `list`: the user's numbered messages (chat_message_numbers.rs).
         crate::chat_message_numbers::CHAT_MESSAGES_ENDPOINT => {
@@ -925,11 +1390,11 @@ pub(super) async fn route_sessions_http(
                 }
             };
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     crate::session_needs_you::handle_needs_you_request_with_window(
                         &state,
                         &caller,
@@ -946,11 +1411,11 @@ pub(super) async fn route_sessions_http(
         crate::agents::standing_role::SESSION_STANDING_ROLE_ENDPOINT => {
             let caller = caller.clone();
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let project_id = params
                         .get("projectId")
                         .and_then(Value::as_str)
@@ -985,11 +1450,11 @@ pub(super) async fn route_sessions_http(
         crate::coordinators::SESSION_READ_GRANTS_ENDPOINT => {
             let caller = caller.clone();
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     crate::coordinators::handle_read_grants_endpoint(
                         &caller, repository, db, params,
                     )
@@ -1001,11 +1466,11 @@ pub(super) async fn route_sessions_http(
         crate::agents::lead_links::LEAD_LINKS_ENDPOINT => {
             let caller = caller.clone();
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let output = crate::agents::lead_links::handle_lead_links_endpoint(
                         &caller,
                         db,
@@ -1030,6 +1495,56 @@ pub(super) async fn route_sessions_http(
                 },
             ).await
         }
+        crate::agents::lead_links::PROJECT_LEADS_ENDPOINT => {
+            let caller = caller.clone();
+            handle_domain_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                body_json,
+                move |_, db, params, _| {
+                    crate::agents::lead_links::handle_project_leads_endpoint(&caller, db, params)
+                },
+            ).await
+        }
+        crate::coordinators::FINISHED_WORKERS_ENDPOINT => {
+            let (worker_state, caller) = (state.clone(), caller.clone());
+            match tokio::task::spawn_blocking(move || {
+                super::super::finished_worker_runtime::answer_computer(
+                    &worker_state,
+                    &caller,
+                    &body_json,
+                )
+            })
+            .await
+            {
+                Ok(Ok(result)) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Ok(Err(error)) => domain_error_response(endpoint.path, request_id, error),
+                Err(error) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::corrupt_state(format!("Reading the worker failed: {error}")),
+                ),
+            }
+        }
+        crate::agents::subworker_links::SUBWORKER_SESSIONS_ENDPOINT => {
+            let caller = caller.clone();
+            handle_domain_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                body_json,
+                move |repository, _, params, _| {
+                    crate::agents::subworker_links::handle_subworker_sessions(
+                        &caller, repository, params,
+                    )
+                },
+            ).await
+        }
         "/api/readCoordinator"
         | "/api/readCoordinatorThreads"
         | "/api/readCoordinatorRunningThreads"
@@ -1040,6 +1555,7 @@ pub(super) async fn route_sessions_http(
         | "/api/setCoordinatorThreadResolved"
         | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
+        | crate::coordinators::stays_here::ENDPOINT
         | "/api/coordinatorThreadTitleReminder"
         | "/api/coordinatorBoard"
         | "/api/coordinatorWork"
@@ -1086,14 +1602,15 @@ pub(super) async fn route_sessions_http(
                         .to_string();
                     Some((project_id, session_id))
                 });
+            let handler_state = state.clone();
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     coordinator_runtime::handle_coordinator_http_with_caller(
-                        &state,
+                        &handler_state,
                         &path,
                         db,
                         repository,
@@ -1118,18 +1635,19 @@ pub(super) async fn route_sessions_http(
         }
         path if crate::coordinators::REMOTE_THREAD_ENDPOINTS.contains(&path) => {
             let path = endpoint.path.clone();
-            let mut moved_remote = None;
-            let mut result_value = None;
+            let moved_slot = Arc::new(std::sync::Mutex::new((None, None)));
+            let moved_for_handler = Arc::clone(&moved_slot);
+            let handler_state = state.clone();
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path.clone(),
                 request_id.clone(),
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let output = crate::coordinators::handle_remote_thread_endpoint(
                         &path,
                         db,
-                        state.metadata.server_id.as_str(),
+                        handler_state.metadata.server_id.as_str(),
                         &caller,
                         params,
                     )?;
@@ -1146,7 +1664,7 @@ pub(super) async fn route_sessions_http(
                         for (project_id, session_id) in
                             crate::coordinators::refresh_coordinator_panels(db, repository)
                         {
-                            republish_session_chat(&state, &project_id, &session_id);
+                            republish_session_chat(&handler_state, &project_id, &session_id);
                             if !delta_targets
                                 .iter()
                                 .any(|(p, s)| p == &project_id && s == &session_id)
@@ -1156,15 +1674,25 @@ pub(super) async fn route_sessions_http(
                         }
                         for (project_id, session_id) in &delta_targets {
                             schedule_presentation_session_delta(
-                                &state, db, repository, project_id, session_id,
+                                &handler_state,
+                                db,
+                                repository,
+                                project_id,
+                                session_id,
                             )?;
                         }
                     }
-                    moved_remote = output.moved_remote;
-                    result_value = Some(output.result.clone());
+                    if let Ok(mut slot) = moved_for_handler.lock() {
+                        *slot = (output.moved_remote, Some(output.result.clone()));
+                    }
                     Ok(output.result)
                 },
             ).await;
+            let (moved_remote, result_value) = moved_slot
+                .lock()
+                .ok()
+                .map(|mut slot| std::mem::take(&mut *slot))
+                .unwrap_or((None, None));
             if response.response.status().is_success() {
                 if let (Some(moved), Some(mut result)) = (moved_remote, result_value) {
                     let synced =
@@ -1184,22 +1712,22 @@ pub(super) async fn route_sessions_http(
         "/api/readCoordinatorSetup" | "/api/setCoordinatorSetup" => {
             let path = endpoint.path.clone();
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
+                body_json,
+                move |_, db, params, _| {
                     let own = caller.is_users_own_caller();
                     crate::coordinators::handle_coordinator_setup_endpoint(&path, db, params, own)
                 },
             ).await
         }
         "/api/coordinatorControlPanel" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 crate::coordinators::control::handle(
                     &state,
                     db,
@@ -1210,14 +1738,16 @@ pub(super) async fn route_sessions_http(
                 )
             },
         ).await,
-        "/api/readCoordinatorSettings" | "/api/setCoordinatorSettings" => {
+        "/api/readCoordinatorSettings"
+        | "/api/readCoordinatorShape"
+        | "/api/setCoordinatorSettings" => {
             let path = endpoint.path.clone();
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let own = caller.is_users_own_caller();
                     crate::coordinators::handle_coordinator_settings_endpoint(
                         &path, db, repository, params, own,
@@ -1248,20 +1778,20 @@ pub(super) async fn route_sessions_http(
         }
         // Settings > Coordinators' Thread models pickers (server/coordinator_work_menu.rs).
         super::COORDINATOR_WORK_MENU_ENDPOINT => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| super::handle_coordinator_work_menu(db, repository, params),
+            body_json,
+            move |repository, db, params, _| super::handle_coordinator_work_menu(db, repository, params),
         ).await,
         // Settings > Coordinators' Tell it to re-read: the note goes in the coordinator's chat
         // queue, so a busy coordinator reads it after its turn instead of being interrupted.
         "/api/tellCoordinatorReread" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |_, db, params, _| {
+            body_json,
+            move |_, db, params, _| {
                 let (project_id, session_id) =
                     crate::coordinators::tell_coordinator_reread(db, params)?;
                 coordinator_runtime::queue_session_chat_prompt(
@@ -1275,11 +1805,11 @@ pub(super) async fn route_sessions_http(
             },
         ).await,
         "/api/readCoordinatorsV2Notice" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, _, _| crate::coordinators::read_v2_notice_state(db, repository),
+            body_json,
+            move |repository, db, _, _| crate::coordinators::read_v2_notice_state(db, repository),
         ).await,
         "/api/dismissCoordinatorsV2Notice" => {
             let caller_session: Option<(String, String)> = match &caller {
@@ -1291,11 +1821,11 @@ pub(super) async fn route_sessions_http(
                 _ => None,
             };
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, _, _| {
+                body_json,
+                move |_, db, _, _| {
                     if let Some((ref pid, ref sid)) = caller_session {
                         if crate::coordinators::read_thread(db, pid, sid)?.is_some() {
                             return Err(crate::domain::DomainStateError {
@@ -1314,21 +1844,36 @@ pub(super) async fn route_sessions_http(
         "/api/openGhostexWayPage" => {
             let state_clone = state.clone();
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, _, _| crate::ghostex_way_page::open_ghostex_way_page(&state_clone, db),
+                body_json,
+                move |_, db, _, _| crate::ghostex_way_page::open_ghostex_way_page(&state_clone, db),
+            ).await
+        }
+        "/api/ghostexWayAsset" => {
+            handle_domain_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                body_json,
+                move |_, _, params, _| {
+                    let name = params
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    crate::ghostex_way_page::ghostex_way_asset(name)
+                },
             ).await
         }
         "/api/openCoordinatorsV2NumbersPage" => {
             let state_clone = state.clone();
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, _, _| crate::coordinators::open_numbers_page(&state_clone, db),
+                body_json,
+                move |_, db, _, _| crate::coordinators::open_numbers_page(&state_clone, db),
             ).await
         }
         "/api/convertCoordinatorToV2" => {
@@ -1354,11 +1899,11 @@ pub(super) async fn route_sessions_http(
                 _ => None,
             };
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     if path == "/api/setCoordinatorPlaybook" {
                         if let Some((ref pid, ref sid)) = caller_session {
                             if crate::coordinators::read_thread(db, pid, sid)?.is_some() {
@@ -1575,18 +2120,18 @@ pub(super) async fn route_sessions_http(
             .await
         }
         "/api/sessionReplyDrafts" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |_, db, params, _| crate::session_reply_drafts::handle(db, params),
+            body_json,
+            move |_, db, params, _| crate::session_reply_drafts::handle(db, params),
         ).await,
         "/api/toggleCloseAfterDone" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 close_after_done_runtime::toggle_close_after_done(&state, db, repository, params)
             },
         ).await,
@@ -1599,18 +2144,18 @@ pub(super) async fn route_sessions_http(
         `/api/sleepSession` only for automatic sweeps.
         */
         "/api/holdSessionsAwake" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, _db, params, _| hold_sessions_awake(repository, params),
+            body_json,
+            move |repository, db, params, _| hold_sessions_awake(db, repository, params),
         ).await,
         "/api/holdSessionChatGrid" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, _db, params, _| {
+            body_json,
+            move |repository, _db, params, _| {
                 crate::session_chat_grid_claim::hold_session_chat_grid(&state, repository, params)
             },
         ).await,
@@ -1636,8 +2181,14 @@ pub(super) async fn route_sessions_http(
         chat_import_http::SCAN_IMPORTABLE_CHATS
         | chat_import_http::START_CHAT_IMPORT
         | chat_import_http::READ_CHAT_IMPORT_PROGRESS => {
-            chat_import_http::handle_chat_import_http(&state, endpoint.path, request_id, body_json)
-                .await
+            chat_import_http::handle_chat_import_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                body_json,
+            )
+            .await
         }
         "/api/restorePreviousSession" => {
             previous_session_restore_http::handle_restore_previous_session_http(
@@ -1717,11 +2268,11 @@ pub(super) async fn route_sessions_http(
         between branches that share earlier history.
         */
         "/api/sessionForkBranches" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |_, db, params, server_id| list_session_fork_branches(db, server_id, params),
+            body_json,
+            move |_, db, params, server_id| list_session_fork_branches(db, server_id, params),
         ).await,
         "/api/bringBackFork" => {
             crate::server::fork_bring_back_http::handle_bring_back_fork_http(

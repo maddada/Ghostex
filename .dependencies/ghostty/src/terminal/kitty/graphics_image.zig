@@ -505,16 +505,10 @@ pub const LoadingImage = struct {
         dir: []const u8,
         path: []const u8,
     ) Allocator.Error!bool {
-        if (isPathInDir("/tmp", path)) return true;
-        if (isPathInDir("/dev/shm", path)) return true;
-        if (isPathInDir(dir, path)) return true;
-
-        // On macOS /tmp is a symlink to /private/tmp, and the path is
-        // canonical (see validatedFilePath), so files in /tmp only
-        // match the canonical directory.
-        if (comptime builtin.target.os.tag.isDarwin()) {
-            if (isPathInDir("/private/tmp", path)) return true;
+        for (builtin_temp_dirs) |builtin_dir| {
+            if (isPathInDir(builtin_dir, path)) return true;
         }
+        if (isPathInDir(dir, path)) return true;
 
         // The temporary dir is sometimes a symlink. On macOS for
         // example /tmp is /private/var/... On Windows the directory a
@@ -945,6 +939,16 @@ fn validSharedMemoryName(name: []const u8, name_max: usize) bool {
     return std.mem.indexOfScalar(u8, name, 0) == null;
 }
 
+/// Directories a temporary file is always accepted from, whatever the
+/// configured temporary directory is. Kitty accepts the same ones, and
+/// clients such as `kitten icat` write to /dev/shm by default.
+///
+/// On macOS /tmp is a symlink to /private/tmp, and the path is canonical
+/// (see validatedFilePath), so files in /tmp only match the canonical
+/// directory.
+const builtin_temp_dirs = [_][]const u8{ "/tmp", "/dev/shm" } ++
+    if (builtin.target.os.tag.isDarwin()) [_][]const u8{"/private/tmp"} else [_][]const u8{};
+
 /// Returns true if `path` is `dir` or is contained within it, requiring a
 /// path-separator boundary so similarly prefixed directories do not match.
 fn isPathInDir(dir: []const u8, path: []const u8) bool {
@@ -1259,6 +1263,42 @@ test "image load: rgb, zlib compressed, direct" {
     try testing.expect(img.compression == .none);
 }
 
+// Regression test for #15513. This stream was made by zlib-rs at its
+// fastest level and inflates to more than the 64 KiB deflate window. Zig
+// 0.15's std.compress.flate reached unreachable code in a back-reference
+// once its window was full, which crashed release builds.
+test "image load: rgba, zlib compressed, inflates past the deflate window" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    const io = testing.io;
+
+    var cmd: command.Command = .{
+        .control = .{ .transmit = .{
+            .format = .rgba,
+            .medium = .direct,
+            .compression = .zlib_deflate,
+            .height = 65,
+            .width = 256,
+            .image_id = 31,
+        } },
+        .data = try alloc.dupe(
+            u8,
+            @embedFile("testdata/image-rgba-zlib_deflate-256x65-2147483647-raw.data"),
+        ),
+    };
+    defer cmd.deinit(alloc);
+    var loading = try LoadingImage.init(io, alloc, &cmd, .direct);
+    defer loading.deinit(alloc);
+    var img = try loading.complete(alloc);
+    defer img.deinit(alloc);
+
+    // Every pixel is opaque white.
+    try testing.expect(img.compression == .none);
+    const bytes = img.data.bytes().?;
+    try testing.expectEqual(@as(usize, 256 * 65 * 4), bytes.len);
+    for (bytes) |b| try testing.expectEqual(@as(u8, 0xFF), b);
+}
+
 test "image load: rgb, not compressed, direct" {
     const testing = std.testing;
     const alloc = testing.allocator;
@@ -1429,6 +1469,14 @@ test "image load: temporary file outside directory prefix is rejected" {
     const trusted_path = trusted_path_buf[0..try trusted_dir.realPath(io, &trusted_path_buf)];
     var outside_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const outside_path = outside_path_buf[0..try outside_dir.realPathFile(io, filename, &outside_path_buf)];
+
+    // A file in a built-in temporary directory is accepted whatever the
+    // configured directory is. testing.tmpDir is under the working
+    // directory, so when the tests run from under /tmp (as some package
+    // builds do) the "outside" file is not outside at all.
+    for (builtin_temp_dirs) |builtin_dir| {
+        if (isPathInDir(builtin_dir, outside_path)) return error.SkipZigTest;
+    }
 
     var cmd: command.Command = .{
         .control = .{ .transmit = .{

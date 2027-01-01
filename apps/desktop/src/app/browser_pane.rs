@@ -595,7 +595,7 @@ impl GhostexGpuiApp {
             return None;
         }
         // Broadcast mode covers the page until its tab is allowed (app/broadcast_cover.rs).
-        if self.browser_tab_broadcast_covered(tab_id) {
+        if self.browser_tab_broadcast_covered(tab_id) || self.browser_tab_crash(tab_id).is_some() {
             return None;
         }
         self.browser_surfaces.get(&tab_id).cloned()
@@ -707,28 +707,35 @@ impl GhostexGpuiApp {
         this colour and the page's loading colour never disagree.
         */
         let page_profile = profile.clone();
-        let surface = match CefSurface::try_new(
-            surface_id,
-            parent_ns_view,
-            url,
-            profile,
-            pane_prepaint_background_color(),
-            true,
-            cef::browser_pane_background(),
-            None,
-            initially_visible,
-            Some(popup_open_handler),
-            None,
-            Some(page_metadata_handler),
-            Some(media_access_handler),
-            None,
-            None,
-            None,
-            mobile_user_agent,
-            self.background_page_frame
-                .filter(|_| cef::windowless_pages()),
-            cx,
-        ) {
+        let target = self
+            .browser_tabs
+            .tab(tab_id)
+            .map(|tab| tab.notification_target);
+        let made = self.cpu_frame_tabs.create(target, || {
+            CefSurface::try_new(
+                surface_id,
+                parent_ns_view,
+                url,
+                profile,
+                pane_prepaint_background_color(),
+                true,
+                cef::browser_pane_background(),
+                None,
+                initially_visible,
+                Some(popup_open_handler),
+                None,
+                Some(page_metadata_handler),
+                Some(media_access_handler),
+                None,
+                None,
+                None,
+                mobile_user_agent,
+                self.background_page_frame
+                    .filter(|_| cef::windowless_pages()),
+                cx,
+            )
+        });
+        let surface = match made {
             Ok(surface) => surface,
             Err(error) => {
                 // Ensure-style reconcile: skip this pass, retried the next
@@ -743,10 +750,13 @@ impl GhostexGpuiApp {
             }
         };
         self.browser_surfaces.insert(tab_id, surface.clone());
+        if self.browser_tabs.note_new_page(tab_id) {
+            surface.update(cx, |surface, _| surface.set_muted(true));
+        }
         // Lets `listBrowserPages` say which DevTools page is this tab (browser_agent_pages.rs).
         CefSurface::learn_devtools_target_id(&surface, cx);
-        if let Some(tab) = self.browser_tabs.tab(tab_id) {
-            let target = tab.notification_target;
+        if let Some(target) = target {
+            self.repair_page_if_blank(&surface, target, cx);
             self.relay_browser_page_notifications(&surface, page_profile, target, cx);
         }
         support_logs::append_for_scenario(
@@ -780,15 +790,38 @@ impl GhostexGpuiApp {
         let async_cx = cx.to_async();
         let foreground = cx.foreground_executor().clone();
         let runtime_key = self.browser_tabs_runtime_key;
+        let opener = (source_tab.is_none())
+            .then(|| self.agents_workspace_project_id.clone())
+            .flatten()
+            .zip(self.view_scope().map(|scope| scope.mode()));
 
         Rc::new(
             move |requested_url: String, placement: cef::BrowserPopupPlacement| {
+                let opener = opener.clone();
                 let remote_machine_id = remote_machine_id.clone();
                 let app = app.clone();
                 let mut async_cx = async_cx.clone();
                 foreground
                     .spawn(async move {
                         let _ = app.update_in(&mut async_cx, |this, window, cx| {
+                            if placement == cef::BrowserPopupPlacement::DefaultBrowser {
+                                let machine_id = remote_machine_id.as_deref();
+                                this.open_link_outside(&requested_url, machine_id, cx);
+                                return;
+                            }
+                            // The page of a pane in Flow opens it beside its pane.
+                            if let Some((project, mode)) = opener
+                                && this.islands_on()
+                            {
+                                this.island_view_opens_page(
+                                    project,
+                                    mode,
+                                    requested_url,
+                                    placement,
+                                    cx,
+                                );
+                                return;
+                            }
                             match this.browser_runtime_owner_for_key(runtime_key) {
                                 Some(BrowserRuntimeOwner::Live) => {
                                     // CDXC:Browser 2026-11-26 WHY: a page that is not on screen

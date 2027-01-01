@@ -1,6 +1,5 @@
 use super::{
-    appearance::ChatAppearance, cards::SINGLE_LINE_CARD, state::NativeChatView,
-    thinking::lane_marker, transcript::text,
+    appearance::ChatAppearance, cards::SINGLE_LINE_CARD, state::NativeChatView, transcript::text,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
@@ -76,6 +75,9 @@ impl NativeChatView {
     ) -> AnyElement {
         let suppressed = &message["suppressed"];
         match text(suppressed, "kind").as_str() {
+            "status" if suppressed["subject"] == "compaction" => {
+                self.compaction_line(id, suppressed, &text(&message["time"], "label"), p, cx)
+            }
             "status" => self.status_rows(id, suppressed, p, cx),
             "inline" if suppressed["divider"].as_bool() == Some(true) => {
                 self.divider_suppressed_row(suppressed, p)
@@ -145,26 +147,27 @@ impl NativeChatView {
                     format!("status:{id}:{index}"),
                     id,
                     &subject,
-                    text(status, "label"),
+                    ghostex_i18n::tr_sent(&text(status, "label")),
                     text(status, "detail"),
                     &text(status, "tone"),
                     delivery_preview.as_deref(),
                     retry,
                     (index == 0)
-                        .then(|| self.compaction_menu_button(id, &suppressed["compaction"], p, cx))
+                        .then(|| self.go_back_button(id, &suppressed["goBack"], p, cx))
                         .flatten(),
                     p,
                     cx,
                 )
             }));
         // The note belongs to the row above it, so it sits right under it, not a card's gap away.
+        // A model Claude changed by itself has one (gx-chat-core `transcript/model_change.rs`).
         let rows = div()
             .flex()
             .flex_col()
             .w_full()
             .min_w_0()
             .child(rows)
-            .children(self.compaction_note(id, &suppressed["compaction"], p, cx));
+            .children(self.compaction_note(id, suppressed, p, cx));
         if suppressed["expandable"] != true {
             return rows.into_any_element();
         }
@@ -183,7 +186,7 @@ impl NativeChatView {
     /// note shows the first line and a click opens the whole output under it, in the box a
     /// collapsed harness turn opens onto.
     #[allow(clippy::too_many_arguments)]
-    fn expandable_status(
+    pub(super) fn expandable_status(
         &self,
         id: &str,
         subject: &str,
@@ -333,7 +336,6 @@ impl NativeChatView {
         let s = p.scale;
         let card = &*SINGLE_LINE_CARD;
         let glyph = match subject {
-            "compaction" => "titlebar/arrows-diagonal-minimize.svg",
             "command" => "titlebar/terminal-2.svg",
             // A prompt the agent's own hook refused (gx-chat-core `transcript/hook_blocked.rs`).
             "hook" => "titlebar/barrier-block.svg",
@@ -362,7 +364,7 @@ impl NativeChatView {
         });
         // A tooltip never repeats a sentence that is already in full view.
         let has_preview = preview.is_some_and(|first_line| !first_line.is_empty());
-        let found = if subject == "compaction" {
+        let found = if subject == "setting" {
             self.label_highlights(&format!("compaction:{message_id}"), &label)
         } else {
             Vec::new()
@@ -497,39 +499,30 @@ impl NativeChatView {
         let body = text(suppressed, "text");
         div()
             .flex()
-            .items_start()
             .w_full()
             .min_w_0()
-            .gap(px(6.0 * s))
+            .gap(px(4.0 * s))
             .pb(px(p.inner_gap(13.0) * s))
             .text_size(px(14.0 * s))
             .text_color(p.muted)
-            .child(lane_marker(p.muted, p))
             .child(
                 div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(4.0 * s))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.muted.opacity(0.78))
-                            .child(if body.is_empty() {
-                                label
-                            } else {
-                                format!("{label} ·")
-                            }),
-                    )
-                    .when(!body.is_empty(), |row| {
-                        row.child(div().flex_1().min_w_0().child(body))
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.muted.opacity(0.78))
+                    .child(if body.is_empty() {
+                        label
+                    } else {
+                        format!("{label} ·")
                     }),
             )
+            .when(!body.is_empty(), |row| {
+                row.child(div().flex_1().min_w_0().child(body))
+            })
             .into_any_element()
     }
 
-    /// Long harness output: the muted marker line, expanding to the verbatim text.
+    /// Long harness output: the muted line, expanding to the verbatim text.
     fn collapsed_suppressed_row(
         &self,
         id: &str,

@@ -87,6 +87,12 @@ impl Transport {
             return;
         };
         self.followed.insert(key.to_string());
+        // A Live page's "Ask for changes" box never displays the transcript, so it must not start
+        // a server chat follower (which saves inline tool screenshots) for an unopened chat. If
+        // the chat itself IS open, `receive` still fans its live frames out to `followed`.
+        if identity.page_box.is_some() {
+            return;
+        }
         streams.follow(
             machine(identity),
             &identity.project_id,
@@ -97,6 +103,9 @@ impl Transport {
 
     /// `Effect::Reconnect`: asks gxserver for a fresh authoritative snapshot of the conversation.
     pub(super) fn refresh(&mut self, identity: &ChatIdentity) {
+        if identity.page_box.is_some() {
+            return;
+        }
         if let Some(streams) = self.streams.as_mut() {
             streams.refresh(
                 machine(identity),
@@ -109,6 +118,19 @@ impl Transport {
     /// `Effect::Unsubscribe`, and the store letting a chat go.
     pub(super) fn unfollow(&mut self, key: &str, identity: &ChatIdentity) {
         if !self.followed.remove(key) {
+            return;
+        }
+        if identity.page_box.is_some() {
+            return;
+        }
+        // A page box never holds its own server subscription; only real chat views keep it alive.
+        let conversation = identity.conversation_key();
+        let still_followed = self.followed.iter().any(|other| {
+            ChatIdentity::from_retention_key(other).is_some_and(|other| {
+                other.page_box.is_none() && other.conversation_key() == conversation
+            })
+        });
+        if still_followed {
             return;
         }
         if let Some(streams) = self.streams.as_mut() {
@@ -164,6 +186,23 @@ pub(super) fn receive(world: &mut World, inbound: Inbound) {
                 Value::String(session_id),
             ])
             .to_string();
+            // The Live page boxes that write to this chat follow the same conversation; their keys
+            // are this one with a fourth part.
+            let box_prefix = format!("{},", key.trim_end_matches(']'));
+            let boxes: Vec<String> = world
+                .transport
+                .followed
+                .iter()
+                .filter(|other| other.starts_with(&box_prefix))
+                .cloned()
+                .collect();
+            for page_box in boxes {
+                if world.store.get(&page_box).is_some()
+                    && let Some(event) = super::events::frame(frame.clone())
+                {
+                    drive(world, &page_box, vec![event]);
+                }
+            }
             if world.store.get(&key).is_none() {
                 return;
             }

@@ -20,6 +20,12 @@ mod sidebar_bridge_manifest;
 // (cef/shell/client.rs) runs the same file.
 #[path = "../cef/offscreen_slot_bridge.rs"]
 mod offscreen_slot_bridge;
+// Which frames of a Browser page play media, the same way.
+#[path = "../cef/page_sound_bridge.rs"]
+mod page_sound_bridge;
+// Renderer-side WebRTC lockdown for sandboxed extension pages, the same way.
+#[path = "../cef/extension_sandbox_bridge.rs"]
+mod extension_sandbox_bridge;
 use sidebar_bridge_manifest::{
     EXTENSION_BRIDGE_INSTALL_MESSAGE_NAME, EXTENSION_BRIDGE_PAYLOAD_MAX_CHARS,
     EXTENSION_BRIDGE_PROCESS_MESSAGE_NAME, EXTENSION_BRIDGE_RUNTIME_SHIM,
@@ -48,6 +54,9 @@ const CEF_FRAMEWORK_EXECUTABLE_RELATIVE_PATH: &str =
     "Chromium Embedded Framework.framework/Chromium Embedded Framework";
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    restore_default_exception_ports();
+
     let args = cef::args::Args::new();
 
     #[cfg(target_os = "macos")]
@@ -130,6 +139,54 @@ impl Drop for MacosCefFrameworkLoader {
     }
 }
 
+/// Resets the task exception ports inherited from `ghostex-gpui` back to the macOS defaults so a
+/// hardware crash in a CEF helper stays isolated to that helper instead of killing the whole app.
+///
+/// CDXC:CefRuntime 2026-12-27 WHY:
+/// Same Breakpad Mach exception-port inheritance as `apps/desktop/src/spawn_without_fork.rs`
+/// (`CDXC:Terminal 2026-12-03`, #1043). Chromium spawns CEF helpers with its own `posix_spawn`, so
+/// every helper inherits Ghostty's in-process Breakpad exception ports from `ghostex-gpui`. A
+/// hardware crash in a helper (DevTools `Page.crash`, `chrome://crash`, a renderer or GPU trap or
+/// segfault) is then delivered to `ghostex-gpui`'s Breakpad handler thread, where libSystem's
+/// `exc_server` fails `dlsym("catch_exception_raise")` (`-no_exported_symbols` in `build.rs`) and
+/// ends the whole app. Clearing Breakpad's mask here restores default macOS crash delivery for the
+/// helper so only the crashed page dies and CEF fires `on_render_process_terminated`.
+/// SEE-ALSO: apps/desktop/src/spawn_without_fork.rs (`BREAKPAD_EXCEPTION_MASK`).
+#[cfg(target_os = "macos")]
+fn restore_default_exception_ports() {
+    // EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_ARITHMETIC | EXC_MASK_BREAKPOINT
+    // (`s_exception_mask` in Breakpad's exception_handler.cc).
+    const BREAKPAD_EXCEPTION_MASK: u32 = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 6);
+    const MACH_PORT_NULL: libc::mach_port_t = 0;
+    const EXCEPTION_DEFAULT: libc::c_int = 1;
+    #[cfg(target_arch = "aarch64")]
+    const THREAD_STATE_NONE: libc::c_int = 5;
+    #[cfg(target_arch = "x86_64")]
+    const THREAD_STATE_NONE: libc::c_int = 13;
+
+    unsafe extern "C" {
+        fn task_set_exception_ports(
+            task: libc::mach_port_t,
+            exception_mask: u32,
+            new_port: libc::mach_port_t,
+            behavior: libc::c_int,
+            new_flavor: libc::c_int,
+        ) -> libc::c_int;
+    }
+
+    // SAFETY: Clearing our own task's exception ports to `MACH_PORT_NULL` drops the inherited
+    // Breakpad send rights and restores default macOS exception delivery for this helper.
+    unsafe {
+        let _ = task_set_exception_ports(
+            libc::mach_task_self(),
+            BREAKPAD_EXCEPTION_MASK,
+            MACH_PORT_NULL,
+            EXCEPTION_DEFAULT,
+            THREAD_STATE_NONE,
+        );
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn load_macos_cef_framework() -> MacosCefFrameworkLoader {
     let executable = std::env::current_exe().expect("failed to resolve helper executable path");
@@ -195,11 +252,21 @@ wrap_render_process_handler! {
             browser: Option<&mut cef::Browser>,
             extra_info: Option<&mut cef::DictionaryValue>,
         ) {
-            offscreen_slot_bridge::slot_browser_created(browser, extra_info);
+            let mut browser = browser;
+            let mut extra_info = extra_info;
+            offscreen_slot_bridge::slot_browser_created(browser.as_deref_mut(), extra_info.as_deref_mut());
+            extension_sandbox_bridge::sandbox_browser_created(
+                browser.as_deref_mut(),
+                extra_info.as_deref_mut(),
+            );
+            page_sound_bridge::sound_browser_created(browser, extra_info);
         }
 
         fn on_browser_destroyed(&self, browser: Option<&mut cef::Browser>) {
-            offscreen_slot_bridge::slot_browser_destroyed(browser);
+            let mut browser = browser;
+            offscreen_slot_bridge::slot_browser_destroyed(browser.as_deref_mut());
+            extension_sandbox_bridge::sandbox_browser_destroyed(browser.as_deref_mut());
+            page_sound_bridge::sound_browser_destroyed(browser);
         }
 
         fn on_context_created(
@@ -208,7 +275,14 @@ wrap_render_process_handler! {
             frame: Option<&mut Frame>,
             context: Option<&mut cef::V8Context>,
         ) {
-            offscreen_slot_bridge::slot_context_created(browser, frame, context);
+            let mut browser = browser;
+            let mut context = context;
+            offscreen_slot_bridge::slot_context_created(browser.as_deref_mut(), frame, context.as_deref_mut());
+            extension_sandbox_bridge::sandbox_context_created(
+                browser.as_deref_mut(),
+                context.as_deref_mut(),
+            );
+            page_sound_bridge::sound_context_created(browser, context);
         }
 
         fn on_process_message_received(

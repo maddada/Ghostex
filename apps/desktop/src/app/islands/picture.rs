@@ -39,11 +39,18 @@ use super::bar_picture::BarPictures;
 use super::body::Body;
 use super::doorstep::doorstep;
 use super::stage::IslandsStage;
+use crate::app::screenshot_mode::screenshot_mode_on;
 
 /// How long a picture stands before what its chat said since is worth a live frame.
 const FRESH: Duration = Duration::from_millis(100);
 /// The same for a chat in the overview, where it is worth another picture.
 const FRESH_SMALL: Duration = Duration::from_millis(250);
+/// How long after a switch of Broadcast mode it is worth one at once: a chat gets its other text a
+/// moment later, when its new picture may be taken already.
+const SWITCHING: Duration = Duration::from_secs(1);
+
+/// Whether the overview has pictures of what the islands show.
+pub(super) const PICTURED: bool = true;
 
 struct Picture {
     /// Empty until the frame it is recorded in has.
@@ -119,6 +126,12 @@ pub(super) struct Pictures {
     /// The pictures of chats that are live again. Held until those have been drawn, because a
     /// picture also holds its chat's scroll position and the like.
     leaving: Vec<Picture>,
+    /// Broadcast mode was on when the pictures were taken.
+    broadcast: bool,
+    switched: Option<Instant>,
+    /// The pictures from before it was switched. They do not show any more, and are held for their
+    /// chats' scroll positions until those are drawn again.
+    outdated: Vec<(ContentId, Picture)>,
     /// The chats drawn live in the last frame and in this one, and where.
     live: HashMap<ContentId, Bounds<Pixels>>,
     live_now: HashMap<ContentId, Bounds<Pixels>>,
@@ -133,7 +146,7 @@ pub(super) struct Pictures {
     /// When a picture wants to be replaced.
     due: Option<Duration>,
     /// Draws the strip again although nothing moves (`draw_again_in`).
-    again: Option<Task<()>>,
+    pub(super) again: Option<Task<()>>,
     watched: HashMap<ContentId, (EntityId, Subscription)>,
     bars: BarPictures,
 }
@@ -143,6 +156,7 @@ impl Pictures {
         self.sliding = sliding;
         self.leaving.clear();
         self.live = std::mem::take(&mut self.live_now);
+        self.let_outdated_go();
         self.turn = self.whose_turn(focused, chats);
         self.focused = focused;
         self.seen.clear();
@@ -150,6 +164,32 @@ impl Pictures {
         self.small = false;
         self.due = None;
         self.bars.begin();
+    }
+
+    /// Broadcast mode changes what a chat shows without a word from the chat, so nothing taken
+    /// before it was switched shows again, the last live frame included.
+    fn let_outdated_go(&mut self) {
+        let Pictures { kept, live, .. } = self;
+        self.outdated.retain(|(id, _)| {
+            let taken = |picture: &Picture| picture.group.borrow().is_some();
+            !live.contains_key(id) && !kept.get(id).is_some_and(taken)
+        });
+        let broadcast = screenshot_mode_on();
+        if std::mem::replace(&mut self.broadcast, broadcast) != broadcast {
+            self.switched = Some(Instant::now());
+            self.outdated.extend(self.kept.drain());
+            self.live.clear();
+            self.bars.drop_all();
+        }
+    }
+
+    fn fresh(&self) -> Duration {
+        let switching = |at: Instant| at.elapsed() < SWITCHING;
+        match self.small {
+            false => FRESH,
+            true if self.switched.is_some_and(switching) => Duration::ZERO,
+            true => FRESH_SMALL,
+        }
     }
 
     /// The chat that needs to be laid out most: one there is nothing to show of yet or that got the
@@ -216,6 +256,7 @@ impl Pictures {
         self.bars.drop_all();
         let seen = &self.seen;
         self.kept.retain(|id, _| seen.contains(id));
+        self.outdated.retain(|(id, _)| seen.contains(id));
         self.watched.retain(|id, _| seen.contains(id));
         (!self.kept.is_empty()).then_some(Duration::ZERO)
     }
@@ -246,7 +287,12 @@ impl Pictures {
             picture.stale = true;
         }
         let view = body.view();
-        match self.how(&look, window, &view) {
+        let how = if !look.small() && look.opacity == 1.0 && body.glides(cx) {
+            How::Live
+        } else {
+            self.how(&look, window, &view)
+        };
+        match how {
             How::Live => {
                 self.leaving.extend(self.kept.remove(&id));
                 self.live_now.insert(id, place);
@@ -354,7 +400,7 @@ impl Pictures {
         let same_size = |at: &Bounds<Pixels>| same_size(at.size, look.place.size);
         let kept = self.kept.get(&look.id);
         if let Some(picture) = kept {
-            let wait = FRESH_SMALL.saturating_sub(picture.taken.elapsed());
+            let wait = self.fresh().saturating_sub(picture.taken.elapsed());
             if same_size(&picture.place) && (!picture.stale || !wait.is_zero()) {
                 if picture.stale {
                     self.due_in(wait);
@@ -401,11 +447,11 @@ impl Pictures {
         let watch = body.watch(cx, move |stage, cx| {
             let mut pictures = stage.pictures.borrow_mut();
             let Pictures { small, sliding, .. } = *pictures;
+            let fresh = pictures.fresh();
             let Some(picture) = pictures.kept.get_mut(&id) else {
                 return;
             };
             picture.stale = true;
-            let fresh = if small { FRESH_SMALL } else { FRESH };
             let wait = fresh.saturating_sub(picture.taken.elapsed());
             drop(pictures);
             // Nothing may move for a while with an island or a gap in hand.
@@ -414,23 +460,5 @@ impl Pictures {
             }
         });
         self.watched.insert(id, (view, watch));
-    }
-}
-
-impl IslandsStage {
-    /// Unless it will be sooner already.
-    pub(super) fn draw_again_in(&self, wait: Duration, cx: &mut Context<Self>) {
-        let mut pictures = self.pictures.borrow_mut();
-        if pictures.again.is_some() {
-            return;
-        }
-        let timer = cx.background_executor().timer(wait);
-        pictures.again = Some(cx.spawn(async move |stage, cx| {
-            timer.await;
-            let _ = stage.update(cx, |stage, cx| {
-                stage.pictures.borrow_mut().again = None;
-                cx.notify();
-            });
-        }));
     }
 }

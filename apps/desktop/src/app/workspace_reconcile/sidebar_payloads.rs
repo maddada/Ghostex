@@ -8,9 +8,16 @@ use std::time::Instant;
 use gpui::ClipboardItem;
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::sidebar::native_action_exec::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn receive_sidebar_global_actions_payload(
@@ -128,6 +135,16 @@ impl GhostexGpuiApp {
             self.show_takeover_page(crate::app::claude_web::TakeoverPage::Storage, cx);
             return;
         }
+        if session_id
+            .starts_with(crate::notification_feed::reset_banners::SHARE_LINKS_BANNER_PREFIX)
+        {
+            self.open_gpui_settings_tab_from_new_thread_picker("sharing", cx);
+            return;
+        }
+        if session_id.starts_with(crate::notification_feed::reset_banners::FEEDBACK_BANNER_PREFIX) {
+            self.open_gpui_feedback_modal(true, cx);
+            return;
+        }
         if let Some(account_id) = session_id
             .strip_prefix(crate::notification_feed::reset_banners::ACCOUNT_RESET_BANNER_PREFIX)
         {
@@ -138,6 +155,12 @@ impl GhostexGpuiApp {
             crate::notification_feed::computer_load_banners::COMPUTER_LOAD_BANNER_PREFIX,
         ) {
             self.open_computer_load_notification(machine_id, cx);
+            return;
+        }
+        if let Some(page) = session_id
+            .strip_prefix(crate::notification_feed::page_answer_banners::PAGE_ANSWER_BANNER_PREFIX)
+        {
+            self.open_page_answers_of(page, cx);
             return;
         }
         // The same switch, focus and reveal a click in the notification feed makes, so the
@@ -243,17 +266,17 @@ impl GhostexGpuiApp {
         */
         let scoped_project_id =
             gpui_remote_scoped_project_id(key.remote_machine_id.as_str(), key.project_id.as_str());
-        let active_project_tab_sessions = (self
-            .sidebar_gxserver_presentation_focus_state
-            .active_project_id
-            .as_deref()
-            == Some(scoped_project_id.as_str()))
-        .then(|| {
-            self.sidebar_gxserver_presentation_focus_state
-                .active_project_tab_sessions
-                .clone()
-        })
-        .flatten();
+        // The store's own list, as for a selection on this computer. The one published last lacks a
+        // chat that has failed to start since, whose tab was closed under the pointer for it.
+        let active_project_tab_sessions = self
+            .gx_store_tabs_of_project(&scoped_project_id)
+            .or_else(|| {
+                let published = &self.sidebar_gxserver_presentation_focus_state;
+                let active = published.active_project_id.as_deref();
+                (active == Some(scoped_project_id.as_str()))
+                    .then(|| published.active_project_tab_sessions.clone())
+                    .flatten()
+            });
         self.set_sidebar_gxserver_presentation_focus_state(
             GpuiGxserverPresentationFocusState {
                 active_project_id: Some(scoped_project_id.clone()),
@@ -328,7 +351,7 @@ impl GhostexGpuiApp {
                 }
                 Ok(GpuiSidebarNativeProjectPathActionResult::Opened) => {}
                 Err(message) => {
-                    this.dispatch_gpui_app_modal_toast("warning", failure_title, &message, cx);
+                    this.dispatch_gpui_sidebar_toast("warning", failure_title, &message, cx);
                 }
             });
         })

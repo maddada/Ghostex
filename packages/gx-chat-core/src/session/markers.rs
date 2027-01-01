@@ -96,6 +96,7 @@ pub fn markers_as_messages(markers: &[CommandMarker], compaction_records: usize)
                 message_number: None,
                 message_ref: None,
                 held_notes: None,
+                user_wrote: false,
                 compaction: None,
             })
         })
@@ -128,6 +129,7 @@ fn new_session_row(marker: &CommandMarker) -> ChatMessage {
         message_number: None,
         message_ref: None,
         held_notes: None,
+        user_wrote: false,
         compaction: None,
     }
 }

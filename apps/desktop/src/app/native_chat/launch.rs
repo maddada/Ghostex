@@ -2,7 +2,9 @@ use super::staged::{
     StagedLaunchAgentRow, StagedLaunchState, canonical_staged_agent, resolve_staged_agent_row,
 };
 use super::state::{NativeChatConfig, NativeChatView};
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::shared_settings;
 use serde_json::{Value, json};
 
 impl GhostexGpuiApp {
@@ -50,7 +52,7 @@ impl GhostexGpuiApp {
         let agent = canonical_staged_agent(icon, agent_id);
         let is_local = machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID;
         let remote = (!is_local)
-            .then(|| self.gpui_remote_gxserver_request_target(machine_id))
+            .then(|| self.gpui_remote_gxserver_chat_target(machine_id))
             .flatten();
         let model_catalog_value = crate::app::gx_chat::current_model_catalog_value();
         let parsed_catalog =
@@ -172,6 +174,7 @@ impl GhostexGpuiApp {
             initial_snapshot: None,
             initial_presentation: None,
             in_flow: false,
+            page_box: None,
         };
         let view = self.insert_native_chat(config, None, cx);
         let staged = StagedLaunchState::new(
@@ -216,6 +219,8 @@ impl NativeChatView {
         self.config = config;
         let runtime = Self::start_runtime(&self.config, cx);
         runtime.set_focused(self.pane_focused);
+        #[cfg(not(ghostex_web))]
+        runtime.set_window_covered(self.window_covered);
         self.runtime = Some(runtime);
         self.reset_announcements();
         // The new session's chat core has heard none of this view's folds, which the working card

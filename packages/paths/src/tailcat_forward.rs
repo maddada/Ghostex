@@ -12,9 +12,9 @@
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
-    net::{Shutdown, TcpListener, TcpStream},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Condvar, Mutex,
@@ -23,10 +23,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::lasting_program::{leave_reader_after, LastingChild};
+#[cfg(not(unix))]
+use crate::lasting_program::{LastingProgram, Stream};
+
 const FORWARD_HOST: &str = "127.0.0.1";
-/// How long the accept loop sleeps between non-blocking accepts; this is also the worst-case
-/// delay before the listener is released after a stop.
-const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// Maximum wait for the loopback wake-on-stop self-connect that unblocks `accept_loop`.
+const ACCEPT_WAKE_TIMEOUT: Duration = Duration::from_millis(100);
+/// How long an ended client's output is still read. It writes nothing more, so a reader left
+/// behind after that can't report an old port.
+const READER_WAIT: Duration = Duration::from_secs(1);
+/// Bounded kernel poll wait inside `accept_loop` so shutdown always completes even if a wake
+/// self-connect cannot reach the listener, while incoming connections still wake in 0 ms.
+const ACCEPT_POLL_TIMEOUT: Duration = Duration::from_millis(250);
+/// Retry window for wake-on-stop attempts inside `stop_and_wait` before relying on `poll` exit.
+const ACCEPT_WAKE_RETRY_WINDOW: Duration = Duration::from_secs(2);
+const ACCEPT_WAKE_RETRY_STEP: Duration = Duration::from_millis(25);
 const PIPE_BUFFER_BYTES: usize = 32 * 1024;
 /// How long an accepted connection waits for the tailcat client to be listening.
 const CLIENT_READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -44,6 +56,12 @@ pub const SUSPECT_AFTER: Duration = Duration::from_secs(6);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 /// How long an idle-refresh liveness probe waits for the far side before replacing the client.
 const IDLE_REFRESH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/*
+CDXC:RemotePairing 2026-12-26 WHY:
+A MacBook woke after three hours with its network back at once, and every connect through Easy Connect failed for a minute: the helper from before the sleep still ran and carried nothing, and the link only noticed by the rules for a link in use ([`SUSPECT_AFTER`]). A sleep is the likely moment for that: the addresses and relay connections the helper held are gone, and it takes up to two minutes to see it by itself. So the link checks its client right after a sleep, without waiting for a connection to go unanswered. It asks only while this computer has a way to the relay, so a network that is still coming back is no reason to start again, and at most one client goes per sleep: the next one hasn't carried a byte yet, and only a client that has is checked.
+*/
+/// How long after a sleep the link keeps checking a client nothing was heard from.
+const CHECK_AFTER_SLEEP_FOR: Duration = Duration::from_secs(120);
 /// A client that never carried a byte is given this long from its first unanswered connection: a
 /// first rendezvous over a relay takes up to about ten seconds.
 const NEVER_CARRIED_TIMEOUT: Duration = Duration::from_secs(20);
@@ -185,6 +203,8 @@ impl Health {
 
 struct Shared {
     shutdown: AtomicBool,
+    /// Set once `accept_loop` has dropped its listener and exited.
+    accept_exited: (Mutex<bool>, Condvar),
     /// The owner asked for a fresh client.
     refresh: AtomicBool,
     probe: ForwardProbe,
@@ -196,6 +216,41 @@ struct Shared {
 impl Shared {
     fn stopping(&self) -> bool {
         self.shutdown.load(Ordering::SeqCst)
+    }
+
+    fn is_accept_exited(&self) -> bool {
+        *self
+            .accept_exited
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn mark_accept_exited(&self) {
+        let mut exited = self
+            .accept_exited
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *exited = true;
+        self.accept_exited.1.notify_all();
+    }
+
+    fn wait_accept_exited(&self, timeout: Duration) -> bool {
+        let exited = self
+            .accept_exited
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *exited {
+            return true;
+        }
+        let (exited, _) = self
+            .accept_exited
+            .1
+            .wait_timeout(exited, timeout)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *exited
     }
 
     fn client_state(&self) -> std::sync::MutexGuard<'_, ClientState> {
@@ -220,7 +275,7 @@ impl Shared {
 
 /// A running link. Dropping it does not stop it: call [`TailcatForward::stop`].
 pub struct TailcatForward {
-    local_port: u16,
+    local_addr: SocketAddr,
     shared: Arc<Shared>,
     accept_thread: Option<JoinHandle<()>>,
     supervisor_thread: Option<JoinHandle<()>>,
@@ -234,12 +289,14 @@ impl TailcatForward {
         client_key: ClientKeyProvider,
         events: ForwardEventSink,
     ) -> std::io::Result<Self> {
-        let local_port = listener.local_addr()?.port();
-        // Non-blocking accepts are what let the loop observe the stop flag and release the port
-        // instead of parking forever inside `accept`.
+        let local_addr = listener.local_addr()?;
+        // Non-blocking `accept()` backed by `poll`/`WSAPoll` wakes in 0 ms on fresh connections
+        // and guarantees shutdown completes within `ACCEPT_POLL_TIMEOUT` even if a loopback wake
+        // self-connect fails.
         listener.set_nonblocking(true)?;
         let shared = Arc::new(Shared {
             shutdown: AtomicBool::new(false),
+            accept_exited: (Mutex::new(false), Condvar::new()),
             refresh: AtomicBool::new(false),
             probe: spec.probe,
             connections: Mutex::new(HashMap::new()),
@@ -260,7 +317,7 @@ impl TailcatForward {
             thread::spawn(move || accept_loop(listener, shared, speaks_first))
         };
         Ok(Self {
-            local_port,
+            local_addr,
             shared,
             accept_thread: Some(accept_thread),
             supervisor_thread: Some(supervisor_thread),
@@ -268,7 +325,7 @@ impl TailcatForward {
     }
 
     pub fn local_port(&self) -> u16 {
-        self.local_port
+        self.local_addr.port()
     }
 
     /// How many connections the link carries right now.
@@ -298,8 +355,23 @@ impl TailcatForward {
         refresh_idle_client_shared(&self.shared)
     }
 
+    fn wake_accept_once(&self) {
+        if self.shared.is_accept_exited() {
+            return;
+        }
+        let (addrs, count) = wake_addrs(self.local_addr);
+        for addr in &addrs[..count] {
+            if self.shared.is_accept_exited() {
+                return;
+            }
+            if crate::loopback_connect::connect_timeout(addr, ACCEPT_WAKE_TIMEOUT).is_ok() {
+                return;
+            }
+        }
+    }
+
     /// Ends the link: its tailcat client and every connection it carries. Returns at once; the
-    /// listener is released within one accept poll.
+    /// accept loop is woken immediately to release the listener.
     pub fn stop(&self) {
         self.shared.shutdown.store(true, Ordering::SeqCst);
         /*
@@ -318,12 +390,18 @@ impl TailcatForward {
                 let _ = connection.upstream.shutdown(Shutdown::Both);
             }
         }
+        // Wake `accept_loop` immediately even on repeated `stop()` calls while it is still alive.
+        self.wake_accept_once();
     }
 
     /// [`TailcatForward::stop`], then waits for the listener to be released and the client reaped,
     /// so an immediate restart can bind the same port.
     pub fn stop_and_wait(mut self) {
         self.stop();
+        let deadline = Instant::now() + ACCEPT_WAKE_RETRY_WINDOW;
+        while !self.shared.wait_accept_exited(ACCEPT_WAKE_RETRY_STEP) && Instant::now() < deadline {
+            self.wake_accept_once();
+        }
         if let Some(thread) = self.accept_thread.take() {
             let _ = thread.join();
         }
@@ -438,7 +516,7 @@ fn supervise_client(
     client_key: ClientKeyProvider,
     events: ForwardEventSink,
 ) {
-    let relays = relay_hosts(&spec);
+    let relays = relay_hosts(&spec.binary_path, &spec.address_blob);
     let mut backoff = CLIENT_RESTART_MIN;
     while !shared.stopping() {
         let started = Instant::now();
@@ -522,15 +600,23 @@ fn run_client_once(
             }
         })
     });
+    let mut sleep = crate::sleep_watch::SleepWatch::default();
+    let mut woke = None;
     let reason = loop {
         if shared.stopping() {
             break ClientEnd::Stopped;
+        }
+        if sleep.slept() {
+            woke = Some(shared.health.now_ms());
         }
         if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
             break ClientEnd::Exited;
         }
         if shared.refresh.swap(false, Ordering::SeqCst) {
             break ClientEnd::Refreshed;
+        }
+        if carries_nothing_since_sleep(&mut woke, spec, shared, relays) {
+            break ClientEnd::CarriedNothing;
         }
         if let Some(reason) = client_carries_nothing(spec, shared, relays) {
             break reason;
@@ -546,7 +632,7 @@ fn run_client_once(
     }
     shared.client.1.notify_all();
     if let Some(reader) = reader {
-        let _ = reader.join();
+        leave_reader_after(reader, READER_WAIT);
     }
     // The connections it carried end with it; a stopped link's are drained by `stop`.
     if reason != ClientEnd::Stopped {
@@ -649,7 +735,7 @@ fn default_route_interface(route: &str) -> Option<String> {
 }
 
 /// `tailcat [--key=<file>] forward --bind=127.0.0.1 <address> 0:<port>`, tied to this process.
-fn spawn_client(spec: &ForwardSpec, key: Option<PathBuf>) -> std::io::Result<Child> {
+fn spawn_client(spec: &ForwardSpec, key: Option<PathBuf>) -> std::io::Result<LastingChild> {
     let mut arguments: Vec<std::ffi::OsString> = Vec::new();
     if let Some(key) = key {
         arguments.push(format!("--key={}", key.display()).into());
@@ -680,13 +766,15 @@ fn spawn_client(spec: &ForwardSpec, key: Option<PathBuf>) -> std::io::Result<Chi
     #[cfg(not(unix))]
     {
         let mut command = background_command(&spec.binary_path);
-        command
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+        command.args(arguments);
         apply_tailcat_link_environment(&mut command);
-        let child = command.spawn()?;
+        let child = LastingProgram {
+            stdin: Stream::Nowhere,
+            stdout: Stream::Nowhere,
+            stderr: Stream::Piped,
+            own_ctrl_c_group: false,
+        }
+        .spawn(&mut command)?;
         #[cfg(windows)]
         end_with_this_process(&child);
         Ok(child)
@@ -715,8 +803,7 @@ exit "$status""#;
 /// CDXC:RemotePairing 2026-11-10 WHY:
 /// The coordinator's brief for dependable device connections: "a Windows helper ends with its owner". Until now only macOS and Linux tied the helper to its owner (the lifeline above), so on Windows a Ghostex that crashed or was ended from Task Manager, or a `ghostex` command killed by a timeout, left its tailcat client running with its key, and the next client with that key was starved by it. The helper joins a job with kill-on-close whose only handle this process holds and never closes: when this process ends in any way, Windows closes the handle and ends the job's members. gxserver has ended its other helpers this way since 2026-10-24 (`end_with_server` in server/src/platform/process.rs, GitHub #289). The handle is not inheritable, so the helper itself cannot keep the job alive. A helper that could not join (the job could not be made) runs as before.
 #[cfg(windows)]
-pub fn end_with_this_process(child: &Child) {
-    use std::os::windows::io::AsRawHandle;
+pub fn end_with_this_process(child: &impl std::os::windows::io::AsRawHandle) {
     use std::sync::OnceLock;
     use windows_sys::Win32::{
         Foundation::CloseHandle,
@@ -755,7 +842,7 @@ pub fn end_with_this_process(child: &Child) {
     }
 }
 
-fn end_child(child: &mut Child) {
+fn end_child(child: &mut LastingChild) {
     kill_pid(child.id());
     let _ = child.kill();
     let _ = child.wait();
@@ -768,6 +855,41 @@ fn cut_connections(shared: &Shared) {
             let _ = connection.client.shutdown(Shutdown::Both);
             let _ = connection.upstream.shutdown(Shutdown::Both);
         }
+    }
+}
+
+/// Whether the client from before the sleep that ended at `woke` doesn't reach the far side any
+/// more. `woke` is cleared once that is answered.
+fn carries_nothing_since_sleep(
+    woke: &mut Option<u64>,
+    spec: &ForwardSpec,
+    shared: &Shared,
+    relays: &[String],
+) -> bool {
+    let Some(at) = *woke else {
+        return false;
+    };
+    let heard = || shared.health.last_rx_ms.load(Ordering::SeqCst) > at;
+    let waited = Duration::from_millis(shared.health.now_ms().saturating_sub(at));
+    if heard() || !shared.health.carried() || waited >= CHECK_AFTER_SLEEP_FOR {
+        *woke = None;
+        return false;
+    }
+    let Some(port) = shared.client_state().port else {
+        return false;
+    };
+    if network_is_down(relays) {
+        thread::sleep(Duration::from_millis(500));
+        return false;
+    }
+    match probe_client_with_timeout(port, spec.probe, shared, PROBE_TIMEOUT, false) {
+        ProbeOutcome::Answered => {
+            shared.health.note_answered();
+            *woke = None;
+            false
+        }
+        ProbeOutcome::Silent => !heard() && !network_is_down(relays),
+        ProbeOutcome::Aborted => false,
     }
 }
 
@@ -854,8 +976,8 @@ fn has_route_to(address: &std::net::SocketAddr) -> bool {
 
 /// The relay host names in `address_blob`, as `tailcat parse` prints them (`Region[].Nodes[].HostName`);
 /// empty for an address that names a relay region by number only, or when the helper says nothing.
-fn relay_hosts(spec: &ForwardSpec) -> Vec<String> {
-    let mut command = Command::new(&spec.binary_path);
+pub fn relay_hosts(binary_path: &Path, address_blob: &str) -> Vec<String> {
+    let mut command = Command::new(binary_path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -863,7 +985,7 @@ fn relay_hosts(spec: &ForwardSpec) -> Vec<String> {
     }
     let Ok(output) = command
         .arg("parse")
-        .arg(&spec.address_blob)
+        .arg(address_blob)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -909,6 +1031,7 @@ fn probe_client_with_timeout(
         // The client no longer listens: it is exiting, which the supervisor sees by itself.
         return ProbeOutcome::Aborted;
     };
+    let _ = stream.set_nodelay(true);
     if let ForwardProbe::HttpGet(path) = probe {
         let request =
             format!("GET {path} HTTP/1.1\r\nHost: {FORWARD_HOST}\r\nConnection: close\r\n\r\n");
@@ -988,34 +1111,122 @@ fn wait_for_client_timeout(shared: &Shared, timeout: Duration) -> Option<u16> {
     }
 }
 
+fn wake_addrs(bound: SocketAddr) -> ([SocketAddr; 2], usize) {
+    match bound.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => (
+            [
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), bound.port()),
+                bound,
+            ],
+            1,
+        ),
+        IpAddr::V6(ip) if ip.is_unspecified() => (
+            [
+                SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), bound.port()),
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), bound.port()),
+            ],
+            2,
+        ),
+        _ => ([bound, bound], 1),
+    }
+}
+
+#[cfg(unix)]
+fn wait_listener_readable(listener: &TcpListener, timeout: Duration) -> std::io::Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    let timeout_ms = timeout.as_millis().min(libc::c_int::MAX as u128) as libc::c_int;
+    let mut pfd = libc::pollfd {
+        fd: listener.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `pfd` points to one initialized `pollfd` for `listener`'s live file descriptor.
+    let ready = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+    if ready < 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::Interrupted {
+            return Ok(false);
+        }
+        return Err(error);
+    }
+    Ok(ready > 0)
+}
+
+#[cfg(windows)]
+fn wait_listener_readable(listener: &TcpListener, timeout: Duration) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{
+        WSAGetLastError, WSAPoll, POLLRDNORM, SOCKET, SOCKET_ERROR, WSAPOLLFD,
+    };
+    let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as i32;
+    let mut pfd = WSAPOLLFD {
+        fd: listener.as_raw_socket() as SOCKET,
+        events: POLLRDNORM,
+        revents: 0,
+    };
+    // SAFETY: `pfd` points to one initialized `WSAPOLLFD` for `listener`'s live socket.
+    let ready = unsafe { WSAPoll(&mut pfd, 1, timeout_ms) };
+    if ready == SOCKET_ERROR {
+        return Err(std::io::Error::from_raw_os_error(unsafe {
+            WSAGetLastError()
+        }));
+    }
+    Ok(ready > 0)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn wait_listener_readable(_listener: &TcpListener, timeout: Duration) -> std::io::Result<bool> {
+    thread::sleep(timeout.min(Duration::from_millis(10)));
+    Ok(false)
+}
+
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, speaks_first: bool) {
+    struct AcceptExitGuard<'a>(&'a Shared);
+    impl Drop for AcceptExitGuard<'_> {
+        fn drop(&mut self) {
+            self.0.mark_accept_exited();
+        }
+    }
+    // Declared before moving `listener` into the local binding so `listener` is always closed
+    // before `mark_accept_exited` signals `stop_and_wait`, even on panic.
+    let _exit_guard = AcceptExitGuard(&shared);
+    let listener = listener;
     let mut next_id: u64 = 0;
     loop {
         if shared.stopping() {
-            return;
+            break;
         }
         match listener.accept() {
             Ok((stream, _)) => {
+                if shared.stopping() {
+                    drop(stream);
+                    break;
+                }
                 let id = next_id;
                 next_id = next_id.wrapping_add(1);
                 let shared = Arc::clone(&shared);
                 thread::spawn(move || serve_connection(id, stream, shared, speaks_first));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(ACCEPT_POLL_INTERVAL);
-            }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                match wait_listener_readable(&listener, ACCEPT_POLL_TIMEOUT) {
+                    Ok(_) => continue,
+                    Err(_) => break,
+                }
+            }
+            Err(_) => break,
         }
     }
+    drop(listener);
 }
 
 fn serve_connection(id: u64, stream: TcpStream, shared: Arc<Shared>, speaks_first: bool) {
-    // Accepted sockets inherit the listener's non-blocking mode on macOS, so the pumps must put
-    // this one back into blocking mode before reading.
+    // Accepted sockets inherit the listener's mode on macOS, so ensure blocking mode before reading.
     if stream.set_nonblocking(false).is_err() {
         return;
     }
+    // Disable Nagle on both hops so small HTTP/SSH frames never hit the ~40 ms delayed-ACK stall.
+    let _ = stream.set_nodelay(true);
     let Some(port) = wait_for_client(&shared) else {
         let _ = stream.shutdown(Shutdown::Both);
         return;
@@ -1026,6 +1237,7 @@ fn serve_connection(id: u64, stream: TcpStream, shared: Arc<Shared>, speaks_firs
         let _ = stream.shutdown(Shutdown::Both);
         return;
     };
+    let _ = upstream.set_nodelay(true);
     let (Ok(registered_client), Ok(registered_upstream)) =
         (stream.try_clone(), upstream.try_clone())
     else {

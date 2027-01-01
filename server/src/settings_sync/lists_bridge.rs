@@ -77,6 +77,10 @@ impl Engine<'_> {
         let snapshot = crate::accounts::runtime::current_snapshot();
         let mut values = BTreeMap::new();
         for account in &registry.accounts {
+            // Each computer keeps its own Grok Build accounts (accounts/grok_homes.rs).
+            if account.provider == crate::accounts::model::Provider::Grok {
+                continue;
+            }
             let Ok(saved) = serde_json::to_value(account) else {
                 continue;
             };
@@ -270,6 +274,36 @@ pub(super) fn extension_skill_names(state: &AppState) -> std::collections::HashS
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The keys of own skills that are on this computer but not in `current`, what it can send now:
+/// grown past the limits, a linked folder, or a file that can't be read.
+pub(super) fn unsent_skill_keys(
+    state: &AppState,
+    current: &BTreeMap<String, Value>,
+) -> std::collections::HashSet<String> {
+    let root = state
+        .paths
+        .agent_config_home_dir()
+        .join(CANONICAL_AGENT_SKILLS_DIR);
+    fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| skill_name_syncs(name))
+        .map(|name| format!("{OWN_SKILL_KEY_PREFIX}{name}"))
+        .filter(|key| !current.contains_key(key))
+        .collect()
+}
+
+/// False when the skills folder is there but can't be read, which is not "no skills".
+pub(super) fn skills_folder_readable(state: &AppState) -> bool {
+    let root = state
+        .paths
+        .agent_config_home_dir()
+        .join(CANONICAL_AGENT_SKILLS_DIR);
+    !fs::read_dir(root).is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound)
 }
 
 /// Whether a sync key names one of those skills.

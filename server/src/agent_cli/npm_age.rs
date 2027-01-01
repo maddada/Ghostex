@@ -95,9 +95,8 @@ async fn compute(
         .filter(|(_, time)| *time > cutoff)
         .min_by_key(|(_, time)| *time)?;
     let eligible = first_held.1 + (chrono::Utc::now() - cutoff);
-    let until = eligible
-        .with_timezone(&chrono::Local)
-        .format("%Y-%m-%d %H:%M");
+    let until =
+        crate::clock_text::moment(&eligible.with_timezone(&chrono::Local), "%Y-%m-%d {time}");
     let age = if days.fract() == 0.0 {
         ghostex_gx_protocol::plural(days as u64, "day", "days")
     } else {
@@ -122,6 +121,7 @@ async fn compute(
     }))
 }
 
+#[crate::one_copy]
 async fn output(script: &str, home: &Path) -> Option<String> {
     let text = Arc::new(Mutex::new(String::new()));
     let capture = text.clone();

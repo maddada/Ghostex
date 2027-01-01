@@ -127,7 +127,7 @@ pub(crate) async fn handle_resolve_coordinator_thread_http(
         // longer than a client waits for this answer: `ghostex coordinator reopen` gave up after 15
         // seconds and the thread stayed done (GitHub #531). A wake that fails quickly still refuses
         // the reopen; one still going after `REOPEN_WAKE_WAIT` finishes on its own while the thread
-        // is reopened, and the supervisor's grace for a closed session (coordinator_runtime.rs,
+        // is reopened, and the supervisor's grace for a closed session (coordinator_runtime/,
         // `CLOSED_GRACE_MS`) keeps it from being reported closed meanwhile.
         let wake_state = state.clone();
         let wake_body = session_body.clone();
@@ -178,6 +178,15 @@ pub(crate) async fn handle_resolve_coordinator_thread_http(
         Ok(result) => result,
         Err(error) => return fail(error),
     };
+    if resolved && !close_session {
+        // Kept open on purpose, so it does not close by itself later either.
+        let _ = with_repository(state, |db, _| {
+            crate::coordinators::keep_finished_worker_open(
+                db,
+                &(String::new(), project_id.clone(), session_id.clone()),
+            )
+        });
+    }
     if resolved {
         crate::session_chat_send_failure::clear_send_failure(state, &project_id, &session_id);
     }

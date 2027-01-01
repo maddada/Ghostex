@@ -78,7 +78,6 @@ trap 'rm -f "$FILE_LIST"' EXIT
 
 MEMBERS="$(zstd -dc "$TARBALL" | tar -tf -)"
 for required in ./opt/ghostex/Ghostex ./opt/ghostex/ghostex-gpui-runtime ./usr/bin/ghostex ./usr/bin/gx \
-	./opt/ghostex/gxserver/bin/ghostex-screen \
 	./opt/ghostex/gxserver/skills/ghostex/SKILL.md \
 	./usr/share/applications/ghostex.desktop ./usr/share/icons/hicolor/256x256/apps/ghostex.png; do
 	grep -qxF "$required" <<<"$MEMBERS" || {
@@ -107,5 +106,6 @@ grep -qE '^l.* \./opt/ghostex/Ghostex -> ghostex-gpui-runtime$' <<<"$DETAILED" |
 	exit 1
 }
 
+release_gpui_assert_size_budget "$TARBALL"
 release_gpui_write_manifest "$OUTPUT" "linux-tar-$LINUX_ARCH" "$VERSION" "$TARBALL"
 printf 'Built portable Linux %s tarball in %s\n' "$LINUX_ARCH" "$OUTPUT"

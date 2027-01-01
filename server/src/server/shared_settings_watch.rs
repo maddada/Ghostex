@@ -5,7 +5,8 @@
 //! The web page drew every setting at its default, and a change in Settings (Tool call cards, the chat and terminal widths) never reached it, because gxserver had no settings read and the page only had its `?settings=` test link. The desktop needs neither: it reads the file itself and re-checks it every second (shared_settings/service.rs). The settings file has several writers (the app, `ghostex settings` through the app, gxserver on a headless computer, Settings sync, a person's editor), so gxserver checks the file's size and time every second (and reads it every 30 seconds anyway, for a file replaced with the same size and time) and sends a frame with no content when what it holds changed; the page then reads it here. A refused read is not "nothing configured": it changes nothing, is retried at the next check, and answers this route with an error, so a client keeps the settings it has. The frame carries no settings, so nothing in them goes to a client that cannot read them through this route.
 //! SEE-ALSO: apps/gpui-web/src/app/gx_store/shared_settings_sync.rs (the page's reader), apps/gpui-web/src/shared_settings.rs.
 
-use std::sync::OnceLock;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
 use tokio::sync::watch;
@@ -30,6 +31,59 @@ pub(crate) fn subscribe_shared_settings_changes() -> watch::Receiver<u64> {
 
 fn notify_shared_settings_changed() {
     settings_change_channel().send_modify(|gen| *gen = gen.wrapping_add(1));
+}
+
+struct WatchedSidebarV2 {
+    settings_path: PathBuf,
+    selected: bool,
+}
+
+fn watched_sidebar_v2() -> &'static Mutex<Option<WatchedSidebarV2>> {
+    static CACHED: OnceLock<Mutex<Option<WatchedSidebarV2>>> = OnceLock::new();
+    CACHED.get_or_init(|| Mutex::new(None))
+}
+
+fn update_watched_sidebar_v2(paths: &crate::paths::GxserverPaths, settings: Option<&Value>) {
+    let settings_path = crate::shared_settings_file::shared_settings_path(paths);
+    let selected = crate::session_lifecycle::is_sidebar_v2_selected(
+        settings.and_then(|value| value.get("sidebarVersion")),
+    );
+    if let Ok(mut guard) = watched_sidebar_v2().lock() {
+        *guard = Some(WatchedSidebarV2 {
+            settings_path,
+            selected,
+        });
+    }
+}
+
+struct WatchedSidebarV2Guard(PathBuf);
+
+impl Drop for WatchedSidebarV2Guard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = watched_sidebar_v2().lock() {
+            if guard
+                .as_ref()
+                .is_some_and(|entry| entry.settings_path == self.0)
+            {
+                *guard = None;
+            }
+        }
+    }
+}
+
+/// Non-blocking cached `sidebarVersion == "v2"` value maintained by `start_shared_settings_watch`
+/// for this settings path, or `None` when the watcher is not active (e.g. unit tests) or has not
+/// completed its first read yet.
+pub(crate) fn cached_watched_sidebar_v2_selected(
+    paths: &crate::paths::GxserverPaths,
+) -> Option<bool> {
+    let settings_path = crate::shared_settings_file::shared_settings_path(paths);
+    watched_sidebar_v2()
+        .lock()
+        .ok()?
+        .as_ref()
+        .filter(|entry| entry.settings_path == settings_path)
+        .map(|entry| entry.selected)
 }
 
 /// How often the settings file's size and time are compared.
@@ -174,20 +228,32 @@ fn read_now(
 pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
+        let _watched_guard = WatchedSidebarV2Guard(
+            crate::shared_settings_file::shared_settings_path(&state.paths),
+        );
         let mut watch = SettingsWatch::default();
         let paths = state.paths.clone();
-        if let Ok((identity, offs, read, epoch)) =
-            tokio::task::spawn_blocking(move || read_now(&paths)).await
+        if let Some((identity, offs, read, epoch)) =
+            crate::server::blocking_background(move || read_now(&paths)).await
         {
             // What the clients read when they connect; nothing to tell them yet.
             watch.read_done_with_epoch(identity, offs, read, epoch);
+            if !watch.read_failed {
+                update_watched_sidebar_v2(&state.paths, watch.published.as_ref());
+            }
         }
         // The Language's file downloads at start when it is not here yet (an app update brought
         // new words, or the last try failed); CDXC:Languages 2026-12-03 in server/src/languages.rs.
         let settings = watch.published.clone();
-        let _ = tokio::task::spawn_blocking(move || {
+        let read_failed = watch.read_failed;
+        let _ = crate::server::blocking_background(move || {
             crate::components::proxy::settings_read(settings.as_ref());
             crate::languages::settings_read(settings.as_ref(), false);
+            // Unread settings are not "1:30 PM": the first time written then reads the file itself.
+            if !read_failed {
+                crate::clock_text::settings_read(settings.as_ref());
+            }
+            crate::first_use::keep();
         })
         .await;
         let mut check = crate::ticks::steady_interval(SETTINGS_FILE_CHECK);
@@ -197,31 +263,40 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                 _ = check.tick() => {}
             }
             let paths = state.paths.clone();
-            let (identity, offs) =
-                tokio::task::spawn_blocking(move || (file_identity(&paths), offs_identity(&paths)))
-                    .await
-                    .unwrap_or((None, None));
+            let (identity, offs) = crate::server::blocking_background(move || {
+                (file_identity(&paths), offs_identity(&paths))
+            })
+            .await
+            .unwrap_or((None, None));
             if !watch.wants_read_with_offs(identity, offs) {
                 continue;
             }
             let paths = state.paths.clone();
-            let Ok((identity, offs, read, epoch)) =
-                tokio::task::spawn_blocking(move || read_now(&paths)).await
+            let Some((identity, offs, read, epoch)) =
+                crate::server::blocking_background(move || read_now(&paths)).await
             else {
                 continue;
             };
-            let before_modes =
-                crate::telemetry::resolve_install_session_modes(watch.published.as_ref());
             let had_flow = crate::flow_lanes::flow_on_in(watch.published.as_ref());
             let outcome = watch.read_done_with_epoch(identity, offs, read, epoch);
+            if !watch.read_failed {
+                update_watched_sidebar_v2(&state.paths, watch.published.as_ref());
+            }
             if outcome.settings_changed {
                 crate::ghostex_apps::settings_read(watch.published.as_ref());
                 // A new Language, from Settings, the CLI or the web page, downloads its file.
                 let settings = watch.published.clone();
+                let read_failed = watch.read_failed;
                 // A new download proxy (Settings > Updates > Downloads) tries a failed one again.
                 let _ = tokio::task::spawn_blocking(move || {
                     let proxy_changed = crate::components::proxy::settings_read(settings.as_ref());
                     crate::languages::settings_read(settings.as_ref(), proxy_changed);
+                    if !read_failed {
+                        crate::clock_text::settings_read(settings.as_ref());
+                    }
+                    if proxy_changed {
+                        crate::first_use::proxy_changed();
+                    }
                 })
                 .await;
                 let paths = state.paths.clone();
@@ -229,11 +304,6 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                     crate::telemetry::reconcile_analytics_settings(&paths);
                 })
                 .await;
-                let after_modes =
-                    crate::telemetry::resolve_install_session_modes(watch.published.as_ref());
-                if after_modes != before_modes {
-                    crate::telemetry::session_mode_state("changed", "server", after_modes);
-                }
                 // CDXC:GrokBot 2026-11-19 WHY: notes queued while Grok Bot Integration was off go out as
                 // soon as it is switched back on, whichever way it was (Settings > Grok Bot,
                 // Settings > Extensions, `ghostex settings set`), not only on a Grok Bot page read.

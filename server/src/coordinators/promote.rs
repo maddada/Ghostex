@@ -25,7 +25,7 @@ pub struct CoordinatorPromotion {
 /// User: "Make Coordinator" sits in the session context menu's Advanced submenu, "but I wanna be able to switch to coordinator without affecting the running thread at all". So promoting never restarts, reloads or interrupts the session: it stores the coordinator record (the crown, the thread tree, reports and `ghostex coordinator status` follow from it) and hands over the role with a message. Ghostex never resumes the session to apply the role. (2026-11-10: that message is typed at once like a chat send instead of waiting in the queue; see `handle_promote_coordinator_http`.)
 /// CDXC:Coordinators 2026-10-17 DECISION:
 /// User: "we should install this orchestrator skill when user picks the orchstrator option so no need to inject things the other way". A promoted session gets its role like a created one: gxserver installs the `ghostex-coordinator` skill for its agent and the message starts with the skill line. Its saved commands are no longer rewritten with a role flag (supersedes that part of the 2026-10-04 decision); the session is marked as taking its role from the skill.
-/// SEE-ALSO: server/src/server/coordinator_runtime.rs (`handle_promote_coordinator_http`, which installs the skill and sends the message), server/src/coordinators/role.rs (the skill line), packages/gx-core/src/sidebar_menu/session.rs (the menu row).
+/// SEE-ALSO: server/src/server/coordinator_runtime/start_role.rs (`handle_promote_coordinator_http`, which installs the skill and sends the message), server/src/coordinators/role.rs (the skill line), packages/gx-core/src/sidebar_menu/session.rs (the menu row).
 pub fn promote_session_to_coordinator(
     db: &Connection,
     server_id: &str,
@@ -124,6 +124,14 @@ pub fn promote_session_to_coordinator(
         &promoted_key,
         super::versions::new_coordinator_generation(),
     )?;
+    if !for_draft {
+        let _ = super::role_addresses::ensure_default_coordinator_role_address(
+            db,
+            server_id,
+            &promoted_key,
+            &title,
+        );
+    }
     if let Some(transaction) = transaction {
         transaction.commit().map_err(sql_error)?;
     }
@@ -172,6 +180,12 @@ fn refuse_ineligible(
             "That session is a thread of \"{coordinator}\". A thread reports to its coordinator, so it cannot also lead threads of its own; make another session the coordinator instead."
         )));
     }
+    // No session list shows a side chat, so a coordinator there and its threads would be nowhere to see.
+    if crate::side_chats::parent_of(session).is_some() {
+        return Err(DomainStateError::bad_request(
+            "A side chat can't become a coordinator, because the session lists don't show it. Make its main chat the coordinator instead.",
+        ));
+    }
     if session.get("kind").and_then(Value::as_str) != Some("agent") {
         return Err(DomainStateError::bad_request(
             "Only an agent session can become a coordinator.",
@@ -206,4 +220,19 @@ pub fn playbook_message(family: &str, goal: &str) -> String {
 \n\nNow run `ghostex coordinator status`, then tell the user in a line or two that you are their coordinator.",
     );
     message
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_goal() {
+        shows(&playbook_message("claude", ""), "");
+        shows(
+            &playbook_message("codex", "Ship 12.14"),
+            "Your goal: Ship 12.14",
+        );
+    }
 }

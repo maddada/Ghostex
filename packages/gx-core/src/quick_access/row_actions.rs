@@ -4,7 +4,7 @@
 //! CDXC:AppModal 2026-09-21 DECISION:
 //! User: make Quick Access look like Raycast. Rows carry no hover buttons any more; everything a row
 //! could do (open, star, tag, copy, edit, delete, remove) is listed here once, reached with
-//! right-click, the Actions panel (Cmd+K) or the action's own hotkey. Supersedes the per-row icon
+//! right-click, the Actions panel (the right arrow) or the action's own hotkey. Supersedes the per-row icon
 //! strips ported from the React rows.
 
 use super::text::{format_hotkey_label, HotkeyPlatform};
@@ -58,7 +58,7 @@ pub(crate) fn action_item(
 ) -> QuickAccessMenuItem {
     let hotkey = hotkey.unwrap_or_else(|| {
         if id == ACTIVATE_ACTION_ID {
-            "↵".to_string()
+            format_hotkey_label("enter", platform)
         } else {
             wire_hotkey(id)
                 .map(|hotkey| format_hotkey_label(hotkey, platform))
@@ -72,6 +72,7 @@ pub(crate) fn action_item(
         hotkey,
         danger,
         confirm: danger,
+        asking: false,
         disabled,
         separator: false,
     }
@@ -96,6 +97,7 @@ pub(crate) fn separator() -> QuickAccessMenuItem {
         hotkey: String::new(),
         danger: false,
         confirm: false,
+        asking: false,
         disabled: false,
         separator: true,
     }

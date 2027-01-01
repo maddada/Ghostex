@@ -1,7 +1,7 @@
 //! References to the things a chat names by a tag, beside a message's own (`message_numbers.rs`):
 //! a question (`[Which layout should I build?](question:Q4933)`), a Live page
 //! (`[Settings redesign](page:7fb3c974…)`) and a work item (`[Fix the login check](board:B1071)`,
-//! the board link `extras/coordinator_board.rs` already reads). Every one is a Markdown link whose
+//! the board link `extras/coordinator_board/` already reads). Every one is a Markdown link whose
 //! words are a short label ([`reference_label`]) and whose destination names the thing, so a
 //! paste shows the pill, the agent reads the tag, and gxserver quotes what it points at at the
 //! bottom of the prompt, as it quotes a message (server/src/chat_message_numbers.rs).
@@ -16,7 +16,7 @@
 //! not super short line there in the message reference but up to 25 chatacters then truncate ...
 //! this is so we dont show the message id raw and instead show some text": every reference's
 //! words are [`reference_label`] of its text or title.
-//! SEE-ALSO: transcript/message_numbers.rs (messages), extras/coordinator_board.rs (`board:`),
+//! SEE-ALSO: transcript/message_numbers.rs (messages), extras/coordinator_board/ (`board:`),
 //! questions/answer_pills.rs (`answering:` and `regarding:`, which answer; these only point).
 
 use serde_json::{Map, Value};
@@ -28,6 +28,9 @@ use crate::transcript::jsstr::js_trim;
 pub const QUESTION_LINK_SCHEME: &str = "question:";
 /// The scheme of a Live page's link: `page:<the page's id>`.
 pub const PAGE_LINK_SCHEME: &str = "page:";
+/// The scheme of a link to a project, on the chat's computer or another one:
+/// `project:<server id>:<project id>`.
+pub const PROJECT_LINK_SCHEME: &str = "project:";
 /// The `kind` of a question pill's reference entry.
 pub const QUESTION_REFERENCE_KIND: &str = "questionRef";
 /// The `kind` of a Live page pill's reference entry.
@@ -169,6 +172,23 @@ pub fn parse_page_href(href: &str) -> Option<String> {
         .then(|| id.to_ascii_lowercase())
 }
 
+/// The server and project ids a `project:` link names; `None` for anything else.
+pub fn parse_project_href(href: &str) -> Option<(&str, &str)> {
+    let (server_id, project_id) = js_trim(href)
+        .strip_prefix(PROJECT_LINK_SCHEME)?
+        .split_once(':')?;
+    let id = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
+    (id(server_id) && id(project_id)).then_some((server_id, project_id))
+}
+
+/// A project's link: `[<label of its name>](project:<server id>:<project id>)`.
+pub fn project_link(name: &str, server_id: &str, project_id: &str) -> String {
+    format!(
+        "[{}]({PROJECT_LINK_SCHEME}{server_id}:{project_id})",
+        reference_label(name, "Project")
+    )
+}
+
 /// Opens the Live page `id` (a `page:` link, or a page's Reply pill `regarding:page:<id>`), as
 /// its card's Open does; a toast when this chat no longer has it.
 pub fn open_page(state: &mut crate::state::ChatState, id: &str) -> Vec<crate::effect::Effect> {
@@ -179,6 +199,7 @@ pub fn open_page(state: &mut crate::state::ChatState, id: &str) -> Vec<crate::ef
             effects.push(Effect::Open(OpenTarget::Url {
                 url,
                 external: false,
+                step: None,
             }));
             effects
         }

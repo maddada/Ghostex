@@ -2,7 +2,7 @@ use crate::data::*;
 use crate::json::opt;
 use crate::rows::{option, row, section, Section};
 
-/// CDXC:ComputerStartup 2026-11-06 DECISION: User: "add a button to enable starting gxserver on start up + be able to launch the app itself on start up + continue sessions that were running when the pc shut down or lost power. all of these cascading in a nice intuitive way please". One section, first on Power & Sleep: the server switch, and under it the two switches that only work while it is on.
+/// CDXC:ComputerStartup 2026-11-06 DECISION: User: "add a button to enable starting gxserver on start up + be able to launch the app itself on start up + continue sessions that were running when the pc shut down or lost power. all of these cascading in a nice intuitive way please". One section, on General since 2026-12-28 (CDXC:Settings in layout.rs): the server switch, and under it the two switches that only work while it is on.
 pub(crate) fn computer_startup() -> Section {
     section(
         "computerStartup",

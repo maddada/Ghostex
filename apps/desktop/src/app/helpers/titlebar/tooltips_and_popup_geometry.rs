@@ -1,6 +1,9 @@
 use gpui::{Bounds, Hsla, IntoElement, Pixels, Styled as _, Window, point, px, size, svg};
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::hotkeys::*;
+use crate::app::window::titlebar_notifications_panel::notifications_dropdown_size;
+use crate::app::window::titlebar_panels::*;
 
 pub(crate) fn titlebar_svg_icon(
     path: &'static str,
@@ -20,8 +23,19 @@ pub(crate) fn titlebar_tooltip_label(label: &str, action_id: &str) -> gpui::Shar
     }
 }
 
+/// The same for a menu row, which draws its label as text: keys with room of their own stand after it on their
+/// own, without the brackets a tooltip takes away.
+pub(crate) fn menu_label_with_hotkey(label: &str, action_id: &str) -> gpui::SharedString {
+    match gpui_configured_hotkey_label(action_id) {
+        Some(keys) if crate::hotkey_label::is_spaced_label(&keys) => {
+            format!("{}   {keys}", ghostex_i18n::tr(label)).into()
+        }
+        _ => titlebar_tooltip_label(label, action_id),
+    }
+}
+
 /// The app's tooltip for a button: the plain mini menu bubble at its natural size, centred beside
-/// the trigger with the bubble's own gap, and any "(⌃⌥V)" after the label drawn as key caps
+/// the trigger with the bubble's own gap, and any "(⌃⌥V)" after the label drawn as key icons
 /// (`gpui_component::tooltip::split_trailing_shortcut`).
 ///
 /// CDXC:Tooltips 2026-10-29 DECISION:
@@ -55,6 +69,16 @@ pub(crate) fn list_row_tooltip(
         .build(window, cx)
 }
 
+/// The width of a header dropdown whose longest row's parts and gaps take `content` side by side
+/// (CDXC:ContextMenus 2026-12-27 in native_sidebar/menu_state.rs `fitted_width`).
+pub(crate) fn titlebar_popup_menu_width_for_rows(content: f32) -> f32 {
+    use crate::app::native_sidebar::{MENU_MAX_WIDTH, MENU_MIN_WIDTH};
+    // Outer padding 6+6, border 1+1, row inset 10+10, and 2px for rounding.
+    (content + 36.0)
+        .ceil()
+        .clamp(MENU_MIN_WIDTH, MENU_MAX_WIDTH)
+}
+
 pub(crate) fn titlebar_popup_menu_width(kind: GpuiTitlebarPopupKind) -> f32 {
     match kind {
         GpuiTitlebarPopupKind::AccountUsage(_) => 380.0,
@@ -71,13 +95,14 @@ pub(crate) fn titlebar_popup_menu_width(kind: GpuiTitlebarPopupKind) -> f32 {
         | GpuiTitlebarPopupKind::BrowserActions(_)
         | GpuiTitlebarPopupKind::OpenTargets => TITLEBAR_POPUP_COMPACT_WIDTH,
         GpuiTitlebarPopupKind::Broadcast => 320.0,
-        GpuiTitlebarPopupKind::HeaderMore => 268.0,
+        // Set by its rows (`header_more_popup_width`).
+        GpuiTitlebarPopupKind::HeaderMore => TITLEBAR_POPUP_COMPACT_WIDTH,
         GpuiTitlebarPopupKind::BrowserDeviceView(_) => TITLEBAR_POPUP_BROWSER_DEVICE_VIEW_WIDTH,
         GpuiTitlebarPopupKind::Extensions => TITLEBAR_POPUP_EXTENSIONS_WIDTH,
         GpuiTitlebarPopupKind::Git => TITLEBAR_POPUP_GIT_WIDTH,
         GpuiTitlebarPopupKind::Help => TITLEBAR_POPUP_HELP_WIDTH,
         GpuiTitlebarPopupKind::Updates => 300.0,
-        GpuiTitlebarPopupKind::Notifications => TITLEBAR_POPUP_NOTIFICATIONS_WIDTH,
+        GpuiTitlebarPopupKind::Notifications => notifications_dropdown_size().0,
         GpuiTitlebarPopupKind::Resources => TITLEBAR_POPUP_RESOURCES_WIDTH,
     }
 }
@@ -127,7 +152,7 @@ pub(crate) fn titlebar_popup_window_bounds_for_trigger_bounds(
                 main_window_bounds.size.height.as_f32(),
             )
         }
-        GpuiTitlebarPopupKind::Notifications => TITLEBAR_POPUP_NOTIFICATIONS_MAX_HEIGHT,
+        GpuiTitlebarPopupKind::Notifications => notifications_dropdown_size().1,
         GpuiTitlebarPopupKind::CollabShare => {
             crate::app::window::collab_share::COLLAB_SHARE_POPUP_HEIGHT
         }
@@ -135,6 +160,7 @@ pub(crate) fn titlebar_popup_window_bounds_for_trigger_bounds(
         GpuiTitlebarPopupKind::Resources | GpuiTitlebarPopupKind::RemoteSites => {
             TITLEBAR_POPUP_READING_MENU_MAX_HEIGHT
         }
+        GpuiTitlebarPopupKind::Git => TITLEBAR_POPUP_GIT_MENU_MAX_HEIGHT,
         _ => TITLEBAR_POPUP_MENU_MAX_HEIGHT,
     };
     if let GpuiTitlebarPopupKind::AccountUsage(_) = kind
@@ -146,6 +172,13 @@ pub(crate) fn titlebar_popup_window_bounds_for_trigger_bounds(
     let available_height = (main_window_bounds.size.height.as_f32() - 28.0).max(180.0);
     let height = content_height.min(max_height).min(available_height);
     let horizontal_margin = 8.0;
+    // At a big zoom the dropdown would be wider than a small window.
+    let width = match kind {
+        GpuiTitlebarPopupKind::Notifications => {
+            width.min(main_window_bounds.size.width.as_f32() - 2.0 * horizontal_margin)
+        }
+        _ => width,
+    };
     let min_left = main_window_bounds.origin.x.as_f32() + horizontal_margin;
     let max_left = main_window_bounds.origin.x.as_f32() + main_window_bounds.size.width.as_f32()
         - width

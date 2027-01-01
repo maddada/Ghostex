@@ -78,12 +78,11 @@ fn app_name(package: &Value) -> Option<String> {
 }
 
 fn read_package(repository: &Path) -> Option<Value> {
-    let mut command = crate::platform::process::background_command("git");
-    command
-        .arg("--git-dir")
-        .arg(repository)
-        .args(["show", "HEAD:package.json"])
-        .env("PATH", crate::platform::live_path::value());
+    let mut command = crate::platform::git_program::git_command(
+        repository,
+        &["--git-dir", ".", "show", "HEAD:package.json"],
+    );
+    command.env("PATH", crate::platform::live_path::value());
     let output = crate::managed_tools::run::output_within(command, Duration::from_secs(5)).ok()?;
     if !output.status.success() {
         return None;

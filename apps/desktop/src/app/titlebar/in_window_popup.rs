@@ -15,9 +15,19 @@ use gpui::{
     deferred, div, px,
 };
 
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
+
+/// Deferred draw priority for in-window titlebar popups (above toasts at 24, below main hub card at 30).
+pub(crate) const IN_WINDOW_POPUP_PRIORITY: usize = 25;
+
+/// Deferred draw priority for dropdown menus opened inside an in-window titlebar popup (e.g.
+/// the usage popover's Computers dropdown), so they paint above the popup's own deferred layer.
+pub(crate) const IN_WINDOW_POPUP_MENU_PRIORITY: usize = IN_WINDOW_POPUP_PRIORITY + 1;
 
 /// A dropdown drawn inside the main window (`GhostexGpuiApp::titlebar_popup_in_window`).
 pub(crate) struct InWindowTitlebarPopup {
@@ -143,6 +153,7 @@ impl GhostexGpuiApp {
             main_window,
             kind,
             content.clone(),
+            self.titlebar_menu_picks(kind),
             window,
             cx,
         );
@@ -343,7 +354,16 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let capped = px(content_height.min(TITLEBAR_POPUP_MENU_MAX_HEIGHT));
+        let picks = self
+            .titlebar_popup_menu
+            .as_ref()
+            .map(|state| self.titlebar_menu_picks(state.kind))
+            .unwrap_or_default();
+        let most = match self.titlebar_popup_menu.as_ref().map(|state| state.kind) {
+            Some(GpuiTitlebarPopupKind::Git) => TITLEBAR_POPUP_GIT_MENU_MAX_HEIGHT,
+            _ => TITLEBAR_POPUP_MENU_MAX_HEIGHT,
+        };
+        let capped = px(content_height.min(most));
         let fit = |height: Pixels, top: Pixels, bottom_limit: Pixels| {
             if keep_above_window_bottom {
                 height.min((bottom_limit - top).max(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT)))
@@ -370,7 +390,7 @@ impl GhostexGpuiApp {
             if let Some(popup) = self.titlebar_popup_in_window.as_mut() {
                 popup.bounds.size.height = height;
             }
-            view.update(cx, |view, cx| view.replace_menu(menu, window, cx));
+            view.update(cx, |view, cx| view.replace_menu(menu, picks, window, cx));
             cx.notify();
             return;
         }
@@ -386,7 +406,7 @@ impl GhostexGpuiApp {
                 build(self, menu, width, max_height, scrollable)
             });
             popup_window.resize(gpui::size(bounds.size.width, height));
-            popup.replace_menu(menu, popup_window, cx);
+            popup.replace_menu(menu, picks, popup_window, cx);
         });
     }
 
@@ -463,7 +483,11 @@ impl GhostexGpuiApp {
                 .into_any_element(),
             None => piece.into_any_element(),
         };
-        Some(deferred(piece).with_priority(25).into_any_element())
+        Some(
+            deferred(piece)
+                .with_priority(IN_WINDOW_POPUP_PRIORITY)
+                .into_any_element(),
+        )
     }
 }
 

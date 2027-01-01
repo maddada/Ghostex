@@ -12,7 +12,7 @@ use ghostex_gx_protocol::cloud_box::{
 };
 use serde_json::Value;
 
-use super::{events, lifecycle, reconcile, registry, snapshots, spend, store};
+use super::{events, lifecycle, reconcile, registry, runs, snapshots, spend, store};
 use crate::server::AppState;
 
 const TICK: Duration = Duration::from_secs(60);
@@ -24,6 +24,7 @@ const DELETED_ROW_KEEP_SECONDS: i64 = 30 * 24 * 3600;
 
 pub(crate) fn start_cloud_boxes_scheduler(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
+    runs::resume_after_start(&state.paths);
     tokio::spawn(async move {
         let mut tick: u64 = 0;
         let mut wait = FIRST_TICK;
@@ -53,10 +54,12 @@ fn delete_after_days(state: &AppState) -> i64 {
 }
 
 fn run_tick(state: &AppState, read_spend: bool) {
+    runs::tick(&state.paths);
     if reconcile::providers_to_check(state).is_empty() {
         return;
     }
     reconcile::reconcile_all(state);
+    let _ = runs::note_stopped(&state.paths);
     archive_rule(state);
     delete_due(state);
     snapshots::expire_previous(state);
@@ -108,14 +111,21 @@ fn delete_due(state: &AppState) {
             .delete_after
             .as_deref()
             .is_some_and(super::time::is_past);
-        if !due || row.state == CloudBoxState::Deleted {
+        // A box being started, or with a session in use, is not due whatever its date says.
+        let in_use = registry::is_starting(&row.box_id)
+            || row.sessions.iter().any(|session| !session.archived);
+        if !due || in_use || row.state == CloudBoxState::Deleted {
             continue;
         }
         if row.has_unpushed_work == Some(false) {
             let _ = lifecycle::delete(state, &row.box_id, true);
             continue;
         }
-        let note = "Has unpushed work: push or delete anyway.".to_string();
+        let note = match row.has_unpushed_work {
+            Some(_) => "Has unpushed work: push or delete anyway.",
+            None => "Couldn't check for unpushed work. Open it and push its branch, or delete it.",
+        }
+        .to_string();
         if row.state_detail.as_deref() != Some(note.as_str()) {
             if let Ok(row) = registry::update(&state.paths, &row.box_id, |stored| {
                 stored.row.state_detail = Some(note.clone());

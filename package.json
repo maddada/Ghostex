@@ -1,10 +1,10 @@
 {
   "name": "ghostex",
-  "version": "14.1.0",
+  "version": "15.2.0",
   "private": true,
   "description": "Ghostex cross-platform GPUI workarea and sessions UI.",
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "start": "cargo xtask start",
     "release:actions": "node tooling/release-gpui-actions.mjs start",
@@ -43,10 +43,9 @@
     "@types/node": "^25.9.9",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@typescript/typescript6": "~6.0.2",
     "esbuild": "0.28.2",
     "oxfmt": "0.79.0",
-    "typescript": "~7.0.2",
+    "typescript": "~7.1.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.0"
   },

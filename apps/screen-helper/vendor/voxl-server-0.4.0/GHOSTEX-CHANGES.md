@@ -3,6 +3,16 @@
 This is the published voxl-server 0.4.0 crate (MIT, https://github.com/tembo/voxl), with the changes below
 for Ghostex's remote screen helper. They are meant to go upstream; drop this copy once a release has them.
 
+## Windows: GDI screen-capture fallback
+
+- `src/win/gdi_capture.rs` + `src/tile_diff.rs` + `src/win/capture.rs`: DXGI Desktop Duplication
+  remains the default capture backend on Windows; when `DuplicateOutput` fails at startup (VMs,
+  headless virtual monitors, Basic Display Adapter, or Remote Desktop transitions) or stays
+  unavailable after ~2 s of access-loss retries mid-session, capture falls back automatically to a
+  persistent Win32 GDI `BitBlt` top-down 32-bit BGRA DIB section.
+- `src/tile_diff.rs` compares 64x64 BGRA tiles against the previous frame, copying only changed
+  tiles and emitting zero damage while the screen is still.
+
 ## Windows: `--max-capture-pixels`
 
 macOS already streams a smaller copy of a display above a pixel budget (`--max-capture-pixels`).
@@ -203,6 +213,7 @@ Published voxl's web viewer auto-focused `#kbd` on load and on every `#surface` 
 
 - `web/src/client/host.ts` + `web/index.html`: include `window.ReactNativeWebView` in the `?bar=1` host channel alongside `webkit.messageHandlers.voxlHost` and `window.ipc`, set `window.__voxlHostV2 = true`, advertise `capabilities: ['mobileHostV2', 'keyboardBridgeV1', 'clipboardBridgeV1', 'pointerSpeedV1']` (also exposed on `window.__voxlHostCapabilities` and `window.__voxlPointerSpeedV1`) and `keyboardOpen` on `state`, declare `color-scheme: dark` on `:root` and `#kbd`, and handle native host commands (`frame`, `trackpad`, `button`, `scrollStrip`, `fit`, `expectFreshFrame`, `pointer`, `keyboard`, `keyDown`, `keyUp`, `releaseAll`, `typeText`, `armedModifiers`, `clipboardSet`, `clipboardGet`) plus native host events (`bridgeReady`, `firstFrame`, `zoom`, `dragState`, `keyboardState`, `softKey`, `softText`, `modifierUsed`, `oneShotConsumed`, `releasedAll`, `clipboard`, `clipboardResult`) directly inside the page without external script injection or `Worker` wrapping.
 - `web/src/client/{frame,video,zoom,touch,pointer,toolbar,main}.ts` + `web/src/worker.ts`: host-managed `#gx-frame` picture viewport and landscape typing `focusZoom` integrated directly into `video.layout()` and `zoom.ts`, native one-thumb `scrollStrip`, host-locked `button` drag with tap-to-release, real decoded-frame `presented` / `firstFrame` signaling across both `OffscreenCanvas` and `MediaStreamTrackGenerator` (preserving closed/protected window states and fast source-switch confirmation), trackpad `pointer { speed }` (`0.5..2.0`) applied inside `glide` before edge clamping, `pointer { follow }` honored within frame bounds, and capture-phase `contextmenu` / `selectstart` hardening over non-editable viewer elements.
+- `web/src/client/{pointer,host}.ts`: `scrolling { reverseMouse, reverseTrackpad }` turns around what the page's `wheel` listener sends (not the local view while only watching, nor touch). `wheelDevice { device }` says which device the next wheel events come from; without it the first event of a scroll decides (line steps or a `wheelDelta` in whole 120s is a mouse).
 - `web/src/client/{clipboard,host,main,keyboard}.ts`: cache the remote computer's latest clipboard text/image state in memory without logging, emit `clipboard` updates to `host.ts`, suppress silent `navigator.clipboard.write*` calls under `?bar=1` on phone/touch hosts so the phone clipboard is written only after the user explicitly taps Copy in the native Clipboard sheet (older phones without `?bar=1` keep existing behavior), and gate `clipboardSet` and DOM `paste` on connection state, `readOnly`/`viewOnly`, `clipboardEnabled` (`clipboardOff` + `clipRefused`), and stale-frame `inputPaused` (`inputPaused`) before updating local clipboard cache or sending `c,` / `0x11`.
 - `web/src/client/{keyboard,main}.ts`: normalize typed/composed text to NFC (Turkish `şğiöüç ŞĞİÖÜÇ` and other layouts), key virtual keydowns safely when `e.code` is empty, keep a zero-width sentinel in `#kbd` on touch devices so Android Gboard Backspace fires on an empty input, diff IME compositions incrementally, route soft-keyboard keys back to the native chord controller when on-screen modifiers are armed (leaving physical Bluetooth keyboards untouched), and press/consume armed modifiers around pointer button events for `Shift+click` and `Option+drag`.
 - `src/mac/{ffi,input}.rs` + `src/input.rs` + `src/linux/portal.rs` + `web/src/client/keyboard.ts`: map `XF86XK_Fn` (`0x100811d0`, standard X11 `_EVDEVK(0x1d0)`) on macOS to `kVK_Function` (`63`) with `kCGEventFlagMaskSecondaryFn` (`0x00800000`) posted as `kCGEventFlagsChanged` so immediate `fn` press/release, hold, and `fn` chords reach macOS and dictation apps cleanly while blocking system-escaping Globe shortcuts in single-window control; ignored on Windows, Linux Wayland (wlroots and portal), Linux X11, and older servers.
@@ -251,3 +262,17 @@ Published voxl's web viewer auto-focused `#kbd` on load and on every `#surface` 
 ## View only
 
 Ghostex has no View only for people any more. The page's own command and notices for it are gone; `--read-only` stays for programs that only look, and so does `readOnly` in `hello`. The page still obeys `viewOnly` from desktop apps up to 14.1.0 and ignores access messages it no longer knows.
+
+## A desktop whose picture format can't be read
+
+- `src/linux/wlroots.rs`: the error for a compositor that offers only formats the capture can't read (Sway drawing with OpenGL on an NVIDIA card hands over a 24-bit picture) names the formats it offered.
+
+## One clipboard, and the viewer's own modifier keys
+
+- `src/linux/clipboard.rs` (new): the clipboard of Hyprland, Sway and KDE through `zwlr_data_control_manager_v1` or `ext_data_control_manager_v1`, without window focus. `src/linux/portal_clipboard.rs` (new): GNOME's, through `org.freedesktop.portal.Clipboard` on the screen's own session. A copy that is too large is not sent cut off.
+- A password manager's copy stays on the desktop: `x-kde-passwordManagerHint` on Linux, the nspasteboard.org types on macOS, `ExcludeClipboardContentFromMonitorProcessing` and `CanUploadToCloudClipboard` on Windows.
+- Formatted text: `cf,{"text","html"}` from a viewer, `html` in a `clip` to it, `clipHtml` in `hello`. macOS turns RTF into HTML; Windows wraps it as `HTML Format`.
+- `web/src/client/host.ts`: `clipboardHost` (the app around the page has the clipboard, and whether it is shared), `clipboardPicture`, `keyMap` (what the viewer's modifiers are here) and `systemKey` (a shortcut the viewer's system would have acted on). `sendCopy` in `web/src/worker.ts` reaches the desktop while the page is covered.
+- `web/src/client/keyboard.ts`: AltGr and a Mac's right Option send only the character they type. Command+Shift+Z is Z, not z.
+- `src/linux/keysym.rs`, `src/linux/wlroots.rs`: characters outside the US keymap get a key of their own, added to the virtual keyboard's keymap when they first come.
+- `src/mac/desktop.rs`: all `NSPasteboard` and `NSAttributedString` reads and writes stay serialized on the single dedicated clipboard thread inside an `autoreleasepool` (never overlapping with each other and never holding the main dispatch queue that `layout_map` needs); `set_blocking` waits at most one second, drops a timed-out write so it cannot overwrite a newer copy later, and replaces any older queued write; `clipboard_loop` inspects `types` before reading content.

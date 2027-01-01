@@ -61,7 +61,7 @@ case "$platform" in
 esac
 
 component_version="$(node "$root/tooling/code-grammars/component-identity.mjs")"
-archive_name="code-grammars-$component_version-$platform.tar.gz"
+archive_name="code-grammars-$component_version-$platform.tar.xz"
 pack_abi="$(sed -n 's/^pub const GRAMMAR_PACK_ABI: u32 = \([0-9]*\);/\1/p' "$root/tooling/code-grammars/src/lib.rs")"
 [ -n "$pack_abi" ] || { echo "no GRAMMAR_PACK_ABI in tooling/code-grammars/src/lib.rs" >&2; exit 1; }
 

@@ -5,7 +5,7 @@
 //! approval. It also closes rows on their own once the chat works again or stops waiting.
 //!
 //! CDXC:GBots 2026-11-09 WHY:
-//! A chat handed over with `ghostex gbots ask` is its sender's thread, so the coordinator supervisor already reports its waits, stalls, restarts and closing to that sender (server/coordinator_runtime.rs); this watch covers the chats nobody supervises, with the same signals: Ghostex's own restarts giving up (session_self_heal.rs), the start, sign-in and limit cards the chat shows (session_chat_notice/), the thread stall clock (coordinators/stall.rs) at a 20-minute round, and the thread wait test (coordinators/state.rs). A plain start failure is started once more by Ghostex before Chief of Staff hears of it; a sign-in, a missing agent or every account at its limit goes straight to Chief of Staff marked as the user's to fix.
+//! A chat handed over with `ghostex gbots ask` is its sender's thread, so the coordinator supervisor already reports its waits, stalls, restarts and closing to that sender (server/coordinator_runtime/); this watch covers the chats nobody supervises, with the same signals: Ghostex's own restarts giving up (session_self_heal.rs), the start, sign-in and limit cards the chat shows (session_chat_notice/), the thread stall clock (coordinators/stall.rs) at a 20-minute round, and the thread wait test (coordinators/state.rs). A plain start failure is started once more by Ghostex before Chief of Staff hears of it; a sign-in, a missing agent or every account at its limit goes straight to Chief of Staff marked as the user's to fix.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -122,7 +122,7 @@ pub(super) async fn restart_chat(
             return Ok(());
         }
     }
-    Err("its terminal would not start again".to_string())
+    Err("its agent would not start again".to_string())
 }
 
 fn now_ms() -> i64 {
@@ -322,7 +322,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Restart> {
                     &chat,
                     FAILED,
                     &format!(
-                        "Its terminal kept ending under its agent, and Ghostex's {} restarts in {} minutes did not keep it running.",
+                        "Its agent kept stopping, and Ghostex's {} restarts in {} minutes did not keep it running.",
                         crate::session_self_heal::MAX_RESTARTS_PER_WINDOW,
                         crate::session_self_heal::RESTART_WINDOW_MS / 60_000
                     ),
@@ -598,7 +598,7 @@ pub(crate) fn chat_did_not_start(
         bot_id,
         Some(&chat),
         COULD_NOT_START,
-        "Ghostex could not start its agent's terminal.",
+        "Ghostex could not start its agent.",
     );
     problem.ghostex_retried = true;
     let _ = insert_problem(db, &mut problem);

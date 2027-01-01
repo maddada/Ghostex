@@ -381,6 +381,7 @@ async fn run_conversation_socket(
 }
 
 /// Opens the provider session and starts the conversation task, or tells the client why not.
+#[crate::one_copy]
 async fn start_conversation(
     state: &Arc<AppState>,
     socket: &mut WebSocket,
@@ -434,7 +435,7 @@ async fn start_conversation(
         }
         Err(message) if client_remote => {
             let message = message.replace(
-                "Settings > Voice Agent (Settings > Voice on the phone)",
+                "Settings > Voice Agent",
                 "Ghostex Settings > Voice Agent on that computer",
             );
             fail(
@@ -659,7 +660,7 @@ pub(super) fn no_key_message(provider: Provider, client_remote: bool) -> String 
         )
     } else {
         format!(
-            "Add your {} API key in Settings > Voice Agent (Settings > Voice on the phone).",
+            "Add your {} API key in Settings > Voice Agent.",
             provider.label()
         )
     }
@@ -673,7 +674,7 @@ pub(super) fn bad_key_message(provider: Provider, client_remote: bool) -> String
         )
     } else {
         format!(
-            "{} refused the API key. Check it in Settings > Voice Agent (Settings > Voice on the phone).",
+            "{} refused the API key. Check it in Settings > Voice Agent.",
             provider.label()
         )
     }

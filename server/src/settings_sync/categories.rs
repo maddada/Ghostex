@@ -10,8 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_core::settings_sync::{
-    category_setting_values, hlc_wall_ms, key_category, seed_hlc, setting_of_sync_key, SyncEntry,
-    PRIMARY_KEY,
+    category_setting_keys, category_setting_values, hlc_wall_ms, key_category, seed_hlc,
+    setting_of_sync_key, shared_switch_is_current, SyncConflict, SyncEntry, ALWAYS_CATEGORY,
+    PRIMARY_CATEGORY, PRIMARY_KEY,
 };
 use serde_json::{Map, Value};
 
@@ -25,7 +26,7 @@ use super::sidebar_tags::is_session_tag_key;
 use super::spaces_bridge::{project_repo_keys, KeyBy};
 
 /// Every category but Spaces, in Settings > Sync order.
-const VALUE_CATEGORIES: [&str; 10] = [
+const VALUE_CATEGORIES: [&str; 11] = [
     "appearance",
     "agents",
     "agentRoster",
@@ -36,6 +37,7 @@ const VALUE_CATEGORIES: [&str; 10] = [
     "keybindings",
     "coordinator",
     AUTOPILOT_CATEGORY,
+    ghostex_gx_core::settings_sync::EVERYTHING_ELSE_CATEGORY,
 ];
 
 /// Sidebar organization (`spaces`): its Spaces and groups are documents (spaces_bridge.rs), and
@@ -49,10 +51,7 @@ fn value_categories() -> impl Iterator<Item = &'static str> {
     [ghostex_gx_core::settings_sync::PRIMARY_CATEGORY]
         .into_iter()
         .chain(VALUE_CATEGORIES)
-        .chain([
-            SIDEBAR_ORGANIZATION,
-            ghostex_gx_core::settings_sync::ALWAYS_CATEGORY,
-        ])
+        .chain([SIDEBAR_ORGANIZATION, ALWAYS_CATEGORY])
 }
 
 /// A key of category `prefix` that this file reads and writes: for Sidebar organization only its
@@ -175,10 +174,67 @@ fn drops_sign_ins_choice(key: &str, value: &Value) -> bool {
         && value.as_object().is_some_and(serde_json::Map::is_empty)
 }
 
+/// The deletion of a settings row, which only says that the computer that wrote it doesn't have the
+/// row: every version keeps a value, at least the default, for each setting it knows.
+///
+/// CDXC:SettingsSync 2026-12-24 WHY: a computer that went back to an older Ghostex, or an older one
+/// next to a newer one, no longer knew some synced settings and sent them as deleted, and every
+/// other computer then put them back to their default. So a setting missing here is never sent as
+/// deleted, a deletion that arrives (older versions still send them) changes nothing here, and
+/// [`Engine::keep_dropped_settings`] answers it with the value it replaced.
+fn is_dropped_setting(entry: &SyncEntry) -> bool {
+    entry.value.is_none() && setting_of_sync_key(&entry.key).is_some()
+}
+
 impl Engine<'_> {
+    /// The settings `incoming` deletes, each with the value to keep: the synced one, else what this
+    /// computer has, unless that is only how Unsend started here (unsend_start.rs).
+    pub(super) fn settings_dropped_by(&self, incoming: &[SyncEntry]) -> Vec<(String, Value)> {
+        incoming
+            .iter()
+            .filter(|entry| is_dropped_setting(entry))
+            .filter_map(|entry| {
+                let synced = self
+                    .store
+                    .entries
+                    .get(&entry.key)
+                    .and_then(|known| known.value.clone());
+                let value = synced.or_else(|| {
+                    if self.unsend_only_started_so(&entry.key) {
+                        return None;
+                    }
+                    let (mut own, _) =
+                        category_setting_values(key_category(&entry.key), self.settings());
+                    own.remove(&entry.key)
+                })?;
+                Some((entry.key.clone(), value))
+            })
+            .collect()
+    }
+
+    /// After a merge: writes the settings another computer deleted again as newer edits, so every
+    /// computer keeps them, and leaves out the notes about them ([`is_dropped_setting`]).
+    pub(super) fn keep_dropped_settings(
+        &mut self,
+        dropped: Vec<(String, Value)>,
+        conflicts: Vec<SyncConflict>,
+    ) -> Vec<SyncConflict> {
+        for (key, value) in dropped {
+            if self.store.entries.get(&key).is_some_and(is_dropped_setting) {
+                self.edit(&key, Some(value));
+            }
+        }
+        conflicts
+            .into_iter()
+            .filter(|conflict| {
+                !is_dropped_setting(&conflict.kept) && !is_dropped_setting(&conflict.lost)
+            })
+            .collect()
+    }
+
     /// What this computer has for category `prefix`, by synced key, and the keys still at their
     /// default (a fresh computer's defaults never seed).
-    fn category_values(
+    pub(super) fn category_values(
         &self,
         prefix: &str,
     ) -> Result<(BTreeMap<String, Value>, BTreeSet<String>), DomainStateError> {
@@ -213,6 +269,7 @@ impl Engine<'_> {
             prefix if LIST_CATEGORIES.contains(&prefix) => values.extend(self.list_values(prefix)?),
             SIDEBAR_ORGANIZATION => values.extend(self.session_tag_values()?),
             BOOSTS_CATEGORY => values.extend(self.boost_values()?),
+            ALWAYS_CATEGORY => values.extend(crate::achievements::synced_values(self.db)),
             AUTOPILOT_CATEGORY => {
                 let (value, default) = super::autopilot_bridge::autopilot_value(self.state);
                 values.insert(AUTOPILOT_KEY.to_string(), value);
@@ -366,9 +423,12 @@ impl Engine<'_> {
     ///
     /// CDXC:SettingsSync 2026-11-08 WHY:
     /// Until then a project's playbook key falls back to its folder name (`dir:trading`), so the first step after every start deleted each repository's playbook key on every computer and wrote `dir:` copies; found proving #488's follow-up on two throwaway gxservers.
-    fn category_ready(&self, prefix: &str) -> Result<bool, DomainStateError> {
-        if prefix != "coordinator" {
-            return Ok(true);
+    pub(super) fn category_ready(&self, prefix: &str) -> Result<bool, DomainStateError> {
+        match prefix {
+            "coordinator" => {}
+            "skills" => return Ok(super::lists_bridge::skills_folder_readable(self.state)),
+            BOOSTS_CATEGORY => return Ok(crate::boosts::saved_file_readable(&self.state.paths)),
+            _ => return Ok(true),
         }
         let keys = project_repo_keys(
             self.db,
@@ -380,9 +440,12 @@ impl Engine<'_> {
     }
 
     /// Takes this computer's `value` in as a seed, older than any real edit, unless the entries
-    /// already hold the key: it only fills in what no computer synced.
+    /// already hold the key: it only fills in what no computer synced. A deleted setting counts as
+    /// one no computer synced ([`is_dropped_setting`]).
     fn seed(&mut self, key: &str, value: &Value) {
-        if self.store.entries.contains_key(key) {
+        if self.store.entries.get(key).is_some_and(|entry| {
+            !is_dropped_setting(entry) && !super::unsend_start::is_nobodys_choice(entry)
+        }) {
             return;
         }
         self.store.entries.insert(
@@ -406,24 +469,35 @@ impl Engine<'_> {
         for prefix in value_categories() {
             if !self.enabled(&format!("{prefix}/")) {
                 // Turned off: the next time it is on, this computer's values seed again.
-                self.store.value_baselines.remove(prefix);
+                self.forget_baseline(prefix);
                 continue;
             }
             if !self.category_ready(prefix)? {
                 continue;
             }
-            let (current, mut defaults) = self.category_values(prefix)?;
+            // The Boosts file stays once it is written, so a damaged or missing one is a loss, not
+            // the user deleting every Boost: the entries give them back in the import.
+            if prefix == BOOSTS_CATEGORY && crate::boosts::saved_file_lost(&self.state.paths) {
+                if let Some(baseline) = self.store.value_baselines.get_mut(prefix) {
+                    baseline.clear();
+                }
+            }
+            let (mut current, mut defaults) = self.category_values(prefix)?;
             // CDXC:Spaces 2026-12-12 WHY: the catalog keeps true for older profiles. A new
             // computer's initial false must not turn Spaces off on those computers when it
             // joins sync. Once a baseline exists, changes in either direction are real edits.
+            let key = ghostex_gx_core::settings_sync::setting_sync_key(
+                prefix,
+                ghostex_settings_catalog::spaces::SWITCH_KEY,
+            );
             if prefix == SIDEBAR_ORGANIZATION
-                && !self.store.value_baselines.contains_key(prefix)
-                && crate::native_mode_default::spaces_started_off(&self.state.paths)
+                && !(self.store.value_baselines.get(prefix))
+                    .is_some_and(|baseline| baseline.contains_key(&key))
+                && match self.windows_app_profile() {
+                    Some(app) => super::settings_file_owner::spaces_started_off(&app),
+                    None => crate::native_mode_default::spaces_started_off(&self.state.paths),
+                }
             {
-                let key = ghostex_gx_core::settings_sync::setting_sync_key(
-                    prefix,
-                    ghostex_settings_catalog::spaces::SWITCH_KEY,
-                );
                 if current.get(&key) == Some(&Value::Bool(false)) {
                     defaults.insert(key);
                 } else if self
@@ -434,11 +508,20 @@ impl Engine<'_> {
                     defaults.remove(&key);
                 }
             }
+            if prefix == ALWAYS_CATEGORY {
+                self.unsend_start_is_no_choice(&mut defaults);
+            }
             // The Session Tags list an older app saved without the status entries went in with
             // them put back; the baseline still takes the list as saved here (sidebar_tags.rs).
             let repaired_key = (prefix == SIDEBAR_ORGANIZATION
                 && self.keep_status_entries_exported(&current))
             .then(super::sidebar_tags::tag_list_key);
+            if !self.store.value_baselines.contains_key(prefix) {
+                self.start_copy_over(prefix, &current)?;
+            } else if prefix == PRIMARY_CATEGORY {
+                let before = self.store.value_baselines[prefix].clone();
+                self.keep_unseen_switches_off(&before, &mut current);
+            }
             match self.store.value_baselines.get(prefix).cloned() {
                 None if self.takes_over(prefix) => {
                     for (key, value) in &current {
@@ -452,7 +535,7 @@ impl Engine<'_> {
                 }
                 // The shared Sync switches are the primary's to seed (it takes them over); another
                 // computer only writes one when its own switch is changed after this.
-                None if prefix == ghostex_gx_core::settings_sync::PRIMARY_CATEGORY => {}
+                None if prefix == PRIMARY_CATEGORY => {}
                 None => {
                     for (key, value) in &current {
                         if !defaults.contains(key) {
@@ -461,6 +544,18 @@ impl Engine<'_> {
                     }
                 }
                 Some(baseline) => {
+                    // A switch that came with an update after this computer was picked: the others
+                    // follow the main computer's, so it says it, on or off.
+                    if prefix == PRIMARY_CATEGORY && self.is_primary() {
+                        for (key, value) in &current {
+                            let said = self.store.entries.get(key).is_some_and(|entry| {
+                                shared_switch_is_current(&self.store.entries, entry)
+                            });
+                            if !said {
+                                self.take_over(key, Some(value.clone()));
+                            }
+                        }
+                    }
                     for (key, value) in &current {
                         if repaired_key.as_ref() == Some(key) {
                             continue;
@@ -468,8 +563,11 @@ impl Engine<'_> {
                         if baseline.contains_key(key) || setting_of_sync_key(key).is_none() {
                             if baseline.get(key) != Some(value)
                                 && !drops_sign_ins_choice(key, value)
+                                && self.edit(key, Some(value.clone()))
+                                && setting_of_sync_key(key)
+                                    == Some(ghostex_settings_catalog::unsend::ASKED_KEY)
                             {
-                                self.edit(key, Some(value.clone()));
+                                self.unsend_follows_its_answer();
                             }
                             continue;
                         }
@@ -485,11 +583,25 @@ impl Engine<'_> {
                     // turned off or once it is known to be one (lists_bridge.rs): it goes from
                     // the baseline without a deletion, so no other computer loses it.
                     let extension_skills = super::lists_bridge::extension_skill_names(self.state);
-                    for key in baseline.keys().filter(|key| !current.contains_key(*key)) {
-                        if super::lists_bridge::is_extension_skill_key(key, &extension_skills) {
+                    // CDXC:SettingsSync 2026-12-24 WHY: a skill that is still here but can't be
+                    // sent (too large, a linked folder, unreadable) read as deleted, and every
+                    // other computer removed it. It keeps its place in the baseline, so only its
+                    // folder going away is a deletion.
+                    let unsent = match prefix {
+                        "skills" => super::lists_bridge::unsent_skill_keys(self.state, &current),
+                        _ => Default::default(),
+                    };
+                    for (key, value) in baseline {
+                        if current.contains_key(&key)
+                            || super::lists_bridge::is_extension_skill_key(&key, &extension_skills)
+                        {
                             continue;
                         }
-                        self.edit(key, None);
+                        if unsent.contains(&key) {
+                            current.insert(key, value);
+                        } else if setting_of_sync_key(&key).is_none() {
+                            self.edit(&key, None);
+                        }
                     }
                 }
             }
@@ -509,20 +621,38 @@ impl Engine<'_> {
                 continue;
             }
             let (current, _) = self.category_values(prefix)?;
+            let known_settings = category_setting_keys(prefix);
             let extension_skills = super::lists_bridge::extension_skill_names(self.state);
+            let unsent_skills = match prefix {
+                "skills" => super::lists_bridge::unsent_skill_keys(self.state, &current),
+                _ => Default::default(),
+            };
             let wanted: Vec<(String, Option<Value>, String)> = self
                 .store
                 .entries
                 .values()
                 .filter(|entry| key_category(&entry.key) == prefix && value_key(prefix, &entry.key))
+                .filter(|entry| entry.key != super::unsend_start::STARTED_KEY)
                 .filter(|entry| current.get(&entry.key) != entry.value.as_ref())
+                .filter(|entry| !is_dropped_setting(entry))
+                // CDXC:SettingsSync 2026-12-30 WHY: a setting this version doesn't have (Work's
+                // Columns view, removed that day) is never among `current`, so its entry looked
+                // new and went to the app on every round. The entry itself stays, for the
+                // computers that still have the setting.
+                .filter(|entry| {
+                    setting_of_sync_key(&entry.key)
+                        .is_none_or(|setting| known_settings.contains(&setting))
+                })
                 .filter(|entry| !self.playbook_entry_ignored(entry, &current))
                 .filter(|entry| !self.stale_shared_switch(entry))
+                .filter(|entry| !self.waits_for_main(entry))
                 // An extension's skill is never written from another computer
                 // (lists_bridge.rs), so it is not logged as a change either.
                 .filter(|entry| {
                     !super::lists_bridge::is_extension_skill_key(&entry.key, &extension_skills)
                 })
+                // Nor is the folder of a skill this computer can't send replaced by an older copy.
+                .filter(|entry| !unsent_skills.contains(&entry.key))
                 .map(|entry| {
                     (
                         entry.key.clone(),
@@ -535,68 +665,79 @@ impl Engine<'_> {
                 continue;
             }
             log_incoming_instructions(&wanted);
-            if LIST_CATEGORIES.contains(&prefix) {
-                self.write_list_values(prefix, &wanted)?;
-            }
-            if prefix == SIDEBAR_ORGANIZATION {
-                self.write_session_tags(&wanted)?;
-            }
-            if prefix == BOOSTS_CATEGORY {
-                self.write_boosts(&wanted)?;
-            }
-            let mut playbook_all: Option<Option<&Value>> = None;
-            let mut playbook_projects: Vec<(String, Option<&Value>)> = Vec::new();
-            let (playbook_prefix, repos) = self.playbook_keys()?;
-            for (key, value, _) in &wanted {
-                if let Some(setting) = setting_of_sync_key(key) {
-                    let value = value.clone().or_else(|| {
-                        ghostex_settings_catalog::default_value(setting).map(|default| {
-                            ghostex_settings_catalog::ToJson::to_json(default).to_value()
-                        })
-                    });
-                    if let Some(value) = value.filter(|value| {
-                        ghostex_gx_core::settings_patch_value_allowed(setting, value)
-                    }) {
-                        patch.insert(setting.to_string(), value);
-                    }
-                } else if let Some(family) = key.strip_prefix(MODEL_PIN_PREFIX) {
-                    crate::agent_model_pins::set_synced_default(family, value.as_ref());
-                } else if key == PLAYBOOK_OVERRIDES {
-                    crate::coordinators::write_synced_playbook_overrides(self.db, value.as_ref())?;
-                } else if key == SETUP_DEFAULTS {
-                    crate::coordinators::write_synced_setup_default(self.db, value.as_ref())?;
-                } else if key == AUTOPILOT_KEY {
-                    super::autopilot_bridge::write_autopilot(self.state, value.as_ref());
-                } else if key == FLOW_SEEN {
-                    crate::coordinators::write_synced_flow_page_seen(self.db, value.as_ref())?;
-                } else if key == PLAYBOOK_ALL {
-                    playbook_all = Some(value.as_ref());
-                } else if let Some(repo) = key.strip_prefix(playbook_prefix) {
-                    if let Some((project_id, _)) = repos.iter().find(|(_, known)| known == repo) {
-                        playbook_projects.push((project_id.clone(), value.as_ref()));
-                    }
+            self.keep_items_before_following(prefix, &wanted, &current)?;
+            self.write_category(prefix, &wanted, &mut patch)?;
+        }
+        Ok(patch)
+    }
+
+    /// Makes this computer say what `wanted` says for category `prefix`: what lives in gxserver is
+    /// written here, the settings-file values go into `patch` for the app to save.
+    pub(super) fn write_category(
+        &mut self,
+        prefix: &str,
+        wanted: &[(String, Option<Value>, String)],
+        patch: &mut Map<String, Value>,
+    ) -> Result<(), DomainStateError> {
+        if LIST_CATEGORIES.contains(&prefix) {
+            self.write_list_values(prefix, wanted)?;
+        }
+        if prefix == SIDEBAR_ORGANIZATION {
+            self.write_session_tags(wanted)?;
+        }
+        if prefix == BOOSTS_CATEGORY {
+            self.write_boosts(wanted)?;
+        }
+        let mut playbook_all: Option<Option<&Value>> = None;
+        let mut playbook_projects: Vec<(String, Option<&Value>)> = Vec::new();
+        let (playbook_prefix, repos) = self.playbook_keys()?;
+        for (key, value, _) in wanted {
+            if let Some(setting) = setting_of_sync_key(key) {
+                if let Some(value) = value
+                    .clone()
+                    .filter(|value| ghostex_gx_core::settings_patch_value_allowed(setting, value))
+                {
+                    patch.insert(setting.to_string(), value);
                 }
-            }
-            if playbook_all.is_some() || !playbook_projects.is_empty() {
-                crate::coordinators::write_synced_playbooks(
-                    self.db,
-                    playbook_all,
-                    &playbook_projects,
-                )?;
-            }
-            // What was written here is what this computer has now, not an edit made here.
-            let (written, _) = self.category_values(prefix)?;
-            let baseline = self
-                .store
-                .value_baselines
-                .entry(prefix.to_string())
-                .or_default();
-            for (key, value) in written {
-                if setting_of_sync_key(&key).is_none() {
-                    baseline.insert(key, value);
+            } else if key.starts_with(crate::achievements::SYNC_PREFIX) {
+                crate::achievements::write_synced(self.db, &self.state.paths, key, value.as_ref())
+                    .map_err(|error| DomainStateError {
+                        code: "internalError",
+                        message: format!("A badge could not be saved: {error}"),
+                    })?;
+            } else if let Some(family) = key.strip_prefix(MODEL_PIN_PREFIX) {
+                crate::agent_model_pins::set_synced_default(family, value.as_ref());
+            } else if key == PLAYBOOK_OVERRIDES {
+                crate::coordinators::write_synced_playbook_overrides(self.db, value.as_ref())?;
+            } else if key == SETUP_DEFAULTS {
+                crate::coordinators::write_synced_setup_default(self.db, value.as_ref())?;
+            } else if key == AUTOPILOT_KEY {
+                super::autopilot_bridge::write_autopilot(self.state, value.as_ref());
+            } else if key == FLOW_SEEN {
+                crate::coordinators::write_synced_flow_page_seen(self.db, value.as_ref())?;
+            } else if key == PLAYBOOK_ALL {
+                playbook_all = Some(value.as_ref());
+            } else if let Some(repo) = key.strip_prefix(playbook_prefix) {
+                if let Some((project_id, _)) = repos.iter().find(|(_, known)| known == repo) {
+                    playbook_projects.push((project_id.clone(), value.as_ref()));
                 }
             }
         }
-        Ok(patch)
+        if playbook_all.is_some() || !playbook_projects.is_empty() {
+            crate::coordinators::write_synced_playbooks(self.db, playbook_all, &playbook_projects)?;
+        }
+        // What was written here is what this computer has now, not an edit made here.
+        let (written, _) = self.category_values(prefix)?;
+        let baseline = self
+            .store
+            .value_baselines
+            .entry(prefix.to_string())
+            .or_default();
+        for (key, value) in written {
+            if setting_of_sync_key(&key).is_none() {
+                baseline.insert(key, value);
+            }
+        }
+        Ok(())
     }
 }

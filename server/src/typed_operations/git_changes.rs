@@ -87,6 +87,7 @@ struct ChangesBase {
     default_branch: Option<String>,
 }
 
+#[crate::one_copy]
 async fn git(
     context: &TypedOperationContext,
     args: Vec<String>,
@@ -110,6 +111,7 @@ fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|arg| arg.to_string()).collect()
 }
 
+#[crate::one_copy]
 async fn git_text(context: &TypedOperationContext, list: &[&str]) -> Option<String> {
     let output = git(context, args(list), false).await.ok()?;
     (output.exit_code == 0)
@@ -193,6 +195,7 @@ async fn resolve_default_branch_fast(context: &TypedOperationContext) -> Option<
     None
 }
 
+#[crate::one_copy]
 async fn resolve_base(
     context: &TypedOperationContext,
     scope: &ChangesScope,
@@ -667,8 +670,9 @@ fn parse_status_paths(stdout: &str) -> (Vec<String>, Vec<String>) {
         }
         let code = &entry[..2];
         let path = entry[3..].to_string();
-        if code.starts_with('R') || code.starts_with('C') {
-            // The original path follows as its own entry.
+        if code.contains(['R', 'C']) {
+            // The original path follows as its own entry, for a rename the index holds (`R `) and
+            // for one only the worktree has (` R`, after `git add -N`).
             entries.next();
         }
         if code == "??" {
@@ -688,6 +692,7 @@ async fn invalidate_git_polling_for_paths(paths: Vec<String>) {
     .await;
 }
 
+#[crate::one_copy]
 pub(crate) async fn changes_diff(
     params: &Map<String, Value>,
     context: &TypedOperationContext,
@@ -722,13 +727,43 @@ pub(crate) async fn changes_diff(
     .await
 }
 
+/// `patch` without the tab Git puts after a name with a space in `--- a/…` and `+++ b/…`. The apps
+/// (phones already installed too) read the rest of that line as the file's path, and with the tab
+/// it never matched `uncommittedPaths`, so the file could not be picked for a commit. Hunk lines,
+/// which can start the same way, stay as they are.
+fn plain_header_paths(patch: String) -> String {
+    if !patch.contains("\t\n") {
+        return patch;
+    }
+    let mut out = String::with_capacity(patch.len());
+    let mut in_header = false;
+    for line in patch.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            in_header = true;
+        } else if line.starts_with("@@") {
+            in_header = false;
+        }
+        match line.strip_suffix("\t\n") {
+            Some(name)
+                if in_header && (line.starts_with("--- a/") || line.starts_with("+++ b/")) =>
+            {
+                out.push_str(name);
+                out.push('\n');
+            }
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
+#[crate::one_copy]
 async fn changes_diff_single_uncached(
     scope: &ChangesScope,
     ignore_whitespace: bool,
     context: &TypedOperationContext,
 ) -> Result<Value, TypedOperationError> {
     let Some(base) = resolve_base(context, scope).await? else {
-        return Ok(json!({ "action": "changesDiff", "exitCode": 0, "isRepo": false }));
+        return Ok(not_a_repository("changesDiff"));
     };
     let (diff, status) = tokio::try_join!(
         git(
@@ -749,7 +784,7 @@ async fn changes_diff_single_uncached(
         ),
     )?;
     let mut truncated = diff.error.is_some();
-    let mut patch = diff.stdout;
+    let mut patch = plain_header_paths(diff.stdout);
     let (uncommitted, mut untracked) = parse_status_paths(&status.stdout);
     // One commit is what it changed then; today's untracked files are not part of it.
     if base.head_rev.is_some() {
@@ -833,6 +868,17 @@ async fn changes_diff_single_uncached(
     }))
 }
 
+/// The answer for a folder that is no repository, or that cannot be read because this computer has
+/// no Git at all (a fresh Windows install), which `gitMissing` tells apart for the clients that
+/// know it.
+pub(crate) fn not_a_repository(action: &str) -> Value {
+    let mut answer = json!({ "action": action, "exitCode": 0, "isRepo": false });
+    if crate::platform::live_path::find("git", &[]).is_none() {
+        answer["gitMissing"] = json!(true);
+    }
+    answer
+}
+
 /// Branches listed by `changesRefs`, most recently committed first.
 const MAX_REF_BRANCHES: usize = 200;
 /// Commits listed by `changesRefs`.
@@ -846,7 +892,7 @@ pub(crate) async fn changes_refs(
     context: &TypedOperationContext,
 ) -> Result<Value, TypedOperationError> {
     let Some(base) = resolve_base(context, &ChangesScope::AgainstMain).await? else {
-        return Ok(json!({ "action": "changesRefs", "exitCode": 0, "isRepo": false }));
+        return Ok(not_a_repository("changesRefs"));
     };
     let current = base.branch.clone();
     let listed = git(
@@ -952,6 +998,7 @@ fn refuse(message: &str) -> TypedOperationError {
     TypedOperationError::bad_request(message.to_string())
 }
 
+#[crate::one_copy]
 pub(crate) async fn changes_revert(
     params: &Map<String, Value>,
     context: &TypedOperationContext,

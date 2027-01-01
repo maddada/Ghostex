@@ -20,9 +20,13 @@ use gpui::{
 use gpui_component::input::{Enter, Escape, InputEvent, InputState, TextareaState};
 use gpui_component::{h_flex, v_flex};
 use std::rc::Rc;
+use std::time::Duration;
 
 pub(crate) const COORDINATOR_DETAILS_MODAL_WIDTH: f32 = 560.0;
 pub(crate) const COORDINATOR_DETAILS_MODAL_INITIAL_HEIGHT: f32 = 600.0;
+/// Wait before showing a loading indicator on a cold open so fast local/prefetched loads never
+/// flash a spinner.
+const LOADING_INDICATOR_DELAY: Duration = Duration::from_millis(250);
 
 const GOAL_TITLE: &str = "Goal & Instructions";
 const MEMORY_TITLE: &str = "Memory";
@@ -35,6 +39,7 @@ const ADD_PLACEHOLDER: &str = "A preference, decision or pitfall, in one line";
 const CANCEL: &str = "Cancel";
 const SAVE: &str = "Save";
 const SAVING: &str = "Saving…";
+const TRY_AGAIN: &str = "Try again";
 const ADD: &str = "Add";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +48,69 @@ pub(crate) enum CoordinatorDetailsMode {
     Memory,
     /// The playbook overrides for every coordinator.
     Overrides,
+}
+
+/// Fresh coordinator fields delivered quietly by a background refresh.
+#[derive(Clone, Debug)]
+pub(crate) struct CoordinatorDetailsRefresh {
+    pub(crate) title: String,
+    pub(crate) goal: String,
+    pub(crate) instructions: String,
+    pub(crate) notes: Vec<String>,
+}
+
+/// Fresh playbook overrides and read-only guide delivered quietly by a background refresh.
+#[derive(Clone, Debug)]
+pub(crate) struct CoordinatorPlaybookRefresh {
+    pub(crate) supported: bool,
+    pub(crate) overrides: String,
+    pub(crate) old_copies_note: Option<String>,
+    pub(crate) guide: Option<Result<String, String>>,
+}
+
+/// Handle to an open details modal so an in-flight prefetch or quiet refresh can deliver updates
+/// in place without clobbering active user edits.
+#[derive(Clone)]
+pub(crate) struct CoordinatorDetailsModalHandle {
+    pub(crate) view: WeakEntity<GpuiCoordinatorDetailsModalWindow>,
+    pub(crate) window: AnyWindowHandle,
+}
+
+impl CoordinatorDetailsModalHandle {
+    pub(crate) fn apply_details(&self, details: CoordinatorDetailsRefresh, cx: &mut App) -> bool {
+        let view = self.view.clone();
+        self.window
+            .update(cx, |_root, window, cx| {
+                view.update(cx, |editor, cx| {
+                    editor.apply_details_refresh(details, window, cx)
+                })
+            })
+            .is_ok_and(|delivered| delivered.is_ok())
+    }
+
+    pub(crate) fn apply_playbook(
+        &self,
+        playbook: CoordinatorPlaybookRefresh,
+        cx: &mut App,
+    ) -> bool {
+        let view = self.view.clone();
+        self.window
+            .update(cx, |_root, window, cx| {
+                view.update(cx, |editor, cx| {
+                    editor.apply_playbook_refresh(playbook, window, cx)
+                })
+            })
+            .is_ok_and(|delivered| delivered.is_ok())
+    }
+
+    pub(crate) fn apply_load_error(&self, message: String, cx: &mut App) -> bool {
+        let view = self.view.clone();
+        self.window
+            .update(cx, |_root, _window, cx| {
+                view.update(cx, |editor, cx| editor.apply_load_error(message, cx))
+            })
+            .is_ok_and(|delivered| delivered.is_ok())
+    }
 }
 
 /// Where a save's outcome goes: the editor that sent it, in its own window.
@@ -66,8 +134,8 @@ impl CoordinatorDetailsSaveReply {
 
 pub(crate) enum CoordinatorDetailsModalCommand {
     SaveGoal {
-        goal: String,
-        instructions: String,
+        goal: Option<String>,
+        instructions: Option<String>,
         reply: CoordinatorDetailsSaveReply,
     },
     SaveMemory {
@@ -78,6 +146,7 @@ pub(crate) enum CoordinatorDetailsModalCommand {
         overrides: String,
         reply: CoordinatorDetailsSaveReply,
     },
+    RetryLoad,
     Cancel,
 }
 
@@ -93,11 +162,21 @@ pub(crate) struct CoordinatorDetailsModalConfig {
     pub(crate) overrides: String,
     pub(crate) old_copies_note: Option<String>,
     /// Ghostex's part of the playbook the coordinator reads (`/api/readCoordinatorGuide`), or why
-    /// it could not be read; `None` leaves View playbook out (Overrides mode only).
+    /// it could not be read; `None` while still loading (Overrides mode only).
     pub(crate) guide: Option<Result<String, String>>,
     /// Opens on the read-only playbook page (the menus' View playbook rows), whose Close then
     /// closes the window rather than going back to the editor.
     pub(crate) on_playbook: bool,
+    /// True when initial data is already known (cached/prefetched/demo); false on a cold open
+    /// while the first read is still in flight.
+    pub(crate) loaded: bool,
+    /// True once the open-time server read has completed (or in static demos); Save stays
+    /// disabled until `fresh_synced` is true so a cached snapshot can never overwrite newer
+    /// server edits before refresh reconciles them.
+    pub(crate) fresh_synced: bool,
+    /// Display name of the remote computer when opening a remote coordinator, for slow-connect
+    /// status copy.
+    pub(crate) remote_computer_name: Option<String>,
     pub(crate) palette: ModalPalette,
 }
 
@@ -113,6 +192,15 @@ pub(crate) struct GpuiCoordinatorDetailsModalWindow {
     goal: String,
     instructions: String,
     overrides: String,
+    /// Last server-synced text values, so programmatic `set_value` refreshes never mark fields
+    /// dirty regardless of whether `InputEvent::Change` fires synchronously or deferred.
+    last_synced_goal: String,
+    last_synced_instructions: String,
+    last_synced_overrides: String,
+    goal_dirty: bool,
+    instructions_dirty: bool,
+    overrides_dirty: bool,
+    notes_dirty: bool,
     old_copies_note: Option<String>,
     guide: Option<Result<String, String>>,
     /// The read-only playbook page is open (Overrides mode).
@@ -120,7 +208,23 @@ pub(crate) struct GpuiCoordinatorDetailsModalWindow {
     /// The window opened on that page, so leaving it closes the window.
     opened_on_playbook: bool,
     note: String,
+    /// Last baseline note list synced from cache or server, used for 3-way reconciliation of
+    /// local additions and explicit removals when a refresh arrives.
+    baseline_notes: Vec<String>,
     notes: Vec<String>,
+    /// Initial data has been loaded (true immediately when opened from cache).
+    loaded: bool,
+    /// Open-time read has completed against gxserver; required before enabling Save.
+    fresh_synced: bool,
+    /// Shown only when a cold open stays unloaded past `LOADING_INDICATOR_DELAY`.
+    loading_visible: bool,
+    /// Monotonic counter invalidating earlier delay timers on retry or completion.
+    loading_timer_gen: u64,
+    /// Initial load failure while `!loaded`, or unsupported older gxserver notice.
+    load_error: Option<String>,
+    /// True when the remote gxserver predates playbook overrides.
+    overrides_unsupported: bool,
+    remote_computer_name: Option<String>,
     /// A save is on its way to gxserver; the editor waits for its answer.
     saving: bool,
     /// Why the last save was refused, shown above the buttons.
@@ -160,8 +264,14 @@ impl GpuiCoordinatorDetailsModalWindow {
                 window,
                 |this: &mut Self, input, event: &InputEvent, _window, cx| {
                     if matches!(event, InputEvent::Change) {
-                        this.goal = input.read(cx).value().to_string();
-                        cx.notify();
+                        let next = input.read(cx).value().to_string();
+                        if next != this.goal {
+                            this.goal = next;
+                            if this.goal != this.last_synced_goal {
+                                this.goal_dirty = true;
+                            }
+                            cx.notify();
+                        }
                     }
                 },
             ),
@@ -170,8 +280,14 @@ impl GpuiCoordinatorDetailsModalWindow {
                 window,
                 |this: &mut Self, input, event: &InputEvent, _window, cx| {
                     if matches!(event, InputEvent::Change) {
-                        this.instructions = input.read(cx).value().to_string();
-                        cx.notify();
+                        let next = input.read(cx).value().to_string();
+                        if next != this.instructions {
+                            this.instructions = next;
+                            if this.instructions != this.last_synced_instructions {
+                                this.instructions_dirty = true;
+                            }
+                            cx.notify();
+                        }
                     }
                 },
             ),
@@ -180,8 +296,14 @@ impl GpuiCoordinatorDetailsModalWindow {
                 window,
                 |this: &mut Self, input, event: &InputEvent, _window, cx| {
                     if matches!(event, InputEvent::Change) {
-                        this.overrides = input.read(cx).value().to_string();
-                        cx.notify();
+                        let next = input.read(cx).value().to_string();
+                        if next != this.overrides {
+                            this.overrides = next;
+                            if this.overrides != this.last_synced_overrides {
+                                this.overrides_dirty = true;
+                            }
+                            cx.notify();
+                        }
                     }
                 },
             ),
@@ -207,14 +329,13 @@ impl GpuiCoordinatorDetailsModalWindow {
                 overrides_input.update(cx, |input, cx| input.focus(window, cx))
             }
         }
-        let opened_on_playbook = config.on_playbook
-            && config.mode == CoordinatorDetailsMode::Overrides
-            && config.guide.is_some();
+        let opened_on_playbook =
+            config.on_playbook && config.mode == CoordinatorDetailsMode::Overrides;
         let focus_handle = cx.focus_handle();
         if opened_on_playbook {
             focus_handle.focus(window, cx);
         }
-        Self {
+        let mut this = Self {
             host,
             palette: config.palette,
             mode: config.mode,
@@ -223,9 +344,16 @@ impl GpuiCoordinatorDetailsModalWindow {
             instructions_input,
             overrides_input,
             note_input,
+            last_synced_goal: config.goal.clone(),
+            last_synced_instructions: config.instructions.clone(),
+            last_synced_overrides: config.overrides.clone(),
             goal: config.goal,
             instructions: config.instructions,
             overrides: config.overrides,
+            goal_dirty: false,
+            instructions_dirty: false,
+            overrides_dirty: false,
+            notes_dirty: false,
             old_copies_note: config.old_copies_note,
             guide: config.guide.map(|guide| {
                 guide.map(|text| super::new_coordinator_modal::guide_ghostex_part(&text))
@@ -233,13 +361,220 @@ impl GpuiCoordinatorDetailsModalWindow {
             viewing: opened_on_playbook,
             opened_on_playbook,
             note: String::new(),
+            baseline_notes: if config.loaded {
+                config.notes.clone()
+            } else {
+                Vec::new()
+            },
             notes: config.notes,
+            loaded: config.loaded,
+            fresh_synced: config.fresh_synced,
+            loading_visible: false,
+            loading_timer_gen: 0,
+            load_error: None,
+            overrides_unsupported: false,
+            remote_computer_name: config.remote_computer_name,
             saving: false,
             error: None,
             fit: ModalFit::fixed(),
             focus_handle,
             _subscriptions: subscriptions,
+        };
+        if !this.loaded {
+            this.schedule_loading_indicator(cx);
         }
+        this
+    }
+
+    fn schedule_loading_indicator(&mut self, cx: &mut Context<Self>) {
+        self.loading_timer_gen = self.loading_timer_gen.wrapping_add(1);
+        let timer_gen = self.loading_timer_gen;
+        self.loading_visible = false;
+        cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(LOADING_INDICATOR_DELAY)
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                if this.loading_timer_gen == timer_gen && !this.loaded && this.load_error.is_none()
+                {
+                    this.loading_visible = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Quietly merges fresh coordinator details in place without ever clobbering active user
+    /// edits, typed drafts, removals, or an in-flight save. Reconciles notes on both cold and
+    /// warm refreshes using 3-way set merge against `baseline_notes`.
+    pub(crate) fn apply_details_refresh(
+        &mut self,
+        details: CoordinatorDetailsRefresh,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.loaded = true;
+        self.fresh_synced = true;
+        self.loading_visible = false;
+        self.loading_timer_gen = self.loading_timer_gen.wrapping_add(1);
+        self.load_error = None;
+        if !details.title.trim().is_empty() {
+            self.title = details.title;
+        }
+        if !self.saving {
+            if !self.goal_dirty && self.goal != details.goal {
+                self.last_synced_goal = details.goal.clone();
+                self.goal = details.goal.clone();
+                self.goal_input
+                    .update(cx, |input, cx| input.set_value(details.goal, window, cx));
+            }
+            if !self.instructions_dirty && self.instructions != details.instructions {
+                self.last_synced_instructions = details.instructions.clone();
+                self.instructions = details.instructions.clone();
+                self.instructions_input.update(cx, |input, cx| {
+                    input.set_value(details.instructions, window, cx)
+                });
+            }
+            if self.notes_dirty {
+                // Reconcile local additions and explicit removals against the previous baseline
+                // so neither user edits nor newly added server notes are lost.
+                let removed: Vec<String> = self
+                    .baseline_notes
+                    .iter()
+                    .filter(|base| !self.notes.iter().any(|cur| cur.eq_ignore_ascii_case(base)))
+                    .cloned()
+                    .collect();
+                let added: Vec<String> = self
+                    .notes
+                    .iter()
+                    .filter(|cur| {
+                        !self
+                            .baseline_notes
+                            .iter()
+                            .any(|base| base.eq_ignore_ascii_case(cur))
+                    })
+                    .cloned()
+                    .collect();
+                let mut merged: Vec<String> = details
+                    .notes
+                    .iter()
+                    .filter(|inc| !removed.iter().any(|rem| rem.eq_ignore_ascii_case(inc)))
+                    .cloned()
+                    .collect();
+                for note in added {
+                    if !merged
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(&note))
+                    {
+                        merged.push(note);
+                    }
+                }
+                self.notes = merged;
+            } else if self.notes != details.notes {
+                self.notes = details.notes.clone();
+            }
+            self.baseline_notes = details.notes;
+        }
+        cx.notify();
+    }
+
+    /// Quietly merges fresh playbook overrides and read-only guide without clobbering active edits.
+    pub(crate) fn apply_playbook_refresh(
+        &mut self,
+        playbook: CoordinatorPlaybookRefresh,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.loaded = true;
+        self.fresh_synced = true;
+        self.loading_visible = false;
+        self.loading_timer_gen = self.loading_timer_gen.wrapping_add(1);
+        if !playbook.supported {
+            self.overrides_unsupported = true;
+            self.load_error = Some(
+                "Update Ghostex on that computer. Its Ghostex is older than playbook overrides."
+                    .to_string(),
+            );
+            cx.notify();
+            return;
+        }
+        self.overrides_unsupported = false;
+        self.load_error = None;
+        self.old_copies_note = playbook.old_copies_note;
+        if let Some(guide) = playbook.guide
+            && (guide.is_ok() || !matches!(self.guide, Some(Ok(_))))
+        {
+            self.guide =
+                Some(guide.map(|text| super::new_coordinator_modal::guide_ghostex_part(&text)));
+        }
+        if !self.saving && !self.overrides_dirty && self.overrides != playbook.overrides {
+            self.last_synced_overrides = playbook.overrides.clone();
+            self.overrides = playbook.overrides.clone();
+            self.overrides_input.update(cx, |input, cx| {
+                input.set_value(playbook.overrides, window, cx)
+            });
+        }
+        cx.notify();
+    }
+
+    /// Records a load error while the open-time sync has not yet succeeded. When cached data is
+    /// already shown, cached content stays visible alongside the error and Retry action so the
+    /// user can still read and retry without an unconditional stale overwrite.
+    pub(crate) fn apply_load_error(&mut self, message: String, cx: &mut Context<Self>) {
+        self.loading_visible = false;
+        self.loading_timer_gen = self.loading_timer_gen.wrapping_add(1);
+        if !self.fresh_synced {
+            self.load_error = Some(message);
+            cx.notify();
+        }
+    }
+
+    fn retry_load(&mut self, cx: &mut Context<Self>) {
+        self.load_error = None;
+        self.overrides_unsupported = false;
+        if !self.loaded {
+            self.schedule_loading_indicator(cx);
+        }
+        cx.notify();
+        (self.host)(CoordinatorDetailsModalCommand::RetryLoad, cx);
+    }
+
+    fn loading_message(&self) -> String {
+        if let Some(computer) = self
+            .remote_computer_name
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
+        {
+            match self.mode {
+                CoordinatorDetailsMode::Memory => format!("Loading notes from {computer}…"),
+                CoordinatorDetailsMode::Goal => format!("Loading details from {computer}…"),
+                CoordinatorDetailsMode::Overrides => format!("Loading playbook from {computer}…"),
+            }
+        } else {
+            match self.mode {
+                CoordinatorDetailsMode::Memory => "Loading notes…".to_string(),
+                CoordinatorDetailsMode::Goal => "Loading details…".to_string(),
+                CoordinatorDetailsMode::Overrides => "Loading playbook…".to_string(),
+            }
+        }
+    }
+
+    fn render_loading_row(&self) -> AnyElement {
+        let p = self.palette;
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(8.0))
+            .py(px(6.0))
+            .child(modal_spinner(p.muted))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(p.muted)
+                    .child(self.loading_message()),
+            )
+            .into_any_element()
     }
 
     fn close_window_and_send(
@@ -276,7 +611,7 @@ impl GpuiCoordinatorDetailsModalWindow {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.saving || !self.loaded || !self.fresh_synced || self.overrides_unsupported {
             return;
         }
         let reply = CoordinatorDetailsSaveReply {
@@ -284,11 +619,21 @@ impl GpuiCoordinatorDetailsModalWindow {
             window: window.window_handle(),
         };
         let command = match self.mode {
-            CoordinatorDetailsMode::Goal => CoordinatorDetailsModalCommand::SaveGoal {
-                goal: self.goal.trim().to_string(),
-                instructions: self.instructions.trim().to_string(),
-                reply,
-            },
+            CoordinatorDetailsMode::Goal => {
+                let goal = self.goal_dirty.then(|| self.goal.trim().to_string());
+                let instructions = self
+                    .instructions_dirty
+                    .then(|| self.instructions.trim().to_string());
+                if goal.is_none() && instructions.is_none() {
+                    self.cancel(window, cx);
+                    return;
+                }
+                CoordinatorDetailsModalCommand::SaveGoal {
+                    goal,
+                    instructions,
+                    reply,
+                }
+            }
             CoordinatorDetailsMode::Memory => {
                 // A note typed but not added yet is saved too, rather than dropped silently.
                 self.add_note(window, cx);
@@ -336,6 +681,7 @@ impl GpuiCoordinatorDetailsModalWindow {
             .any(|existing| existing.eq_ignore_ascii_case(&note))
         {
             self.notes.push(note);
+            self.notes_dirty = true;
         }
         self.note.clear();
         self.note_input
@@ -346,6 +692,7 @@ impl GpuiCoordinatorDetailsModalWindow {
     fn remove_note(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.notes.len() {
             self.notes.remove(index);
+            self.notes_dirty = true;
             cx.notify();
         }
     }
@@ -406,46 +753,47 @@ impl GpuiCoordinatorDetailsModalWindow {
 
     fn render_goal_body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        v_flex()
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .gap(px(16.0))
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap(px(8.0))
-                    .child(modal_section_title(&p, FIELD_GOAL))
-                    .child(modal_text_input(&p, &self.goal_input, false, window, cx)),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(px(8.0))
-                    .child(modal_section_title(&p, FIELD_INSTRUCTIONS))
-                    .child(modal_text_area(
-                        &p,
-                        &self.instructions_input,
-                        None,
-                        false,
-                        window,
-                        cx,
-                    ))
-                    .child(modal_hint(
-                        &p,
-                        "Every thread it starts from now on gets the goal and these instructions with its task.",
-                    )),
-            )
-            .into_any_element()
+        let mut body = v_flex().w_full().flex_1().min_h_0().gap(px(16.0));
+        if !self.loaded && self.loading_visible {
+            body = body.child(self.render_loading_row());
+        }
+        body.child(
+            v_flex()
+                .w_full()
+                .gap(px(8.0))
+                .child(modal_section_title(&p, FIELD_GOAL))
+                .child(modal_text_input(&p, &self.goal_input, false, window, cx)),
+        )
+        .child(
+            v_flex()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .gap(px(8.0))
+                .child(modal_section_title(&p, FIELD_INSTRUCTIONS))
+                .child(modal_text_area(
+                    &p,
+                    &self.instructions_input,
+                    None,
+                    false,
+                    window,
+                    cx,
+                ))
+                .child(modal_hint(
+                    &p,
+                    "Every thread it starts from now on gets the goal and these instructions with its task.",
+                )),
+        )
+        .into_any_element()
     }
 
     fn render_overrides_body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let mut body = v_flex()
-            .w_full()
-            .gap(px(8.0))
+        let mut body = v_flex().w_full().gap(px(8.0));
+        if !self.loaded && self.loading_visible {
+            body = body.child(self.render_loading_row());
+        }
+        body = body
             .child(modal_text_area(
                 &p,
                 &self.overrides_input,
@@ -470,7 +818,11 @@ impl GpuiCoordinatorDetailsModalWindow {
             .min_h_0()
             .overflow_y_scroll()
             .gap(px(6.0));
-        if self.notes.is_empty() {
+        if !self.loaded {
+            if self.loading_visible {
+                list = list.child(self.render_loading_row());
+            }
+        } else if self.notes.is_empty() {
             list = list.child(modal_hint(
                 &p,
                 "No notes yet. The coordinator saves the lasting preferences you confirm, and you can add one below.",
@@ -571,6 +923,20 @@ impl GpuiCoordinatorDetailsModalWindow {
             hairline: p.hairline,
             destructive: p.destructive,
         };
+        let body = if self.guide.is_none() && !self.loaded {
+            if self.loading_visible {
+                self.render_loading_row()
+            } else {
+                div().into_any_element()
+            }
+        } else {
+            super::new_coordinator_modal::playbook_view_body(
+                colors,
+                "coordinator-details-playbook-view",
+                self.guide.as_ref(),
+                &self.overrides,
+            )
+        };
         vec![
             modal_header(
                 &p,
@@ -583,18 +949,14 @@ impl GpuiCoordinatorDetailsModalWindow {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(super::new_coordinator_modal::playbook_view_body(
-                    colors,
-                    "coordinator-details-playbook-view",
-                    self.guide.as_ref(),
-                    &self.overrides,
-                ))
+                .child(body)
                 .into_any_element(),
         ]
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
+        let show_retry = !self.fresh_synced && self.load_error.is_some();
         if self.viewing {
             let back = if self.opened_on_playbook {
                 modal_action_button(
@@ -619,22 +981,35 @@ impl GpuiCoordinatorDetailsModalWindow {
                     cx,
                 )
             };
-            let edit = modal_action_button(
-                &p,
-                "coordinator-details-playbook-edit",
-                super::new_coordinator_modal::EDIT_OVERRIDES,
-                None,
-                ModalButtonTone::Primary,
-                false,
-                |this, window, cx| this.set_viewing(false, window, cx),
-                cx,
-            );
+            let action = if show_retry {
+                modal_action_button(
+                    &p,
+                    "coordinator-details-retry",
+                    TRY_AGAIN,
+                    None,
+                    ModalButtonTone::Primary,
+                    false,
+                    |this, _window, cx| this.retry_load(cx),
+                    cx,
+                )
+            } else {
+                modal_action_button(
+                    &p,
+                    "coordinator-details-playbook-edit",
+                    super::new_coordinator_modal::EDIT_OVERRIDES,
+                    None,
+                    ModalButtonTone::Primary,
+                    !self.loaded || self.overrides_unsupported,
+                    |this, window, cx| this.set_viewing(false, window, cx),
+                    cx,
+                )
+            };
             return h_flex()
                 .w_full()
                 .gap(px(8.0))
                 .child(div().flex_1())
                 .child(h_flex().w(px(96.0)).child(back))
-                .child(h_flex().w(px(140.0)).child(edit))
+                .child(h_flex().w(px(140.0)).child(action))
                 .into_any_element();
         }
         let cancel = modal_action_button(
@@ -647,18 +1022,34 @@ impl GpuiCoordinatorDetailsModalWindow {
             |this, window, cx| this.cancel(window, cx),
             cx,
         );
-        let save = modal_action_button(
-            &p,
-            "coordinator-details-save",
-            if self.saving { SAVING } else { SAVE },
-            None,
-            ModalButtonTone::Primary,
-            self.saving,
-            |this, window, cx| this.save(window, cx),
-            cx,
-        );
-        if self.mode != CoordinatorDetailsMode::Overrides || self.guide.is_none() {
-            return modal_footer(vec![cancel, save]);
+        let primary = if show_retry {
+            modal_action_button(
+                &p,
+                "coordinator-details-retry",
+                TRY_AGAIN,
+                None,
+                ModalButtonTone::Primary,
+                false,
+                |this, _window, cx| this.retry_load(cx),
+                cx,
+            )
+        } else {
+            modal_action_button(
+                &p,
+                "coordinator-details-save",
+                if self.saving { SAVING } else { SAVE },
+                None,
+                ModalButtonTone::Primary,
+                self.saving || !self.loaded || !self.fresh_synced || self.overrides_unsupported,
+                |this, window, cx| this.save(window, cx),
+                cx,
+            )
+        };
+        if self.mode != CoordinatorDetailsMode::Overrides
+            || (self.loaded && self.guide.is_none())
+            || self.overrides_unsupported
+        {
+            return modal_footer(vec![cancel, primary]);
         }
         // View playbook on the left, Cancel and Save on the right.
         let view = modal_action_button(
@@ -667,7 +1058,7 @@ impl GpuiCoordinatorDetailsModalWindow {
             super::new_coordinator_modal::VIEW_PLAYBOOK,
             None,
             ModalButtonTone::Neutral,
-            self.saving,
+            self.saving || !self.loaded,
             |this, window, cx| this.set_viewing(true, window, cx),
             cx,
         );
@@ -677,7 +1068,7 @@ impl GpuiCoordinatorDetailsModalWindow {
             .child(h_flex().w(px(132.0)).child(view))
             .child(div().flex_1())
             .child(h_flex().w(px(96.0)).child(cancel))
-            .child(h_flex().w(px(96.0)).child(save))
+            .child(h_flex().w(px(96.0)).child(primary))
             .into_any_element()
     }
 }
@@ -710,7 +1101,7 @@ impl Render for GpuiCoordinatorDetailsModalWindow {
         } else {
             vec![modal_header(&p, title, Some(description)), body]
         };
-        if let Some(error) = &self.error {
+        if let Some(error) = self.error.as_ref().or(self.load_error.as_ref()) {
             content.push(modal_error(&p, error.clone()));
         }
         let footer = self.render_footer(cx);

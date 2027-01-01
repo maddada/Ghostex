@@ -12,12 +12,14 @@ use ghostex_gx_chat_core::transcript::turns::{is_settled_reply, passed_over_befo
 use serde_json::{json, Value};
 
 use crate::session_chat::{
-    SessionChatBlock, SessionChatMessage, SessionChatRole, SessionChatTranscriptAgent,
+    DecodePictures, SessionChatBlock, SessionChatMessage, SessionChatRole,
+    SessionChatTranscriptAgent,
 };
 use crate::session_chat_fork_stitch::{
-    decode_stitched_cursor, encode_stitched_cursor, read_session_chat_tail_page_stitched,
+    decode_stitched_cursor, read_session_chat_tail_page_stitched_with_pictures, row_cursors,
     FORK_BOUNDARY_MESSAGE_ID_PREFIX,
 };
+use crate::session_chat_joined_report::answers_before_acks;
 use crate::session_chat_tail::SessionChatTailPage;
 
 /// Phones back to 11.2.1 can predate system blocks. Remove only the tagged update
@@ -42,6 +44,7 @@ pub(crate) fn hide_version_updates(messages: &mut Vec<SessionChatMessage>) {
         });
         !removed || !message.blocks.is_empty()
     });
+    crate::joined_chat::lead_in::hide(messages);
 }
 
 /// CDXC:SessionChat 2026-09-15 DECISION:
@@ -57,11 +60,41 @@ pub(crate) fn read_history(
     project_id: &str,
     session_id: &str,
 ) -> std::io::Result<Value> {
+    read_history_with_pictures(
+        agent,
+        path,
+        before,
+        limit,
+        detail,
+        preserve_newest,
+        project_id,
+        session_id,
+        DecodePictures::Skip,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_history_with_pictures(
+    agent: SessionChatTranscriptAgent,
+    path: &Path,
+    before: u64,
+    limit: usize,
+    detail: bool,
+    preserve_newest: bool,
+    project_id: &str,
+    session_id: &str,
+    pictures: DecodePictures,
+) -> std::io::Result<Value> {
     let archived =
         crate::session_chat_local_command::load_session_chat_local_commands(project_id, session_id);
     if detail {
-        let page =
-            read_session_chat_tail_page_stitched(agent, path, limit.clamp(1, 200), Some(before))?;
+        let page = read_session_chat_tail_page_stitched_with_pictures(
+            agent,
+            path,
+            limit.clamp(1, 200),
+            Some(before),
+            pictures,
+        )?;
         return Ok(match page.page {
             SessionChatTailPage::NotFound => page_value(Vec::new(), false, before),
             SessionChatTailPage::Page {
@@ -93,7 +126,13 @@ pub(crate) fn read_history(
     let mut turn = Turn::default();
     let mut preserve = preserve_newest;
     loop {
-        let page = read_session_chat_tail_page_stitched(agent, path, 200, Some(cursor))?;
+        let page = read_session_chat_tail_page_stitched_with_pictures(
+            agent,
+            path,
+            200,
+            Some(cursor),
+            pictures,
+        )?;
         let SessionChatTailPage::Page {
             messages,
             has_more,
@@ -101,12 +140,12 @@ pub(crate) fn read_history(
             ..
         } = page.page
         else {
-            output.extend(unanchored_work(agent, path, before, turn, &archived)?);
+            output.extend(unanchored_work(
+                agent, path, before, turn, &archived, pictures,
+            )?);
             output.reverse();
             return Ok(page_value(output, false, cursor));
         };
-        // Stitched pages can cross files. Each boundary separates an older hop
-        // from the next newer one; keep the existing opaque cursor encoding.
         let commands = crate::session_chat_local_command::select_session_chat_local_commands(
             archived.clone(),
             &messages,
@@ -117,17 +156,7 @@ pub(crate) fn read_history(
             messages, &commands,
         );
         hide_version_updates(&mut messages);
-        let (mut hop, _) = decode_stitched_cursor(before_offset);
-        let mut cursors = Vec::with_capacity(messages.len());
-        for message in &messages {
-            if message.id.starts_with("fork-boundary:") {
-                hop = hop.saturating_sub(1);
-            }
-            cursors.push(encode_stitched_cursor(
-                hop,
-                message.byte_offset.unwrap_or(0),
-            ));
-        }
+        let cursors = row_cursors(&messages, decode_stitched_cursor(cursor).0);
         let has_earlier_same_turn_user: Vec<bool> = messages
             .iter()
             .enumerate()
@@ -145,12 +174,15 @@ pub(crate) fn read_history(
                         })
             })
             .collect();
+        let answers = answers_before_acks(&messages);
         for (row_index, (message, row_cursor)) in
             messages.into_iter().zip(cursors).enumerate().rev()
         {
             examined += 1;
             if message.id.starts_with("fork-boundary:") {
-                output.extend(unanchored_work(agent, path, before, turn, &archived)?);
+                output.extend(unanchored_work(
+                    agent, path, before, turn, &archived, pictures,
+                )?);
                 output.push(json!(message));
                 turn = Turn::default();
                 continue;
@@ -168,11 +200,14 @@ pub(crate) fn read_history(
                     return Ok(page_value(output, row_index > 0 || has_more, row_cursor));
                 }
             } else {
+                let preserve = preserve || answers.contains(&message.id);
                 turn.push(message, preserve);
             }
         }
         if !has_more || before_offset == cursor {
-            output.extend(unanchored_work(agent, path, before, turn, &archived)?);
+            output.extend(unanchored_work(
+                agent, path, before, turn, &archived, pictures,
+            )?);
             output.reverse();
             return Ok(page_value(output, false, before_offset));
         }
@@ -222,17 +257,9 @@ pub(crate) fn collapse_snapshot_messages(
     }) else {
         return messages.iter().map(|message| json!(message)).collect();
     };
-    let (mut hop, _) = decode_stitched_cursor(before_offset);
-    let mut cursors = Vec::with_capacity(messages.len());
-    for message in messages {
-        if message.id.starts_with(FORK_BOUNDARY_MESSAGE_ID_PREFIX) {
-            hop = hop.saturating_sub(1);
-        }
-        cursors.push(encode_stitched_cursor(
-            hop,
-            message.byte_offset.unwrap_or(0),
-        ));
-    }
+    // The tail window ends at the chat's end.
+    let cursors = row_cursors(messages, 0);
+    let answers = answers_before_acks(messages);
     let mut segments: Vec<(usize, usize)> = Vec::new();
     let mut start = 0;
     for (index, message) in messages.iter().enumerate().take(detail_start) {
@@ -273,7 +300,7 @@ pub(crate) fn collapse_snapshot_messages(
             .unwrap_or(before_offset);
         let mut turn = Turn::default();
         for message in messages[segment_start + 1..segment_end].iter().rev() {
-            turn.push(message.clone(), false);
+            turn.push(message.clone(), answers.contains(&message.id));
         }
         let mut rows = turn.finish(Some(first.clone()), before);
         rows.reverse();
@@ -296,6 +323,7 @@ fn unanchored_work(
     before: u64,
     turn: Turn,
     archived: &[crate::session_chat_local_command::SessionChatLocalCommand],
+    pictures: DecodePictures,
 ) -> std::io::Result<Vec<Value>> {
     if turn.deferred == 0 {
         return Ok(turn.finish(None, before));
@@ -304,7 +332,13 @@ fn unanchored_work(
     let mut found = false;
     let mut messages = Vec::new();
     loop {
-        let page = read_session_chat_tail_page_stitched(agent, path, 200, Some(cursor))?;
+        let page = read_session_chat_tail_page_stitched_with_pictures(
+            agent,
+            path,
+            200,
+            Some(cursor),
+            pictures,
+        )?;
         let SessionChatTailPage::Page {
             messages: chunk,
             before_offset,
@@ -429,7 +463,22 @@ struct Turn {
 }
 
 impl Turn {
-    fn push(&mut self, message: SessionChatMessage, preserve: bool) {
+    fn push(&mut self, mut message: SessionChatMessage, preserve: bool) {
+        // The rows as the transcript holds them, by which `unanchored_work` and every chat find
+        // the turn's work again: never the row a tool's sound is split off into.
+        if self.end_id.is_none() {
+            self.completed_at = message.timestamp;
+            self.end_id = Some(message.id.clone());
+        }
+        self.count += 1;
+        // Rows arrive newest first, and a tool's sound stands after its calls.
+        if let Some(sounds) = crate::session_chat_sounds::split_tool_sounds(&mut message) {
+            self.push_row(sounds, preserve);
+        }
+        self.push_row(message, preserve);
+    }
+
+    fn push_row(&mut self, message: SessionChatMessage, preserve: bool) {
         let before_delivery = !self.pending.is_empty()
             && match settles_before_delivery(&message) {
                 None => false,
@@ -439,11 +488,6 @@ impl Turn {
                 }
                 Some(false) => self.not_woken(),
             };
-        if self.end_id.is_none() {
-            self.completed_at = message.timestamp;
-            self.end_id = Some(message.id.clone());
-        }
-        self.count += 1;
         self.note_late_results(&message);
         for block in message.blocks.iter().rev() {
             if let SessionChatBlock::ToolResult {
@@ -524,10 +568,12 @@ impl Turn {
         let sent_message = message.blocks.iter().any(|block| {
             matches!(block, SessionChatBlock::ToolCall { name, input, .. } if sends_agent_message(name, input))
         });
-        let visible = message
-            .blocks
-            .iter()
-            .any(|block| matches!(block, SessionChatBlock::ImageRef { .. }));
+        let visible = message.blocks.iter().any(|block| {
+            matches!(
+                block,
+                SessionChatBlock::ImageRef { .. } | SessionChatBlock::SoundRef { .. }
+            )
+        });
         // CDXC:SessionChat 2026-11-28 WHY: the chat draws a plan Claude proposed as a Plan card
         // out of the fold (gx-chat-core `transcript/plan_card.rs`, where the user's decision is),
         // so a folded turn keeps the call in view like a sent message; deferred, the card was
@@ -1001,7 +1047,7 @@ fn read_once<'a>(
 }
 
 /// The row as the chat core reads it.
-fn chat_row(message: &SessionChatMessage) -> Option<ChatMessage> {
+pub(crate) fn chat_row(message: &SessionChatMessage) -> Option<ChatMessage> {
     serde_json::to_value(message)
         .ok()
         .and_then(|value| serde_json::from_value(value).ok())

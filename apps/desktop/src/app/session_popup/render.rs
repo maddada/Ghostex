@@ -60,6 +60,7 @@ type PopupSignature = (
     bool,
     bool,
     bool,
+    bool,
     u64,
     Vec<(bool, bool, usize)>,
 );
@@ -74,7 +75,7 @@ fn popup_signature(
         .keys_in_order()
         .into_iter()
         .filter_map(|key| app.session_popup_shell_session(&key))
-        .filter_map(|id| app.native_chat_views.get(&id))
+        .filter_map(|id| app.native_chat_view_for_shell_session(id))
         .map(|chat| {
             let chat = chat.read(cx);
             (
@@ -92,18 +93,19 @@ fn popup_signature(
             let session = shell.and_then(|id| app.agents_workspace.session(id));
             (
                 shell,
-                shell.is_some_and(|id| app.agents_chat_mode_sessions.contains(&id)),
+                shell.is_some_and(|id| app.session_shows_chat(id, cx)),
                 shell
-                    .and_then(|id| app.native_chat_views.get(&id))
-                    .map(Entity::entity_id),
+                    .and_then(|id| app.native_chat_view_for_shell_session(id))
+                    .map(|chat| chat.entity_id()),
                 shell
                     .and_then(|id| app.agents_gpui_engine_terminals.get(&id))
-                    .map(|record| record.view.entity_id()),
+                    .map(|record| record.view.entity_id())
+                    .or_else(|| app.popped_out_view_id(shell?)),
                 session.map(|session| session.presentation_state),
                 shell
                     .map(|id| app.agents_workspace_tab_display_title(id))
                     .unwrap_or_default(),
-                session.and_then(|session| session.agent_icon),
+                shell.and_then(|id| app.agents_terminal_agent_icon(id)),
                 key,
             )
         })
@@ -119,6 +121,7 @@ fn popup_signature(
         popup.pinned,
         popup.expanded,
         app.gx_store_sidebar_list_ready(),
+        app.session_popup_can_hand_over_keyboard(id, cx),
         window_glass_redraw_key(),
         work,
     ))
@@ -140,7 +143,13 @@ impl SessionPopupRoot {
         });
         let bounds_app = app.downgrade();
         let bounds = cx.observe_window_bounds(window, move |_, window, cx| {
-            let frame = window.bounds();
+            // Without the shadow Linux draws around it: a window opens at a frame that has none, so
+            // it grew by the shadow each time.
+            let frame = if cfg!(target_os = "linux") {
+                window.inner_window_bounds().get_bounds()
+            } else {
+                window.bounds()
+            };
             let display = window.display(cx).map(|display| display.id());
             let _ = bounds_app.update(cx, |app, _| {
                 app.session_popup_note_bounds(id, frame, display)
@@ -174,6 +183,10 @@ impl SessionPopupRoot {
                 crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
             } else {
                 crate::app::gx_store::client_presence::clear_window_viewed_sessions(window_id, cx);
+                // A held Dictate ends as if let go, as in the main window (workspace_windows/open.rs).
+                let _ = active_app.update(cx, |app, cx| {
+                    app.dictate_hotkey_window_deactivated(window, cx);
+                });
             }
         });
         Self {
@@ -208,17 +221,23 @@ impl SessionPopupRoot {
     }
 
     /// The Ghostex hotkeys pressed in this window. Open in a Popup (`popOutPane`) brings the
-    /// selected tab's session back; the rest run in the main window, as the floating sidebar's do
-    /// (floating_reveal/window.rs).
+    /// selected tab's session back, and those about a chat are for that one (shortcuts.rs); the
+    /// rest run in the main window, as the floating sidebar's do (floating_reveal/window.rs).
     fn run_hotkey(
         &mut self,
         action: &crate::app::hotkeys::RunConfiguredGhostexHotkey,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        let popup = self.id;
+        if app.update(cx, |app, cx| {
+            app.run_session_popup_hotkey(popup, &action.action_id, window, cx)
+        }) {
+            return;
+        }
         match action.action_id.as_str() {
             "popOutPane" => {
                 if let Some(row_id) = self.active_row(cx) {
@@ -234,7 +253,10 @@ impl SessionPopupRoot {
                 cx.defer(move |cx| {
                     let _ = main.update(cx, |_, window, cx| {
                         let _ = app.update(cx, |app, cx| {
-                            app.run_configured_ghostex_hotkey(&action_id, window, cx)
+                            app.run_configured_ghostex_hotkey(&action_id, window, cx);
+                            if action_id == "createAgentSession" {
+                                app.islands_leave_popup(popup, window, cx);
+                            }
                         });
                     });
                 });
@@ -267,7 +289,14 @@ impl Render for SessionPopupRoot {
             cx,
         );
         let body = app.update(cx, |app, cx| {
-            app.render_session_popup_window(id, window, cx)
+            let body = app.render_session_popup_window(id, window, cx);
+            // Behind another window it waits: that this one comes forward draws it again.
+            if window.is_window_active() && app.session_popup_can_hand_over_keyboard(id, cx) {
+                cx.defer_in(window, move |app, window, cx| {
+                    app.session_popup_hand_over_keyboard(id, window, cx);
+                });
+            }
+            body
         });
         let drop_app = self.app.clone();
         // Under an art theme the pop-up paints the artwork under its body, as a workspace window
@@ -276,9 +305,36 @@ impl Render for SessionPopupRoot {
         div()
             .relative()
             .size_full()
+            .child(crate::app::window::menu_press::watch_presses())
             .children(art)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::run_hotkey))
+            .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
+                let popup = root.id;
+                let app = root.app.upgrade();
+                if app.is_some_and(|app| {
+                    app.update(cx, |app, cx| app.islands_popup_key_down(popup, event, cx))
+                }) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_any_mouse_down(cx.listener(|root, _, _, cx| {
+                if let Some(app) = root.app.upgrade() {
+                    app.update(cx, |app, _| app.islands_popup_pressed());
+                }
+            }))
+            // The Dictate shortcut's key coming up (voice_agent/dictate_hotkey.rs), as in the main
+            // window (render/root.rs).
+            .capture_key_up(cx.listener(|root, event: &gpui::KeyUpEvent, window, cx| {
+                let Some(app) = root.app.upgrade() else {
+                    return;
+                };
+                if app.update(cx, |app, cx| app.dictate_hotkey_key_up(event, window, cx)) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(
                 |root, _: &crate::app::actions::CloseFocusedSurface, _, cx| root.close_tab(cx),
             ))
@@ -349,10 +405,8 @@ impl GhostexGpuiApp {
         let agent_icon = active
             .as_ref()
             .and_then(|key| self.session_popup_shell_session(key))
-            .and_then(|id| self.agents_workspace.session(id))
-            .and_then(|session| session.agent_icon);
-        // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
-        window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
+            .and_then(|id| self.agents_terminal_agent_icon(id));
+        crate::app::window::window_name::name_window(window, &title, cx);
         // The selected session's Work panel, from the popup's own header.
         let work = active
             .as_ref()
@@ -453,8 +507,18 @@ impl GhostexGpuiApp {
         let row_id = key.to_sidebar_session_id();
         let shell = self.session_popup_shell_session(key);
         let title = self.session_popup_title(key);
-        let chat = shell.is_some_and(|id| self.agents_chat_mode_sessions.contains(&id));
+        if !self.popped_out_in_step(key) {
+            let app = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| app.islands_reconcile(cx));
+            });
+        }
+        let popped_out = shell.and_then(|id| self.render_popped_out(id, cx));
+        let chat = shell.is_some_and(|id| self.session_shows_chat(id, cx));
         let body = match shell {
+            Some(_) if let Some((view, _)) = popped_out => view,
+            // It is made in a moment.
+            Some(id) if self.is_island_shell_session(id) => self.render_session_chat_skeleton(),
             Some(session_id) if chat => self.render_session_chat_surface_content(session_id, cx),
             Some(session_id) => self.render_session_popup_terminal(&row_id, session_id, cx),
             None if !self.gx_store_sidebar_list_ready() => self.render_session_chat_skeleton(),
@@ -511,6 +575,8 @@ impl GhostexGpuiApp {
                 .capture_any_mouse_down(move |_: &MouseDownEvent, window, cx| {
                     let handle = gpui::Focusable::focus_handle(focus_view.read(cx), cx);
                     window.focus(&handle, cx);
+                    // Or the root of this window takes it as the press reaches it.
+                    window.prevent_default();
                 })
                 .child(terminal_content_frame(
                     div().size_full().child(view),
@@ -874,9 +940,17 @@ impl GhostexGpuiApp {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let session_id = self.session_popup_focused_target()?;
-        let session = self.agents_workspace.session(session_id)?;
-        if session.agent_icon == Some("browser") {
+        self.render_popout_button(self.session_popup_focused_target()?, 1.0, cx)
+    }
+
+    /// The button that moves `session_id` to a popup, `scale` times as big.
+    pub(crate) fn render_popout_button(
+        &self,
+        session_id: TerminalSessionId,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.session_can_pop_out(session_id) {
             return None;
         }
         let tooltip = titlebar_tooltip_label("Popout", "popOutPane");
@@ -890,16 +964,19 @@ impl GhostexGpuiApp {
                 .flex_shrink_0()
                 .items_center()
                 .justify_center()
-                .h(px(crate::app::consts::TITLEBAR_CONTROL_HEIGHT))
-                .px(px(crate::app::consts::TITLEBAR_BUTTON_HORIZONTAL_PADDING))
-                .rounded(px(crate::app::consts::TITLEBAR_BUTTON_RADIUS))
+                .h(px(crate::app::consts::TITLEBAR_CONTROL_HEIGHT * scale))
+                .px(px(
+                    crate::app::consts::TITLEBAR_BUTTON_HORIZONTAL_PADDING * scale
+                ))
+                .rounded(px(crate::app::consts::TITLEBAR_BUTTON_RADIUS * scale))
                 .cursor_default()
                 .when(cfg!(target_os = "windows"), |this| this.occlude())
                 .hover(|this| this.bg(titlebar_button_hover_color()))
                 .child(
-                    crate::app::render::workarea_header::header_pins::header_icon(
+                    crate::app::helpers::titlebar::header_pins_look::header_icon_at(
                         "titlebar/external-link.svg",
                         color,
+                        scale,
                     ),
                 )
                 .on_mouse_down(
@@ -939,6 +1016,8 @@ fn header_button(
     };
     div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(ghostex_i18n::tr(tooltip))
         .flex_shrink_0()
         .size(px(26.0))
         .flex()

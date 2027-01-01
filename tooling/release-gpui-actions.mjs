@@ -2,8 +2,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
+import { listRunArtifacts, listRunJobs } from './release-gpui/await-run-artifacts.mjs';
 import { COMPONENTS_GITHUB_TOKEN_ENV, componentsGithubRepo } from './release-gpui/components-repo.mjs';
-import { resolvePublishRecoveryInputs } from './release-gpui/publish-provenance.mjs';
+import { assertSourceRunNotBuildOnly, resolvePublishRecoveryInputs } from './release-gpui/publish-provenance.mjs';
 import { PUBLISH_STAGE_NAMES } from './release-gpui/publish-stage.mjs';
 import { isAllowedReleaseWorkflowName } from './release-gpui/provenance.mjs';
 import { windowsSigningDecision } from './release-gpui/windows-signing.mjs';
@@ -63,9 +64,12 @@ Release options:
   --stage <name>                         publish only: one stage of a staged release
                                          (macos, android, linux, linux-arm64, windows-x64, windows-arm64)
   --dry-run
-  --build-only                           start only: build and upload Actions artifacts, publish nothing
-                                         (no tag, no release, no component uploads). Linux packages and
-                                         gxserver runtimes only; an existing tag is allowed.
+  --build-only                           start only: build and upload 3-day Actions artifacts, publish
+                                         nothing anywhere (no tag, no release, no component uploads,
+                                         no Sparkle/store/Homebrew updates); an existing tag is allowed.
+  --hold-publish                         start only: build and sign the real release, publish no stage;
+                                         after the looks, publish <version> --source-run-id <id> sends
+                                         out exactly those files
 
 Planning options (scope flags express intent; the plan decides build/reuse/skip):
   --force-all                            Rebuild every in-scope product, ignoring verified reuse
@@ -86,6 +90,7 @@ function parseArgs(argv) {
   const options = {
     android: !amendDefaults,
     buildOnly: false,
+    holdPublish: false,
     dryRun: false,
     forceAll: false,
     forceProducts: '',
@@ -247,6 +252,7 @@ function parseArgs(argv) {
     else if (arg === '--prerelease') options.prerelease = true;
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--build-only') options.buildOnly = true;
+    else if (arg === '--hold-publish') options.holdPublish = true;
     else if (arg === '--skip-local-tests') options.skipLocalTests = true;
     else if (arg === '--force-all') options.forceAll = true;
     else if (arg === '--force') {
@@ -270,6 +276,10 @@ function parseArgs(argv) {
   }
   if (options.stage && command !== 'publish') throw new Error('--stage is only valid with publish');
   if (options.buildOnly && command !== 'start') throw new Error('--build-only is only valid with start');
+  if (options.holdPublish && command !== 'start') throw new Error('--hold-publish is only valid with start');
+  if (options.holdPublish && options.buildOnly) {
+    throw new Error('--hold-publish builds a run that is published later; a --build-only run never can be');
+  }
   if (options.stage && !PUBLISH_STAGE_NAMES.includes(options.stage)) {
     throw new Error(`--stage must be one of ${PUBLISH_STAGE_NAMES.join(', ')}`);
   }
@@ -368,18 +378,9 @@ function validateLinuxArm64Runtime(options, tagExists) {
   }
 }
 
-/* release-gpui.yml publishes nothing in a build-only run; the runner's preflight enforces the same scope on the plan. */
+/* release-gpui.yml publishes nothing in a build-only run; the runner's preflight enforces the same rules on the plan. */
 function validateBuildOnly(options) {
   if (!options.buildOnly) return;
-  const outside = [
-    options.macos && 'macOS',
-    (options.windowsX64 || options.windowsArm64) && 'Windows',
-    options.android && 'Android',
-    (options.gxserverWslWindowsX64 || options.gxserverWslWindowsArm64) && 'the WSL runtimes',
-  ].filter(Boolean);
-  if (outside.length > 0) {
-    throw new Error(`--build-only covers the Linux packages and gxserver runtimes only; skip ${outside.join(', ')}`);
-  }
   if (options.updateSparkle) throw new Error('--build-only requires --skip-sparkle');
 }
 
@@ -507,11 +508,12 @@ function validateRequiredSecrets(options, secrets) {
   }
   if (options.updateSparkle) requireSecrets(secrets, 'Sparkle', ['SPARKLE_PRIVATE_KEY']);
   if (
-    options.macos ||
-    linuxX64Enabled(options) ||
-    linuxArm64Enabled(options) ||
-    options.windowsX64 ||
-    options.windowsArm64
+    !options.buildOnly &&
+    (options.macos ||
+      linuxX64Enabled(options) ||
+      linuxArm64Enabled(options) ||
+      options.windowsX64 ||
+      options.windowsArm64)
   ) {
     /* Component tags are published to a separate repository that github.token cannot write. */
     requireSecrets(secrets, `Component publishing to ${componentsGithubRepo()}`, [COMPONENTS_GITHUB_TOKEN_ENV]);
@@ -676,6 +678,7 @@ if (command === 'start') {
     {
       android: options.android,
       build_only: options.buildOnly,
+      hold_publish: options.holdPublish,
       force_all: options.forceAll,
       force_products: options.forceProducts,
       reuse_from_run_id: options.reuseFromRunId,
@@ -731,6 +734,7 @@ if (command === 'start') {
   if (!isAllowedReleaseWorkflowName(sourceRun.workflowName) || sourceRun.event !== 'workflow_dispatch') {
     throw new Error(`Source run is not a dispatched Ghostex release workflow: ${sourceRun.url}`);
   }
+  assertSourceRunNotBuildOnly(listRunJobs({ repo, runId: options.sourceRunId }), { runId: options.sourceRunId });
   run('git', ['merge-base', '--is-ancestor', sourceRun.headSha, head]);
   /*
    * Publish-only recovery reuses exactly what the source run resolved. Re-typing
@@ -739,6 +743,11 @@ if (command === 'start') {
    * unreadable plan is a hard stop.
    */
   const recordedPlan = recordedPlanFor(options.sourceRunId);
+  if (recordedPlan.buildOnly) {
+    throw new Error(
+      `Refusing to publish source run ${options.sourceRunId}: its recorded plan came from a build-only run.`
+    );
+  }
   if (recordedPlan.version !== version) {
     throw new Error(`Source run ${options.sourceRunId} released ${recordedPlan.version}, not ${version}`);
   }
@@ -751,12 +760,7 @@ if (command === 'start') {
         `${recordedPlatforms.join(', ')}. Publishing the recorded plan.`
     );
   }
-  const sourceArtifacts =
-    JSON.parse(run('gh', ['api', `repos/${repo}/actions/runs/${options.sourceRunId}/artifacts?per_page=100`]))
-      .artifacts ?? [];
-  const availableArtifacts = new Set(
-    sourceArtifacts.filter((artifact) => !artifact.expired).map((artifact) => artifact.name)
-  );
+  const availableArtifacts = listRunArtifacts({ repo, runId: options.sourceRunId });
   const missingArtifacts = recordedPlatforms
     .map((platform) => `release-${platform}`)
     .filter((name) => !availableArtifacts.has(name));

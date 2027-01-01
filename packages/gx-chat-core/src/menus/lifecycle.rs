@@ -431,6 +431,7 @@ const ACCOUNTS_LOST_AFTER_POLLS: u8 = 3;
 
 /// `requestAccounts({ operation: 'session' })`.
 fn request_session_accounts(state: &mut ChatState) -> Vec<Effect> {
+    crate::menus::switch_press::give_up(state);
     state.menus.accounts_generation += 1;
     state.menus.accounts_busy = true;
     state.menus.accounts_skipped_polls = 0;

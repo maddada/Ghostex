@@ -48,6 +48,8 @@ pub struct GhostexGpuiApp {
     pub(crate) browser_url: String,
     pub(crate) active_mode: TitlebarMode,
     pub(crate) shell_focus: ShellFocusTarget,
+    /// Since when the keys go to `shell_focus`.
+    pub(crate) shell_focus_since: std::time::Instant,
     pub(crate) previous_non_command_focus: Option<ShellFocusTarget>,
     pub(crate) first_responder_target: FirstResponderTarget,
     pub(crate) first_responder_transition_suppressed_by_programmatic_focus: bool,
@@ -104,6 +106,8 @@ pub struct GhostexGpuiApp {
     pub(crate) command_pane_project_id: Option<String>,
     pub(crate) parked_command_panes_by_project: HashMap<String, std::sync::Arc<serde_json::Value>>,
     pub(crate) command_pane_project_epoch: u64,
+    /// The commands of chats on their way to a terminal, and those of the last moment (session_chat/run_in_terminal.rs).
+    pub(crate) chat_commands: Vec<crate::app::session_chat::run_in_terminal::ChatCommand>,
     /// The main workspace window, recorded by its render so model hooks without a `Window` can
     /// defer window work onto it (`defer_in_main_window`).
     pub(crate) main_window_handle: Option<gpui::AnyWindowHandle>,
@@ -134,6 +138,7 @@ pub struct GhostexGpuiApp {
     /// The page on screen that another page opened, while it has stayed on screen since; see
     /// `forget_browser_tab_opener_once_hidden`.
     pub(crate) browser_tab_opener: Option<BrowserTabOpener>,
+    pub(crate) browser_closed_tabs: crate::app::browser_closed_tabs::ClosedBrowserTabs,
     pub(crate) parked_browser_tabs_by_project: HashMap<String, BrowserTabModel>,
     /*
     CDXC:Browser 2026-08-26:
@@ -159,6 +164,7 @@ pub struct GhostexGpuiApp {
     /// `start_waiting_parked_browser_pages` once it can, whichever tab is in front by then. Kept
     /// apart from `pending_parked_browser_opens`, which only names the tab to show. Runtime only.
     pub(crate) waiting_parked_browser_pages: HashSet<(String, BrowserTabId)>,
+    pub(crate) cpu_frame_tabs: crate::app::browser_blank_page::CpuFrameTabs,
     /// The frame a page opened in the background gets (`size_background_browser_page`), with the
     /// window's scale, as of the last render. A windowless page is made at it: Chromium takes no
     /// new size for one that is hidden, which stayed 1x1 for the agent driving it.
@@ -219,6 +225,10 @@ pub struct GhostexGpuiApp {
     // the background executor (startup, active-project change, and the shared
     // 2s policy poll), never per frame on the main thread.
     pub(crate) titlebar_actions_snapshot: Vec<GpuiTitlebarAction>,
+    /// The project whose Actions `titlebar_actions_snapshot` holds.
+    pub(crate) titlebar_actions_project: Option<String>,
+    /// The Actions each project had when it was last in view.
+    pub(crate) titlebar_actions_seen: HashMap<String, Vec<GpuiTitlebarAction>>,
     pub(crate) titlebar_actions_refresh_in_flight: bool,
     pub(crate) project_views: crate::app::project_views::ProjectViews,
     pub(crate) parked_project_workarea_surfaces:
@@ -231,6 +241,8 @@ pub struct GhostexGpuiApp {
     pub(crate) extension_projects: HashMap<String, GpuiExtensionProjectMetadata>,
     pub(crate) extension_session_details: HashMap<String, serde_json::Value>,
     pub(crate) extensions_refresh_in_flight: bool,
+    /// An extension changed while they were being read, so they are read once more.
+    pub(crate) extensions_refresh_again: bool,
     pub(crate) extensions_refreshed_at: Option<std::time::Instant>,
     pub(crate) titlebar_accounts: Vec<serde_json::Value>,
     /// The order the user arranged Usage > Limits' cards in, as this computer's gxserver keeps it
@@ -245,6 +257,10 @@ pub struct GhostexGpuiApp {
     pub(crate) updater_started: bool,
     #[allow(dead_code)] // read by the windows and linux update check paths
     pub(crate) update_checking: bool,
+    /// The downgrade window's report and progress (app/downgrade_lifecycle.rs).
+    pub(crate) downgrade: crate::app::downgrade_lifecycle::DowngradeUnderWay,
+    /// A What's New picture made big (app/whats_new_picture.rs).
+    pub(crate) whats_new_picture: Option<gpui::WindowHandle<gpui_component::Root>>,
     pub(crate) update_available: bool,
     pub(crate) update_downloading: bool,
     pub(crate) update_download_progress: Option<f64>,
@@ -327,6 +343,10 @@ pub struct GhostexGpuiApp {
     /// free text; the sidebar page used to keep its own copy (`sidebar-page-frozen/metadata.ts`
     /// `connections`) and the store's list carried it from that publish until M4d part 2 step 3.
     pub(crate) remote_machine_status_messages: HashMap<String, String>,
+    /// The computers whose update waits for its question, the one asked about now first (remote_conn/app_update_question.rs).
+    pub(crate) remote_update_questions: std::collections::VecDeque<
+        crate::app::remote_conn::app_update_question::RemoteUpdateQuestion,
+    >,
     pub(crate) remote_gxserver_connections: HashMap<String, GpuiRemoteGxserverConnection>,
     pub(crate) remote_browser: crate::app::remote_browser::RemoteBrowserRuntime,
     pub(crate) remote_gxserver_connect_generations: HashMap<String, u64>,
@@ -390,6 +410,8 @@ pub struct GhostexGpuiApp {
     /// Claude is on in this window, with the layout to put back when it goes off
     /// (`app/claude_web/takeover.rs`).
     pub(crate) claude_takeover: Option<crate::app::claude_web::ClaudeTakeover>,
+    /// Which of Gx Air and Gx Max this window shows (app/gx_air/).
+    pub(crate) gx_air: crate::app::gx_air::GxAir,
     /// The strip of chats this window shows instead of its work area (app/islands/).
     pub(crate) islands: crate::app::islands::Islands,
     /// The Agents Hub the rail's takeover draws in the sessions column, made the first time it shows
@@ -400,15 +422,28 @@ pub struct GhostexGpuiApp {
     pub(crate) usage_takeover: Option<Entity<crate::app::window::usage_window::UsageWindowRoot>>,
     /// The Storage page while its takeover is on (app/native_storage/ `storage_takeover_view`).
     pub(crate) inbox_takeover: Option<Entity<crate::app::native_inbox::InboxPage>>,
-    /// The Catch up going through every project (native_inbox/tour.rs).
-    pub(crate) inbox_tour: Option<crate::app::native_inbox::InboxTour>,
     pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
-    /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
-    pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
+    /// The Achievements page while its takeover is on (app/native_achievements/).
+    pub(crate) achievements_takeover:
+        Option<Entity<crate::app::native_achievements::AchievementsPage>>,
+    /// The Live pages place while its takeover is on (app/native_live_pages/).
+    pub(crate) live_pages_takeover: Option<Entity<crate::app::native_live_pages::LivePagesPage>>,
+    /// One-shot startup restore of whatever Live page or Inbox card was open in front when Ghostex
+    /// last closed (app/reopen_open_reading.rs).
+    #[cfg(not(ghostex_web))]
+    pub(crate) pending_open_reading_restore:
+        Option<crate::app::reopen_open_reading::PendingReadingRestore>,
+    /// Deferred Inbox item UI restore (scroll, reply text, ticks, full-page mode) when Classic
+    /// mode's `inbox_takeover` has not been created yet on cold startup.
+    #[cfg(not(ghostex_web))]
+    pub(crate) pending_inbox_run_ui_restore:
+        Option<crate::app::native_inbox::PendingInboxRunUiRestore>,
+    /// The Library while its takeover is on (app/native_library/ `library_takeover_view`).
+    pub(crate) library_takeover: Option<Entity<crate::app::native_library::LibraryPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
-    /// The picker's scroll position, so a long list is reachable in a short panel.
-    pub(crate) view_picker_scroll: ScrollHandle,
+    /// The cards of `Open a view` in the view panel (render/view_picker.rs).
+    pub(crate) view_picker_cards: std::rc::Rc<crate::app::render::view_picker::ViewPickerCards>,
     /// Where a tab being dragged along the view panel's strip would land, as an index into the
     /// drawn row.
     pub(crate) view_strip_drop_index: Option<usize>,
@@ -508,6 +543,11 @@ pub struct GhostexGpuiApp {
     /// Pending attaches whose early chat (the `attachSessionMetadata` preview) has started, so a
     /// Chat intent armed while one runs starts it once (workspace_events.rs).
     pub(crate) local_workspace_attach_chat_previewed: HashSet<GpuiLocalWorkspaceSessionKey>,
+    /// The terminals that could not be attached, by the card in their tab (start_failure_panes.rs).
+    pub(crate) terminals_not_attached: HashMap<
+        GpuiWorkspaceTerminalSessionKey,
+        crate::app::native_chat::start_failure_card::StartFailurePane,
+    >,
     /// Sessions whose attach gxserver refused because of their account (`accountUnavailable`),
     /// with the account id they were on then. See `local_workspace_attach_refused_still` in
     /// workspace_events.rs.
@@ -621,7 +661,11 @@ pub struct GhostexGpuiApp {
         Option<(String, Option<String>, web_time::Instant)>,
     /// Session and query whose chat Find bar should open once its chat view is visible after
     /// picking a chat-text search result (`session_chat_surfaces.rs`).
-    pub(crate) pending_chat_search: Option<(String, String, web_time::Instant)>,
+    pub(crate) pending_chat_search: Option<(
+        String,
+        crate::app::session_chat_surfaces::ChatSearchJump,
+        web_time::Instant,
+    )>,
     /// The header's Session details button (session_chat/session_details.rs).
     pub(crate) session_details: super::session_chat::session_details::SessionDetailsSwitch,
     /// The header's ⋯ menu for this window (render/workarea_header/header_pins.rs).
@@ -650,6 +694,11 @@ pub struct GhostexGpuiApp {
     /// Keyed by the chat's computer, project and session, never its `TerminalSessionId`: that number restarts in every project, and text can arrive after a project switch (a launch draft gxserver hands over while the user moves to another project), so a number key put it into the other project's chat with the same number. Being keyed this way it also needs no parking with its project.
     pub(crate) pending_session_chat_composer_insert:
         HashMap<GpuiWorkspaceTerminalSessionKey, String>,
+    /// What a chat starts with, waiting for its box the same way.
+    pub(crate) session_chat_openings: HashMap<
+        GpuiWorkspaceTerminalSessionKey,
+        crate::app::session_chat::drafts_and_attachments::ChatOpening,
+    >,
     /// Keystrokes typed right after switching to a chat while its view was still mounting,
     /// drained in order into the composer once it exists.
     pub(crate) pending_session_chat_typed_keys: HashMap<
@@ -660,7 +709,7 @@ pub struct GhostexGpuiApp {
         ),
     >,
     /// The Storybook page whose page bridge Annotate's Send is heard on (`app/storybook.rs`).
-    pub(crate) storybook_annotation_bridge: Option<gpui::WeakEntity<CefSurface>>,
+    pub(crate) storybook_annotation_bridges: Vec<gpui::WeakEntity<CefSurface>>,
     /// Chat-to-terminal drafts waiting for the exact terminal owner to remount.
     /// Each entry names the Saved Prompts row that holds the same text, so
     /// dropping the entry (teardown, a session that never comes back) leaves a
@@ -670,10 +719,6 @@ pub struct GhostexGpuiApp {
     pub(crate) pending_session_chat_draft_handoffs: HashSet<TerminalSessionId>,
     pub(crate) session_chat_draft_capture_in_flight: HashSet<TerminalSessionId>,
     pub(crate) pending_session_chat_received_drafts: HashMap<TerminalSessionId, serde_json::Value>,
-    pub(crate) pending_session_chat_image_saves: HashMap<
-        (TerminalSessionId, String),
-        crate::app::session_chat_image_save::GpuiPendingSessionChatImageSave,
-    >,
     pub(crate) local_workspace_lifecycle_requests: HashMap<u64, GpuiLocalWorkspaceLifecycleRequest>,
     pub(crate) next_local_workspace_lifecycle_request_id: u64,
     /*
@@ -708,6 +753,8 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_agents_delayed_sends_snapshot: String,
     /// The sidebar page's last-used launcher agent id, published over the native host bridge for the native New Thread picker.
     pub(crate) sidebar_primary_agent_launcher_id: Option<String>,
+    /// The setup of dictation with Hex and its dialog; see app/hex_setup.rs.
+    pub(crate) hex_setup: crate::app::hex_setup::HexSetup,
     /// The open native GPUI app modal, if any; see app/native_app_modal_lifecycle.rs.
     pub(crate) native_app_modal: Option<NativeAppModal>,
     /// The Settings window, in a slot of its own: opening another modal never closes it
@@ -804,6 +851,8 @@ pub struct GhostexGpuiApp {
     Startup and Settings-open hydration may both ask local gxserver for canonical agent policy. Keep only a runtime in-flight guard here so a missing daemon row is not seeded twice concurrently; the persisted values still live only in gxserver plus the central shared Settings render cache.
     */
     pub(crate) gxserver_agent_settings_reconciliation_in_flight: bool,
+    /// A lower permission level is being sent again (modals/settings_save.rs).
+    pub(crate) gxserver_unsent_level_retrying: bool,
     pub(crate) workspace_drop_feedback: Option<WorkspaceDropFeedback>,
     pub(crate) command_drop_feedback: Option<CommandPaneDropFeedback>,
     pub(crate) workspace_tab_drag_active: bool,
@@ -862,8 +911,10 @@ pub struct GhostexGpuiApp {
     pub(crate) pending_keyboard_handoff: Option<PendingKeyboardHandoff>,
     /// When the last keyboard handoff was asked for: the focus log reports how long a switched-to chat took to take the keyboard, and how keys typed in that window were routed.
     pub(crate) keyboard_handoff_requested_at: Option<std::time::Instant>,
-    /// True while the pending handoff is the one a closing modal asked for, which yields to a text field the user focused in the meantime.
+    /// True while the pending handoff is the one a closing modal asked for, or one that waited for a menu to close, which yields to a text field the user focused in the meantime.
     pub(crate) pending_keyboard_handoff_returns_from_modal: bool,
+    /// The pending handoff was asked for while a dialog was already open.
+    pub(crate) pending_keyboard_handoff_over_dialog: bool,
     /// The composited terminal the keyboard router currently treats as owner, with the native root it was claimed on, so a terminal that stops rendering can be released.
     pub(crate) composited_terminal_keyboard_owner: Option<(usize, GpuiEngineTerminalEventTarget)>,
     pub(crate) agents_terminal_startup_body_slot_geometries:
@@ -880,6 +931,8 @@ pub struct GhostexGpuiApp {
     pub(crate) browser_tab_scroll_handles: HashMap<BrowserPaneId, ScrollHandle>,
     /// The view panel has exactly one tab strip, so it needs one handle rather than a map.
     pub(crate) view_tab_scroll_handle: ScrollHandle,
+    /// How wide the tabs of each strip are.
+    pub(crate) tab_strips: crate::app::helpers::TabStrips,
     /// The Code view's window tab row (`render/code_window_tabs.rs`).
     pub(crate) code_window_tab_scroll_handle: ScrollHandle,
     /// The Browser's page row, and the project, page and place it last scrolled to, so it scrolls
@@ -912,7 +965,12 @@ pub struct GhostexGpuiApp {
     /// macOS Reduce Motion, read at launch and updated from the accessibility display-options notification.
     pub(crate) gpui_reduce_motion_enabled: bool,
     pub(crate) command_pane_side: GpuiCommandPaneSide,
+    /// The width the sidebar is drawn at this frame: `sidebar_chosen_width`, held to what the window
+    /// has room for. Set by the root render, by a divider drag and by the divider's reset only.
     pub(crate) sidebar_width: f32,
+    /// The width the user picked by dragging the divider or resetting it. A window that gets too
+    /// narrow for it never changes it, so it comes back when there is room again.
+    pub(crate) sidebar_chosen_width: f32,
     pub(crate) sidebar_collapsed: bool,
     /// The docked sidebar is left out of this frame's layout because the window is too narrow for
     /// it beside the Agents column and an open view (`sync_sidebar_hidden_for_narrow_window`).
@@ -920,6 +978,9 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_hidden_for_narrow_window: bool,
     /// The main window is in full screen, as of its last render (`window_controls_shown`, `window_controls_reserved`).
     pub(crate) main_window_fullscreen: bool,
+    /// A Live page has the whole window, without the lights over it, as of the last render
+    /// (native_inbox/in_window.rs).
+    pub(crate) window_lights_away: bool,
     /// Whether the sidebar's account usage strip is showing. Hidden by default; the Commands row's chart button is what shows and hides it.
     pub(crate) sidebar_usage_visible: bool,
     pub(crate) sidebar_drag: Option<SidebarDragState>,
@@ -955,14 +1016,13 @@ pub struct GhostexGpuiApp {
     /// The toast stack drawn inside the main window above the chat's controls
     /// (window/toast/placement.rs).
     pub(crate) app_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
-    /// The toasts drawn beside a sidebar chat row: those `app_toast_rows` names a row for.
-    pub(crate) row_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
-    /// The sidebar row (its `sidebarSessionId`) a toast sits beside, by toast id: a chat list
-    /// action's Undo (native_sidebar/undo.rs).
-    pub(crate) app_toast_rows: HashMap<String, String>,
-    /// The toast under the pointer (`GpuiAppToastWindow::set_hovered_toast`): its auto-dismiss
-    /// waits while it stays there, so an Undo is never pulled away mid-reach.
-    pub(crate) hovered_app_toast_id: Option<String>,
+    /// The toast stack drawn above the bottom of the sidebar, or beside the rail when the sidebar
+    /// is hidden (native_sidebar/toasts.rs, window/toast/placement.rs).
+    pub(crate) sidebar_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
+    /// Toast ids routed into `sidebar_toast_view` instead of the main chat-area stack.
+    pub(crate) sidebar_toast_ids: HashSet<String>,
+    /// How long the toasts stay, and whether the pointer holds them (window/toast/stay.rs).
+    pub(crate) app_toast_times: crate::app::window::toast::ToastTimes,
     pub(crate) app_toasts: Vec<GpuiAppToast>,
     pub(crate) app_toast_epoch: u64,
     pub(crate) app_toast_id_counter: u64,
@@ -974,6 +1034,8 @@ pub struct GhostexGpuiApp {
     /// opened Connect a device over it (easy_connect_helper_notice_lifecycle.rs).
     pub(crate) easy_connect_helper_notice:
         crate::app::easy_connect_helper_notice_lifecycle::HelperNoticeRun,
+    /// The card "Pick your main computer" and what it waits for.
+    pub(crate) main_card: crate::app::native_sidebar::device_checks::main_card::MainCard,
     /// The open security notice's Show code was clicked: its poll asks for the live pairing code.
     pub(crate) security_notice_code_shown: bool,
     /// The open security notice's Easy Connect computer pairings, by Settings > Devices id.
@@ -989,8 +1051,7 @@ pub struct GhostexGpuiApp {
     On every OS, sessions are claimed exactly when their queued launch payload
     is consumed. Agents, command-pane, restored, and newly launched
     terminals render the composited TerminalElement in the same body slot.
-    GhosttyKit owners remain available in the macOS build but are never selected
-    while this engine is enabled. Records are never persisted.
+    Records are never persisted.
     */
     pub(crate) agents_gpui_engine_terminals:
         HashMap<TerminalSessionId, terminal_gpui_engine::GpuiEngineTerminalRecord>,
@@ -1063,6 +1124,19 @@ pub struct GhostexGpuiApp {
     pub(crate) titlebar_popup_menu: Option<GpuiTitlebarPopupState>,
     pub(crate) context_menu: Option<crate::app::context_menu::GpuiContextMenu>,
     pub(crate) titlebar_popup_window: Option<WindowHandle<GpuiTitlebarPopupWindow>>,
+    /// The page of another computer that was asked to open outside (open_outside_notice.rs).
+    pub(crate) outside_ask: Option<crate::app::open_outside_notice::OutsideAsk>,
+    pub(crate) outside_asks: u64,
+    /// Pages being looked for from here (helpers/remote/outside_address.rs), with their computer.
+    pub(crate) outside_looks: Vec<(String, String)>,
+    /// The link of another computer that was asked to open outside (open_link_outside.rs).
+    pub(crate) link_outside_ask: Option<crate::app::open_link_outside::LinkOutsideAsk>,
+    /// Where each Browser pane's Open Externally is, and in which window.
+    pub(crate) browser_outside_buttons:
+        Rc<std::cell::RefCell<HashMap<BrowserPaneId, (gpui::WindowId, Bounds<Pixels>)>>>,
+    /// The zoom and the bell an open Notifications dropdown was last fitted to
+    /// (`fit_open_notifications_dropdown`).
+    pub(crate) notifications_dropdown_fitted: Option<(f32, Bounds<Pixels>)>,
     /// A menu dropdown drawn inside the main window instead of `titlebar_popup_window`
     /// (titlebar/in_window_popup.rs).
     pub(crate) titlebar_popup_in_window:
@@ -1082,12 +1156,18 @@ pub struct GhostexGpuiApp {
     /// A status walk asked for while one was running (`Some(None)` = every agent), run when it ends.
     pub(crate) agent_hook_status_request_queued: Option<Option<Vec<String>>>,
     pub(crate) native_sidebar: crate::app::native_sidebar::state::NativeSidebarState,
+    /// The swipe or spin of the wheel under way (app/swipe_keys.rs).
+    pub(crate) swipe_keys: crate::app::swipe_keys::SwipeKeys,
     /// The native Kanban board's state; see app/native_kanban/.
     /// The native Docs view's state; see app/native_docs/.
     pub(crate) native_docs: crate::app::native_docs::state::NativeDocsState,
     /// The built-in Canvas view's drawings and dialog (app/canvas/).
     pub(crate) canvas: crate::app::canvas::CanvasState,
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
+    /// The session whose row was clicked, until it is in place; see app/row_open.rs.
+    pub(crate) row_open: Option<(ghostex_gx_core::SessionKey, crate::app::row_open::RowOpen)>,
+    /// The click on a row that waits for its computer; see app/row_wait.rs.
+    pub(crate) row_wait: Option<crate::app::row_wait::RowWait>,
     /// The sessions in windows of their own; see app/session_popup/.
     pub(crate) session_popups: crate::app::session_popup::SessionPopups,
     /// The side panel in a window of its own; see app/side_panel_window/.
@@ -1099,6 +1179,7 @@ pub struct GhostexGpuiApp {
     pub(crate) native_beads: Option<gpui::Entity<crate::app::native_beads::BeadsView>>,
     pub(crate) floating_reveal: crate::app::floating_reveal::model::FloatingRevealState,
     pub(crate) ghostex_capture: crate::app::ghostex_capture::GhostexCaptureState,
+    pub(crate) hey_ghostex: crate::app::hey_ghostex::HeyGhostex,
     pub(crate) panel_motion: crate::app::panel_motion::PanelMotions,
     pub(crate) gx_store: crate::app::gx_store::GxStoreHost,
     pub(crate) quick_access: crate::app::quick_access::host::QuickAccessHost,

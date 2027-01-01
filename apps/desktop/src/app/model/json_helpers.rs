@@ -3,7 +3,7 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
 
 pub(crate) fn json_string_field<'a>(
     object: &'a serde_json::Map<String, serde_json::Value>,

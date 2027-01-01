@@ -3,6 +3,7 @@
 //! calls), packages/gx-core/src/sidebar_actions/open.rs (the `createLinearTicket` project action).
 use crate::app::window::*;
 use crate::*;
+use ghostex_gx_core::MachineId;
 
 impl GhostexGpuiApp {
     /// Opens the dialog for the `createLinearTicket` modal: `projectId` and `projectName`, plus
@@ -50,6 +51,13 @@ impl GhostexGpuiApp {
             })
             .unwrap_or_else(|| "this project".to_string());
         let (agents, selected_agent) = self.create_linear_ticket_agents(&project_id);
+        let named: Vec<(MachineId, String, String)> = (projects.iter())
+            .map(|(id, name)| (MachineId::Local, id.clone(), name.clone()))
+            .collect();
+        let projects = (projects.into_iter())
+            .zip(self.gx_store_same_name_notes(&named))
+            .map(|((id, name), note)| (id, ModalProjectChoice { name, note }))
+            .collect();
         let config = CreateLinearTicketModalConfig {
             project_id,
             project_name,
@@ -67,6 +75,7 @@ impl GhostexGpuiApp {
                     project_id,
                     session_id,
                 } => {
+                    // The dialog was in front until now.
                     app.gx_store_focus_created_session(&project_id, &session_id, false, None, cx);
                 }
                 CreateLinearTicketModalCommand::Created { identifier } => {

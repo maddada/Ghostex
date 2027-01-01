@@ -16,14 +16,24 @@ pub async fn handle_automation_endpoint(
     body: &Value,
     caller: &crate::security::Principal,
 ) -> Result<Value, DomainStateError> {
-    crate::server::blocking_section(|| {
-        let params = read_domain_rpc_params(body)?;
+    let runtime = runtime.clone();
+    let endpoint_path = endpoint_path.to_string();
+    let body = body.clone();
+    let caller = caller.clone();
+    crate::server::blocking_section(move || {
+        let params = read_domain_rpc_params(&body)?;
         let db = open_gxserver_database(&runtime.paths).map_err(internal_error)?;
         let repository = DomainRepository::new(&db, runtime.server_id.as_str());
-        let answer =
-            automation_endpoint_answer(runtime, endpoint_path, &params, &db, &repository, caller);
+        let answer = automation_endpoint_answer(
+            &runtime,
+            &endpoint_path,
+            &params,
+            &db,
+            &repository,
+            &caller,
+        );
         if matches!(
-            endpoint_path,
+            endpoint_path.as_str(),
             "/api/saveAutomation" | "/api/deleteAutomation" | "/api/setAutomationEnabled"
         ) {
             let _ = refresh_event_listeners(&db);

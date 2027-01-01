@@ -1,11 +1,13 @@
 use super::{
     ResolvedWindowsTerminalBackend, WindowsTerminalBackendPreference, WindowsWslReadiness,
+    WslScriptOutcome,
 };
 use std::{
     env,
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -197,6 +199,23 @@ pub(super) fn validated_wsl_path(path: &str) -> Option<String> {
 }
 
 pub(super) fn resolve_wsl_ghostex_paths(distribution: &str) -> Result<WslGhostexPaths, String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type CacheKey = (String, Option<String>, Option<String>, Option<String>);
+    static PATHS_CACHE: OnceLock<Mutex<HashMap<CacheKey, WslGhostexPaths>>> = OnceLock::new();
+
+    let cache_key = (
+        distribution.to_string(),
+        env::var("GHOSTEX_WSL_HOME").ok(),
+        env::var("GHOSTEX_HOME").ok(),
+        env::var("WSLENV").ok(),
+    );
+    let cache = PATHS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(cached) = guard.get(&cache_key)
+    {
+        return Ok(cached.clone());
+    }
     let script = format!(
         "set -eu\n{WSL_STORAGE_DIRS_SCRIPT}printf '%s\\n%s\\n' \"$ghostex_data_dir\" \"$ghostex_state_dir\"\n"
     );
@@ -215,10 +234,14 @@ pub(super) fn resolve_wsl_ghostex_paths(distribution: &str) -> Result<WslGhostex
     if lines.next().is_some() {
         return Err("WSL returned invalid Ghostex storage paths.".to_string());
     }
-    Ok(WslGhostexPaths {
+    let resolved = WslGhostexPaths {
         data_dir,
         state_dir,
-    })
+    };
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(cache_key, resolved.clone());
+    }
+    Ok(resolved)
 }
 
 fn wsl_path_join(root: &str, relative: &str) -> String {
@@ -398,6 +421,140 @@ pub(super) fn run_wsl_capture(distribution: &str, script: &str) -> Option<String
 pub(super) fn run_wsl_capture_checked(distribution: &str, script: &str) -> Result<String, String> {
     run_wsl_output(distribution, script, Stdio::piped())
         .map(|output| decode_windows_command_output(&output.stdout))
+}
+
+/// Runs a POSIX `sh -lc` script inside `distribution`, polling `cancel` every 50 ms so a long
+/// backup inside WSL can be interrupted promptly without deadlocking on stdout/stderr pipes.
+pub(in crate::windows_terminal_backend) fn run_wsl_script_cancellable(
+    distribution: &str,
+    script: &str,
+    cancel: &AtomicBool,
+) -> Result<WslScriptOutcome, String> {
+    const MAX_CAPTURE_BYTES: usize = 512 * 1024;
+    if cancel.load(Ordering::Acquire) {
+        return Ok(WslScriptOutcome::Cancelled);
+    }
+    let mut child = wsl_exec_command(distribution)?
+        .args(["sh", "-lc", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not run wsl.exe: {error}"))?;
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let read_capped = |pipe: Option<std::process::ChildStdout>| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let mut buf = [0u8; 4096];
+            if let Some(mut pipe) = pipe {
+                loop {
+                    match pipe.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            let rem = MAX_CAPTURE_BYTES.saturating_sub(out.len());
+                            if rem > 0 {
+                                out.extend_from_slice(&buf[..n.min(rem)]);
+                            }
+                        }
+                    }
+                }
+            }
+            out
+        })
+    };
+    let read_capped_err = |pipe: Option<std::process::ChildStderr>| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let mut buf = [0u8; 4096];
+            if let Some(mut pipe) = pipe {
+                loop {
+                    match pipe.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            let rem = MAX_CAPTURE_BYTES.saturating_sub(out.len());
+                            if rem > 0 {
+                                out.extend_from_slice(&buf[..n.min(rem)]);
+                            }
+                        }
+                    }
+                }
+            }
+            out
+        })
+    };
+    let stdout_reader = read_capped(stdout_pipe.take());
+    let stderr_reader = read_capped_err(stderr_pipe.take());
+
+    let mut cancelled = false;
+    let status = loop {
+        if cancel.load(Ordering::Acquire) {
+            cancelled = true;
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!("Could not wait for wsl.exe: {error}"));
+            }
+        }
+    };
+    let stdout_bytes = stdout_reader.join().unwrap_or_default();
+    let stderr_bytes = stderr_reader.join().unwrap_or_default();
+    if cancelled {
+        return Ok(WslScriptOutcome::Cancelled);
+    }
+    let stdout = decode_windows_command_output(&stdout_bytes);
+    let stderr = decode_windows_command_output(&stderr_bytes);
+    match status {
+        Some(status) if status.success() => Ok(WslScriptOutcome::Success(stdout)),
+        Some(status) => Ok(WslScriptOutcome::Failed {
+            code: status.code(),
+            stdout,
+            stderr,
+        }),
+        None => Ok(WslScriptOutcome::Cancelled),
+    }
+}
+
+/// Terminates a Linux PID inside the selected WSL distribution (`TERM`, wait, then `KILL`) and
+/// verifies `/proc/<pid>` is gone.
+pub(in crate::windows_terminal_backend) fn terminate_wsl_process(
+    distribution: &str,
+    pid: u32,
+) -> Result<(), String> {
+    let script = format!(
+        r#"set -eu
+pid={pid}
+if [ ! -d "/proc/$pid" ]; then exit 0; fi
+kill -TERM "$pid" 2>/dev/null || true
+i=0
+while [ "$i" -lt 30 ]; do
+    if [ ! -d "/proc/$pid" ]; then exit 0; fi
+    sleep 0.1
+    i=$((i + 1))
+done
+kill -KILL "$pid" 2>/dev/null || true
+i=0
+while [ "$i" -lt 30 ]; do
+    if [ ! -d "/proc/$pid" ]; then exit 0; fi
+    sleep 0.1
+    i=$((i + 1))
+done
+if [ -d "/proc/$pid" ]; then
+    printf 'WSL process %s did not exit after SIGKILL\n' "$pid" >&2
+    exit 1
+fi
+"#
+    );
+    run_wsl_capture_checked(distribution, &script).map(|_| ())
 }
 
 fn run_wsl_output(distribution: &str, script: &str, stdout: Stdio) -> Result<Output, String> {

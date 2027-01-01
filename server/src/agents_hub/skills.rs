@@ -220,6 +220,7 @@ pub(crate) fn scan_skills(
                         .then(|| plugin_name(&skill))
                         .flatten(),
                     skill_file: path_string(&skill.skill_file_path),
+                    folder_of: folder_owner(home, agents, &agent.id, &skill.root_path),
                 });
                 continue;
             }

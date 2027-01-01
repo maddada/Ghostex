@@ -12,20 +12,19 @@ use serde_json::Value;
 
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::flow_lanes::{
-    flow_on_in, forget_made_in, read_flow_document, tell_agents, tell_clients, write_flow_document,
+    forget_made_in, read_flow_document, tell_agents, tell_clients, write_flow_document,
 };
 
 use super::engine::{now_ms, Engine};
 
 impl Engine<'_> {
     /// Takes the lanes' changes made here into the entries, then writes back what the entries say.
-    /// Nothing happens while Flow is off here: the other computers' lanes only pass through, and
-    /// turning Flow on again goes on from the last sync.
+    /// Also with Flow off here: Ghostex Classic draws where a chat was put too.
     ///
     /// CDXC:Islands 2026-12-23 WHY:
     /// What the last sync left is kept in a field of its own (`SyncStore::flow_baseline`), not in `value_baselines["spaces"]`. Someone who goes back to an older version runs a gxserver that compares that baseline with the values it knows; the lanes would look removed there, and it would delete them on every computer. It drops a field it doesn't know instead, and the next version starts over from the entries.
     pub(super) fn sync_flow_lanes(&mut self) -> Result<(), DomainStateError> {
-        if !flow_on_in(self.settings()) || !self.enabled(FLOW_SYNC_PREFIX) {
+        if !self.enabled(FLOW_SYNC_PREFIX) {
             return Ok(());
         }
         let document = read_flow_document(self.db)?;

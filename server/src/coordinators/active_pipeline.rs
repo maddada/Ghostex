@@ -228,16 +228,74 @@ pub fn read_item_outcome(db: &Connection, coord: &SessionKey, number: i64) -> It
         .unwrap_or_default()
 }
 
-/// Carries outcome metadata when a coordinator session is restored to a new session ID.
-pub fn carry_item_outcomes(db: &Connection, from: &SessionKey, to: &SessionKey) {
-    let existing = read_item_outcomes(db, from);
-    if existing.is_empty() {
-        return;
+/// Copies per-item outcome metadata (`requestedAt`, `target`, `doneWhen`) for moved work items
+/// using `num_map` (`old_num -> new_num`) while keeping `from` intact until commit.
+/// Returns `(copied_count, skipped_with_targets_count)`.
+pub fn copy_item_outcomes_for_handoff(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    num_map: &HashMap<i64, i64>,
+    carry: bool,
+    dry_run: bool,
+) -> (usize, usize) {
+    let source = read_item_outcomes(db, from);
+    if source.is_empty() || num_map.is_empty() {
+        return (0, 0);
     }
-    let target_existing = read_item_outcomes(db, to);
-    if target_existing.is_empty() {
-        write_item_outcomes(db, to, &existing);
+    let has_content = |m: &ItemOutcomeMeta| {
+        !m.target.trim().is_empty()
+            || !m.done_when.trim().is_empty()
+            || !m.requested_at.trim().is_empty()
+    };
+    if !carry {
+        let skipped = num_map
+            .keys()
+            .filter(|old| source.get(old).is_some_and(has_content))
+            .count();
+        return (0, skipped);
     }
+    let mut dest = read_item_outcomes(db, to);
+    let mut copied = 0usize;
+    for (&old_num, &new_num) in num_map {
+        let Some(meta) = source.get(&old_num) else {
+            continue;
+        };
+        if !has_content(meta) {
+            continue;
+        }
+        dest.insert(new_num, meta.clone());
+        copied += 1;
+    }
+    if copied > 0 && !dry_run && from != to {
+        write_item_outcomes(db, to, &dest);
+    }
+    (copied, 0)
+}
+
+/// Moves a coordinator's outcome metadata to `to`, replacing any stale row at `to` and removing
+/// `from`'s row so moving a coordinator back to an earlier key never resurrects old outcomes.
+pub fn carry_item_outcomes(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), DomainStateError> {
+    if from == to {
+        return Ok(());
+    }
+    let from_key = outcome_storage_key(from);
+    let to_key = outcome_storage_key(to);
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&to_key])
+        .map_err(sql_error)?;
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) \
+         SELECT ?2, value, ?3 FROM metadata WHERE key = ?1",
+        params![&from_key, &to_key, now_iso()],
+    )
+    .map_err(sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&from_key])
+        .map_err(sql_error)?;
+    Ok(())
 }
 
 /// Initializes or updates outcome metadata (`requestedAt`, `target`, `doneWhen`) on a work item.
@@ -717,7 +775,8 @@ pub fn find_due_date_wait_alerts(
     let coord_prefix = format!("{}:{}:", coord.0, coord.1);
     let mut active_keys: HashSet<String> = HashSet::new();
     let mut due: Vec<(String, String, String)> = Vec::new();
-    let today = now.date_naive();
+    // MEM-4: align due-date wake checks with `work.rs::until_due_days` in Local timezone.
+    let today = now.with_timezone(&chrono::Local).date_naive();
 
     for item in items {
         if item.dropped_at.is_some() || item.finished_at.is_some() || item.status != "waiting" {
@@ -757,6 +816,9 @@ pub fn find_due_date_wait_alerts(
     }
     due
 }
+
+/// The cue of a remote thread that ended its turn waiting for something.
+pub const REMOTE_WAITING_CUE: &str = "said it was waiting on an async step and never resumed";
 
 /// Lightweight idle-cue classifier for remote threads (parity with local `idle_wait.rs` without
 /// touching `idle_wait.rs`, keeping W181 isolated from W205/#1603).
@@ -799,7 +861,7 @@ pub fn classify_remote_idle_cue(last_assistant_text: &str) -> Option<&'static st
         "once that finishes",
     ];
     if WAITING_CUES.iter().any(|cue| lower.contains(cue)) {
-        return Some("said it was waiting on an async step and never resumed");
+        return Some(REMOTE_WAITING_CUE);
     }
     const CARRYING_ON_CUES: &[&str] = &[
         "now i'll ",

@@ -1,24 +1,31 @@
-//! The five Quick Access row shapes: Commands, Projects, Sessions, Saved Prompts and Files.
+//! The Quick Access row shapes: Commands, Projects, Sessions, Saved Prompts, Files, and what the
+//! search found.
 //!
 //! Every row is the same 40px line: a glyph, the title, a muted subtitle beside it, and
-//! right-aligned accessories (keycaps, counts, chips, time, the lifecycle dot). A session row a
-//! search matched by its chat words adds a second line with those words. Rows carry no
+//! right-aligned accessories (keycaps, counts, chips, time, the lifecycle dot). A chat a search
+//! found by a message adds a second line with that message's words, and so does a Live page found by
+//! its words, whose row starts with its small picture. Rows carry no
 //! buttons of their own; what a row can do lives in its actions menu (right-click, or the footer's
 //! Actions panel), which the controller builds (packages/gx-core/src/quick_access/).
-use super::chrome::{
-    asset_icon_path, quick_access_icon, quick_access_keycap, quick_access_tooltip,
+use super::super::native_modal_kit::{COMPUTER_ICON_MIN, MODAL_MONO_FONT, lettered_computer};
+use super::chrome::{asset_icon_path, quick_access_icon, quick_access_tooltip};
+use super::model::{
+    QuickAccessChatMatch, QuickAccessIcon, QuickAccessPicture, QuickAccessPromptChip,
+    QuickAccessRow,
 };
-use super::model::{QuickAccessChatMatch, QuickAccessIcon, QuickAccessPromptChip, QuickAccessRow};
 use super::palette::{
     QUICK_ACCESS_META_FONT_SIZE, QUICK_ACCESS_RADIUS_MENU_ITEM, QUICK_ACCESS_ROW_FONT_SIZE,
     QUICK_ACCESS_ROW_HEIGHT, QUICK_ACCESS_ROW_PADDING_X, QUICK_ACCESS_ROW_RADIUS,
     QuickAccessPalette, hsla, parse_css_color,
 };
+use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
+use crate::app::page_pictures::{self, PictureSize};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, HighlightStyle, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, px, svg,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, StyledText, Window, div, px,
+    svg,
 };
 use gpui_component::h_flex;
 
@@ -109,9 +116,22 @@ fn glyph_tile(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
     }
 }
 
+/// A project's glyph: its picture as the sidebar draws it (project_tile.rs), else as every row's.
+fn project_glyph(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
+    let picture = match icon {
+        QuickAccessIcon::Image { url } => crate::app::native_sidebar::images::sidebar_image(url),
+        QuickAccessIcon::Tile { tile } => return glass_tile(Some(tile), "", p.light, 22.0),
+        _ => None,
+    };
+    match picture {
+        Some(picture) => project_picture(picture, p.light, 22.0),
+        None => glyph_tile(p, icon),
+    }
+}
+
 /// Title and muted subtitle on one baseline. The subtitle gives way first.
 fn row_text(p: &QuickAccessPalette, title: &str, subtitle: &str) -> gpui::Div {
-    row_text_marked(p, title, subtitle, &QuickAccessIcon::None, &[])
+    row_text_marked(p, title, subtitle, &QuickAccessIcon::None, "", &[], false)
 }
 
 /// An armed row's "Are you sure?" (gx-core confirm_in_place.rs): in the destructive red, bold,
@@ -132,7 +152,7 @@ fn armed_row_text(p: &QuickAccessPalette, title: &str) -> gpui::Div {
 }
 
 /// The search words' style: the hit fill, `color`, semibold.
-fn hit_style(p: &QuickAccessPalette, color: gpui::Rgba) -> HighlightStyle {
+pub(super) fn hit_style(p: &QuickAccessPalette, color: gpui::Rgba) -> HighlightStyle {
     HighlightStyle {
         color: Some(hsla(color)),
         background_color: Some(hsla(p.search_hit())),
@@ -142,7 +162,7 @@ fn hit_style(p: &QuickAccessPalette, color: gpui::Rgba) -> HighlightStyle {
 }
 
 /// `ranges` (byte ranges from gx-core) that are whole characters of `text`, with `style`.
-fn styled_ranges(
+pub(super) fn styled_ranges(
     text: &str,
     ranges: &[[usize; 2]],
     shift: usize,
@@ -182,7 +202,7 @@ fn highlighted(
     ))
 }
 
-/// The second line of a session row a search matched by its chat words: `You:` or the agent's
+/// The second line of a chat a search found by a message: `You:` or the agent's
 /// name, then the words from near the match, cut with an ellipsis at the row's end.
 fn chat_match_line(p: &QuickAccessPalette, found: &QuickAccessChatMatch) -> gpui::Div {
     let prefix = if found.who.is_empty() {
@@ -191,6 +211,11 @@ fn chat_match_line(p: &QuickAccessPalette, found: &QuickAccessChatMatch) -> gpui
         format!("{}: ", found.who)
     };
     let text = format!("{prefix}{}", found.text);
+    // As the row's title: Broadcast mode masks the words, whose marks would be off then.
+    let masked = match crate::app::screenshot_mode::mask_for_screen(&text) {
+        std::borrow::Cow::Owned(masked) => Some(masked),
+        std::borrow::Cow::Borrowed(_) => None,
+    };
     let mut highlights = Vec::new();
     if !prefix.is_empty() {
         highlights.push((
@@ -217,7 +242,10 @@ fn chat_match_line(p: &QuickAccessPalette, found: &QuickAccessChatMatch) -> gpui
         .text_size(px(QUICK_ACCESS_META_FONT_SIZE))
         .line_height(px(17.0))
         .text_color(hsla(p.muted))
-        .child(StyledText::new(text).with_highlights(highlights))
+        .child(match masked {
+            Some(masked) => StyledText::new(masked),
+            None => StyledText::new(text).with_highlights(highlights),
+        })
 }
 
 /// [`row_text`] with a glyph before the subtitle: a session row's computer while History lists a
@@ -227,7 +255,9 @@ fn row_text_marked(
     title: &str,
     subtitle: &str,
     subtitle_icon: &QuickAccessIcon,
+    subtitle_letters: &str,
     title_highlights: &[[usize; 2]],
+    keep_subtitle: bool,
 ) -> gpui::Div {
     let marked = !matches!(subtitle_icon, QuickAccessIcon::None);
     h_flex()
@@ -249,8 +279,13 @@ fn row_text_marked(
         )
         .children((!subtitle.is_empty()).then(|| {
             let text = div()
-                .flex_shrink(8.0)
-                .min_w_0()
+                .map(|this| {
+                    if keep_subtitle {
+                        this.flex_shrink_0().max_w(gpui::relative(0.45))
+                    } else {
+                        this.flex_shrink(8.0).min_w_0()
+                    }
+                })
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -269,7 +304,26 @@ fn row_text_marked(
                 .gap(px(4.0))
                 .items_center()
                 .self_center()
-                .child(quick_access_icon(subtitle_icon, 12.0, p.muted))
+                .child({
+                    // A computer's icon, as large with letters as without, in a 12px line.
+                    let icon = quick_access_icon(subtitle_icon, COMPUTER_ICON_MIN, p.muted);
+                    div()
+                        .flex_shrink_0()
+                        .my(px((12.0 - COMPUTER_ICON_MIN) / 2.0))
+                        .child(if subtitle_letters.is_empty() {
+                            icon
+                        } else {
+                            lettered_computer(
+                                icon,
+                                subtitle_letters.to_string(),
+                                hsla(p.muted),
+                                MODAL_MONO_FONT,
+                                COMPUTER_ICON_MIN,
+                                1.0,
+                            )
+                            .into_any_element()
+                        })
+                })
                 .child(text)
         }))
 }
@@ -296,36 +350,15 @@ fn status_dot(p: &QuickAccessPalette, lit: bool) -> gpui::Div {
         .bg(hsla(if lit { p.status_dot_open } else { p.status_dot }))
 }
 
-/// A formatted accelerator (`⌘⇧T`, `Ctrl+Shift+T`) as one keycap per key.
+/// A row's hotkey, as plain key icons (CDXC:Hotkeys 2026-12-24 in settings-catalog key_icons.rs).
 pub(crate) fn hotkey_keycaps(p: &QuickAccessPalette, label: &str) -> AnyElement {
-    let mut keys: Vec<String> = Vec::new();
-    if label.contains('+') && label.chars().count() > 1 {
-        keys.extend(
-            label
-                .split(['+', ' '])
-                .filter(|part| !part.is_empty())
-                .map(str::to_string),
-        );
-    } else {
-        // Mac labels have no separator: a symbol is its own key, a run of letters or digits (`F12`) is one key.
-        for character in label.chars().filter(|character| !character.is_whitespace()) {
-            match keys.last_mut() {
-                Some(last)
-                    if character.is_ascii_alphanumeric()
-                        && last
-                            .chars()
-                            .all(|previous| previous.is_ascii_alphanumeric()) =>
-                {
-                    last.push(character)
-                }
-                _ => keys.push(character.to_string()),
-            }
-        }
-    }
-    h_flex()
+    div()
         .flex_shrink_0()
-        .gap(px(3.0))
-        .children(keys.iter().map(|key| quick_access_keycap(p, key)))
+        .whitespace_nowrap()
+        .text_size(px(13.0))
+        .line_height(px(20.0))
+        .text_color(hsla(p.muted))
+        .child(SharedString::from(label.to_string()))
         .into_any_element()
 }
 
@@ -400,7 +433,7 @@ pub(crate) fn quick_access_row<V: 'static>(
                 let tooltip = tooltip.clone();
                 move |window, cx| quick_access_tooltip(tooltip.clone(), window, cx)
             })
-            .child(glyph_tile(p, icon))
+            .child(project_glyph(p, icon))
             .child(row_text(p, title, &home_relative(tooltip)))
             .child(
                 accessories()
@@ -422,14 +455,13 @@ pub(crate) fn quick_access_row<V: 'static>(
             icon,
             project_label,
             computer_icon,
+            computer_letters,
             file_size,
             file_size_loading,
             time,
             in_sidebar,
             sleeping,
             can_activate,
-            title_highlights,
-            chat_match,
             ..
         } => row_shell(
             p,
@@ -440,22 +472,16 @@ pub(crate) fn quick_access_row<V: 'static>(
             callbacks,
             cx,
         )
-        // CDXC:Sessions 2026-11-27: a row the search matched by what was said in its chat shows
-        // those words on a second line, so the row grows to fit it.
-        .when(chat_match.is_some(), |this| this.h_auto().py(px(6.0)))
         .child(glyph_tile(p, icon))
-        .child({
-            let line = row_text_marked(p, title, project_label, computer_icon, title_highlights);
-            match chat_match {
-                Some(found) => gpui_component::v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.0))
-                    .child(line.w_full())
-                    .child(chat_match_line(p, found)),
-                None => line,
-            }
-        })
+        .child(row_text_marked(
+            p,
+            title,
+            project_label,
+            computer_icon,
+            computer_letters,
+            &[],
+            false,
+        ))
         .child(
             accessories()
                 .children((!file_size.is_empty()).then(|| {
@@ -504,7 +530,7 @@ pub(crate) fn quick_access_row<V: 'static>(
                 let tooltip = tooltip.clone();
                 move |window, cx| quick_access_tooltip(tooltip.clone(), window, cx)
             })
-            .child(glyph_tile(p, &glyph))
+            .child(project_glyph(p, &glyph))
             .child(row_text(p, title, project_name))
             .child(
                 accessories()
@@ -544,8 +570,113 @@ pub(crate) fn quick_access_row<V: 'static>(
         .child(glyph_tile(p, icon))
         .child(row_text(p, title, folder))
         .into_any_element(),
+        QuickAccessRow::Found {
+            key,
+            title,
+            title_highlights,
+            detail,
+            icon,
+            trailing,
+            trailing_is_key,
+            armed,
+            can_activate,
+            chat_match,
+            picture,
+        } => {
+            let line = if *armed {
+                armed_row_text(p, title)
+            } else {
+                row_text_marked(
+                    p,
+                    title,
+                    &home_relative(detail),
+                    &QuickAccessIcon::None,
+                    "",
+                    title_highlights,
+                    true,
+                )
+            };
+            row_shell(
+                p,
+                ("quick-access-found", index),
+                key,
+                active,
+                *can_activate,
+                callbacks,
+                cx,
+            )
+            // The message's words are a second line and a page has its picture, so the row grows to
+            // fit them.
+            .when(chat_match.is_some() || picture.is_some(), |this| {
+                this.h_auto().py(px(6.0))
+            })
+            .child(match picture {
+                Some(picture) => page_picture(p, picture, icon, cx),
+                None => glyph_tile(p, icon),
+            })
+            .child(match chat_match {
+                Some(found) => gpui_component::v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.0))
+                    .child(line.w_full())
+                    .child(chat_match_line(p, found)),
+                None => line,
+            })
+            .children((!trailing.is_empty()).then(|| {
+                if *trailing_is_key {
+                    hotkey_keycaps(p, trailing)
+                } else {
+                    meta(p, trailing).into_any_element()
+                }
+            }))
+            .into_any_element()
+        }
     }
 }
+
+/// A Live page's small picture, with a play sign when it has a video on it; without a picture, only
+/// the play sign or its icon.
+fn page_picture<V: 'static>(
+    p: &QuickAccessPalette,
+    page: &QuickAccessPicture,
+    icon: &QuickAccessIcon,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let picture = page_pictures::picture(
+        &page.machine_id,
+        &page.page_id,
+        PictureSize::Row,
+        p.light,
+        cx,
+    );
+    div()
+        .relative()
+        .flex_shrink_0()
+        .w(px(PAGE_PICTURE.0))
+        .h(px(PAGE_PICTURE.1))
+        .rounded(px(5.0))
+        .overflow_hidden()
+        .bg(hsla(p.keycap))
+        .child(match picture {
+            Some(picture) => gpui::img(picture)
+                .size_full()
+                .rounded(px(5.0))
+                .object_fit(gpui::ObjectFit::Cover)
+                .into_any_element(),
+            None => h_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .children((!page.video).then(|| glyph_tile(p, icon)))
+                .into_any_element(),
+        })
+        .children(page.video.then(|| page_pictures::play_sign(16.0)))
+        .into_any_element()
+}
+
+/// The picture of a Live page's row.
+const PAGE_PICTURE: (f32, f32) = (58.0, 36.0);
 
 /// A tag: a 20px chip with the tag's color as a dot.
 fn tag_chip(p: &QuickAccessPalette, chip: &QuickAccessPromptChip) -> AnyElement {

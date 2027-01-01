@@ -94,7 +94,20 @@ pub(crate) fn note_user_send(
             rusqlite::params![project_id, session_id, text, now],
         )
     });
+    // Sent with the session (presentation `lastUserMessageAt`), so every client can put the chats
+    // the user talks to first, also those of another computer. It says when, and never what.
+    let at = chrono::DateTime::from_timestamp_millis(now)
+        .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    let _ = db.execute(
+        "UPDATE sessions SET runtimeSettingsJson =
+           json_set(COALESCE(runtimeSettingsJson, '{}'), '$.' || ?1, ?2)
+         WHERE projectId = ?3 AND sessionId = ?4",
+        rusqlite::params![LAST_USER_MESSAGE_AT_KEY, at, project_id, session_id],
+    );
 }
+
+/// The runtime-settings key that records when the user last wrote to the session.
+pub(crate) const LAST_USER_MESSAGE_AT_KEY: &str = "lastUserMessageAt";
 
 /// Whether one of the user's own callers sent `text` to the session, without forgetting it: a
 /// message's quotes of earlier messages go only with the user's own sends
@@ -105,19 +118,26 @@ pub(crate) fn is_user_send(
     session_id: &str,
     text: &str,
 ) -> bool {
-    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
-        return false;
-    };
+    crate::storage::open_gxserver_database(paths)
+        .is_ok_and(|db| is_user_send_in(&db, project_id, session_id, text))
+}
+
+/// [`is_user_send`] on the caller's connection, so a write transaction may ask. Before the first
+/// send is recorded there is no table, and no send of the user's either.
+pub(crate) fn is_user_send_in(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+) -> bool {
     let now = chrono::Utc::now().timestamp_millis();
-    user_sends_table(&db).is_ok()
-        && db
-            .query_row(
-                "SELECT 1 FROM session_chat_user_sends
-                 WHERE projectId = ?1 AND sessionId = ?2 AND text = ?3 AND atMs >= ?4 LIMIT 1",
-                rusqlite::params![project_id, session_id, text.trim(), now - USER_SEND_TTL_MS],
-                |_| Ok(()),
-            )
-            .is_ok()
+    db.query_row(
+        "SELECT 1 FROM session_chat_user_sends
+         WHERE projectId = ?1 AND sessionId = ?2 AND text = ?3 AND atMs >= ?4 LIMIT 1",
+        rusqlite::params![project_id, session_id, text.trim(), now - USER_SEND_TTL_MS],
+        |_| Ok(()),
+    )
+    .is_ok()
 }
 
 /// Whether one of the user's own callers sent `text` to the session (and forgets that one send).
@@ -141,6 +161,24 @@ pub(crate) fn take_user_send(
             )
         })
         .is_ok_and(|removed| removed > 0)
+}
+
+/// The record of one of the user's own messages goes with its queue row to another session, on the
+/// caller's transaction. Nothing for a message that has none, like an agent's.
+pub(crate) fn move_user_send(
+    db: &rusqlite::Connection,
+    from: (&str, &str),
+    to: (&str, &str),
+    text: &str,
+) -> rusqlite::Result<()> {
+    user_sends_table(db)?;
+    db.execute(
+        "UPDATE session_chat_user_sends SET projectId = ?1, sessionId = ?2 WHERE rowid = (
+           SELECT rowid FROM session_chat_user_sends
+           WHERE projectId = ?3 AND sessionId = ?4 AND text = ?5 LIMIT 1)",
+        rusqlite::params![to.0, to.1, from.0, from.1, text.trim()],
+    )?;
+    Ok(())
 }
 
 fn param<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
@@ -714,6 +752,7 @@ mod tests {
         let peer = Principal::Peer {
             server_id: "S2".into(),
             name: "Laptop".into(),
+            user_acted: None,
         };
         // What the route does: `prepare`, then the handler records the send it accepts.
         let accept = |caller: &Principal, body: &mut Value| {

@@ -15,7 +15,9 @@ use crate::{
     auth::read_gxserver_auth_token,
     config::read_selected_local_api_port,
     constants::{GXSERVER_LOCAL_API_HOST, GXSERVER_PRODUCT, GXSERVER_VERSION},
-    http_client::{fetch_server_health, request_server_stop, request_server_stop_all},
+    http_client::{
+        ask_server_to_stop, connection_was_cut, fetch_server_health, request_server_stop_all,
+    },
     paths::{check_storage_writable, get_gxserver_paths, migrate_legacy_storage},
     protocol::StatusResponse,
     runtime::{
@@ -83,6 +85,7 @@ The Rust CLI intentionally keeps the TypeScript command surface and --json behav
 CDXC:Cli 2026-06-22-04:47:
 `gxserver status` reports any reachable same-product, same-protocol daemon as running; build identity is a start-time replacement decision. `gxserver start` must match TypeScript by requesting control-plane shutdown for a running build-identity mismatch instead of returning a Rust-only portConflict status.
 */
+#[crate::one_copy]
 pub async fn run(args: Vec<String>) -> Result<()> {
     if let Some(result) = run_hook_command(&args) {
         return result;
@@ -234,7 +237,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 29] = [
+const ENDPOINT_CAPABILITIES: [&str; 36] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -264,6 +267,9 @@ const ENDPOINT_CAPABILITIES: [&str; 29] = [
     // A paired device may register its own Easy Connect key for this computer
     // (`/api/registerEasyConnectClientKey`, CDXC:RemotePairing 2026-11-10 in remote_access/paired_devices.rs).
     "easyConnectClientKeys",
+    // A phone paired here can use the user's other computers without pairing with each
+    // (`/api/computerPhones`, connected_computers/mesh/phone_page.rs).
+    "computerPhones",
     // `/api/registerPushToken` takes the phone's "Show session names" switch (`sessionNames`), and an alert leads
     // with the session's title only while it is on (CDXC:Notifications 2026-11-11 in push/message.rs); an older
     // daemon refuses the field, so the phone sends it only here.
@@ -289,6 +295,15 @@ const ENDPOINT_CAPABILITIES: [&str; 29] = [
     // push/message.rs); an older daemon refuses the extra fields, so the phone sends them only
     // here and falls back to `needsYou` on older computers.
     "pushSeparateNeedsYou",
+    // `/api/registerPushToken` takes an APNs device token (`apnsToken`, `apnsEnvironment`) with
+    // the phone's `pairingKey`, and this computer sends that phone's alerts through the push relay
+    // with their text sealed (`read_push_target` in push/registration.rs); an older daemon refuses
+    // the fields, so the phone sends them only here.
+    crate::push::PUSH_RELAY_ALERTS_CAPABILITY,
+    // `/api/registerPushToken` takes the notification channels an Android phone made (`channels`),
+    // and a push names the one it goes to (push/channels.rs); an older daemon refuses the field, so
+    // the phone sends it only here.
+    "pushChannels",
     // `/api/switchSessionCliToAcp` supports mid-reply queueing (`activity == "working"` guard) and
     // cancellation (`cancel: true`); gates the phone's one-time Native announcement sheet and remote
     // Switch to Native offers (CDXC:AgentProviders 2026-11-24).
@@ -296,6 +311,8 @@ const ENDPOINT_CAPABILITIES: [&str; 29] = [
     // Built-in public tunnel share links for Live pages and local ports (`/api/sharing`),
     // capability-gated so older servers hide the Share action on the phone (CDXC:Sharing 2026-11-24).
     "shareLinks",
+    // `/api/sendPageToClaude`: a Live page's Send to Claude (visual_pages/claude_copy.rs).
+    "sendPageToClaude",
     // `runProjectDocsAction` answers `browserLink`: a link that opens a chat's file in a browser
     // (CDXC:SessionChat 2026-12-05 in project_docs/browser_link.rs); the phone shows Open in Browser
     // in a file's hold menu only here.
@@ -306,6 +323,9 @@ const ENDPOINT_CAPABILITIES: [&str; 29] = [
     // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
     // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.
     "remoteScreenSwitch",
+    // `/api/macPermissions`: what macOS lets Ghostex do on this Mac, for Settings > System > Permissions
+    // on another computer and the phone (server/src/mac_permissions.rs); older daemons have no such route.
+    ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_CAPABILITY,
     // `remoteScreenStateChanged` rides `/api/events?stream=notifications` so phones reuse the
     // narrow notification socket instead of opening the unfiltered event hub.
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_REMOTE_SCREEN_STATE_PUSH,
@@ -316,9 +336,16 @@ const ENDPOINT_CAPABILITIES: [&str; 29] = [
     // card it names (CDXC:SessionChat in session_chat_send/question_binding.rs); an older computer
     // ignores the field, so a phone should send a bound answer only where this is listed.
     "questionAnswerBinding",
+    // `/api/agentDefaultModelMenu` takes `op: "save"`: one agent's Default model and effort, picked
+    // on a device of the user's (server/agent_default_model_menu.rs). An older computer has no such
+    // op, so the phone's Default model row offers it only where this is listed.
+    "agentDefaultModelWrites",
     // `/api/freefallCommand` and `/api/events?stream=freefall` (CDXC:Freefall 2026-12-21 in
     // freefall/remote.rs): watch Freefall live and send instructions or confirm steps remotely.
     crate::freefall::CAPABILITY_FREEFALL_REMOTE,
+    // `/api/startProjectChat` (project_chat/): the phone shows Ask an agent in Add Project only for
+    // a computer that lists this.
+    crate::project_chat::PROJECT_CHAT_CAPABILITY,
 ];
 
 /// `gxserver endpoint` (`ghostex server endpoint`): the running daemon's local port and bearer token
@@ -434,6 +461,7 @@ pub async fn get_gxserver_status(_build_identity: &str, _version: &str) -> Resul
     Ok(create_stopped_status(metadata))
 }
 
+#[crate::one_copy]
 pub(crate) async fn start_gxserver_background(
     build_identity: &str,
     version: &str,
@@ -465,7 +493,7 @@ pub(crate) async fn start_gxserver_background(
             return start_through_app_job(&job, build_identity, version).await;
         }
     }
-    let before = get_gxserver_status(build_identity, version).await?;
+    let before = settled_status(build_identity, version).await?;
     if before.state == PORT_TAKEN_STATE {
         return Ok(before);
     }
@@ -475,7 +503,7 @@ pub(crate) async fn start_gxserver_background(
         }
         let paths = get_gxserver_paths(None);
         let auth = read_gxserver_auth_token(&paths)?;
-        let _ = request_server_stop(auth.as_ref().map(|auth| auth.token.as_str()), 2_000)?;
+        let _ = ask_server_to_stop(auth.as_ref().map(|auth| auth.token.as_str()), 2_000)?;
         let stopped = wait_for_status(
             build_identity,
             version,
@@ -517,6 +545,8 @@ pub(crate) async fn start_gxserver_background(
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
+            #[cfg(target_os = "linux")]
+            crate::platform::linux_desktop_env::join_desktop(&mut command);
             format!("pid {}", spawn_detached(&mut command)?)
         }
     };
@@ -585,7 +615,7 @@ async fn start_through_app_job(
     build_identity: &str,
     version: &str,
 ) -> Result<StatusResponse> {
-    let mut before = get_gxserver_status(build_identity, version).await?;
+    let mut before = settled_status(build_identity, version).await?;
     if before.state == PORT_TAKEN_STATE {
         return Ok(before);
     }
@@ -618,7 +648,7 @@ async fn start_through_app_job(
     if running_pid.is_some() {
         let paths = get_gxserver_paths(None);
         let auth = read_gxserver_auth_token(&paths)?;
-        let _ = request_server_stop(auth.as_ref().map(|auth| auth.token.as_str()), 2_000)?;
+        let _ = ask_server_to_stop(auth.as_ref().map(|auth| auth.token.as_str()), 2_000)?;
         let stopped = wait_for_status(
             build_identity,
             version,
@@ -752,17 +782,18 @@ async fn hand_off_windows_foreground_start() -> Result<Option<String>> {
     }
 }
 
+#[crate::one_copy]
 async fn stop_gxserver_control_plane(
     build_identity: &str,
     version: &str,
 ) -> Result<StatusResponse> {
-    let before = get_gxserver_status(build_identity, version).await?;
+    let before = settled_status(build_identity, version).await?;
     if before.state != "running" {
         return Ok(before);
     }
     let paths = get_gxserver_paths(None);
     let auth = read_gxserver_auth_token(&paths)?;
-    let _ = request_server_stop(auth.as_ref().map(|auth| auth.token.as_str()), 800)?;
+    let cut = ask_server_to_stop(auth.as_ref().map(|auth| auth.token.as_str()), 800)?;
     let stopped = wait_for_status(
         build_identity,
         version,
@@ -771,10 +802,12 @@ async fn stop_gxserver_control_plane(
     )
     .await?;
     if stopped.state == "running" {
+        let answer = cut.map(|error| format!(" The request ended with: {error:#}"));
+        let answer = answer.unwrap_or_default();
         return Ok(StatusResponse {
-            message:
-                "gxserver stop requested control-plane shutdown, but the server is still running."
-                    .to_string(),
+            message: format!(
+                "gxserver stop requested control-plane shutdown, but the server is still running.{answer}"
+            ),
             ok: false,
             state: "stopping".to_string(),
             ..stopped
@@ -795,7 +828,11 @@ async fn stop_gxserver_and_sessions(build_identity: &str, version: &str) -> Resu
     }
     let paths = get_gxserver_paths(None);
     let auth = read_gxserver_auth_token(&paths)?;
-    let stop_all = request_server_stop_all(auth.as_ref().map(|auth| auth.token.as_str()), 10_000)?;
+    let token = auth.as_ref().map(|auth| auth.token.as_str());
+    // Without its answer nobody knows whether the sessions ended, so that stays an error.
+    let stop_all = request_server_stop_all(token, 10_000).map_err(|error| {
+        anyhow!("stop-all got no answer, zmx sessions may still run: {error:#}")
+    })?;
     if stop_all.is_none() {
         return Ok(StatusResponse {
             message: "gxserver stop-all could not kill zmx sessions before shutdown.".to_string(),
@@ -839,6 +876,12 @@ async fn stop_gxserver_and_sessions(build_identity: &str, version: &str) -> Resu
     })
 }
 
+/// The server's state before anything is done to it, asked again while it cuts the connection.
+async fn settled_status(build_identity: &str, version: &str) -> Result<StatusResponse> {
+    let patience = Duration::from_millis(5_000);
+    wait_for_status(build_identity, version, patience, |_| true).await
+}
+
 async fn wait_for_status(
     build_identity: &str,
     version: &str,
@@ -846,12 +889,18 @@ async fn wait_for_status(
     done: impl Fn(&StatusResponse) -> bool,
 ) -> Result<StatusResponse> {
     let deadline = Instant::now() + timeout;
-    let mut status = get_gxserver_status(build_identity, version).await?;
-    while !done(&status) && Instant::now() < deadline {
+    loop {
+        let status = get_gxserver_status(build_identity, version).await;
+        let wait = match &status {
+            Ok(status) => !done(status),
+            // A server on its way out cuts connections it no longer answers: ask again.
+            Err(error) => connection_was_cut(error),
+        };
+        if !wait || Instant::now() >= deadline {
+            return status;
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
-        status = get_gxserver_status(build_identity, version).await?;
     }
-    Ok(status)
 }
 
 fn print_status(status: &StatusResponse, json: bool) -> Result<()> {
@@ -1444,21 +1493,28 @@ mod tests {
                 Value::from("pairOverSshEasyConnectOnRequest"),
                 Value::from("plainApprovals"),
                 Value::from("easyConnectClientKeys"),
+                Value::from("computerPhones"),
                 Value::from("pushSessionNames"),
                 Value::from("liveActivityPush"),
                 Value::from("pushAlertChoices"),
                 Value::from("permissionLevels"),
                 Value::from("pushSounds"),
                 Value::from("pushSeparateNeedsYou"),
+                Value::from("pushRelayAlerts"),
+                Value::from("pushChannels"),
                 Value::from("nativeModeSwitch"),
                 Value::from("shareLinks"),
+                Value::from("sendPageToClaude"),
                 Value::from("browserLinks"),
                 Value::from("remoteScreen"),
                 Value::from("remoteScreenSwitch"),
+                Value::from("macPermissions"),
                 Value::from("remoteScreenStatePush"),
                 Value::from("noProjectChatsFolder"),
                 Value::from("questionAnswerBinding"),
+                Value::from("agentDefaultModelWrites"),
                 Value::from("freefallRemote"),
+                Value::from("projectChat"),
                 #[cfg(unix)]
                 Value::from("terminalPause"),
                 #[cfg(target_os = "macos")]

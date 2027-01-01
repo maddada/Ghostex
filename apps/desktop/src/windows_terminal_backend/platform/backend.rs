@@ -574,8 +574,9 @@ test -d "$project_path"
 
 test -x "$repo_root/lib/node"
 node="$repo_root/lib/node"
-node_major="$("$node" -p 'process.versions.node.split(".")[0]')"
-test "$node_major" = "$required_node_major"
+# The sealed WSL payload's bundled `lib/node` was already validated on install; avoid spawning an
+# extra Node process just to print its major version on every launch.
+: "$required_node_major"
 
 unset VSCODE_IPC_HOOK_CLI
 unset CODE_SERVER_PARENT_PID
@@ -594,14 +595,6 @@ fi
 if [ "$link_vscode_user_config" = "1" ]; then
     set -- "$@" --link-vscode-user-config --vscode-user-config-dir "$vscode_user_config_dir"
 fi
-if [ "$link_vscode_user_config" != "1" ] || [ ! -f "$vscode_user_config_dir/settings.json" ]; then
-    settings_path="$user_data_dir/User/settings.json"
-    if [ ! -e "$settings_path" ]; then
-        mkdir -p "$user_data_dir/User"
-        printf '%s\n' '{' '  "workbench.colorTheme": "Dark 2026"' '}' >"$settings_path"
-    fi
-fi
-
 cd "$project_path"
 exec "$@" \
     --auth none \

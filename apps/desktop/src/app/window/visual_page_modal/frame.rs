@@ -5,7 +5,7 @@
 //! (`SETTINGS_WINDOW`).
 //!
 //! CDXC:SessionChat 2026-11-04 DECISION:
-//! User: "also want to be able to resize and move them please". The page window stays a real window of its own, a child window of the main window: the page is a native browser view that nothing drawn inside the main window could sit above, and a window of its own is what can be dragged and resized by the system. Its header moves it (`window_drag_region`, double-click zooms), its edges and corners resize it (`ghostex_capture::platform::make_resizable`, as the Capture editor's window is, since GPUI gives a window without a title bar no resize edges on macOS), and the next page opens where the last one was left. The frame is kept as an offset from the main window's corner and a size, in `gpui-visual-page-window.json`, so it survives restarts and follows the main window to another place or screen.
+//! User: "also want to be able to resize and move them please". The page window stays a real window of its own, a child window of the main window: the page is a native browser view that nothing drawn inside the main window could sit above, and a window of its own is what can be dragged and resized by the system. Its header moves it (`window_drag_region`; a double click on it: `window_fit.rs`), its edges and corners resize it (`ghostex_capture::platform::make_resizable`, as the Capture editor's window is, since GPUI gives a window without a title bar no resize edges on macOS), and the next page opens where the last one was left. The frame is kept as an offset from the main window's corner and a size, in `gpui-visual-page-window.json`, so it survives restarts and follows the main window to another place or screen.
 //!
 //! CDXC:SessionChat 2026-11-11 WHY:
 //! GitHub issue #560: a page window dragged from a MacBook's screen to an external display "snaps back to the built-in display, and it lands almost entirely above the top edge of the screen. Only about 50px of its bottom edge is visible", so it could only be closed by clicking away. With "Displays have separate Spaces" on (the macOS default) a child window cannot be shown on a display other than its parent's: macOS keeps it in the main window's Space at the frame it was dropped at, which on that screen is mostly off its top. The kept offset was also measured wrongly across displays, because GPUI's macOS bounds count from each window's own display. Frames are now measured in the space all displays share, and a frame is used only while its top band (the drag area and the round Close, Open in browser and Refresh buttons) lies whole on a display the window can be shown on (with separate Spaces, only the main window's) at a size that display holds; otherwise the window goes centred on the main window, at its size clamped to the main window's display. The same rule puts the window back once a drag ends somewhere it cannot stay, and keeps a remembered size larger than the display it opens on from running off it.
@@ -16,6 +16,8 @@
 use gpui::{App, Bounds, Pixels, Size, point, px, size};
 use std::sync::Mutex;
 
+use super::window_fit::KeptFit;
+
 /// The smallest the page window can be made.
 pub(crate) const MIN_SIZE: Size<Pixels> = Size {
     width: px(420.0),
@@ -23,12 +25,16 @@ pub(crate) const MIN_SIZE: Size<Pixels> = Size {
 };
 
 /// A movable window's frame as last left: its top-left corner from the main window's, and its size.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Kept {
     x: f32,
     y: f32,
     width: f32,
     height: f32,
+    /// The screen these are in the points of (`screen_points`).
+    screen: Option<String>,
+    /// The size button gave the window this frame, and the next one is worked out anew.
+    fit: Option<KeptFit>,
 }
 
 /// Where a movable window was last left, kept on disk for the next one: the page window's frame,
@@ -48,6 +54,22 @@ pub(crate) static SETTINGS_WINDOW: FrameMemory =
     FrameMemory::new("gpui-settings-window.json", false);
 /// The Docs window's place (window/docs_window/), kept like Settings'.
 pub(crate) static DOCS_WINDOW: FrameMemory = FrameMemory::new("gpui-docs-window.json", false);
+
+impl Kept {
+    /// In the zoomed app's points; a frame is kept in the display's, so it stays put when the zoom
+    /// changes.
+    fn zoomed(self) -> Self {
+        let now = crate::app::window::screen_points::kept_on(self.screen.as_deref()).kept();
+        let ours = |length: f32| crate::app::app_zoom::from_system_points((length * now).into());
+        Self {
+            x: ours(self.x),
+            y: ours(self.y),
+            width: ours(self.width),
+            height: ours(self.height),
+            ..self
+        }
+    }
+}
 
 impl FrameMemory {
     const fn new(file: &'static str, keeps_size: bool) -> Self {
@@ -77,12 +99,22 @@ impl FrameMemory {
             y: number("y")?,
             width: number("width")?,
             height: number("height")?,
+            screen: value
+                .get("screen")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            fit: value.get("fit").and_then(KeptFit::read),
         })
     }
 
     fn kept(&self) -> Option<Kept> {
         let mut slot = self.slot.lock().ok()?;
-        *slot.get_or_insert_with(|| self.read())
+        slot.get_or_insert_with(|| self.read()).clone()
+    }
+
+    /// What the size button made of the last window, unless it was moved or resized by hand since.
+    pub(super) fn fit(&self) -> Option<KeptFit> {
+        self.kept()?.fit
     }
 
     /// Where the next window opens over a main window at `main` (in the shared space): where the
@@ -94,12 +126,17 @@ impl FrameMemory {
         screens: &Screens,
     ) -> Bounds<Pixels> {
         let kept = self.kept().map(|kept| match self.keeps_size {
-            true => kept,
-            false => Kept {
-                width: f32::from(default_size.width),
-                height: f32::from(default_size.height),
-                ..kept
-            },
+            true => kept.zoomed(),
+            false => {
+                // As large as it is anywhere, in the points of the screen it opens on.
+                let screen = kept.screen.as_deref();
+                let own = crate::app::window::screen_points::kept_on(screen).kept();
+                Kept {
+                    width: f32::from(default_size.width) * own,
+                    height: f32::from(default_size.height) * own,
+                    ..kept.zoomed()
+                }
+            }
         });
         place(main, default_size, kept, screens)
     }
@@ -107,37 +144,63 @@ impl FrameMemory {
     /// Keeps `frame`, the window's frame now, against the main window's `main`. Returns whether it
     /// changed, for the caller to save it.
     pub(crate) fn keep(&self, main: Bounds<Pixels>, frame: Bounds<Pixels>) -> bool {
+        self.keep_with(main, frame, None)
+    }
+
+    /// Keeps the frame the size button gave the window, in the place of one it had by hand.
+    pub(super) fn keep_fit(&self, main: Bounds<Pixels>, frame: Bounds<Pixels>, fit: KeptFit) {
+        if self.keep_with(main, frame, Some(fit)) {
+            self.save();
+        }
+    }
+
+    fn keep_with(&self, main: Bounds<Pixels>, frame: Bounds<Pixels>, fit: Option<KeptFit>) -> bool {
+        let on = crate::app::window::screen_points::stands_on(frame);
+        let on_screen = |length: Pixels| {
+            (crate::app::app_zoom::system_points(length.into()) as f32 * on.to_keep()).round()
+        };
         let next = Kept {
-            x: f32::from(frame.origin.x - main.origin.x).round(),
-            y: f32::from(frame.origin.y - main.origin.y).round(),
-            width: f32::from(frame.size.width).round(),
-            height: f32::from(frame.size.height).round(),
+            x: on_screen(frame.origin.x - main.origin.x),
+            y: on_screen(frame.origin.y - main.origin.y),
+            width: on_screen(frame.size.width),
+            height: on_screen(frame.size.height),
+            screen: on.name,
+            fit,
         };
         let Ok(mut slot) = self.slot.lock() else {
             return false;
         };
-        if *slot == Some(Some(next)) {
+        let next = Some(Some(next));
+        if *slot == next {
             return false;
         }
-        *slot = Some(Some(next));
+        *slot = next;
         true
     }
 
     /// Writes the kept frame to disk.
     pub(crate) fn save(&self) {
-        let Some(kept) = self.slot.lock().ok().and_then(|slot| slot.flatten()) else {
+        let Some(kept) = self
+            .slot
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone().flatten())
+        else {
             return;
         };
-        let _ = std::fs::write(
-            self.path(),
-            serde_json::json!({
-                "x": kept.x,
-                "y": kept.y,
-                "width": kept.width,
-                "height": kept.height,
-            })
-            .to_string(),
-        );
+        let mut value = serde_json::json!({
+            "x": kept.x,
+            "y": kept.y,
+            "width": kept.width,
+            "height": kept.height,
+        });
+        if let Some(screen) = kept.screen {
+            value["screen"] = screen.into();
+        }
+        if let Some(fit) = kept.fit {
+            value["fit"] = fit.written();
+        }
+        let _ = std::fs::write(self.path(), value.to_string());
     }
 }
 
@@ -162,11 +225,26 @@ impl Screens {
     /// `held_by_main` stays the main window's child window (`has_parent`) or that can be a window
     /// of its own on another display (one about to open).
     pub(crate) fn now(main: Bounds<Pixels>, held_by_main: bool, cx: &App) -> Self {
-        let frames: Vec<Bounds<Pixels>> = cx
+        let frames = cx
             .displays()
             .into_iter()
             .map(|display| crate::app::window::popup_frame::global_display_frames(&*display).1)
             .collect();
+        #[cfg(target_os = "linux")]
+        let frames = crate::app::window::screen_points::monitors()
+            .into_iter()
+            .map(|(_, monitor)| monitor)
+            .reduce(|all, monitor| all.union(&monitor))
+            .map_or(frames, |whole| vec![whole]);
+        Self {
+            separate_spaces: crate::app::ghostex_capture::platform::screens_have_separate_spaces(),
+            held_by_main,
+            ..Self::of(main, frames)
+        }
+    }
+
+    /// These displays, for a main window at `main`.
+    pub(super) fn of(main: Bounds<Pixels>, frames: Vec<Bounds<Pixels>>) -> Self {
         let home = frames
             .iter()
             .find(|frame| frame.contains(&main.center()))
@@ -176,8 +254,8 @@ impl Screens {
         Self {
             home,
             all: frames,
-            separate_spaces: crate::app::ghostex_capture::platform::screens_have_separate_spaces(),
-            held_by_main,
+            separate_spaces: false,
+            held_by_main: false,
         }
     }
 
@@ -271,7 +349,7 @@ fn place(
 }
 
 /// How much of the top band's width has to be on a display for the reader to grab it there.
-const GRAB_WIDTH: f32 = 160.0;
+pub(super) const GRAB_WIDTH: f32 = 160.0;
 
 /// `frame`, at least `MIN_SIZE`, when enough of its top band to grab lies on a display it can be
 /// shown on (`grabbable_on`), made to fit that display when it is larger; else centred on the main
@@ -314,7 +392,11 @@ fn grabbable_on(display: Bounds<Pixels>, band: Bounds<Pixels>) -> bool {
 
 /// `size` (clamped to `display`) centred on the main window, moved onto `display` where it would
 /// run off it.
-fn centred(main: Bounds<Pixels>, size: Size<Pixels>, display: Bounds<Pixels>) -> Bounds<Pixels> {
+pub(super) fn centred(
+    main: Bounds<Pixels>,
+    size: Size<Pixels>,
+    display: Bounds<Pixels>,
+) -> Bounds<Pixels> {
     let size = size.min(&display.size);
     inside(Bounds::centered_at(main.center(), size), display)
 }
@@ -360,6 +442,14 @@ pub(crate) fn keep_moved_frame<T: 'static>(
     // A minimised window (Windows) reports where Windows parks it, far off every display;
     // keeping that or "putting it back" would move the window it is restored to.
     if minimized(window) {
+        return None;
+    }
+    // Snapped to a side it has the size Windows gives it there, which is not the one the next
+    // window opens at.
+    let native = crate::app::helpers::cef_parent_native_view(window).ok();
+    if native.is_some_and(|native| {
+        crate::app::ghostex_capture::platform::window_snapped(native as usize)
+    }) {
         return None;
     }
     let frame = shared_frame(window);
@@ -474,11 +564,13 @@ mod tests {
             y: 30.0,
             width: 700.0,
             height: 500.0,
+            screen: None,
+            fit: None,
         };
         let frame = place(
             main_window(),
             size(px(800.0), px(600.0)),
-            Some(kept),
+            Some(kept.clone()),
             &screens(),
         );
         assert_eq!(frame.origin, point(px(140.0), px(80.0)));
@@ -496,6 +588,8 @@ mod tests {
             y: 0.0,
             width: 700.0,
             height: 500.0,
+            screen: None,
+            fit: None,
         };
         let frame = place(
             main_window(),
@@ -514,6 +608,8 @@ mod tests {
             y: 10.0,
             width: 50.0,
             height: 40.0,
+            screen: None,
+            fit: None,
         };
         let frame = place(
             main_window(),

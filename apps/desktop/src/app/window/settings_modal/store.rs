@@ -7,6 +7,7 @@
 //! writes through `update_setting` / `update_setting_debounced` / `apply_patch`, and it re-renders
 //! when the store notifies (`cx.observe`).
 use super::catalog::settings_catalog;
+use super::first_shapes::FirstShape;
 use super::model::{
     RailTier, SettingsModalCommand, SettingsModalHost, SettingsOpenRequest, SettingsTabId,
 };
@@ -18,14 +19,20 @@ use gpui::{
 };
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
+
+/// The most rows a list's skeleton has (`skeleton_rows`).
+const MAX_SKELETON_ROWS: usize = 24;
 
 /// `NUMERIC_SETTINGS_DEBOUNCE_MS`.
 const NUMERIC_SETTINGS_DEBOUNCE: Duration = Duration::from_millis(180);
 /// `SETTINGS_MODAL_NAVIGATION_SCROLL_DEBOUNCE_MS`.
 const NAVIGATION_SCROLL_DEBOUNCE: Duration = Duration::from_millis(220);
+/// Settings keys only the Settings window reads back: where it reopens, saved as the reader
+/// scrolls and changes pages.
+pub(crate) const SETTINGS_WINDOW_MEMORY_KEYS: &[&str] = &["settingsModalNavigation"];
 /// `MAX_SETTINGS_MODAL_SCROLL_TOP`.
 const MAX_SCROLL_TOP: f32 = 1_000_000.0;
 /// `.settings-section-anchor { scroll-margin-top: 1rem }`.
@@ -36,6 +43,14 @@ thread_local! {
     static REMEMBERED_TAB: Cell<Option<SettingsTabId>> = const { Cell::new(None) };
     /// `rememberedSettingsModalScrollTopByTab`.
     static REMEMBERED_SCROLL_TOPS: RefCell<HashMap<SettingsTabId, f32>> = RefCell::new(HashMap::new());
+    /// `remember_rows` of this app run. One for all stores: the Devices pages have one of their own.
+    static REMEMBERED_ROWS: RefCell<BTreeMap<String, usize>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// A test begins like a fresh start of the app.
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+pub(crate) fn forget_remembered_rows() {
+    REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
 }
 
 fn remembered_scroll_top(tab: SettingsTabId) -> Option<f32> {
@@ -175,6 +190,11 @@ impl SettingsValues {
         }
     }
 
+    /// Whether this is the same snapshot, so nothing in it changed.
+    pub(crate) fn is(&self, other: &SettingsValues) -> bool {
+        Rc::ptr_eq(&self.settings, &other.settings)
+    }
+
     /// The stored object.
     pub(crate) fn map(&self) -> &Map<String, Value> {
         &self.settings
@@ -189,7 +209,7 @@ impl SettingsValues {
     /// (off) for that setup.
     ///
     /// CDXC:Theming 2026-12-03 WHY:
-    /// The Themes page, the Theme editor and the Window & Layout outline row read and save the look under the keys they always used; the store gives them the shown setup's values and saves to that setup (`setup_patch`), so every row edits one setup without each row knowing about the light-mode twins (packages/settings-catalog/src/setups.rs).
+    /// The Themes page, the Theme editor and General's pane outline row read and save the look under the keys they always used; the store gives them the shown setup's values and saves to that setup (`setup_patch`), so every row edits one setup without each row knowing about the light-mode twins (packages/settings-catalog/src/setups.rs).
     pub(crate) fn setup_view(&self, light: bool) -> SettingsValues {
         use ghostex_settings_catalog::setups;
         let mut map = (*self.settings).clone();
@@ -309,10 +329,13 @@ pub(crate) struct SettingsStore {
     page_history: Vec<SettingsTabId>,
     page_history_index: usize,
     search_query: String,
+    opened_by_search: Option<super::search::OpenedBySearch>,
     general_search: GeneralSearch,
     tab_searches: HashMap<String, TabSearch>,
     hotkey_searches: Vec<(String, String, SectionSearch)>,
     hidden_search_hits: Vec<super::search_hits::HiddenSearchHit>,
+    /// The row this search names that is hidden with agents in the terminal (search_hits.rs).
+    hidden_terminal_row: Option<String>,
     search_cache_debugging_mode: bool,
     search_cache_collab_installed: bool,
     scroll_handles: HashMap<SettingsTabId, ScrollHandle>,
@@ -344,12 +367,24 @@ pub(crate) struct SettingsStore {
     advanced_folds: HashMap<SettingsTabId, bool>,
     /// Which pages' Power User Flags folds are open (`power_user_fold_open`).
     power_user_folds: HashMap<SettingsTabId, bool>,
+    /// The optional page left last, until gxserver's next answer says whether it is set up now, and
+    /// whether that was asked already (page_listing.rs).
+    optional_page_left: Option<(SettingsTabId, bool)>,
+    /// What turning "Use <main>'s settings" on would change, once it was pressed (tabs/follow_main.rs).
+    pub(crate) follow_question: Option<Entity<super::tabs::follow_main::FollowQuestion>>,
     closed: bool,
     /// The dialogs and forms the last visit left open (settings_modal/restore.rs).
     open_forms: OpenFormMemory,
     /// The remote machine Agents and Integrations show (tabs/machine_picker.rs); `None` is this
     /// computer. Shared by both pages and forgotten when Settings closes.
     picked_machine: Option<String>,
+    /// Settings > Connectors shows its Sign-ins, the one view with a computer to pick.
+    connectors_sign_ins: bool,
+    /// Shared Chats was asked for, and this window hasn't heard yet whether Collab is installed
+    /// (`follow_collab`).
+    collab_asked: bool,
+    /// This window has heard it.
+    collab_read: bool,
     /// The machines whose Windows Developer Mode notice (Agents and Integrations) was hidden with
     /// its X (`windowsLinkNoticeHiddenMachines` in `settingsModalNavigation`, keys from
     /// tabs/windows_link_notice.rs `machine_key`).
@@ -364,11 +399,20 @@ pub(crate) struct SettingsStore {
     /// The Extensions page's open tab (`extensionsTab` in `settingsModalNavigation`; ids from
     /// tabs/extensions/page_tabs.rs), reopened next time (User, Q2044).
     extensions_tab: String,
+    /// Settings > Cloud Boxes (`cloudServices` in `settingsModalNavigation`): the services the last
+    /// visit found set up, and whether the user opened or closed the fold of the others during this
+    /// one (not saved, tabs/cloud_boxes/service_groups.rs).
+    cloud_services_on: Option<Vec<String>>,
+    cloud_services_open: Option<bool>,
     /// Bumped whenever page content may have changed (never on scroll-only updates), so
     /// `settings_page` knows when cached offscreen section heights must be remeasured.
     content_epoch: u64,
+    /// The category Settings > Hotkeys was last asked for (`hotkey_category`).
+    hotkey_category: String,
     /// A page switch the app asked for (`show_tab_quietly`), which must not ask it again.
     quiet_switch: bool,
+    /// A search matches several Devices pages, whose results show together (`devices_results`).
+    devices_results: bool,
 }
 
 impl EventEmitter<SettingsStoreEvent> for SettingsStore {}
@@ -402,10 +446,12 @@ impl SettingsStore {
             page_history: Vec::new(),
             page_history_index: 0,
             search_query: String::new(),
+            opened_by_search: None,
             general_search: GeneralSearch::default(),
             tab_searches: HashMap::new(),
             hotkey_searches: Vec::new(),
             hidden_search_hits: Vec::new(),
+            hidden_terminal_row: None,
             search_cache_debugging_mode: false,
             search_cache_collab_installed: false,
             scroll_handles: HashMap::new(),
@@ -420,17 +466,34 @@ impl SettingsStore {
             window_scroll_tops: HashMap::new(),
             advanced_folds: HashMap::new(),
             power_user_folds: HashMap::new(),
+            optional_page_left: None,
+            follow_question: None,
             closed: false,
             open_forms,
             picked_machine: None,
+            connectors_sign_ins: false,
+            collab_asked: false,
+            collab_read: false,
             windows_link_notice_hidden: Vec::new(),
             dismissed_row_cards: Vec::new(),
             reopened_row_cards: Vec::new(),
             row_card_details_open: Vec::new(),
             extensions_tab: String::new(),
+            cloud_services_on: None,
+            cloud_services_open: None,
             content_epoch: 0,
+            hotkey_category: super::rail::MOST_USED_HOTKEYS.to_string(),
             quiet_switch: false,
+            devices_results: false,
         };
+        // What the app knows already stands there from the first frame, and says which page opens;
+        // the reads in `new_settings_store` replace it in place (CDXC:Settings 2026-12-29 in
+        // fields/steady.rs).
+        for kind in [UPDATES_PAYLOAD, COLLAB_COMPONENT_PAYLOAD] {
+            if let Some(payload) = super::fields::last_answer(ANSWERS, None, kind) {
+                store.host_payloads.insert(kind.to_string(), payload);
+            }
+        }
         store.picked_machine = store.request.initial_machine_id.clone();
         // The retired `windowsLinkNoticeCollapsed` (one fold for every machine) is not read, and
         // the next navigation save drops it.
@@ -452,6 +515,12 @@ impl SettingsStore {
             .filter_map(Value::as_str)
             .map(str::to_string)
             .collect();
+        let cloud_services = store.value("settingsModalNavigation")["cloudServices"].clone();
+        store.cloud_services_on = cloud_services["on"].as_array().map(|on| {
+            (on.iter().filter_map(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        });
         store.extensions_tab = store
             .value("settingsModalNavigation")
             .get("extensionsTab")
@@ -461,7 +530,14 @@ impl SettingsStore {
         if let Some(tab) = store.request.initial_extensions_tab.clone() {
             store.extensions_tab = tab;
         }
-        store.active_tab = store.initial_tab();
+        store.active_tab = match store.request.devices_page() {
+            Some(page) => page,
+            None => {
+                let asked = store.initial_tab();
+                store.collab_asked = asked == SettingsTabId::Collab;
+                store.resolve_tab(asked)
+            }
+        };
         store
             .group_last_tab
             .insert(store.active_tab.tier(), store.active_tab);
@@ -482,8 +558,19 @@ impl SettingsStore {
             .to_string();
         store.search_query = query;
         store.refresh_search();
-        // The embedded Remote view must not change where ordinary Settings reopens.
-        if store.active_tab != SettingsTabId::Remote {
+        // Opened on Devices with words searched (`ghostex settings open <key>`): the page they are on.
+        if store.active_tab == SettingsTabId::Remote && !store.request.drawn_by_app {
+            match store.devices_landing() {
+                Some(page) => store.active_tab = page,
+                None => store.devices_results = true,
+            }
+            store.page_history = vec![store.active_tab];
+            store
+                .group_last_tab
+                .insert(RailTier::Devices, store.active_tab);
+        }
+        // The page the app draws for Devices must not change where Settings reopens.
+        if !store.request.leaves_no_memory() {
             REMEMBERED_TAB.with(|tab| tab.set(Some(store.active_tab)));
         }
         store
@@ -493,9 +580,20 @@ impl SettingsStore {
         self.content_epoch
     }
 
+    /// The page drew other blocks than last time (a page opened from a row, or back from it), so
+    /// the measured heights no longer fit.
+    pub(crate) fn blocks_changed(&mut self) {
+        self.content_epoch = self.content_epoch.wrapping_add(1);
+    }
+
     fn notify_content(&mut self, cx: &mut Context<Self>) {
         self.content_epoch = self.content_epoch.wrapping_add(1);
         cx.notify();
+    }
+
+    /// A page opened a row or got new rows of its own, so its sections have new heights.
+    pub(crate) fn content_resized(&mut self, cx: &mut Context<Self>) {
+        self.notify_content(cx);
     }
 
     // ---- settings values -------------------------------------------------------------------
@@ -811,12 +909,36 @@ impl SettingsStore {
         );
     }
 
+    /// A notice over the window. A page gives whole sentences in English; what it puts together from
+    /// pieces it translates itself. Never a name of the user's alone, which could be one of Ghostex's
+    /// own words.
     pub(crate) fn toast(&self, level: &str, title: &str, description: &str, cx: &mut App) {
         (self.host)(
             SettingsModalCommand::Toast {
                 level: level.to_string(),
+                title: ghostex_i18n::tr(title).to_string(),
+                description: ghostex_i18n::tr(description).to_string(),
+                undo: None,
+            },
+            cx,
+        );
+    }
+
+    /// Says what was done, with an Undo button. The notice outlasts a Settings window that closes,
+    /// so `undo` must work without its page. A newer one takes its place.
+    pub(crate) fn toast_with_undo(
+        &self,
+        title: &str,
+        description: &str,
+        undo: impl Fn(&mut App) + 'static,
+        cx: &mut App,
+    ) {
+        (self.host)(
+            SettingsModalCommand::Toast {
+                level: "success".to_string(),
                 title: title.to_string(),
                 description: description.to_string(),
+                undo: Some(std::rc::Rc::new(undo)),
             },
             cx,
         );
@@ -830,6 +952,10 @@ impl SettingsStore {
     /// Closes the floating Theme Editor and opens Settings > Themes (Q4386).
     pub(crate) fn open_theme_settings(&mut self, cx: &mut Context<Self>) {
         (self.host)(SettingsModalCommand::OpenThemeSettings, cx);
+    }
+
+    pub(crate) fn switch_to_gx_max(&self, cx: &mut App) {
+        (self.host)(SettingsModalCommand::SwitchToGxMax, cx);
     }
 
     // ---- what the app pushes -----------------------------------------------------------------
@@ -894,36 +1020,28 @@ impl SettingsStore {
         else {
             return;
         };
-        // A `partial` payload (the permission rows' quick re-check) updates only its own fields
-        // of the last full answer, and waits for a full one when there is none yet.
-        if payload.get("partial").and_then(Value::as_bool) == Some(true) {
-            let Some(existing) = self
-                .host_payloads
-                .get_mut(&kind)
-                .and_then(Value::as_object_mut)
-            else {
-                return;
-            };
-            if let Some(fields) = payload.as_object() {
-                for (key, value) in fields {
-                    if key != "partial" {
-                        existing.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-            // Its own event kind, so a page waiting for the full answer keeps waiting.
-            cx.emit(SettingsStoreEvent::HostPayload(format!("{kind}:partial")));
-            self.notify_content(cx);
-            return;
-        }
         if kind == "settingsSyncChanged" {
             // Deferred: `refresh_followed_settings` reads this store, which is mid-update here
             // (GitHub #1405, "cannot read SettingsStore while it is already being updated").
             let store = cx.entity();
             cx.defer(move |cx| super::fields::primary_line::refresh_followed_settings(&store, cx));
         }
+        if kind == super::page_listing::PAGES_IN_USE_PAYLOAD
+            && self.optional_page_left.is_some_and(|(_, asked)| asked)
+        {
+            self.optional_page_left = None;
+        }
         self.apply_host_answer(&kind, &payload, cx);
+        if kind == CLAUDE_ROWS_PAYLOAD {
+            for field in CLAUDE_ROWS_FIELDS {
+                let rows = usize::from(payload[field].as_bool() != Some(false));
+                self.remember_rows(&claude_rows_list(field), rows, cx);
+            }
+        }
         self.host_payloads.insert(kind.clone(), payload);
+        if kind == COLLAB_COMPONENT_PAYLOAD {
+            self.follow_collab(cx);
+        }
         // An uninstall or install of the built-in browser hides or shows its rows at once.
         if kind == "pluginSettingsStatus"
             || kind == "extensionComponents"
@@ -1008,6 +1126,17 @@ impl SettingsStore {
         self.picked_machine.as_deref()
     }
 
+    pub(crate) fn connectors_sign_ins(&self) -> bool {
+        self.connectors_sign_ins
+    }
+
+    pub(crate) fn set_connectors_sign_ins(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.connectors_sign_ins != shown {
+            self.connectors_sign_ins = shown;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn set_picked_machine(
         &mut self,
         machine_id: Option<String>,
@@ -1056,16 +1185,10 @@ impl SettingsStore {
         if self.search_query == query {
             return;
         }
+        let step = super::search::SearchStep::between(&self.search_query, &query);
         self.search_query = query;
         self.refresh_search();
-        // Only the search listed this page; without it the page is empty.
-        if !self.is_searching()
-            && self.active_tab == SettingsTabId::WindowLayout
-            && !self.window_layout_listed()
-        {
-            self.show_tab(SettingsTabId::Theme, true, cx);
-        }
-        self.open_page_of_named_row(cx);
+        self.open_page_of_named_row(step, cx);
         self.notify_content(cx);
     }
 
@@ -1073,9 +1196,17 @@ impl SettingsStore {
     /// stayed on Chat, whose "Default view for compatible agents" holds the same words, and the row
     /// with that very name went unseen on Agents ("when i search i can't find the option"). A query
     /// that is a row's whole name opens that row's page; every other query stays where it is.
-    fn open_page_of_named_row(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// CDXC:Settings 2026-12-29 WHY: names are typed letter by letter, so "worktree command" passed
+    /// the Extensions row "Work" and stayed on Extensions, which has nothing by those words, even
+    /// when typed on Projects, which has. A page opened by a name the words only pass is left again
+    /// for the one before, once that one matches or the opened one no longer does. Turning around at
+    /// the name (typed, then deleted) is no passing: the page found stays open.
+    fn open_page_of_named_row(&mut self, step: super::search::SearchStep, cx: &mut Context<Self>) {
         let shown = |tab: SettingsTabId, section: &str, key: &str| {
             self.resolve_tab(tab) == tab
+                && (tab != SettingsTabId::Collab || self.collab_installed())
+                && self.page_turned_off(tab).is_none()
                 && if settings_catalog().extra_tab(tab.id()).is_some() {
                     self.tab_searches
                         .get(tab.id())
@@ -1089,13 +1220,52 @@ impl SettingsStore {
                 }
         };
         let pages = super::search::pages_with_row_named(&self.search_query, shown);
+        let opened = self.opened_by_search.take().filter(|opened| {
+            opened.page == self.active_tab
+                && opened.step == step
+                && step != super::search::SearchStep::Replaced
+        });
+        if pages.is_empty() {
+            let Some(opened) = opened else {
+                return;
+            };
+            let matching = super::rail::rail_pages(self);
+            let matches = |tab: SettingsTabId| matching.iter().any(|page| page.tab == tab);
+            if matches(opened.from) || !matches(opened.page) {
+                self.leave_page_opened_by_search(opened, cx);
+            } else {
+                self.opened_by_search = Some(opened);
+            }
+            return;
+        }
         // Devices is the app's own page and hears the words another way (`forward_devices_search`).
         if let Some(page) = pages.first().copied()
             && !pages.contains(&self.active_tab)
-            && page != SettingsTabId::Remote
+            && !page.is_devices_page()
         {
+            let from = opened.map_or(self.active_tab, |opened| opened.from);
             self.set_active_tab_from_group(page, true, cx);
+            self.opened_by_search = (!from.is_devices_page())
+                .then_some(super::search::OpenedBySearch { from, page, step });
+        } else {
+            self.opened_by_search = opened;
         }
+    }
+
+    /// Shows the page before again and takes the opened one out of the Back and Forward history.
+    fn leave_page_opened_by_search(
+        &mut self,
+        opened: super::search::OpenedBySearch,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(before) = self.page_history_index.checked_sub(1)
+            && self.page_history.get(before) == Some(&opened.from)
+            && self.page_history.get(self.page_history_index) == Some(&opened.page)
+        {
+            self.page_history.truncate(self.page_history_index);
+            self.page_history_index = before;
+        }
+        self.set_active_tab_from_group(opened.from, true, cx);
     }
 
     fn refresh_search(&mut self) {
@@ -1107,9 +1277,6 @@ impl SettingsStore {
             ghostex_settings_catalog::Platform::current(),
             |key| Some(self.string(key)),
         ));
-        // CDXC:Settings 2026-11-27: the Power User Flags of every page whose section is hidden
-        // (`power_user_flags_shown`) leave its rows and the search (search.rs `RowTier`).
-        hidden_keys.extend(self.hidden_power_user_flags());
         // CDXC:CefRuntime 2026-12-08: the rows that only matter with the built-in browser, while it
         // is uninstalled (tabs/general/web_runtime.rs `BUILT_IN_BROWSER_SETTING_KEYS`).
         if super::tabs::general::web_runtime::built_in_browser_removed() {
@@ -1165,12 +1332,28 @@ impl SettingsStore {
         // (Default Apps) flips a built-in extension that changes no hidden row key, so a cached
         // list kept its "is off" row until the query changed (Q1592: it goes away at once).
         self.hidden_search_hits = super::search_hits::hidden_search_hits(self);
+        let nothing_else = self.hidden_search_hits.is_empty()
+            && !self.tab_searches.values().any(TabSearch::has_matches)
+            && !self
+                .general_search
+                .sections
+                .values()
+                .any(SectionSearch::has_visible)
+            && !self
+                .hotkey_searches
+                .iter()
+                .any(|(_, _, search)| search.has_visible());
+        self.hidden_terminal_row = super::search_hits::hidden_terminal_row(self, nothing_else);
     }
 
     /// Cached `hotkey_section_searches` for the current query and built-in extension flags, so
     /// `rail_pages` never clones the hotkey catalog or rescans on every hover/scroll frame.
     pub(crate) fn cached_hotkey_searches(&self) -> &[(String, String, SectionSearch)] {
         &self.hotkey_searches
+    }
+
+    pub(crate) fn cached_hidden_terminal_row(&self) -> Option<&str> {
+        self.hidden_terminal_row.as_deref()
     }
 
     /// Cached hidden-extension search hits for the current query and flags.
@@ -1226,24 +1409,32 @@ impl SettingsStore {
 
     /// The Claude rows this computer has no use for (CDXC:Settings 2026-12-24 DECISION in
     /// server/src/agents/claude_rows_shown.rs): Use a 1-hour prompt cache on a subscription, and
-    /// Read live status while nothing runs Claude Terminal-based. gxserver's answer decides
-    /// ([`refresh_claude_rows`]); one that predates it hides neither. A changed row stays.
+    /// Read live status while nothing runs Claude Terminal-based, and Use agent hooks while
+    /// nothing runs Claude, Codex or OpenCode Terminal-based. gxserver's answer decides
+    /// ([`refresh_claude_rows`]); one that predates it hides neither. Until it is there the rows are
+    /// those of the last time, at first none, as most people have. A changed row stays.
     fn hidden_claude_rows(&self) -> Vec<&'static str> {
-        let Some(answer) = self.host_payload(CLAUDE_ROWS_PAYLOAD) else {
-            return Vec::new();
+        let answer = self.host_payload(CLAUDE_ROWS_PAYLOAD);
+        let no = |field: &str| match answer {
+            Some(answer) => answer.get(field).and_then(Value::as_bool) == Some(false),
+            None => self.skeleton_rows(&claude_rows_list(field), 0) == 0,
         };
-        let no = |field: &str| answer.get(field).and_then(Value::as_bool) == Some(false);
-        let claude_is_native = super::tabs::agents::model::session_mode_native(
-            &self.value("agentSessionMode"),
-            &self.value("agentAcpMode"),
-            "claude",
-        );
+        let (modes, acp_modes) = (self.value("agentSessionMode"), self.value("agentAcpMode"));
+        let native = |agent: &str| {
+            super::tabs::agents::model::session_mode_native(&modes, &acp_modes, agent)
+        };
         let mut keys = Vec::new();
         if no("paysByToken") && !self.is_modified("claudeOneHourPromptCache") {
             keys.push("claudeOneHourPromptCache");
         }
-        if claude_is_native && no("terminalChatOpen") && !self.is_modified("readAgentLiveStatus") {
+        if native("claude") && no("terminalChatOpen") && !self.is_modified("readAgentLiveStatus") {
             keys.push("readAgentLiveStatus");
+        }
+        if ["claude", "codex", "opencode"].into_iter().all(native)
+            && no("hookFreeTerminalChatOpen")
+            && !self.is_modified("useAgentHooks")
+        {
+            keys.push("useAgentHooks");
         }
         keys
     }
@@ -1257,6 +1448,10 @@ impl SettingsStore {
     /// A page a whole-feature built-in extension owns (Actions, Open In) leaves the rail and the
     /// search while that extension is off (`built_in_extensions::page_shown_with`).
     pub(crate) fn built_in_extension_allows_page(&self, tab: SettingsTabId) -> bool {
+        // Setting up a cloud box in Gx Air turns its extension on.
+        if self.request.air && tab == SettingsTabId::CloudBoxes {
+            return true;
+        }
         ghostex_settings_catalog::built_in_extensions::page_shown_with(tab.id(), |key| {
             Some(self.bool(key))
         })
@@ -1276,23 +1471,63 @@ impl SettingsStore {
         self.collab_component()["installed"] == true
     }
 
-    /// `resolveSettingsModalTabForVisibility`.
+    /// Whether anybody has said yet if Collab is installed.
+    pub(crate) fn collab_known(&self) -> bool {
+        self.host_payload(COLLAB_COMPONENT_PAYLOAD).is_some()
+    }
+
+    /// Collab was installed or removed since the app last heard of it, or it never had: whoever
+    /// asked for Shared Chats is led there, or to Extensions, by this window's first own answer.
+    /// Not by a later one, or installing Collab on Extensions would leave that page.
+    fn follow_collab(&mut self, cx: &mut Context<Self>) {
+        self.collab_read = true;
+        // The rail has Shared Chats from its first frame at the next start (page_listing.rs).
+        let list = super::page_listing::rail_list(SettingsTabId::Collab);
+        self.remember_rows(&list, usize::from(self.collab_installed()), cx);
+        if !std::mem::take(&mut self.collab_asked) {
+            return;
+        }
+        let tab = self.resolve_tab(SettingsTabId::Collab);
+        if tab != self.active_tab {
+            if let Some(open) = self.page_history.get_mut(self.page_history_index) {
+                *open = tab;
+            }
+            self.show_tab(tab, false, cx);
+        }
+    }
+
+    /// Where asking for page `tab` leads: itself, whether or not the rail lists it (one whose
+    /// extension is off offers to turn it on, off_page.rs), but Extensions for Shared Chats when
+    /// Collab isn't installed, and Chat for a page this kind of computer doesn't have.
     pub(crate) fn resolve_tab(&self, tab: SettingsTabId) -> SettingsTabId {
-        if tab == SettingsTabId::Collab && !self.collab_installed() {
+        if tab == SettingsTabId::Collab && self.collab_known() && !self.collab_installed() {
             return SettingsTabId::Extensions;
         }
-        if (tab == SettingsTabId::OsIntegration && !self.os_integration_visible())
-            || (tab == SettingsTabId::Connectors && !self.connectors_visible())
-            || !self.built_in_extension_allows_page(tab)
-        {
+        if !self.built_in_extension_allows_page(tab) && self.page_turned_off(tab).is_none() {
             SettingsTabId::Chat
         } else {
             tab
         }
     }
 
+    pub(crate) fn optional_page_left(&self) -> Option<SettingsTabId> {
+        self.optional_page_left.map(|(tab, _)| tab)
+    }
+
+    /// An optional page was left and nobody asked gxserver about it since; the caller does.
+    pub(crate) fn take_optional_page_read(&mut self) -> bool {
+        match &mut self.optional_page_left {
+            Some((_, asked)) if !*asked => {
+                *asked = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// `getInitialSettingsModalTab`: an explicit page wins; a plain Settings open returns to the
-    /// page remembered this app run, else the one saved in `settingsModalNavigation`.
+    /// page remembered this app run, else the one saved in `settingsModalNavigation`. Where it
+    /// leads is `resolve_tab`'s; a Devices page is found before (`SettingsOpenRequest::devices_page`).
     ///
     /// CDXC:Settings 2026-10-05 WHY:
     /// An open that names General (`initialTab: "settings"`, as `ghostex settings open <key>` sends for every General setting) or carries a General deep link (`initialSection`, the Sidebar Tags `createTag` action) used to read as a plain open and returned to the remembered page, so the prefilled search ran on Agents or Accounts and said "No settings on this page match your search" for rows that exist under General. Only an open that names no page returns to the remembered one.
@@ -1300,6 +1535,8 @@ impl SettingsStore {
     /// CDXC:Settings 2026-10-29 WHY (in model.rs): General is several pages now, so a General
     /// section deep link (`initialSection: "power"`, `"sidebarTags"` with `createTag`) opens the
     /// page that renders that section, whichever General page (or `settings`) the message named.
+    /// A Terminal section wins over any page named: Terminal colours was on Themes and Terminal
+    /// text on General (then Text & Fonts) until 2026-12-27, and links that name them still work.
     fn initial_tab(&self) -> SettingsTabId {
         let section_page = self
             .request
@@ -1313,14 +1550,15 @@ impl SettingsStore {
                     .map(|_| SettingsTabId::Sidebar)
             });
         if let Some(requested) = self.request.initial_tab {
-            let tab = match section_page {
-                Some(page) if requested.is_general_page() => page,
+            return match section_page {
+                Some(page) if requested.is_general_page() || page == SettingsTabId::Terminal => {
+                    page
+                }
                 _ => requested,
             };
-            return self.resolve_tab(tab);
         }
         if let Some(page) = section_page {
-            return self.resolve_tab(page);
+            return page;
         }
         let requested = self.request.requested_tab();
         let remembered = REMEMBERED_TAB.with(Cell::get).or_else(|| {
@@ -1329,11 +1567,9 @@ impl SettingsStore {
                 .and_then(Value::as_str)
                 .and_then(SettingsTabId::from_id)
         });
-        self.resolve_tab(
-            remembered
-                .filter(|tab| *tab != SettingsTabId::Remote)
-                .unwrap_or(requested),
-        )
+        // The page open last whose extension was turned off since is not asked for by anybody.
+        let remembered = remembered.filter(|tab| self.page_turned_off(*tab).is_none());
+        remembered.unwrap_or(requested)
     }
 
     /// The page last open in icon-rail group `tier` during this Settings window visit, if any.
@@ -1359,28 +1595,72 @@ impl SettingsStore {
         self.set_active_tab_inner(tab, start_at_top, cx);
     }
 
-    pub(crate) fn forward_remote(
-        &mut self,
-        tab: SettingsTabId,
-        section: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if tab != SettingsTabId::Remote || self.request.preview_state.is_some() {
-            return false;
+    /// Asks the app, which draws the Devices pages, for page `tab`, with the search
+    /// words it is narrowed to.
+    fn forward_devices_page(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {
+        let Some(section) = tab.devices_section() else {
+            return;
+        };
+        if self.request.preview_state.is_some() {
+            return;
         }
         self.persist_navigation(cx);
         self.post_message(
             serde_json::json!({
                 "type":"openRemoteGraph", "initialTab":"remote",
-                "initialSection":section, "initialSearchQuery":self.search_query,
+                "initialRemoteSection":section,
+                "initialSearchQuery":self.search_query,
             }),
             cx,
         );
-        true
     }
 
-    /// Hands the search words to Devices' page as they change. Unlike `forward_remote` it saves
-    /// no navigation: a save per keystroke came back after newer keystrokes and overwrote them.
+    /// Whether the app draws this store's Devices pages (every Settings window but a preview's).
+    fn app_draws_devices(&self) -> bool {
+        self.request.preview_state.is_none() && !self.request.drawn_by_app
+    }
+
+    /// The Devices page a search opens by itself: the only one it matches, or the open one while
+    /// nothing is searched or nothing matches; `None` when it matches several.
+    fn devices_landing(&self) -> Option<SettingsTabId> {
+        let open = if self.active_tab.is_devices_page() {
+            self.active_tab
+        } else {
+            SettingsTabId::Remote
+        };
+        match super::tabs::remote::search_pages(self).as_deref() {
+            None | Some([]) => Some(open),
+            Some([only]) => Some(*only),
+            Some(_) => None,
+        }
+    }
+
+    /// Whether Devices shows a search's results from several of its pages, so none is selected.
+    pub(crate) fn devices_results(&self) -> bool {
+        self.devices_results && self.is_searching()
+    }
+
+    /// The app shows Devices on `page`, or on what the search words match when it names none.
+    pub(crate) fn show_devices_quietly(
+        &mut self,
+        page: Option<SettingsTabId>,
+        cx: &mut Context<Self>,
+    ) {
+        let page = page.or_else(|| self.devices_landing());
+        let tab = page.unwrap_or(if self.active_tab.is_devices_page() {
+            self.active_tab
+        } else {
+            SettingsTabId::Remote
+        });
+        self.quiet_switch = true;
+        self.set_active_tab_inner(tab, false, cx);
+        self.quiet_switch = false;
+        self.devices_results = page.is_none();
+    }
+
+    /// Hands the search words to the Devices pages as they change; without words, the open page is
+    /// shown whole again. Unlike `forward_devices_page` it saves no navigation: a save per
+    /// keystroke came back after newer keystrokes and overwrote them.
     pub(crate) fn forward_devices_search(&mut self, cx: &mut Context<Self>) {
         if self.request.preview_state.is_some() {
             return;
@@ -1388,18 +1668,13 @@ impl SettingsStore {
         self.post_message(
             serde_json::json!({
                 "type":"openRemoteGraph", "initialTab":"remote",
+                "initialRemoteSection":(!self.is_searching())
+                    .then(|| self.active_tab.devices_section())
+                    .flatten(),
                 "initialSearchQuery":self.search_query,
             }),
             cx,
         );
-    }
-
-    /// Shows `tab` without telling the app: the app already opened Devices' page on what was
-    /// asked.
-    pub(crate) fn show_tab_quietly(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {
-        self.quiet_switch = true;
-        self.set_active_tab_inner(tab, false, cx);
-        self.quiet_switch = false;
     }
 
     fn set_active_tab_inner(
@@ -1408,15 +1683,13 @@ impl SettingsStore {
         start_at_top: bool,
         cx: &mut Context<Self>,
     ) {
-        // Devices' page belongs to the app, which opens it on its overview.
+        // The Devices pages belong to the app, which draws the one asked for.
         if !self.quiet_switch {
-            self.forward_remote(tab, None, cx);
+            self.forward_devices_page(tab, cx);
         }
-        let tab = self.resolve_tab(tab);
-        // The other setup's preview lasts while the Themes page shows it.
-        if tab != SettingsTabId::Theme {
-            self.end_setup_preview(cx);
-        }
+        self.devices_results = false;
+        let asked = tab;
+        let tab = self.resolve_tab(asked);
         if self.page_history.get(self.page_history_index) != Some(&tab) {
             self.page_history.truncate(self.page_history_index + 1);
             self.page_history.push(tab);
@@ -1425,6 +1698,7 @@ impl SettingsStore {
             self.page_history_index = self.page_history.len() - 1;
         }
         self.show_tab(tab, start_at_top, cx);
+        self.collab_asked = asked == SettingsTabId::Collab && !self.collab_read;
     }
 
     /// CDXC:Settings 2026-09-28 DECISION:
@@ -1440,15 +1714,13 @@ impl SettingsStore {
                 (false, index) => index + 1,
             };
             let tab = self.page_history[index];
-            let hidden = (tab == SettingsTabId::OsIntegration && !self.os_integration_visible())
-                || (tab == SettingsTabId::Connectors && !self.connectors_visible())
-                || (tab == SettingsTabId::WindowLayout
-                    && !self.power_user_flags_shown(SettingsTabId::WindowLayout))
-                || !self.built_in_extension_allows_page(tab);
+            let hidden = !self.built_in_extension_allows_page(tab);
             if tab != self.active_tab && !hidden {
                 self.page_history_index = index;
                 self.set_search_query(String::new(), cx);
+                self.devices_results = false;
                 self.show_tab(tab, false, cx);
+                self.forward_devices_page(tab, cx);
                 return;
             }
         }
@@ -1456,8 +1728,15 @@ impl SettingsStore {
 
     fn show_tab(&mut self, tab: SettingsTabId, start_at_top: bool, cx: &mut Context<Self>) {
         let prev = self.active_tab;
+        self.collab_asked = false;
         self.remember_active_scroll();
         if prev != tab {
+            if super::page_listing::asks_gxserver(prev) {
+                self.optional_page_left = Some((prev, false));
+            }
+            // The other setup's preview lasts while the page that shows it (Themes, or Terminal's
+            // Colors) stays open.
+            self.end_setup_preview(cx);
             // Re-arm scroll restoration for both the page being unmounted and the incoming page:
             // GPUI drops an unmounted scroll element's live offset, so returning to a page within
             // the same Settings window must run `take_scroll_restore` again.
@@ -1479,7 +1758,13 @@ impl SettingsStore {
             }
         }
         self.group_last_tab.insert(tab.tier(), tab);
-        REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
+        if !self.request.leaves_no_memory() {
+            REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
+        }
+        if self.active_tab != tab {
+            // Its list of changes would be an old one by the time the page comes back.
+            self.follow_question = None;
+        }
         self.active_tab = tab;
         self.schedule_navigation_persist(cx);
         self.notify_content(cx);
@@ -1519,14 +1804,16 @@ impl SettingsStore {
         section: &str,
         cx: &mut Context<Self>,
     ) {
-        // Devices' sections are the tabs of the app's page: show Devices, then the app opens
-        // the section's tab (after the overview the switch asked for).
-        if tab == SettingsTabId::Remote && self.request.preview_state.is_none() {
-            if self.active_tab != tab {
-                self.set_active_tab(tab, cx);
-            }
-            self.forward_remote(tab, Some(section), cx);
-            cx.notify();
+        // Devices' sections are its pages.
+        if tab.is_devices_page() && self.app_draws_devices() {
+            self.set_active_tab(SettingsTabId::devices_page_of(section).unwrap_or(tab), cx);
+            return;
+        }
+        // Hotkeys shows one category at a time, from the page's top; a search shows every match.
+        if tab == SettingsTabId::Hotkeys && !self.is_searching() && self.is_hotkey_category(section)
+        {
+            self.show_hotkey_category(section, cx);
+            self.set_active_tab(tab, cx);
             return;
         }
         let tracker = self.tracker(tab);
@@ -1606,49 +1893,44 @@ impl SettingsStore {
         }));
     }
 
-    /// Whether Experience is on Advanced, which shows every page's Power User Flags.
-    pub(crate) fn power_user_flags_on(&self) -> bool {
-        ghostex_settings_catalog::power_user_flags::level_is_advanced(&|key| self.value(key))
-    }
-
-    /// Whether page `tab` shows its Power User Flags section: on Experience > Advanced, or while
-    /// one of its flags this platform shows differs from its default (CDXC:Settings 2026-12-05 in
-    /// the settings catalog's power_user_flags.rs).
+    /// Whether page `tab` shows its Power User Flags section (the settings catalog's
+    /// power_user_flags.rs): it has a flag this platform shows.
     pub(crate) fn power_user_flags_shown(&self, tab: SettingsTabId) -> bool {
         ghostex_settings_catalog::power_user_flags::page_shown(
             tab.id(),
-            self.power_user_flags_on(),
             ghostex_settings_catalog::Platform::current(),
-            &|key| self.is_modified(key),
             &|key| Some(self.string(key)),
         )
     }
 
-    /// The flags of the pages whose Power User Flags section is hidden, without the ones a running
-    /// search finds anyway (`power_user_flags::found_by_search`).
-    pub(crate) fn hidden_power_user_flags(&self) -> Vec<&'static str> {
-        let mut hidden = ghostex_settings_catalog::power_user_flags::hidden_keys(
-            self.power_user_flags_on(),
-            ghostex_settings_catalog::Platform::current(),
-            &|key| self.is_modified(key),
-            &|key| Some(self.string(key)),
-        );
-        if self.is_searching() {
-            hidden.retain(|key| !ghostex_settings_catalog::power_user_flags::found_by_search(key));
+    /// The category Settings > Hotkeys shows while nothing is searched: Most used, or a section of
+    /// `HOTKEY_SETTINGS_SECTIONS` that has hotkeys now.
+    pub(crate) fn hotkey_category(&self) -> &str {
+        if self.is_hotkey_category(&self.hotkey_category) {
+            &self.hotkey_category
+        } else {
+            super::rail::MOST_USED_HOTKEYS
         }
-        hidden
     }
 
-    /// Whether the rail lists Window & Layout: while it shows its Power User Flags, or while a
-    /// search finds one of its rows (rail.rs has the DECISION).
-    pub(crate) fn window_layout_listed(&self) -> bool {
-        self.power_user_flags_shown(SettingsTabId::WindowLayout)
-            || (self.is_searching()
-                && ghostex_settings_catalog::power_user_flags::keys_of(
-                    SettingsTabId::WindowLayout.id(),
-                )
+    fn is_hotkey_category(&self, id: &str) -> bool {
+        id == super::rail::MOST_USED_HOTKEYS
+            || self
+                .cached_hotkey_searches()
                 .iter()
-                .any(|key| self.general_search.setting_visible("windowLayout", key)))
+                .any(|(section, _, _)| section == id)
+    }
+
+    /// Opens Settings > Hotkeys on `category`, at its top.
+    pub(crate) fn show_hotkey_category(&mut self, category: &str, cx: &mut Context<Self>) {
+        self.hotkey_category = category.to_string();
+        let tab = SettingsTabId::Hotkeys;
+        self.scroll_handle(tab)
+            .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        // Each category starts at its top, so the page's remembered position means nothing.
+        self.take_scroll_restore(tab);
+        self.tracker(tab).borrow_mut().restoring = None;
+        self.notify_content(cx);
     }
 
     /// Whether page `tab`'s Advanced fold (a General page's, Autopilot's or Cloud Boxes') is open.
@@ -1716,7 +1998,103 @@ impl SettingsStore {
         if !self.dismissed_row_cards.is_empty() {
             state["dismissedRowCards"] = json!(self.dismissed_row_cards);
         }
+        if self.cloud_services_on.is_some() {
+            state["cloudServices"] = json!({
+                "on": self.cloud_services_on,
+            });
+        }
+        if let Some(icon) = super::computer_title::icon_to_keep(&stored) {
+            state["computerIcon"] = json!(icon);
+        }
+        let mut rows = stored["listRows"].as_object().cloned().unwrap_or_default();
+        REMEMBERED_ROWS.with_borrow(|new| {
+            rows.extend(new.iter().map(|(list, rows)| (list.clone(), json!(rows))));
+        });
+        if !rows.is_empty() {
+            state["listRows"] = Value::Object(rows);
+        }
         state
+    }
+
+    /// How many rows `list` had when it was drawn last (`listRows` in `settingsModalNavigation`), so
+    /// its skeleton is as long on the first visit after a start (fields/steady.rs).
+    pub(crate) fn known_rows(&self, list: &str) -> Option<usize> {
+        let new = REMEMBERED_ROWS.with_borrow(|new| new.get(list).copied());
+        new.or_else(|| {
+            let rows = self.value("settingsModalNavigation")["listRows"][list].as_u64()?;
+            usize::try_from(rows).ok()
+        })
+    }
+
+    /// How many rows the skeleton of `list` gets: as many as the list had the last time, else
+    /// `guess`. At most [`MAX_SKELETON_ROWS`]: more than fits is never seen.
+    pub(crate) fn skeleton_rows(&self, list: &str, guess: usize) -> usize {
+        let rows = self.known_rows(list).unwrap_or(guess);
+        rows.min(MAX_SKELETON_ROWS)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remembered_lists(&self) -> Vec<String> {
+        REMEMBERED_ROWS.with_borrow(|new| new.keys().cloned().collect())
+    }
+
+    /// `list` has this many rows by this visit's own answer. Only the number is kept. `list` names
+    /// the page and the list, such as `accounts/list`; one of a picked computer isn't kept.
+    pub(crate) fn remember_rows(&mut self, list: &str, rows: usize, cx: &mut Context<Self>) {
+        let rows = rows.min(MAX_SKELETON_ROWS);
+        if self.known_rows(list) == Some(rows) {
+            return;
+        }
+        REMEMBERED_ROWS.with_borrow_mut(|new| new.insert(list.to_string(), rows));
+        self.schedule_navigation_persist(cx);
+    }
+
+    /// Keeps what the app was told about a page nobody opened yet, only where nothing is known: what
+    /// a visit remembered is newer or knows more. Gives the `settingsModalNavigation` to save.
+    pub(crate) fn keep_first_shape(&self, shape: FirstShape) -> Option<Value> {
+        let saved = self.value("settingsModalNavigation");
+        let mut memory = saved.as_object()?.clone();
+        let mut lists = saved["listRows"].as_object().cloned().unwrap_or_default();
+        let unknown = shape.rows.into_iter();
+        let unknown = unknown.filter(|(list, _)| self.known_rows(list).is_none());
+        let new: Vec<(String, usize)> = unknown
+            .map(|(list, rows)| (list, rows.min(MAX_SKELETON_ROWS)))
+            .collect();
+        let services_on = shape
+            .services_on
+            .filter(|_| self.cloud_services_on.is_none());
+        if new.is_empty() && services_on.is_none() {
+            return None;
+        }
+        lists.extend(new.iter().map(|(list, rows)| (list.clone(), json!(rows))));
+        memory.insert("listRows".to_string(), Value::Object(lists));
+        if let Some(on) = services_on {
+            memory.insert("cloudServices".to_string(), json!({ "on": on }));
+        }
+        REMEMBERED_ROWS.with_borrow_mut(|known| known.extend(new));
+        Some(Value::Object(memory))
+    }
+
+    /// Saves the numbers of rows alone. The host adds them to the memory as it is saved by then:
+    /// this store's copy can be old, since the open pages aren't told of a save that changes only
+    /// the memory (modals/settings_save.rs).
+    fn save_list_rows(&mut self, cx: &mut Context<Self>) {
+        let memory = self.value("settingsModalNavigation");
+        let rows: Map<String, Value> = REMEMBERED_ROWS.with_borrow(|known| {
+            let saved = &memory["listRows"];
+            let new = known
+                .iter()
+                .filter(|(list, rows)| saved[list.as_str()] != **rows);
+            new.map(|(list, rows)| (list.clone(), json!(rows)))
+                .collect()
+        });
+        if rows.is_empty() {
+            return;
+        }
+        let memory = with_list_rows(&memory, &rows);
+        self.settings.set("settingsModalNavigation", memory);
+        self.setup_view_cache.borrow_mut().take();
+        (self.host)(SettingsModalCommand::SaveListRows(rows), cx);
     }
 
     /// `persistSettingsModalNavigation`: posts the debounced edit and the page/scroll memory when
@@ -1725,7 +2103,14 @@ impl SettingsStore {
         self.navigation_task = None;
         self.pending_patch_task = None;
         let pending = self.pending_patch.take();
-        let next = self.navigation_state();
+        // The page the app draws for Devices saves its edits and how many rows it has, never where
+        // Settings reopens.
+        let next = if self.request.leaves_no_memory() {
+            self.save_list_rows(cx);
+            self.value("settingsModalNavigation")
+        } else {
+            self.navigation_state()
+        };
         let navigation_changed = self.value("settingsModalNavigation") != next;
         if pending.is_none() && !navigation_changed {
             return;
@@ -1762,6 +2147,27 @@ impl SettingsStore {
         }
         self.extensions_tab = id.to_string();
         self.persist_navigation(cx);
+        self.notify_content(cx);
+    }
+
+    /// The cloud services the last visit found set up; `None` before the first one.
+    pub(crate) fn cloud_services_on(&self) -> Option<&[String]> {
+        self.cloud_services_on.as_deref()
+    }
+
+    pub(crate) fn set_cloud_services_on(&mut self, on: &[&str], cx: &mut Context<Self>) {
+        self.cloud_services_on = Some(on.iter().map(|id| id.to_string()).collect());
+        self.persist_navigation(cx);
+    }
+
+    /// The fold of the other services as the user left it since Settings opened; `None` until they
+    /// touch it.
+    pub(crate) fn cloud_services_open(&self) -> Option<bool> {
+        self.cloud_services_open
+    }
+
+    pub(crate) fn set_cloud_services_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.cloud_services_open = Some(open);
         self.notify_content(cx);
     }
 
@@ -1851,6 +2257,15 @@ impl SettingsStore {
     /// The app's handler of this modal's commands, which outlives the modal window.
     pub(crate) fn host(&self) -> SettingsModalHost {
         self.host.clone()
+    }
+
+    /// The window is gone, however it was closed: no page is seen any more.
+    pub(crate) fn window_gone(&mut self) {
+        self.closed = true;
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed
     }
 
     /// `closeSettingsModal`: saves the navigation and any pending edit, then tells the host.
@@ -2005,6 +2420,41 @@ pub(crate) fn store_host_message(store: &Entity<SettingsStore>, message: Value, 
     host(SettingsModalCommand::HostMessage(message), cx);
 }
 
+/// The name the window's own answers are kept under while the app runs (fields/steady.rs).
+const ANSWERS: &str = "window";
+
+/// The app's list of updates (app/updates/), as Settings > Updates and the rail's count read it.
+const UPDATES_PAYLOAD: &str = "updatesState";
+
+/// Keeps the app's latest list of updates for the first frame of the next Settings window.
+pub(crate) fn keep_updates(list: &Value) {
+    super::fields::keep_answer(ANSWERS, None, UPDATES_PAYLOAD, list.clone());
+}
+
+/// Keeps what the app asked before Settings was ever opened: Collab's component and the pages in
+/// use (page_listing.rs), so the first window's rail is complete too.
+pub(crate) fn keep_rail_answers(components: Option<&Value>, pages_in_use: Option<Value>) {
+    if let Some(item) = components.and_then(collab_payload)
+        && super::fields::last_answer::<Value>(ANSWERS, None, COLLAB_COMPONENT_PAYLOAD).is_none()
+    {
+        super::fields::keep_answer(ANSWERS, None, COLLAB_COMPONENT_PAYLOAD, item);
+    }
+    if let Some(answer) = pages_in_use {
+        super::page_listing::keep_pages_in_use(answer);
+    }
+}
+
+/// Collab's component in a `/api/extensionComponents` list, as the payload the store reads.
+fn collab_payload(answer: &Value) -> Option<Value> {
+    let mut item = answer["components"]
+        .as_array()?
+        .iter()
+        .find(|component| component["name"] == "collab")?
+        .clone();
+    item["type"] = Value::String(COLLAB_COMPONENT_PAYLOAD.to_string());
+    Some(item)
+}
+
 /// The host payload kind [`refresh_collab_component`] keeps Collab's component under.
 pub(crate) const COLLAB_COMPONENT_PAYLOAD: &str = "collabComponent";
 
@@ -2021,17 +2471,10 @@ pub(crate) fn refresh_collab_component(store: &Entity<SettingsStore>, cx: &mut A
         serde_json::json!({ "op": "list" }),
         Duration::from_secs(10),
         move |result, cx| {
-            let Some(mut item) = result.ok().and_then(|answer| {
-                answer["components"].as_array().and_then(|components| {
-                    components
-                        .iter()
-                        .find(|component| component["name"] == "collab")
-                        .cloned()
-                })
-            }) else {
+            let Some(item) = result.ok().as_ref().and_then(collab_payload) else {
                 return;
             };
-            item["type"] = Value::String(COLLAB_COMPONENT_PAYLOAD.to_string());
+            super::fields::keep_answer(ANSWERS, None, COLLAB_COMPONENT_PAYLOAD, item.clone());
             let _ = weak.update(cx, |store, cx| store.receive_host_payload(item, cx));
         },
         cx,
@@ -2040,6 +2483,17 @@ pub(crate) fn refresh_collab_component(store: &Entity<SettingsStore>, cx: &mut A
 
 /// The host payload kind [`refresh_claude_rows`] keeps its answer under.
 const CLAUDE_ROWS_PAYLOAD: &str = "claudeRows";
+/// What decides there about a row each (`hidden_claude_rows`).
+const CLAUDE_ROWS_FIELDS: [&str; 3] = [
+    "paysByToken",
+    "terminalChatOpen",
+    "hookFreeTerminalChatOpen",
+];
+
+/// The list whose one row `field` decides about, for `remember_rows`.
+fn claude_rows_list(field: &str) -> String {
+    format!("claudeRows/{field}")
+}
 
 /// Asks this computer's gxserver which Claude rows matter here (`hidden_claude_rows`).
 fn refresh_claude_rows(store: &Entity<SettingsStore>, cx: &mut App) {
@@ -2063,6 +2517,15 @@ fn refresh_claude_rows(store: &Entity<SettingsStore>, cx: &mut App) {
     );
 }
 
+/// `saved`, the `settingsModalNavigation` of the settings, with these numbers of rows in it.
+pub(crate) fn with_list_rows(saved: &Value, rows: &Map<String, Value>) -> Value {
+    let mut memory = saved.as_object().cloned().unwrap_or_default();
+    let mut lists = saved["listRows"].as_object().cloned().unwrap_or_default();
+    lists.extend(rows.clone());
+    memory.insert("listRows".to_string(), Value::Object(lists));
+    Value::Object(memory)
+}
+
 /// Creates the store entity.
 pub(crate) fn new_settings_store(
     host: SettingsModalHost,
@@ -2084,7 +2547,278 @@ pub(crate) fn new_settings_store(
     // The rail lists Settings > Shared Chats only while Collab is installed.
     refresh_collab_component(&store, cx);
     refresh_claude_rows(&store, cx);
+    super::page_listing::refresh_pages_in_use(&store, cx);
     // The rows' "From <primary>" line (fields/primary_line.rs).
     super::fields::primary_line::refresh_followed_settings(&store, cx);
+    super::tabs::security::check_log_early(&store, cx);
     store
+}
+
+// `test` on its own line: tooling/i18n/extract-strings.mjs takes no words from there on.
+#[cfg(test)]
+#[cfg(feature = "modal-demo-snapshot")]
+mod tests {
+    use super::super::super::native_modal_kit::ModalPalette;
+    use super::*;
+    use ghostex_i18n::Language;
+
+    fn opened_on_shared_chats(cx: &mut gpui::TestAppContext) -> Entity<SettingsStore> {
+        cx.new(|_| {
+            SettingsStore::new(
+                Rc::new(|_, _| {}),
+                SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                SettingsOpenRequest {
+                    initial_tab: Some(SettingsTabId::Collab),
+                    ..Default::default()
+                },
+                Value::Null,
+                OpenFormMemory::from_stored(&Value::Null),
+            )
+        })
+    }
+
+    fn says(store: &Entity<SettingsStore>, installed: bool, cx: &mut gpui::TestAppContext) {
+        let answer = json!({ "type": COLLAB_COMPONENT_PAYLOAD, "installed": installed });
+        store.update(cx, |store, cx| store.receive_host_payload(answer, cx));
+    }
+
+    fn page(store: &Entity<SettingsStore>, cx: &mut gpui::TestAppContext) -> SettingsTabId {
+        store.read_with(cx, |store, _| store.active_tab())
+    }
+
+    /// `ghostex settings open --tab collab`.
+    #[gpui::test]
+    fn a_link_to_shared_chats_opens_it_where_collab_is_installed(cx: &mut gpui::TestAppContext) {
+        super::super::fields::forget_answers();
+        // The app hasn't heard of Collab yet.
+        let store = opened_on_shared_chats(cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Collab);
+        assert!(store.read_with(cx, |store, _| store.page_listed(SettingsTabId::Collab)));
+        says(&store, true, cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Collab);
+
+        let kept = |installed: bool| json!({ "components": [{ "name": "collab", "installed": installed }] });
+        keep_rail_answers(Some(&kept(true)), None);
+        assert_eq!(page(&opened_on_shared_chats(cx), cx), SettingsTabId::Collab);
+
+        // It was installed since the app last heard: this window's own answer leads there.
+        super::super::fields::forget_answers();
+        keep_rail_answers(Some(&kept(false)), None);
+        let store = opened_on_shared_chats(cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Extensions);
+        says(&store, true, cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Collab);
+    }
+
+    #[gpui::test]
+    fn without_collab_a_link_to_shared_chats_leads_to_extensions(cx: &mut gpui::TestAppContext) {
+        super::super::fields::forget_answers();
+        let store = opened_on_shared_chats(cx);
+        says(&store, false, cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Extensions);
+        // Installing it there doesn't leave the page.
+        says(&store, true, cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Extensions);
+
+        // Nor does an answer that comes after another page was opened.
+        let store = opened_on_shared_chats(cx);
+        store.update(cx, |store, cx| {
+            store.set_active_tab(SettingsTabId::Chat, cx)
+        });
+        says(&store, false, cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Chat);
+    }
+
+    #[gpui::test]
+    fn a_notice_uses_the_translation_there_is(cx: &mut gpui::TestAppContext) {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let seen = told.clone();
+        let host: SettingsModalHost = Rc::new(move |command, _| {
+            if let SettingsModalCommand::Toast {
+                title, description, ..
+            } = command
+            {
+                seen.borrow_mut().push((title, description));
+            }
+        });
+        let store = cx.new(|_| {
+            SettingsStore::new(
+                host,
+                SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                SettingsOpenRequest::default(),
+                Value::Null,
+                OpenFormMemory::from_stored(&Value::Null),
+            )
+        });
+        let mut lines = Map::new();
+        for (english, german) in [
+            ("Not saved", "Nicht gespeichert"),
+            ("Try again.", "Versuchen Sie es erneut."),
+        ] {
+            lines.insert(ghostex_i18n::string_key(english), json!(german));
+        }
+        let lines = Value::Object(lines).to_string();
+        ghostex_i18n::install_table(Language::German, "test", &lines).expect("a readable file");
+
+        // The language is one for the whole program, and another test can set it back meanwhile.
+        let told = loop {
+            ghostex_i18n::set_language(Language::German);
+            store.update(cx, |store, cx| {
+                store.toast("error", "Not saved", "Try again.", cx);
+                store.toast("error", "shop stopped", "The disk is full.", cx);
+            });
+            let told = std::mem::take(&mut *told.borrow_mut());
+            if ghostex_i18n::set_language(Language::English) {
+                break told;
+            }
+        };
+        let words = |title: &str, text: &str| (title.to_string(), text.to_string());
+        assert_eq!(
+            told,
+            [
+                words("Nicht gespeichert", "Versuchen Sie es erneut."),
+                words("shop stopped", "The disk is full."),
+            ]
+        );
+    }
+
+    /// AgentBox is never in what the app asks ahead, so somebody who has it would lose it.
+    #[gpui::test]
+    fn what_a_visit_remembered_stays_when_the_page_is_asked_ahead(cx: &mut gpui::TestAppContext) {
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+        let opened = |memory: Value, cx: &mut gpui::TestAppContext| {
+            let host: SettingsModalHost = Rc::new(|_, _| {});
+            cx.new(|_| {
+                SettingsStore::new(
+                    host,
+                    SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                    SettingsOpenRequest::default(),
+                    json!({ "hud": { "settings": { "settingsModalNavigation": memory } } }),
+                    OpenFormMemory::from_stored(&Value::Null),
+                )
+            })
+        };
+        let shape = || FirstShape {
+            rows: vec![
+                ("cloudBoxes/awake".to_string(), 2),
+                ("cloudBoxes/asleep".to_string(), 1),
+            ],
+            services_on: Some(vec!["instabox".to_string()]),
+        };
+        let on = json!({ "on": ["agentbox", "instabox"] });
+        let visited = json!({
+            "activeTab": "chat", "cloudServices": on, "listRows": { "cloudBoxes/awake": 5 },
+        });
+        let store = opened(visited, cx);
+        let saved = store
+            .read_with(cx, |store, _| store.keep_first_shape(shape()))
+            .expect("one count was unknown");
+        let lists = json!({ "cloudBoxes/awake": 5, "cloudBoxes/asleep": 1 });
+        assert_eq!(saved["cloudServices"], on);
+        assert_eq!(saved["listRows"], lists);
+        assert_eq!(saved["activeTab"], "chat");
+
+        let store = opened(saved, cx);
+        let again = store.read_with(cx, |store, _| store.keep_first_shape(shape()));
+        assert_eq!(again, None, "everything is known");
+
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+        let store = opened(json!({ "activeTab": "chat" }), cx);
+        let saved = store.read_with(cx, |store, _| store.keep_first_shape(shape()));
+        let saved = saved.expect("nothing was known");
+        assert_eq!(saved["cloudServices"], json!({ "on": ["instabox"] }));
+        assert_eq!(saved["listRows"]["cloudBoxes/awake"], 2);
+    }
+
+    /// The Devices pages' own store isn't told where the Settings window went meanwhile.
+    #[gpui::test]
+    fn the_devices_pages_save_their_rows_but_not_where_settings_reopens(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let seen = told.clone();
+        let host: SettingsModalHost = Rc::new(move |command, _| match command {
+            SettingsModalCommand::SaveListRows(rows) => seen.borrow_mut().push(rows),
+            SettingsModalCommand::SavePatch { patch, .. } => panic!("{patch:?} is saved"),
+            _ => {}
+        });
+        let memory = json!({ "activeTab": "chat", "listRows": { "devices/phones": 1 } });
+        let request = SettingsOpenRequest {
+            drawn_by_app: true,
+            ..Default::default()
+        };
+        let store = cx.new(|_| {
+            SettingsStore::new(
+                host,
+                SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                request,
+                json!({ "hud": { "settings": { "settingsModalNavigation": memory } } }),
+                OpenFormMemory::from_stored(&Value::Null),
+            )
+        });
+        // What is saved already, a new number, and the same again.
+        for rows in [1, 2, 2] {
+            store.update(cx, |store, cx| {
+                store.remember_rows("devices/phones", rows, cx);
+                store.schedule_navigation_persist(cx);
+            });
+            cx.executor().advance_clock(NAVIGATION_SCROLL_DEBOUNCE);
+            cx.run_until_parked();
+        }
+        let told = told.take();
+        assert_eq!(told.len(), 1);
+        assert_eq!(json!(told[0]), json!({ "devices/phones": 2 }));
+
+        let saved = json!({
+            "activeTab": "accounts", "listRows": { "devices/phones": 1, "accounts/claude": 3 },
+        });
+        assert_eq!(
+            with_list_rows(&saved, &told[0]),
+            json!({
+                "activeTab": "accounts", "listRows": { "devices/phones": 2, "accounts/claude": 3 },
+            })
+        );
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+    }
+
+    /// They are drawn from the first frame as the last answer left them, not all and then fewer.
+    #[gpui::test]
+    fn the_claude_rows_begin_as_the_last_answer_left_them(cx: &mut gpui::TestAppContext) {
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+        let opened = |cx: &mut gpui::TestAppContext| {
+            let host: SettingsModalHost = Rc::new(|_, _| {});
+            let store = cx.new(|_| {
+                SettingsStore::new(
+                    host,
+                    SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                    SettingsOpenRequest::default(),
+                    Value::Null,
+                    OpenFormMemory::from_stored(&Value::Null),
+                )
+            });
+            store.update(cx, |store, cx| {
+                store.update_setting("agentSessionMode", json!({ "claude": "non-cli" }), cx);
+            });
+            store
+        };
+        let hidden = |store: &Entity<SettingsStore>, cx: &gpui::TestAppContext| {
+            store.read_with(cx, |store, _| store.hidden_claude_rows())
+        };
+        let first = opened(cx);
+        assert_eq!(
+            hidden(&first, cx),
+            ["claudeOneHourPromptCache", "readAgentLiveStatus"]
+        );
+        first.update(cx, |store, cx| {
+            let answer = json!({
+                "type": CLAUDE_ROWS_PAYLOAD, "paysByToken": true, "terminalChatOpen": false,
+            });
+            store.receive_host_payload(answer, cx);
+        });
+        assert_eq!(hidden(&first, cx), ["readAgentLiveStatus"]);
+        let next = opened(cx);
+        assert_eq!(hidden(&next, cx), ["readAgentLiveStatus"]);
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+    }
 }

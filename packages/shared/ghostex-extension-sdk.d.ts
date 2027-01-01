@@ -1,6 +1,8 @@
 export type GhostexExtensionPlacement = 'view' | 'popup' | 'modal';
 
 export interface GhostexSessionDetails {
+  /** Session reference (`<projectId>:<sessionId>`), matching `sessions()`. */
+  session?: string;
   title?: string;
   alias?: string;
   sessionId?: string;
@@ -22,8 +24,14 @@ export interface GhostexSessionDetails {
   lastActive?: string;
 }
 
+/**
+ * A page that fills the sidebar gets only what the user allowed: `activeSession` with
+ * `sessions.read`, `activeSpaceId` with `spaces.read`, `project` with `projects.read`, all of this
+ * computer. `startSession` and `worktree` are always empty there.
+ */
 export interface GhostexExtensionContext {
   activeSession?: GhostexSessionDetails;
+  activeSpaceId?: string | null;
   startSession?: GhostexSessionDetails;
   project: { name: string; path?: string };
   worktree: { isWorktree: boolean; branch?: string };
@@ -49,7 +57,8 @@ export interface GhostexExecOptions {
 export interface GhostexExecResult extends GhostexCliResult {}
 
 export interface GhostexBridgeError extends Error {
-  code: 'invalidRequest' | 'notFound' | 'permissionDenied' | 'operationFailed';
+  /** `forbidden`: a sidebar page's call the user hasn't allowed; `permissionDenied` is the same for `cli` and `exec`. */
+  code: 'invalidRequest' | 'notFound' | 'forbidden' | 'permissionDenied' | 'operationFailed';
   permission?:
     | 'exec'
     | 'cli'
@@ -58,7 +67,11 @@ export interface GhostexBridgeError extends Error {
     | 'clipboard'
     | 'projects.read'
     | 'sessions.read'
+    | 'spaces.read'
+    | 'inbox.read'
     | 'sessions.open'
+    | 'sessions.manage'
+    | 'usage.read'
     | 'agents.start'
     | 'agents.message'
     | 'sessions.message'
@@ -105,7 +118,14 @@ export interface GhostexExtensionApi {
   };
   /** This computer's projects (needs `projects.read`). */
   projects(): Promise<
-    Array<{ projectId: string; title: string; path: string; isPinned: boolean; isFavorite: boolean }>
+    Array<{
+      projectId: string;
+      title: string;
+      path: string;
+      isPinned: boolean;
+      isFavorite: boolean;
+      isBot: boolean;
+    }>
   >;
   /** This computer's sessions, of one project when given (needs `sessions.read`). */
   sessions(project?: string): Promise<
@@ -117,13 +137,15 @@ export interface GhostexExtensionApi {
       agent: string;
       activity: string;
       lifecycleState?: string;
-      /** A running session holds a question card only the user can answer. */
+      /** A running session holds a question card only the user can answer. An app's request for permission is `awaitingApproval`. */
       awaitingAnswer?: boolean;
       /** How many questions wait on the user: asks, question forms and pages. Independent of `awaitingAnswer`. */
       pendingQuestionCount?: number;
-      /** The session is stuck on a permission prompt or an approval. */
+      /** The session asks for the user's permission: a permission prompt, an approval, an app's request, or a step Autopilot held. */
       awaitingApproval?: boolean;
       lastActiveAt: string;
+      isPinned?: boolean;
+      isParked?: boolean;
       /** The session it was forked from, when it is a fork. */
       forkedFrom?: string | null;
       /** `coordinator`, `thread` (a coordinator's thread) or `session` (every other one). Ghostex 11.8 and newer. */
@@ -132,9 +154,59 @@ export interface GhostexExtensionApi {
       coordinator?: string | null;
     }>
   >;
-  /** `sessions` and `projects` changed (with the read permission), the `panel` changed, or an `action` was tapped. */
+  /** This computer's Spaces (needs `spaces.read`). */
+  spaces(): Promise<{
+    enabled: boolean;
+    activeSpaceId: string | null;
+    spaces: Array<{
+      id: string;
+      name: string;
+      icon?: string | null;
+      color?: string | null;
+      projectIds: string[];
+      muted: boolean;
+    }>;
+  }>;
+  /** Inbox counts per project and total (needs `inbox.read`). */
+  inbox(): Promise<{
+    count: number;
+    projects: Array<{ projectId: string; pings: number; finished: number; snoozed: number }>;
+  }>;
+  /** Provider usage meters (needs `usage.read`). */
+  usage(): Promise<
+    Array<{
+      id: string;
+      provider: string;
+      label: string;
+      status: string;
+      primaryPercent?: number | null;
+      primaryResetsAt?: string | null;
+      secondaryPercent?: number | null;
+      secondaryResetsAt?: string | null;
+      stale: boolean;
+    }>
+  >;
+  /** Opens/focuses a session in Ghostex (needs `sessions.open`). */
+  openSession(session: string): Promise<void>;
+  /** Opens a project in Ghostex (needs `sessions.open`). */
+  openProject(project: string): Promise<void>;
+  /** Switches the active Space (needs `spaces.read`). */
+  openSpace(spaceId: string): Promise<void>;
+  /** Opens the Inbox view in Ghostex (needs `inbox.read`). */
+  openInbox(): Promise<void>;
+  /** Starts a new chat in a project (needs `agents.start`). */
+  startSession(options: { project: string; agent?: string; draft?: string }): Promise<void>;
+  /** Pins or unpins a session (needs `sessions.manage`). */
+  pinSession(session: string, pinned: boolean): Promise<void>;
+  /** Renames a session (needs `sessions.manage`). */
+  renameSession(session: string, title: string): Promise<void>;
+  /** Parks or unparks a session (needs `sessions.manage`). */
+  parkSession(session: string, parked: boolean): Promise<void>;
+  /** Signals immediately that a custom sidebar page has rendered and is ready. */
+  ready(): Promise<void>;
+  /** `sessions`, `projects`, `spaces`, `inbox`, `usage` changed (with matching read permissions), the `panel` changed, or an `action` was tapped. */
   on(
-    name: 'sessions' | 'projects' | 'panel' | 'action',
+    name: 'sessions' | 'projects' | 'spaces' | 'inbox' | 'usage' | 'panel' | 'action',
     callback: (event: Record<string, unknown>) => void
   ): () => void;
 }

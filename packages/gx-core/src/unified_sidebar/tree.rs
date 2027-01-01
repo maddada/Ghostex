@@ -6,12 +6,13 @@
 //! SEE-ALSO: sidebar_view/threads.rs `nest_threads` (the Project sidebar's tree, the two-hour rule), apps/mobile/app/src/contract/unified/tree.ts (the phone's port), apps/desktop/src/app/native_sidebar/unified/threads.rs (the drawing), apps/mobile/app/src/components/sessions/unified/ (the phone's).
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use crate::keys::SessionKey;
 use crate::sidebar_view::{
-    is_finished_thread, is_recent_thread, offer_in_banner, recent_thread_deadline_ms,
-    session_is_snoozed, CoordinatorBadge, FoldedStatus, KeptTally, RowNesting, SessionRow,
-    ThreadTally,
+    crew_order, is_finished_thread, is_recent_thread, offer_in_banner, recent_thread_deadline_ms,
+    session_is_snoozed, CoordinatorBadge, CrewOrder, FoldedStatus, KeptTally, OpenedLast,
+    RowNesting, SessionRow, ThreadTally, WorkerFacts, WorkerOrder,
 };
 
 use super::build::{came_back_ms, machine_key, UnifiedFilter, UnifiedRow, UnifiedSettings};
@@ -27,6 +28,11 @@ pub struct UnifiedFolds {
     /// with the threads above it, while its siblings' older threads stay tucked. Held by the client
     /// for the reveal, never saved.
     pub reveal: Option<String>,
+    /// Its thread is listed like a busy one too.
+    pub opened_last: OpenedLast,
+    /// The order the last build left each unfolded coordinator's threads in, by
+    /// [`unified_coordinator_key`], handed back by the host (`UnifiedSidebarView::worker_order`).
+    pub worker_order: WorkerOrder,
 }
 
 /// The name a coordinator's fold and older-threads state are saved under: its computer, project
@@ -81,11 +87,15 @@ pub struct UnifiedCrew {
     pub active_below: bool,
     /// Its older threads that are finished (`RowNesting::finished_threads`).
     pub finished: u16,
+    /// Every one of its older threads is a subworker (`RowNesting::older_are_subworkers`).
+    pub older_are_subworkers: bool,
     /// What its merged-worktrees banner says (`RowNesting::cleanup_offers`, `auto_cleaned`).
     pub cleanup_offers: u16,
     pub auto_cleaned: u16,
     pub auto_cleaned_undo: u16,
     pub kept: KeptTally,
+    /// The order its threads are drawn in, while it is unfolded.
+    pub order: Option<Arc<CrewOrder>>,
 }
 
 impl UnifiedCrew {
@@ -106,6 +116,7 @@ impl UnifiedCrew {
             older_threads: if self.older_row { self.older } else { 0 },
             older_threads_shown: self.older_shown,
             finished_threads: if self.older_row { self.finished } else { 0 },
+            older_are_subworkers: self.older_are_subworkers,
             cleanup_offers: self.cleanup_offers,
             auto_cleaned: self.auto_cleaned,
             auto_cleaned_undo: self.auto_cleaned_undo,
@@ -123,13 +134,13 @@ impl UnifiedCrew {
 /// A session that needs the user: approval, stuck, a question, waiting on them, or failed.
 /// A resolved thread (`done`) is finished and never lifts or marks its coordinator.
 pub(super) fn needs_you(row: &SessionRow) -> bool {
-    if row.thread_state.as_deref() == Some("done") {
+    if row.thread_state.as_deref() == Some("done") || row.muted {
         return false;
     }
     row.awaiting_approval
         || row.stuck
         || row.has_question()
-        || row.thread_state.as_deref() == Some("waiting")
+        || (row.thread_state.as_deref() == Some("waiting") && !row.wait_snoozed)
         || row.model_selection_failed
         || row.program_status_failed
 }
@@ -234,10 +245,10 @@ pub(super) fn nest_unified_rows(
     }
     let narrowing = !filter.query.trim().is_empty();
     for top in &mut tops {
-        let facts = gather(top, filter, folds.reveal.as_deref(), now_ms);
+        let facts = gather(top, filter, folds, now_ms);
         // A card kept only for what is under it shows the way to the match.
         let narrowed = narrowing || !top.matched;
-        lay_out(top, folds, narrowing, narrowed, facts.matched);
+        lay_out(top, folds, narrowing, narrowed, facts.matched, true, now_ms);
         mark_active(top, false);
         mark_active_below(top);
         lift(top);
@@ -266,24 +277,23 @@ fn assemble(
 fn gather(
     row: &mut UnifiedRow,
     filter: &UnifiedFilter,
-    reveal: Option<&str>,
+    folds: &UnifiedFolds,
     now_ms: u64,
 ) -> Subtree {
     row.matched = filter.keeps(row);
     let session = &row.session;
     let mut facts = Subtree {
         matched: row.matched,
-        listed: session.row.lead_linked
+        listed: (session.row.lead_linked && !session.row.is_subworker)
             || is_recent_thread(&session.row, now_ms)
             || needs_you(&session.row)
-            || session.is_focused
-            || session.is_visible
-            || reveal == Some(session.row.sidebar_session_id.as_str()),
+            || folds.opened_last.lists(session)
+            || folds.reveal.as_deref() == Some(session.row.sidebar_session_id.as_str()),
         rank: busy_rank(&session.row),
     };
     let mut ranked: Vec<(Subtree, UnifiedRow)> = std::mem::take(&mut row.threads)
         .into_iter()
-        .map(|mut child| (gather(&mut child, filter, reveal, now_ms), child))
+        .map(|mut child| (gather(&mut child, filter, folds, now_ms), child))
         .collect();
     ranked.sort_by(|(left_facts, left), (right_facts, right)| {
         left_facts
@@ -324,6 +334,8 @@ fn lay_out(
     query: bool,
     narrowing: bool,
     subtree_matched: bool,
+    drawn: bool,
+    now_ms: u64,
 ) {
     row.subtree_matched = subtree_matched;
     if row.threads.is_empty() {
@@ -337,7 +349,6 @@ fn lay_out(
     let older_shown = folds.older_shown.contains(&key);
     // This row narrows to its matches only when the search or filter did not match it itself.
     let narrowed = narrowing && !row.matched;
-    let listed = row.threads.iter().filter(|child| child.shown).count();
     let total = row.threads.len();
     let match_below = row.threads.iter().any(|child| child.subtree_matched);
     // A text search opens a folded row whose threads match, even one it matched itself (a
@@ -350,17 +361,22 @@ fn lay_out(
         unfolded || forced
     };
     let lead_parent = !row.session.row.is_coordinator;
+    let order = (drawn && open && !narrowed && !forced && !lead_parent)
+        .then(|| sort_threads(row, folds, &key, older_shown, now_ms));
+    let listed = row.threads.iter().filter(|child| child.shown).count();
     let mut tally = ThreadTally::default();
     let bump = |count: &mut u16| *count = count.saturating_add(1);
     let (mut finished, mut cleanup_offers, mut auto_cleaned, mut auto_cleaned_undo) =
         (0_u16, 0_u16, 0_u16, 0_u16);
     let mut kept = KeptTally::default();
+    let mut older_are_subworkers = true;
     for child in &mut row.threads {
         let session = &child.session.row;
+        if !child.shown && is_finished_thread(session) && (!lead_parent || session.is_subworker) {
+            bump(&mut finished);
+        }
+        older_are_subworkers &= child.shown || session.is_subworker;
         if !lead_parent {
-            if !child.shown && is_finished_thread(session) {
-                bump(&mut finished);
-            }
             child.cleanup_in_banner = offer_in_banner(session, &row.session.row);
             if child.cleanup_in_banner {
                 bump(&mut cleanup_offers);
@@ -387,7 +403,7 @@ fn lay_out(
         let listed_child = child.shown;
         child.shown = if narrowed || forced {
             child.subtree_matched
-        } else if lead_parent {
+        } else if lead_parent && !session.is_subworker {
             true
         } else {
             listed_child || older_shown || (narrowing && child.subtree_matched)
@@ -417,7 +433,7 @@ fn lay_out(
         older: u16::try_from(total - listed).unwrap_or(u16::MAX),
         older_shown,
         held_open: match_below && (narrowed || query),
-        older_row: !lead_parent && open && !narrowed && !forced && total > listed,
+        older_row: open && !narrowed && !forced && total > listed,
         badge: RowNesting {
             threads: tally,
             ..RowNesting::default()
@@ -429,15 +445,84 @@ fn lay_out(
         contains_active: false,
         active_below: false,
         finished,
+        older_are_subworkers,
         cleanup_offers,
         auto_cleaned,
         auto_cleaned_undo,
         kept,
+        order,
     });
     for child in &mut row.threads {
         let matched = child.subtree_matched;
-        lay_out(child, folds, query, narrowing, matched);
+        lay_out(
+            child,
+            folds,
+            query,
+            narrowing,
+            matched,
+            drawn && open,
+            now_ms,
+        );
     }
+}
+
+/// Puts an unfolded coordinator's threads in their order and marks the listed ones `shown`
+/// (sidebar_view/worker_order.rs).
+fn sort_threads(
+    row: &mut UnifiedRow,
+    folds: &UnifiedFolds,
+    key: &str,
+    older_shown: bool,
+    now_ms: u64,
+) -> Arc<CrewOrder> {
+    let threads: Vec<(&str, WorkerFacts)> = row
+        .threads
+        .iter()
+        .map(|child| {
+            let id = child.session.row.sidebar_session_id.as_str();
+            (id, thread_facts(child, folds, now_ms))
+        })
+        .collect();
+    let order = crew_order(folds.worker_order.get(key), &threads, now_ms);
+    for child in &mut row.threads {
+        child.shown = order.lists(&child.session.row.sidebar_session_id);
+    }
+    row.threads.sort_by_key(|child| {
+        let place = order.place(&child.session.row.sidebar_session_id);
+        (!older_shown && !child.shown, place)
+    });
+    order
+}
+
+/// A thread's facts with those of the ones under it, which move with it.
+fn thread_facts(row: &UnifiedRow, folds: &UnifiedFolds, now_ms: u64) -> WorkerFacts {
+    let session = &row.session;
+    let opened = folds.opened_last.lists(session)
+        || folds.reveal.as_deref() == Some(session.row.sidebar_session_id.as_str());
+    let mut facts = WorkerFacts::of(&session.row, opened, now_ms);
+    for child in &row.threads {
+        facts.add(thread_facts(child, folds, now_ms));
+    }
+    facts
+}
+
+/// Every order in use in these trees, for the host to hand back.
+pub(super) fn orders_of(tops: &[UnifiedRow]) -> WorkerOrder {
+    let mut used = WorkerOrder::default();
+    let mut stack: Vec<&UnifiedRow> = tops.iter().collect();
+    while let Some(row) = stack.pop() {
+        if let Some((crew, order)) = (row.crew.as_ref())
+            .filter(|crew| crew.open)
+            .and_then(|crew| Some((crew, crew.order.as_ref()?)))
+        {
+            used.keep(crew.key.clone(), Arc::clone(order));
+        }
+        // What stands under a folded one is not drawn.
+        if row.crew.as_ref().is_some_and(|crew| crew.open) {
+            stack.extend(row.threads.iter());
+        }
+    }
+    used
 }
 
 /// What a row with threads draws in place of its own dot (`RowNesting::team_status`), from every
@@ -447,18 +532,21 @@ fn lay_out(
 /// red dot while a worker under it waits on the user alone; never a worker's own dot
 /// (CDXC:Coordinators 2026-12-07 in sidebar_view/view.rs `SessionRow::is_worker`), and the yellow
 /// dot while a worker under it works (`SessionRow::crew_working_dot`).
-pub(crate) fn crew_team_status<'a>(
+fn crew_team_status<'a>(
     row: &SessionRow,
     below: impl Iterator<Item = &'a SessionRow>,
     crew_is_red: bool,
 ) -> FoldedStatus {
     let mut status = FoldedStatus::default();
+    if row.muted {
+        return status;
+    }
     let mut linked = false;
     let mut workers_need_you = false;
     let mut workers_working = false;
     for thread in below.filter(|thread| thread.thread_state.as_deref() != Some("done")) {
         if thread.is_worker() {
-            workers_need_you |= thread.needs_user_only;
+            workers_need_you |= thread.worker_needs_you();
             workers_working |= thread.worker_is_working();
         } else {
             status.add(thread);
@@ -483,6 +571,7 @@ fn approvals_below(row: &UnifiedRow) -> u16 {
         .map(|child| {
             let own = u16::from(
                 child.session.row.thread_state.as_deref() != Some("done")
+                    && !child.session.row.muted
                     && child.session.row.awaiting_approval,
             );
             own + approvals_below(child)

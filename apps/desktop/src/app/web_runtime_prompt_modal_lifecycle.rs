@@ -3,9 +3,11 @@
 //! SEE-ALSO: apps/desktop/src/app/window/web_runtime_prompt_modal.rs (the dialog),
 //! apps/desktop/src/app/cef_deferred_startup.rs (the held modal it opens once CEF runs),
 //! apps/desktop/src/app/helpers/web_runtime.rs (CDXC:CefRuntime 2026-09-28).
+use crate::app::core::*;
 use crate::app::helpers::web_runtime::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::web_runtime_prompt_modal::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Shows the prompt dialog for `modal`, which is waiting for the web runtime.

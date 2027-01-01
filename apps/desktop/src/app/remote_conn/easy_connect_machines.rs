@@ -7,7 +7,8 @@
 //! approved is added here, by its Easy Connect address: a computer saved before at the same
 //! address is updated in place, keeping its id, icon, password and switches, instead of a second
 //! tile for it.
-use crate::*;
+use crate::app::core::*;
+use crate::shared_settings;
 use serde_json::{Value, json};
 
 /// The saved computer to add or update.

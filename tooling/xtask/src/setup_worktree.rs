@@ -22,12 +22,11 @@ const USAGE: &str = "Usage: cargo xtask setup-worktree [--with <submodule path>]
 Prepares this worktree for `cargo xtask start`, `web-build` and `test-server`:
   - checks out the build submodules (zed, gpui-component, cef-rs, zmx) at their pins, fetched from
     the main checkout's copies when they have the pinned commit, else from GitHub (shallow); the
-    main checkout's .git/config is never written
+    main checkout's submodule settings are never written. A library already here moves to its pin
+    unless it has work of its own
+  - keeps those libraries at their pins after every merge (git hooks in this worktree only)
   - reuses the main checkout's CEF download (apps/desktop/build/cef-cache) and Ghostty's Zig
     package cache, so no build downloads them again
-  - macOS: copies the main checkout's built GhosttyKit.xcframework (a copy-on-write clone), which
-    every desktop link needs (`cargo test`, `cargo build`, `cargo xtask start`) and no dev build
-    makes; says how to build it when the main checkout has none
   - runs `bun install --frozen-lockfile`
   - builds zmx (ReleaseSafe), which the start and `cargo xtask test-server` need
 
@@ -60,6 +59,8 @@ pub fn run(args: &[String]) -> Res<i32> {
         None => println!("This is the main checkout; nothing to borrow from."),
     }
 
+    // An already checked-out library follows its pin here; the loop below checks out the missing ones.
+    crate::library_hooks::follow_pins();
     let names = submodule_names()?;
     for path in BUILD_SUBMODULES
         .iter()
@@ -74,9 +75,6 @@ pub fn run(args: &[String]) -> Res<i32> {
 
     if let Some(main) = &main {
         reuse_caches(main)?;
-    }
-    if cfg!(target_os = "macos") {
-        reuse_ghosttykit(main.as_deref())?;
     }
 
     println!("==> bun install --frozen-lockfile");
@@ -286,54 +284,6 @@ fn reuse_caches(main: &Path) -> Res {
     Ok(())
 }
 
-/// The Ghostty library every desktop link reads (`apps/desktop/build.rs`, `GHOSTTYKIT_ARCHIVE`).
-///
-/// CDXC:Build 2026-11-25 WHY: GhosttyKit.xcframework is an ignored build output that no dev build makes (`validate_ghosttykit_archive` in apps/desktop/scripts/build-macos-app.sh only checks for it), so `cargo test` and `cargo build` in apps/desktop failed to link in every fresh worktree. The main checkout's copy is cloned, not linked: a rebuild here must not overwrite the main checkout's.
-fn reuse_ghosttykit(main: Option<&Path>) -> Res {
-    const KIT: &str = ".dependencies/ghostty/macos/GhosttyKit.xcframework";
-    const ARCHIVE: &str = "macos-arm64_x86_64/ghostty-internal.a";
-    let target = root().join(KIT);
-    if target.join(ARCHIVE).is_file() {
-        println!("==> {KIT}: already here");
-        return Ok(());
-    }
-    let source = main.map(|main| main.join(KIT));
-    match source.filter(|source| source.join(ARCHIVE).is_file()) {
-        Some(source) => {
-            if fs::symlink_metadata(&target).is_ok() {
-                bail!(
-                    "{} exists without {ARCHIVE}. Move it away, then run setup-worktree again.",
-                    target.display()
-                );
-            }
-            check(Command::new("cp").arg("-cR").arg(&source).arg(&target))?;
-            println!("==> {KIT} copied from the main checkout");
-            let ghostty_tree =
-                |dir: &Path| git_stdout(dir, &["rev-parse", "HEAD:.dependencies/ghostty"]).ok();
-            if main.is_some_and(|main| ghostty_tree(main) != ghostty_tree(root())) {
-                println!(
-                    "    Note: the main checkout's Ghostty source differs from this worktree's; rebuild GhosttyKit here if the difference matters (command below)."
-                );
-                print_ghosttykit_build_hint();
-            }
-        }
-        None => {
-            println!(
-                "==> {KIT}: missing, and the main checkout has no built copy. Desktop links (`cargo test`, `cargo build`, `cargo xtask start`) fail until it is built."
-            );
-            print_ghosttykit_build_hint();
-        }
-    }
-    Ok(())
-}
-
-fn print_ghosttykit_build_hint() {
-    println!(
-        "    Build it (needs the Zig Ghostty pins and the Metal toolchain, see apps/desktop/scripts/build-macos-app.sh `validate_ghosttykit_archive`):
-      (cd .dependencies/ghostty && DEVELOPER_DIR=\"$(xcode-select -p)\" SDKROOT=\"$(xcrun --sdk macosx --show-sdk-path)\" GHOSTTY_METAL_DEVELOPER_DIR=\"$(xcode-select -p)\" zig build -Demit-xcframework -Dxcframework-target=universal -Demit-macos-app=false -Doptimize=ReleaseSafe)"
-    );
-}
-
 /// A ReleaseSafe zmx in `.dependencies/zmx/zig-out/bin`, where the start and `test-server` look for it. On macOS the start's own script builds it, so the SDK workarounds stay in one place.
 fn build_zmx_release() -> Res {
     println!("==> building zmx (ReleaseSafe)");
@@ -357,7 +307,7 @@ fn build_zmx_release() -> Res {
 }
 
 /// Git run from the repository root, without the repository-location variables a Git hook or an agent's shell may carry: with `GIT_DIR` set, `git -C <submodule>` would read the outer repository instead.
-fn git() -> Command {
+pub(crate) fn git() -> Command {
     let mut git = command("git");
     for variable in [
         "GIT_DIR",
@@ -372,7 +322,7 @@ fn git() -> Command {
     git
 }
 
-fn git_stdout(dir: &Path, args: &[&str]) -> Res<String> {
+pub(crate) fn git_stdout(dir: &Path, args: &[&str]) -> Res<String> {
     let out = output(git().arg("-C").arg(dir).args(args))?;
     if !out.status.success() {
         bail!(

@@ -7,13 +7,14 @@
 //!
 //! CDXC:Security 2026-11-17 DECISION:
 //! User, on the approval cards page (docs/2026-11-17/approval-ux/index.html): Q3720 "A card in the
-//! middle", Q3721 "Big boxes" for the words, Q3722 the "Let … ?" question. One plain question per
+//! middle", Q3721 "Big boxes", Q3722 the "Let … ?" question. One plain question per
 //! card naming both sides ("Let m7-arch connect to M7-Desktop?"), one line on what Approve lets it
-//! do, the words to check big with "Approve only if m7-arch shows the same words.", then Deny and
-//! Approve. No ids, keys, addresses, "owner", "Easy Connect" or "Ghostex server S1u". The Touch ID
+//! do, the code to check big with "Approve only if m7-arch shows the same PIN.", then Deny and
+//! Approve (a code, never words: CDXC:Security 2026-12-26 DECISION in the desktop's
+//! native_modal_kit/pairing_code.rs). No ids, keys, addresses, "owner", "Easy Connect" or "Ghostex server S1u". The Touch ID
 //! prompt reads the same question ("Ghostex is trying to let m7-arch connect to M7-Desktop.").
 
-use crate::approval::{ApprovalRequest, SensitiveAction};
+use crate::approval::{ApprovalRequest, MeshChange, MeshChangeKind, SensitiveAction};
 
 /// How gxserver ends the summary of a computer asking for a server link (GitHub #674): after the
 /// computer's own quoted name, so a name can't make a plain pairing read as a link or the other
@@ -47,6 +48,11 @@ pub fn server_link_asking_server_id(request: &ApprovalRequest) -> Option<String>
 /// server it claims to be, followed by that name and a closing quote.
 pub const SERVER_LINK_KNOWN_AS: &str = "already knows the server it names as \"";
 
+/// Said beside words: they show only while the asker or this gxserver has a Ghostex from before the
+/// PIN (13.7.0), which can show nothing else. True whichever of the two it is.
+pub const OLDER_SHOWS_WORDS: &str =
+    "One of the two has an older Ghostex, so both show words. Update it to get a PIN instead.";
+
 /// A request worded for a person.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlainAsk {
@@ -54,7 +60,7 @@ pub struct PlainAsk {
     pub question: String,
     /// What Approve lets it do: "It can then open your chats and terminals on M7-Desktop."
     pub body: Option<String>,
-    /// 4-character match PIN both screens show (CDXC:Security 2026-12-17, Q1837); `None` when no
+    /// The match PIN both screens show (CDXC:Security 2026-12-26 in pairing.rs); `None` when no
     /// PIN applies or when reading a legacy pre-PIN request.
     pub pin: Option<String>,
     /// Legacy match words from older gxservers or un-updated 11.2.1+ phones; empty whenever `pin`
@@ -107,7 +113,9 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                 let check = if pin.is_some() {
                     Some("Approve only if your phone shows the same PIN.".to_string())
                 } else if !words.is_empty() {
-                    Some("Approve only if your phone shows the same words.".to_string())
+                    Some(format!(
+                        "Approve only if your phone shows the same words. {OLDER_SHOWS_WORDS}"
+                    ))
                 } else {
                     None
                 };
@@ -129,12 +137,16 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                     .and_then(|(_, rest)| rest.split_once('"'))
                     .map(|(known, _)| one_line(known))
                     .filter(|known| !known.is_empty())
-                    .map(|known| format!(" Ghostex on {computer} already knows that server as {known}."))
+                    .map(|known| {
+                        format!(" Ghostex on {computer} already knows that server as {known}.")
+                    })
                     .unwrap_or_default();
                 let check = if pin.is_some() {
                     Some(format!("Approve only if {name} shows the same PIN."))
                 } else if !words.is_empty() {
-                    Some(format!("Approve only if {name} shows the same words."))
+                    Some(format!(
+                        "Approve only if {name} shows the same words. {OLDER_SHOWS_WORDS}"
+                    ))
                 } else {
                     None
                 };
@@ -151,14 +163,16 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
             let check = if pin.is_some() {
                 Some(format!("Approve only if {name} shows the same PIN."))
             } else if !words.is_empty() {
-                Some(format!("Approve only if {name} shows the same words."))
+                Some(format!(
+                    "Approve only if {name} shows the same words. {OLDER_SHOWS_WORDS}"
+                ))
             } else {
                 None
             };
             Some(PlainAsk {
                 question: format!("Let {name} connect to {computer}?"),
                 body: Some(format!(
-                    "It can then open your chats and terminals on {computer}."
+                    "It can then open your chats and terminals on {computer}, and use your other computers."
                 )),
                 pin,
                 check,
@@ -210,7 +224,9 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
             let check = if pin.is_some() {
                 Some(format!("Approve only if {asker} shows the same PIN."))
             } else {
-                Some(format!("Approve only if {asker} shows the same words."))
+                Some(format!(
+                    "Approve only if {asker} shows the same words. {OLDER_SHOWS_WORDS}"
+                ))
             };
             Some(PlainAsk {
                 question: format!("Let {asker} manage {computer}?"),
@@ -220,13 +236,104 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                 words,
             })
         }
+        SensitiveAction::MeshChange => match request.mesh_change.as_ref()? {
+            asked if asked.change == MeshChangeKind::Phone => {
+                phone_ask(asked, request_pin(request)?)
+            }
+            asked => mesh_ask(asked),
+        },
         _ => None,
     }
 }
 
+/// A phone's ask to change the mesh. The words are translated where the card draws them
+/// (packages/i18n/src/sent.rs): the two change together.
+fn mesh_ask(asked: &MeshChange) -> Option<PlainAsk> {
+    let (name, phone) = (one_line(&asked.name), one_line(&asked.phone));
+    if name.is_empty() || phone.is_empty() {
+        return None;
+    }
+    let reach = "Agents there and on your other computers can then read, message and start chats on each other. Phones that use all your computers can then use that one, too.";
+    let (question, then) = match (&asked.change, asked.on) {
+        (MeshChangeKind::Access, Some(true)) => (
+            format!("Turn on Agent access for {name}?"),
+            reach.to_string(),
+        ),
+        (MeshChangeKind::Access, Some(false)) => (
+            format!("Turn off Agent access for {name}?"),
+            "Agents there and on your other computers can’t reach each other then.".to_string(),
+        ),
+        (MeshChangeKind::Remove, None) => (
+            format!("Take {name} out of your computers?"),
+            "All your computers then cut that computer off.".to_string(),
+        ),
+        (MeshChangeKind::Add, Some(true)) => (
+            format!("Connect {name} to all your computers?"),
+            reach.to_string(),
+        ),
+        (MeshChangeKind::Add, Some(false)) => (
+            format!("Connect {name} to all your computers?"),
+            "Agent access stays off for that computer.".to_string(),
+        ),
+        (MeshChangeKind::Easy, Some(true)) => (
+            "Turn on Fall back to Easy Connect?".to_string(),
+            "Your computers then also reach each other while Tailscale is off.".to_string(),
+        ),
+        (MeshChangeKind::Easy, Some(false)) => (
+            "Turn off Fall back to Easy Connect?".to_string(),
+            "Your computers then need Tailscale to reach each other.".to_string(),
+        ),
+        _ => return None,
+    };
+    let then = match (&asked.change, asked.easy) {
+        (_, None) => then,
+        (MeshChangeKind::Add, Some(true)) => format!(
+            "{then} Fall back to Easy Connect goes on: your computers then also reach each other while Tailscale is off."
+        ),
+        (MeshChangeKind::Add, Some(false)) => format!(
+            "{then} Fall back to Easy Connect goes off: your computers then need Tailscale to reach each other."
+        ),
+        _ => return None,
+    };
+    Some(PlainAsk {
+        question,
+        body: Some(format!("Your phone {phone} asked for this. {then}")),
+        pin: None,
+        words: Vec::new(),
+        check: None,
+    })
+}
+
+/// A phone that is paired with one of the computers asks to use all of them.
+fn phone_ask(asked: &MeshChange, pin: String) -> Option<PlainAsk> {
+    let phone = one_line(&asked.phone);
+    (!phone.is_empty() && asked.on.is_none()).then(|| PlainAsk {
+        question: format!("Let {phone} use all your computers?"),
+        body: Some(PHONE_USES_ALL.to_string()),
+        pin: Some(pin),
+        words: Vec::new(),
+        check: Some("Approve only if your phone shows the same PIN.".to_string()),
+    })
+}
+
+const PHONE_USES_ALL: &str = "It can then open your chats and terminals and approve new phones and computers on all of them, and on computers you add later, without pairing with each one.";
+
 enum ManageKind {
     Door,
     Everything,
+}
+
+/// Whether a phone asks to pair here, not a computer.
+pub fn pairs_a_phone(request: &ApprovalRequest) -> bool {
+    request.action == SensitiveAction::PairingApproveDevice
+        && request.summary.trim_start().starts_with("Pair ")
+}
+
+/// What the phone that asks to pair calls itself, as its card shows it.
+pub fn pairing_phone(request: &ApprovalRequest) -> Option<String> {
+    pairs_a_phone(request)
+        .then(|| quoted_name(request.summary.trim()))
+        .flatten()
 }
 
 /// The name in `… calls itself "m7-arch" …`.
@@ -247,7 +354,7 @@ const NAME_MAX_CHARS: usize = 80;
 /// A name the asker chose, as one short line: line breaks and other control characters become
 /// spaces and it stops at [`NAME_MAX_CHARS`], so it can't push the question's own words off the
 /// card or the Touch ID prompt (review of 8abb0a8db; an app's key label has no limit).
-fn one_line(name: &str) -> String {
+pub fn one_line(name: &str) -> String {
     let flat = name
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -263,20 +370,23 @@ fn one_line(name: &str) -> String {
     cut
 }
 
-/// The 4-character PIN on `request`, from its structured `pin` field only.
+/// The PIN on `request`, from its structured fields only.
 /// Never parse caller-controlled text (`summary` / `detail`) for a PIN marker (CWE-451):
 /// a legacy caller could put `(PIN: K7M4)` in its device name and spoof a verification PIN.
 fn request_pin(request: &ApprovalRequest) -> Option<String> {
     request
-        .pin
-        .as_deref()
+        .shown_pin()
         .map(str::trim)
         .filter(|pin| is_valid_pin(pin))
         .map(str::to_string)
 }
 
 fn is_valid_pin(pin: &str) -> bool {
-    pin.len() == crate::pairing::PAIRING_PIN_LENGTH
+    [
+        crate::pairing::PAIRING_PIN_LENGTH,
+        crate::pairing::SHORT_PAIRING_PIN_LENGTH,
+    ]
+    .contains(&pin.len())
         && pin
             .bytes()
             .all(|byte| crate::pairing::PAIRING_PIN_ALPHABET.contains(&byte))

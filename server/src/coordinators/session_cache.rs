@@ -10,21 +10,17 @@
 //!   are unchanged (idle machine), previously seen keys return their `Arc<Value>` with zero SQLite
 //!   queries and zero `session_from_row` parses.
 //! - When the DB changed (e.g. one active session wrote hooks while dozens of coordinators and
-//!   threads stayed untouched), each queried key hashes its raw SQLite columns and skips
-//!   `session_from_row` (`parse_object_map` + `parse_json_column`) whenever the hash matches the
-//!   cached entry.
+//!   threads stayed untouched), each queried key goes to `domain::repository::kept_session`, which
+//!   reads and parses only a row that was written.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
-use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde_json::Value;
 
 use super::records::SessionKey;
-use crate::domain::DomainRepository;
+use crate::domain::{repository::kept_session::read_stored_session, DomainRepository};
 use crate::presentation::DbFileStamp;
 
 /// Databases kept in the cross-tick session cache (tests open a few in one process).
@@ -205,43 +201,7 @@ impl<'a> TickSessionCache<'a> {
             }
         }
 
-        let known_hash = self
-            .persistent
-            .get(key)
-            .and_then(|entry| entry.value.as_ref().map(|(hash, _)| *hash));
-
-        let Ok(mut statement) = self
-            .db
-            .prepare_cached("SELECT * FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
-        else {
-            if let Some(entry) = self.persistent.get_mut(key) {
-                entry.verified_at_baseline = false;
-            }
-            return SessionLookup::Error;
-        };
-
-        let read = statement
-            .query_row([&key.0, &key.1], |row| {
-                let mut hasher = DefaultHasher::new();
-                for index in 0..row.as_ref().column_count() {
-                    match row.get_ref(index)? {
-                        ValueRef::Null => 0_u8.hash(&mut hasher),
-                        ValueRef::Integer(value) => (1_u8, value).hash(&mut hasher),
-                        ValueRef::Real(value) => (2_u8, value.to_bits()).hash(&mut hasher),
-                        ValueRef::Text(bytes) => (3_u8, bytes).hash(&mut hasher),
-                        ValueRef::Blob(bytes) => (4_u8, bytes).hash(&mut hasher),
-                    }
-                }
-                let hash = hasher.finish();
-                let stored = if known_hash != Some(hash) {
-                    Some(crate::domain::session_row_from_sql(row)?)
-                } else {
-                    None
-                };
-                Ok((hash, stored))
-            })
-            .optional();
-
+        let read = read_stored_session(self.db, &self.repository.server_id, &key.0, &key.1);
         let lookup = match read {
             Err(_) => {
                 if let Some(entry) = self.persistent.get_mut(key) {
@@ -250,51 +210,20 @@ impl<'a> TickSessionCache<'a> {
                 SessionLookup::Error
             }
             Ok(None) => {
-                if self.can_persist {
-                    self.persistent.insert(
-                        key.clone(),
-                        PersistentEntry {
-                            value: None,
-                            last_tick: self.tick_seq,
-                            verified_at_baseline: true,
-                        },
-                    );
-                }
+                self.remember(key, None);
                 SessionLookup::Absent
             }
-            Ok(Some((hash, None))) => {
-                // Hash matched `known_hash`: reuse the already-parsed `Arc<Value>` without
-                // calling `session_from_row`.
-                if let Some(entry) = self.persistent.get_mut(key) {
-                    entry.last_tick = self.tick_seq;
-                    entry.verified_at_baseline = true;
-                    let session = entry.value.as_ref().map(|(_, session)| Arc::clone(session));
-                    SessionLookup::Present { hash, session }
-                } else {
-                    SessionLookup::Error
-                }
-            }
-            Ok(Some((hash, Some(row)))) => {
-                let parsed = crate::domain::session_from_row(&self.repository.server_id, row)
-                    .ok()
-                    .map(Arc::new);
-                if self.can_persist {
-                    if let Some(session) = parsed.as_ref() {
-                        self.persistent.insert(
-                            key.clone(),
-                            PersistentEntry {
-                                value: Some((hash, Arc::clone(session))),
-                                last_tick: self.tick_seq,
-                                verified_at_baseline: true,
-                            },
-                        );
-                    } else {
+            Ok(Some(stored)) => {
+                let session = stored.session.ok();
+                match &session {
+                    Some(session) => self.remember(key, Some((stored.hash, Arc::clone(session)))),
+                    None => {
                         self.persistent.remove(key);
                     }
                 }
                 SessionLookup::Present {
-                    hash,
-                    session: parsed,
+                    hash: stored.hash,
+                    session,
                 }
             }
         };
@@ -303,6 +232,19 @@ impl<'a> TickSessionCache<'a> {
             self.tick_memo.insert(key.clone(), lookup.clone());
         }
         lookup
+    }
+
+    fn remember(&mut self, key: &SessionKey, value: Option<(u64, Arc<Value>)>) {
+        if self.can_persist {
+            self.persistent.insert(
+                key.clone(),
+                PersistentEntry {
+                    value,
+                    last_tick: self.tick_seq,
+                    verified_at_baseline: true,
+                },
+            );
+        }
     }
 
     /// Revalidates this tick's memoized observations against a newer database baseline (for

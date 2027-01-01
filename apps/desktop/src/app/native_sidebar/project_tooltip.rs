@@ -12,13 +12,12 @@ use gpui_component::{h_flex, v_flex};
 
 use super::project_status::{project_diff_additions_color, project_diff_deletions_color};
 use super::tooltips::{SidebarTooltipSpan, sidebar_rows_tooltip, text_width};
-use crate::app::helpers::titlebar_svg_icon;
 
 /// A computer on the tooltip's "On" row, with the icon its header chip draws.
 #[derive(Clone)]
 pub(super) struct TooltipComputer {
     pub(super) name: String,
-    pub(super) icon: &'static str,
+    pub(super) icon: crate::app::window::native_modal_kit::ComputerGlyph,
     /// The user hid its sessions in this project: it reads dimmer, with "hidden".
     pub(super) hidden: bool,
 }
@@ -217,11 +216,11 @@ fn computers_row(
                 .whitespace_nowrap()
                 .text_color(ink.value)
                 .when(computer.hidden, |chip| chip.opacity(0.55))
-                .child(titlebar_svg_icon(
-                    computer.icon,
-                    10.0 * scale,
-                    ink.value.opacity(0.67),
-                ))
+                .child(
+                    computer
+                        .icon
+                        .element(10.0 * scale, scale, ink.value.opacity(0.67)),
+                )
                 .child(computer.name.clone())
                 .when(computer.hidden, |chip| {
                     chip.child(div().text_color(ink.quiet).child("hidden"))

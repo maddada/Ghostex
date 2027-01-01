@@ -23,6 +23,7 @@ pub(super) fn plan(project: &str) -> GroupPlan {
         machine_names: Vec::new(),
         action_target: None,
         folded_worktrees: Vec::new(),
+        lane: None,
     }
 }
 
@@ -44,9 +45,11 @@ pub(super) fn build(
             nesting: Default::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         })
         .collect();
     GroupBuild {
+        worker_order: Default::default(),
         core: Arc::new(GroupCore {
             group_id: format!("project:{project}"),
             storage_id: project.to_string(),
@@ -68,7 +71,9 @@ pub(super) fn build(
             is_stale: false,
             machine_names: Vec::new(),
             action_target: None,
-            folded_worktrees: Vec::new(),
+            folded_worktrees: Arc::default(),
+            lane: None,
+            all: Default::default(),
         }),
         store_rows: rows,
         tag_filtered_out,
@@ -101,6 +106,10 @@ fn view_of(
     let summaries = BTreeMap::new();
     let any = || true;
     assemble(AssembleInput {
+        placed: &Default::default(),
+        listed_in: &Default::default(),
+        active_facts: &Default::default(),
+        ghostex_ai_not_drawn: &[],
         plans: &plans,
         builds: &builds,
         meta: &meta,
@@ -119,6 +128,7 @@ fn view_of(
         any_machine_draws_a_project: &any,
         now_ms: 1,
     })
+    .0
 }
 
 fn drawn(view: &SidebarView) -> Vec<&str> {

@@ -1,5 +1,6 @@
 //! Persistent Sharing settings (`<gxserver_state_dir>/sharing/config.json`, mode `0600` on Unix)
-//! and expiry helpers. Never stores passcodes or active share secrets.
+//! and expiry helpers. Never stores passcodes or active share secrets: the links themselves are in
+//! links.rs.
 //!
 //! CDXC:Sharing 2026-11-24 DECISION:
 //! User chose: OpenTunnel default behind a pluggable provider trait (with custom OPENTUNNEL_API
@@ -162,6 +163,13 @@ pub(crate) fn sharing_dir(state_dir: &Path) -> PathBuf {
 
 fn config_path(state_dir: &Path) -> PathBuf {
     sharing_dir(state_dir).join("config.json")
+}
+
+/// Whether the user shared a link here or changed how links are shared.
+pub(crate) fn used_before(state_dir: &Path) -> bool {
+    config_path(state_dir).is_file()
+        || fs::read_dir(sharing_dir(state_dir).join("links"))
+            .is_ok_and(|mut links| links.next().is_some())
 }
 
 pub(crate) fn load_config(state_dir: &Path) -> SharingConfig {

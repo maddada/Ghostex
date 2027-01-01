@@ -27,7 +27,7 @@ use serde_json::{json, Map, Value};
 
 use super::records::{now_iso, sql_error, SessionKey};
 use super::work::{work_value, WorkItem};
-use crate::domain::DomainStateError;
+use crate::domain::{repository::session_marks::session_marks, DomainStateError};
 
 /// The extension that turns work items on for ordinary sessions. Its id stays the one Thread
 /// brief shipped with, so the installs people already have carry over.
@@ -185,7 +185,7 @@ const REBUILD_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// asked: it tells the extension API's listeners their sessions changed (`sessionsChanged`).
 static SUMMARY_CHANGES: Mutex<Vec<SessionKey>> = Mutex::new(Vec::new());
 
-/// Takes the sessions whose work in short changed (server/coordinator_runtime.rs).
+/// Takes the sessions whose work in short changed (server/coordinator_runtime/).
 pub fn take_summary_changes() -> Vec<SessionKey> {
     SUMMARY_CHANGES
         .lock()
@@ -245,15 +245,14 @@ fn remote_threads(db: &Connection) -> Vec<SessionKey> {
 }
 
 fn read_remote_threads(db: &Connection) -> Vec<SessionKey> {
-    let pattern = format!("%{}%", super::REMOTE_COORDINATOR_THREAD_KEY);
-    let Ok(mut statement) = db.prepare_cached(
-        "SELECT projectId, sessionId FROM sessions WHERE runtimeSettingsJson LIKE ?1",
-    ) else {
-        return Vec::new();
-    };
-    statement
-        .query_map([pattern], |row| Ok((row.get(0)?, row.get(1)?)))
-        .map(|rows| rows.flatten().collect())
+    session_marks(db)
+        .map(|sessions| {
+            sessions
+                .iter()
+                .filter(|session| session.remote_thread)
+                .map(|session| (session.project_id.clone(), session.session_id.clone()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -286,6 +285,25 @@ pub fn insert_session_work(frame: &mut Map<String, Value>, project_id: &str, ses
             .unwrap_or_else(|| json!({ "enabled": true, "work": empty_work(), "topic": null }))
     };
     frame.insert("sessionWork".to_string(), value);
+}
+
+/// Digest of a session's cached `sessionWork` payload for `readSessionChat`'s long-poll
+/// fingerprint (`session_chat_read.rs`).
+pub(crate) fn session_work_fingerprint_digest(project_id: &str, session_id: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let Ok(cache) = cache().lock() else {
+        return 0;
+    };
+    let key = (project_id.to_string(), session_id.to_string());
+    let mut hasher = DefaultHasher::new();
+    let active = cache.enabled && !cache.excluded.contains(&key);
+    active.hash(&mut hasher);
+    if active {
+        if let Some(value) = cache.values.get(&key) {
+            crate::server::chat_frame_dedupe::digest(value).hash(&mut hasher);
+        }
+    }
+    hasher.finish()
 }
 
 /// The work of a session with no items yet: an empty Work panel, with its Topic line.
@@ -470,8 +488,8 @@ pub(super) fn refresh_session_work(
     changed
 }
 
-/// A restored session is a new row: its work items and Topic move to it, unless it already has
-/// some (previous_session_restore.rs).
+/// A restored session is a new row: its work items, their archive, its R<n> requests, the pages it
+/// was promised and its Topic move to it, unless it already has some (previous_session_restore.rs).
 pub fn carry_session_work(db: &Connection, from: &SessionKey, to: &SessionKey) {
     if from == to {
         return;
@@ -492,6 +510,29 @@ pub fn carry_session_work(db: &Connection, from: &SessionKey, to: &SessionKey) {
         > 0
     {
         super::work::note_work_items_written();
+    }
+    for table in [
+        "coordinator_work_archive",
+        "coordinator_user_requests",
+        "coordinator_coming_pages",
+    ] {
+        let moved = db.execute(
+            &format!(
+                "UPDATE {table} SET coordinatorProjectId = ?3, coordinatorSessionId = ?4 \
+                 WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+                   AND NOT EXISTS (SELECT 1 FROM {table} \
+                     WHERE coordinatorProjectId = ?3 AND coordinatorSessionId = ?4)"
+            ),
+            params![from.0, from.1, to.0, to.1],
+        );
+        if let Err(error) = moved {
+            eprintln!("[coordinators] could not move {table} to the restored session: {error}");
+        }
+    }
+    if let Err(error) = super::step_lines::move_lines(db, from, to) {
+        eprintln!(
+            "[coordinators] could not move the chat's step lines to the restored session: {error}"
+        );
     }
     let mut topics = read_topics(db);
     if !topics.contains_key(&topic_record_key(to)) {

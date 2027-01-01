@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 const TITLE_MAX: usize = 72;
 
 /// CDXC:SessionChat 2026-11-08 DECISION: User: "i really hate those red line errors we have now let's give them better look please put them in a card just like we have for Message to / Message from and can expand to understand more". An error or wait the chat shows on its own (the chat box's refusal, the chat's own load error) is a one-line card in the Message to / Message from family, collapsed by default: a tinted warning tile (red for a failure, amber for a wait), a one-line title, a status chip (Failed, Waiting), and on opening the whole message and the actions the line used to carry (Retry, Open terminal). No red text. The title is the message's own lead-in (the words before its first colon, else its first sentence), never reworded here; `detail` is the whole message, empty when the title already says all of it. Desktop, the GPUI web build and the phone all draw this one value.
+///
+/// CDXC:SessionChat 2026-12-27 DECISION: User, of the drawing of the phone's errors ("“Failed” repeats the sentence above it, and nobody needs that long number. A short title, then what to do, the rest behind Details"): "Do all of these". On the phone the card is open: the title, the rest of the message under it, the buttons, and Details only for what is long or carries a long number (`apps/mobile/app/src/components/common/errorWords.ts`), with no chip. The desktop and the web build keep the one-line card above.
 pub fn error_card(message: &str, code: Option<&str>) -> Value {
     let message = message.trim();
     let wait = matches!(code, Some("approvalRequired"));

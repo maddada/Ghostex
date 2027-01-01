@@ -11,6 +11,7 @@ use crate::memory_guard::PressureLevel;
 use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
+use super::connectors::{is_ghostex_tool_server, Chat, Connectors};
 use super::model::{
     bytes_to_mb, format_mb_compact, AuditProcess, MachineResourcesSummary, ProcessMember,
     ResourceChild, ResourceRow, ResourceRowKind, ResourcesSnapshot, SampledProcess, SystemMemory,
@@ -51,11 +52,26 @@ pub(crate) fn build_snapshot(
         children_by_parent.entry(proc.ppid).or_default().push(proc);
     }
 
-    let ghostex_pids: HashSet<u32> = processes
+    let mut ghostex_pids: HashSet<u32> = processes
         .iter()
         .filter(|proc| is_ghostex_core_process(proc))
         .map(|proc| proc.pid)
         .collect();
+    // The Codex all Native chats share is no single chat's: it is part of Ghostex, and only the
+    // commands it runs are a chat's (they carry its session).
+    let shared_codex: HashSet<u32> = {
+        let table: Vec<_> = processes
+            .iter()
+            .map(|proc| (proc.pid, proc.ppid, proc.command.as_str()))
+            .collect();
+        let commands = processes
+            .iter()
+            .filter(|proc| proc.session_tag.is_some())
+            .map(|proc| proc.pid)
+            .collect();
+        crate::acp::shared_codex_processes::shared_codex_programs(&table, &commands)
+    };
+    ghostex_pids.extend(&shared_codex);
 
     let sessions = load_session_metadata(state);
     let zmx_names: Vec<String> = sessions.iter().map(|s| s.zmx_name.clone()).collect();
@@ -74,6 +90,7 @@ pub(crate) fn build_snapshot(
 
     let mut claimed: HashSet<u32> = HashSet::new();
     let mut rows: Vec<ResourceRow> = Vec::new();
+    let mut connectors = Connectors::default();
 
     // 1. Linux RAM /tmp row (when /tmp is tmpfs and big enough to matter).
     let (tmpfs_mb, tmpfs_safe_mb) = match tmpfs {
@@ -237,11 +254,21 @@ pub(crate) fn build_snapshot(
             continue;
         }
         remaining.sort_by(|a, b| b.memory_bytes.cmp(&a.memory_bytes));
+        let in_connectors = connectors.gather(
+            Chat {
+                project_id: &meta.project_id,
+                session_id: &meta.session_id,
+                title: &meta.title,
+            },
+            &remaining,
+            agent_pid,
+        );
         rows.push(build_agent_row(
             meta,
             &remaining,
             agent_pid,
             has_active_build,
+            &in_connectors,
         ));
     }
 
@@ -254,7 +281,7 @@ pub(crate) fn build_snapshot(
         for proc in &ghostex_procs {
             claimed.insert(proc.pid);
         }
-        rows.push(build_ghostex_app_row(&ghostex_procs));
+        rows.push(build_ghostex_app_row(&ghostex_procs, &shared_codex));
     }
 
     // 4. Remaining user processes -> read-only "Other apps" row (Hyprland, Chrome, quickshell, etc.).
@@ -335,6 +362,7 @@ pub(crate) fn build_snapshot(
     ResourcesSnapshot {
         machine,
         rows,
+        connectors: connectors.into_rows(),
         processes: audit_processes,
     }
 }
@@ -461,6 +489,7 @@ fn agent_display_name(agent_id: Option<&str>) -> &'static str {
         Some("codex") => "Codex",
         Some("antigravity") => "Antigravity",
         Some("opencode") => "OpenCode",
+        Some("neon-hub") => "Neon Hub",
         Some("cursor") => "Cursor",
         Some("gemini") => "Gemini",
         Some("copilot") => "Copilot",
@@ -505,6 +534,9 @@ fn build_tmpfs_row(info: &TmpfsInfo) -> ResourceRow {
             memory_mb: bytes_to_mb(b.bytes),
             swap_mb: None,
             safe_to_clean: Some(b.safe),
+            connector: false,
+            owner_project_id: None,
+            owner_session_id: None,
         })
         .collect();
     ResourceRow {
@@ -523,6 +555,7 @@ fn build_tmpfs_row(info: &TmpfsInfo) -> ResourceRow {
         cpu: None,
         memory_mb: total_mb,
         swap_mb: 0.0,
+        connectors_mb: 0.0,
         pids: Vec::new(),
         members: Vec::new(),
         children,
@@ -566,7 +599,7 @@ fn build_command_row(
     let subtitle = format!("{short_owner} · {tag}");
     let stop_tooltip = build_stop_tooltip(&sorted, detached, total_mb);
 
-    let children = build_sorted_process_children(&sorted, false);
+    let children = build_sorted_process_children(&sorted, &HashSet::new());
     let members = sorted
         .iter()
         .map(|p| ProcessMember {
@@ -593,6 +626,7 @@ fn build_command_row(
         cpu: Some(total_cpu),
         memory_mb: total_mb,
         swap_mb,
+        connectors_mb: 0.0,
         pids,
         members,
         children,
@@ -618,10 +652,18 @@ fn build_agent_row(
     procs: &[&SampledProcess],
     agent_pid: Option<u32>,
     has_active_build: bool,
+    in_connectors: &HashSet<u32>,
 ) -> ResourceRow {
     let total_bytes: u64 = procs.iter().map(|p| p.memory_bytes).sum();
     let total_mb = bytes_to_mb(total_bytes);
     let swap_mb = bytes_to_mb(procs.iter().map(|p| p.swap_bytes).sum());
+    let connectors_mb = bytes_to_mb(
+        procs
+            .iter()
+            .filter(|p| in_connectors.contains(&p.pid))
+            .map(|p| p.memory_bytes)
+            .sum(),
+    );
     let total_cpu: f64 = procs.iter().map(|p| p.cpu).sum();
 
     let agent_self_bytes = agent_pid
@@ -650,7 +692,7 @@ fn build_agent_row(
         )
     });
 
-    let children = build_sorted_process_children(procs, true);
+    let children = build_sorted_process_children(procs, in_connectors);
     let members = procs
         .iter()
         .map(|p| ProcessMember {
@@ -677,6 +719,7 @@ fn build_agent_row(
         cpu: Some(total_cpu),
         memory_mb: total_mb,
         swap_mb,
+        connectors_mb,
         pids,
         members,
         children,
@@ -702,7 +745,7 @@ fn build_agent_row(
     }
 }
 
-fn build_ghostex_app_row(procs: &[&SampledProcess]) -> ResourceRow {
+fn build_ghostex_app_row(procs: &[&SampledProcess], shared_codex: &HashSet<u32>) -> ResourceRow {
     let total_mb = bytes_to_mb(procs.iter().map(|p| p.memory_bytes).sum());
     let swap_mb = bytes_to_mb(procs.iter().map(|p| p.swap_bytes).sum());
     let total_cpu: f64 = procs.iter().map(|p| p.cpu).sum();
@@ -710,11 +753,14 @@ fn build_ghostex_app_row(procs: &[&SampledProcess]) -> ResourceRow {
     let mut helpers: Vec<&SampledProcess> = Vec::new();
     let mut singles: Vec<(&str, &SampledProcess)> = Vec::new();
     let mut other: Vec<&SampledProcess> = Vec::new();
+    let mut codex: Vec<&SampledProcess> = Vec::new();
 
     for &proc in procs {
         let lower = proc.command.to_ascii_lowercase();
         let exe = proc.exe_name.to_ascii_lowercase();
-        if is_cef_helper(proc) {
+        if shared_codex.contains(&proc.pid) {
+            codex.push(proc);
+        } else if is_cef_helper(proc) {
             helpers.push(proc);
         } else if exe == "gxserver" || exe == "gxserver.exe" {
             singles.push(("gxserver", proc));
@@ -739,6 +785,24 @@ fn build_ghostex_app_row(procs: &[&SampledProcess]) -> ResourceRow {
             memory_mb: bytes_to_mb(proc.memory_bytes),
             swap_mb: (proc.swap_bytes > 0).then(|| bytes_to_mb(proc.swap_bytes)),
             safe_to_clean: None,
+            connector: false,
+            owner_project_id: None,
+            owner_session_id: None,
+        });
+    }
+    if !codex.is_empty() {
+        let swap: u64 = codex.iter().map(|p| p.swap_bytes).sum();
+        children.push(ResourceChild {
+            label: "Codex for all Native chats".to_string(),
+            subtitle: Some(format!("{} processes", codex.len())),
+            pid: None,
+            cpu: Some(codex.iter().map(|p| p.cpu).sum()),
+            memory_mb: bytes_to_mb(codex.iter().map(|p| p.memory_bytes).sum()),
+            swap_mb: (swap > 0).then(|| bytes_to_mb(swap)),
+            safe_to_clean: None,
+            connector: false,
+            owner_project_id: None,
+            owner_session_id: None,
         });
     }
     if !helpers.is_empty() {
@@ -753,6 +817,9 @@ fn build_ghostex_app_row(procs: &[&SampledProcess]) -> ResourceRow {
                 (s > 0).then(|| bytes_to_mb(s))
             },
             safe_to_clean: None,
+            connector: false,
+            owner_project_id: None,
+            owner_session_id: None,
         });
     }
     if !other.is_empty() {
@@ -764,6 +831,9 @@ fn build_ghostex_app_row(procs: &[&SampledProcess]) -> ResourceRow {
             memory_mb: bytes_to_mb(other.iter().map(|p| p.memory_bytes).sum()),
             swap_mb: None,
             safe_to_clean: None,
+            connector: false,
+            owner_project_id: None,
+            owner_session_id: None,
         });
     }
     children.sort_by(|a, b| {
@@ -808,6 +878,7 @@ fn build_ghostex_app_row(procs: &[&SampledProcess]) -> ResourceRow {
         cpu: Some(total_cpu),
         memory_mb: total_mb,
         swap_mb,
+        connectors_mb: 0.0,
         pids: procs.iter().map(|p| p.pid).collect(),
         members: Vec::new(),
         children,
@@ -886,6 +957,9 @@ fn build_other_apps_row(procs: &[&SampledProcess]) -> Option<ResourceRow> {
                 memory_mb: bytes_to_mb(mem),
                 swap_mb: (s > 0).then(|| bytes_to_mb(s)),
                 safe_to_clean: None,
+                connector: false,
+                owner_project_id: None,
+                owner_session_id: None,
             });
         } else {
             rest_bytes = rest_bytes.saturating_add(mem);
@@ -908,6 +982,9 @@ fn build_other_apps_row(procs: &[&SampledProcess]) -> Option<ResourceRow> {
             memory_mb: bytes_to_mb(rest_bytes),
             swap_mb: (rest_swap > 0).then(|| bytes_to_mb(rest_swap)),
             safe_to_clean: None,
+            connector: false,
+            owner_project_id: None,
+            owner_session_id: None,
         });
     }
 
@@ -927,6 +1004,7 @@ fn build_other_apps_row(procs: &[&SampledProcess]) -> Option<ResourceRow> {
         cpu: Some(total_cpu),
         memory_mb: total_mb,
         swap_mb,
+        connectors_mb: 0.0,
         pids: procs.iter().map(|p| p.pid).collect(),
         members: Vec::new(),
         children,
@@ -947,11 +1025,14 @@ fn build_other_apps_row(procs: &[&SampledProcess]) -> Option<ResourceRow> {
     })
 }
 
-fn build_sorted_process_children(procs: &[&SampledProcess], group_mcp: bool) -> Vec<ResourceChild> {
+fn build_sorted_process_children(
+    procs: &[&SampledProcess],
+    in_connectors: &HashSet<u32>,
+) -> Vec<ResourceChild> {
     let mut mcp_procs: Vec<&SampledProcess> = Vec::new();
     let mut regular: Vec<&SampledProcess> = Vec::new();
     for &p in procs {
-        if group_mcp && is_mcp_helper(p) {
+        if in_connectors.contains(&p.pid) {
             mcp_procs.push(p);
         } else {
             regular.push(p);
@@ -975,6 +1056,9 @@ fn build_sorted_process_children(procs: &[&SampledProcess], group_mcp: bool) -> 
                 memory_mb: bytes_to_mb(proc.memory_bytes),
                 swap_mb: (proc.swap_bytes > 0).then(|| bytes_to_mb(proc.swap_bytes)),
                 safe_to_clean: None,
+                connector: false,
+                owner_project_id: None,
+                owner_session_id: None,
             });
         } else {
             rest_bytes = rest_bytes.saturating_add(proc.memory_bytes);
@@ -995,6 +1079,9 @@ fn build_sorted_process_children(procs: &[&SampledProcess], group_mcp: bool) -> 
             memory_mb: bytes_to_mb(mem),
             swap_mb: (swap > 0).then(|| bytes_to_mb(swap)),
             safe_to_clean: None,
+            connector: true,
+            owner_project_id: None,
+            owner_session_id: None,
         });
     } else {
         for proc in mcp_procs {
@@ -1006,6 +1093,9 @@ fn build_sorted_process_children(procs: &[&SampledProcess], group_mcp: bool) -> 
                 memory_mb: bytes_to_mb(proc.memory_bytes),
                 swap_mb: (proc.swap_bytes > 0).then(|| bytes_to_mb(proc.swap_bytes)),
                 safe_to_clean: None,
+                connector: true,
+                owner_project_id: None,
+                owner_session_id: None,
             });
         }
     }
@@ -1018,6 +1108,9 @@ fn build_sorted_process_children(procs: &[&SampledProcess], group_mcp: bool) -> 
             memory_mb: bytes_to_mb(rest_bytes),
             swap_mb: (rest_swap > 0).then(|| bytes_to_mb(rest_swap)),
             safe_to_clean: None,
+            connector: false,
+            owner_project_id: None,
+            owner_session_id: None,
         });
     }
     children.sort_by(|a, b| {
@@ -1028,7 +1121,7 @@ fn build_sorted_process_children(procs: &[&SampledProcess], group_mcp: bool) -> 
     children
 }
 
-fn plain_process_label(proc: &SampledProcess) -> String {
+pub(super) fn plain_process_label(proc: &SampledProcess) -> String {
     let exe = proc.exe_name.as_str();
     if exe == "rustc" {
         if let Some(crate_name) = extract_flag_value(&proc.command, "--crate-name") {
@@ -1252,7 +1345,7 @@ fn group_is_build_like(group: &[&SampledProcess]) -> bool {
     })
 }
 
-fn is_mcp_helper(proc: &SampledProcess) -> bool {
+pub(super) fn is_mcp_helper(proc: &SampledProcess) -> bool {
     let exe = proc.exe_name.to_ascii_lowercase();
     let cmd = proc.command.to_ascii_lowercase();
     exe == "ghostex"
@@ -1265,7 +1358,7 @@ fn is_mcp_helper(proc: &SampledProcess) -> bool {
         || cmd.contains("modelcontextprotocol")
 }
 
-fn is_agent_binary(proc: &SampledProcess) -> bool {
+pub(super) fn is_agent_binary(proc: &SampledProcess) -> bool {
     let exe = proc.exe_name.to_ascii_lowercase();
     matches!(
         exe.as_str(),
@@ -1289,7 +1382,8 @@ pub(crate) fn is_ghostex_core_process(proc: &SampledProcess) -> bool {
     }
     let exe = proc.exe_name.to_ascii_lowercase();
     let cmd = proc.command.to_ascii_lowercase();
-    if is_ghostex_web_process(&proc.command) {
+    // A chat's own tool server runs from inside the app's folder too; it belongs to its chat.
+    if is_ghostex_web_process(&proc.command) || is_ghostex_tool_server(proc) {
         return false;
     }
     if matches!(
@@ -1305,7 +1399,10 @@ pub(crate) fn is_ghostex_core_process(proc: &SampledProcess) -> bool {
         return true;
     }
     if cmd.contains("/ghostex.app/contents/") || cmd.contains("/ghostex-dev.app/contents/") {
-        return !cmd.contains("/bin/zmx") && !cmd.contains("/cli/ghostex");
+        // CDXC:Resources 2026-12-28 WHY: a Mac runs every Native chat's host as `Ghostex.app/…/gxserver/bin/ghostex acp-host`. Counted as the app, it cut the walk from the session to its agent, so those chats had no row under Agents and their memory sat under Other apps.
+        return !cmd.contains("/bin/zmx")
+            && !cmd.contains("/bin/ghostex")
+            && !cmd.contains("/cli/ghostex");
     }
     // Linux install under /opt/ghostex/ (but exclude CLI tools and zmx daemons).
     if cmd.starts_with("/opt/ghostex/") {

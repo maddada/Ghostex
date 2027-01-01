@@ -110,8 +110,15 @@ pub(crate) fn hand_to_box(
         project_id: project_id.to_string(),
         session_id: session_id.to_string(),
     };
+    let starter = crate::cloud_boxes::starter();
     let started = tokio::runtime::Handle::current().block_on(
-        crate::cloud_boxes::for_gbots::start_draft_on_box(arc, &box_project, draft, box_id),
+        crate::cloud_boxes::for_gbots::start_draft_on_box(
+            arc,
+            &box_project,
+            draft,
+            box_id,
+            starter,
+        ),
     );
     let session = repository
         .get_session(project_id, session_id)?

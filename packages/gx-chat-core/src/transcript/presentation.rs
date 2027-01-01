@@ -20,6 +20,7 @@ use crate::transcript::background_rows::background_task_source;
 use crate::transcript::file_changes::{split_file_changes, FileChange};
 use crate::transcript::foreign::{
     is_pending_message_id, is_terminal_tool_message, is_working, terminal_tool_activity,
+    STREAMING_ID,
 };
 use crate::transcript::images::{image_source, ImageRef};
 use crate::transcript::jsstr::js_trim;
@@ -142,6 +143,18 @@ fn image_blocks(
     images
 }
 
+/// The first `byteOffset` of a joined chat's saved history: gxserver's cursor base and that history's
+/// own hop (`encode_stitched_cursor(JOINED_HISTORY_HOP, 0)`, server/src/session_chat_fork_stitch.rs).
+const JOINED_HISTORY_START: u64 = (1 << 50) + (100 << 42);
+
+/// A message from before the chat's agent, project or computer last changed: it is read from the
+/// saved history, and the agent that has the chat now cannot go back to it.
+pub(crate) fn from_before_the_change(message: &ChatMessage) -> bool {
+    message
+        .byte_offset
+        .is_some_and(|at| at >= JOINED_HISTORY_START)
+}
+
 /// CDXC:SessionChat 2026-09-02:
 /// A rewind target is a prompt the agent has actually taken: the same "genuine user prompt" test the
 /// transcript already uses for its turn boundaries (a suppressed harness turn is not one, a `queued`
@@ -154,6 +167,7 @@ pub fn message_can_rewind(message: &ChatMessage, copy_text: &str, suppressed: &V
         && !message.queued
         && message.startup_delivery.is_none()
         && !is_pending_message_id(&message.id)
+        && !from_before_the_change(message)
 }
 
 /// Agents whose own rewind flow Ghostex drives; anything else never offers the action.
@@ -190,8 +204,41 @@ pub fn session_supports_rewind(
 /// cuts its saved JSONL at that message (server/src/agents/fork_claude_at.rs), and every other
 /// agent starts a fresh session of the same agent seeded with the handover export up to that
 /// message (server/src/agents/fork_handover.rs).
-pub fn agent_supports_fork_from_message(agent: Option<&str>) -> bool {
+fn agent_supports_fork_from_message(agent: Option<&str>) -> bool {
     agent.is_some_and(|agent| !agent.trim().is_empty())
+}
+
+/// Whether this chat offers Fork from here at all. Left out where gxserver refuses the fork: on a
+/// Ghostex Collab guest's page, on a computer reached only over its link (`/api/forkSession` is not
+/// in server/src/connected_computers/scope.rs), and for a session that runs in a box, whose
+/// conversation is inside it (`refuse_for_agentbox_session`).
+pub fn fork_from_message_available(state: &ChatState) -> bool {
+    let over_link = state
+        .session
+        .computer
+        .computer
+        .as_ref()
+        .is_some_and(|computer| computer.session_only);
+    let in_box = state
+        .extras
+        .where_pill
+        .data
+        .as_ref()
+        .and_then(|data| data.pointer("/location/kind"))
+        .is_some_and(|kind| kind == "box");
+    agent_supports_fork_from_message(state.session.agent.as_deref())
+        && !crate::extras::collab::is_guest(state)
+        && !over_link
+        && !in_box
+}
+
+/// Whether the message with this id is one the agent's conversation holds, not a row only the chat
+/// draws: a prompt's local echo, the reply as it is being written, or a failed call the agent kept
+/// no record of.
+pub fn message_in_conversation(id: &str) -> bool {
+    !is_pending_message_id(id)
+        && id != STREAMING_ID
+        && id != crate::transcript::api_errors::UNRECORDED_FAILURE_ID
 }
 
 /// The message's own wire keys, which the projection spreads before it adds its own.
@@ -428,6 +475,22 @@ fn project_message_quoting(
     let mut references = markdown_references(&native_body);
     // A message pill's hover names the message it points at (`message_numbers.rs`).
     crate::transcript::message_numbers::dress_message_references(&mut references, messages);
+    // Players for the sounds this message holds or links (`sounds.rs`).
+    let sounds = crate::transcript::sounds::message_sounds(
+        &message.blocks,
+        &references,
+        is_user || message.role == ChatRole::Assistant,
+    );
+    if !sounds.is_empty() {
+        projected.insert("sounds".to_string(), Value::Array(sounds));
+    }
+    // Cards for the films, PDFs and documents it links (`media_files.rs`).
+    if is_user || message.role == ChatRole::Assistant {
+        let files = crate::transcript::media_files::message_media_files(&references);
+        if !files.is_empty() {
+            projected.insert("mediaFiles".to_string(), Value::Array(files));
+        }
+    }
     projected.insert("markdownReferences".to_string(), Value::Array(references));
     projected.insert(
         "collapsedReferences".to_string(),
@@ -513,6 +576,10 @@ fn project_message_quoting(
             }) {
                 card["page"] = link;
             }
+            // With words of the user's own the message below shows its time.
+            if !with_text {
+                card["answeredTime"] = message_time(message.timestamp, context)["label"].clone();
+            }
         }
         card
     });
@@ -525,15 +592,19 @@ fn project_message_quoting(
         projected.insert("extraPageAnswers".to_string(), Value::Array(extra_cards));
     }
     if let Some(first_change) = page_changes.first() {
-        let link = crate::transcript::page_answers::answered_page_link(
-            crate::state::messages_of(messages),
-            &first_change.page_id,
-        )
-        .or_else(|| {
-            scope.and_then(|scope| {
-                crate::transcript::page_labels::index_link(scope, &first_change.page_id)
+        // A card's answer has a page only when the card was a Live page.
+        let id = first_change.page_id.as_str();
+        let link = (!id.is_empty())
+            .then(|| {
+                crate::transcript::page_answers::answered_page_link(
+                    crate::state::messages_of(messages),
+                    id,
+                )
+                .or_else(|| {
+                    scope.and_then(|scope| crate::transcript::page_labels::index_link(scope, id))
+                })
             })
-        });
+            .flatten();
         projected.insert(
             "pageChange".to_string(),
             project_page_change(&page_changes, link),
@@ -624,6 +695,10 @@ fn project_message_quoting(
     and reference links the turn's own body gets; the collapsed clamp keeps the raw text React
     clamps. A card the classifier already built (an OMP agent's message) keeps its own sentence and
     logo and gets the row's time; an advisor card's notes get the same marks. */
+    projected.insert(
+        crate::transcript::inbox_deliveries::DELIVERED.to_string(),
+        crate::transcript::inbox_deliveries::delivered(message, context),
+    );
     let time_label = Value::from(
         projected
             .get("time")
@@ -661,6 +736,9 @@ fn project_message_quoting(
                 }
                 Value::Object(card)
             }
+            card if card["kind"] == crate::transcript::inbox_deliveries::CARD_KIND => {
+                crate::transcript::inbox_deliveries::with_settled_time(card, message, context)
+            }
             // The run's time, "2:43 to 3:12 PM" for several, and each row's.
             Value::Object(mut card)
                 if card.get("kind") == Some(&Value::String("autopilot-run".into())) =>
@@ -675,7 +753,10 @@ fn project_message_quoting(
                 let first = label(message.timestamp);
                 let time = match last {
                     Some(last) if Some(last) != message.timestamp && label(Some(last)) != first => {
-                        format!("{first} to {}", label(Some(last)))
+                        // "yesterday at 8:25 PM to 8:27 PM": the day once.
+                        let last = label(Some(last));
+                        let day = first.find(" at ").map_or("", |at| &first[..at + 4]);
+                        format!("{first} to {}", last.strip_prefix(day).unwrap_or(&last))
                     }
                     _ => first,
                 };
@@ -963,7 +1044,8 @@ pub struct ProjectionScope<'a> {
     /// (`TranscriptViewState::expanded_quotes`).
     pub expanded_quotes: &'a [String],
     pub working: bool,
-    pub summary: bool,
+    /// The chat's agent as the user knows it, or "The agent" (`api_error_tries.rs`).
+    pub agent_name: String,
     /// The rows a `loadWork` read brought back, keyed by the turn's user-message id. A child
     /// transcript has none of its own.
     pub deferred: &'a BTreeMap<String, Vec<ChatRow>>,
@@ -1034,11 +1116,6 @@ pub struct ProjectionScope<'a> {
     /// Cached slice or id-set of the running turn (rows after the newest turn opener) so
     /// [`edits_run`] avoids O(turn_len) rescans on long active turns.
     pub running_turn: std::cell::OnceCell<RunningTurnIndex<'a>>,
-    /// Settings > Chat > Expand the last turn in Quiet View, which the Summary view's open "Active
-    /// work" follows (`quiet_view::summary_work_lines`).
-    pub quiet_expand_last: bool,
-    /// The chat is a coordinator's: a quiet line counts "reports", else "messages received".
-    pub coordinator: bool,
     /// Pages reported `answered: true` by `readVisualPageSource` (`PanelsState::answered_page_ids`).
     pub server_answered_pages: Option<&'a std::collections::BTreeSet<String>>,
     /// Broadcast mode's screen mask (`transcript::screen_mask::mask_key`): `Some` masks each
@@ -1186,7 +1263,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         messages: &state.messages.composed,
         expanded_quotes: &view.expanded_quotes,
         working: is_working(state),
-        summary: view.summary_mode,
+        agent_name: crate::announcements::agent_display_name(state),
         deferred: &view.deferred,
         agent_path: &view.agent_path,
         working_directory: view.working_directory.as_deref(),
@@ -1215,8 +1292,6 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         timeline_index: std::cell::OnceCell::new(),
         timeline_lookups: std::cell::Cell::new(0),
         running_turn: std::cell::OnceCell::new(),
-        quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
-        coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),
         screen_mask: crate::transcript::screen_mask::mask_key(state),
         resource_index: Some(state.session.resource_index.view()),
@@ -1589,7 +1664,7 @@ impl<'a, 's> Builder<'a, 's> {
     /// Agent work Reduced or Quiet: the row holding the call an approval names, which is drawn whole
     /// however far up the list it sits (`chat_look::needs_the_user`).
     fn holds_waiting_call(&self, message: &ChatMessage) -> bool {
-        if !self.scope.grouped_work || self.scope.summary {
+        if !self.scope.grouped_work {
             return false;
         }
         let Some(id) = self
@@ -1613,9 +1688,9 @@ pub(crate) fn message_id(item: &TranscriptItem) -> String {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
-        TranscriptItem::Summary { id, .. }
-        | TranscriptItem::CompletedWork { id, .. }
-        | TranscriptItem::GroupedWork { id, .. } => id.clone(),
+        TranscriptItem::CompletedWork { id, .. } | TranscriptItem::GroupedWork { id, .. } => {
+            id.clone()
+        }
         TranscriptItem::Unknown(_) => String::new(),
     }
 }
@@ -1641,40 +1716,23 @@ pub fn build_scope(
         scope.working,
         &[],
         scope.live_side_question.as_deref(),
-        scope.grouped_work && !scope.summary,
-        scope.coordinator,
+        scope.grouped_work,
     );
-    let summary = scope.summary;
     let worked_turn = latest_worked_turn(&projection.items, scope.working);
     let running_thinking =
         crate::transcript::thinking_card::RunningThinking::new(scope.messages, scope.working);
-    let length = if summary {
-        projection.summary_turns.len()
-    } else {
-        projection.items.len()
-    };
     let mut builder = Builder::new(
         scope,
         context,
         cache,
-        length.saturating_sub(EAGER_TAIL_ITEMS),
+        projection.items.len().saturating_sub(EAGER_TAIL_ITEMS),
         None,
         None,
     );
-    // CDXC:SessionChat 2026-09-26 DECISION: User: when summary mode is enabled, don't collapse the last agent reply. The newest turn with a reply keeps it open (it stays open while the next prompt is working), and the reader can still fold it.
-    let latest_reply = projection
-        .summary_turns
-        .iter()
-        .rposition(|turn| turn.final_message.is_some());
-    let mut items = build_items(
-        &mut builder,
-        &projection,
-        &running_thinking,
-        0,
-        latest_reply,
-    );
+    let mut items = build_items(&mut builder, &projection, &running_thinking, 0);
 
-    drop_hidden_rows(&mut items, &projection, scope.coordinator);
+    drop_hidden_rows(&mut items, &projection);
+    draw_scope_tries(&mut items, &projection, scope, context);
     let text_asks = resolve_recipients(
         &mut items,
         scope.agent_fleet,
@@ -1693,7 +1751,7 @@ pub fn build_scope(
     // `itemIndex`: the first row that draws a given id, which is what a dash jumps to.
     let item_index = item_index(&items, 0);
     let turns: Vec<_> = projection
-        .summary_turns
+        .prompt_turns
         .iter()
         .map(|turn| (&*turn.user, turn.final_message.as_deref()))
         .collect();
@@ -1782,29 +1840,24 @@ pub(crate) fn item_index(items: &[TranscriptItem], first: usize) -> Vec<(String,
     item_index
 }
 
-/// The rows for `projection`'s render items (or its summary turns), the first of which is row
-/// `first` of the whole list; `latest_reply` is the whole list's newest summary turn with a reply.
+/// The rows for `projection`'s render items, the first of which is row `first` of the whole list.
 pub(crate) fn build_items(
     builder: &mut Builder<'_, '_>,
     projection: &TranscriptProjection,
     running_thinking: &crate::transcript::thinking_card::RunningThinking,
     first: usize,
-    latest_reply: Option<usize>,
 ) -> Vec<TranscriptItem> {
-    let mut items = turn_items(builder, projection, running_thinking, first, latest_reply);
+    let mut items = turn_items(builder, projection, running_thinking, first);
     crate::transcript::read_images::bubble_read_images(&mut items, builder.scope.seen_pictures());
     // Where the work is grouped, a finished turn's messages and answers fold into its row
-    // (`folded_cards.rs`); Quiet draws no row and Summary no turn rows, so they keep their cards.
-    if (builder.scope.tool_cards || builder.scope.grouped_work)
-        && !builder.scope.hidden_work
-        && !builder.scope.summary
-    {
+    // (`folded_cards.rs`); Quiet draws no row, so it keeps its cards.
+    if (builder.scope.tool_cards || builder.scope.grouped_work) && !builder.scope.hidden_work {
         items = crate::transcript::folded_cards::fold_cards(items);
     }
     // A settled chunk starts at a prompt the user sent (`settled::opens_turn`), whose row comes
     // before its turn's fold, and a running turn's rows fold nothing, so no run of finished turns
     // spans two chunks: grouping each chunk's rows alone groups the whole list.
-    if builder.scope.grouped_work && !builder.scope.summary {
+    if builder.scope.grouped_work {
         crate::transcript::grouped_work::calls_as_lines(&mut items);
         let hidden = builder.scope.hidden_work;
         items = crate::transcript::grouped_work::group_work(
@@ -1831,28 +1884,6 @@ pub(crate) fn hide_running_work(
             crate::transcript::grouped_work::hide_live_calls(items, &live);
         }
     }
-    if scope.grouped_work && scope.summary {
-        crate::transcript::grouped_work::keep_in_view_while_shut(items);
-    }
-    if scope.summary && !scope.grouped_work {
-        for item in items.iter_mut() {
-            if let TranscriptItem::Summary {
-                active: true,
-                final_message: None,
-                work,
-                work_lines,
-                ..
-            } = item
-            {
-                *work_lines = crate::transcript::quiet_view::summary_work_lines(
-                    work,
-                    scope.working,
-                    scope.quiet_expand_last,
-                    scope.coordinator,
-                );
-            }
-        }
-    }
 }
 
 /// The rows [`hide_running_work`] judges: the running response's, while Quiet hides it (all of
@@ -1868,395 +1899,323 @@ fn hidden_live<'p>(
     }
 }
 
-/// The rows for `projection`: its summary turns in the Summary view, else its render items.
-///
-/// CDXC:SessionChat 2026-11-09 WHY: the contributor of the chat look (sebastianarena) chose that Agent work Reduced and Quiet win over the Summary view's open running work (the 2026-10-13 decision on `summary_mode_turns`): under Reduced and Quiet the running turn's "Active work" starts shut and its newest row's calls start shut, and under Quiet its rows are hidden while the agent runs, as outside the Summary view (`grouped_work::hide_work`); what needs the user still shows at once (`grouped_work::keep_in_view_while_shut`). Default keeps the 2026-10-13 behaviour.
+/// The rows for `projection`'s render items.
 fn turn_items(
     builder: &mut Builder<'_, '_>,
     projection: &TranscriptProjection,
     running_thinking: &crate::transcript::thinking_card::RunningThinking,
     first: usize,
-    latest_reply: Option<usize>,
 ) -> Vec<TranscriptItem> {
     let scope = builder.scope;
     let live_card = scope
         .tool_cards
         .then(|| crate::transcript::tool_card::live_card_id(scope.messages, scope.working))
         .flatten();
-    if scope.summary {
-        // Agent work Quiet reads the running turn's rows themselves (`grouped_work::hide_work`).
-        let hidden_live = hidden_live(scope, projection);
-        projection
-            .summary_turns
-            .iter()
-            .enumerate()
-            .map(|(index, turn)| {
-                let index = first + index;
-                builder.current = index;
-                let eager = builder.eager(index);
-                // Agent work Reduced and Quiet: the running turn's work starts shut, as their
-                // lines do (`grouped_work::hide_work`). Default draws it as Quiet View would
-                // (`quiet_view::summary_work_lines`): each row as the full view draws it.
-                let opens_running = !scope.grouped_work;
-                let quiet_rows = opens_running && turn.active;
-                // A running turn's work starts past a reply it already gave
-                // (`summary_mode_turns`); the reports after that reply sit with it.
-                let earlier_ids: Vec<&str> = turn
-                    .earlier_replies
-                    .iter()
-                    .map(|row| row.id.as_str())
-                    .collect();
-                let running_work = turn.active_work
-                    [turn.running_from.min(turn.active_work.len())..]
-                    .iter()
-                    .filter(|row| !earlier_ids.contains(&row.id.as_str()));
-                // Pages and charts, and questions still waiting on the reader (`summary_cards`).
-                let cards =
-                    crate::transcript::turns::summary_cards(&turn.active_work, &turn.cards, |id| {
-                        scope.askers.iter().any(|asker| {
-                            asker.message_id == id
-                                && !asker.answered
-                                && !asker.obsolete
-                                && !asker.inherited
-                                && !asker.answered_in_words()
-                                && !asker.waiting_tags().is_empty()
-                        })
-                    });
-                let carded = |row: &ChatRow| cards.iter().any(|card| card.id == row.id);
-                let shown_earlier: Vec<&ChatMessage> = turn
-                    .earlier_replies
-                    .iter()
-                    .filter(|row| !carded(row))
-                    .map(|row| &**row)
-                    .collect();
-                let has_reply = turn.final_message.is_some();
-                let earlier_label =
-                    if (has_reply && latest_reply == Some(index)) || (turn.active && !has_reply) {
-                        crate::transcript::turns::earlier_label(&shown_earlier)
-                    } else {
-                        String::new()
-                    };
-                TranscriptItem::Summary {
-                    id: turn.user.id.clone(),
-                    user: builder.message_or_placeholder(&turn.user, eager, Draw::Row),
-                    final_message: turn
-                        .final_message
-                        .as_ref()
-                        .map(|message| builder.message_or_placeholder(message, eager, Draw::Row)),
-                    earlier_replies: turn
-                        .earlier_replies
-                        .iter()
-                        .map(|message| builder.message_or_placeholder(message, eager, Draw::Row))
-                        .collect(),
-                    active: turn.active,
-                    work_open: opens_running && turn.active && turn.final_message.is_none(),
-                    work: running_work
-                        .map(|message| {
-                            let eager = eager || hidden_live.contains(message.id.as_str());
-                            let draw = if quiet_rows {
-                                Draw::Row
-                            } else {
-                                Draw::InWorkFold
-                            };
-                            let mut row = builder.message_or_placeholder(message, eager, draw);
-                            running_thinking.mark(message, &mut row);
-                            row
-                        })
-                        .collect(),
-                    outcome: turn
-                        .outcome
-                        .iter()
-                        .map(|message| builder.message_or_placeholder(message, eager, Draw::Row))
-                        .collect(),
-                    latest_reply: latest_reply == Some(index),
-                    cards: cards
-                        .iter()
-                        .map(|message| builder.message_or_placeholder(message, eager, Draw::Row))
-                        .collect(),
-                    earlier_label,
-                    work_lines: Vec::new(),
-                    read_images: Vec::new(),
+    // Agent work Quiet hides the running response's rows by what they hold, so it reads the
+    // rows themselves: a stand-in would show their words and could hold a form.
+    let hidden_live = hidden_live(scope, projection);
+    projection
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            builder.current = first + index;
+            let eager = builder.eager(first + index);
+            let turn = match item {
+                RenderItem::Message(message) => {
+                    let eager = eager || hidden_live.contains(message.id.as_str());
+                    let mut row = builder.message_or_placeholder(message, eager, Draw::Row);
+                    running_thinking.mark(message, &mut row);
+                    crate::transcript::tool_card::mark_live_card(
+                        live_card.as_deref(),
+                        message,
+                        &mut row,
+                    );
+                    return TranscriptItem::Message { message: row };
                 }
-            })
-            .collect()
-    } else {
-        // Agent work Quiet hides the running response's rows by what they hold, so it reads the
-        // rows themselves: a stand-in would show their words and could hold a form.
-        let hidden_live = hidden_live(scope, projection);
-        projection
-            .items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                builder.current = first + index;
-                let eager = builder.eager(first + index);
-                let turn = match item {
-                    RenderItem::Message(message) => {
-                        let eager = eager || hidden_live.contains(message.id.as_str());
-                        let mut row = builder.message_or_placeholder(message, eager, Draw::Row);
-                        running_thinking.mark(message, &mut row);
-                        crate::transcript::tool_card::mark_live_card(
-                            live_card.as_deref(),
-                            message,
-                            &mut row,
-                        );
-                        return TranscriptItem::Message { message: row };
-                    }
-                    RenderItem::CompletedWork(turn) => turn,
-                };
-                // The section, read through this fold or the prompt's that owns it.
-                let section = scope.deferred.get(&turn.user.id).or_else(|| {
-                    turn.section
-                        .as_ref()
-                        .and_then(|section| scope.deferred.get(&section.start_id))
-                });
-                let work = completed_chat_work(turn, section.map(Vec::as_slice));
-                let (visible_artifacts, collapsed_work) =
-                    partition_completed_work(&work, scope.grouped_work);
-                /*
-                A finished turn's writes leave their rows and collect under one "N files changed"
-                fold. The rows come back through the per-message projection so an unchanged turn
-                keeps the same cards and ships nothing.
-                */
-                let mut files: Vec<Value> = Vec::new();
-                let held = held_call_ids(&work);
-                let sources: Vec<&ChatRow> = work.iter().chain(turn.final_message.iter()).collect();
-                for message in sources {
-                    if let Value::Array(mut rows) = builder
-                        .message_or_placeholder(message, eager, Draw::Read)
-                        .get("files")
-                        .cloned()
-                        .unwrap_or(Value::Null)
-                    {
-                        // The reply's edits the work already holds are listed once, from the work
-                        // (`calls_not_in`).
-                        if Some(&message.id) == turn.final_message.as_ref().map(|reply| &reply.id)
-                            && !held.is_empty()
-                        {
-                            let calls =
-                                crate::transcript::file_changes::file_change_call_ids(message);
-                            rows.retain(|row| {
-                                let call = row["index"]
-                                    .as_u64()
-                                    .and_then(|at| calls.get(at as usize))
-                                    .and_then(Option::as_ref);
-                                call.is_none_or(|call| !held.contains(call))
-                            });
-                        }
-                        files.extend(rows);
-                    }
-                }
-                let (edited, failed, pending, any_file_running) =
-                    file_edit_paths(files.iter().filter_map(|file| {
-                        let path = file.get("path").and_then(Value::as_str)?;
-                        Some((path, file_call_status_of(file)))
-                    }));
-                let mut changed: Vec<String> = edited.iter().map(|path| path.to_string()).collect();
-                let failed_files = failed.len();
-                let pending_files = pending.len();
-                // The range's file paths stand in for rows still on the server. A range the
-                // wake-ups after the prompt share holds their files too, so the prompt counts only
-                // the files of its own rows.
-                if let Some(deferred) = turn
-                    .user
-                    .deferred_work
+                RenderItem::CompletedWork(turn) => turn,
+            };
+            // The section, read through this fold or the prompt's that owns it.
+            let section = scope.deferred.get(&turn.user.id).or_else(|| {
+                turn.section
                     .as_ref()
-                    .filter(|_| turn.next_opener.is_none())
+                    .and_then(|section| scope.deferred.get(&section.start_id))
+            });
+            let work = completed_chat_work(turn, section.map(Vec::as_slice));
+            let (visible_artifacts, collapsed_work) =
+                partition_completed_work(&work, scope.grouped_work);
+            /*
+            A finished turn's writes leave their rows and collect under one "N files changed"
+            fold. The rows come back through the per-message projection so an unchanged turn
+            keeps the same cards and ships nothing.
+            */
+            let mut files: Vec<Value> = Vec::new();
+            let held = held_call_ids(&work);
+            let sources: Vec<&ChatRow> = work.iter().chain(turn.final_message.iter()).collect();
+            for message in sources {
+                if let Value::Array(mut rows) = builder
+                    .message_or_placeholder(message, eager, Draw::Read)
+                    .get("files")
+                    .cloned()
+                    .unwrap_or(Value::Null)
                 {
-                    for path in &deferred.file_paths {
-                        if !changed.iter().any(|seen| seen == path) {
-                            changed.push(path.clone());
-                        }
+                    // The reply's edits the work already holds are listed once, from the work
+                    // (`calls_not_in`).
+                    if Some(&message.id) == turn.final_message.as_ref().map(|reply| &reply.id)
+                        && !held.is_empty()
+                    {
+                        let calls = crate::transcript::file_changes::file_change_call_ids(message);
+                        rows.retain(|row| {
+                            let call = row["index"]
+                                .as_u64()
+                                .and_then(|at| calls.get(at as usize))
+                                .and_then(Option::as_ref);
+                            call.is_none_or(|call| !held.contains(call))
+                        });
+                    }
+                    files.extend(rows);
+                }
+            }
+            let (edited, failed, pending, any_file_running) =
+                file_edit_paths(files.iter().filter_map(|file| {
+                    let path = file.get("path").and_then(Value::as_str)?;
+                    Some((path, file_call_status_of(file)))
+                }));
+            let mut changed: Vec<String> = edited.iter().map(|path| path.to_string()).collect();
+            let failed_files = failed.len();
+            let pending_files = pending.len();
+            // The range's file paths stand in for rows still on the server. A range the
+            // wake-ups after the prompt share holds their files too, so the prompt counts only
+            // the files of its own rows.
+            if let Some(deferred) = turn
+                .user
+                .deferred_work
+                .as_ref()
+                .filter(|_| turn.next_opener.is_none())
+            {
+                for path in &deferred.file_paths {
+                    if !changed.iter().any(|seen| seen == path) {
+                        changed.push(path.clone());
                     }
                 }
-                let changed_files = changed.len();
-                let (tool_calls, sent_calls) =
-                    if turn.user.deferred_work.is_some() && work.is_empty() {
-                        // The rows are still on the server: only the files are known until it opens.
-                        (0, 0)
-                    } else {
-                        // The reply's calls the work already holds count once (`calls_not_in`).
-                        let reply = turn
-                            .final_message
-                            .as_ref()
-                            .map(|reply| calls_not_in(reply, &work));
-                        let rows: Vec<&ChatMessage> =
-                            work.iter().map(|row| &**row).chain(reply.iter()).collect();
-                        (
-                            tool_call_count(&rows),
-                            crate::transcript::work_summary::sent_call_count(&rows),
-                        )
-                    };
-                let stats = counted_work_stats(tool_calls, changed_files);
-                let loaded =
-                    section.map(|rows| crate::transcript::transcript::section_part(turn, rows));
-                let (started_ms, ended_ms, extends_to_ms) = turn_times(turn, loaded);
-                let deferred_value = turn
-                    .section
+            }
+            let changed_files = changed.len();
+            let (tool_calls, sent_calls) = if turn.user.deferred_work.is_some() && work.is_empty() {
+                // The rows are still on the server: only the files are known until it opens.
+                (0, 0)
+            } else {
+                // The reply's calls the work already holds count once (`calls_not_in`).
+                let reply = turn
+                    .final_message
                     .as_ref()
-                    .and_then(|deferred| serde_json::to_value(deferred).ok());
-                /* Only the folded rows' cards: an artifact row draws its own. */
-                let sent_messages: Vec<Value> = collapsed_work
+                    .map(|reply| calls_not_in(reply, &work));
+                let rows: Vec<&ChatMessage> =
+                    work.iter().map(|row| &**row).chain(reply.iter()).collect();
+                (
+                    tool_call_count(&rows),
+                    crate::transcript::work_summary::sent_call_count(&rows),
+                )
+            };
+            let stats = counted_work_stats(tool_calls, changed_files);
+            let loaded =
+                section.map(|rows| crate::transcript::transcript::section_part(turn, rows));
+            let (started_ms, ended_ms, extends_to_ms) = turn_times(turn, loaded);
+            // Read off the times: gxserver may hold back the rows after the words.
+            let worked_until = turn
+                .work
+                .iter()
+                .filter(|row| {
+                    crate::transcript::turns::is_agent_work_row(row)
+                        && !crate::transcript::step_lines::is_placed_row(row)
+                })
+                .filter_map(|row| row.timestamp)
+                .chain(turn.section.as_ref().and_then(|held| held.completed_at))
+                .max();
+            // A failed call is no reply either: Ghostex has the agent carry on after it.
+            let worked_on = turn.final_message.as_ref().is_some_and(|reply| {
+                reply.api_error.is_some()
+                    || !crate::transcript::turns::is_settled_reply(reply)
+                    || reply.timestamp < worked_until
+            });
+            let deferred_value = turn
+                .section
+                .as_ref()
+                .and_then(|deferred| serde_json::to_value(deferred).ok());
+            /* Only the folded rows' cards: an artifact row draws its own. */
+            let sent_messages: Vec<Value> = collapsed_work
+                .iter()
+                .flat_map(|row| {
+                    match builder
+                        .message_or_placeholder(row, eager, Draw::Read)
+                        .get("sentMessages")
+                        .cloned()
+                    {
+                        Some(Value::Array(cards)) => cards,
+                        _ => Vec::new(),
+                    }
+                })
+                .collect();
+            // The reply draws no send the turn already carries (`without_turn_sends`).
+            let final_message = turn.final_message.as_ref().map(|message| {
+                crate::transcript::sent_message::without_turn_sends(
+                    builder.message_or_placeholder(message, eager, Draw::Row),
+                    &sent_messages,
+                )
+            });
+            TranscriptItem::CompletedWork {
+                id: turn.user.id.clone(),
+                label: turn_worked_label(turn, loaded, &projection.items[index + 1..]),
+                stats,
+                files_card: crate::transcript::file_change_rows::file_change_card(&files),
+                files,
+                files_label: if changed_files == 0 && (failed_files > 0 || any_file_running) {
+                    file_edit_label(changed_files, failed_files, pending_files, any_file_running)
+                } else {
+                    format!(
+                        "{changed_files} {} changed",
+                        if changed_files == 1 { "file" } else { "files" }
+                    )
+                },
+                simple_files_label: file_edit_label(
+                    changed_files,
+                    failed_files,
+                    pending_files,
+                    any_file_running,
+                ),
+                // A section read back with nothing of this turn's in it opens onto nothing.
+                expandable: !collapsed_work.is_empty()
+                    || (turn.section.is_some() && section.is_none()),
+                deferred: deferred_value,
+                work: collapsed_work
+                    .iter()
+                    .map(|message| builder.message_or_placeholder(message, eager, Draw::InWorkFold))
+                    .collect(),
+                /* The turn's answered question cards, hoisted out of the fold. Only the
+                folded rows' cards: a row kept in view (a picture's) draws its own, and hoisting
+                it too drew the card twice. */
+                questions: collapsed_work
                     .iter()
                     .flat_map(|row| {
                         match builder
                             .message_or_placeholder(row, eager, Draw::Read)
-                            .get("sentMessages")
+                            .get("questions")
+                            .cloned()
+                        {
+                            Some(Value::Array(rows)) => rows,
+                            _ => Vec::new(),
+                        }
+                    })
+                    .collect(),
+                sent_messages,
+                /* The folded rows' "GBot added" cards, hoisted like the sent messages. */
+                gbot_cards: collapsed_work
+                    .iter()
+                    .flat_map(|row| {
+                        match builder
+                            .message_or_placeholder(row, eager, Draw::Read)
+                            .get("gbotCards")
                             .cloned()
                         {
                             Some(Value::Array(cards)) => cards,
                             _ => Vec::new(),
                         }
                     })
-                    .collect();
-                // The reply draws no send the turn already carries (`without_turn_sends`).
-                let final_message = turn.final_message.as_ref().map(|message| {
-                    crate::transcript::sent_message::without_turn_sends(
-                        builder.message_or_placeholder(message, eager, Draw::Row),
-                        &sent_messages,
-                    )
-                });
-                TranscriptItem::CompletedWork {
-                    id: turn.user.id.clone(),
-                    label: turn_worked_label(turn, loaded, &projection.items[index + 1..]),
-                    stats,
-                    files_card: crate::transcript::file_change_rows::file_change_card(&files),
-                    files,
-                    files_label: if changed_files == 0 && (failed_files > 0 || any_file_running) {
-                        file_edit_label(
-                            changed_files,
-                            failed_files,
-                            pending_files,
-                            any_file_running,
-                        )
-                    } else {
-                        format!(
-                            "{changed_files} {} changed",
-                            if changed_files == 1 { "file" } else { "files" }
-                        )
-                    },
-                    simple_files_label: file_edit_label(
-                        changed_files,
-                        failed_files,
-                        pending_files,
-                        any_file_running,
-                    ),
-                    // A section read back with nothing of this turn's in it opens onto nothing.
-                    expandable: !collapsed_work.is_empty()
-                        || (turn.section.is_some() && section.is_none()),
-                    deferred: deferred_value,
-                    work: collapsed_work
-                        .iter()
-                        .map(|message| {
-                            builder.message_or_placeholder(message, eager, Draw::InWorkFold)
+                    .collect(),
+                /* The folded rows' workflow cards, hoisted like the sent messages. */
+                workflows: collapsed_work
+                    .iter()
+                    .flat_map(|row| {
+                        match builder
+                            .message_or_placeholder(row, eager, Draw::Read)
+                            .get("workflows")
+                            .cloned()
+                        {
+                            Some(Value::Array(ids)) => ids,
+                            _ => Vec::new(),
+                        }
+                    })
+                    .collect(),
+                plans: collapsed_work
+                    .iter()
+                    .flat_map(|row| {
+                        match builder
+                            .message_or_placeholder(row, eager, Draw::Read)
+                            .get("plans")
+                            .cloned()
+                        {
+                            Some(Value::Array(cards)) => cards,
+                            _ => Vec::new(),
+                        }
+                    })
+                    .collect(),
+                artifacts: visible_artifacts
+                    .iter()
+                    .map(|message| builder.message_or_placeholder(message, eager, Draw::Row))
+                    .collect(),
+                final_message,
+                read_images: Vec::new(),
+                cards_in_fold: false,
+                tally: Box::new(WorkTally {
+                    started_ms,
+                    ended_ms,
+                    extends_to_ms,
+                    worked_on,
+                    unread: turn.section.is_some() && section.is_none(),
+                    tool_calls,
+                    sent_calls,
+                    changed,
+                    // A section still on the server, with gxserver's count of its calls.
+                    held: turn
+                        .section
+                        .as_ref()
+                        .filter(|_| section.is_none())
+                        .and_then(|held| {
+                            Some((held.start_id.clone(), held.tool_call_count? as usize))
                         })
+                        .into_iter()
                         .collect(),
-                    /* The turn's answered question cards, hoisted out of the fold. Only the
-                    folded rows' cards: a row kept in view (a picture's) draws its own, and hoisting
-                    it too drew the card twice. */
-                    questions: collapsed_work
-                        .iter()
-                        .flat_map(|row| {
-                            match builder
-                                .message_or_placeholder(row, eager, Draw::Read)
-                                .get("questions")
-                                .cloned()
-                            {
-                                Some(Value::Array(rows)) => rows,
-                                _ => Vec::new(),
-                            }
-                        })
-                        .collect(),
-                    sent_messages,
-                    /* The folded rows' "GBot added" cards, hoisted like the sent messages. */
-                    gbot_cards: collapsed_work
-                        .iter()
-                        .flat_map(|row| {
-                            match builder
-                                .message_or_placeholder(row, eager, Draw::Read)
-                                .get("gbotCards")
-                                .cloned()
-                            {
-                                Some(Value::Array(cards)) => cards,
-                                _ => Vec::new(),
-                            }
-                        })
-                        .collect(),
-                    /* The folded rows' workflow cards, hoisted like the sent messages. */
-                    workflows: collapsed_work
-                        .iter()
-                        .flat_map(|row| {
-                            match builder
-                                .message_or_placeholder(row, eager, Draw::Read)
-                                .get("workflows")
-                                .cloned()
-                            {
-                                Some(Value::Array(ids)) => ids,
-                                _ => Vec::new(),
-                            }
-                        })
-                        .collect(),
-                    plans: collapsed_work
-                        .iter()
-                        .flat_map(|row| {
-                            match builder
-                                .message_or_placeholder(row, eager, Draw::Read)
-                                .get("plans")
-                                .cloned()
-                            {
-                                Some(Value::Array(cards)) => cards,
-                                _ => Vec::new(),
-                            }
-                        })
-                        .collect(),
-                    artifacts: visible_artifacts
-                        .iter()
-                        .map(|message| builder.message_or_placeholder(message, eager, Draw::Row))
-                        .collect(),
-                    final_message,
-                    read_images: Vec::new(),
-                    cards_in_fold: false,
-                    tally: Box::new(WorkTally {
-                        started_ms,
-                        ended_ms,
-                        extends_to_ms,
-                        unread: turn.section.is_some() && section.is_none(),
-                        tool_calls,
-                        sent_calls,
-                        changed,
-                        // A section still on the server, with gxserver's count of its calls.
-                        held: turn
-                            .section
-                            .as_ref()
-                            .filter(|_| section.is_none())
-                            .and_then(|held| {
-                                Some((held.start_id.clone(), held.tool_call_count? as usize))
-                            })
-                            .into_iter()
-                            .collect(),
-                        ..WorkTally::default()
-                    }),
-                }
-            })
-            .collect()
-    }
+                    ..WorkTally::default()
+                }),
+            }
+        })
+        .collect()
+}
+
+/// [`crate::transcript::api_error_tries::draw_tries`] for a stretch of `scope`'s list.
+pub(crate) fn draw_scope_tries(
+    items: &mut [TranscriptItem],
+    projection: &TranscriptProjection,
+    scope: &ProjectionScope<'_>,
+    context: &ChatContext,
+) {
+    crate::transcript::api_error_tries::draw_tries(
+        items,
+        &projection.tries,
+        &scope.agent_name,
+        scope.screen_mask.is_some(),
+        context,
+    );
 }
 
 /// Takes the rows that keep their place in the turns but draw nothing out of the list: redone
-/// forms and, in a coordinator's chat, the prompts Ghostex typed for it (`internal_wake.rs`). Such
-/// a prompt still opens its turn, so the reply before it stays a reply of its own and the work
-/// gxserver holds under it still loads.
-pub(crate) fn drop_hidden_rows(
-    items: &mut Vec<TranscriptItem>,
-    projection: &TranscriptProjection,
-    coordinator: bool,
-) {
-    let prompts: std::collections::HashSet<&str> = projection
-        .normalized
-        .iter()
-        .filter(|row| coordinator && crate::transcript::internal_wake::is_system_prompt(row))
-        .map(|row| row.id.as_str())
-        .collect();
+/// forms and the prompts Ghostex typed for the agent (`internal_wake.rs`). Such a prompt still
+/// opens its turn, so the reply before it stays a reply of its own and the work gxserver holds
+/// under it still loads.
+pub(crate) fn drop_hidden_rows(items: &mut Vec<TranscriptItem>, projection: &TranscriptProjection) {
+    use crate::transcript::internal_wake::{is_opening_prompt, is_system_prompt};
+    let mut openings: std::collections::HashSet<&str> = Default::default();
+    let mut prompts: std::collections::HashSet<&str> = Default::default();
+    for row in &projection.normalized {
+        if is_system_prompt(row) {
+            prompts.insert(row.id.as_str());
+            if is_opening_prompt(row) {
+                openings.insert(row.id.as_str());
+            }
+        }
+    }
+    if !openings.is_empty() {
+        unfold_opening_turns(items, &openings);
+    }
     let mut hidden = prompts.clone();
     hidden.extend(projection.hidden_rows.iter().map(String::as_str));
     if hidden.is_empty() {
@@ -2273,35 +2232,6 @@ pub(crate) fn drop_hidden_rows(
     });
     for item in items.iter_mut() {
         match item {
-            TranscriptItem::Summary {
-                user,
-                work,
-                outcome,
-                earlier_replies,
-                cards,
-                ..
-            } => {
-                // Only the list's first turn can open with one (`turns::summary_mode_turns`), and
-                // its folds hang under the prompt: a quiet line stands in for the words.
-                if user["id"].as_str().is_some_and(|id| prompts.contains(id)) {
-                    *user = Arc::new(json!({
-                        "id": user["id"],
-                        "role": "user",
-                        "timestamp": user["timestamp"],
-                        "text": "",
-                        "copyText": "",
-                        "suppressed": {
-                            "kind": "inline",
-                            "label": "Ghostex checked in",
-                            "text": "",
-                        },
-                    }));
-                }
-                work.retain(shown);
-                outcome.retain(shown);
-                earlier_replies.retain(shown);
-                cards.retain(shown);
-            }
             TranscriptItem::CompletedWork {
                 work, artifacts, ..
             } => {
@@ -2317,6 +2247,52 @@ pub(crate) fn drop_hidden_rows(
             _ => {}
         }
     }
+}
+
+/// A role's first instructions ask the agent to read its playbook. With nothing above it, a
+/// "Worked for 1m 30s" line for that reading would answer a message nobody sees, so the turn
+/// shows only what it leaves in view: its reply and cards. A turn that did more than read (it
+/// changed files, asked, or sent messages) keeps its line.
+fn unfold_opening_turns(
+    items: &mut Vec<TranscriptItem>,
+    openings: &std::collections::HashSet<&str>,
+) {
+    if !items.iter().any(|item| {
+        matches!(item, TranscriptItem::CompletedWork { id, .. } if openings.contains(id.as_str()))
+    }) {
+        return;
+    }
+    *items = std::mem::take(items)
+        .into_iter()
+        .flat_map(|item| match item {
+            TranscriptItem::CompletedWork {
+                id,
+                files,
+                questions,
+                sent_messages,
+                gbot_cards,
+                workflows,
+                plans,
+                artifacts,
+                final_message,
+                ..
+            } if openings.contains(id.as_str())
+                && files.is_empty()
+                && questions.is_empty()
+                && sent_messages.is_empty()
+                && gbot_cards.is_empty()
+                && workflows.is_empty()
+                && plans.is_empty() =>
+            {
+                artifacts
+                    .into_iter()
+                    .chain(final_message)
+                    .map(|message| TranscriptItem::Message { message })
+                    .collect()
+            }
+            other => vec![other],
+        })
+        .collect();
 }
 
 /// What an open row shows, read from the message the row was projected from: a tool's arguments and

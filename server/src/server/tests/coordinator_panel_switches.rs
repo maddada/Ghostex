@@ -12,10 +12,14 @@ struct Panel {
     other: String,
     /// A session has one token at a time: a new one ends the last.
     tokens: std::collections::HashMap<String, String>,
+    /// The panel lists the process's connected computers, and one that comes or goes between
+    /// reading and changing it is refused as out of date, so no other test may add one meanwhile.
+    _computers: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Panel {
     fn new() -> Self {
+        let computers = crate::connected_computers::tests::serial();
         let temp = tempfile::tempdir().expect("tempdir");
         let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
         std::fs::create_dir_all(paths.config_file.parent().expect("config directory"))
@@ -67,6 +71,7 @@ impl Panel {
             coordinator,
             other,
             tokens,
+            _computers: computers,
         }
     }
 
@@ -127,24 +132,24 @@ async fn a_coordinator_changes_its_own_switches_and_the_change_is_recorded() {
     let panel = Panel::new();
     let me = panel.agent(&panel.coordinator);
     assert_eq!(
-        panel.shown("fresh-chat-rollover").await,
-        ("off".into(), false)
+        panel.shown("automatic-recovery").await,
+        ("on".into(), false)
     );
 
     let answer = panel
-        .set(&me, "fresh-chat-rollover", "on")
+        .set(&me, "automatic-recovery", "off")
         .await
         .expect("set");
     assert_eq!(
         (&answer["value"], &answer["was"]),
-        (&json!("on"), &json!("off"))
+        (&json!("off"), &json!("on"))
     );
     assert_eq!(
-        panel.shown("fresh-chat-rollover").await,
-        ("on".into(), true)
+        panel.shown("automatic-recovery").await,
+        ("off".into(), true)
     );
     let again = panel
-        .set(&me, "Fresh-chat rollover", "on")
+        .set(&me, "Automatic recovery", "off")
         .await
         .expect("set");
     assert_eq!(again["changed"], false);
@@ -160,14 +165,19 @@ async fn a_coordinator_changes_its_own_switches_and_the_change_is_recorded() {
     assert!(!changes[0]["at"].as_str().expect("time").is_empty());
 
     let undone = panel.call(&me, "undo", json!({})).await.expect("undo");
-    assert_eq!(undone["value"], "off");
+    assert_eq!(undone["value"], "on");
     assert_eq!(
-        panel.shown("fresh-chat-rollover").await,
-        ("off".into(), false)
+        panel.shown("automatic-recovery").await,
+        ("on".into(), false)
     );
     assert!(panel.call(&me, "undo", json!({})).await.is_err());
 
-    for switch in ["work-items", "inbox-and-pages", "automatic-recovery"] {
+    for switch in [
+        "work-items",
+        "inbox-and-pages",
+        "automatic-recovery",
+        "cloud-subworkers",
+    ] {
         for value in ["off", "on", "default"] {
             panel.set(&me, switch, value).await.expect(switch);
         }
@@ -214,9 +224,9 @@ async fn what_protects_the_user_is_refused_with_where_to_change_it() {
             "Settings > Coordinators > Where threads run",
         ),
         ("limit-resets", "Settings > Accounts"),
-        ("approvals", "Settings > Permissions"),
+        ("approvals", "Settings > Agent Permissions"),
         ("pairing", "Settings > Devices"),
-        ("nonsense", "fresh-chat-rollover"),
+        ("nonsense", "work-items"),
     ] {
         let refused = panel.set(&me, setting, "off").await.expect_err(setting);
         assert!(refused.contains(place), "{setting}: {refused}");
@@ -234,7 +244,7 @@ async fn only_the_coordinator_itself_or_the_user_changes_a_panel() {
             .call(
                 &stranger,
                 op,
-                json!({"setting": "fresh-chat-rollover", "value": "on"}),
+                json!({"setting": "automatic-recovery", "value": "off"}),
             )
             .await
             .expect_err(op);
@@ -243,10 +253,10 @@ async fn only_the_coordinator_itself_or_the_user_changes_a_panel() {
             "{refused}"
         );
     }
-    assert_eq!(panel.shown("fresh-chat-rollover").await.0, "off");
+    assert_eq!(panel.shown("automatic-recovery").await.0, "on");
     let user = panel.state.auth_token.clone();
     let answer = panel
-        .set(&user, "fresh-chat-rollover", "on")
+        .set(&user, "automatic-recovery", "off")
         .await
         .expect("the user");
     assert_eq!(answer["changed"], true);
@@ -262,7 +272,7 @@ async fn a_switch_the_user_turned_back_stays_theirs() {
     let me = panel.agent(&panel.coordinator);
     let user = panel.state.auth_token.clone();
     panel
-        .set(&me, "fresh-chat-rollover", "on")
+        .set(&me, "automatic-recovery", "off")
         .await
         .expect("set");
     panel
@@ -270,7 +280,7 @@ async fn a_switch_the_user_turned_back_stays_theirs() {
         .await
         .expect("undo");
     let refused = panel
-        .set(&me, "fresh-chat-rollover", "on")
+        .set(&me, "automatic-recovery", "off")
         .await
         .expect_err("again");
     assert!(refused.contains("The user turned"), "{refused}");
@@ -281,16 +291,13 @@ async fn a_switch_the_user_turned_back_stays_theirs() {
             .await
             .expect("work items");
     }
-    assert!(panel.set(&me, "fresh-chat-rollover", "on").await.is_err());
+    assert!(panel.set(&me, "automatic-recovery", "off").await.is_err());
 
     // Turning it back in the panel itself counts the same as Undo.
-    panel
-        .set(&me, "automatic-recovery", "off")
-        .await
-        .expect("set");
+    panel.set(&me, "inbox-and-pages", "off").await.expect("set");
     let view = panel.call(&user, "read", json!({})).await.expect("read");
     let mut draft = view["draft"].clone();
-    draft["config"]["autoHeal"] = Value::Null;
+    draft["config"]["inboxAndPages"] = Value::Null;
     panel
         .call(
             &user,
@@ -299,8 +306,8 @@ async fn a_switch_the_user_turned_back_stays_theirs() {
         )
         .await
         .expect("save");
-    assert!(panel.set(&me, "automatic-recovery", "off").await.is_err());
-    assert_eq!(panel.shown("automatic-recovery").await.0, "on");
+    assert!(panel.set(&me, "inbox-and-pages", "off").await.is_err());
+    assert_eq!(panel.shown("inbox-and-pages").await.0, "on");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -324,10 +331,10 @@ async fn a_direct_change_clears_the_same_proposal_and_keeps_another() {
     };
     let read = || async { panel.call(&user, "read", json!({})).await.expect("read") };
 
-    propose(json!({"freshChatRollover": true})).await;
+    propose(json!({"autoHeal": false})).await;
     let stamp = read().await["stamp"].clone();
     let answer = panel
-        .set(&me, "fresh-chat-rollover", "on")
+        .set(&me, "automatic-recovery", "off")
         .await
         .expect("set");
     assert_eq!(answer["clearedProposal"], true);
@@ -339,7 +346,7 @@ async fn a_direct_change_clears_the_same_proposal_and_keeps_another() {
 
     // One from before proposals named their fields, outdated by a memory note since.
     panel.call(&me, "undo", json!({})).await.expect("undo");
-    propose(json!({"freshChatRollover": true})).await;
+    propose(json!({"autoHeal": false})).await;
     let db = crate::storage::open_gxserver_database(&panel.state.paths).expect("db");
     let key = format!(
         "coordinatorControl/v1/{}/{}/pending",
@@ -352,7 +359,7 @@ async fn a_direct_change_clears_the_same_proposal_and_keeps_another() {
     .expect("an older proposal");
     drop(db);
     let answer = panel
-        .set(&me, "fresh-chat-rollover", "on")
+        .set(&me, "automatic-recovery", "off")
         .await
         .expect("set");
     assert_eq!(answer["clearedProposal"], true);
@@ -373,7 +380,7 @@ async fn a_direct_change_clears_the_same_proposal_and_keeps_another() {
     let config = read().await["draft"]["config"].clone();
     assert_eq!(config["rules"][0]["when"], "Design");
     assert_eq!(config["workItems"], false);
-    assert_eq!(config["freshChatRollover"], true);
+    assert_eq!(config["autoHeal"], false);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -382,7 +389,7 @@ async fn a_fresh_chat_keeps_what_the_user_turned_back() {
     let me = panel.agent(&panel.coordinator);
     let user = panel.state.auth_token.clone();
     panel
-        .set(&me, "fresh-chat-rollover", "on")
+        .set(&me, "automatic-recovery", "off")
         .await
         .expect("set");
     panel.call(&user, "undo", json!({})).await.expect("undo");
@@ -404,9 +411,173 @@ async fn a_fresh_chat_keeps_what_the_user_turned_back() {
         .call(
             &next,
             "set",
-            json!({"sessionId": panel.other, "setting": "fresh-chat-rollover", "value": "on"}),
+            json!({"sessionId": panel.other, "setting": "automatic-recovery", "value": "off"}),
         )
         .await
         .expect_err("still the user's");
     assert!(refused.contains("The user turned"), "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_user_sets_back_themselves_stays_theirs() {
+    let panel = Panel::new();
+    let me = panel.agent(&panel.coordinator);
+    let user = panel.state.auth_token.clone();
+    let setting = "work-items";
+    panel.set(&me, setting, "off").await.expect("set");
+    panel.set(&user, setting, "on").await.expect("the user");
+    let refused = panel
+        .set(&me, setting, "off")
+        .await
+        .expect_err("the user's own on holds");
+    assert!(refused.contains("The user turned"), "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_history_keeps_the_newest_change() {
+    let panel = Panel::new();
+    let user = panel.state.auth_token.clone();
+    let setting = "work-items";
+    for _ in 0..22 {
+        panel.set(&user, setting, "off").await.expect("set");
+        panel.call(&user, "undo", json!({})).await.expect("undo");
+    }
+    let last = panel.set(&user, setting, "off").await.expect("set")["number"].clone();
+    let next = panel.set(&user, setting, "on").await.expect("set")["number"].clone();
+    assert!(
+        next.as_u64() > last.as_u64(),
+        "a number is never used twice"
+    );
+    panel
+        .call(&user, "undo", json!({ "number": next }))
+        .await
+        .expect("the newest can always be undone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposal_to_follow_the_default_waits_for_just_that() {
+    let panel = Panel::new();
+    let me = panel.agent(&panel.coordinator);
+    let user = panel.state.auth_token.clone();
+    let setting = "work-items";
+    panel.set(&me, setting, "off").await.expect("set");
+    let view = panel.call(&me, "show", json!({})).await.expect("show");
+    panel
+        .call(
+            &me,
+            "propose",
+            json!({"revision": view["revision"], "patch": {"config": {"workItems": null}}}),
+        )
+        .await
+        .expect("propose");
+    let answer = panel.set(&user, setting, "on").await.expect("set");
+    assert_ne!(
+        answer["clearedProposal"], true,
+        "a fixed on is not the default"
+    );
+    let answer = panel.set(&user, setting, "default").await.expect("set");
+    assert_eq!(answer["clearedProposal"], true);
+}
+
+/// One that came from another computer brings what its project shared there (coordinator_move/).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_that_is_too_long_already_can_be_saved_but_not_grow() {
+    use crate::coordinators::{self, RuleTrigger};
+    let panel = Panel::new();
+    let user = panel.state.auth_token.clone();
+    let key = (panel.project.clone(), panel.coordinator.clone());
+    {
+        let db = crate::storage::open_gxserver_database(&panel.state.paths).expect("db");
+        let notes: Vec<Value> = (1..=coordinators::COORDINATOR_MEMORY_MAX_NOTES + 2)
+            .map(|at| json!({ "id": format!("M{at}"), "text": format!("Note {at}") }))
+            .collect();
+        db.execute(
+            "UPDATE coordinators SET memoryJson = ?3 WHERE projectId = ?1 AND sessionId = ?2",
+            [&key.0, &key.1, &json!(notes).to_string()],
+        )
+        .expect("notes");
+        let rules: Vec<Value> = (1..=coordinators::MAX_STANDING_RULES + 2)
+            .map(|at| {
+                json!({
+                    "id": format!("SR{at}"), "when": RuleTrigger::default(),
+                    "text": format!("Rule {at}"), "confirmed": true,
+                })
+            })
+            .collect();
+        let row = format!("coordinatorStandingRules/v1/{}/{}", key.0, key.1);
+        let store = json!({ "nextId": rules.len(), "rules": rules });
+        coordinators::write_metadata(&db, &row, &store).expect("rules");
+    }
+    let read = || panel.call(&user, "read", json!({}));
+    let save = |view: &Value, draft: Value| {
+        let with = json!({ "revision": view["revision"], "draft": draft });
+        let (panel, user) = (&panel, &user);
+        async move { panel.call(user, "save", with).await }
+    };
+
+    let view = read().await.expect("read");
+    let mut draft = view["draft"].clone();
+    draft["goal"] = json!("Open the shop");
+    let saved = save(&view, draft).await.expect("only the goal changed");
+    assert_eq!(saved["draft"]["memory"], view["draft"]["memory"]);
+    assert_eq!(
+        saved["draft"]["standingRules"].as_array().map(Vec::len),
+        Some(coordinators::MAX_STANDING_RULES + 2)
+    );
+
+    let view = read().await.expect("read");
+    let mut more = view["draft"].clone();
+    let notes = more["memory"].as_array_mut().expect("notes");
+    notes.push(json!("One more"));
+    assert!(save(&view, more).await.is_err());
+    let mut more = view["draft"].clone();
+    let rules = more["standingRules"].as_array_mut().expect("rules");
+    let mut rule = rules[0].clone();
+    rule["id"] = json!("");
+    rule["text"] = json!("One more");
+    rules.push(rule);
+    assert!(save(&view, more).await.is_err());
+}
+
+/// Version 15.0 refuses a whole `config` that holds a key it doesn't know, and the panel of an
+/// older app sends the switch back missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cloud_switch_stays_out_of_config_and_survives_a_save_without_it() {
+    let panel = Panel::new();
+    let me = panel.agent(&panel.coordinator);
+    let user = panel.state.auth_token.clone();
+    panel.set(&me, "cloud-subworkers", "on").await.expect("set");
+    panel
+        .set(&user, "updates-in-chat", "off")
+        .await
+        .expect("set");
+    let stored = || {
+        let db = crate::storage::open_gxserver_database(&panel.state.paths).expect("db");
+        let row: String = db
+            .query_row(
+                "SELECT value FROM metadata WHERE key = ?1",
+                [format!(
+                    "coordinatorControl/v1/{}/{}",
+                    panel.project, panel.coordinator
+                )],
+                |row| row.get(0),
+            )
+            .expect("row");
+        serde_json::from_str::<Value>(&row).expect("json")
+    };
+    assert_eq!(stored()["cloudSubworkers"], true);
+    assert_eq!(stored()["stepLines"], false);
+    for key in ["cloudSubworkers", "stepLines"] {
+        assert!(stored()["config"].get(key).is_none(), "{key}");
+    }
+
+    let view = panel.call(&user, "read", json!({})).await.expect("read");
+    let mut draft = view["draft"].clone();
+    draft["config"]
+        .as_object_mut()
+        .expect("config")
+        .remove("cloudSubworkers");
+    let with = json!({ "revision": view["revision"], "draft": draft });
+    panel.call(&user, "save", with).await.expect("save");
+    assert_eq!(panel.shown("cloud-subworkers").await, ("on".into(), true));
 }

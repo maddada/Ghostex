@@ -3,7 +3,7 @@
 //! CDXC:NativeApprovals 2026-11-30 WHY:
 //! The security review of PR #880 ran Claude Code 2.1.332 with `permissions.ask: ["Bash(rm:*)"]` and found that `cd /tmp && rm -rf ~` reaches its host, in every mode, as a bare `subcommandResults` request: no warning text, no `classifier_approvable`, no matched rule, the same shape as `cd /tmp && touch x`. The ask rule on the sub-command takes the place of the safety check's verdict, so nothing Claude sends says the removal is dangerous, and a chat at Full permissions ran it. A refusal that depends only on Claude's own words therefore has a hole exactly for the person who added an ask rule on `rm`. So at Full permissions Ghostex also reads the command itself and refuses an `rm` or `rmdir` whose target is the root, the home folder, the project folder, anything above those, a top-level system folder, or everything inside one of them.
 //! WHY this errs towards refusing: a path it cannot work out (a variable that may be empty in front of `/` or `/*`, a `.` after a `cd` it could not follow) counts as the dangerous one. The refusal names the target and tells Claude to name the exact folder, so a harmless command is one retry away, where a wrong approval is not undoable. It follows `cd`, `sh -c`, `eval` and the usual wrappers (`sudo`, `env`, `command`), and it is a second net: Claude's own warning is still read first (acp/claude_flagged.rs).
-//! SEE-ALSO: server/src/acp/claude_flagged.rs (`decide`, where the scan is used), server/src/acp/driver_claude.rs (the `can_use_tool` reader).
+//! SEE-ALSO: server/src/acp/claude_flagged.rs (`decide`, where the scan is used), server/src/acp/driver_claude/ (the `can_use_tool` reader).
 
 use std::path::{Component, Path, PathBuf};
 

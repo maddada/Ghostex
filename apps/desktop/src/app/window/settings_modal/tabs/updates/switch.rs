@@ -45,13 +45,17 @@ impl SwitchOffer {
             computer: machine_id.as_ref().map(|_| {
                 item["computerName"]
                     .as_str()
-                    .unwrap_or("that computer")
+                    .unwrap_or(ghostex_i18n::tr("that computer"))
                     .to_string()
             }),
             machine_id,
-            name: item["name"].as_str().unwrap_or("the agent").to_string(),
+            name: item["name"]
+                .as_str()
+                .unwrap_or(ghostex_i18n::tr("the agent"))
+                .to_string(),
             manager: text("manager").unwrap_or_else(|| "system".to_string()),
-            folder: text("folder").unwrap_or_else(|| "your home folder".to_string()),
+            folder: text("folder")
+                .unwrap_or_else(|| ghostex_i18n::tr("your home folder").to_string()),
         })
     }
 }
@@ -142,20 +146,24 @@ pub(crate) fn switch_confirmation<V: 'static>(
 ) -> AnyElement {
     let name = &offer.name;
     let title = match &offer.computer {
-        Some(computer) => format!("Switch {name} on {computer} to its own installer?"),
-        None => format!("Switch {name} to its own installer?"),
+        Some(computer) => ghostex_i18n::tr_args(
+            "Switch {name} on {computer} to its own installer?",
+            &[("name", name), ("computer", computer)],
+        ),
+        None => ghostex_i18n::tr_args("Switch {name} to its own installer?", &[("name", name)]),
     };
     let points = [
-        format!(
-            "Installs {name} in {} with its official installer. That needs no password.",
-            offer.folder
+        ghostex_i18n::tr_args(
+            "Installs {name} in {folder} with its official installer. That needs no password.",
+            &[("name", name), ("folder", &offer.folder)],
         ),
-        format!(
-            "Then removes the {} copy, which needs your password one last time, in a terminal.",
-            offer.manager
+        ghostex_i18n::tr_args(
+            "Then removes the {manager} copy, which needs your password one last time, in a terminal.",
+            &[("manager", &offer.manager)],
         ),
-        format!(
-            "The system update stops updating {name}, and Ghostex updates it with one click instead."
+        ghostex_i18n::tr_args(
+            "The system update stops updating {name}, and Ghostex updates it with one click instead.",
+            &[("name", name)],
         ),
     ];
     let cancel = settings_button_sized(
@@ -208,11 +216,9 @@ pub(crate) fn switch_confirmation<V: 'static>(
                 .text_color(hsla(p.foreground_alpha(0.78)))
                 .children(points.into_iter().map(line)),
         )
-        .child(
-            div()
-                .text_color(hsla(p.muted))
-                .child("Your sessions, settings and sign-in stay as they are."),
-        )
+        .child(div().text_color(hsla(p.muted)).child(ghostex_i18n::tr(
+            "Your sessions, settings and sign-in stay as they are.",
+        )))
         .child(
             h_flex()
                 .mt(px(4.0))

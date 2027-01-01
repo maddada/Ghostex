@@ -5,8 +5,10 @@ use std::{
 
 use anyhow::Result;
 
-use super::*;
-use crate::app::helpers::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::manage_docs::git_baseline::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
 
 /*
 CDXC:Docs 2026-08-09:
@@ -64,25 +66,21 @@ pub(crate) fn manage_project_file_preview_with_baseline(
         ));
     }
     let data = fs::read(&target).map_err(|_| "Could not read project file.".to_string())?;
-    if data.contains(&0) {
-        return Ok(manage_unsupported_file_preview(
-            "Binary files are not previewed.",
-            &name,
-            &path.outer,
-            &path.display(context),
-            size,
-            &metadata,
-        ));
-    }
-    let Ok(content) = String::from_utf8(data) else {
-        return Ok(manage_unsupported_file_preview(
-            "This file is not valid UTF-8 text.",
-            &name,
-            &path.outer,
-            &path.display(context),
-            size,
-            &metadata,
-        ));
+    let content = match ghostex_docs::text::read(data) {
+        Ok(content) => content,
+        Err(reason) => {
+            return Ok(manage_unsupported_file_preview(
+                match reason {
+                    ghostex_docs::text::NotText::Binary => "Binary files are not previewed.",
+                    ghostex_docs::text::NotText::NotUtf8 => "This file is not valid UTF-8 text.",
+                },
+                &name,
+                &path.outer,
+                &path.display(context),
+                size,
+                &metadata,
+            ));
+        }
     };
     Ok(serde_json::json!({
         "content": content,
@@ -159,6 +157,9 @@ pub(crate) fn manage_unsupported_file_preview(
     })
 }
 
+/// The save of a link that leads out of the project, or to a file that is gone.
+const LINK_NOT_SAVED: &str = "This file is a link to a place outside the project, or to a file that is gone. Change the real file instead, or replace the link.";
+
 pub(crate) fn manage_save_project_file(
     context: ManageDocsContext<'_>,
     path: Option<&str>,
@@ -185,6 +186,13 @@ pub(crate) fn manage_save_project_file(
     {
         return Err("Select a file to save.".to_string());
     }
+    // Saving replaces the file, so a linked one (CLAUDE.md pointing at AGENTS.md) is saved where it
+    // points; replacing the link would leave the real file unchanged and split the two.
+    let target = if fs::symlink_metadata(&target).is_ok_and(|file| file.file_type().is_symlink()) {
+        manage_existing_url(&path).map_err(|_| LINK_NOT_SAVED.to_string())?
+    } else {
+        target
+    };
     let parent = target
         .parent()
         .ok_or_else(|| "Select a file to save.".to_string())?;
@@ -193,7 +201,15 @@ pub(crate) fn manage_save_project_file(
         ".ghostex-gpui-manage-save-{}.tmp",
         system_time_epoch_millis_string(std::time::SystemTime::now())
     ));
-    fs::write(&temp, content).map_err(|_| "Could not save project file.".to_string())?;
+    let bytes = match fs::read(&target) {
+        Ok(existing) => ghostex_docs::text::encode_like(content, &existing),
+        Err(_) => content.as_bytes().to_vec(),
+    };
+    fs::write(&temp, bytes).map_err(|_| "Could not save project file.".to_string())?;
+    if let Ok(metadata) = fs::metadata(&target) {
+        // Keeps a script runnable: the new file starts with plain permissions.
+        let _ = fs::set_permissions(&temp, metadata.permissions());
+    }
     fs::rename(&temp, &target).map_err(|_| "Could not save project file.".to_string())?;
     manage_project_file_preview_with_baseline(context, Some(&path.outer), false)
 }

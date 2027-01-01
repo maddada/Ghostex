@@ -275,6 +275,10 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .secret_lines
         .clone()
         .or_else(|| previous_side.and_then(|state| state.secret_lines.clone()));
+    folded.result.state.inbox_deliveries = side
+        .inbox_deliveries
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.inbox_deliveries.clone()));
 
     folded.result.state.unavailable_modes = side
         .unavailable_modes
@@ -294,6 +298,9 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
     folded.result.state.quote_pills = side
         .quote_pills
         .or_else(|| previous_side.and_then(|state| state.quote_pills));
+    folded.result.state.queue_paused = side
+        .queue_paused
+        .or_else(|| previous_side.and_then(|state| state.queue_paused));
     folded.result.state.switch_to_native_queued = side
         .switch_to_native_queued
         .or_else(|| previous_side.and_then(|state| state.switch_to_native_queued));
@@ -367,6 +374,11 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .clone()
         .or_else(|| previous_side.and_then(|state| state.returned_prompt.clone()));
 
+    folded.result.state.opened_chat = side
+        .opened_chat
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.opened_chat.clone()));
+
     folded.result.state.coordinator_threads = if stale_inbox_version {
         previous_side.and_then(|state| state.coordinator_threads.clone())
     } else {
@@ -393,6 +405,20 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         side.secret_requests
             .clone()
             .or_else(|| previous_side.and_then(|state| state.secret_requests.clone()))
+    };
+    folded.result.state.snoozed_waits = if stale_inbox_version {
+        previous_side.and_then(|state| state.snoozed_waits.clone())
+    } else {
+        side.snoozed_waits
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.snoozed_waits.clone()))
+    };
+    folded.result.state.owner_asks = if stale_inbox_version {
+        previous_side.and_then(|state| state.owner_asks.clone())
+    } else {
+        side.owner_asks
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.owner_asks.clone()))
     };
 
     folded.result.state.needs_you = if stale_inbox_version {
@@ -509,8 +535,16 @@ pub(crate) fn inbox_version_is_stale(
     if prev_epoch > 0 && inc_epoch > 0 && inc_epoch != prev_epoch {
         return inc_epoch < prev_epoch;
     }
+    if prev >= COUNTED_FROM_START_TIME && inc < COUNTED_FROM_START_TIME {
+        return false;
+    }
     inc < prev
 }
+
+/// A gxserver since 2026-12-24 counts its Inbox versions from its start time in milliseconds, an
+/// older one from 1: a small version after a large one is a computer that went back to the version
+/// it had before an update, not an old answer.
+const COUNTED_FROM_START_TIME: u64 = 1_000_000_000_000;
 
 /// A side value the frame carries, else the one the fold held: `incoming ?? previous`, keeping
 /// the previous allocation when the frame repeats an equal value, so the fold, the session state
@@ -794,6 +828,8 @@ fn empty_result() -> ReadSessionChatResult {
         session_agent_id: None,
         available_agents: None,
         switchable_agents: None,
+        chat_agents: None,
+        chat_stays: None,
         uses_own_login: None,
         catch_up: None,
         session_details: None,
@@ -802,6 +838,7 @@ fn empty_result() -> ReadSessionChatResult {
         answers_wait_for_idle: None,
         varied_working_words: None,
         inbox_reply_in_chat: None,
+        answer_tap_in_chat: None,
         model_picks_session_only: None,
         enabled_agent_icons: None,
         marked_heading_strength: None,
@@ -815,6 +852,7 @@ fn empty_result() -> ReadSessionChatResult {
         compact_before_sending_choice: None,
         automatic_compactions: None,
         native_mode_switch_capable: None,
+        deletes_checked: None,
         native_default_for_agent: None,
         native_switch_dismissed: None,
         preferred_chat_first: None,
@@ -880,6 +918,9 @@ fn snapshot_as_result(
         folded.result.session_agent_id = frame.session_agent_id.value().cloned();
         folded.result.available_agents = frame.available_agents.value().cloned();
         folded.result.switchable_agents = frame.switchable_agents.value().cloned();
+    }
+    if !frame.chat_agents.is_absent() {
+        folded.result.chat_agents = frame.chat_agents.value().cloned();
     }
     folded.result.lifecycle = frame.lifecycle.clone();
     folded.result.state = frame.state.clone();
@@ -972,5 +1013,19 @@ fn incoming_session_agent_id<'a>(incoming: &'a StateCarrier<'a>) -> Option<&'a S
         StateCarrier::Read(result) => result.session_agent_id.as_ref(),
         StateCarrier::Snapshot(frame) => frame.session_agent_id.value(),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod inbox_version_tests {
+    use super::inbox_version_is_stale;
+
+    #[test]
+    fn a_computer_that_went_back_to_an_older_version_is_not_stale() {
+        let now = 1_790_000_000_000;
+        assert!(inbox_version_is_stale(0, Some(now + 5), 0, Some(now)));
+        assert!(!inbox_version_is_stale(0, Some(5), 0, Some(now)));
+        assert!(!inbox_version_is_stale(0, Some(now), 0, Some(2)));
+        assert!(inbox_version_is_stale(0, Some(5), 0, Some(2)));
     }
 }

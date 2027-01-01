@@ -25,6 +25,10 @@ pub const OMP_APPROVAL_TAKES_NO_KEYS: &str =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionChatSendStep {
     RetryCodexConversation,
+    /// Stop this job unless the terminal waits at its shell's prompt (zmx/shell_prompt.rs).
+    GuardShellPrompt {
+        asked: Instant,
+    },
     DriveCodexAsyncQuestion(crate::session_chat_codex_async_answer::AsyncAnswer),
     /// Stop this interrupt job if Escape would open Codex's message-editing pager.
     GuardCodexInterrupt,
@@ -85,6 +89,9 @@ pub enum SessionChatSendStep {
     /// type the row's digit only while the panel is still the one the pick was made on
     /// (`antigravity_row_answer_key`); otherwise stop the job and type nothing.
     GuardAntigravityApprovalRow(crate::session_chat_antigravity_permission::AntigravityRowPick),
+    /// The key that answers an approval: read the screen and type it only into the prompt it
+    /// was picked for (approval_prompt_guard.rs); otherwise stop the job and type nothing.
+    GuardApprovalKey(Box<crate::session_chat_send::ApprovalKey>),
     /// Answer a chat card for OMP's tool approval at the front of the send queue: read the screen
     /// and type the Approve row's keys (`allow`) or Escape only while the dialog shows exactly the
     /// card's request (`omp_card_answer_key`), the keys read from that same screen; otherwise stop
@@ -237,7 +244,7 @@ pub enum SessionChatSendStep {
     /// Keep the restart sequence exclusive until the selected login is running and ready.
     WaitForAccountReady {
         agent: String,
-        expected_identity: String,
+        expected_identity: Option<String>,
         home_dir: PathBuf,
         previous_process_id: Option<i64>,
         timeout_ms: u64,
@@ -278,6 +285,12 @@ pub enum SessionChatSendStep {
     /// Lets this job's verified clear, paste check and submit check keep waiting while the agent
     /// is in the middle of a turn (session_chat_send/busy_input_wait.rs). Writes nothing.
     WaitOutBusyAgent(AgentMidTurnProbe),
+    /// The message this job sends, so a Claude input box that already holds it is submitted
+    /// instead of cleared and typed again (session_chat_send/message_in_box.rs). First in the job,
+    /// before its `ClearComposer`.
+    OutgoingMessage(Box<OutgoingMessage>),
+    /// Submit the `OutgoingMessage` already in the input box, and type nothing.
+    SubmitMessageInBox,
     /*
     CDXC:SessionChat 2026-09-02:
     Hand the input line to the agent rewind driver for its whole terminal

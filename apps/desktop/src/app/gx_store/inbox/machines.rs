@@ -10,7 +10,7 @@ impl GhostexGpuiApp {
     /// `Some(None)` is this computer, `Some(Some(_))` a remote one through its tunnel, `None` a
     /// computer that cannot be reached now.
     #[cfg(not(ghostex_web))]
-    pub(super) fn gx_store_inbox_route(
+    pub(crate) fn gx_store_inbox_route(
         &self,
         machine: &MachineId,
     ) -> Option<Option<GpuiRemoteGxserverRequestTarget>> {
@@ -18,7 +18,7 @@ impl GhostexGpuiApp {
     }
 
     #[cfg(ghostex_web)]
-    pub(super) fn gx_store_inbox_route(
+    pub(crate) fn gx_store_inbox_route(
         &self,
         machine: &MachineId,
     ) -> Option<Option<GpuiRemoteGxserverRequestTarget>> {
@@ -27,12 +27,16 @@ impl GhostexGpuiApp {
 
     /// This computer, then every other one in the sidebar, with its name and whether it is online.
     #[cfg(not(ghostex_web))]
-    pub(super) fn gx_store_inbox_machines(&self) -> Vec<(MachineId, String, bool)> {
+    pub(in crate::app::gx_store) fn gx_store_inbox_machines(
+        &self,
+    ) -> Vec<(MachineId, String, bool)> {
         self.gx_store_notification_machine_list()
     }
 
     #[cfg(ghostex_web)]
-    pub(super) fn gx_store_inbox_machines(&self) -> Vec<(MachineId, String, bool)> {
+    pub(in crate::app::gx_store) fn gx_store_inbox_machines(
+        &self,
+    ) -> Vec<(MachineId, String, bool)> {
         vec![(MachineId::Local, String::new(), true)]
     }
 }

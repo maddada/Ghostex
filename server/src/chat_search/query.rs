@@ -2,15 +2,16 @@
 //! by how well the message matches and then by how recent it is, each with a snippet around the
 //! match.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use unicode_normalization::char::is_combining_mark;
-use unicode_normalization::UnicodeNormalization;
 
-/// Longer queries are cut to this.
-pub(super) const QUERY_MAX_CHARS: usize = 200;
+use ghostex_gx_core::text_search::{
+    fold_into, folded_terms, highlights, is_unspaced, Folded, Scorer, INSIDE_A_WORD, STARTS_A_WORD,
+};
+
 pub(super) const DEFAULT_LIMIT: usize = 20;
 pub(super) const MAX_LIMIT: usize = 50;
 /// At most this many of a word's trigrams go to the index (spread over the word, first and last
@@ -19,9 +20,9 @@ const TRIGRAMS_PER_WORD: usize = 8;
 /// The newest matching messages read per query. A common word stops here instead of reading every
 /// message, so the time stays flat as history grows.
 const HIT_LIMIT: i64 = 4_000;
-/// Without a word of three or more characters the index cannot help: the newest messages are
-/// scanned instead, at most this many.
-const SCAN_LIMIT: i64 = 20_000;
+/// Reading stops once this many chats hold the words as well as any can (or as well as anything
+/// left to read): older chats only add more of the same, and the results show fifty at most.
+const ENOUGH_CHATS: usize = 200;
 const SNIPPET_CHARS: usize = 240;
 /// Results show one line, so the match sits near the start of the snippet.
 const SNIPPET_LEAD: usize = 24;
@@ -33,50 +34,10 @@ pub(super) struct Query {
     /// Read chats from outside Ghostex is on: conversations imported from outside Ghostex may be
     /// results (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
     pub outside_chats: bool,
-}
-
-/// The words and quoted phrases a query looks for, lowercased, with smart quotes and apostrophes
-/// as iPhone keyboards type them folded. `"quoted words"` stay together as one phrase.
-pub(super) fn terms(query: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    let mut pending_space = false;
-    let flush = |out: &mut Vec<String>, current: &mut String| {
-        if !current.is_empty() {
-            out.push(std::mem::take(current).to_lowercase());
-        }
-    };
-    for c in query.chars().take(QUERY_MAX_CHARS) {
-        let c = match c {
-            '\u{2018}' | '\u{2019}' => '\'',
-            '\u{201C}' | '\u{201D}' => '"',
-            other => other,
-        };
-        if c == '"' {
-            flush(&mut out, &mut current);
-            in_quotes = !in_quotes;
-            pending_space = false;
-            continue;
-        }
-        if c.is_whitespace() {
-            if in_quotes {
-                if !current.is_empty() {
-                    pending_space = true;
-                }
-            } else {
-                flush(&mut out, &mut current);
-            }
-            continue;
-        }
-        if in_quotes && pending_space {
-            current.push(' ');
-            pending_space = false;
-        }
-        current.push(c);
-    }
-    flush(&mut out, &mut current);
-    out
+    /// The sessions left out, so their messages are never read: a coordinator's workers hold most
+    /// of the words of whoever works with one, and used up `HIT_LIMIT` before the user's own chats
+    /// were reached. Empty for `ghostex sessions search`.
+    pub left_out: Arc<HashSet<(String, String)>>,
 }
 
 struct Group {
@@ -89,19 +50,20 @@ struct Group {
 }
 
 pub(super) fn search(index: &Connection, domain: &Connection, query: &Query) -> Vec<Value> {
-    let terms: Vec<String> = terms(&query.text)
-        .iter()
-        .map(|term| fold(term).text)
-        .filter(|term| !term.is_empty())
-        .collect();
-    if terms.iter().map(|term| term.chars().count()).sum::<usize>() < 2 {
+    let terms = folded_terms(&query.text);
+    // One letter is no word yet, except where one letter can be a word.
+    let letters = || terms.iter().flat_map(|term| term.chars());
+    if letters().count() < 2 && !letters().any(is_unspaced) {
         return Vec::new();
     }
-    let groups = match hit_groups(index, &terms, query.project_id.as_deref()) {
+    let Ok(left_out) = transcripts_left_out(index, &query.left_out) else {
+        return Vec::new();
+    };
+    let groups = match hit_groups(index, &terms, query.project_id.as_deref(), &left_out) {
         Ok(groups) => groups,
         Err(_) => return Vec::new(),
     };
-    let mut ranked: Vec<(f64, i64, Value)> = Vec::new();
+    let mut ranked: Vec<Value> = Vec::new();
     for group in groups {
         if ranked.len() >= query.limit {
             break;
@@ -126,7 +88,12 @@ pub(super) fn search(index: &Connection, domain: &Connection, query: &Query) -> 
         else {
             continue;
         };
-        let (quality, at) = match_quality(&text, &terms);
+        let folded = Folded::new(&text);
+        let (quality, at) = Scorer::new(&terms)
+            .score(&folded.text)
+            .map_or((group.best_quality, None), |(quality, at)| {
+                (quality, Some(folded.origin(at)))
+            });
         let mut row = session;
         row["source"] = json!(if role == 0 { "user" } else { "assistant" });
         let shown = snippet(&text, at);
@@ -136,9 +103,86 @@ pub(super) fn search(index: &Connection, domain: &Connection, query: &Query) -> 
         row["messageAtMs"] = if at_ms > 0 { json!(at_ms) } else { Value::Null };
         row["hits"] = json!(group.hits);
         row["quality"] = json!(quality);
-        ranked.push((quality, group.latest_at, row));
+        ranked.push(row);
     }
-    ranked.into_iter().map(|(_, _, row)| row).collect()
+    ranked
+}
+
+/// The FTS5 query for the messages that may hold every term, and the index that answers it. `None`
+/// when no term has a letter or digit.
+///
+/// The indexes keep no positions (`detail=none`, a third of the size), so they cannot match a
+/// phrase: `messages_fts` finds the messages holding each word's trigrams and `short_fts` those
+/// with a word that starts like a one or two letter word; the check in `hit_groups` keeps those
+/// that hold the words themselves. Next to a longer word a short one is only checked in the text:
+/// asking both indexes at once reads every message with the short word, which is most of them.
+fn index_query(terms: &[String]) -> Option<(&'static str, String)> {
+    let quoted = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+    let trigrams: Vec<String> = terms
+        .iter()
+        .flat_map(|term| word_trigrams(term))
+        .map(|trigram| quoted(&trigram))
+        .collect();
+    if !trigrams.is_empty() {
+        return Some(("messages_fts", trigrams.join(" ")));
+    }
+    let short: Vec<String> = terms
+        .iter()
+        .filter(|term| term.chars().any(char::is_alphanumeric))
+        .map(|term| {
+            // Two letters of an unspaced script are stored as a word of their own (`short_words`),
+            // which the prefix finds like the start of any other word.
+            format!("{}*", quoted(term))
+        })
+        .collect();
+    (!short.is_empty()).then(|| ("short_fts", short.join(" ")))
+}
+
+/// What to ask the indexes, best first, each with the best quality its messages can have (`None` as
+/// good as any). A lone word of two or three letters matches a large part of all messages, and
+/// reading each one's text to tell the word itself from the start of another took seconds on a
+/// busy computer. `short_fts` knows: messages with that very word, then with one that starts so,
+/// then the ones that only hold the letters.
+fn passes(terms: &[String]) -> Vec<(&'static str, String, Option<f64>)> {
+    if let [term] = terms {
+        if matches!(term.len(), 2 | 3) && term.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            let mut passes = vec![
+                ("short_fts", format!("\"{term}\""), None),
+                ("short_fts", format!("\"{term}\"*"), Some(STARTS_A_WORD)),
+            ];
+            if term.len() == 3 {
+                passes.push(("messages_fts", format!("\"{term}\""), Some(INSIDE_A_WORD)));
+            }
+            return passes;
+        }
+    }
+    index_query(terms)
+        .map(|(table, matching)| (table, matching, None))
+        .into_iter()
+        .collect()
+}
+
+/// The transcripts only left out sessions read, as a JSON list.
+fn transcripts_left_out(
+    index: &Connection,
+    sessions: &HashSet<(String, String)>,
+) -> rusqlite::Result<String> {
+    let mut read_by_others: HashMap<i64, bool> = HashMap::new();
+    if !sessions.is_empty() {
+        let mut statement = index.prepare_cached(
+            "SELECT transcriptId, projectId, sessionId FROM sessions WHERE transcriptId IS NOT NULL",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            *read_by_others.entry(row.get(0)?).or_default() |=
+                !sessions.contains(&(row.get(1)?, row.get(2)?));
+        }
+    }
+    let left_out: Vec<i64> = read_by_others
+        .into_iter()
+        .filter_map(|(transcript, others)| (!others).then_some(transcript))
+        .collect();
+    Ok(json!(left_out).to_string())
 }
 
 /// The newest hits, grouped by transcript, best match first (each chat by its best message), then
@@ -148,100 +192,106 @@ fn hit_groups(
     index: &Connection,
     terms: &[String],
     project_id: Option<&str>,
+    left_out: &str,
 ) -> rusqlite::Result<Vec<Group>> {
-    let long: Vec<&String> = terms.iter().filter(|t| t.chars().count() >= 3).collect();
-    let short: Vec<&String> = terms.iter().filter(|t| t.chars().count() < 3).collect();
-    let mut args: Vec<SqlValue> = Vec::new();
-    let mut sql = if long.is_empty() {
-        args.push(SqlValue::Integer(SCAN_LIMIT));
-        "SELECT m.rowid, m.transcriptId, m.atMs, m.text FROM messages m
-         WHERE m.rowid > (SELECT coalesce(max(rowid), 0) FROM messages) - ?1"
-            .to_string()
+    let in_project = if project_id.is_some() {
+        "AND m.transcriptId IN (SELECT transcriptId FROM sessions WHERE projectId = ?4)"
     } else {
-        // The index keeps no positions (`detail=none`, a third of the size), so it cannot match a
-        // phrase: it finds the messages holding each word's trigrams, and the check below keeps
-        // those that hold the words themselves.
-        let trigrams = long
-            .iter()
-            .flat_map(|term| word_trigrams(term))
-            .map(|trigram| format!("\"{}\"", trigram.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" ");
-        args.push(SqlValue::Text(trigrams));
-        "SELECT m.rowid, m.transcriptId, m.atMs, m.text FROM messages_fts f
-         JOIN messages m ON m.rowid = f.rowid
-         WHERE messages_fts MATCH ?1"
-            .to_string()
+        ""
     };
-    // Words too short for trigrams narrow the hits by their text (ASCII case folded).
-    for term in &short {
-        args.push(SqlValue::Text((*term).clone()));
-        sql.push_str(&format!(" AND instr(lower(m.text), ?{}) > 0", args.len()));
-    }
-    if let Some(project_id) = project_id {
-        args.push(SqlValue::Text(project_id.to_string()));
-        sql.push_str(&format!(
-            " AND m.transcriptId IN (SELECT transcriptId FROM sessions WHERE projectId = ?{})",
-            args.len()
-        ));
-    }
-    args.push(SqlValue::Integer(HIT_LIMIT));
-    sql.push_str(&format!(
-        " ORDER BY {} DESC LIMIT ?{}",
-        if long.is_empty() {
-            "m.rowid"
-        } else {
-            "f.rowid"
-        },
-        args.len()
-    ));
-    let mut statement = index.prepare_cached(&sql)?;
+    let scorer = Scorer::new(terms);
     let mut groups: Vec<Group> = Vec::new();
     let mut by_transcript: HashMap<i64, usize> = HashMap::new();
-    // The best a message can score: a chat that has it needs no more of its hits scored. Past
-    // whole words (1.0) only the phrase bonus is left, which `contains` finds on its own.
-    let perfect = if terms.len() > 1 { 1.25 } else { 1.0 };
-    let phrase = terms.join(" ");
-    let mut rows = statement.query(params_from_iter(args))?;
-    while let Some(row) = rows.next()? {
-        let rowid: i64 = row.get(0)?;
-        let transcript_id: i64 = row.get(1)?;
-        let at_ms: i64 = row.get(2)?;
-        let text = row.get_ref(3)?.as_str().unwrap_or_default();
-        let folded = fold(text);
-        if !terms.iter().all(|term| folded.text.contains(term.as_str())) {
-            continue;
+    let mut folded = String::new();
+    // The text is read on its own, and only when it can still change something: most messages with
+    // a common word are of chats already known to hold it.
+    let mut text = index.prepare_cached("SELECT text FROM messages WHERE rowid = ?1")?;
+    // An index from before the short words (14.2) is searched as it was until it is made again.
+    let short_words = index
+        .prepare_cached("SELECT 1 FROM sqlite_master WHERE name = 'short_fts'")?
+        .exists([])?;
+    let passes = if short_words {
+        passes(terms)
+    } else {
+        (index_query(terms).into_iter())
+            .map(|(table, matching)| (table, matching, None))
+            .collect()
+    };
+    // The messages counted by an earlier pass; a later one lists them again.
+    let mut counted: HashSet<i64> = HashSet::new();
+    for (table, matching, best) in &passes {
+        let best = best.unwrap_or(scorer.perfect);
+        let mut enough = groups
+            .iter()
+            .filter(|group| group.best_quality >= best)
+            .count();
+        if enough >= ENOUGH_CHATS {
+            break;
         }
-        match by_transcript.get(&transcript_id) {
-            Some(&at) => {
-                let group = &mut groups[at];
-                group.hits += 1;
-                group.latest_at = group.latest_at.max(at_ms);
-                // Hits arrive newest first, so a later one replaces the best only when better.
-                if group.best_quality < 1.0 {
-                    let (quality, _) = folded_quality(&folded.text, terms);
-                    if quality > group.best_quality {
-                        group.best_quality = quality;
-                        group.best_rowid = rowid;
-                    }
-                } else if group.best_quality < perfect && folded.text.contains(&phrase) {
-                    let (quality, _) = folded_quality(&folded.text, terms);
-                    if quality > group.best_quality {
-                        group.best_quality = quality;
-                        group.best_rowid = rowid;
-                    }
+        let mut args = vec![
+            SqlValue::Text(matching.clone()),
+            SqlValue::Integer(HIT_LIMIT),
+            SqlValue::Text(left_out.to_string()),
+        ];
+        args.extend(project_id.map(|id| SqlValue::Text(id.to_string())));
+        // Rows are numbered by the time of their message (store.rs), so this reads the newest first.
+        let mut statement = index.prepare_cached(&format!(
+            "SELECT m.rowid, m.transcriptId, m.atMs FROM {table} f
+             JOIN messages m ON m.rowid = f.rowid
+             WHERE {table} MATCH ?1 {in_project}
+               AND m.transcriptId NOT IN (SELECT value FROM json_each(?3))
+             ORDER BY f.rowid DESC LIMIT ?2"
+        ))?;
+        let mut rows = statement.query(params_from_iter(args))?;
+        while let Some(row) = rows.next()? {
+            let rowid: i64 = row.get(0)?;
+            let transcript_id: i64 = row.get(1)?;
+            if passes.len() > 1 && !counted.insert(rowid) {
+                continue;
+            }
+            let known = by_transcript.get(&transcript_id).copied();
+            if let Some(group) = known.map(|at| &mut groups[at]) {
+                if group.best_quality >= best {
+                    group.hits += 1;
+                    group.latest_at = group.latest_at.max(row.get(2)?);
+                    continue;
                 }
             }
-            None => {
-                let (quality, _) = folded_quality(&folded.text, terms);
+            let held = text.query_row([rowid], |row| {
+                fold_into(row.get_ref(0)?.as_str().unwrap_or_default(), &mut folded);
+                Ok(())
+            });
+            if held.optional()?.is_none() {
+                continue;
+            }
+            let Some((quality, _)) = scorer.score(&folded) else {
+                continue;
+            };
+            let at = known.unwrap_or_else(|| {
                 by_transcript.insert(transcript_id, groups.len());
                 groups.push(Group {
                     transcript_id,
                     best_rowid: rowid,
-                    best_quality: quality,
-                    latest_at: at_ms,
-                    hits: 1,
+                    best_quality: 0.0,
+                    latest_at: 0,
+                    hits: 0,
                 });
+                groups.len() - 1
+            });
+            let group = &mut groups[at];
+            group.hits += 1;
+            group.latest_at = group.latest_at.max(row.get(2)?);
+            // Hits arrive newest first, so a later one replaces the best only when better.
+            if quality > group.best_quality {
+                let before = group.best_quality;
+                group.best_quality = quality;
+                group.best_rowid = rowid;
+                if before < best && quality >= best {
+                    enough += 1;
+                    if enough >= ENOUGH_CHATS {
+                        break;
+                    }
+                }
             }
         }
     }
@@ -251,6 +301,28 @@ fn hit_groups(
             .then(b.latest_at.cmp(&a.latest_at))
     });
     Ok(groups)
+}
+
+/// Whether the session exists and may be shown: one from outside Ghostex only while those chats
+/// are read (`Query::outside_chats`).
+pub(super) fn session_is_shown(
+    domain: &Connection,
+    project_id: &str,
+    session_id: &str,
+    outside_chats: bool,
+) -> bool {
+    if crate::session_delete::is_deleted(project_id, session_id) {
+        return false;
+    }
+    domain
+        .prepare_cached(
+            "SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2
+               AND (?3 OR json_type(runtimeSettingsJson, '$.externalSession') IS NOT 'true')",
+        )
+        .and_then(|mut statement| {
+            statement.exists(rusqlite::params![project_id, session_id, outside_chats])
+        })
+        .unwrap_or(false)
 }
 
 /// The session a transcript's result opens: the most recently updated session that reads it and
@@ -274,7 +346,7 @@ fn shown_session(
         .collect();
     let mut lookup = domain
         .prepare_cached(
-            "SELECT title, lifecycleState, agentId, updatedAt FROM sessions
+            "SELECT title, lifecycleState, agentId, updatedAt, runtimeSettingsJson FROM sessions
              WHERE projectId = ?1 AND sessionId = ?2
                AND (?3 OR json_type(runtimeSettingsJson, '$.externalSession') IS NOT 'true')",
         )
@@ -287,6 +359,11 @@ fn shown_session(
         {
             continue;
         }
+        let key = (project_id, session_id);
+        if query.left_out.contains(&key) || crate::session_delete::is_deleted(&key.0, &key.1) {
+            continue;
+        }
+        let (project_id, session_id) = key;
         let found = lookup
             .query_row(
                 rusqlite::params![&project_id, &session_id, query.outside_chats],
@@ -296,13 +373,23 @@ fn shown_session(
                         row.get::<_, String>(1)?,
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
                     ))
                 },
             )
             .optional()
             .ok()
             .flatten();
-        if let Some((title, lifecycle, agent_id, updated_at)) = found {
+        if let Some((title, lifecycle, agent_id, updated_at, runtime)) = found {
+            // A chat still without a name goes by the words it started on, as in the sidebar.
+            let runtime: Value = serde_json::from_str(&runtime).unwrap_or_default();
+            let shown = crate::presentation::project_session_title(
+                &json!({ "title": title, "agentId": agent_id, "runtimeSettings": runtime }),
+            );
+            let title = match shown.get("titleSource").and_then(Value::as_str) {
+                Some("draft") => shown["displayTitle"].clone(),
+                _ => json!(title),
+            };
             return Some(json!({
                 "projectId": project_id,
                 "sessionId": session_id,
@@ -314,97 +401,6 @@ fn shown_session(
         }
     }
     None
-}
-
-/// How well `text` matches: 1 when every word is found as a whole word, 0.8 when one only starts
-/// a word, 0.3 when one only appears inside a word, plus 0.25 when the words appear together as
-/// typed. Case and accents are ignored, as the index ignores them. Also where the first word was
-/// found (a byte offset in `text`).
-fn match_quality(text: &str, terms: &[String]) -> (f64, Option<usize>) {
-    let folded = fold(text);
-    let (quality, first_at) = folded_quality(&folded.text, terms);
-    (quality, first_at.map(|at| folded.origin(at)))
-}
-
-/// [`match_quality`] on text already folded; the position is in the folded text.
-fn folded_quality(lower: &str, terms: &[String]) -> (f64, Option<usize>) {
-    let mut quality = 1.0f64;
-    let mut first_at = None;
-    for (position, term) in terms.iter().enumerate() {
-        let mut best = 0.3f64;
-        let mut found_at = None;
-        for (at, _) in lower.match_indices(term.as_str()) {
-            found_at.get_or_insert(at);
-            let before = lower[..at].chars().next_back();
-            let after = lower[at + term.len()..].chars().next();
-            let starts = before.is_none_or(|c| !c.is_alphanumeric());
-            let ends = after.is_none_or(|c| !c.is_alphanumeric());
-            let score = match (starts, ends) {
-                (true, true) => 1.0,
-                (true, false) => 0.8,
-                _ => 0.3,
-            };
-            if score > best {
-                best = score;
-                found_at = Some(at);
-            }
-            if best >= 1.0 {
-                break;
-            }
-        }
-        quality = quality.min(best);
-        if position == 0 {
-            first_at = found_at;
-        }
-    }
-    if terms.len() > 1 && lower.contains(&terms.join(" ")) {
-        quality += 0.25;
-    }
-    (quality, first_at)
-}
-
-/// Text as the index compares it: lowercase, accents removed.
-struct Folded {
-    text: String,
-    /// For each byte of `text`, the byte of the original it came from; `None` when they are the
-    /// same (ASCII text).
-    origins: Option<Vec<usize>>,
-}
-
-impl Folded {
-    fn origin(&self, at: usize) -> usize {
-        self.origins
-            .as_ref()
-            .map_or(at, |origins| origins.get(at).copied().unwrap_or(0))
-    }
-}
-
-fn fold(text: &str) -> Folded {
-    if text.is_ascii() {
-        return Folded {
-            text: text.to_ascii_lowercase(),
-            origins: None,
-        };
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut origins = Vec::with_capacity(text.len());
-    let mut buffer = [0u8; 4];
-    for (at, c) in text.char_indices() {
-        for base in std::iter::once(c)
-            .nfd()
-            .filter(|part| !is_combining_mark(*part))
-        {
-            for lower in base.to_lowercase() {
-                let encoded = lower.encode_utf8(&mut buffer);
-                out.push_str(encoded);
-                origins.extend(std::iter::repeat_n(at, encoded.len()));
-            }
-        }
-    }
-    Folded {
-        text: out,
-        origins: Some(origins),
-    }
 }
 
 /// The trigrams of a word the index is asked for: all of a short word's, an even spread of a long
@@ -433,37 +429,6 @@ fn word_trigrams(term: &str) -> Vec<String> {
 
 /// Up to 240 characters starting a few words before the match at `at`, whitespace collapsed and
 /// emphasis and code marks dropped, with ellipses where the text was cut.
-/// Where the search words are in `text`, folded the way the index folds (`Café` holds `cafe`), as
-/// merged byte ranges of `text` for clients to mark.
-fn highlights(text: &str, terms: &[String]) -> Vec<[usize; 2]> {
-    let folded = fold(text);
-    let mut ranges: Vec<[usize; 2]> = terms
-        .iter()
-        .filter(|term| !term.is_empty())
-        .flat_map(|term| {
-            folded
-                .text
-                .match_indices(term.as_str())
-                .map(|(at, found)| {
-                    let start = folded.origin(at);
-                    let last = folded.origin(at + found.len() - 1);
-                    let end = last + text[last..].chars().next().map_or(0, char::len_utf8);
-                    [start, end]
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    ranges.sort_unstable();
-    let mut merged: Vec<[usize; 2]> = Vec::new();
-    for range in ranges {
-        match merged.last_mut() {
-            Some(last) if range[0] <= last[1] => last[1] = last[1].max(range[1]),
-            _ => merged.push(range),
-        }
-    }
-    merged
-}
-
 fn snippet(text: &str, at: Option<usize>) -> String {
     let at = at.unwrap_or(0).min(text.len());
     let mut start = at.saturating_sub(SNIPPET_LEAD);

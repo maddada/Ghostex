@@ -92,7 +92,7 @@ pub fn document_with(
     kept: &mut Option<KeptTranscript>,
 ) {
     let view = &state.transcript_view;
-    into.summary_mode = view.summary_mode;
+    into.summary_mode = crate::transcript::view_level::is_summary(view);
     into.view_level = crate::transcript::view_level::view_level(view).to_string();
     into.collapse_page_cards = crate::transcript::view_level::collapse_page_cards(view);
     into.verbose_override = view.verbose_override;
@@ -143,6 +143,14 @@ pub fn document_with(
             answers_below,
         )
     };
+    into.page_answered_at = crate::transcript::page_answers::answered_times(
+        &into.answered_pages,
+        state.session.resource_index.view(),
+        context,
+    );
+    into.page_answer = crate::extras::page_menu::answers_of(state, &into.answered_pages);
+    into.page_sent_at =
+        crate::transcript::page_answers::sent_times(state.session.resource_index.view(), context);
     // Separate Replaced (with its newer version link), Withdrawn (user or agent retired without a
     // replacement), and Updating (active "Ask for changes…") on chat page cards.
     let index_view = state.session.resource_index.view();
@@ -286,9 +294,7 @@ pub fn document_with(
         state.session.is_native(),
     );
     into.fork_from_message_available =
-        crate::transcript::presentation::agent_supports_fork_from_message(
-            state.session.agent.as_deref(),
-        );
+        crate::transcript::presentation::fork_from_message_available(state);
     // `rewindEnabled: sendBlockedReason(state) === null`. That is family d's rule, and
     // `document::assemble` runs family b first, so it is read off the state family d's settle
     // cached it on rather than out of a half-built document.

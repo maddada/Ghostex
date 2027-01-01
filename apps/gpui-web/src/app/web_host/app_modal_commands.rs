@@ -74,7 +74,10 @@ impl GhostexGpuiApp {
                         && let Some(query) = chat_search_query
                         && let Some((_, view)) = self.native_chats.get(&session).cloned()
                     {
-                        view.update(cx, |view, cx| view.open_search_with_query(&query, cx));
+                        let message_id = text("messageId");
+                        view.update(cx, |view, cx| {
+                            view.open_search_with_query(&query, message_id.as_deref(), cx)
+                        });
                     }
                 }
             }
@@ -85,6 +88,17 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_menu_bar_project_activation(&project_id, cx);
                 }
             }
+            command_type
+                if crate::app::gx_store::QUICK_ACCESS_SEARCH_TYPES.contains(&command_type) =>
+            {
+                self.gx_store_answer_quick_access_search(command_type, &command, cx);
+            }
+            command_type
+                if crate::app::quick_access::open_found::QUICK_ACCESS_FOUND_TYPES
+                    .contains(&command_type) =>
+            {
+                self.open_quick_access_found(command_type, &command, window, cx);
+            }
             // Quick Access's Commands rows, as the desktop runs them (`quick_access/commands.rs`).
             command_type
                 if crate::app::quick_access::commands::QUICK_ACCESS_COMMAND_ROW_TYPES
@@ -93,6 +107,12 @@ impl GhostexGpuiApp {
                 self.run_quick_access_command_row(command_type, &command, window, cx);
             }
             // Search by Prompt (the Commands row and the More menu's entry); other hotkey actions need the desktop.
+            "runGhostexHotkeyAction" if text("actionId").as_deref() == Some("openSearch") => {
+                self.open_app_modal_from_bridge(
+                    json!({ "modal": "quickAccess", "type": "open" }),
+                    cx,
+                );
+            }
             "runGhostexHotkeyAction" if text("actionId").as_deref() == Some("openFindPrompts") => {
                 self.close_gpui_quick_access_window(cx);
                 self.open_app_modal_from_bridge(
@@ -105,7 +125,7 @@ impl GhostexGpuiApp {
             {
                 self.close_gpui_quick_access_window(cx);
                 if let Some(history_id) = self.gx_store_pop_recently_closed_history_id() {
-                    self.web_restore_previous_session_from_history(history_id, cx);
+                    self.web_restore_previous_session_from_history(history_id, None, None, cx);
                 }
             }
             "runGhostexHotkeyAction"
@@ -131,11 +151,27 @@ impl GhostexGpuiApp {
                     );
                 }
             }
+            // Every other hotkey the page can run (hotkeys.rs), which is also a Commands row.
+            "runGhostexHotkeyAction"
+                if text("actionId").is_some_and(|action_id| {
+                    super::hotkeys::WEB_HOTKEY_ACTION_IDS.contains(&action_id.as_str())
+                }) =>
+            {
+                let action_id = text("actionId").unwrap_or_default();
+                self.close_gpui_quick_access_window(cx);
+                self.web_run_hotkey_action(&action_id, window, cx);
+            }
             "restorePreviousSession" => {
                 if let Some(history_id) = text("historyId") {
-                    self.close_gpui_quick_access_window(cx);
-                    self.web_restore_previous_session_from_history(history_id, cx);
+                    let named = text("title")
+                        .filter(|title| !title.trim().is_empty())
+                        .map(|title| (title, text("agentIcon")));
+                    let found = text("chatSearchQuery").map(|query| (query, text("messageId")));
+                    self.web_restore_previous_session_from_history(history_id, named, found, cx);
                 }
+            }
+            "deletePreviousSession" => {
+                self.delete_closed_chat(&Value::Object(command.clone()), cx);
             }
             "openBrowserChat" => {
                 self.gx_store_run_app_modal_create_command(&command_type, cx);
@@ -180,6 +216,13 @@ impl GhostexGpuiApp {
                 }
             }
             // Transcript sizes are an optional column; the page leaves them out.
+            "openExternalUrl" => {
+                if let Some(url) = text("url")
+                    .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+                {
+                    cx.open_url(&url);
+                }
+            }
             "requestSessionTranscriptSizes" => {}
             _ => self.dispatch_gpui_workspace_action_toast(
                 "info",
@@ -244,6 +287,8 @@ impl GhostexGpuiApp {
     pub(crate) fn web_restore_previous_session_from_history(
         &mut self,
         history_id: String,
+        named: Option<(String, Option<String>)>,
+        found: Option<(String, Option<String>)>,
         cx: &mut gpui::Context<Self>,
     ) {
         self.gx_store_forget_closed_session_history_id(&history_id);
@@ -264,6 +309,8 @@ impl GhostexGpuiApp {
             );
             return;
         };
+        let closed = SessionKey::local(project_id.clone(), session_id.clone());
+        let reopening = self.gx_store_show_chat_reopening(&closed, named, cx);
         let params = json!({
             "projectId": project_id,
             "reason": "restorePreviousSession",
@@ -283,6 +330,7 @@ impl GhostexGpuiApp {
             });
             let _ = this.update(cx, |this, cx| {
                 let Some((restored_project_id, restored_session_id)) = ids else {
+                    this.gx_store_chat_was_made(reopening, None, cx);
                     let notice = ghostex_gx_core::session_link_restore_failed_notice();
                     this.dispatch_gpui_workspace_action_toast(
                         "warning",
@@ -293,12 +341,22 @@ impl GhostexGpuiApp {
                     return;
                 };
                 let session = SessionKey::local(restored_project_id, restored_session_id);
+                if this.gx_store_chat_was_made(reopening, Some(&session), cx) {
+                    return;
+                }
                 let preferred = match this.show_terminal {
                     true => crate::app::model::GpuiPreferredAgentInterface::Terminal,
                     false => crate::app::model::GpuiPreferredAgentInterface::Chat,
                 };
                 let terminal = this.web_surface_is_terminal(&session, preferred);
-                this.web_open_session_in_work_area(session, terminal, cx);
+                this.web_open_session_in_work_area(session.clone(), terminal, cx);
+                if let Some((query, message_id)) = found
+                    && let Some((_, view)) = this.native_chats.get(&session).cloned()
+                {
+                    view.update(cx, |view, cx| {
+                        view.open_search_with_query(&query, message_id.as_deref(), cx)
+                    });
+                }
             });
         })
         .detach();

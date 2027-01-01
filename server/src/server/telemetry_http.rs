@@ -21,13 +21,14 @@ read straight off the parsed JSON (see `telemetry::client_events`, which owns
 the validation and the taxonomy check).
 */
 pub(crate) fn handle_record_client_event_http(
+    caller: &Principal,
     endpoint_path: String,
     request_id: String,
     body: &Value,
 ) -> RoutedResponse {
     // A phone's hello also tells the desktop which app it runs (remote_access/phone_apps.rs);
     // that stays on this computer.
-    crate::remote_access::phone_apps::note_client_event(body);
+    crate::remote_access::phone_apps::note_client_event(caller, body);
     crate::telemetry::record_client_event(body);
     routed_json(
         Some(endpoint_path),

@@ -1,7 +1,7 @@
 //! A Ghostex-managed tool's install that needs a password prompt where there is no desktop dialog
 //! (Linux system tools on WSL or a headless session): a Main Hub terminal with the install typed in.
 
-use crate::*;
+use crate::app::core::*;
 
 impl GhostexGpuiApp {
     /// CDXC:ManagedTools 2026-11-25 WHY:

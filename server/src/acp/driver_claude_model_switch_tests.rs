@@ -20,7 +20,7 @@ fn label(model: &str) -> String {
         .unwrap_or_default()
 }
 
-/// What `system/init` does to the driver's model (driver_claude.rs, the `init` branch).
+/// What `system/init` does to the driver's model (driver_claude/, the `init` branch).
 fn after_init(current: Option<&str>, reported: &str) -> String {
     crate::agent_model_catalog::preserve_claude_1m_context(current, reported, Some(200_000))
 }

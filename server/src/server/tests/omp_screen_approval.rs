@@ -461,7 +461,12 @@ impl ChatClient {
     fn act(&mut self, action: Value) -> Vec<ghostex_gx_chat_core::Effect> {
         let action: ghostex_gx_chat_core::UserAction =
             serde_json::from_value(action).expect("the action parses");
-        self.drive(ghostex_gx_chat_core::Event::Action(Box::new(action)))
+        // A second later than now: a press right on the card's arrival answers nothing.
+        let at = chrono::Utc::now().timestamp_millis() as f64 + 1_000.0;
+        self.core.handle(
+            ghostex_gx_chat_core::Event::Action(Box::new(action)),
+            ghostex_gx_chat_core::ChatContext::at(at),
+        )
     }
 
     /// Closes the approval card the way a person can: the pick they made is refused (OMP's box
@@ -560,6 +565,7 @@ async fn the_next_approval_shows_its_card_when_another_read_saw_the_first_answer
             working: true,
             agent_session_id: Some("omp-session".into()),
             agent_session_path: Some(transcript.clone()),
+            native: false,
         })
     };
     let frames: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
@@ -677,11 +683,12 @@ fn a_screen_only_approval_does_not_relabel_a_read_row() {
     )
     .expect("prior completion");
     mark_notification_read(&db, finished["id"].as_str().expect("id")).expect("mark it read");
-    let before = crate::notification_feed::read_notification_feed_endpoint(&db).expect("before");
+    let before =
+        crate::notification_feed::store::read_notification_feed_state(&db).expect("before");
     assert_eq!(before["unreadCount"], json!(0));
     fixture.read_screen();
     assert_eq!(fixture.awaiting_approval(), Some(json!(true)));
-    let after = crate::notification_feed::read_notification_feed_endpoint(&db).expect("after");
+    let after = crate::notification_feed::store::read_notification_feed_state(&db).expect("after");
     assert_eq!(after, before, "the bell is as it was");
 }
 

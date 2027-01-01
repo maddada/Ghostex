@@ -12,7 +12,7 @@ use super::text;
 const NUMBERED: usize = 4;
 
 pub(super) struct Answers {
-    /// `[{label, tooltip, description, recommended, tone, number, command}]`, or `null`.
+    /// `[{label, tooltip, description, recommended, tone, number, command, signIn?, staysOpen?, takesNote?}]`, or `null`.
     pub list: Value,
     /// The thread's approval as `relayed_approvals::project` draws it, or `null`.
     pub approval: Value,
@@ -35,7 +35,7 @@ pub(super) fn of(state: &ChatState, context: &ChatContext, row: &Value) -> Answe
     if let Some(card) = card(state, context, row) {
         let choices = card["choices"].as_array().cloned().unwrap_or_default();
         let list = numbered(choices.iter().enumerate().map(|(index, choice)| {
-            json!({
+            let mut answer = json!({
                 "label": choice["label"],
                 "tooltip": choice["tooltip"],
                 "description": choice["hint"],
@@ -48,7 +48,14 @@ pub(super) fn of(state: &ChatState, context: &ChatContext, row: &Value) -> Answe
                     "choice": index,
                     "undoLabel": choice["label"],
                 },
-            })
+            });
+            if choice["signIn"].is_object() {
+                answer["signIn"] = choice["signIn"].clone();
+            }
+            if choice["staysOpen"] == true {
+                answer["staysOpen"] = json!(true);
+            }
+            answer
         }));
         return Answers {
             list,
@@ -67,6 +74,9 @@ pub(super) fn of(state: &ChatState, context: &ChatContext, row: &Value) -> Answe
             if answer["command"].is_object() {
                 answer["command"]["undoLabel"] = button["label"].clone();
             }
+            if row["reply"].is_object() && takes_note(&answer["command"]) {
+                answer["takesNote"] = json!(true);
+            }
             answer
         }))
     };
@@ -76,7 +86,16 @@ pub(super) fn of(state: &ChatState, context: &ChatContext, row: &Value) -> Answe
     }
 }
 
-fn numbered(answers: impl Iterator<Item = Value>) -> Value {
+/// Whether an answer's command carries what the reader wrote beside it (`note`): a client adds the
+/// words that stand in the Reply box when the answer is pressed.
+fn takes_note(command: &Value) -> bool {
+    matches!(
+        text(command, "type"),
+        "coordinatorBoardAnswer" | "inlineAnswer"
+    )
+}
+
+pub(super) fn numbered(answers: impl Iterator<Item = Value>) -> Value {
     json!(answers
         .enumerate()
         .map(|(index, mut answer)| {
@@ -90,16 +109,38 @@ fn numbered(answers: impl Iterator<Item = Value>) -> Value {
         .collect::<Vec<_>>())
 }
 
-/// The commands that can answer an item.
+/// Which of a permission's answers its one-line row in the full Inbox has as buttons (`role`:
+/// `allow`, `deny`) and which are in the row's menu (`more`), such as Always allow. Unmarked when
+/// they are not told apart for certain, as the ones read from an agent's own screen.
+pub(super) fn with_roles(mut answers: Value) -> Value {
+    let Some(list) = answers.as_array_mut() else {
+        return answers;
+    };
+    // "Approve" from a gxserver before 2026-12-26.
+    let role = |answer: &Value| match text(answer, "label") {
+        "Allow" | "Approve" => "allow",
+        "Deny" => "deny",
+        _ => "more",
+    };
+    let one = |wanted: &str| list.iter().filter(|answer| role(answer) == wanted).count() == 1;
+    if one("allow") && one("deny") {
+        for answer in list.iter_mut() {
+            answer["role"] = json!(role(answer));
+        }
+    }
+    answers
+}
+
+/// The commands that can answer an item. One that is new here is run in headless/inbox_turn.rs too.
 pub(super) fn may_answer(kind: &ActionKind) -> bool {
     matches!(
         kind,
         ActionKind::Answer
+            | ActionKind::AnswerOwnerAsk
             | ActionKind::AnswerRelayedApproval
             | ActionKind::CoordinatorBoardAnswer
             | ActionKind::FormChoice
             | ActionKind::FormSend
-            | ActionKind::FormSkipAll
             | ActionKind::InboxStatuses
             | ActionKind::InlineAnswer
             | ActionKind::InlineAnswerText
@@ -108,7 +149,16 @@ pub(super) fn may_answer(kind: &ActionKind) -> bool {
 }
 
 pub(super) fn is_approval(kind: &ActionKind) -> bool {
-    matches!(kind, ActionKind::Answer | ActionKind::AnswerRelayedApproval)
+    matches!(
+        kind,
+        ActionKind::Answer | ActionKind::AnswerOwnerAsk | ActionKind::AnswerRelayedApproval
+    )
+}
+
+/// What only the user may allow is answered at once, with no Undo: the app gives the answer itself
+/// (`owner_asks`), so it can't be held here.
+pub(super) fn goes_at_once(kind: &ActionKind) -> bool {
+    matches!(kind, ActionKind::AnswerOwnerAsk)
 }
 
 /// What approval a row stands for: its key, and the thread's card when it is one.
@@ -145,6 +195,7 @@ pub(super) fn answers_row(
                     .flatten()
                     .any(|button| Some(&button["command"]["answer"]) == action.param("answer"))
         }
+        ActionKind::AnswerOwnerAsk => crate::extras::owner_asks::is_row_of(row, field("id")),
         ActionKind::AnswerRelayedApproval => {
             !text(row, "card").is_empty()
                 && field("key") == text(row, "card")

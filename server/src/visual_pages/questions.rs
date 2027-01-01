@@ -74,7 +74,7 @@ fn questions_cache() -> &'static Mutex<QuestionsCache> {
 ///
 /// CDXC:SessionChat 2026-12-08 WHY:
 /// The 10-second open-questions sweep, the Inbox, `readVisualPageSource` and the coordinator panels read every published page's whole HTML (inline images included, up to 8 MB) and parsed its questions on every call: about 330 MB read per sweep on the user's computer, held under a session's ledger lock, which stalled `sessionNeedsYou` for 6 to 13 s. A page's HTML only changes when it is published or refreshed (store.rs `write_page`, `replace_page_html`), each of which gives the file a new length or modification time, so the parse is kept per file version here instead.
-pub(crate) fn stored_page_questions(
+pub(super) fn stored_page_questions(
     gxserver_state_dir: &Path,
     id: &str,
 ) -> Option<Arc<Vec<PageQuestion>>> {
@@ -87,6 +87,16 @@ pub(crate) fn stored_page_questions(
 pub(crate) fn stored_page_asks(gxserver_state_dir: &Path, id: &str) -> Option<bool> {
     read_stored_page(gxserver_state_dir, id)
         .map(|(questions, submits)| submits || !questions.is_empty())
+}
+
+/// Whether the stored page `id` offers to merge: a choice of one of its questions says so.
+pub(super) fn stored_page_asks_to_merge(gxserver_state_dir: &Path, id: &str) -> bool {
+    stored_page_questions(gxserver_state_dir, id).is_some_and(|questions| {
+        questions
+            .iter()
+            .flat_map(|question| &question.choices)
+            .any(|choice| ghostex_gx_chat_core::extras::row_asks::merges(&choice.label))
+    })
 }
 
 fn read_stored_page(gxserver_state_dir: &Path, id: &str) -> Option<(Arc<Vec<PageQuestion>>, bool)> {
@@ -322,9 +332,10 @@ pub(crate) fn question_counts_in(
     Some((answered, questions.len()))
 }
 
-/// Whether the page's answers were already sent (they may still wait in the session's queue).
+/// Whether the page's answers were already sent (they may still wait in the session's queue), also
+/// once the page is deleted.
 pub(crate) fn page_answered(gxserver_state_dir: &Path, id: &str) -> bool {
-    read_record_shared(gxserver_state_dir, id).is_some_and(|record| answered_in(&record))
+    super::gone::record_or_note(gxserver_state_dir, id).is_some_and(|record| answered_in(&record))
 }
 
 /// [`page_answered`] of a record already read.
@@ -589,7 +600,7 @@ fn row_label(after_start: &str) -> String {
             return label_text(inner);
         }
     }
-    let text = label_text(&after_start[..after_start.len().min(4000)]);
+    let text = label_text(&after_start[..after_start.floor_char_boundary(4000)]);
     if text.chars().count() > 80 {
         text.chars().take(79).collect::<String>() + "\u{2026}"
     } else {
@@ -617,7 +628,7 @@ fn parse_choices(body: &str) -> Vec<PageChoice> {
 
 /// The choice's text the kit shows as its label: its content without `<small>` details or tags,
 /// whitespace collapsed.
-fn label_text(inner: &str) -> String {
+pub(super) fn label_text(inner: &str) -> String {
     let mut text = String::new();
     let mut rest = inner;
     while let Some(at) = rest.find("<small") {
@@ -650,7 +661,7 @@ fn decode(text: &str) -> String {
 }
 
 /// An attribute's value in a start tag's text (`tag="Q1"` or `tag='Q1'`).
-fn attribute(head: &str, name: &str) -> Option<String> {
+pub(super) fn attribute(head: &str, name: &str) -> Option<String> {
     let mut search = head;
     while let Some(at) = search.find(name) {
         let before = search[..at].chars().next_back();

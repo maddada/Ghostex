@@ -50,8 +50,15 @@ pub enum Principal {
     /// The shared token file (`gxserver/auth/token`), downgraded to agent-level powers. The CLI
     /// in the user's own terminal uses it and can't be told apart from an agent there.
     LocalAgent,
-    /// Another computer's agents, through the grant this computer gave it.
-    Peer { server_id: String, name: String },
+    /// Another computer, through the grant this computer gave it: its agents, or the user there.
+    Peer {
+        server_id: String,
+        name: String,
+        /// Whether the user acted there, as that computer's gxserver says with each call
+        /// (connected_computers/user_acted.rs). `None`: its Ghostex is too old to say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_acted: Option<bool>,
+    },
     /// A Collab guest, through a share token: only its own chat.
     Guest { share_id: String },
     /// An installed extension's own API token.
@@ -143,12 +150,23 @@ impl Principal {
     /// desktop/web/CLI, paired phones, and paired computers) may raise ACP approval levels, turn
     /// on accept-all defaults (`agentAcceptAllEnabled`, per-agent/per-project `acceptAllMode`),
     /// and start sessions with `acceptAllMode`/Full access. Agents' session tokens may never raise
-    /// or enable any of these; lowering stays open to everyone.
+    /// or enable any of these; lowering stays open to everyone. A paired computer counts as yours
+    /// for a level only when you act there yourself, so what raises one asks `may_raise_level`,
+    /// not this.
     pub fn is_user_device(&self) -> bool {
         matches!(
             self,
             Self::Owner { .. } | Self::Device { .. } | Self::LocalAgent | Self::Peer { .. }
         )
+    }
+
+    /// Whether this caller may raise what a chat may do without asking: your own devices, and a
+    /// paired computer when you act there yourself (`is_user_device`).
+    pub fn may_raise_level(&self) -> bool {
+        match self {
+            Self::Peer { user_acted, .. } => *user_acted == Some(true),
+            _ => self.is_user_device(),
+        }
     }
 
     /*
@@ -210,9 +228,11 @@ pub enum RouteAccess {
 /// [`super::require_owner_presence`] from its handler for the sensitive part.
 pub fn route_access(path: &str) -> RouteAccess {
     match path {
-        "/api/health" | "/api/pairDevice" | "/api/pairingStatus" | "/api/renewDeviceToken" => {
-            RouteAccess::Public
-        }
+        "/api/health"
+        | "/api/pairDevice"
+        | "/api/pairingStatus"
+        | "/api/cancelPairing"
+        | "/api/renewDeviceToken" => RouteAccess::Public,
         // A paired computer has no token here; its request is signed with its pairing device key.
         crate::remote_access::COMPUTER_EASY_CONNECT_KEYS_ENDPOINT => RouteAccess::Public,
         // A linked server's ask, signed the same way (remote_access/server_links.rs).
@@ -234,6 +254,10 @@ pub fn route_access(path: &str) -> RouteAccess {
         // session or a paired phone (remote_access/connect_back.rs).
         | crate::connected_computers::pairs::ENDPOINT
         | crate::connected_computers::mesh::ENDPOINT
+        // A paired phone only; its handler refuses the rest (mesh/requests.rs).
+        | crate::connected_computers::mesh::REQUESTS_ENDPOINT
+        // The same (mesh/phone_page.rs).
+        | crate::connected_computers::mesh::PHONES_ENDPOINT
         | crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT => {
             RouteAccess::Needs(Capability::DecideApprovals)
         }

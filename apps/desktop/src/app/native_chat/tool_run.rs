@@ -285,7 +285,11 @@ impl NativeChatView {
                 } else {
                     disclosure_body(
                         p,
-                        DisclosureRail::Marker,
+                        if quiet {
+                            DisclosureRail::Marker
+                        } else {
+                            DisclosureRail::Words
+                        },
                         ROW_GAP,
                         key.clone(),
                         "Collapse tool calls",
@@ -299,10 +303,10 @@ impl NativeChatView {
             } else if let Some(pictures) = self.read_picture_strip(
                 &format!("{key}:read"),
                 &message["readImages"],
-                if quiet {
-                    0.0
-                } else {
+                if card_header {
                     super::read_pictures::FOLDED_CALLS_INSET
+                } else {
+                    0.0
                 },
                 p.background,
                 p,

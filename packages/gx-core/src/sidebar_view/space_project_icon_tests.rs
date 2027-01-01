@@ -53,7 +53,7 @@ impl List {
             .map(|(project, icon, machine)| GroupPlan {
                 project: Some(Arc::new(ProjectContextInput {
                     project_id: project.to_string(),
-                    discovered_icon_data_url: icon.map(str::to_string),
+                    discovered_icon_data_url: icon.map(Arc::from),
                     ..ProjectContextInput::default()
                 })),
                 remote_machine: machine.map(|machine| RemoteMachineView {
@@ -113,6 +113,10 @@ impl List {
         let summaries = BTreeMap::new();
         let any = || true;
         assemble(AssembleInput {
+            placed: &Default::default(),
+            listed_in: &Default::default(),
+            active_facts: &Default::default(),
+            ghostex_ai_not_drawn: &[],
             plans: &plans,
             builds: &builds,
             meta: &meta,
@@ -142,6 +146,7 @@ impl List {
             any_machine_draws_a_project: &any,
             now_ms: 1,
         })
+        .0
     }
 
     /// The Work Space's tile: the picture drawn, else the icon id.

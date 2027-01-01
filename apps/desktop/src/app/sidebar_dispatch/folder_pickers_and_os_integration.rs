@@ -4,10 +4,16 @@ use std::path::PathBuf;
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::project::add_project_dialog::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::project::project_settings::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::toast::*;
+#[cfg(target_os = "windows")]
+use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_pick_workspace_folder_message(
@@ -151,7 +157,7 @@ impl GhostexGpuiApp {
             crate::app::window_activation::bring_ghostex_forward_for_user(cx, "terminal link");
             window.activate_window();
             let notice = ghostex_gx_core::terminal_link_gone_notice();
-            self.dispatch_gpui_app_modal_toast("warning", &notice.title, &notice.description, cx);
+            self.dispatch_gpui_sidebar_toast("warning", &notice.title, &notice.description, cx);
             return true;
         }
         false
@@ -365,13 +371,13 @@ impl GhostexGpuiApp {
         title: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let snapshot = self.latest_sidebar_project_snapshot.as_ref();
+        let snapshot = self.view_project_snapshot();
         let cwd = cwd.filter(|value| !value.trim().is_empty());
         if cwd.is_none()
             && gpui_active_project_id_from_snapshot(snapshot)
                 .is_some_and(|id| id.starts_with("remote:"))
         {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Open Terminal unavailable",
                 "Open a local project or include a local folder in the terminal link.",
@@ -384,7 +390,7 @@ impl GhostexGpuiApp {
                 .map(|path| path.to_string_lossy().into_owned())
         });
         if cwd.is_none() && gpui_active_project_id_from_snapshot(snapshot).is_some() {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Open Terminal unavailable",
                 "The active project's folder is unavailable. Open a local project first.",
@@ -466,7 +472,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if missing_count > 0 {
-                    this.upsert_gpui_app_toast(
+                    this.upsert_gpui_sidebar_toast(
                         GpuiAppToast {
                             copy_text: None,
                             id: "gpui-os-integration-open-missing".to_string(),
@@ -487,6 +493,7 @@ impl GhostexGpuiApp {
                 if projects.is_empty() {
                     return;
                 }
+                let first = projects[0]["path"].as_str().map(PathBuf::from);
                 this.dispatch_gpui_os_integration_command_message(
                     serde_json::json!({
                         "action": "openProjectPaths",
@@ -507,6 +514,10 @@ impl GhostexGpuiApp {
                         "VS Code",
                         cx,
                     );
+                    return;
+                }
+                if let Some(folder) = first.filter(|_| this.islands_on()) {
+                    this.islands_open_code_of_folder(folder, cx);
                     return;
                 }
                 this.switch_workarea_from_hotkey(TitlebarMode::Source, window, cx);

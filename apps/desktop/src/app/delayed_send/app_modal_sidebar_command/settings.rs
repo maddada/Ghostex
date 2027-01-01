@@ -1,7 +1,13 @@
 //! Settings page commands: settings writes, app icon and background pickers, first launch, Ghostty and macOS settings links, sound previews, sidebar agents and actions, and per-project settings metadata.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::os_cli::sound_volume::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::titlebar::project_and_tips::*;
+#[cfg(target_os = "windows")]
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_settings_command(
@@ -36,6 +42,8 @@ impl GhostexGpuiApp {
                     &serde_json::Value::Object(command.clone()),
                 );
             }
+            // Past recordings' Send to: Hey Ghostex's list of chats, over whatever is on screen.
+            "sendDictationTo" => self.send_dictation_with_hey_ghostex(command, cx),
             "setAppIcon" => {
                 self.handle_gpui_set_app_icon_message(
                     &serde_json::Value::Object(command.clone()),

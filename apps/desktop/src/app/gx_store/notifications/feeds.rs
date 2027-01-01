@@ -106,9 +106,37 @@ pub(crate) struct NotificationFeedsHost {
     /// preventing an older out-of-order HTTP reply (including `markShownRead` after `markAllSeen`)
     /// from overwriting a newer mutation's server state.
     last_applied_epoch: BTreeMap<MachineId, u64>,
+    /// Computers that disconnected or just came live and have not yet delivered a fresh feed
+    /// snapshot since: `deliver_coordinator_ask_banners` updates its seen set silently for them so
+    /// asks that arrived while disconnected never play a sound or banner on reconnect.
+    awaiting_live_feed: HashSet<MachineId>,
 }
 
 impl NotificationFeedsHost {
+    pub(crate) fn mark_awaiting_live_feed(&mut self, machine: MachineId) {
+        self.awaiting_live_feed.insert(machine);
+    }
+
+    pub(crate) fn is_awaiting_live_feed(&self, machine: &MachineId) -> bool {
+        self.awaiting_live_feed.contains(machine)
+    }
+
+    pub(crate) fn clear_awaiting_live_feed(&mut self, machine: &MachineId) {
+        self.awaiting_live_feed.remove(machine);
+    }
+    /// The computers whose rows the last merge listed: this one and every online one, once read.
+    fn shown_machines(&self) -> Vec<MachineId> {
+        let online = |machine: &MachineId| {
+            machine.is_local()
+                || self
+                    .remote_machines
+                    .iter()
+                    .any(|(remote, online)| *online && remote == machine)
+        };
+        let read = self.feeds.keys().filter(|machine| online(machine));
+        read.cloned().collect()
+    }
+
     pub(crate) fn epoch(&self, machine: &MachineId) -> u64 {
         self.epochs.get(machine).copied().unwrap_or(0)
     }
@@ -250,6 +278,21 @@ impl NotificationFeedsHost {
         self.feeds.insert(machine, message);
     }
 
+    /// The notice about these pages' new answers is closed here at once; the computer's next feed
+    /// says the same.
+    fn close_page_answers(&mut self, machine: &MachineId, pages: &[String]) {
+        let notices = self
+            .feeds
+            .get_mut(machine)
+            .and_then(|feed| feed.get_mut("pageAnswers"))
+            .and_then(Value::as_array_mut);
+        for notice in notices.into_iter().flatten() {
+            if pages.iter().any(|page| notice["pageId"] == page.as_str()) {
+                notice["closed"] = Value::Bool(true);
+            }
+        }
+    }
+
     fn overlaid_feed(&self, machine: &MachineId) -> Option<Cow<'_, Value>> {
         let raw = self.feeds.get(machine)?;
         let seen = self.optimistically_seen.get(machine);
@@ -381,8 +424,10 @@ impl NotificationFeedsHost {
             }
             if changed {
                 let unread = |item: &&Value| item.get("read") != Some(&Value::Bool(true));
-                let unseen =
-                    |item: &&Value| unread(item) && item.get("seen") != Some(&Value::Bool(true));
+                let unseen = |item: &&Value| {
+                    ghostex_gx_core::counts_in_bell(item)
+                        && item.get("seen") != Some(&Value::Bool(true))
+                };
                 let unread_count = items.iter().filter(unread).count() as u64;
                 let unseen_count = items.iter().filter(unseen).count() as u64;
                 let next_still_unread = next_unread_id.as_deref().is_some_and(|next| {
@@ -414,6 +459,32 @@ pub(in crate::app::gx_store) type NotificationFeedRoute =
     Option<Option<GpuiRemoteGxserverRequestTarget>>;
 
 impl GhostexGpuiApp {
+    /// The notice about new answers to these pages of `machine` was closed or clicked
+    /// (native_sidebar/page_answers_notice.rs). The Inbox keeps its line until they are seen.
+    pub(crate) fn gx_store_close_page_answers(
+        &mut self,
+        machine: MachineId,
+        pages: Vec<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(route) = self.gx_store_notification_feed_route(&machine) else {
+            return;
+        };
+        self.gx_store
+            .notifications
+            .close_page_answers(&machine, &pages);
+        self.gx_store_publish_notification_feeds(cx);
+        cx.spawn(async move |this, cx| {
+            let params = serde_json::json!({ "action": "closePageAnswers", "pageIds": pages });
+            if let Some(message) = super::feed::update_notification_feed(route, params).await {
+                let _ = this.update(cx, |this, cx| {
+                    this.gx_store_store_notification_feed(machine, message, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn gx_store_mark_notification_item_seen(
         &mut self,
         machine: &MachineId,
@@ -506,6 +577,20 @@ impl GhostexGpuiApp {
         machines
     }
 
+    /// The computers whose rows the bell has now (`NotificationFeedsHost::shown_machines`).
+    pub(crate) fn gx_store_notification_shown_machines(&self) -> Vec<MachineId> {
+        self.gx_store.notifications.shown_machines()
+    }
+
+    /// Whether `machine` just connected or reconnected and has not yet delivered its first fresh
+    /// feed snapshot since.
+    pub(crate) fn gx_store_notification_machine_awaiting_live_feed(
+        &self,
+        machine: &MachineId,
+    ) -> bool {
+        self.gx_store.notifications.is_awaiting_live_feed(machine)
+    }
+
     /// Reads one computer's feed and merges it into the bell. A computer that cannot be reached
     /// keeps what the bell has.
     pub(crate) fn gx_store_refresh_notification_feed(
@@ -538,9 +623,13 @@ impl GhostexGpuiApp {
         message: Value,
         cx: &mut gpui::Context<Self>,
     ) -> Value {
-        self.gx_store.notifications.hold(machine, message);
+        self.gx_store.notifications.hold(machine.clone(), message);
         crate::app::computer_load_warning::refresh_soon();
-        self.gx_store_publish_notification_feeds(cx)
+        let merged = self.gx_store_publish_notification_feeds(cx);
+        self.gx_store
+            .notifications
+            .clear_awaiting_live_feed(&machine);
+        merged
     }
 
     /// Merges every held feed into the bell's state, dropping the feeds of computers removed from
@@ -558,6 +647,7 @@ impl GhostexGpuiApp {
             .retain(|machine, _| listed(machine));
         host.pending_ops.retain(|machine, _| listed(machine));
         host.last_applied_epoch.retain(|machine, _| listed(machine));
+        host.awaiting_live_feed.retain(listed);
         host.remote_machines = machines
             .iter()
             .filter(|(machine, ..)| !machine.is_local())
@@ -598,6 +688,20 @@ impl GhostexGpuiApp {
             .map(|(machine, _, online)| (machine, online))
             .collect();
         if remote_machines != self.gx_store.notifications.remote_machines {
+            for (machine, online) in &remote_machines {
+                let was_online = self
+                    .gx_store
+                    .notifications
+                    .remote_machines
+                    .iter()
+                    .find(|(previous, _)| previous == machine)
+                    .map(|(_, previous_online)| *previous_online);
+                if was_online != Some(*online) {
+                    self.gx_store
+                        .notifications
+                        .mark_awaiting_live_feed(machine.clone());
+                }
+            }
             self.gx_store_publish_notification_feeds(cx);
         }
     }

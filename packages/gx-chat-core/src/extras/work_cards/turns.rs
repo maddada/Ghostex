@@ -39,7 +39,7 @@ pub struct Turn {
 /// minute of every one of 231 items, about three times a second), and each of its rows walked the
 /// whole chat for its Show in chat, copying every reply's text to ask whether it had words. One
 /// walk now serves a whole document, it copies nothing (`prose::has_prose`), and the kept panel
-/// stands until a label on it really changes (`coordinator_board.rs` `ages_change_at`).
+/// stands until a label on it really changes (`coordinator_board/kept.rs` `ages_change_at`).
 /// `tests/coordinator_chat_event_cost.rs` pins both.
 pub fn turns(state: &ChatState) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();

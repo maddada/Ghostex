@@ -52,6 +52,7 @@ impl NativeChatView {
                     &summary,
                     crate::app::native_chat::tone_card::is_shell_tool(&tool),
                     expanded,
+                    false,
                     p,
                 ),
             );
@@ -130,6 +131,7 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
+        body.extend(self.approval_why(&card["approvalWhy"], "card", p, cx));
         if card["reconnecting"] == true {
             body.push(super::question::reconnecting_note(p));
         }
@@ -140,7 +142,10 @@ impl NativeChatView {
                 &text(&self.snapshot["approvalPending"], "sending"),
                 p,
             ));
-        } else if !summary.is_empty() {
+        } else {
+            footer_start.extend(self.stop_asking_button(&card["approvalWhy"], "card", p, cx));
+        }
+        if !pending && !summary.is_empty() {
             footer_start.push(
                 self.tone_button(
                     "approval-copy",
@@ -161,17 +166,21 @@ impl NativeChatView {
             );
         }
         let hints = self.snapshot["showShortcutLabels"] != false;
+        let approve_keys = super::keyboard::chat_chord_label("cmd+enter");
+        let deny_key = super::keyboard::chat_chord_label("escape");
         let footer_end: Vec<AnyElement> = [
-            ("approval-deny", "Deny", ToneButton::Secondary, "Esc", ""),
+            (
+                "approval-deny",
+                "Deny",
+                ToneButton::Secondary,
+                deny_key.as_str(),
+                "",
+            ),
             (
                 "approval-allow",
                 "Allow",
                 ToneButton::Primary,
-                if super::keyboard::chat_mac_keys() {
-                    "⌘ ↵"
-                } else {
-                    "Ctrl ↵"
-                },
+                approve_keys.as_str(),
                 "1",
             ),
         ]
@@ -221,7 +230,7 @@ impl NativeChatView {
             footer_end
         };
         let dismiss = self
-            .tone_icon_button("approval-cancel", "titlebar/x.svg", "Dismiss", p)
+            .tone_icon_button("approval-cancel", "titlebar/x.svg", "Discard", p)
             .on_click(
                 cx.listener(|this, _, _, cx| this.invoke(json!({"type":"questionCancel"}), cx)),
             )
@@ -239,6 +248,7 @@ impl NativeChatView {
             },
             None,
             Some(&display["detail"]),
+            None,
             None,
             None,
             p,

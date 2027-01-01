@@ -14,14 +14,13 @@ use gpui::Window;
 use gpui::div;
 use gpui::prelude::FluentBuilder as _;
 use gpui::px;
-use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::tooltip::ManagedTooltipPlacement;
 
+use crate::app::browser_tab_sound::{sound_icon, title_tooltip};
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
-use crate::app::render::view_tab_strip::ViewStripTabSlot;
-use crate::app::render::view_tab_strip::view_tab_strip_tooltip_text;
+use crate::app::render::view_instance_tabs::ViewInstanceRow;
+use crate::app::render::view_tab_strip::{VIEW_TAB_BESIDE_LABEL, VIEW_TAB_STRIP, ViewStripTabSlot};
 use crate::*;
 
 const VIEW_STRIP_BROWSER_TAB_GROUP: &str = "ghostex-gpui-view-strip-browser-tab";
@@ -49,6 +48,12 @@ pub(crate) fn start_browser_page_drag(
     cx: &mut gpui::App,
 ) -> gpui::Entity<BrowserTabDragPreview> {
     view.update(cx, |this, cx| this.begin_browser_tab_drag(cx));
+    let app = view.read(cx);
+    let strip = match app.browser_pages_in_view_row {
+        true => ViewInstanceRow::BrowserPages.element_id(),
+        false => VIEW_TAB_STRIP,
+    };
+    let width = app.tab_strips.get(strip).drawn_width();
     let profile_icon = view
         .read(cx)
         .browser_profiles
@@ -61,6 +66,7 @@ pub(crate) fn start_browser_page_drag(
         runtime_favicon_fetch: dragged.runtime_favicon_fetch.clone(),
         state: dragged.state,
         chrome_status: dragged.chrome_status,
+        width,
     })
 }
 
@@ -166,7 +172,7 @@ impl GhostexGpuiApp {
         showing_tab_id: Option<BrowserTabId>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let pinned = slot.pinned;
+        let ViewStripTabSlot { pinned, last, .. } = slot;
         let ViewStripBrowserTab { pane_id, tab_id } = entry;
         let is_showing = showing_tab_id == Some(tab_id);
         let BrowserPageTabParts {
@@ -175,15 +181,32 @@ impl GhostexGpuiApp {
             asleep,
             drag,
         } = self.browser_page_tab_parts(entry);
+        let sound = self.browser_tab_sound(tab_id);
+        // A pinned tab has room for one icon only.
+        let icon = match sound.filter(|_| pinned) {
+            Some(sound) => sound_icon(sound),
+            None => icon,
+        };
         let view = cx.entity().clone();
+        let beside_speaker = sound.is_some() && !pinned;
         let tooltip_title = title.clone();
+        let label_tooltip = title.clone();
+        let strip = self.tab_strips.get(VIEW_TAB_STRIP);
+        let beside = VIEW_TAB_BESIDE_LABEL
+            + if beside_speaker {
+                WORKAREA_VIEW_TAB_CLOSE_SIZE + 6.0
+            } else {
+                0.0
+            };
+        // The full title on hover only where the tab cuts it.
+        let cut = pinned || strip.cuts(&title, WORKAREA_HEADER_TITLE_TEXT_SIZE, beside, cx);
         let tab_frame = Self::view_strip_tab_frame(
             format!(
                 "ghostex-gpui-view-strip-browser-tab-{}-{}",
                 pane_id.0, tab_id.0
             ),
             VIEW_STRIP_BROWSER_TAB_GROUP,
-            WORKAREA_VIEW_TAB_WIDTH,
+            &strip,
             slot,
         );
         self.with_view_strip_drop_target(tab_frame, slot.index, cx)
@@ -199,8 +222,8 @@ impl GhostexGpuiApp {
                     })
             })
             .when(asleep && !is_showing, |this| this.opacity(0.72))
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, move |window, cx| {
-                titlebar_tooltip(view_tab_strip_tooltip_text(&tooltip_title), window, cx)
+            .when(cut && !beside_speaker, |this| {
+                title_tooltip(this, tooltip_title)
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -223,10 +246,8 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseUpEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    // A pinned tab closes from its menu only, never by a stray middle click.
-                    if !pinned {
-                        this.close_browser_tab(tab_id, window, cx);
-                    }
+                    this.tab_strips.get(VIEW_TAB_STRIP).closing(last);
+                    this.close_browser_tab(tab_id, window, cx);
                 }),
             )
             .on_drag(drag, move |dragged, _offset, _window, cx| {
@@ -236,18 +257,27 @@ impl GhostexGpuiApp {
             .when(!pinned, |this| {
                 this.child(
                     div()
+                        .id("label")
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
+                        .when(cut && beside_speaker, |label| {
+                            title_tooltip(label, label_tooltip)
+                        })
                         .child(title),
                 )
+            })
+            .when_some(sound.filter(|_| !pinned), |this, sound| {
+                this.child(self.render_browser_tab_speaker(tab_id, sound, cx))
             })
             // Every tab closes like a view tab, the empty "New Tab" placeholder included: closing
             // the Browser's last tab closes the Browser view and brings back the view picker.
             .when(!pinned, |this| {
-                this.child(self.render_view_strip_browser_tab_close_button(tab_id, is_showing, cx))
+                this.child(
+                    self.render_view_strip_browser_tab_close_button(tab_id, is_showing, last, cx),
+                )
             })
             .into_any_element()
     }
@@ -258,6 +288,7 @@ impl GhostexGpuiApp {
         &self,
         tab_id: BrowserTabId,
         is_showing: bool,
+        last: bool,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
         div()
@@ -282,6 +313,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
+                    this.tab_strips.get(VIEW_TAB_STRIP).closing(last);
                     this.close_browser_tab(tab_id, window, cx);
                 }),
             )

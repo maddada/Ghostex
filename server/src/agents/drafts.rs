@@ -9,8 +9,8 @@ every client instead of only on the machine that created it.
 The whole feature hangs off ONE marker: `runtimeSettings.draftStatus = "draft"`.
 It is written at creation (`GxserverCreateSessionParams.draft`) and REMOVED —
 never set to a second value — the moment the first user prompt actually reaches
-the agent. A promoted draft is byte-for-byte an ordinary session; there is no
-"was a draft" state to reason about anywhere downstream.
+the agent. A promoted draft is an ordinary session; the one thing it keeps is
+`firstPromptTitle`, the words its row showed, until it has a title of its own.
 
 This module owns the marker, the promotion choke point, the draft-derived
 display title, the agent list the composer's "Agents" section renders, and the
@@ -18,11 +18,13 @@ agent switch itself. Everything else in the daemon asks here rather than
 testing the key.
 
 CDXC:Drafts 2026-08-29 (drafts are durable):
-A draft is never thrown away on its own. It survives navigating to another
-session, sleeping, and daemon restarts, whether or not anything has been typed
-into it, and leaves the sidebar by exactly two routes: the user deletes it, or
-it is promoted. There is no navigate-away discard and no boot-time sweep of
-empty drafts any more — an empty draft is a session the user made on purpose.
+gxserver never throws a draft away on its own. It survives sleeping and daemon
+restarts, whether or not anything has been typed into it, and leaves the sidebar
+when the user deletes it or it is promoted. There is no boot-time sweep of empty
+drafts any more. One that is completely empty also goes when the user leaves it:
+the client that opened it asks for that (`unused` of `/api/draftWorktree`), and
+gxserver refuses while anything may be in it and once anyone else ever opened it
+(`draft_is_unused` in empty_session_cleanup.rs).
 Since 2026-10-04 one more route exists, off by default since 2026-10-09: with the
 advanced `closeEmptySessionsOnNew` setting on and a Chat agent, the user's next new
 session in the same project closes it while it is still fully empty (CDXC:Sessions
@@ -38,7 +40,6 @@ use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxServerContext};
 
 pub(crate) const DRAFT_STATUS_KEY: &str = "draftStatus";
 pub(crate) const DRAFT_STATUS_DRAFT: &str = "draft";
-
 /// Sidebar rows are one line; anything past this is noise the tooltip already
 /// carries. Measured in CHARACTERS, not bytes, so a prompt written in any
 /// script clamps to the same visual length.
@@ -255,17 +256,20 @@ pub(crate) fn promote_draft_session(
 The sidebar row's title while a draft waits: the first non-blank line of the
 text the user has typed, so a draft reads as what it is about instead of as
 "Claude Session". Projection-level only — the durable `title` stays the agent
-default, which is what a promoted draft goes back to showing.
+default, and a promoted draft keeps these words until its made title arrives
+(`first_prompt_display_title` in provisional_title.rs).
 */
 pub(crate) fn draft_display_title(content: &str) -> Option<String> {
+    let content = clip(content);
     // A Boost pill is how the message is answered, not what it is about (server/src/boosts.rs).
     let content = ghostex_gx_chat_core::extras::boosts::without_boost_links(content);
     // A quote pill is what the message answers; its link would show as raw text.
     let content = ghostex_gx_chat_core::composer::quote_pills::without_quote_pills(&content);
+    let content = without_secrets(&content);
     let line = content
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty())?;
+        .find(|line| line.chars().any(char::is_alphanumeric) && !line.starts_with("-----"))?;
     let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.is_empty() {
         return None;
@@ -350,7 +354,8 @@ pub(crate) fn available_draft_agents(project: &Value) -> Value {
             let agent_id = read_text_from_map(agent, "agentId")?;
             let icon = read_text_from_map(agent, "icon")?;
             let base_agent_id = chat_supported_base_agent_id(Some(&agent_id))
-                .or_else(|| chat_supported_base_agent_id(Some(&icon)))?;
+                .or_else(|| chat_supported_base_agent_id(Some(&icon)))
+                .or_else(|| ghostex_gx_protocol::session_chat_icon_family(&icon))?;
             Some(AvailableDraftAgent {
                 agent_id,
                 base_agent_id: base_agent_id.to_string(),
@@ -382,6 +387,16 @@ pub(crate) fn enabled_agent_icons(project: &Value) -> Vec<String> {
         };
         let icon =
             read_text_from_map(agent, "icon").or_else(|| read_text_from_map(agent, "agentId"));
+        // A custom agent with Neon Hub's logo runs plain OpenCode: `neon` here is Neon Hub alone.
+        let plain_opencode = icon.as_deref()
+            == Some(ghostex_gx_protocol::agent_presets::NEON_HUB_ICON)
+            && !read_text_from_map(agent, "agentId")
+                .is_some_and(|id| ghostex_gx_protocol::agent_presets::is_neon_hub(&id));
+        let icon = if plain_opencode {
+            Some(ghostex_gx_protocol::agent_presets::NEON_HUB_FAMILY.to_string())
+        } else {
+            icon
+        };
         if let Some(icon) = icon.filter(|icon| !icons.contains(icon)) {
             icons.push(icon);
         }
@@ -437,7 +452,11 @@ pub(crate) fn switch_draft_agent(
     // Not only drafts: a coordinator before Start and an agent that has recorded no prompt switch
     // in place too (CDXC:Drafts 2026-11-21 in agents/no_conversation.rs). Each keeps what it is:
     // a draft stays a draft, the others stay off the Drafts shelf.
-    if !session_has_no_conversation(db, &session) {
+    if !crate::accounts::apart::has_no_conversation(
+        db,
+        &crate::accounts::store::read(db)?,
+        &session,
+    )? {
         return Err(DomainStateError {
             code: "invalidState",
             message:
@@ -532,37 +551,7 @@ pub(crate) fn switch_draft_agent(
     the user just switched.
     */
     let mut runtime_settings = object_field(&session, "runtimeSettings");
-    for key in [
-        "accountId",
-        "accountName",
-        "accountColor",
-        "accountSlot",
-        "accountProvider",
-        "accountBaseCommand",
-        "accountCommand",
-        "accountSwitch",
-        "accountRecovery",
-        "accountRecoverySuppressed",
-        crate::accounts::carry_on::RUNTIME_KEY,
-        "accountPolicyDefault",
-        "accountPolicyOverride",
-        "agentActivity",
-        "agentSessionId",
-        "agentSessionPath",
-        "agentCommand",
-        "launchAgentId",
-        "agentName",
-        crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY,
-        // The old agent's Native host: kept, an Antigravity draft switched to Copilot was still
-        // read as Antigravity for model picks. The new agent's launch writes its own.
-        crate::acp::SESSION_ACP_FAMILY_KEY,
-        crate::acp::SESSION_NON_CLI_IGNORED_COMMAND_KEY,
-        // A draft that leaves a CLIProxyAPI hub no longer waits on that hub at a limit.
-        crate::accounts::hub::launch::RUNTIME_KEY,
-        // The old agent's model: kept, a Claude draft switched to fx without a model started fx
-        // with `--model sonnet`. A model picked for the new agent rides `agentModel` below.
-        crate::agent_model_pins::SESSION_PIN_KEY,
-    ] {
+    for key in DRAFT_AGENT_RUNTIME_KEYS {
         runtime_settings.remove(key);
     }
     // Native mode marks go only when on: a `false` is the person's choice of Terminal-based for
@@ -576,14 +565,7 @@ pub(crate) fn switch_draft_agent(
         }
     }
     let mut launch_settings = object_field(&session, "launchSettings");
-    for key in [
-        "acceptAllMode",
-        "agentCommand",
-        "agentLaunchPlan",
-        "agentResumePlan",
-        "icon",
-        "runtimeRelevant",
-    ] {
+    for key in AGENT_OWNED_LAUNCH_KEYS {
         launch_settings.remove(key);
     }
 
@@ -612,6 +594,10 @@ pub(crate) fn switch_draft_agent(
         if let Some(value) = params.get(key).filter(|value| !value.is_null()) {
             create_params.insert(key.to_string(), value.clone());
         }
+    }
+    let models_key = crate::coordinators::THREAD_MODELS_KEY;
+    if let Some(models) = session.pointer(&format!("/runtimeSettings/{models_key}")) {
+        create_params.insert(models_key.to_string(), models.clone());
     }
     // CDXC:AgentProviders 2026-09-16 DECISION:
     // User: switching Codex to Claude or Claude to Codex must choose the same account as launching the target agent from the sidebar button.
@@ -716,6 +702,8 @@ pub(crate) fn switch_draft_agent(
         &lifecycle.project_id,
         &lifecycle.session_id,
     );
+    // The old agent's failed start is not the new one's.
+    crate::acp::startup_error::clear(&lifecycle.project_id, &lifecycle.session_id);
 
     if let Some(command) = reuse_command {
         /*
@@ -737,7 +725,7 @@ pub(crate) fn switch_draft_agent(
             &lifecycle.project_id,
             &lifecycle.session_id,
         );
-        let (typed_command, mut cleanup_paths) =
+        let (typed_command, cleanup_paths) =
             if crate::acp::session_is_acp(&updated) || command.trim().contains(" acp-host ") {
                 let paths = crate::paths::get_gxserver_paths(None);
                 let auth_token = std::fs::read_to_string(&context.auth_token_file)
@@ -759,16 +747,16 @@ pub(crate) fn switch_draft_agent(
                     crate::accounts::restart::TempFilesGuard(Vec::new()),
                 )
             };
+        let (launch, on_step) = DraftLaunchWatch::new();
         let completion = crate::session_chat_send::enqueue_session_write_sequence_with_completion(
             &updated,
             &lifecycle.project_id,
             &lifecycle.session_id,
             DRAFT_AGENT_SWITCH_SEND_SOURCE,
             build_draft_agent_switch_steps(&typed_command),
-            None,
+            Some(on_step),
         )?;
-        cleanup_paths.disarm();
-        switch_guard.finish_after(completion);
+        switch_guard.finish_or_restart(&updated, completion, launch, cleanup_paths);
         return Ok(AgentEndpointOutput {
             presentation_session: Some((
                 lifecycle.project_id.clone(),
@@ -882,14 +870,7 @@ pub(crate) fn move_draft_session(
         runtime_settings.remove(key);
     }
     let mut launch_settings = object_field(&session, "launchSettings");
-    for key in [
-        "acceptAllMode",
-        "agentCommand",
-        "agentLaunchPlan",
-        "agentResumePlan",
-        "icon",
-        "runtimeRelevant",
-    ] {
+    for key in AGENT_OWNED_LAUNCH_KEYS {
         launch_settings.remove(key);
     }
     let mut create_params = Map::new();
@@ -1027,6 +1008,8 @@ pub(crate) fn move_draft_session(
         .map_err(|error| DomainStateError::corrupt_state(format!("JSON encode error: {error}")))?;
     let incoming_text = params.get("text").and_then(Value::as_str);
 
+    let _threads_guard = crate::coordinators::CoordinatorThreadsWriteGuard::new();
+    let _remote_threads_guard = crate::coordinators::RemoteThreadsWriteGuard::new();
     let transaction =
         rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|error| DomainStateError::corrupt_state(format!("SQLite error: {error}")))?;
@@ -1080,21 +1063,23 @@ pub(crate) fn move_draft_session(
         "UPDATE session_chat_draft_handoffs SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
         "UPDATE session_chat_model_selections SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
         "UPDATE session_chat_resources SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
-        "UPDATE coordinators SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
     ] {
         transaction.execute(
             sql,
             rusqlite::params![&target_project_id, &lifecycle.project_id, &lifecycle.session_id],
         ).map_err(crate::domain::sql_error)?;
     }
+    let from_key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+    let to_key = (target_project_id.clone(), lifecycle.session_id.clone());
+    crate::coordinators::carry_coordinator_in_transaction(&transaction, &from_key, &to_key, true)?;
     if let Some((model, effort)) = runtime_pick {
         // Preserve independent queued options and the selection's scope. An applying pick on
         // the old host is still pending on the new one.
         transaction.execute(
-            "INSERT INTO session_chat_model_selections (projectId, sessionId, selectionId, model, effort)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO session_chat_model_selections (projectId, sessionId, selectionId, model, effort, failingSince)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0)
              ON CONFLICT(projectId,sessionId) DO UPDATE SET
-               model = excluded.model, effort = excluded.effort, state = 'queued', errorMessage = NULL, retryAt = 0",
+               model = excluded.model, effort = excluded.effort, state = 'queued', errorMessage = NULL, retryAt = 0, failingSince = 0",
             rusqlite::params![&target_project_id, &lifecycle.session_id, uuid::Uuid::new_v4().to_string(), model, effort],
         ).map_err(crate::domain::sql_error)?;
         crate::session_chat_queue::bump_queue_version(
@@ -1140,6 +1125,9 @@ pub(crate) fn move_draft_session(
             ))
         })?;
     transaction.commit().map_err(crate::domain::sql_error)?;
+    drop(_threads_guard);
+    drop(_remote_threads_guard);
+    crate::coordinators::finish_coordinator_carry(&from_key, &to_key);
     // The old zmx name includes the source project. Stop it only once the move is durable.
     kill_draft_session_provider(&session);
     Ok(AgentEndpointOutput {
@@ -1275,4 +1263,98 @@ mod first_activity_tests {
         ));
         assert!(!runtime_settings_are_draft(&runtime_settings));
     }
+}
+
+/// The runtime settings a draft's agent owns, gone when the draft gets another agent.
+const DRAFT_AGENT_RUNTIME_KEYS: [&str; 26] = [
+    "accountId",
+    "accountName",
+    "accountColor",
+    "accountSlot",
+    "accountProvider",
+    "accountBaseCommand",
+    "accountCommand",
+    "accountSwitch",
+    "accountRecovery",
+    "accountRecoverySuppressed",
+    crate::accounts::carry_on::RUNTIME_KEY,
+    "accountPolicyDefault",
+    "accountPolicyOverride",
+    "agentActivity",
+    "agentSessionId",
+    "agentSessionPath",
+    "agentCommand",
+    "launchAgentId",
+    "agentName",
+    crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY,
+    // The old agent's Native host: kept, an Antigravity draft switched to Copilot was still
+    // read as Antigravity for model picks. The new agent's launch writes its own.
+    crate::acp::SESSION_ACP_FAMILY_KEY,
+    crate::acp::SESSION_NON_CLI_IGNORED_COMMAND_KEY,
+    // A draft that leaves a CLIProxyAPI hub no longer waits on that hub at a limit.
+    crate::accounts::hub::launch::RUNTIME_KEY,
+    // The old agent's model: kept, a Claude draft switched to fx without a model started fx
+    // with `--model sonnet`. A model picked for the new agent rides `agentModel`.
+    crate::agent_model_pins::SESSION_PIN_KEY,
+    // Where a conversation found outside Ghostex lives: kept, the next agent was started
+    // Terminal-based in that folder (GitHub #3522, joined_chat/outside_mark.rs).
+    "externalSession",
+    "externalAgentHome",
+];
+
+/// The launch settings an agent owns.
+pub(crate) const AGENT_OWNED_LAUNCH_KEYS: [&str; 6] = [
+    "acceptAllMode",
+    "agentCommand",
+    "agentLaunchPlan",
+    "agentResumePlan",
+    "icon",
+    "runtimeRelevant",
+];
+
+/// What a started conversation adds to a draft's keys: everything on the row that is about the
+/// agent having it, not about the chat. A chat that changes its agent sets these aside
+/// (joined_chat/switch.rs), so a new runtime setting an agent writes about itself belongs here.
+const STARTED_AGENT_RUNTIME_KEYS: [&str; 36] = [
+    "accountSwitchAttempt",
+    "accountSwitchQueued",
+    "accountSuppressedUsageNotice",
+    "accountSuppressedUsageNoticeAt",
+    "quotaLimit",
+    crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEY,
+    crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
+    crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
+    crate::acp::SESSION_NON_CLI_ACTIVE_KEY,
+    crate::acp::SESSION_ACP_ACTIVE_KEY,
+    "agentResumeRejected",
+    crate::agents::CLAUDE_CONVERSATIONS_SET_ASIDE_AT,
+    "previousAgentSessionIds",
+    "codexRewindProcessId",
+    "sessionChatPendingCodexRewind",
+    "sessionChatClaudeStartedAt",
+    "sessionChatCodexStartedAt",
+    "sessionChatCompactingDetectedAt",
+    "sessionChatFleetDetectedAt",
+    "sessionChatMonitorDetectedAt",
+    "backgroundWorkDetectedAt",
+    crate::agents::idle_compaction::SENT_AT_KEY,
+    crate::agents::idle_compaction::TURN_KEY,
+    "sessionChatBypassRestart",
+    "sessionChatStartInBypass",
+    "sessionChatRefusedModes",
+    "sessionChatSendFailure",
+    "sessionChatHeldOnClosedSession",
+    "sessionChatConnectorsReload",
+    "sessionChatAsyncQuestionIds",
+    "pendingAgentTitleRequestTitle",
+    "pendingAgentTitleRequestRequestedAt",
+    "importedHistoryPath",
+    "importedHandoverPath",
+    "importedReadOnly",
+    "importedFrom",
+];
+
+/// Whether a runtime setting belongs to the agent that has a chat rather than to the chat.
+pub(crate) fn agent_owns_runtime_key(key: &str) -> bool {
+    DRAFT_AGENT_RUNTIME_KEYS.contains(&key) || STARTED_AGENT_RUNTIME_KEYS.contains(&key)
 }

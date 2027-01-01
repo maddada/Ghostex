@@ -2,11 +2,22 @@
 //! whether it may be visible, pruning the ones whose gate is gone, and tearing one down.
 //! Moved verbatim out of `app/workarea.rs` on 2026-09-20.
 
-use crate::app::element::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::source_server::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::toast::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::support_logs;
 use gpui::ClipboardItem;
 use gpui::Entity;
 use std::time::Instant;
@@ -181,8 +192,11 @@ impl GhostexGpuiApp {
                 .update(cx, |surface, _| surface.set_visible(false));
             self.park_project_workarea_runtime_cef_surface(stale_surface, slot_key, true, cx);
         }
-        if let Some(owned) =
-            self.take_parked_project_workarea_runtime_cef_surface(&runtime_url, slot_key)
+        // A pane can only draw a page that was made to be drawn (`take_page_from_classic`).
+        let in_pane = self.view_scope().is_some();
+        if let Some(owned) = self
+            .take_parked_project_workarea_runtime_cef_surface(&runtime_url, slot_key)
+            .filter(|owned| !in_pane || owned.surface.read(cx).is_windowless())
         {
             let surface = owned.surface.clone();
             self.project_workarea_runtime_cef_surfaces
@@ -190,9 +204,16 @@ impl GhostexGpuiApp {
             self.update_project_workarea_runtime_cef_surface_visibility(cx);
             return Some(surface);
         }
+        // The pane has not been drawn yet; it asks again once it was.
+        if in_pane && self.area_of_view_pane(cx).is_none() {
+            return None;
+        }
 
         let parent_ns_view = self.parent_ns_view;
-        let surface_id = slot_key.cef_surface_id();
+        let surface_id = match self.agents_workspace_project_id.as_deref() {
+            Some(project) if in_pane => format!("island-{}-{project}", slot_key.cef_surface_id()),
+            _ => slot_key.cef_surface_id(),
+        };
         // Canvas's page is the Files embed page, with the Files bridge, in Files' own profile.
         let canvas_page = slot_key.titlebar_mode().is_canvas();
         let mut profile = if canvas_page {
@@ -259,10 +280,18 @@ impl GhostexGpuiApp {
         let code_window_popup_handler = slot_key
             .is_code_editor()
             .then(|| self.code_window_popup_open_handler(&url, cx));
+        let page_loaded = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let project_workarea_bridge_event_handler = (canvas_page
             || !published_page
                 && !matches!(slot_key, ProjectWorkareaCefSurfaceSlotKey::Extension(_)))
-        .then(|| self.project_workarea_bridge_event_handler(slot_key, runtime_url.clone(), cx));
+        .then(|| {
+            self.project_workarea_bridge_event_handler(
+                slot_key,
+                runtime_url.clone(),
+                page_loaded.clone(),
+                cx,
+            )
+        });
         let surface_background =
             if CHROME_LIGHT_APPEARANCE.load(std::sync::atomic::Ordering::Relaxed) {
                 rgb(0xffffff).into()
@@ -278,8 +307,15 @@ impl GhostexGpuiApp {
         } else {
             None
         };
-        let page_loaded = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let page_load_end_handler = self.project_workarea_page_load_end_handler(&page_loaded, cx);
+        let page_load_end_handler = if slot_key.is_code_editor() {
+            self.code_editor_page_load_end_handler(slot_key, &page_loaded, cx)
+        } else {
+            self.project_workarea_page_load_end_handler(&page_loaded, cx)
+        };
+        let drawn = in_pane.then(|| {
+            cef::note_flow_page();
+            cef::CreatingDrawn::start(self.area_of_view_pane(cx))
+        });
         let creation_result = match slot_key {
             ProjectWorkareaCefSurfaceSlotKey::Extension(_) if canvas_page => CefSurface::try_new(
                 surface_id,
@@ -399,7 +435,7 @@ impl GhostexGpuiApp {
                         surface_background,
                         true,
                         bridge_surface,
-                        self.extension_view_bridge_event_handler(slot_key, cx),
+                        self.extension_view_bridge_event_handler(slot_key, page_loaded.clone(), cx),
                         Some(page_load_end_handler.clone()),
                         cx,
                     )
@@ -427,6 +463,7 @@ impl GhostexGpuiApp {
                 cx,
             ),
         };
+        drop(drawn);
         let surface = match creation_result {
             Ok(surface) => surface,
             Err(error) => {
@@ -440,6 +477,7 @@ impl GhostexGpuiApp {
                 return None;
             }
         };
+        let code_page_loaded = page_loaded.clone();
         self.project_workarea_runtime_cef_surfaces.insert(
             slot_key,
             ProjectWorkareaRuntimeCefSurface {
@@ -451,7 +489,7 @@ impl GhostexGpuiApp {
         );
         self.release_held_page_replaced_by(slot_key);
         if slot_key.is_code_editor() {
-            self.prepare_code_editor_page(slot_key, &surface, cx);
+            self.prepare_code_editor_page(slot_key, &surface, code_page_loaded, cx);
         }
         self.update_project_workarea_runtime_cef_surface_visibility(cx);
         // The skeleton hold ends on its own if the page never reports a load end.
@@ -468,6 +506,48 @@ impl GhostexGpuiApp {
         Some(surface)
     }
 
+    /// CDXC:CodeEditor 2026-12-30 WHY:
+    /// VS Code finishes `on_load_end` about a second before `.monaco-workbench` mounts, so lifting the skeleton on `on_load_end` exposed an empty box before the editor jumped in. `prepare_code_editor_page` lifts the skeleton once `.monaco-workbench` is mounted (and painted, on a windowless page), while this handler keeps a short fallback timer so error pages or bridge failures still lift cleanly in both Classic and Flow panes.
+    fn code_editor_page_load_end_handler(
+        &self,
+        slot_key: ProjectWorkareaCefSurfaceSlotKey,
+        page_loaded: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+        cx: &mut gpui::Context<Self>,
+    ) -> cef::PageLoadEndHandler {
+        let page_loaded = page_loaded.clone();
+        let app = cx.entity().downgrade();
+        let async_cx = cx.to_async();
+        let foreground = cx.foreground_executor().clone();
+        let background = cx.background_executor().clone();
+        std::rc::Rc::new(move || {
+            if page_loaded.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            let page_loaded = page_loaded.clone();
+            let app = app.clone();
+            let mut async_cx = async_cx.clone();
+            let background = background.clone();
+            foreground
+                .spawn(async move {
+                    background
+                        .timer(std::time::Duration::from_millis(2_500))
+                        .await;
+                    if page_loaded.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
+                    let _ = app.update(&mut async_cx, |this, cx| {
+                        let pane = this.view_scope_of_page(slot_key, &page_loaded);
+                        this.in_view_scope(pane.as_ref(), |this| {
+                            this.update_project_workarea_runtime_cef_surface_visibility(cx);
+                        });
+                        this.island_view_pages_due(cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+        })
+    }
+
     /// CDXC:Workarea 2026-09-19 WHY:
     /// A freshly created page painted its prepaint colour, then whatever the page drew first, for as long as it took to load; the view's skeleton has to stay in front until the page is really there.
     /// GPUI cannot paint over a native child view, so the child stays hidden until its first main-frame load end (or the skeleton hold runs out) and the visibility reconcile shows it then.
@@ -480,16 +560,28 @@ impl GhostexGpuiApp {
         let app = cx.entity().downgrade();
         let async_cx = cx.to_async();
         let foreground = cx.foreground_executor().clone();
+        let background = cx.background_executor().clone();
         std::rc::Rc::new(move || {
             page_loaded.store(true, std::sync::atomic::Ordering::Relaxed);
             let app = app.clone();
             let mut async_cx = async_cx.clone();
+            let background = background.clone();
             foreground
                 .spawn(async move {
-                    let _ = app.update(&mut async_cx, |this, cx| {
-                        this.update_project_workarea_runtime_cef_surface_visibility(cx);
-                        cx.notify();
-                    });
+                    let mut look_again = |app: &gpui::WeakEntity<Self>| {
+                        let _ = app.update(&mut async_cx, |this, cx| {
+                            this.update_project_workarea_runtime_cef_surface_visibility(cx);
+                            cx.notify();
+                        });
+                    };
+                    look_again(&app);
+                    // `server_just_gone` hides a failed page only for a while.
+                    if cef::CefBrowser::extension_server_gone_within(
+                        PROJECT_WORKAREA_PAGE_SKELETON_MAX,
+                    ) {
+                        background.timer(PROJECT_WORKAREA_PAGE_SKELETON_MAX).await;
+                        look_again(&app);
+                    }
                 })
                 .detach();
         })
@@ -499,6 +591,10 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        self.island_view_pages_due(cx);
+        if self.code_runtime_is_aside() {
+            return false;
+        }
         self.ensure_custom_project_views(cx);
         // Canvas picks (or makes) the drawing its page shows before the page's address is asked.
         self.canvas_prepare();
@@ -658,6 +754,11 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        // A pane keeps the page it has until another takes its place: its computer may only be
+        // away for a moment.
+        if self.view_scope().is_some() || self.code_runtime_is_aside() {
+            return false;
+        }
         let surface_slot_keys = self
             .project_workarea_runtime_cef_surfaces
             .keys()
@@ -710,19 +811,27 @@ impl GhostexGpuiApp {
         CDXC:Workarea 2026-06-24-10:12:
         Source, Kanban, Automate, and Manage CEF visibility is derived from the active awake workarea plus the same replacement gate used by rendering. The loop only toggles already-owned CEF child views; it does not create missing surfaces, issue URLs, synthesize fallback pages, overlap project panes, or persist/log private runtime details.
         */
+        self.island_view_pages_due(cx);
+        if self.code_runtime_is_aside() {
+            return;
+        }
         // A page's URL is built only for a page that may show: a hidden Code window costs no URL
         // work on every pass.
+        // CDXC:Workarea 2026-12-30 WHY:
+        // Marking a loading surface `set_visible(false)` called `host.was_hidden(1)` (and X11 `_NET_WM_STATE_HIDDEN`), which put Chromium into background-tab throttling for the entire VS Code load and delayed first paint until after the skeleton dropped. Keep surfaces loading on screen awake while covered by the skeleton.
         for (&slot_key, owned_surface) in &self.project_workarea_runtime_cef_surfaces {
-            let surface_visible = self.project_workarea_view_may_show_page(slot_key)
+            let slot_on_screen = self.project_workarea_view_may_show_page(slot_key)
                 && (!slot_key.is_code_editor()
                     || slot_key == self.active_code_editor_slot()
                     || self.code_window_handoff_keeps_visible(slot_key))
-                && owned_surface.page_ready()
+                && !owned_surface.server_just_gone(cx)
                 && self
                     .project_workarea_runtime_url_for_slot(slot_key)
                     .is_some_and(|runtime_url| owned_surface.matches_runtime_url(&runtime_url));
+            let surface_visible = slot_on_screen && owned_surface.page_ready();
+            let loading_on_screen = slot_on_screen && !owned_surface.page_ready();
             owned_surface.surface.update(cx, |surface, _| {
-                surface.set_visible(surface_visible);
+                surface.set_visible_with_keep_awake(surface_visible, loading_on_screen);
             });
         }
     }

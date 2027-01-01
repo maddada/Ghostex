@@ -121,6 +121,7 @@ impl GhostexGpuiApp {
         self.gx_store.runtime_facts.newest_reveal = Some(NativeSidebarRevealRequest {
             session_id: session_id.to_string(),
             request_id,
+            follows: false,
         });
     }
 }

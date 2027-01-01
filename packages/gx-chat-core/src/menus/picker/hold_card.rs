@@ -132,7 +132,7 @@ pub fn remember_model_hold(state: &mut ChatState) {
 /// The card, or `None` while no change has failed for good.
 ///
 /// CDXC:SessionChat 2026-12-15 WHY: A model change picked in the chat can fail for good (the agent refused it, an OMP compaction was cancelled or failed, or three tries went unconfirmed). Since the 2026-12-15 decision in server/src/session_chat_model_selection_alert.rs messages are no longer held behind it, so the card no longer counts held messages: it says the change failed, that messages go on the model the agent runs now, gives the reason and opens the model menu with Pick model. It is drawn only where that menu exists: until the agent's model list is available, the sidebar's mark alone explains the failure. A change still retrying draws nothing, as in the model menu (the 2026-09-18 decision in menus/option_menus.rs). Like the sidebar's red dot it leaves when a pick applies. Supersedes the 2026-10-30 card that counted the messages held behind the change.
-/// SEE-ALSO: extras/dock_stack.rs, which makes it a row of the dock that the desktop and the phone draw (apps/desktop/src/app/native_chat/work_cards.rs, apps/mobile/app/src/chat/native/cards/WorkCards.tsx).
+/// SEE-ALSO: extras/dock_stack.rs, which makes it a row of the dock that the desktop and the phone draw (apps/desktop/src/app/native_chat/work_cards/, apps/mobile/app/src/chat/native/cards/WorkCards.tsx).
 pub fn model_hold_card(state: &ChatState, menu: Option<&ModelMenuContext>) -> Option<Arc<Value>> {
     menu?;
     let inputs = hold_inputs(state)?;

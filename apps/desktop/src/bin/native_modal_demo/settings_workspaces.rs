@@ -42,6 +42,15 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
     })
 }
 
+/// The workspaces as the sidebar would know them, before the page's own read.
+pub(super) fn known_to_the_app(state: &str) -> Option<Value> {
+    if !state.starts_with("workspaces-") {
+        return None;
+    }
+    let answer = rpc(state, "/api/readWorkspaces", &Value::Null)?.ok()?;
+    answer.get("sidebarWorkspaces").cloned()
+}
+
 fn workspaces() -> Value {
     json!({
         "sidebarWorkspaces": {
@@ -54,7 +63,8 @@ fn workspaces() -> Value {
                     "color": "#3aa675",
                     "kind": "work",
                     "claudeAccountId": "claude-acct-work",
-                    "claudeAccountIds": ["claude-acct-work"]
+                    "claudeAccountIds": ["claude-acct-work"],
+                    "codexAccountIds": ["codex-acct-work"]
                 },
                 "personal": {
                     "workspaceId": "personal",
@@ -123,6 +133,28 @@ fn demo_claude_accounts() -> Value {
                     "slack": true,
                     "linear": false
                 }
+            },
+            {
+                "id": "codex-acct-work",
+                "provider": "codex",
+                "registered": true,
+                "eligible": true,
+                "status": "ready",
+                "selector": "1",
+                "name": "work@company.example",
+                "email": "work@company.example",
+                "userDisabled": false
+            },
+            {
+                "id": "codex-acct-personal",
+                "provider": "codex",
+                "registered": true,
+                "eligible": true,
+                "status": "ready",
+                "selector": "2",
+                "name": "personal-one@example.com",
+                "email": "personal-one@example.com",
+                "userDisabled": false
             }
         ]
     })
@@ -315,7 +347,7 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Option<Result<Valu
             "projectId": params.get("projectId").cloned().unwrap_or(Value::Null),
             "account": { "name": "Yahia", "organization": "ShortPoint" },
         }),
-        "/api/agentAccounts" => demo_claude_accounts(),
+        "/api/agentAccounts" | "/api/readAccountShape" => demo_claude_accounts(),
         // The Work workspace uses GitHub as its team's tracker, and `gh` cannot read GitHub
         // Projects yet; Personal never picked one and has a Linear key.
         "/api/readWorkTracker"

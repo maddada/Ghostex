@@ -98,8 +98,8 @@ pub(crate) fn project_presentation_project_with_mounts(
     Two states only: a data URL, or an absent key for a project that has not been
     probed yet, has no discoverable icon, or is served by an older daemon. It is
     deliberately SEPARATE from the client-side `iconDataUrl` overlay (the icon a
-    user attached by hand) so the client can RANK the two: an uploaded image
-    outranks this, and this outranks a typed Tabler glyph.
+    user attached by hand) so the client can RANK the two: whatever the user chose
+    in Edit Project (a picture, an icon or the letter) outranks this.
     */
     insert_present_value(
         &mut output,
@@ -124,6 +124,10 @@ pub(crate) fn project_presentation_project_with_mounts(
     // Present only when true; an older client shows it as a plain project named "No project".
     if crate::no_project::is_no_project_project(project) {
         output.insert("isNoProject".to_string(), Value::Bool(true));
+    }
+    // A folder only an agent's worker made a project (agents/worker_folders.rs). Present only when true.
+    if crate::agents::worker_folders::is_worker_folder(project) {
+        output.insert("addedByAgent".to_string(), Value::Bool(true));
     }
     insert_optional_value(&mut output, "path", project.get("path").cloned());
     // The extra folders beside the main folder (domain/project_folders.rs); absent when none, so
@@ -189,6 +193,7 @@ pub(crate) fn project_presentation_project_with_mounts(
     if crate::autopilot::is_supervisor_project(project) {
         output.insert("autopilotSupervisorProject".to_string(), Value::Bool(true));
     }
+    crate::inbox_list::insert_mute(project, &mut output);
     // Settings > Autopilot covers this project and its worktrees (the sidebar's Advanced row).
     if let Some(inside) = crate::autopilot::project_presentation(project) {
         output.insert("autopilot".to_string(), Value::Bool(inside));
@@ -267,6 +272,41 @@ pub(crate) fn is_presentation_git_action(value: &str) -> bool {
     )
 }
 
+/// What a stored session row asks of the user, in any lifecycle state: its open questions and its
+/// open Needs you to-dos (session_needs_you/, CDXC:Notifications 2026-11-16). The questions are the
+/// open ```questions forms and question pages, counted while the agent works as well
+/// (CDXC:SessionStatus 2026-10-20 in server/src/session_chat_open_questions/), and Codex's
+/// asynchronous ones. The pink dot and the voice call (voice_agent/sessions.rs) both count here.
+pub(crate) fn unanswered_asks(session: &Value) -> (usize, usize) {
+    let questions = crate::session_chat_async_questions::pending_question_count(session)
+        + crate::session_chat_open_questions::open_question_count(session);
+    (questions, crate::session_needs_you::open_count(session))
+}
+
+/// Unanswered questions on a presentation row other than open Needs you to-dos (open question
+/// forms/pages, Codex async questions, and a coordinator's open work-item asks).
+///
+/// CDXC:SessionSleep 2026-12-29 DECISION:
+/// User (Q3568, "Yes, both, and its pink dot stays", GitHub #3244 point 5): an open to-do alone no
+/// longer holds a chat back from automatic idle compaction or from Native idle release, and its
+/// pink dot stays before and after the stop, across restarts, on the phone and on other computers.
+/// `pendingQuestionCount` keeps the full total so every client and phone from 11.2.1 on draws the
+/// pink dot unchanged, while `pendingNeedsYouCount` names the to-do part so both idle gates
+/// subtract it and still hold on approvals, question cards, unanswered pages/forms, coordinator
+/// asks, queued messages, running work and background commands. Manual `compact-command` keeps
+/// refusing (CDXC:Security 2026-11-20 in session_clear_http.rs).
+pub(crate) fn non_todo_pending_question_count(row: &Value) -> u64 {
+    let total = row
+        .get("pendingQuestionCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let todos = row
+        .get("pendingNeedsYouCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    total.saturating_sub(todos)
+}
+
 pub(crate) fn project_presentation_session(
     project: &Value,
     group_id: &str,
@@ -307,27 +347,63 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         // A GBot's chat: its bot and who opened it (server/src/gbots/presentation.rs).
         crate::gbots::insert_gbots_session_presentation(session, &mut output);
     }
-    // The open ```questions forms and question pages count too, while the agent works as well
-    // (CDXC:SessionStatus 2026-10-20 in server/src/session_chat_open_questions.rs). Only a running
-    // session publishes them; `attention.kind` reads them in every lifecycle state.
-    // Open Needs you to-dos count too (session_needs_you/, CDXC:Notifications 2026-11-16).
-    let unanswered_question_count =
-        crate::session_chat_async_questions::pending_question_count(session)
-            + crate::session_chat_open_questions::open_question_count(session)
-            + crate::session_needs_you::open_count(session);
+    // Only a running session publishes open questions; a released Native chat keeps its open
+    // Needs you to-dos so its pink dot stays across idle stops, restarts, the phone and other
+    // computers (CDXC:SessionSleep 2026-12-29 DECISION). `attention.kind` reads both in every
+    // lifecycle state.
+    let (questions, needs_you) = unanswered_asks(session);
+    let published_questions = match lifecycle_state.as_str() {
+        "running" => questions,
+        _ => 0,
+    };
+    let published_needs_you = match lifecycle_state.as_str() {
+        "running" => needs_you,
+        "sleeping" if crate::acp::session_is_non_cli(session) => needs_you,
+        _ => 0,
+    };
+    // What only the user may allow (owner_asks/), whether or not the agent runs: work stopped on it.
+    let owner_asks = if allow_local_lookups {
+        crate::owner_asks::count_in(&(
+            string_field(session, "projectId").unwrap_or_default(),
+            string_field(session, "sessionId").unwrap_or_default(),
+        ))
+    } else {
+        0
+    };
+    // What only the user may allow is `awaitingApproval` below, not a question too.
     output.insert(
         "pendingQuestionCount".to_string(),
-        Value::from(if lifecycle_state == "running" {
-            unanswered_question_count
-        } else {
-            0
-        }),
+        Value::from(published_questions + published_needs_you),
     );
+    if published_needs_you > 0 {
+        output.insert(
+            "pendingNeedsYouCount".to_string(),
+            Value::from(published_needs_you),
+        );
+    }
     // Present only while true, like a daemon that predates it (CDXC:SessionStatus 2026-10-27 in
     // server/src/session_approval.rs).
-    let awaiting_approval = crate::session_approval::session_awaits_approval(session, generated_at);
+    // What only the user may allow asks for permission too, such as a step Autopilot held.
+    let awaiting_approval = crate::session_approval::session_asks_permission(session, generated_at)
+        || (owner_asks > 0 && matches!(lifecycle_state.as_str(), "running" | "sleeping"));
     if awaiting_approval {
         output.insert("awaitingApproval".to_string(), Value::Bool(true));
+    }
+    // Present only while its project is muted: nothing of it alerts (inbox_list/mutes.rs).
+    let muted = match allow_local_lookups {
+        true => crate::inbox_list::is_muted(project),
+        false => project["muted"] == true,
+    };
+    if muted {
+        output.insert("muted".to_string(), Value::Bool(true));
+    }
+    // Present only while everything it waits on is snoozed in the Inbox: its dots stay quiet
+    // (CDXC:SessionStatus 2026-12-27 in server/src/session_snoozed_waits.rs).
+    if owner_asks == 0
+        && allow_local_lookups
+        && crate::session_snoozed_waits::all_snoozed(session, generated_at)
+    {
+        output.insert("waitSnoozed".to_string(), Value::Bool(true));
     }
     // Present only while the session is stuck: working with no output for long enough, or a
     // thread idle although a background job waits for it, so the sidebar draws the red
@@ -381,7 +457,10 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         );
     }
     // Present only while true (CDXC:SessionStatus 2026-10-31 in server/src/session_approval.rs).
-    if crate::session_approval::session_awaits_answer(session) {
+    if crate::session_approval::session_awaits_answer(session)
+        && !crate::session_approval::session_holds_permission_card(session)
+        && !crate::model_switch_question::writes_summary(session)
+    {
         output.insert("awaitingAnswer".to_string(), Value::Bool(true));
     }
     insert_optional_string(
@@ -475,6 +554,11 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         "sideChatParentSessionId",
         crate::side_chats::parent_of(session),
     );
+    // The chat that opened this terminal (agents/own_terminal.rs), named on its hover card.
+    if let Some((project_id, session_id)) = crate::agents::own_terminal::opener_of(session) {
+        output.insert("openedByProjectId".to_string(), project_id.into());
+        output.insert("openedBySessionId".to_string(), session_id.into());
+    }
     let is_flow_chat = crate::flow_agent::is_flow_chat(session);
     if is_flow_chat {
         output.insert("isFlowChat".to_string(), Value::Bool(true));
@@ -601,6 +685,17 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     );
     output.insert("projectId".to_string(), value_field(session, "projectId"));
     output.insert("sessionId".to_string(), value_field(session, "sessionId"));
+    // The refs this chat had before it moved to this project or computer, so an old link finds it
+    // without the computer it left (gx-core session_deep_link.rs).
+    if let Some(refs) = session
+        .pointer(&format!(
+            "/runtimeSettings/{}",
+            crate::no_project::moved_refs::MOVED_FROM_REFS_KEY
+        ))
+        .filter(|refs| refs.as_array().is_some_and(|refs| !refs.is_empty()))
+    {
+        output.insert("movedFromRefs".to_string(), refs.clone());
+    }
     if let Some(provider) = search_session_persistence_provider(session) {
         output.insert(
             "sessionPersistenceProvider".to_string(),
@@ -636,6 +731,14 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         &mut output,
         "sidebarOrderAt",
         read_runtime_text(session, crate::domain::repository::SIDEBAR_ORDER_AT_KEY),
+    );
+    insert_optional_string(
+        &mut output,
+        "lastUserMessageAt",
+        read_runtime_text(
+            session,
+            crate::session_chat_send::sender_mark::LAST_USER_MESSAGE_AT_KEY,
+        ),
     );
     insert_optional_string(&mut output, "snoozedAt", string_field(session, "snoozedAt"));
     insert_optional_string(
@@ -679,6 +782,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
                 && !is_flow_chat,
         ),
     );
+    crate::agents::subworker_links::insert_remote_subworker_fields(&mut output, session);
     insert_optional_string(
         &mut output,
         "workingStartedAt",
@@ -688,6 +792,11 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         &mut output,
         "backgroundWorkDetectedAt",
         session_background_work_detected_at(session),
+    );
+    insert_optional_string(
+        &mut output,
+        "unseenNewsAt",
+        crate::coordinators::unseen_news_at(session),
     );
     insert_optional_string(
         &mut output,
@@ -719,7 +828,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
                 &activity,
                 attention_kind.as_deref(),
                 awaiting_approval,
-                unanswered_question_count,
+                questions + needs_you,
             )
         });
         if let Some(program_status) = program_status {
@@ -740,6 +849,9 @@ pub(crate) fn session_effective_working_started_at(
     session: &Value,
     generated_at: &str,
 ) -> Option<String> {
+    if effective_lifecycle_state(session) != "running" {
+        return None;
+    }
     let generated_at_ms = parse_iso_ms(generated_at).unwrap_or_else(now_ms);
     effective_working_started_at(session_agent_activity(session), generated_at_ms).or_else(|| {
         (presentation_activity(session, generated_at) == "working")
@@ -815,6 +927,9 @@ pub(crate) fn select_presentation_sessions(sessions: Vec<Value>) -> Vec<Value> {
     let mut active = Vec::new();
     let mut pinned_stopped = Vec::new();
     for session in sessions {
+        if crate::session_delete::is_deleted_session(&session) {
+            continue;
+        }
         if is_active(&session) {
             active.push(session);
         } else if should_include_presentation_session(&session) {

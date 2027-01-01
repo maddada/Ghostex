@@ -6,11 +6,11 @@
 
 mod updates;
 
-pub(super) use updates::storage_id;
 use updates::{
-    changed_timer_keys, focus_key, full_change_summary, machine_collections, machine_id,
-    machine_summaries, min_deadline, parse_sidebar_session_key,
+    changed_timer_keys, focus_key, full_change_summary, machine_id, machine_summaries,
+    min_deadline, parse_sidebar_session_key,
 };
+pub(super) use updates::{machine_collections, storage_id};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -21,12 +21,13 @@ use crate::core::Core;
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
 
+use super::active_projects::ActiveFacts;
 use super::assemble::{assemble, empty_state_deadline_ms, AssembleInput};
 use super::collections::CollectionsState;
 use super::groups::{
     build_group, FocusKey, GroupBuild, GroupKind, GroupPlan, ProjectContextInput, RowRef,
 };
-use super::inputs::{SectionCollapse, SidebarInputs, LOCAL_MACHINE_ID};
+use super::inputs::{OpenedLast, SectionCollapse, SidebarInputs, LOCAL_MACHINE_ID};
 use super::machines::machine_tab_summary;
 use super::membership::{project_members, ProjectMembers};
 use super::projects::ProjectMeta;
@@ -34,11 +35,15 @@ use super::rows::{session_row, RowContext};
 use super::spaces::SpacesState;
 use super::tags::{tag_label, TagCatalog};
 use super::threads::{coordinator_titles, tally_threads};
-use super::view::{MachineSummary, RemoteMachineView, SidebarView, ThreadTally};
+use super::view::{
+    GroupCore, GroupView, MachineSummary, RemoteMachineView, SessionRow, SidebarView, ThreadTally,
+};
 
 /// The inputs of one group, so a group that nothing touched is kept as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct GroupKey {
+pub(super) struct GroupKey {
+    /// A muted project's hover says what waits in its session groups too.
+    waits_in_groups: usize,
     /// The cache's number for every row of the group, in order. A rebuilt row gets a new number,
     /// so this says both "the same rows" and "the same values" without holding on to anything.
     rows: Vec<u64>,
@@ -63,6 +68,10 @@ struct GroupKey {
     collapsed_coordinators: Vec<usize>,
     /// The group's coordinator rows whose older threads the user listed, by position.
     coordinators_showing_older: Vec<usize>,
+    /// The kept order of its coordinators' workers, by position (`worker_order.rs`).
+    worker_orders: Vec<(usize, Arc<super::worker_order::CrewOrder>)>,
+    /// Its session of `OpenedLast::Flow`, by position; `None` outside Flow.
+    opened_thread: Option<Option<usize>>,
     /// The threads of the group's coordinators, which may sit in other groups, by position.
     coordinator_threads: Vec<(usize, ThreadTally)>,
     /// The titles of the coordinators the group's threads belong to, which may sit in other
@@ -71,6 +80,10 @@ struct GroupKey {
     /// The projects the group's threads from other projects name (`thread_fold.rs`), by position:
     /// set on a row the cache keeps, so a renamed project would not change its number.
     thread_projects: Vec<(usize, String)>,
+    /// The rows of chats the user put here whose computer is reached differently, by position.
+    rows_out_of_reach: Vec<(usize, bool)>,
+    /// `SessionRow::ghostex_ai_elsewhere`, which moves without the row's own session.
+    ghostex_ai_elsewhere: Vec<super::view::TileStatus>,
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
@@ -87,11 +100,19 @@ struct GroupKey {
     action_target: Option<(String, usize)>,
     /// Identity of the worktree projects the group lists (`worktree_fold.rs`).
     folded_worktrees: Vec<usize>,
+    lane: Option<(super::lanes::LanePlan, bool)>,
 }
 
-struct CachedGroup {
-    key: GroupKey,
-    build: GroupBuild,
+pub(super) struct CachedGroup {
+    pub(super) key: GroupKey,
+    pub(super) build: GroupBuild,
+    /// Keeps the `Arc<ProjectContextInput>` sources alive so `Arc::ptr_eq` reuse of
+    /// `build.core.folded_worktrees` across session-only group rebuilds is ABA-proof.
+    pub(super) folded_sources: Vec<(
+        String,
+        Arc<ProjectContextInput>,
+        Option<super::view::RemoteMachineView>,
+    )>,
 }
 
 /// What one update actually did.
@@ -139,6 +160,8 @@ struct CacheState {
     next_row_id: u64,
     groups: BTreeMap<String, CachedGroup>,
     view: SidebarView,
+    /// What the list leaves out (`left_out`).
+    left_out: Vec<GroupView>,
     next_deadline_ms: Option<u64>,
     machine_loaded: bool,
     /// The badge counts of every machine tab, kept until that machine's rows move. The selected
@@ -150,12 +173,43 @@ struct CacheState {
     /// The rows a parent project lists for its worktrees, marked with their worktree
     /// (`worktree_fold.rs`).
     worktree_rows: super::worktree_fold::MarkedRows,
+    /// Cross-project thread rows marked with their `thread_project` label (`thread_fold.rs`).
+    thread_rows: super::thread_fold::ThreadMarkedRows,
+    /// The projects a dragged chat can be put with, while chats have places (`placed_chats.rs`).
+    placeable: Vec<super::placed_chats::NamedProject>,
 }
+
+/// Replaced sidebar cache structures returned by [`SidebarViewModel::update_deferring_drops`] so
+/// UI hosts can drop hundreds of `CachedGroup` / `GroupCore` / `ProjectContextInput` trees on a
+/// background thread instead of stalling the UI main thread under memory pressure.
+///
+/// Strictly `Send + 'static` (pure `gx-core` data with zero GPUI handles).
+#[derive(Default)]
+pub struct RetiredSidebarCache {
+    previous_state: Option<Box<CacheState>>,
+    replaced_groups: Vec<CachedGroup>,
+    retired_merge: Option<super::merged::MergeCache>,
+}
+
+impl RetiredSidebarCache {
+    pub fn is_empty(&self) -> bool {
+        self.previous_state.is_none()
+            && self.replaced_groups.is_empty()
+            && self.retired_merge.is_none()
+    }
+}
+
+// Compile-time proof that off-thread drops never carry non-Send UI handles.
+const _: fn() = || {
+    fn assert_send_static<T: Send + 'static>() {}
+    assert_send_static::<RetiredSidebarCache>();
+    assert_send_static::<SidebarViewModel>();
+};
 
 /// The sidebar list of one machine, kept up to date from the store.
 #[derive(Default)]
 pub struct SidebarViewModel {
-    state: Option<CacheState>,
+    state: Option<Box<CacheState>>,
     /// Builds the groups and stops there: no machine tabs and no list (see [`Self::groups_only`]).
     groups_only: bool,
 }
@@ -173,8 +227,8 @@ impl SidebarViewModel {
     /// User: "ghostex app gets slower with time until it becomes super slow ... even pasting an image takes long". The menu bar indicators kept a full sidebar model per machine with every project shown, and on every session change it laid out the whole list (sections, collections, Spaces, chief rows, home headers, machine tabs) that nothing reads: in the samples taken while the user reproduced the slow paste it was most of the sidebar store's main-thread time, eight times the visible sidebar's own update. The groups the indicators count are built by the same steps; only the list after them is skipped.
     pub fn groups_only() -> Self {
         Self {
-            state: None,
             groups_only: true,
+            ..Self::default()
         }
     }
 
@@ -185,6 +239,59 @@ impl SidebarViewModel {
             Some(state) => &state.view,
             None => EMPTY.get_or_init(SidebarView::default),
         }
+    }
+
+    /// The projects the list leaves out, as it would have them: hidden by the user, or without a
+    /// session. They are no part of [`Self::view`], so a chat of one never draws the list again.
+    pub fn left_out(&self) -> &[GroupView] {
+        self.state.as_ref().map_or(&[], |state| &state.left_out)
+    }
+
+    /// What each project is called where the chats' places are saved, by its group, in every Space.
+    pub(crate) fn project_lane_keys(
+        &self,
+        store: &PresentationStore,
+        inputs: &SidebarInputs,
+    ) -> std::collections::HashMap<String, String> {
+        let places = inputs.host.chat_places.as_ref();
+        let known = self.state.as_ref().zip(places);
+        known
+            .map(|(state, places)| {
+                super::placed_chats::project_keys(&state.placeable, store, places)
+            })
+            .unwrap_or_default()
+    }
+    /// The group a row is in, in whichever Space, and the row.
+    pub(crate) fn group_of_row(&self, sidebar_session_id: &str) -> Option<(&str, &SessionRow)> {
+        let groups = &self.state.as_ref()?.groups;
+        groups.iter().find_map(|(group_id, group)| {
+            let mut rows = group.build.store_rows.iter();
+            let found = rows.find(|known| known.row.sidebar_session_id == sidebar_session_id)?;
+            Some((group_id.as_str(), &*found.row))
+        })
+    }
+
+    /// What the list calls a group.
+    pub fn group_title(&self, group_id: &str) -> Option<&str> {
+        Some(self.built_core(group_id)?.title.as_str())
+    }
+
+    pub(crate) fn built_core(&self, group_id: &str) -> Option<&GroupCore> {
+        let groups = &self.state.as_ref()?.groups;
+        Some(&groups.get(group_id)?.build.core)
+    }
+
+    /// The group of the list that stands for a project: its own, or the one it was merged into.
+    pub(crate) fn entry_of_project(&self, group_id: &str) -> Option<String> {
+        let state = self.state.as_ref()?;
+        if state.groups.contains_key(group_id) {
+            return Some(group_id.to_string());
+        }
+        let copies = state.view.project_copies(group_id)?;
+        let mut copies = copies.iter().map(|copy| &copy.group_id);
+        copies
+            .find(|copy| state.groups.contains_key(*copy))
+            .cloned()
     }
 
     /// `resolveCloseProjectSuccessorSessionId`: the session Close Project focuses before it parks
@@ -258,11 +365,22 @@ impl SidebarViewModel {
             .collect()
     }
 
+    /// The order this build drew each unfolded coordinator's workers in, which the host puts in
+    /// `SidebarUiState::worker_order` so the next builds keep it.
+    pub fn worker_order(&self) -> super::worker_order::WorkerOrder {
+        let mut order = super::worker_order::WorkerOrder::default();
+        for build in self.cached_groups() {
+            order.extend(&build.worker_order);
+        }
+        order
+    }
+
     /// The built group with this id and the inputs it was built from, for a drop preview
     /// (drop_landing.rs).
     pub(super) fn cached_group(&self, group_id: &str) -> Option<(&GroupBuild, &SidebarInputs)> {
         let state = self.state.as_ref()?;
-        Some((&state.groups.get(group_id)?.build, &state.inputs))
+        let cached = state.groups.get(group_id)?;
+        Some((&cached.build, &state.inputs))
     }
 
     /// Every built group, for finding the row a cross-group drop carries.
@@ -304,6 +422,20 @@ impl SidebarViewModel {
         changes: &ChangeSummary,
         now_ms: u64,
     ) -> bool {
+        let (changed, _retired) = self.update_deferring_drops(core, inputs, changes, now_ms);
+        changed
+    }
+
+    /// Applies what changed and returns any retired cache structures (`CacheState`, replaced
+    /// `CachedGroup`s / `GroupCore`s, retired `MergeCache`) so the caller can drop them on a
+    /// background thread rather than synchronously on the UI main thread.
+    pub fn update_deferring_drops(
+        &mut self,
+        core: &Core,
+        inputs: &SidebarInputs,
+        changes: &ChangeSummary,
+        now_ms: u64,
+    ) -> (bool, RetiredSidebarCache) {
         let machine = machine_id(&inputs.ui.selected_machine_id);
         let merging = machine.is_local() && inputs.host.merge_machines;
         let focus = focus_key(core, &machine, merging);
@@ -325,11 +457,12 @@ impl SidebarViewModel {
                 .is_some_and(|deadline| now_ms >= deadline);
             if changes.is_empty() && !time_passed && state.focus == focus && state.inputs == *inputs
             {
-                return false;
+                return (false, RetiredSidebarCache::default());
             }
         }
+        let mut retired = RetiredSidebarCache::default();
         if reset {
-            self.state = None;
+            retired.previous_state = self.state.take();
         }
 
         let mut previous = self.state.take();
@@ -379,26 +512,58 @@ impl SidebarViewModel {
                     .any(|project| project.machine == machine)
                 || changes.project_order_changed.contains(&machine)
                 || changes.side_state.workspace_groups
-                || previous.inputs.host.recent_project_ids != inputs.host.recent_project_ids
-                || previous.inputs.host.remote_recent_project_ids
-                    != inputs.host.remote_recent_project_ids
+                || previous.inputs.host.parked_project_ids(&machine)
+                    != inputs.host.parked_project_ids(&machine)
         });
+        let dirty_context_projects: BTreeSet<&str> = if previous.is_none() {
+            BTreeSet::new()
+        } else {
+            changes
+                .projects_changed
+                .iter()
+                .chain(&changes.projects_removed)
+                .filter(|project| project.machine == machine)
+                .map(|project| project.project_id.as_str())
+                .collect()
+        };
         // The projection prunes the ticked filters to the ones the Sort & Filter menu still
         // offers before it reads them, so a filter whose tag was turned off in settings (or whose
         // custom tag the daemon dropped) filters nothing.
         let enabled_filters = inputs.settings.enabled_tag_filters(&filter_catalog);
-        let effective_inputs: Cow<'_, SidebarInputs> =
-            if inputs.ui.selected_tag_filters.iter().all(|tag| {
+        // Chats has no Hide (CDXC:Projects 2026-12-28 in sidebar_menu/project.rs), so one hidden by
+        // an older version shows, and counts, like any other.
+        let hidden_chats: Vec<String> = match inputs.ui.hidden_items.group_ids.is_empty() {
+            true => Vec::new(),
+            false => store
+                .machines()
+                .filter_map(|(machine, entry)| Some((machine, entry.loaded()?)))
+                .flat_map(|(machine, loaded)| {
+                    let chats = loaded.projects().iter().filter(|row| row.is_no_project);
+                    chats.map(|project| {
+                        ProjectKey {
+                            machine: machine.clone(),
+                            project_id: project.project_id.clone(),
+                        }
+                        .to_sidebar_group_id()
+                    })
+                })
+                .filter(|group_id| inputs.ui.hidden_items.group_ids.contains(group_id))
+                .collect(),
+        };
+        let effective_inputs: Cow<'_, SidebarInputs> = if hidden_chats.is_empty()
+            && inputs.ui.selected_tag_filters.iter().all(|tag| {
                 enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
             }) {
-                Cow::Borrowed(inputs)
-            } else {
-                let mut pruned = inputs.clone();
-                pruned.ui.selected_tag_filters.retain(|tag| {
-                    enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
-                });
-                Cow::Owned(pruned)
-            };
+            Cow::Borrowed(inputs)
+        } else {
+            let mut pruned = inputs.clone();
+            pruned.ui.selected_tag_filters.retain(|tag| {
+                enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
+            });
+            let hidden = &mut pruned.ui.hidden_items.group_ids;
+            hidden.retain(|group_id| !hidden_chats.contains(group_id));
+            Cow::Owned(pruned)
+        };
         let effective = effective_inputs.as_ref();
         let side_chat_needs = super::rows::side_chat_needs(store, &machine);
         let row_context = RowContext {
@@ -409,6 +574,7 @@ impl SidebarViewModel {
             session_tags: effective.settings.session_tags_enabled,
             show_coordinator_links: effective.settings.show_coordinator_links,
             side_chat_needs: &side_chat_needs,
+            store,
         };
 
         // 1. Project facts.
@@ -492,6 +658,21 @@ impl SidebarViewModel {
             (Some(previous), false) => std::mem::take(&mut previous.rows),
             _ => BTreeMap::new(),
         };
+        // An agent's terminal names the chat that opened it, so it is rebuilt with that chat's row.
+        let opened: Vec<(&str, &str)> = store
+            .loaded(&machine)
+            .into_iter()
+            .flat_map(|loaded| loaded.server_sessions())
+            .filter(|session| {
+                session
+                    .opened_by_project_id
+                    .as_deref()
+                    .zip(session.opened_by_session_id.as_deref())
+                    .is_some_and(|opener| dirty_rows.contains(&opener))
+            })
+            .map(|session| (session.project_id.as_str(), session.session_id.as_str()))
+            .collect();
+        dirty_rows.extend(opened);
         for (project_id, session_id) in &dirty_rows {
             if let Some(sessions) = rows.get_mut(*project_id) {
                 sessions.remove(*session_id);
@@ -537,11 +718,13 @@ impl SidebarViewModel {
             box_rows.remove(session);
         }
 
-        // 4. Membership, per project.
-        let membership_all_dirty = previous.is_none() || meta_dirty;
+        // 4. Membership, per project: retain untouched projects across single-project deltas.
+        let membership_all_dirty = previous.is_none() || changes.side_state.workspace_groups;
         let mut membership: BTreeMap<String, Arc<ProjectMembers>> = BTreeMap::new();
         for project_id in meta.grouped_project_ids() {
-            let reuse = !membership_all_dirty && !dirty_projects.contains(project_id.as_str());
+            let reuse = !membership_all_dirty
+                && !dirty_projects.contains(project_id.as_str())
+                && !dirty_context_projects.contains(project_id.as_str());
             let members = match (&previous, reuse) {
                 (Some(previous), true) => previous.membership.get(project_id).cloned(),
                 _ => None,
@@ -570,11 +753,14 @@ impl SidebarViewModel {
             next_row_id,
             groups: BTreeMap::new(),
             view: SidebarView::default(),
+            left_out: Vec::new(),
             next_deadline_ms: None,
             machine_loaded,
             machine_summaries: BTreeMap::new(),
             merge: None,
             worktree_rows: BTreeMap::new(),
+            thread_rows: HashMap::new(),
+            placeable: Vec::new(),
             work: SidebarUpdateWork {
                 reset,
                 rows_all_dirty,
@@ -593,10 +779,7 @@ impl SidebarViewModel {
         // failure emits `Lost`; the store maps only the second of those to `Stale`, so an
         // unreachable machine alternated faded and not faded once per rung, and each flip cost a
         // badge recount and a full install of the list.
-        let is_stale = !machine.is_local()
-            && store.machine(&machine).is_some_and(|entry| {
-                entry.loaded().is_some() && entry.connection().phase != crate::ConnectionPhase::Live
-            });
+        let is_stale = super::machines::is_out_of_reach(store, &machine);
         let machine_name = machine
             .remote_id()
             .map(|machine_id| {
@@ -697,13 +880,20 @@ impl SidebarViewModel {
                     rows.extend(chat_rows);
                 }
             }
-            // A project's facts are kept until the project row, the overlays, or the host's git
-            // numbers move.
-            let project_dirty = meta_dirty
-                || dirty_projects.contains(project_id.as_str())
-                || diff_stats_dirty.contains(project_id);
-            let project = match (&previous, project_dirty) {
-                (Some(previous), false) => previous.project_contexts.get(project_id).cloned(),
+            // A project's facts are kept unless its own daemon row, overlay, worktree count, or
+            // host git diff stats moved — matching `refresh_guest` so a single-project delta does
+            // not rebuild and invalidate all 600 `ProjectContextInput`s and `CachedGroup`s.
+            let project_reusable = previous.as_ref().is_some_and(|prev| {
+                !dirty_context_projects.contains(project_id.as_str())
+                    && !diff_stats_dirty.contains(project_id)
+                    && (!meta_dirty || {
+                        let owner_id = project_key.to_workspace_project_id();
+                        prev.meta.same_project_overlay(&meta, project_id)
+                            && prev.meta.worktree_count(&owner_id) == meta.worktree_count(&owner_id)
+                    })
+            });
+            let project = match (&previous, project_reusable) {
+                (Some(previous), true) => previous.project_contexts.get(project_id).cloned(),
                 _ => None,
             }
             .or_else(|| {
@@ -733,6 +923,7 @@ impl SidebarViewModel {
                 machine_names: Vec::new(),
                 action_target: None,
                 folded_worktrees: Vec::new(),
+                lane: None,
             });
             for subgroup in &members.subgroups {
                 let mut rows: Vec<RowRef> = Vec::new();
@@ -762,6 +953,7 @@ impl SidebarViewModel {
                     machine_names: Vec::new(),
                     action_target: None,
                     folded_worktrees: Vec::new(),
+                    lane: None,
                 });
             }
         }
@@ -769,6 +961,8 @@ impl SidebarViewModel {
         // A worktree's sessions under its parent project (`worktree_fold.rs`); the Unified
         // sidebar groups them by repository itself.
         let mut drawn_focus = state.focus.clone();
+        // The groups no longer drawn, with the one that lists their sessions.
+        let mut listed_in: BTreeMap<String, String> = BTreeMap::new();
         if effective.settings.worktree_sessions_in_project && !effective.settings.unified_sidebar {
             let mut previous_marked = previous
                 .as_mut()
@@ -779,6 +973,9 @@ impl SidebarViewModel {
                 &mut previous_marked,
                 &mut state.worktree_rows,
             );
+            if let Some(prev) = previous.as_mut() {
+                prev.worktree_rows = previous_marked;
+            }
             if let Some(parent) = drawn_focus
                 .active_group_id
                 .as_ref()
@@ -786,6 +983,7 @@ impl SidebarViewModel {
             {
                 drawn_focus.active_group_id = Some(parent.clone());
             }
+            listed_in = folded_into;
         }
 
         // Chief of Staff's row, Ask Ghostex AI's chats, and Autopilot's supervisor sessions join
@@ -796,7 +994,7 @@ impl SidebarViewModel {
         let mut project_copies = std::collections::BTreeMap::new();
         let mut merged_project_rows = Vec::new();
         if merging {
-            let (cache, outcome) = super::merged::merge_machines(
+            let (cache, retired_merge, outcome) = super::merged::merge_machines(
                 previous.as_mut().and_then(|previous| previous.merge.take()),
                 &super::merged::MergeInput {
                     core,
@@ -810,6 +1008,7 @@ impl SidebarViewModel {
                 &mut state.work,
             );
             state.merge = Some(cache);
+            retired.retired_merge = retired_merge;
             // A session of a merged copy is drawn in its entry, so that entry is the active one.
             if let Some(entry) = drawn_focus
                 .active_group_id
@@ -825,6 +1024,7 @@ impl SidebarViewModel {
             }) {
                 drawn_focus.active_group_id = Some(to.clone());
             }
+            listed_in.extend(outcome.merged_into);
             project_copies = outcome.copies;
             merged_project_rows = outcome.rows;
         }
@@ -833,15 +1033,58 @@ impl SidebarViewModel {
         // after the merge, so another computer's threads fold too, and after the home lift, so
         // Ghostex AI's threads land in the group that draws its row. The Unified sidebar nests
         // across projects itself.
+        let mut placed = super::placed_chats::PlacedChats::default();
         if !effective.settings.unified_sidebar {
-            super::thread_fold::fold_cross_project_threads(&mut plans, &mut drawn_focus);
+            if let Some(places) = &effective.host.chat_places {
+                state.placeable = super::placed_chats::named_projects(&plans);
+                placed = super::placed_chats::place_chats(
+                    &mut plans,
+                    &mut drawn_focus,
+                    store,
+                    places,
+                    &effective.ui.collapse.expanded_coordinators,
+                );
+            }
+            let empty_thread_rows = HashMap::new();
+            let previous_thread_rows = previous
+                .as_ref()
+                .map_or(&empty_thread_rows, |prev| &prev.thread_rows);
+            super::thread_fold::fold_cross_project_threads(
+                &mut plans,
+                &mut drawn_focus,
+                &placed,
+                previous_thread_rows,
+                &mut state.thread_rows,
+            );
         }
+
+        super::machines::mark_rows_out_of_reach(store, &mut plans);
+        // Workers whose next coordinator is on its way (presentation_store/waiting_rows.rs).
+        let mut rows_wait_until_ms = None;
+        for plan in &mut plans {
+            plan.rows.retain(|row| {
+                let key = row.row.key.as_ref();
+                let Some(until) = key.and_then(|key| store.waits_for_place(key, now_ms)) else {
+                    return true;
+                };
+                rows_wait_until_ms = min_deadline(rows_wait_until_ms, until);
+                false
+            });
+        }
+        state.next_deadline_ms = min_deadline(state.next_deadline_ms, rows_wait_until_ms);
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
         super::chief::name_home_chief_rows(&mut plans, effective);
         // Autopilot's rows leave the Ghostex AI entry, or are all the list shows in its mode
         // (`chief.rs`).
         let autopilot = super::chief::split_autopilot_rows(&mut plans, effective);
+        // Ghostex AI is one row, and every other chat without a project is in Chats (`chief.rs`).
+        let ghostex_ai_not_drawn = match !effective.settings.unified_sidebar && !autopilot.mode {
+            true => {
+                super::chief::one_ghostex_ai_row(&mut plans, &mut drawn_focus, store, effective)
+            }
+            false => Vec::new(),
+        };
 
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
@@ -851,58 +1094,133 @@ impl SidebarViewModel {
                 .flat_map(|plan| plan.rows.iter().map(|row| &row.row)),
             now_ms,
         );
+        // Before anything reads the rows' states. `group_key` holds the tallies, so a group whose
+        // last worker stopped is built again.
+        super::threads::hold_finished_turns(&mut plans, &thread_tallies);
         // The coordinators a thread drawn apart from its tree names (`thread_drawn_apart`).
         let coordinator_titles = coordinator_titles(
             plans
                 .iter()
                 .flat_map(|plan| plan.rows.iter().map(|row| &row.row)),
         );
+        // What waits in a muted project's session groups, which the project's hover counts too.
+        let mut waits_in_groups: HashMap<String, usize> = HashMap::new();
+        for plan in plans.iter().filter(|plan| plan.project.is_none()) {
+            let waits = plan.rows.iter().filter(|row| row.row.waits_muted()).count();
+            if let Some(owner) = (waits > 0)
+                .then(|| super::assemble::owner_project_group_id(&plan.group_id))
+                .flatten()
+            {
+                *waits_in_groups.entry(owner).or_default() += waits;
+            }
+        }
         let mut builds: BTreeMap<String, GroupBuild> = BTreeMap::new();
         for plan in &plans {
+            let waits_in_groups = (waits_in_groups.get(&plan.group_id))
+                .copied()
+                .unwrap_or_default();
             let key = group_key(
                 plan,
                 &drawn_focus,
                 effective,
                 &thread_tallies,
                 &coordinator_titles,
+                waits_in_groups,
             );
-            let reuse = previous
+            let prev_cached = previous
                 .as_mut()
-                .and_then(|previous| previous.groups.remove(&plan.group_id))
+                .and_then(|previous| previous.groups.remove(&plan.group_id));
+            let full_hit = prev_cached
+                .as_ref()
                 .filter(|cached| cached.key == key)
-                .filter(|cached| {
+                .is_some_and(|cached| {
                     cached
                         .build
                         .deadline_ms
                         .is_none_or(|deadline| now_ms < deadline)
                 });
-            let build = match reuse {
-                Some(cached) => cached.build,
-                None => {
-                    state.work.groups_built += 1;
-                    build_group(
-                        plan,
-                        &drawn_focus,
-                        &effective.ui,
-                        &effective.settings,
-                        &thread_tallies,
-                        &coordinator_titles,
-                        effective.host.home_folder.as_deref(),
-                        now_ms,
-                    )
+            let (build, folded_sources) = if full_hit {
+                let cached = prev_cached.expect("checked full_hit");
+                (cached.build, cached.folded_sources)
+            } else {
+                // CDXC:Sidebar 2026-12-26 WHY:
+                // A session-only delta on a project with hundreds of folded worktrees rebuilt the
+                // group and cloned every `FoldedWorktree`'s `ProjectContextView` (~5.6 MB of icon
+                // strings) on the UI main thread (twice: once for the sidebar and once for
+                // `groups_only` status indicators, which never read `folded_worktrees`). Reuse the
+                // previous `Arc<Vec<FoldedWorktree>>` whenever the folded worktree inputs match by
+                // ABA-safe `Arc::ptr_eq`, and skip building them altogether for `groups_only`.
+                let reusable_folded = if self.groups_only {
+                    None
+                } else {
+                    prev_cached
+                        .as_ref()
+                        .filter(|cached| {
+                            cached.folded_sources.len() == plan.folded_worktrees.len()
+                                && cached
+                                    .folded_sources
+                                    .iter()
+                                    .zip(&plan.folded_worktrees)
+                                    .all(|((gid, proj, remote), folded)| {
+                                        gid == &folded.group_id
+                                            && Arc::ptr_eq(proj, &folded.project)
+                                            && remote == &folded.remote_machine
+                                    })
+                        })
+                        .map(|cached| Arc::clone(&cached.build.core.folded_worktrees))
+                };
+                let folded_sources = if self.groups_only {
+                    Vec::new()
+                } else {
+                    plan.folded_worktrees
+                        .iter()
+                        .map(|folded| {
+                            (
+                                folded.group_id.clone(),
+                                Arc::clone(&folded.project),
+                                folded.remote_machine.clone(),
+                            )
+                        })
+                        .collect()
+                };
+                state.work.groups_built += 1;
+                let build = build_group(
+                    plan,
+                    &drawn_focus,
+                    &effective.ui,
+                    &effective.settings,
+                    &thread_tallies,
+                    &coordinator_titles,
+                    effective.host.home_folder.as_deref(),
+                    now_ms,
+                    reusable_folded,
+                    self.groups_only,
+                    waits_in_groups,
+                );
+                if let Some(replaced) = prev_cached {
+                    retired.replaced_groups.push(replaced);
                 }
+                (build, folded_sources)
             };
             state.next_deadline_ms = min_deadline(state.next_deadline_ms, build.deadline_ms);
             if !self.groups_only {
                 builds.insert(plan.group_id.clone(), build.clone());
             }
-            state
-                .groups
-                .insert(plan.group_id.clone(), CachedGroup { key, build });
+            state.groups.insert(
+                plan.group_id.clone(),
+                CachedGroup {
+                    key,
+                    build,
+                    folded_sources,
+                },
+            );
         }
         if self.groups_only {
-            self.state = Some(state);
-            return true;
+            self.state = Some(Box::new(state));
+            if previous.is_some() {
+                retired.previous_state = previous;
+            }
+            return (true, retired);
         }
 
         // 6. The machine tabs. The selected machine's counts come out of the groups just built;
@@ -941,15 +1259,27 @@ impl SidebarViewModel {
             true => super::merged::union_documents(store, effective, spaces, collections),
             false => (spaces, collections),
         };
-        state.view = assemble(AssembleInput {
+        let spaces = merged_documents
+            .0
+            .map(|spaces| super::home_space::without_home_only(store, effective, &machine, spaces));
+        let active_facts = match effective.settings.active_projects {
+            true => ActiveFacts::from_store(store),
+            false => ActiveFacts::default(),
+        };
+        let active_until_ms;
+        (state.view, state.left_out, active_until_ms) = assemble(AssembleInput {
             tag_filter_labels,
             plans: &plans,
+            placed: &placed,
+            listed_in: &listed_in,
+            active_facts: &active_facts,
+            ghostex_ai_not_drawn: &ghostex_ai_not_drawn,
             builds: &builds,
             meta: &meta,
             ui: &effective.ui,
             settings: &effective.settings,
             host: &effective.host,
-            spaces: merged_documents.0,
+            spaces,
             joined_spaces: super::workspaces::joined_space_workspaces(store, effective, &machine),
             spaces_enabled: super::machine_spaces::spaces_enabled_on(store, effective, &machine),
             previous_spaces: previous
@@ -986,9 +1316,10 @@ impl SidebarViewModel {
             super::chief::machines_with_home(store, effective, &state.view.chiefs);
         state.view.project_copies = project_copies;
         state.view.merged_project_rows = merged_project_rows;
-        // A project leaves Active projects once its 8 hours are up, with no store change.
-        state.next_deadline_ms =
-            min_deadline(state.next_deadline_ms, state.view.active_projects_until_ms);
+        state.view.active_facts = Arc::new(active_facts);
+        state.view.rows_wait_until_ms = rows_wait_until_ms;
+        // A project leaves Active projects once its hours are up, with no store change.
+        state.next_deadline_ms = min_deadline(state.next_deadline_ms, active_until_ms);
         // The waiting copy of an empty sidebar moves with the clock alone.
         state.next_deadline_ms = min_deadline(
             state.next_deadline_ms,
@@ -1011,8 +1342,11 @@ impl SidebarViewModel {
         let changed = previous
             .as_ref()
             .is_none_or(|previous| previous.view != state.view);
-        self.state = Some(state);
-        changed
+        self.state = Some(Box::new(state));
+        if previous.is_some() {
+            retired.previous_state = previous;
+        }
+        (changed, retired)
     }
 }
 
@@ -1032,11 +1366,12 @@ fn resolve_row(
         .loaded(machine)
         .and_then(|loaded| loaded.project(project_id))
         .is_some_and(|project| project.autopilot_supervisor_project);
+    let muted = project_is_muted(store, machine, project_id);
     if let Some(row) = state
         .rows
         .get(project_id)
         .and_then(|sessions| sessions.get(session_id))
-        .filter(|row| row.row.is_autopilot_supervisor == is_autopilot)
+        .filter(|row| row.row.is_autopilot_supervisor == is_autopilot && row.row.muted == muted)
     {
         return Some(row.clone());
     }
@@ -1057,6 +1392,7 @@ fn resolve_row(
         context,
     );
     row.mark_autopilot_supervisor(is_autopilot);
+    row.muted = muted;
     row.cloud_box = row.cloud_box.map(|badge| badge.with_started_box(boxes));
     state.next_row_id += 1;
     state.work.rows_built += 1;
@@ -1087,10 +1423,12 @@ fn remote_thread_rows(
     context: &RowContext<'_>,
 ) -> Vec<RowRef> {
     let mut threads = Vec::new();
-    for coordinator in rows
+    let mut openers: Vec<RowRef> = rows
         .iter()
-        .filter(|row| row.row.is_coordinator && !row.row.coordinator_remote_threads.is_empty())
-    {
+        .filter(|row| row.row.folds_threads() && !row.row.coordinator_remote_threads.is_empty())
+        .cloned()
+        .collect();
+    while let Some(coordinator) = openers.pop() {
         let Some(parent) = coordinator.row.key.clone() else {
             continue;
         };
@@ -1104,11 +1442,84 @@ fn remote_thread_rows(
                 inputs,
                 context,
             ) {
+                // A worker there with subworkers of its own brings them along
+                // (CDXC:SubworkerSessions 2026-12-24).
+                if row.row.is_lead {
+                    if let Some(key) = &row.row.key {
+                        threads.extend(subworker_rows(state, store, key, inputs, context));
+                    }
+                    if !row.row.coordinator_remote_threads.is_empty() {
+                        openers.push(row.clone());
+                    }
+                }
                 threads.push(row);
             }
         }
+        // Two sessions that name each other never go round more than once.
+        if threads.len() > MAX_BORROWED_ROWS {
+            break;
+        }
     }
     threads
+}
+
+/// The most rows of other computers' threads one project borrows.
+const MAX_BORROWED_ROWS: usize = 500;
+
+/// The subworkers of the borrowed worker `opener`, on its own computer.
+fn subworker_rows(
+    state: &mut CacheState,
+    store: &PresentationStore,
+    opener: &SessionKey,
+    inputs: &SidebarInputs,
+    context: &RowContext<'_>,
+) -> Vec<RowRef> {
+    let Some(loaded) = store.loaded(&opener.machine) else {
+        return Vec::new();
+    };
+    let keys: Vec<SessionKey> = loaded
+        .server_sessions()
+        .filter(|session| {
+            session.is_subworker
+                && session.lead_project_id.as_deref() == Some(opener.project_id.as_str())
+                && session.lead_session_id.as_deref() == Some(opener.session_id.as_str())
+        })
+        .map(|session| SessionKey {
+            machine: opener.machine.clone(),
+            project_id: session.project_id.clone(),
+            session_id: session.session_id.clone(),
+        })
+        .collect();
+    keys.iter()
+        .filter_map(|key| {
+            let muted = project_is_muted(store, &key.machine, &key.project_id);
+            if let Some(row) = (state.box_rows.get(key)).filter(|row| row.row.muted == muted) {
+                return Some(row.clone());
+            }
+            let session = store
+                .machine(&key.machine)?
+                .effective_session(&key.project_id, &key.session_id)?;
+            let mut row = session_row(
+                key.clone(),
+                &session,
+                super::inputs::CloseAfterDoneInput::from_session(&session).as_ref(),
+                inputs
+                    .host
+                    .local_delayed_sends
+                    .get(&key.to_sidebar_session_id()),
+                context,
+            );
+            row.muted = muted;
+            state.next_row_id += 1;
+            state.work.rows_built += 1;
+            let row = RowRef {
+                id: state.next_row_id,
+                row: Arc::new(row),
+            };
+            state.box_rows.insert(key.clone(), row.clone());
+            Some(row)
+        })
+        .collect()
 }
 
 /// A GBot's chats on other computers (`gbotsBot.remoteChats`), drawn in its group after its own
@@ -1130,6 +1541,15 @@ fn gbot_remote_chat_rows(
         .iter()
         .filter_map(|chat| foreign_session_row(state, store, machine, None, chat, inputs, context))
         .collect()
+}
+
+/// Every builder of a row asks this, and keeps a row only while the answer is the same.
+pub(super) fn project_is_muted(
+    store: &PresentationStore,
+    machine: &MachineId,
+    project_id: &str,
+) -> bool {
+    (store.machine(machine)).is_some_and(|entry| entry.project_is_muted(project_id))
 }
 
 /// The row of a session another computer runs, built from that computer's own session: marked as
@@ -1197,8 +1617,10 @@ pub(super) fn borrowed_session_row(
         .machine(machine_id)
         .map(|tab| tab.short_name.trim().to_string())
         .filter(|short| !short.is_empty());
+    let muted = project_is_muted(store, &key.machine, &key.project_id);
     if let Some(row) = rows.get(&key).filter(|row| {
         row.row.coordinator_parent.as_ref() == parent
+            && row.row.muted == muted
             && row.row.thread_state == thread.thread_state
             && row.row.computer_name.as_deref() == Some(computer_name.as_str())
             && row.row.machine_short_name == short_name
@@ -1216,7 +1638,11 @@ pub(super) fn borrowed_session_row(
         inputs.host.local_delayed_sends.get(&sidebar_id),
         context,
     );
+    row.muted = muted;
     row.coordinator_parent = parent.cloned();
+    row.is_subworker |= thread.is_subworker;
+    row.started_by_coordinator |= thread.started_by_coordinator;
+    row.lead_linked = row.is_subworker && !row.started_by_coordinator;
     row.thread_state = thread.thread_state.clone();
     row.computer_name = Some(computer_name);
     row.machine_short_name = short_name;
@@ -1240,7 +1666,8 @@ fn resolve_box_row(
     inputs: &SidebarInputs,
     context: &RowContext<'_>,
 ) -> Option<RowRef> {
-    if let Some(row) = state.box_rows.get(key) {
+    let muted = project_is_muted(core.presentation(), &key.machine, &key.project_id);
+    if let Some(row) = (state.box_rows.get(key)).filter(|row| row.row.muted == muted) {
         return Some(row.clone());
     }
     let session = core
@@ -1260,6 +1687,7 @@ fn resolve_box_row(
             cloud_box,
         ));
     }
+    row.muted = muted;
     // Listed with the sessions, never Drafts: the rows of a box that is not up (`cached_box_snapshot`)
     // carry no draft flag, so a not-started agent jumped out of Drafts when its box stopped.
     row.is_draft = false;
@@ -1298,21 +1726,15 @@ pub(super) fn project_context(
         project_id: project_id.to_string(),
     }
     .to_workspace_project_id();
-    let worktree_count = meta
-        .project_order
-        .iter()
-        .filter(|candidate| {
-            meta.overlay(candidate)
-                .and_then(|overlay| overlay.worktree.as_ref())
-                .is_some_and(|worktree| worktree.parent_project_id == owner_id)
-        })
-        .count();
+    let worktree_count = meta.worktree_count(&owner_id);
     Some(ProjectContextInput {
         project_id: project_id.to_string(),
         title: project.title.clone(),
         path: project.path.clone().unwrap_or_default(),
         icon_data_url: overlay.and_then(|overlay| overlay.icon_data_url.clone()),
-        discovered_icon_data_url: project.discovered_icon_data_url.clone(),
+        icon_tile: overlay.and_then(|overlay| overlay.icon_tile.clone()),
+        ghost_color: overlay.and_then(|overlay| overlay.ghost_color.clone()),
+        discovered_icon_data_url: loaded.discovered_icon_url(project_id),
         worktree,
         repos: project.repos.iter().map(|repo| repo.name.clone()).collect(),
         extra_folders: project.extra_folders.clone(),
@@ -1343,6 +1765,8 @@ pub(super) fn project_context(
         bot_runs_today: project.bot_runs_today.unwrap_or_default(),
         work_mode: project.work_mode,
         autopilot: project.autopilot,
+        muted: project.muted,
+        muted_by_space: project.muted_by_space,
         work_linear: project.work_mode && project.work_linear,
         work_linear_create: project.work_mode && project.work_linear && project.work_linear_create,
         work_pull_requests: project.work_mode && !project.work_github_off,
@@ -1357,6 +1781,7 @@ pub(super) fn project_context(
         is_home: project.is_home,
         is_help_home: project.is_help_home,
         is_no_project: project.is_no_project,
+        added_by_agent: project.added_by_agent,
         is_autopilot: project.autopilot_supervisor_project,
         gbot: project.gbots_bot.clone(),
         folder_problem: super::folder_problem::FolderProblemView::new(
@@ -1368,15 +1793,17 @@ pub(super) fn project_context(
     })
 }
 
-fn group_key(
+pub(super) fn group_key(
     plan: &GroupPlan,
     focus: &FocusKey,
     inputs: &SidebarInputs,
     thread_tallies: &HashMap<SessionKey, ThreadTally>,
     coordinator_titles: &HashMap<SessionKey, String>,
+    waits_in_groups: usize,
 ) -> GroupKey {
     let is_active = focus.active_group_id.as_deref() == Some(plan.group_id.as_str());
     GroupKey {
+        waits_in_groups,
         rows: plan.rows.iter().map(|row| row.id).collect(),
         title: plan.title.clone(),
         storage_id: plan.storage_id.clone(),
@@ -1442,7 +1869,7 @@ fn group_key(
             .iter()
             .enumerate()
             .filter(|(_, row)| {
-                row.row.is_coordinator
+                row.row.folds_threads()
                     && inputs
                         .ui
                         .collapse
@@ -1451,11 +1878,28 @@ fn group_key(
             })
             .map(|(index, _)| index)
             .collect(),
+        worker_orders: plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.row.is_coordinator)
+            .filter_map(|(index, row)| {
+                let kept = &inputs.ui.worker_order;
+                Some((index, Arc::clone(kept.get(&row.row.sidebar_session_id)?)))
+            })
+            .collect(),
+        opened_thread: match &inputs.ui.opened_last {
+            OpenedLast::OnScreen => None,
+            OpenedLast::Flow { session, .. } => Some(session.as_ref().and_then(|opened| {
+                let mut rows = plan.rows.iter();
+                rows.position(|row| row.row.key.as_ref() == Some(opened))
+            })),
+        },
         coordinator_threads: plan
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| row.row.folds_threads())
+            .filter(|(_, row)| row.row.folds_threads() || row.row.is_chief)
             .filter_map(|(index, row)| {
                 let key = row.row.key.as_ref()?;
                 Some((index, thread_tallies.get(key).copied()?))
@@ -1475,6 +1919,17 @@ fn group_key(
             .iter()
             .enumerate()
             .filter_map(|(index, row)| Some((index, row.row.thread_project.clone()?)))
+            .collect(),
+        rows_out_of_reach: plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| Some((index, row.row.is_out_of_reach?)))
+            .collect(),
+        ghostex_ai_elsewhere: plan
+            .rows
+            .iter()
+            .flat_map(|row| row.row.ghostex_ai_elsewhere.iter().copied())
             .collect(),
         section_collapse: inputs
             .ui
@@ -1504,5 +1959,6 @@ fn group_key(
             .iter()
             .map(|folded| Arc::as_ptr(&folded.project) as usize)
             .collect(),
+        lane: plan.lane.clone(),
     }
 }

@@ -10,10 +10,10 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::session_chat_notice::{
-    SessionChatTerminalNotice, SessionChatTerminalNoticeAction,
-    SessionChatTerminalNoticeActionKind, SessionChatTerminalNoticeSeverity,
-    SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_ACTION_RETRY_START,
-    SESSION_CHAT_NOTICE_AGENT_EXITED, SESSION_CHAT_NOTICE_LOGIN_EXPIRED, START_FAILURE_DETAIL,
+    stopped_detail, stopped_title, waiting_words, SessionChatTerminalNotice,
+    SessionChatTerminalNoticeAction, SessionChatTerminalNoticeActionKind,
+    SessionChatTerminalNoticeSeverity, SessionChatTerminalNoticeSource,
+    SESSION_CHAT_NOTICE_AGENT_EXITED, SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
 };
 
 #[derive(Clone, Debug)]
@@ -116,7 +116,7 @@ const NEVER_STARTED_AFTER: Duration = Duration::from_secs(60);
 
 /// What the card for a host that never ran ends with (`startup_error_notice` keys its title on it).
 const NEVER_STARTED_TAIL: &str =
-    "Your shell's startup files may have restarted the shell; check in Terminal view, then try again.";
+    "Something in your shell's startup files may have stopped it. Check them, then try again.";
 
 /// Native starts waiting for their host: when the terminal was told to run it, and the agent family.
 static HOST_LAUNCHES: LazyLock<Mutex<HashMap<(String, String), (Instant, String)>>> =
@@ -131,7 +131,7 @@ const HOST_LAUNCH_STALE: Duration = Duration::from_secs(30 * 60);
 /// Notes that a Native session's terminal was just started with its `acp-host` command.
 ///
 /// CDXC:AgentProviders 2026-12-04 WHY:
-/// GitHub #1145: a shell that restarts itself while its startup files load (Atuin's pty-proxy did, zmx/zsh_startup.rs) drops the step that runs `acp-host`, so the host neither opens its channel nor posts a startup error, and the chat said "starting" for good with messages queued behind it. The screen reading of a failed start (session_chat_start_failure.rs) needs a prompt it recognizes (fish's `>` is not one), and self-heal only acts on a host it saw once. So the start is timed here: no host process and no channel `NEVER_STARTED_AFTER` after the launch is recorded as a failed start, and the chat shows its card with Try again and Terminal view. It is checked after the screen reading (session_chat_options/detection.rs), so a start that card already explains keeps that card.
+/// GitHub #1145: a shell that restarts itself while its startup files load (Atuin's pty-proxy did, zmx/zsh_startup.rs) drops the step that runs `acp-host`, so the host neither opens its channel nor posts a startup error, and the chat said "starting" for good with messages queued behind it. The screen reading of a failed start (session_chat_start_failure.rs) needs a prompt it recognizes (fish's `>` is not one), and self-heal only acts on a host it saw once. So the start is timed here: no host process and no channel `NEVER_STARTED_AFTER` after the launch is recorded as a failed start, and the chat shows its card with Try again. It is checked after the screen reading (session_chat_options/detection.rs), so a start that card already explains keeps that card.
 pub(crate) fn note_host_launch(project_id: &str, session_id: &str, family: &str) {
     if let Ok(mut map) = HOST_LAUNCHES.lock() {
         if map.len() >= HOST_LAUNCHES_MAX {
@@ -157,9 +157,24 @@ pub(crate) fn note_host_launch(project_id: &str, session_id: &str, family: &str)
 
 /// How long ago a Native session's host was last told to run, while its start is still watched.
 pub(crate) fn launched_ago(project_id: &str, session_id: &str) -> Option<Duration> {
+    launch(project_id, session_id).map(|(ago, _)| ago)
+}
+
+/// [`launched_ago`] with the agent family being started.
+pub(crate) fn launch(project_id: &str, session_id: &str) -> Option<(Duration, String)> {
     let launches = HOST_LAUNCHES.lock().ok()?;
-    let (at, _) = launches.get(&(project_id.to_string(), session_id.to_string()))?;
-    Some(at.elapsed())
+    let (at, family) = launches.get(&(project_id.to_string(), session_id.to_string()))?;
+    Some((at.elapsed(), family.clone()))
+}
+
+/// Counts the start being watched from now: Retry is about to start the agent again
+/// (session_chat_slow_start.rs).
+pub(crate) fn restart_launch_clock(project_id: &str, session_id: &str) {
+    if let Ok(mut map) = HOST_LAUNCHES.lock() {
+        if let Some((at, _)) = map.get_mut(&(project_id.to_string(), session_id.to_string())) {
+            *at = Instant::now();
+        }
+    }
 }
 
 /// Whether a Native session that has no channel has no host coming either: its start failed, or its
@@ -190,7 +205,7 @@ pub(crate) fn never_started(project_id: &str, session_id: &str) -> Option<AcpSta
         project_id,
         session_id,
         &family,
-        &format!("{label} never ran in its terminal. {NEVER_STARTED_TAIL}"),
+        &format!("{label} never started. {NEVER_STARTED_TAIL}"),
         false,
     );
     get(project_id, session_id)
@@ -228,6 +243,12 @@ pub(crate) fn failed_start_reason(err: &AcpStartupError) -> String {
     if super::agent_updating::timed_out(&err.message) {
         return super::agent_updating::timed_out_detail(label);
     }
+    if never_answered(&err.message) {
+        return format!(
+            "{} didn't answer, so the message was not sent.",
+            agent_short_name(&err.family)
+        );
+    }
     let first = first_line_for_log(&err.message);
     let first = first.trim_end_matches('.');
     if first.is_empty() {
@@ -260,6 +281,29 @@ pub(crate) fn stderr_head_text(stderr_head: &Mutex<Vec<String>>) -> String {
         .to_string()
 }
 
+/// What follows the agent's name in the message of a failed start: it exited, or its `initialize`
+/// failed while it was still running.
+pub(crate) const STOPPED: &str = " stopped before it started ";
+pub(crate) const INITIALIZE_FAILED: &str = " initialize failed: ";
+
+/// How the agent of a failed start ended, `None` while it still runs.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// An agent's output closes a moment before its process is gone, most of all on Windows, where `claude.cmd` runs under `cmd`. One look right then said "still running", and the card read "Claude couldn't start" for a Claude that had closed with an error. An agent that timed out is still there, so it gets no wait.
+pub(crate) fn exit_of_failed_start(
+    child: &mut std::process::Child,
+    init_error: &str,
+) -> Option<std::process::ExitStatus> {
+    let until = Instant::now() + Duration::from_secs(1);
+    loop {
+        let exited = child.try_wait().ok().flatten();
+        if exited.is_some() || init_error.ends_with("timed out.") || Instant::now() >= until {
+            return exited;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Why a Native agent did not start, for the failed-start card and log: what the agent printed
 /// on stderr first (so the first line is its own words), then whether it exited or why
 /// `initialize` failed.
@@ -267,7 +311,7 @@ pub(crate) fn stderr_head_text(stderr_head: &Mutex<Vec<String>>) -> String {
 /// CDXC:AgentProviders 2026-11-28 WHY:
 /// GitHub #789: a thread whose worktree folder was gone failed with "Claude Code couldn't start"
 /// while the real error (`bwrap: Can't find source path`) sat only in the host's spool. GitHub
-/// #782 had done this for Codex (driver_codex.rs); every Native driver now reports it.
+/// #782 had done this for Codex (driver_codex/); every Native driver now reports it.
 pub(crate) fn startup_failure_message(
     agent_name: &str,
     init_error: &str,
@@ -275,8 +319,8 @@ pub(crate) fn startup_failure_message(
     stderr_head: &Mutex<Vec<String>>,
 ) -> String {
     let lead = match exited {
-        Some(status) => format!("{agent_name} stopped before it started ({status})"),
-        None => format!("{agent_name} initialize failed: {init_error}"),
+        Some(status) => format!("{agent_name}{STOPPED}({status})"),
+        None => format!("{agent_name}{INITIALIZE_FAILED}{init_error}"),
     };
     let said = stderr_head_text(stderr_head);
     if said.is_empty() {
@@ -284,6 +328,32 @@ pub(crate) fn startup_failure_message(
     } else {
         format!("{said}\n{lead}")
     }
+}
+
+/// Whether a failed start's message ([`startup_failure_message`]) is about an agent that kept
+/// running and never answered `initialize`, not one that stopped.
+pub(crate) fn never_answered(message: &str) -> bool {
+    message
+        .lines()
+        .last()
+        .is_some_and(|lead| lead.contains(INITIALIZE_FAILED) && lead.ends_with("timed out."))
+}
+
+/// Whether a failed start's message is about an agent that exited.
+fn stopped(message: &str) -> bool {
+    message
+        .lines()
+        .last()
+        .is_some_and(|lead| lead.contains(STOPPED))
+}
+
+/// Whether the user's message stays held for the agent of this failed start, so the start's own
+/// card speaks for it and Try again (or another agent) sends it.
+///
+/// CDXC:SessionChat 2026-12-28 DECISION:
+/// User, on the pages "New chats that never open" and "When a chat can't start": "Your message stays in the chat, and goes out once when Claude starts." An agent that never answered or stopped right away therefore does not turn its message into "Not sent" (what GitHub #782 did for every failed start). A missing login, an update and the like keep their own cards and that way.
+pub(crate) fn keeps_message(err: &AcpStartupError) -> bool {
+    startup_error_notice(err, true).offers_other_agent
 }
 
 pub(crate) fn looks_like_auth_error(message: &str) -> bool {
@@ -308,6 +378,8 @@ pub(crate) fn looks_like_auth_error(message: &str) -> bool {
         || lower.contains("missing api key")
         || lower.contains("no api key")
         || lower.contains("has no stored credentials")
+        // Claude Swap's words for a saved login that is signed out.
+        || lower.contains("failed validation. log in with that account")
         // Pi and OMP with no provider signed in ("No API key found for the selected model. Use
         // /login to log into a provider", "No model selected. Use /login, set an API key…").
         || lower.contains("use /login")
@@ -315,9 +387,9 @@ pub(crate) fn looks_like_auth_error(message: &str) -> bool {
 
 /// The first agy release that offers every model to every ACP client (`agy acp`).
 const ANTIGRAVITY_OPEN_MODELS: [u64; 3] = [1, 5, 1];
-/// What the refusal of an older agy in a Native chat ends with; `startup_error_notice` shows it as
-/// the card's text, with Terminal view and Try again.
-const ANTIGRAVITY_TOO_OLD_TAIL: &str = "Or switch this chat to Terminal.";
+/// What the refusal of an older agy in a Native chat ends with ([`antigravity_update_needed`]);
+/// `startup_error_notice` shows it as the card's text, with Try again.
+const ANTIGRAVITY_TOO_OLD_TAIL: &str = "(Settings > Updates), then try again.";
 
 /// Why a Native Antigravity chat won't run on the agy that answered `initialize`, or `None`.
 ///
@@ -338,7 +410,6 @@ pub(crate) fn antigravity_too_old(initialize: &serde_json::Value) -> Option<Stri
         .pointer("/agentInfo/version")
         .and_then(serde_json::Value::as_str);
     antigravity_update_needed(version)
-        .map(|message| format!("{message} {ANTIGRAVITY_TOO_OLD_TAIL}"))
 }
 
 /// The update instruction for an agy older than 1.5.1 or whose version can't be read, or `None`
@@ -501,8 +572,17 @@ pub(crate) fn agent_label(family: &str) -> &'static str {
     }
 }
 
+/// The agent's name in the sentences of a chat's cards ("Claude is slow to start").
+pub(crate) fn agent_short_name(family: &str) -> &'static str {
+    match family {
+        "claude" => "Claude",
+        "cursor" => "Cursor",
+        _ => agent_label(family),
+    }
+}
+
 /// How the failed-start message of a Codex too old for Ghostex's sandbox check ends
-/// (`spawn_and_init_codex` in driver_codex.rs writes it): the card for it has a title of its own.
+/// (`spawn_and_init_codex` in driver_codex/process.rs writes it): the card for it has a title of its own.
 pub(crate) const CODEX_TOO_OLD_TAIL: &str = "Update Codex to start it.";
 
 /// The title of a Native chat's card for an agent that isn't signed in, when the chat can't sign it
@@ -520,14 +600,18 @@ pub(crate) fn signed_out_detail(label: &str) -> String {
     format!("Sign in to {label} again, or switch this chat to another account.")
 }
 
-pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminalNotice {
+/// The card of a Native agent that did not start.
+///
+/// CDXC:AgentProviders 2026-12-27 WHY: none of these offer Terminal view. On a Native chat it
+/// reopened the agent Terminal-based, which most people have hidden and which fails the same way
+/// (signed out, a broken install), so Try again is the way on and Details has the agent's words.
+/// The card of a failed start. `message_waits`: a message the user sent is held for this agent.
+pub(crate) fn startup_error_notice(
+    err: &AcpStartupError,
+    message_waits: bool,
+) -> SessionChatTerminalNotice {
     let label = agent_label(&err.family);
-    let retry_action = SessionChatTerminalNoticeAction {
-        id: SESSION_CHAT_NOTICE_ACTION_RETRY_START.to_string(),
-        label: "Try again".to_string(),
-        kind: SessionChatTerminalNoticeActionKind::RestartAgent,
-        send: None,
-    };
+    let retry_action = SessionChatTerminalNoticeAction::try_again();
     if err.message.ends_with(NEVER_STARTED_TAIL) {
         return SessionChatTerminalNotice::new(
             SESSION_CHAT_NOTICE_AGENT_EXITED,
@@ -536,11 +620,34 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
             format!("{label} didn't start"),
         )
         .with_detail(err.message.clone())
+        .with_actions(vec![retry_action])
+        .with_input_blocking(true);
+    }
+    if never_answered(&err.message) && !err.is_auth {
+        let name = agent_short_name(&err.family);
+        let said = err
+            .message
+            .rsplit_once('\n')
+            .map(|(said, _)| said.trim().to_string())
+            .filter(|said| !said.is_empty());
+        return SessionChatTerminalNotice::new(
+            SESSION_CHAT_NOTICE_AGENT_EXITED,
+            SessionChatTerminalNoticeSeverity::Error,
+            SessionChatTerminalNoticeSource::Watchdog,
+            format!("{name} didn't answer"),
+        )
+        .with_detail(if message_waits {
+            format!("Ghostex stopped waiting for it. Your message is still here and goes out when {name} starts.")
+        } else {
+            format!("Ghostex stopped waiting for it. Messages you send wait until {name} starts.")
+        })
+        .with_details(said)
         .with_actions(vec![
             retry_action,
             SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
         ])
-        .with_input_blocking(true);
+        .with_input_blocking(true)
+        .with_other_agent();
     }
     if super::agent_updating::timed_out(&err.message) {
         return SessionChatTerminalNotice::new(
@@ -551,10 +658,7 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         )
         .with_detail(super::agent_updating::timed_out_detail(label))
         .with_details(Some(err.message.clone()))
-        .with_actions(vec![
-            retry_action,
-            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
-        ])
+        .with_actions(vec![retry_action])
         .with_input_blocking(true);
     }
     if err.family == "antigravity" && err.message.ends_with(ANTIGRAVITY_TOO_OLD_TAIL) {
@@ -565,14 +669,11 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
             "Antigravity needs an update".to_string(),
         )
         .with_detail(err.message.clone())
-        .with_actions(vec![
-            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
-            retry_action,
-        ])
+        .with_actions(vec![retry_action])
         .with_input_blocking(true);
     }
     // A chat in Antigravity's private profile while Antigravity is signed out on this computer:
-    // the profile's row in Settings signs it in, and Terminal view cannot open a profile chat.
+    // the profile's row in Settings signs it in.
     if err.family == "antigravity"
         && err
             .message
@@ -641,25 +742,30 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         )
         .with_detail(signed_out_detail(label))
         .with_details(Some(err.message.clone()))
-        .with_actions(vec![
-            retry_action,
-            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
-        ])
+        .with_actions(vec![retry_action])
         .with_input_blocking(true)
     } else {
+        let name = agent_short_name(&err.family);
+        let (title, detail) = if stopped(&err.message) {
+            (stopped_title(name), stopped_detail(true, message_waits))
+        } else {
+            // It never ran, or it answered with a refusal.
+            (
+                format!("{name} couldn't start"),
+                format!("Details shows why.{}", waiting_words(message_waits)),
+            )
+        };
         SessionChatTerminalNotice::new(
             SESSION_CHAT_NOTICE_AGENT_EXITED,
             SessionChatTerminalNoticeSeverity::Error,
             SessionChatTerminalNoticeSource::Watchdog,
-            format!("{label} couldn't start"),
+            title,
         )
-        .with_detail(START_FAILURE_DETAIL)
+        .with_detail(detail)
         .with_details(Some(err.message.clone()))
-        .with_actions(vec![
-            retry_action,
-            SessionChatTerminalNoticeAction::switch_to_terminal("Open Terminal"),
-        ])
+        .with_actions(vec![retry_action])
         .with_input_blocking(true)
+        .with_other_agent()
     }
 }
 

@@ -1,8 +1,7 @@
 //! "Set up cloud box" on Settings › Projects › Cloud box (Q1003, guided agent): a new chat in the
-//! project with the setup prompt staged in its message box and the tray's Cloud Box segment on a
-//! blank box (`/api/draftWorktree` `remember`, which keeps `runtimeSettings.cloudBox.blank` on the
-//! draft). Nothing starts or bills until the user sends it; the first message starts the box like
-//! any Cloud Box chat, and its box chip then offers Save as snapshot.
+//! project with the setup prompt staged in its message box and the tray's Cloud Box segment on.
+//! Nothing starts or bills until the user sends it. The agent works on this computer and sets the
+//! project up on the box with `ghostex cloud run`, whose `--save` keeps it for new boxes.
 //!
 //! CDXC:CloudBoxes 2026-11-02 WHY:
 //! The prompt is staged, not sent, so the user sees what the agent will do on a machine that bills
@@ -21,13 +20,13 @@ const DEFAULT_PROMPT_AGENT_ID: &str = "claude";
 /// The agents a box runs (Claude and Codex logins go to boxes, D5 and D6).
 const BOX_AGENTS: [&str; 2] = ["claude", "codex"];
 
-const SETUP_PROMPT: &str = "Set this project up on this cloud box so new boxes start ready to work:\n\
-1. The project is already cloned here. Install its toolchain and dependencies.\n\
-2. Run its tests (or its build when it has no tests) and fix anything the box is missing.\n\
+const SETUP_PROMPT: &str = "Get this project ready on my cloud box, so its heavy work starts there quickly:\n\
+1. Read `ghostex cloud guide`.\n\
+2. On the box, install the project's toolchain and dependencies, then run its tests (or its build \
+when it has no tests). Fix anything the box is missing.\n\
 3. Write the steps that worked to .ghostex/cloud-setup.sh so they can run again.\n\
-4. Run `gh auth login` with me (device code) so this box can fetch and push branches.\n\
-Ask me before anything that costs money or changes the repository's remote. When everything works, \
-tell me to use Save as snapshot on the box chip so new boxes start from here.";
+4. When everything works, run that script on the box with `--save`, so new boxes start from there.\n\
+Ask me before anything that costs extra money or changes the repository's remote.";
 
 impl GhostexGpuiApp {
     pub(crate) fn gx_store_create_cloud_box_setup_chat(
@@ -79,6 +78,7 @@ impl GhostexGpuiApp {
             },
             &ghostex_gx_core::agent_session_default_title(Some(&agent.name)),
         );
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let created = gx_rpc(None, "/api/createAgentSession", params).await;
             let created = match created {
@@ -98,25 +98,22 @@ impl GhostexGpuiApp {
             let Some((_, session_id)) = created else {
                 return;
             };
-            // The tray opens on Cloud Box, blank: the box clones the project and the agent sets it up.
+            // The tray opens on Cloud Box.
             let _ = gx_rpc(
                 None,
                 "/api/draftWorktree",
                 json!({
                     "projectId": project_id,
                     "sessionId": session_id,
-                    "remember": { "mode": "cloudBox", "cloudBox": { "blank": true } },
+                    "remember": { "mode": "cloudBox" },
                 }),
             )
             .await;
             let _ = this.update(cx, |this, cx| {
-                this.gx_store_focus_created_session(
-                    &project_id,
-                    &session_id,
-                    false,
-                    Some("chat"),
-                    cx,
-                );
+                let chat = ghostex_gx_core::SessionKey::local(&project_id, &session_id);
+                if !this.gx_store_open_created_session(&asked, &chat, false, Some("chat"), cx) {
+                    return;
+                }
                 this.gx_store_create_toast(
                     "info",
                     "Check the setup prompt, then press Enter to start the cloud box.",

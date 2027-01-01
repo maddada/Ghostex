@@ -5,9 +5,15 @@ use std::sync::atomic::Ordering;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::browser_tunnel::*;
+use crate::app::helpers::remote::easy_connect_forward::*;
+use crate::app::helpers::remote::link_log::*;
+use crate::app::helpers::remote::tunnel_liveness::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::model::runtime_state::*;
 
 impl GhostexGpuiApp {
     /// Asks the store's client for that machine for a full snapshot, after a remote add, clone,
@@ -77,8 +83,6 @@ impl GhostexGpuiApp {
     pub(crate) fn restart_gpui_remote_gxserver_presentation_stream(
         &mut self,
         remote_machine_id: String,
-        client_id: String,
-        last_revision: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if !self
@@ -109,40 +113,37 @@ impl GhostexGpuiApp {
             target,
             generation,
             cancel,
-            client_id,
-            last_revision,
             cx,
         );
         true
     }
 
+    /// Starts the quiet sign-of-life event stream for a connected remote machine.
+    ///
+    /// CDXC:RemoteMachines 2026-12-28 WHY:
+    /// The stream loop blocks synchronously on `TcpStream::read` for the lifetime of the connection (`websocket_presentation.rs`). Running it on `cx.background_executor()` permanently pins one pool worker per connected computer per window; once that count reaches the pool size (`available_parallelism().max(2)` on Linux), every `background_executor().spawn()` and `background_executor().timer()` in the app stops because GPUI's `BackgroundExecutor::timer` wraps the scheduler timer in `self.spawn(...)` — halting toasts, undo countdowns, delayed sends/saves, and remote reconnect watchdogs. Keep the loop on its own OS thread, matching `ghostex-remote-connect` and `ghostex-remote-probe`.
     pub(crate) fn start_gpui_remote_gxserver_presentation_stream(
         &mut self,
         remote_machine_id: String,
         target: GpuiRemoteGxserverRequestTarget,
         generation: u64,
         cancel: Arc<AtomicBool>,
-        client_id: String,
-        last_revision: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) {
         /*
         CDXC:RemoteMachines 2026-06-24-19:54:
-        A connected remote machine needs the same live gxserver presentation contract as local GPUI, but CEF must not receive remote base URLs or bearer tokens. Rust opens `/api/events` through the localhost SSH tunnel, subscribes with the shared sidebar client id, and forwards only sanitized snapshot/delta payloads. A terminal stream failure enters the shared broken-status funnel, which tears down the stale tunnel before the sidebar schedules a full reconnect.
+        A connected remote machine keeps one quiet event stream open through its localhost SSH tunnel as a sign of life (websocket_presentation.rs). A terminal stream failure enters the shared broken-status funnel, which tears down the stale tunnel before the sidebar schedules a full reconnect.
         */
         let (tx, mut rx) = mpsc::unbounded::<GpuiRemoteGxserverPresentationStreamMessage>();
-        let background = cx.background_executor().clone();
-        background
-            .spawn(async move {
-                gpui_remote_gxserver_presentation_stream_loop(
-                    target,
-                    cancel,
-                    tx,
-                    client_id,
-                    last_revision,
-                );
+        let spawned = std::thread::Builder::new()
+            .name("ghostex-remote-stream".into())
+            .spawn(move || {
+                gpui_remote_gxserver_presentation_stream_loop(target, cancel, tx);
             })
-            .detach();
+            .is_ok();
+        if !spawned {
+            return;
+        }
         cx.spawn(async move |this, cx| {
             while let Some(message) = rx.next().await {
                 let should_continue = this
@@ -207,6 +208,7 @@ impl GhostexGpuiApp {
                 if this
                     .update(cx, |this, cx| {
                         this.validate_gpui_remote_gxserver_connections(false, cx);
+                        this.keep_passed_on_ports(cx);
                         // A connected machine's Ghostex version and update, read again every half hour (app_update.rs).
                         this.refresh_expired_remote_app_updates(cx);
                         // Connected computers' registrations, renewed once a minute (connected_computers.rs).
@@ -395,7 +397,13 @@ impl GhostexGpuiApp {
                     connection.liveness.record(&probe, answered_meanwhile)
                 };
                 match verdict {
-                    GpuiRemoteTunnelVerdict::Live => {}
+                    // Only this probe's own answer: right after a wake "answered meanwhile" can be
+                    // an answer from before the sleep.
+                    GpuiRemoteTunnelVerdict::Live => {
+                        if matches!(probe, GpuiRemoteHealthProbe::Healthy(_)) {
+                            this.note_remote_contact(&machine_id, cx);
+                        }
+                    }
                     GpuiRemoteTunnelVerdict::Slow if wake_validation => {
                         let recheck_machine = machine_id.clone();
                         cx.spawn(async move |this, cx| {

@@ -53,6 +53,16 @@ impl GhostexGpuiApp {
         self.gx_store_activate_project_starting(project_id, NewProjectStart::Default, cx)
     }
 
+    /// Whether opening the project goes to a session it already has, instead of starting one.
+    pub(crate) fn gx_store_project_has_a_session(&self, project: &ProjectKey) -> bool {
+        let remembered = Self::gx_store_read_remembered_session(project);
+        let machine = self.gx_store.core.presentation().machine(&project.machine);
+        machine
+            .and_then(|machine| machine.to_snapshot())
+            .and_then(|snapshot| plan_project_activation(&snapshot, project, remembered.as_deref()))
+            .is_some_and(|plan| !matches!(plan, ProjectActivation::Empty))
+    }
+
     /// A project Add Project's New project form just made: opened like any added project, and
     /// started with what the form's Start picked instead of the default agent.
     pub(crate) fn gx_store_activate_new_project(
@@ -125,7 +135,12 @@ impl GhostexGpuiApp {
             return true;
         }
         cx.spawn(async move |this, cx| {
-            let read = gx_rpc(remote, "/api/readPresentationSnapshot", json!({})).await;
+            let read = gx_rpc(
+                remote,
+                "/api/readPresentationSnapshot",
+                json!({ "probe": true, "iconRefs": true }),
+            )
+            .await;
             // The answer is `{ snapshot }`, as the runtime's `fetchPresentationSnapshot` read it.
             let snapshot = read
                 .ok()
@@ -226,6 +241,12 @@ impl GhostexGpuiApp {
                         self.gx_store_create_terminal(Some(&group_id), cx).detach();
                     }
                     NewProjectStart::Nothing => {}
+                    NewProjectStart::Coordinator(Some(request)) => {
+                        self.gx_store_start_first_coordinator(&group_id, request, cx);
+                    }
+                    NewProjectStart::Coordinator(None) => {
+                        self.start_new_coordinator_draft(Some(group_id), cx);
+                    }
                 }
             }
         }
@@ -233,7 +254,7 @@ impl GhostexGpuiApp {
 
     fn gx_store_project_activation_failed(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store.project_activation.counters.failed += 1;
-        self.receive_gpui_app_toast_bridge_message(
+        self.receive_gpui_sidebar_toast_bridge_message(
             &json!({
                 "level": "warning",
                 "title": "The project didn't open. Click it again in the sidebar.",

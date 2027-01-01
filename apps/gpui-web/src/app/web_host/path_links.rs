@@ -13,8 +13,19 @@ use gpui::WeakEntity;
 use crate::GhostexGpuiApp;
 use crate::app::window::native_modal_kit::{PathLinkHost, install_path_link_host};
 
+thread_local! {
+    static PAGE_APP: std::cell::RefCell<Option<WeakEntity<GhostexGpuiApp>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The page's one app, for what outlives the view it came from (app/page_change_box.rs).
+pub(crate) fn page_app() -> Option<WeakEntity<GhostexGpuiApp>> {
+    PAGE_APP.with(|app| app.borrow().clone())
+}
+
 /// Installs the host the modal kit's path links call, answering through `shell`'s toasts.
 pub(crate) fn install_path_links(shell: WeakEntity<GhostexGpuiApp>) {
+    PAGE_APP.with(|app| *app.borrow_mut() = Some(shell.clone()));
     let open_shell = shell.clone();
     install_path_link_host(PathLinkHost {
         open: Rc::new(move |path, _window, cx| {

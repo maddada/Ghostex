@@ -33,7 +33,7 @@ const RESCAN_INTERVAL: Duration = Duration::from_secs(10);
 const TEMP_LEFTOVER_AGE: Duration = Duration::from_secs(10 * 60);
 
 /// One window's reading.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct WindowReading {
     used: f64,
     resets_at: f64,
@@ -68,33 +68,81 @@ struct FolderIndex {
     scanned_at: Option<Instant>,
     files: HashMap<PathBuf, PayloadSummary>,
     newest_by_login: HashMap<String, [Option<WindowReading>; 2]>,
+    /// The readings per login handed to the accounts (`hand_over`).
+    handed: HashMap<String, [Option<WindowReading>; 2]>,
+    /// The files that were there at the start have been handed over.
+    looked: bool,
+}
+
+/// A login's readings that moved since they were last handed to the accounts. An account on a
+/// one-year token has no other reading, and an idle chat rewrites its last numbers every few
+/// seconds, so only a change counts.
+struct News {
+    login: String,
+    windows: [Option<WindowReading>; 2],
+    read_at: SystemTime,
+    /// The first look after a start: the files may be days old.
+    leftover: bool,
 }
 
 static FOLDER_INDEXES: OnceLock<Mutex<HashMap<PathBuf, FolderIndex>>> = OnceLock::new();
 
-/// The login a payload's session ran on: the config folder its transcript lives in (the folder that holds `projects/`) names it.
-fn payload_login(
-    payload: &serde_json::Map<String, Value>,
+/// The account id (`claude-<sha256>`) a payload's session ran on: the explicit `accountId`
+/// recorded by `gxserver agent-statusline` from the running Claude's `CLAUDE_CONFIG_DIR`, else
+/// (for legacy payload files written before that) only a dedicated non-default profile whose
+/// `projects/` directory is not a symlink to the shared `~/.claude/projects`.
+///
+/// CDXC:AgentProviders 2026-12-30 WHY:
+/// Every `cswap run <N> --share-history` session links its `projects/` into `~/.claude/projects`,
+/// so `transcript_path` points under `~/.claude` regardless of which account ran the session.
+/// Resolving `~/.claude` via `~/.claude.json` attributed every shared-history Terminal chat's rate
+/// limits to whatever account happened to be the default login, cross-contaminating both chat
+/// status lines and `long_token::usage`. Payloads that cannot be tied to an account are discarded.
+fn payload_account_id(
+    stored: &ClaudeStatuslinePayload,
     home: &Path,
     cache: &mut HashMap<PathBuf, Option<String>>,
 ) -> Option<String> {
-    let transcript = Path::new(payload.get("transcript_path")?.as_str()?);
+    if let Some(id) = stored
+        .account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| id.starts_with("claude-") && id.len() > "claude-".len())
+    {
+        return Some(id.to_string());
+    }
+    let transcript = Path::new(stored.payload.get("transcript_path")?.as_str()?);
     if !transcript.is_absolute() {
         return None;
     }
-    let root = transcript
+    let projects_dir = transcript
         .ancestors()
-        .find(|path| path.file_name().is_some_and(|name| name == "projects"))?
-        .parent()?
-        .to_path_buf();
+        .find(|path| path.file_name().is_some_and(|name| name == "projects"))?;
+    let root = projects_dir.parent()?.to_path_buf();
+    let default_root = ghostex_paths::agent_homes::claude_default_home(home);
+    if root == default_root
+        || std::fs::canonicalize(&root)
+            .ok()
+            .zip(std::fs::canonicalize(&default_root).ok())
+            .is_some_and(|(a, b)| a == b)
+    {
+        return None;
+    }
+    if fs::symlink_metadata(projects_dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return None;
+    }
     cache
         .entry(root.clone())
         .or_insert_with(|| {
-            crate::accounts::session_identity::login_identity(
+            let identity = crate::accounts::session_identity::login_identity(
                 crate::accounts::model::Provider::Claude,
                 &root,
                 home,
-            )
+            )?;
+            Some(crate::accounts::endpoint::id_of(
+                crate::accounts::model::Provider::Claude,
+                &identity,
+            ))
         })
         .clone()
 }
@@ -113,9 +161,10 @@ pub(crate) fn adopt_same_login_rate_limits(
     own: &mut ClaudeStatuslinePayload,
 ) {
     let home = ghostex_paths::user_home_dir();
-    let Some(own_login) = payload_login(&own.payload, &home, &mut HashMap::new()) else {
+    let Some(own_login) = payload_account_id(own, &home, &mut HashMap::new()) else {
         return;
     };
+    let mut news = Vec::new();
     let newest = {
         let Ok(mut indexes) = FOLDER_INDEXES.get_or_init(Default::default).lock() else {
             return;
@@ -132,9 +181,25 @@ pub(crate) fn adopt_same_login_rate_limits(
                 &hook_state_directory.join(CLAUDE_STATUSLINE_STATE_DIRECTORY),
                 &home,
             );
+            if crate::accounts::live_usage::accounts_read() {
+                news = take_news(index);
+            }
         }
         index.newest_by_login.get(&own_login).copied()
     };
+    // Not under the lock: keeping a reading writes to the database.
+    for news in news {
+        let [five_hour, seven_day] = news
+            .windows
+            .map(|window| window.map(|reading| (reading.used, reading.resets_at.round() as i64)));
+        crate::accounts::live_usage::terminal_reading(
+            &news.login,
+            five_hour,
+            seven_day,
+            news.read_at.into(),
+            news.leftover,
+        );
+    }
     let Some(newest) = newest else {
         return;
     };
@@ -206,7 +271,7 @@ fn rescan_folder(index: &mut FolderIndex, folder: &Path, home: &Path) {
                     // next rescan read the file again. The time looked up after the read could pair
                     // the old text with the new time and keep it until the session writes again.
                     modified,
-                    login: payload_login(&payload.payload, home, &mut logins),
+                    login: payload_account_id(&payload, home, &mut logins),
                     windows: RATE_LIMIT_WINDOWS.map(|key| window_reading(&payload.payload, key)),
                 }
             }
@@ -230,6 +295,49 @@ fn rescan_folder(index: &mut FolderIndex, folder: &Path, home: &Path) {
     }
     index.files = files;
     index.newest_by_login = newest_by_login;
+}
+
+/// The logins whose readings moved since the last look, and notes them as handed over.
+fn take_news(index: &mut FolderIndex) -> Vec<News> {
+    let mut all = Vec::new();
+    for (login, windows) in &index.newest_by_login {
+        let handed = index.handed.get(login);
+        let moved = (0..windows.len()).any(|slot| {
+            windows[slot].is_some_and(|reading| {
+                handed
+                    .and_then(|handed| handed[slot])
+                    .is_none_or(|known| reading.supersedes(known))
+            })
+        });
+        if !moved {
+            continue;
+        }
+        // The first file that said so: an idle chat writes the same again later.
+        let read_at = index
+            .files
+            .values()
+            .filter(|file| file.login.as_ref() == Some(login))
+            .filter(|file| {
+                (0..windows.len()).any(|slot| {
+                    windows[slot].is_some()
+                        && file.windows[slot] == windows[slot]
+                        && handed.and_then(|handed| handed[slot]) != windows[slot]
+                })
+            })
+            .map(|file| file.modified)
+            .min();
+        all.push(News {
+            login: login.clone(),
+            windows: *windows,
+            read_at: read_at.unwrap_or_else(SystemTime::now),
+            leftover: !index.looked,
+        });
+    }
+    index.looked = true;
+    for news in &all {
+        index.handed.insert(news.login.clone(), news.windows);
+    }
+    all
 }
 
 #[cfg(test)]
@@ -360,5 +468,50 @@ mod tests {
         let window = &selection.claude_status.expect("status")["rateLimits"]["sevenDay"];
         assert_eq!(window["usedPercentage"], json!(26.0));
         assert_eq!(window["resetsAt"], json!(RESET));
+    }
+
+    #[test]
+    fn shared_default_projects_without_account_id_is_discarded_while_explicit_ids_stay_apart() {
+        let base = tempfile::tempdir().unwrap();
+        let home = base.path();
+        let default_claude = home.join(".claude");
+        fs::create_dir_all(default_claude.join("projects/p")).unwrap();
+        fs::write(
+            home.join(".claude.json"),
+            json!({"oauthAccount": {"emailAddress": "one@example.test", "organizationUuid": "org-1"}})
+                .to_string(),
+        )
+        .unwrap();
+        let unattributed = ClaudeStatuslinePayload {
+            payload: json!({
+                "transcript_path": default_claude.join("projects/p/t.jsonl"),
+                "rate_limits": {"seven_day": {"used_percentage": 7.0, "resets_at": RESET}},
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            account_id: None,
+            updated_at: String::new(),
+            modified: None,
+        };
+        // Legacy shared-history transcript under ~/.claude/projects must never be tied to ~/.claude.json.
+        assert_eq!(
+            payload_account_id(&unattributed, home, &mut HashMap::new()),
+            None
+        );
+
+        // Explicit accountId ties each shared-history session strictly to its own account.
+        let account_five = crate::accounts::endpoint::id_of(
+            crate::accounts::model::Provider::Claude,
+            "five@example.test:org-5",
+        );
+        let attributed = ClaudeStatuslinePayload {
+            account_id: Some(account_five.clone()),
+            ..unattributed
+        };
+        assert_eq!(
+            payload_account_id(&attributed, home, &mut HashMap::new()),
+            Some(account_five)
+        );
     }
 }

@@ -96,14 +96,17 @@ struct JumpCandidate<'a> {
     id: &'a str,
     created_at: &'a str,
     deferred_at: Option<&'a str>,
+    counts: bool,
 }
 
 /// gxserver's own order (`read_notification_feed_state`), across computers: undeferred rows
-/// first, newest first; then deferred rows, oldest deferral first. Ties keep the feed order, this
-/// computer first.
+/// first, what blocks before the rest, newest first; then deferred rows, oldest deferral first. Ties
+/// keep the feed order, this computer first.
 fn jump_order(left: &JumpCandidate<'_>, right: &JumpCandidate<'_>) -> Ordering {
     match (left.deferred_at, right.deferred_at) {
-        (None, None) => right.created_at.cmp(left.created_at),
+        (None, None) => {
+            (right.counts.cmp(&left.counts)).then_with(|| right.created_at.cmp(left.created_at))
+        }
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
         (Some(left_at), Some(right_at)) => left_at.cmp(right_at),
@@ -153,6 +156,7 @@ pub fn merged_notification_feed_message(feeds: &[MachineNotificationFeed<'_>]) -
     let mut remote_unseen = 0u64;
     let mut candidates: Vec<JumpCandidate<'_>> = Vec::new();
     let mut offline_names: Vec<&str> = Vec::new();
+    let mut page_answers: Vec<Value> = Vec::new();
     for feed in feeds {
         let Some(message) = feed.message else {
             continue;
@@ -193,6 +197,13 @@ pub fn merged_notification_feed_message(feeds: &[MachineNotificationFeed<'_>]) -
             }
             items.push(row);
         }
+        for notice in message["pageAnswers"].as_array().into_iter().flatten() {
+            let mut notice = notice.clone();
+            if let Some(machine_id) = feed.machine.remote_id() {
+                notice["machineId"] = Value::from(machine_id);
+            }
+            page_answers.push(notice);
+        }
         // A target beyond the rows the daemon listed has nothing to open, as on one computer.
         let next = message
             .get("nextUnreadId")
@@ -211,6 +222,7 @@ pub fn merged_notification_feed_message(feeds: &[MachineNotificationFeed<'_>]) -
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
                 deferred_at: message.get("nextUnreadDeferredAt").and_then(Value::as_str),
+                counts: crate::notification_feed::counts_in_bell(next_row),
             });
         }
     }
@@ -250,6 +262,9 @@ pub fn merged_notification_feed_message(feeds: &[MachineNotificationFeed<'_>]) -
         if let Some(machine_id) = next.machine.remote_id() {
             merged.insert("nextUnreadMachineId".into(), Value::from(machine_id));
         }
+    }
+    if !page_answers.is_empty() {
+        merged.insert("pageAnswers".into(), Value::Array(page_answers));
     }
     if let Some(notice) = offline_notice(&offline_names) {
         merged.insert("offlineNotice".into(), Value::from(notice));

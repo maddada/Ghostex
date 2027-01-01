@@ -38,7 +38,7 @@ impl RunningHelper {
         let Some(code) = notice(now) else { return };
         let name = crate::connected_computers::this_computer_name();
         let rows = ghostex_gx_protocol::remote_screen::macos_privacy_names(
-            crate::remote_screen::gate::macos_major(),
+            crate::remote_screen::gate::macos_version(),
         );
         let (title, pane) = if now.screen_recording {
             (
@@ -50,8 +50,8 @@ impl RunningHelper {
         };
         self.problems.insert(0, Problem {
             code, blocking: false, title,
-            steps: format!("On {name}, drag GhostexScreen into {pane}. Reopen the guide in Ghostex Settings > Devices > Remote screen. This screen resumes automatically."),
-            details: String::new()
+            steps: format!("On {name}, drag GhostexScreen into {pane}. Reopen the guide in Ghostex there: Settings > System > Permissions, Allow beside Remote screen. This screen resumes automatically."),
+            details: String::new(), tries: Vec::new(), picture_format: None,
         });
     }
 }
@@ -254,6 +254,7 @@ mod tests {
             agent_last_used: None,
             preserve_session_state: false,
             clipboard_setting: None,
+            shares_clipboard: true,
             file_transfers_enabled: true,
             sound_enabled: true,
             mic_enabled: false,
@@ -329,6 +330,7 @@ http.server.HTTPServer(('127.0.0.1',port),type('Health',(http.server.BaseHTTPReq
                 file_transfers: false,
                 sound: false,
                 clipboard_setting: Some(false),
+                shares_clipboard: true,
                 mic: false,
                 idle_timeout: Duration::from_secs(90),
                 display: None,
@@ -435,6 +437,7 @@ http.server.HTTPServer(('127.0.0.1',port),type('Health',(http.server.BaseHTTPReq
                 file_transfers: false,
                 sound: false,
                 clipboard_setting: Some(false),
+                shares_clipboard: true,
                 mic: false,
                 idle_timeout: Duration::from_secs(90),
                 display: None,

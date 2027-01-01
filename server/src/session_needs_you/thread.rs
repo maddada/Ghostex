@@ -325,20 +325,73 @@ pub(crate) fn thread_ask_of(
     })
 }
 
+/// A message [`tell`] put in line.
+pub(super) struct Told {
+    /// It opened a closed thread again.
+    pub reopened: bool,
+    /// Its queue row.
+    pub prompt_id: String,
+}
+
+/// Sends `message` to the chat of `key`, which it wakes. The user's own words (`from_user`) reach
+/// an agent in the middle of its turn; anyone else's wait for the end of it. `note` runs in the
+/// same transaction as the queue row (its id), so both are there after a restart or neither is.
+pub(super) fn tell(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+    message: &str,
+    from_user: bool,
+    note: impl FnOnce(&Connection, &str) -> Result<(), DomainStateError>,
+) -> Result<Told, DomainStateError> {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let reopen_plan = crate::coordinators::prepare_reopen(db, repository, key, now_ms, |_| true)
+        .ok()
+        .flatten();
+    // CDXC:Coordinators 2026-12-24 WHY: a closed session's queued rows wait until someone opens it
+    // (scheduler.rs `not_running_head`), so the answer to a worker that closed would never arrive.
+    // Held as a startup send, it wakes the session.
+    let wakes = repository
+        .get_session(&key.0, &key.1)?
+        .is_some_and(|session| {
+            crate::presentation::effective_lifecycle_state(&session) != "running"
+        });
+    let row = crate::session_chat_queue::with_write_tx(db, |db| {
+        use crate::session_chat_queue::{enqueue_answer, enqueue_session_chat_prompt};
+        let row = if from_user {
+            enqueue_answer(db, &key.0, &key.1, message)?
+        } else {
+            enqueue_session_chat_prompt(db, &key.0, &key.1, message, wakes)?
+        };
+        note(db, &row.id)?;
+        Ok(row)
+    })?;
+    let reopened = reopen_plan.is_some_and(|plan| {
+        crate::coordinators::apply_reopen(db, repository, &plan, Some((message, None, now_ms)))
+            .unwrap_or(false)
+    });
+    Ok(Told {
+        reopened,
+        prompt_id: row.id,
+    })
+}
+
 /// After the answer request went through: routes the user's answer directly to the worker thread
 /// that asked (`"Q61: Done"`) without waking its coordinator, reopening the thread when it was
 /// already resolved (matching Live page answers in `visual_pages/delivery.rs`), and recording a
 /// passive digest note and echo-suppression token on the coordinator. A dismiss (`cancel`) stays
 /// silent for both coordinator and worker thread (`session_chat_dismissed::record`) without
 /// reopening it. Returns `Some((thread_key, reopened))` when the answer was forwarded to a
-/// deliverable worker thread (GitHub #1499, Q1064 `reopen-and-keep-open`).
+/// deliverable worker thread (GitHub #1499, Q1064 `reopen-and-keep-open`). `from_user` is false for
+/// an answer an agent or Ghostex itself recorded.
 pub(crate) fn forward_answer(
     db: &Connection,
     repository: &crate::domain::DomainRepository<'_>,
     ask: &ThreadAsk,
     params: &Map<String, Value>,
+    from_user: bool,
 ) -> Option<(SessionKey, bool)> {
-    let record = crate::coordinators::read_thread(db, &ask.thread.0, &ask.thread.1)
+    crate::coordinators::read_thread(db, &ask.thread.0, &ask.thread.1)
         .ok()
         .flatten()?;
     // A deleted session or cleaned-up worktree cannot take messages; fall back to the coordinator
@@ -366,27 +419,13 @@ pub(crate) fn forward_answer(
     if answer.is_empty() {
         return None;
     }
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let reopen_plan = if record.is_resolved() {
-        crate::coordinators::prepare_reopen(db, repository, &ask.thread, now_ms, |_| true)
-            .ok()
-            .flatten()
-    } else {
-        None
-    };
+    let answer = &ghostex_gx_protocol::answer_with_note(answer, text("note"));
     let message = format!("{}: {answer}", ask.tag);
-    crate::session_chat_queue::enqueue_session_chat_prompt(
-        db,
-        &ask.thread.0,
-        &ask.thread.1,
-        &message,
-        false,
-    )
+    let told = tell(db, repository, &ask.thread, &message, from_user, |_, _| {
+        Ok(())
+    })
     .ok()?;
-    let reopened = reopen_plan.is_some_and(|plan| {
-        crate::coordinators::apply_reopen(db, repository, &plan, Some((&message, None, now_ms)))
-            .unwrap_or(false)
-    });
+    let reopened = told.reopened;
     crate::coordinators::record_forwarded_ask_echo(
         &ask.coordinator,
         &ask.item_ref,
@@ -403,4 +442,86 @@ pub(crate) fn forward_answer(
         ),
     );
     Some((ask.thread.clone(), reopened))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answering_a_closed_worker_opens_and_wakes_it() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::storage::run_gxserver_migrations(&mut db).unwrap();
+        let repository = DomainRepository::new(&db, "S1t");
+        let project = repository
+            .create_project(
+                json!({ "name": "Shop", "path": std::env::temp_dir() })
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap()["projectId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let session = || {
+            repository
+                .create_session(
+                    json!({ "agentId": "claude", "kind": "agent", "projectId": project, "title": "Coat photos" })
+                        .as_object()
+                        .unwrap(),
+                    false,
+                )
+                .unwrap()["sessionId"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let (coordinator, worker) = (session(), session());
+        db.execute(
+            "INSERT INTO coordinators (projectId, sessionId, createdAt, updatedAt) VALUES (?1, ?2, 'x', 'x')",
+            [&project, &coordinator],
+        )
+        .unwrap();
+        crate::coordinators::link_thread(&db, &project, &worker, &project, &coordinator, "task")
+            .unwrap();
+        crate::coordinators::set_thread_resolved(&db, &project, &worker, true).unwrap();
+        let coordinator = (project.clone(), coordinator);
+        let thread = crate::coordinators::read_thread(&db, &project, &worker)
+            .unwrap()
+            .unwrap();
+        let new = NewItem {
+            title: "Are the three coat photos sharp enough?".to_string(),
+            detail: "The blue one was taken in low light.".to_string(),
+            answers: vec!["Yes, keep them".to_string(), "Take new ones".to_string()],
+            ..NewItem::default()
+        };
+        let added = add_for_thread(&db, &repository, &thread, new.checked().unwrap()).unwrap();
+        let tag = added["tag"].as_str().unwrap().to_string();
+        db.execute(
+            "UPDATE sessions SET lifecycleState = 'stopped' WHERE sessionId = ?1",
+            [&worker],
+        )
+        .unwrap();
+
+        let item = list_work_items(&db, &coordinator)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.asks.iter().any(|ask| ask.tag == tag && ask.is_open()))
+            .expect("the question is open on a line of work");
+        let params = json!({
+            "op": "answer", "projectId": coordinator.0, "sessionId": coordinator.1,
+            "item": item.reference(), "ask": tag, "answer": "Yes, keep them",
+        });
+        let params = params.as_object().unwrap();
+        let ask = thread_ask_of(&db, "/api/coordinatorWork", params).expect("the worker's own");
+        let forwarded = forward_answer(&db, &repository, &ask, params, true);
+
+        assert_eq!(forwarded, Some(((project.clone(), worker.clone()), true)));
+        let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+            &db, &project, &worker,
+        );
+        let head = queue.deliverable_head().expect("the answer waits for it");
+        assert_eq!(head.text, format!("{tag}: Yes, keep them"));
+        assert!(head.startup_send, "it wakes a closed session");
+    }
 }

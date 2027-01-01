@@ -107,12 +107,53 @@ struct RemoteClient {
     restart_due_at: Option<Instant>,
 }
 
+/// Wake signal from any connected remote machine's `GxClient` thread into the single per-window
+/// remote pump task.
+enum RemoteWake {
+    Output,
+    ThreadEnded { machine_id: String, generation: u64 },
+}
+
+/// Lives inside each remote client's `wake` closure so thread exit reports `ThreadEnded` on drop,
+/// even when the client died without producing a final output.
+struct RemoteWakeGuard {
+    tx: mpsc::UnboundedSender<RemoteWake>,
+    machine_id: String,
+    generation: u64,
+}
+
+impl Drop for RemoteWakeGuard {
+    fn drop(&mut self) {
+        let _ = self.tx.unbounded_send(RemoteWake::ThreadEnded {
+            machine_id: std::mem::take(&mut self.machine_id),
+            generation: self.generation,
+        });
+    }
+}
+
+/// Coalesces all queued remote wake messages without dropping any `ThreadEnded` signal.
+fn drain_remote_wakes(
+    wakes: &mut mpsc::UnboundedReceiver<RemoteWake>,
+    ended: &mut Vec<(String, u64)>,
+) {
+    while let Ok(wake) = wakes.try_recv() {
+        if let RemoteWake::ThreadEnded {
+            machine_id,
+            generation,
+        } = wake
+        {
+            ended.push((machine_id, generation));
+        }
+    }
+}
+
 /// Accumulated remote pump changes waiting for one coalesced sidebar/HUD flush.
 #[derive(Default)]
 struct PendingRemoteFlush {
     sidebar_needed: bool,
     tab_lists_changed: bool,
     focus_changed: bool,
+    urgent: bool,
     changed_machines: std::collections::BTreeSet<String>,
 }
 
@@ -157,6 +198,8 @@ pub(crate) struct RemoteClients {
     /// The computers whose icon has been asked for since their client started (this computer's
     /// once a run).
     pub(super) icons_asked: std::collections::BTreeSet<String>,
+    /// When every computer's icon was last asked for (computer_icons.rs).
+    pub(super) icons_read_at: Option<std::time::Instant>,
     /// Machines whose last-seen copy has been asked for in this run, whatever the answer was. A
     /// second ask would open the database again per reconcile for a machine that has no stored
     /// copy, which is most of them, and the answer cannot change: only the machine connecting
@@ -165,6 +208,8 @@ pub(crate) struct RemoteClients {
     pending_flush: PendingRemoteFlush,
     last_flush_at: Option<Instant>,
     flush_scheduled: bool,
+    wake_sender: Option<mpsc::UnboundedSender<RemoteWake>>,
+    pump_cursor: usize,
     pub(super) counters: RemoteClientCounters,
 }
 
@@ -185,6 +230,11 @@ impl RemoteClients {
     /// read its settings.
     pub(crate) fn tabs(&self) -> &[MachineTabInput] {
         &self.tabs
+    }
+
+    /// The computers this app is or was connected to in this run.
+    pub(super) fn machine_ids(&self) -> impl Iterator<Item = &String> {
+        self.clients.keys()
     }
 
     pub(super) fn client(&self, machine_id: &str) -> Option<&GxClient> {
@@ -281,6 +331,7 @@ impl GxStoreHost {
         // sidebar and HUD.
         let mut sidebar_changes = output.changes.clone();
         sidebar_changes.side_state.extension_panels = false;
+        sidebar_changes.side_state.installed_extensions = false;
         sidebar_changes.side_state.chat_extensions = false;
         let sidebar_changed = !sidebar_changes.is_empty();
         if sidebar_changed {
@@ -295,7 +346,7 @@ impl GxStoreHost {
             .core
             .presentation()
             .loaded(&machine)
-            .filter(|loaded| !loaded.last_seen)
+            .filter(|loaded| !loaded.last_seen && !loaded.from_read)
             && let Some(held) = self.remote.held_revision(machine_id)
         {
             held.store(loaded.revision, Ordering::Release);
@@ -386,6 +437,7 @@ impl GhostexGpuiApp {
             return;
         }
         self.gx_store.remote.tabs_read_at = Some(Instant::now());
+        self.leave_links_of_connected_computers();
         // One settings read per reconcile: the order is what the tabs are drawn in and the map is
         // what every membership test below asks. The revision says whether the file has been read
         // at all, which is what the machine-tab correction below is gated on.
@@ -395,6 +447,8 @@ impl GhostexGpuiApp {
                 .remote
                 .links
                 .iter()
+                // A saved computer has its own tab, also while it is reached over its link.
+                .filter(|(id, _)| super::linked::link_only(id).is_some())
                 .map(|(id, row)| (id.clone(), row.name.clone())),
         );
         let enabled: BTreeMap<&str, &str> = ordered
@@ -450,6 +504,14 @@ impl GhostexGpuiApp {
                 }
                 None => {
                     self.gx_store.remote.clients.remove(&machine_id);
+                    // Flush on disconnect and on disable (a disabled computer stays saved in
+                    // Settings and keeps its last-seen copy); skip only for removed computers so
+                    // we do not race with `remote_last_seen_prune.rs`.
+                    if enabled.contains_key(machine_id.as_str())
+                        || remote_machine_is_saved(&machine_id)
+                    {
+                        self.gx_store_flush_machine_last_seen(&machine_id, cx);
+                    }
                 }
             }
         }
@@ -487,13 +549,12 @@ impl GhostexGpuiApp {
         // only for one the store holds nothing for: a machine whose client is running holds
         // something newer than any stored copy.
         for machine_id in enabled.keys() {
-            if connected.contains_key(*machine_id)
-                || self.gx_store.remote.links.contains_key(*machine_id)
-            {
+            if connected.contains_key(*machine_id) || super::linked::server(machine_id).is_some() {
                 continue;
             }
             self.gx_store_seed_last_seen_machine(machine_id, cx);
         }
+        let mut came = false;
         for (machine_id, (port, token)) in &connected {
             let running = self
                 .gx_store
@@ -514,6 +575,10 @@ impl GhostexGpuiApp {
                 continue;
             }
             self.start_gx_store_remote_client(machine_id, *port, token, cx);
+            came = true;
+        }
+        if came {
+            self.finish_coordinator_moves(cx);
         }
 
         let tabs = self.remote_machine_tabs(&ordered);
@@ -539,7 +604,7 @@ impl GhostexGpuiApp {
             crate::app::gx_chat::session_directory::set_computer_icons(
                 marks
                     .iter()
-                    .map(|(machine, mark)| (machine.clone(), mark.asset))
+                    .map(|(machine, mark)| (machine.clone(), (mark.icon, mark.name.clone())))
                     .collect(),
             );
             self.gx_store.remote.marks = marks;
@@ -637,6 +702,7 @@ impl GhostexGpuiApp {
             self.gx_store.diagnostics.remote_last_seen_failed("parse");
             return;
         };
+        self.gx_store_note_seeded_last_seen(machine_id, &raw);
         let machine = MachineId::Remote(machine_id.to_string());
         let bytes = raw.len();
         let output = self
@@ -810,6 +876,61 @@ impl GhostexGpuiApp {
         tabs
     }
 
+    /// Starts the single coalesced wake loop shared by all connected remote clients in this
+    /// window so N remote computers never queue N back-to-back pump tasks in one event-loop turn.
+    fn ensure_gx_store_remote_wake_task(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) -> mpsc::UnboundedSender<RemoteWake> {
+        if let Some(sender) = &self.gx_store.remote.wake_sender {
+            return sender.clone();
+        }
+        let (sender, mut wakes) = mpsc::unbounded::<RemoteWake>();
+        self.gx_store.remote.wake_sender = Some(sender.clone());
+        cx.spawn(async move |this, cx| {
+            let mut pending_ended: Vec<(String, u64)> = Vec::new();
+            let mut more_work = false;
+            loop {
+                if !more_work && pending_ended.is_empty() {
+                    let Some(first) = wakes.next().await else {
+                        return;
+                    };
+                    if let RemoteWake::ThreadEnded {
+                        machine_id,
+                        generation,
+                    } = first
+                    {
+                        pending_ended.push((machine_id, generation));
+                    }
+                }
+                if pending_ended.is_empty() {
+                    super::drag_rest::drag_rests(&this, super::drag_rest::LONGEST, cx).await;
+                }
+                super::pump_yield::wait_for_turn(cx).await;
+                drain_remote_wakes(&mut wakes, &mut pending_ended);
+                let ended = std::mem::take(&mut pending_ended);
+                let started = Instant::now();
+                let next = this.update(cx, |this, cx| {
+                    let more = this.gx_store_pump_all_remote_budgeted(
+                        Some(super::pump_yield::PUMP_TURN_BUDGET),
+                        cx,
+                    );
+                    for (machine_id, generation) in ended {
+                        this.gx_store_remote_thread_ended(&machine_id, generation, cx);
+                    }
+                    more
+                });
+                super::pump_yield::finish_turn(started.elapsed(), cx);
+                match next {
+                    Ok(more) => more_work = more,
+                    Err(_) => return,
+                }
+            }
+        })
+        .detach();
+        sender
+    }
+
     /// The one start path for a remote machine's client.
     fn start_gx_store_remote_client(
         &mut self,
@@ -842,7 +963,8 @@ impl GhostexGpuiApp {
             .clients
             .get_mut(machine_id)
             .expect("inserted above");
-        // Dropping the client stops its thread; its wake channel closes and ends the old pump.
+        // Dropping the client stops its thread; its wake guard reports ThreadEnded for the old
+        // generation, which `gx_store_remote_thread_ended` ignores once replaced.
         entry.client = None;
         entry.port = port;
         entry.token = token.to_string();
@@ -865,11 +987,16 @@ impl GhostexGpuiApp {
                 .core
                 .presentation()
                 .loaded(&MachineId::Remote(machine_id.to_string()))
-                .filter(|loaded| !loaded.last_seen)
+                .filter(|loaded| !loaded.last_seen && !loaded.from_read)
                 .map_or(0, |loaded| loaded.revision),
             Ordering::Release,
         );
-        let (wake, mut wakes) = mpsc::unbounded::<()>();
+        let wake_tx = self.ensure_gx_store_remote_wake_task(cx);
+        let wake_guard = RemoteWakeGuard {
+            tx: wake_tx,
+            machine_id: machine_id.to_string(),
+            generation,
+        };
         let client = GxClient::start(
             GxClientConfig {
                 machine: MachineId::Remote(machine_id.to_string()),
@@ -882,7 +1009,7 @@ impl GhostexGpuiApp {
                 renderer_commands: false,
             },
             move || {
-                let _ = wake.unbounded_send(());
+                let _ = wake_guard.tx.unbounded_send(RemoteWake::Output);
             },
         );
         match client {
@@ -906,36 +1033,24 @@ impl GhostexGpuiApp {
                     delay,
                     cx,
                 );
-                return;
             }
         }
-        let owner = machine_id.to_string();
-        cx.spawn(async move |this, cx| {
-            while wakes.next().await.is_some() {
-                // Drain duplicate wake tokens queued before this turn so we enter the main-thread
-                // entity update once per wake burst.
-                while wakes.try_recv().is_ok() {}
-                let alive = this.update(cx, |this, cx| {
-                    this.gx_store_pump_all_remote(cx);
-                });
-                if alive.is_err() {
-                    return;
-                }
-            }
-            // The wake closure lives on the client thread and is dropped with it, so the stream
-            // ending is the signal that the thread is gone. Unlike the channel check in the pump
-            // it cannot be missed: it arrives even when the thread died without a last output.
-            let _ = this.update(cx, |this, cx| {
-                this.gx_store_remote_thread_ended(&owner, generation, cx);
-            });
-        })
-        .detach();
     }
 
-    /// Drains all active remote clients in one pass before running a single coalesced sidebar and
-    /// HUD flush. Leading updates after a quiet period flush immediately (0 ms latency); rapid
-    /// bursts of non-urgent remote deltas accumulate in `core` and flush once on a trailing timer.
-    fn gx_store_pump_all_remote(&mut self, cx: &mut gpui::Context<Self>) {
+    /// Drains all active remote clients synchronously (used before a drag drop so order is exact).
+    pub(super) fn gx_store_pump_all_remote(&mut self, cx: &mut gpui::Context<Self>) {
+        self.gx_store_pump_all_remote_budgeted(None, cx);
+    }
+
+    /// Drains active remote clients before running a single coalesced sidebar and HUD flush. When
+    /// `budget` is set and a pass exceeds it with more remote machines still unchecked (or after a
+    /// heavy urgent snapshot), pauses and returns `true` so the wake loop yields for a window draw
+    /// before continuing in round-robin order.
+    fn gx_store_pump_all_remote_budgeted(
+        &mut self,
+        budget: Option<Duration>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
         let active: Vec<(String, u64)> = self
             .gx_store
             .remote
@@ -944,40 +1059,85 @@ impl GhostexGpuiApp {
             .filter(|(_, remote)| remote.client.is_some())
             .map(|(machine_id, remote)| (machine_id.clone(), remote.generation))
             .collect();
+        let started = Instant::now();
+        // If the previous turn finished a pass and yielded specifically to run an urgent flush,
+        // flush first so continuous remote traffic cannot defer the sidebar rebuild indefinitely.
+        if budget.is_some()
+            && self.gx_store.remote.pump_cursor == 0
+            && self.gx_store.remote.pending_flush.urgent
+            && !self.gx_store.remote.pending_flush.is_empty()
+        {
+            self.gx_store_flush_remote_updates(cx);
+            if budget.is_some_and(|limit| started.elapsed() >= limit) {
+                return true;
+            }
+        }
         let mut ended: Vec<(String, u64)> = Vec::new();
         let mut urgent = false;
         let mut chat_extensions_changed = false;
-        for (machine_id, generation) in active {
-            let outcome = self.gx_store.pump_remote(&machine_id);
-            if outcome.thread_ended {
-                ended.push((machine_id.clone(), generation));
+        let mut more_work = false;
+        let count = active.len();
+        if count > 0 {
+            let start_index = self.gx_store.remote.pump_cursor % count;
+            let mut worked_any = false;
+            for offset in 0..count {
+                let index = (start_index + offset) % count;
+                let (machine_id, generation) = &active[index];
+                let outcome = self.gx_store.pump_remote(machine_id);
+                if outcome.thread_ended {
+                    ended.push((machine_id.clone(), *generation));
+                }
+                chat_extensions_changed |= outcome.chat_extensions_changed;
+                if outcome.any_changed {
+                    worked_any = true;
+                    let pending = &mut self.gx_store.remote.pending_flush;
+                    pending.sidebar_needed |= outcome.sidebar_changed;
+                    pending.tab_lists_changed |= outcome.tab_lists_changed;
+                    pending.focus_changed |= outcome.focus_changed;
+                    pending.changed_machines.insert(machine_id.clone());
+                    urgent |= outcome.urgent;
+                }
+                if worked_any
+                    && offset + 1 < count
+                    && budget.is_some_and(|limit| started.elapsed() >= limit)
+                {
+                    self.gx_store.remote.pump_cursor = (index + 1) % count;
+                    more_work = true;
+                    break;
+                }
             }
-            chat_extensions_changed |= outcome.chat_extensions_changed;
-            if outcome.any_changed {
-                let pending = &mut self.gx_store.remote.pending_flush;
-                pending.sidebar_needed |= outcome.sidebar_changed;
-                pending.tab_lists_changed |= outcome.tab_lists_changed;
-                pending.focus_changed |= outcome.focus_changed;
-                pending.changed_machines.insert(machine_id);
-                urgent |= outcome.urgent;
+            if !more_work {
+                self.gx_store.remote.pump_cursor = 0;
             }
         }
         if chat_extensions_changed {
             crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
         }
         if !self.gx_store.remote.pending_flush.is_empty() {
-            let immediate = urgent
-                || !ended.is_empty()
-                || self.gx_store.focus_publish.unplaced.is_some()
-                || self.gx_store.local_focus.drawn_focus
-                    == super::local_focus::DrawnFocus::Unplaced
-                || self
-                    .gx_store
-                    .remote
-                    .last_flush_at
-                    .is_none_or(|at| at.elapsed() >= REMOTE_PUMP_COALESCE_WINDOW);
+            let budget_spent = budget.is_some_and(|limit| started.elapsed() >= limit);
+            let flush_urgent = urgent || self.gx_store.remote.pending_flush.urgent;
+            let immediate = !more_work
+                && !budget_spent
+                && (flush_urgent
+                    || !ended.is_empty()
+                    || self.gx_store.focus_publish.unplaced.is_some()
+                    || self.gx_store.local_focus.drawn_focus
+                        == super::local_focus::DrawnFocus::Unplaced
+                    || self
+                        .gx_store
+                        .remote
+                        .last_flush_at
+                        .is_none_or(|at| at.elapsed() >= REMOTE_PUMP_COALESCE_WINDOW));
             if immediate {
                 self.gx_store_flush_remote_updates(cx);
+            } else if more_work {
+                self.gx_store.remote.pending_flush.urgent = flush_urgent;
+                self.gx_store_schedule_remote_flush(cx);
+            } else if budget_spent && (flush_urgent || !ended.is_empty()) {
+                // One heavy snapshot already exceeded the turn budget: yield a frame before the
+                // sidebar rebuild flush so decode and rebuild do not stack into one stall.
+                self.gx_store.remote.pending_flush.urgent = true;
+                more_work = true;
             } else {
                 self.gx_store_schedule_remote_flush(cx);
             }
@@ -985,6 +1145,7 @@ impl GhostexGpuiApp {
         for (machine_id, generation) in ended {
             self.gx_store_remote_thread_ended(&machine_id, generation, cx);
         }
+        more_work
     }
 
     fn gx_store_schedule_remote_flush(&mut self, cx: &mut gpui::Context<Self>) {
@@ -1001,15 +1162,18 @@ impl GhostexGpuiApp {
         self.gx_store.remote.flush_scheduled = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
+            super::pump_yield::wait_for_turn(cx).await;
+            let started = Instant::now();
             let _ = this.update(cx, |this, cx| {
                 this.gx_store.remote.flush_scheduled = false;
                 this.gx_store_flush_remote_updates(cx);
             });
+            super::pump_yield::finish_turn(started.elapsed(), cx);
         })
         .detach();
     }
 
-    fn gx_store_flush_remote_updates(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn gx_store_flush_remote_updates(&mut self, cx: &mut gpui::Context<Self>) {
         let pending = std::mem::take(&mut self.gx_store.remote.pending_flush);
         if pending.is_empty() {
             return;
@@ -1025,7 +1189,7 @@ impl GhostexGpuiApp {
             cx.notify();
         }
         if pending.sidebar_needed {
-            self.gx_store_update_sidebar_list(cx);
+            self.gx_store_update_sidebar_list_after_drag(cx);
         }
         for machine_id in pending.changed_machines {
             // The rows this machine's tab draws are also the copy the NEXT run seeds from while it
@@ -1188,6 +1352,22 @@ pub(crate) fn enabled_remote_machines() -> (Vec<(String, String)>, u64) {
     (machines, settings.revision())
 }
 
+/// Whether `machine_id` is still listed in `settings.remoteMachines`, including disabled entries
+/// (which keep their last-seen copy in `remote_last_seen_prune.rs`).
+fn remote_machine_is_saved(machine_id: &str) -> bool {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    settings
+        .object()
+        .get("remoteMachines")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|machines| {
+            machines
+                .iter()
+                .filter_map(gpui_remote_machine_id_from_value)
+                .any(|id| id == machine_id)
+        })
+}
+
 /// Two computers that go by the same name are told apart wherever their tabs' names show (Clone
 /// on…, the Unified filter, the sessions' computer, the chat): the computer you're on keeps its
 /// name, every other one sharing it adds its address from Settings > Devices, else the start of its
@@ -1231,5 +1411,37 @@ fn tell_apart_same_names(tabs: &mut [MachineTabInput]) {
             .or_else(|| super::linked::server(&tab.machine_id).map(str::to_owned))
             .unwrap_or_else(|| tab.machine_id.chars().take(4).collect::<String>());
         tab.label = format!("{} · {tag}", tab.label.trim());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drain_remote_wakes_coalesces_outputs_and_preserves_every_thread_exit() {
+        let (tx, mut rx) = mpsc::unbounded::<RemoteWake>();
+        let guard_a = RemoteWakeGuard {
+            tx: tx.clone(),
+            machine_id: "remote-a".to_string(),
+            generation: 1,
+        };
+        let guard_b = RemoteWakeGuard {
+            tx: tx.clone(),
+            machine_id: "remote-b".to_string(),
+            generation: 2,
+        };
+        let _ = tx.unbounded_send(RemoteWake::Output);
+        let _ = tx.unbounded_send(RemoteWake::Output);
+        drop(guard_a);
+        let _ = tx.unbounded_send(RemoteWake::Output);
+        drop(guard_b);
+
+        let mut ended = Vec::new();
+        drain_remote_wakes(&mut rx, &mut ended);
+        assert_eq!(
+            ended,
+            vec![("remote-a".to_string(), 1), ("remote-b".to_string(), 2)]
+        );
     }
 }

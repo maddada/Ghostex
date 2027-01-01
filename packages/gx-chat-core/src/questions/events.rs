@@ -37,7 +37,7 @@ pub fn rpc_settled(
     request_id: u64,
     outcome: &RpcOutcome,
 ) -> Option<Vec<Effect>> {
-    if let Some(effects) = crate::questions::forms::rpc_settled(state, request_id, outcome) {
+    if let Some(effects) = row_settled(state, request_id, outcome) {
         return Some(effects);
     }
     if let Some(effects) = crate::questions::sign_in::rpc_settled(state, request_id, outcome) {
@@ -49,9 +49,6 @@ pub fn rpc_settled(
     if let Some(effects) = crate::questions::page_import::rpc_settled(state, request_id, outcome) {
         return Some(effects);
     }
-    if let Some(effects) = crate::questions::later::rpc_settled(state, request_id, outcome) {
-        return Some(effects);
-    }
     if let Some(effects) = crate::questions::resource_modal::rpc_settled(state, request_id, outcome)
     {
         return Some(effects);
@@ -59,6 +56,37 @@ pub fn rpc_settled(
     if let Some(effects) =
         crate::questions::recorded_answers::rpc_settled(state, request_id, outcome)
     {
+        return Some(effects);
+    }
+    if state.questions.cancel_request == Some(request_id) {
+        state.questions.cancel_request = None;
+        if let RpcOutcome::Err { message, code, .. } = outcome {
+            state.core.fail(message.clone(), code.clone());
+        }
+        return Some(Vec::new());
+    }
+    if state
+        .questions
+        .async_questions
+        .submit
+        .as_ref()
+        .is_some_and(|submit| submit.request_id == request_id)
+    {
+        return Some(async_settled(state, outcome));
+    }
+    None
+}
+
+/// [`rpc_settled`] for the calls a row of the Inbox makes (`crate::questions::row_actions`).
+pub(super) fn row_settled(
+    state: &mut ChatState,
+    request_id: u64,
+    outcome: &RpcOutcome,
+) -> Option<Vec<Effect>> {
+    if let Some(effects) = crate::questions::forms::rpc_settled(state, request_id, outcome) {
+        return Some(effects);
+    }
+    if let Some(effects) = crate::questions::later::rpc_settled(state, request_id, outcome) {
         return Some(effects);
     }
     if state
@@ -103,22 +131,6 @@ pub fn rpc_settled(
         state.core.publish_after(&effects);
         return Some(effects);
     }
-    if state.questions.cancel_request == Some(request_id) {
-        state.questions.cancel_request = None;
-        if let RpcOutcome::Err { message, code, .. } = outcome {
-            state.core.fail(message.clone(), code.clone());
-        }
-        return Some(Vec::new());
-    }
-    if state
-        .questions
-        .async_questions
-        .submit
-        .as_ref()
-        .is_some_and(|submit| submit.request_id == request_id)
-    {
-        return Some(async_settled(state, outcome));
-    }
     None
 }
 
@@ -126,7 +138,10 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
     let Some(mut request) = state.questions.answer_request.take() else {
         return Vec::new();
     };
-    if crate::questions::unreachable_retry::Retry::wait_out(&mut request.retry, outcome) {
+    // "Stop asking" is not sent again by itself: the user presses it again when no answer came.
+    if request.answer_kind != crate::questions::actions::STOP_ASKING
+        && crate::questions::unreachable_retry::Retry::wait_out(&mut request.retry, outcome)
+    {
         // gxserver never answered: the card comes back, held, saying it is reconnecting, and the
         // answer goes again once gxserver is back (`unreachable_retry`). Its later success hides it.
         if let Some((key, tool_use_id)) = request.restore_dismissed.take() {
@@ -140,6 +155,13 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
         refresh_gates(state);
         return Vec::new();
     }
+    let mut told = outcome.clone();
+    if let RpcOutcome::Err { message, .. } = &mut told {
+        if request.params["everyChat"] == true {
+            *message = crate::questions::approval_why::failed_everywhere(message);
+        }
+    }
+    let outcome = &told;
     let notice = TerminalNotice::parse(state.session.terminal_notice.as_ref());
     let mut effects = Vec::new();
     match outcome {
@@ -151,6 +173,20 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
                 if let Some(card) = state.session.terminal_notice.as_mut() {
                     crate::questions::notice_checkboxes::compact_saved(card, &request.params);
                 }
+            }
+        }
+        RpcOutcome::Ok { result, .. }
+            if request.answer_kind == crate::questions::actions::STOP_ASKING =>
+        {
+            // The request was allowed, but the chat still asks, or stops only later: say so.
+            if let Some(toast) = crate::questions::approval_why::still_asks(result) {
+                // "Saved, it stops once its agent is ready" is told too, but keeps the label.
+                let stops = result["stopped"] == true;
+                if let Some(pending) = state.questions.pending_approval.as_mut().filter(|_| !stops)
+                {
+                    pending.label = "Allow".to_string();
+                }
+                effects.push(toast);
             }
         }
         RpcOutcome::Ok { .. } => {
@@ -177,6 +213,22 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
             if let Some(content_key) = request.content_key.as_deref() {
                 effects.push(clear_card_drafts(state, content_key));
             }
+        }
+        RpcOutcome::Err { message, .. }
+            if matches!(request.answer_kind.as_str(), "approval" | "terminalChoice")
+                && ghostex_gx_protocol::over_approval::is_over(message) =>
+        {
+            // The approval was answered elsewhere: its card has nothing left to ask, so it stays
+            // away, and the words say how it ended.
+            if request.restore_dismissed.is_none() {
+                state.questions.dismissed_prompt = request.prompt_key.clone();
+                state.questions.dismissed_tool_use_id = None;
+            }
+            state.core.claim_refusal();
+            effects.push(Effect::Toast {
+                level: "info".to_string(),
+                message: message.clone(),
+            });
         }
         RpcOutcome::Err {
             message,
@@ -239,6 +291,7 @@ fn async_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
         RpcOutcome::Err { message, .. } => {
             async_controller::submit_failed(
                 &mut state.questions.async_questions,
+                &submit.key,
                 Some(message.as_str()),
                 submit.skip,
             );

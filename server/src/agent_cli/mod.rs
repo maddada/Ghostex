@@ -1,3 +1,4 @@
+pub(crate) mod answers;
 pub(crate) mod catalog;
 pub(crate) mod endpoint;
 pub(crate) mod latest;

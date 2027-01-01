@@ -2,16 +2,15 @@
 //! Account switching can take several seconds without changing the transcript. Publish durable progress through the existing chat state stream so every open chat sees the actual restart stages, including failures and reconnects.
 //! SEE-ALSO: session_chat_queue.rs (read/frame carriage), accounts/restart.rs, accounts/continuation.rs, packages/core-ui/accounts/account-switch-card.tsx.
 
-use crate::{domain::DomainRepository, server::AppState, storage::open_gxserver_database};
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::{
+    domain::{repository::kept_session::json_setting, DomainRepository},
+    server::AppState,
+    storage::open_gxserver_database,
+};
 use serde_json::{json, Map, Value};
 
-pub(crate) fn read(db: &Connection, project: &str, session: &str) -> Option<Value> {
-    let text: Option<String> = db.query_row(
-        "SELECT json_extract(runtimeSettingsJson, '$.accountSwitch') FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-        params![project, session], |row| row.get(0),
-    ).optional().ok().flatten().flatten();
-    text.and_then(|text| serde_json::from_str(&text).ok())
+pub(crate) fn read(runtime: &Value) -> Option<Value> {
+    json_setting(runtime, "accountSwitch")
 }
 
 pub(crate) fn set_phase(runtime: &mut Map<String, Value>, phase: &str, reason: Option<&str>) {
@@ -79,7 +78,25 @@ pub(crate) fn fail(state: &AppState, repo: &DomainRepository<'_>, session: &Valu
         .as_object()
         .cloned()
         .unwrap_or_default();
+    runtime.remove("accountSwitchAttempt");
     set_phase(&mut runtime, "failed", Some(error));
+    if runtime.get("accountRecovery").is_some_and(|recovery| {
+        recovery["status"].as_str() == Some("retrying")
+            && recovery["trigger"].as_str() == Some("accountSwitch")
+    }) {
+        runtime.insert("accountRecoverySuppressed".into(), json!(true));
+        super::api_errors::switch_recovery(
+            &mut runtime,
+            Some(json!({
+                "status": "needsAttention",
+                "trigger": "accountSwitch",
+                "attempt": 0,
+                "reason": error,
+                "updatedAt": chrono::Utc::now().to_rfc3339()
+            })),
+            false,
+        );
+    }
     if super::endpoint::update_session(repo, &row, runtime).is_ok() {
         publish(state, &row);
     }

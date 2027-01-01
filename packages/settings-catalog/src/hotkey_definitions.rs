@@ -147,6 +147,16 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("inboxOpenLink")), ("kind", J::Str("chatAction"))]),
     },
     HotkeyDefinition {
+        id: "inboxOpenChat",
+        title: "Inbox: Open the Chat",
+        description: "While the Session Inbox has keyboard focus, open the chat that sent the highlighted item, where it was sent.",
+        default_key: "c",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("inboxOpenChat")), ("kind", J::Str("chatAction"))]),
+    },
+    HotkeyDefinition {
         id: "inboxMarkRead",
         title: "Inbox: Mark Seen",
         description: "While the Session Inbox has keyboard focus, mark the highlighted item seen.",
@@ -170,8 +180,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "catchUpLater",
-        title: "Catch up: Later",
-        description: "While Catch up is open, keep the current item in your Inbox for later and go on.",
+        title: "Catch up: Skip",
+        description: "While Catch up is open, leave the current item in your Inbox and go on.",
         default_key: "left",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -180,8 +190,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "catchUpRead",
-        title: "Catch up: Read",
-        description: "While Catch up is open, mark the current item read and go on.",
+        title: "Catch up: Seen or Skip",
+        description: "While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers.",
         default_key: "right",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -198,6 +208,18 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("catchUpOpenLink")), ("kind", J::Str("chatAction"))]),
     },
+    // CDXC:Hotkeys 2026-12-28 DECISION:
+    // User, on the page "Catch up: more height for the page": "yes" to "Full page: ⤢ or F gives the page the whole window" (Q3485).
+    HotkeyDefinition {
+        id: "catchUpFullPage",
+        title: "Catch up: Full Page",
+        description: "While Catch up is open in the Inbox, give the current item's Live page the whole window, or go back.",
+        default_key: "f",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("catchUpFullPage")), ("kind", J::Str("chatAction"))]),
+    },
     HotkeyDefinition {
         id: "catchUpReply",
         title: "Catch up: Reply",
@@ -210,8 +232,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "catchUpDetails",
-        title: "Catch up: Details",
-        description: "While Catch up is open, show or hide the current item's details.",
+        title: "Catch up: For agents",
+        description: "While Catch up is open, show or hide the links and numbers agents use on the current item.",
         default_key: "d",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -596,17 +618,30 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("reopenClosedSession")), ("kind", J::Str("reopenClosedSession"))]),
     },
+    // CDXC:Hotkeys 2026-12-25 DECISION:
+    // User: "i like something about t3code which is that their cmd + k searches everything. can we please implement something like this?", and picked the keys on the Live page: Cmd+K (Ctrl+K on Windows and Linux) opens the one search over everything. On a Mac, Cmd+K in a terminal keeps clearing it and Cmd+Shift+K opens the search there; on Windows and Linux plain Ctrl+K in a terminal stays with the program and Ctrl+Shift+K opens the search. In the chat box on Windows and Linux Ctrl+K opens the search too, and deleting to the end of the line moved to Ctrl+Shift+K (CDXC:SessionChat 2026-12-25 in packages/gx-chat-core/src/composer/keys.rs). Until then Cmd+K was kept free everywhere on a Mac for the terminal's clear.
+    HotkeyDefinition {
+        id: "openSearch",
+        title: "Search",
+        description: "Search everything in one place: chats, messages, files, projects, settings, commands and more.",
+        default_key: "cmd+k",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("openSearch")), ("kind", J::Str("openSearch"))]),
+    },
     // CDXC:CommandPalette 2026-06-13-10:26:
     // Cmd+Shift+P is the default command-palette shortcut for the macOS app. It
     // must live in the shared hotkey model so terminal-focused AppKit dispatch
     // and sidebar DOM dispatch both open the same shadcn command surface.
     //
     // CDXC:CommandPalette 2026-06-13-22:18:
-    // Cmd+Shift+P opens Ghostex Quick Access directly on its Commands tab.
+    // Cmd+Shift+P opens the search directly on Commands. Its first default, Cmd+K, is retired: a
+    // saved copy of it moves here to Cmd+Shift+P, so it never shares Cmd+K with Search.
     HotkeyDefinition {
         id: "openCommandPalette",
-        title: "Open Quick Access: Commands",
-        description: "Open Ghostex Quick Access on Commands.",
+        title: "Search: Commands",
+        description: "Open the search on Commands.",
         default_key: "cmd+shift+p",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -614,13 +649,13 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("openCommandPalette")), ("kind", J::Str("openCommandPalette"))]),
     },
     // CDXC:CommandPalette 2026-06-13-22:18:
-    // Cmd+P opens Ghostex Quick Access directly on Recent Sessions. Users can
+    // Cmd+P opens the search directly on Chats. Users can
     // rebind it separately because session recovery and command finding are
     // distinct habits.
     HotkeyDefinition {
         id: "openSessionSearchPalette",
-        title: "Open Quick Access: Recent Sessions",
-        description: "Open Ghostex Quick Access on Recent Sessions.",
+        title: "Search: Chats",
+        description: "Open the search on Chats, the most recent ones first.",
         default_key: "cmd+p",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -629,8 +664,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "openProjectSearchPalette",
-        title: "Open Quick Access: Recent Projects",
-        description: "Open Ghostex Quick Access on Recent Projects.",
+        title: "Search: Projects",
+        description: "Open the search on Projects, the most recent ones first.",
         default_key: "cmd+alt+shift+o",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -638,11 +673,11 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("openProjectSearchPalette")), ("kind", J::Str("openProjectSearchPalette"))]),
     },
     // CDXC:AppModal 2026-10-17 DECISION:
-    // User: Cmd+O opens Quick Access straight on its Files tab ("i think cmd + o is good for open file"). Cmd+5 switches to Files while Quick Access is already open, like Cmd+1..4; outside Quick Access Cmd+5 stays Focus Session 5.
+    // User: Cmd+O opens Quick Access straight on its Files tab ("i think cmd + o is good for open file"). While it is already open, a number key switches to Files as to its other tabs; outside it Cmd+1 to Cmd+9 stay Focus Session 1 to 9.
     HotkeyDefinition {
         id: "openQuickAccessFiles",
-        title: "Open Quick Access: Files",
-        description: "Open Ghostex Quick Access on Files to find a file in your projects and open it.",
+        title: "Search: Files",
+        description: "Open the search on Files to find a file in your projects and open it.",
         default_key: "cmd+o",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -760,7 +795,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "toggleViewPanel",
         title: "Toggle View Panel",
-        description: "Open or close the view panel beside your sessions.",
+        description: "Open or close the view panel beside your sessions. In Ghostex Flow it opens a new pane.",
         default_key: "cmd+alt+b",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -822,7 +857,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "openBrowserPane",
         title: "Open Browser Pane",
-        description: "Open a browser tab beside the focused tab.",
+        description: "Open a browser tab beside the focused tab. In Ghostex Flow it adds an empty tab where the pane has a +, and opens a web page in a new pane beside a chat.",
         default_key: "cmd+t",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -1106,8 +1141,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "stashedPrompts",
-        title: "Saved Prompts",
-        description: "Open saved prompts for the focused agent session.",
+        title: "Search: Prompts",
+        description: "Open the search on your saved prompts for the focused chat.",
         default_key: "cmd+alt+s",
         windows_linux_default_key: Some("cmd+shift+s"),
         alternate_default_keys: &[],
@@ -1115,17 +1150,16 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("stashedPrompts")), ("kind", J::Str("terminalToolbarAction")), ("terminalToolbarAction", J::Str("stashedPrompts"))]),
     },
     // CDXC:TranscriptExport 2026-08-20:
-    // Handoff / Export writes the focused agent session's conversation to a
-    // markdown file on the machine that owns the transcript, then offers to
-    // seed a new conversation from it.
+    // Export writes the focused agent session's conversation to a markdown
+    // file on the machine that owns the transcript.
     //
     // CDXC:Hotkeys 2026-10-27 DECISION:
     // User, asked about Export Transcript sharing Ctrl+Alt+E with Expand View Panel on Windows and Linux: "remove "export transcript" default hotkey". It has no default key on any platform, in either section of Settings > Hotkeys, and stays a row the user can record. Its old defaults are retired so a saved copy of them (`hotkeys` stores the whole table) resolves to unassigned: Cmd+Option+E (`cmd+alt+e`, Ctrl+Alt+E on Windows and Linux, also spelled `ctrl+alt+e` there) and the short-lived Terminal focused `cmd+alt+x`.
     // SEE-ALSO: apps/desktop/src/app/hotkeys.rs (`gpui_migrated_hotkey_for_action`), apps/desktop/src/terminal_element.rs (`terminal_overlay_hotkey_label`).
     HotkeyDefinition {
         id: "exportTranscript",
-        title: "Handoff / Export",
-        description: "Export the focused agent session's transcript and hand it off to another agent.",
+        title: "Export",
+        description: "Save the focused agent session's conversation as a Markdown file.",
         default_key: "",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -1997,7 +2031,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("direction", J::Str("vertical")), ("id", J::Str("splitMoreDown")), ("kind", J::Str("splitFocusedPane"))]),
     },
     // CDXC:Hotkeys 2026-10-27 DECISION:
-    // User, on issue #315 (Ghostex took plain Ctrl+W, Ctrl+D, Ctrl+F, Ctrl+T and Ctrl+V from terminals on Windows and Linux), after first asking that the keys "match Ghostty's default hotkeys on mac and linux": "i want full section in settings for "Terminal focused" hotkeys / i don't want to really change much about the hotkeys we have / and all hotkeys in the app as much as possible need to be configurable (the ones with modifiers) / we need to allow selecting the same hotkey for terminal focused and terminal not focused / i want a hotkey to unfocus the terminal and also another one refocus the last active terminal". So every hotkey that can act from a terminal has a second, Terminal focused binding (`terminal_default_key` in hotkeys.rs, saved under `terminalHotkeys`) that is the one that fires while a terminal has the keyboard, and the normal binding applies everywhere else. The normal defaults are the ones the app always had. The Terminal focused defaults equal them on macOS; on Windows and Linux they are Ghostty's Linux keys where Ghostty has the action (Ctrl+Shift+C / Ctrl+Shift+V copy and paste, Ctrl+Shift+F find, Ctrl+Shift+W close, Ctrl+Shift+O / Ctrl+Shift+E split right and down, Ctrl+Shift+A select all) and a Ctrl+Shift or Ctrl+Alt chord for Ghostex's own actions, so plain Ctrl keys reach the program in the terminal. The paste, find, zoom, close, new window, Focus mode, terminal copy and select all, browser history and reload keys, hard-coded until then, became the rows below.
+    // User, on issue #315 (Ghostex took plain Ctrl+W, Ctrl+D, Ctrl+F, Ctrl+T and Ctrl+V from terminals on Windows and Linux), after first asking that the keys "match Ghostty's default hotkeys on mac and linux": "i want full section in settings for "Terminal focused" hotkeys / i don't want to really change much about the hotkeys we have / and all hotkeys in the app as much as possible need to be configurable (the ones with modifiers) / we need to allow selecting the same hotkey for terminal focused and terminal not focused / i want a hotkey to unfocus the terminal and also another one refocus the last active terminal". So every hotkey that can act from a terminal has a second, Terminal focused binding (`terminal_default_key` in hotkeys.rs, saved under `terminalHotkeys`) that is the one that fires while a terminal has the keyboard, and the normal binding applies everywhere else. The normal defaults are the ones the app always had. The Terminal focused defaults equal them on macOS, except Search's (CDXC:Hotkeys 2026-12-25 DECISION on `openSearch`); on Windows and Linux they are Ghostty's Linux keys where Ghostty has the action (Ctrl+Shift+C / Ctrl+Shift+V copy and paste, Ctrl+Shift+F find, Ctrl+Shift+W close, Ctrl+Shift+O / Ctrl+Shift+E split right and down, Ctrl+Shift+A select all) and a Ctrl+Shift or Ctrl+Alt chord for Ghostex's own actions, so plain Ctrl keys reach the program in the terminal. The paste, find, zoom, close, new window, Focus mode, terminal copy and select all, browser history and reload keys, hard-coded until then, became the rows below.
     // SEE-ALSO: packages/settings-catalog/src/hotkeys.rs (the Terminal focused defaults and which hotkeys have which row), apps/desktop/src/app/hotkeys.rs and apps/desktop/src/app/shell_hotkeys.rs (bind each row in or out of the terminal's key context), apps/desktop/src/app/helpers/os_cli/keyboard_router.rs (macOS), packages/settings-catalog/tests/platform_hotkeys.rs, .dependencies/ghostty/src/config/Config.zig (`Keybinds.init`, Ghostty's defaults).
     HotkeyDefinition {
         id: "pasteIntoTerminal",
@@ -2012,7 +2046,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "findInFocusedView",
         title: "Find",
-        description: "Find text in the focused terminal, browser page, chat or file. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
+        description: "Find text in the focused terminal, browser page, chat or file, or find in page on a Live page. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
         default_key: "cmd+f",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -2042,7 +2076,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "zoomInFocusedView",
         title: "Zoom In",
-        description: "Make everything UI Scale sizes bigger (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
+        description: "Make everything Scale sizes bigger (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
         default_key: "cmd+=",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -2052,7 +2086,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "zoomOutFocusedView",
         title: "Zoom Out",
-        description: "Make everything UI Scale sizes smaller (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
+        description: "Make everything Scale sizes smaller (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
         default_key: "cmd+-",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -2062,7 +2096,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "resetFocusedViewZoom",
         title: "Reset Zoom",
-        description: "Set UI Scale back to 100%, or with Scale areas separately on, return the focused area to its normal size. A browser page, Live page or picture resets by itself.",
+        description: "Set Scale back to 100%, or with Scale areas separately on, return the focused area to its normal size. A browser page, Live page or picture resets by itself.",
         default_key: "cmd+0",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

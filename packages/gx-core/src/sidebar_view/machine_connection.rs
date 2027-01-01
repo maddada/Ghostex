@@ -93,7 +93,7 @@ pub fn machine_state_short_word(state: &str) -> &'static str {
         "disconnected" => "Not connected",
         "installApprovalRequired" => "Setup needed",
         "installFailed" => "Setup failed",
-        "authFailed" => "Sign-in refused",
+        "authFailed" => "Can't sign in",
         "pairingRequired" => "Pair again",
         "presentationSubscribeFailed" | "presentationStreamFailed" => "Reconnecting…",
         // A gxserver of another protocol (`gpui_remote_protocol_mismatch_message`).

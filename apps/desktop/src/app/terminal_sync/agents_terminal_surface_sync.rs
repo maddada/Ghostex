@@ -2,9 +2,10 @@
 // lines, itself moved verbatim out of main.rs) into descriptively named
 // modules; pure move, no logic changes. Cluster: Agents terminal sync: runtime ids, startup candidates and the composited engine terminals.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::keep_awake::*;
+use crate::app::model::agents_terminal_startup::derive::*;
+use crate::app::model::agents_terminal_startup::startup_types::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn sync_agents_terminal_surface_host(&mut self, cx: &mut gpui::Context<Self>) {

@@ -1,4 +1,5 @@
 use super::*;
+use cef::ImplDownloadItem as _;
 
 /// Opens the page's DevTools as a window of its own.
 ///
@@ -38,6 +39,7 @@ fn show_browser_dev_tools_window(
             None,
             None,
             true,
+            false,
             StdRc::new(Cell::new(false)),
         )),
         None,
@@ -55,6 +57,7 @@ fn show_browser_dev_tools_window(
         None,
         None,
         StdRc::new(Cell::new(false)),
+        None,
         None,
     ));
     host.show_dev_tools(
@@ -139,6 +142,12 @@ fn insert_browser_page_context_menu_items(
 ) {
     let mut items: Vec<Option<(c_int, &str)>> = Vec::new();
     if let Some(link_url) = context_menu_link_url(params) {
+        if crate::app::slack_links::page_menu_offers(&link_url) {
+            items.push(Some((
+                CEF_CONTEXT_MENU_OPEN_LINK_SLACK_COMMAND_ID,
+                crate::app::slack_links::open_in_slack_row(),
+            )));
+        }
         if can_open_tabs {
             items.push(Some((
                 CEF_CONTEXT_MENU_APP_OPEN_LINK_NEW_TAB_COMMAND_ID,
@@ -249,7 +258,9 @@ wrap_download_image_callback! {
 }
 
 wrap_download_handler! {
-    pub(crate) struct GhostexGpuiDownloadHandler {}
+    pub(crate) struct GhostexGpuiDownloadHandler {
+        browser_pane: bool,
+    }
 
     impl DownloadHandler {
         fn can_download(
@@ -264,7 +275,7 @@ wrap_download_handler! {
         fn on_before_download(
             &self,
             browser: Option<&mut cef::Browser>,
-            _download_item: Option<&mut DownloadItem>,
+            download_item: Option<&mut DownloadItem>,
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> c_int {
@@ -274,28 +285,71 @@ wrap_download_handler! {
             /*
             CDXC:Browser 2026-10-05 WHY:
             Alloy-style CEF cancels every download when the client has no download handler, so Save image/link as... and page downloads never reached disk. Every download asks where to save, starting in the user's Downloads folder with the page's suggested name.
+
+            CDXC:Browser 2026-12-29 WHY:
+            Only Browser panes had this handler, so Download on a sound or video in Files (the browser's own player) did nothing and said nothing. Every page has it now. A page an agent made could then open save dialogs by itself, so outside a Browser pane, and for all but ordinary web pages inside one (`pane_download_needs_press`), a download needs a real press on that page, and each press gives one (`press_allows_download`, both in hidden_page_dialogs.rs). A tab that shows no page yet: tab_downloads.rs.
             */
             let suggested_name = suggested_name
                 .map(|name| name.to_string())
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| "download".to_string());
+                .unwrap_or_default();
+            let suggested_name =
+                crate::app::helpers::download_names::safe_file_name(&suggested_name);
             let download_path = std::env::home_dir()
                 .map(|home| home.join("Downloads").join(&suggested_name))
                 .unwrap_or_else(|| PathBuf::from(&suggested_name));
             // A page that is not on screen asks where to save once it is shown
             // (hidden_page_dialogs.rs).
+            let download_id = download_item.as_ref().map(|item| item.id()).unwrap_or(0);
             if let Some(browser) = browser {
-                match hold_hidden_page_download(browser, callback, &download_path) {
+                if browser_is_closing_for_download(browser.identifier()) {
+                    return 0;
+                }
+                let address = download_item
+                    .map(|item| CefString::from(&item.original_url()).to_string())
+                    .unwrap_or_default();
+                let needs_press = !self.browser_pane
+                    || (!app_load_allows_download(browser, &address)
+                        && pane_download_needs_press(browser));
+                if needs_press && !press_allows_download(browser) {
+                    return 0;
+                }
+                match hold_hidden_page_download(browser, download_id, callback, &download_path) {
                     HeldDownload::NotHidden => {}
                     HeldDownload::Held => return 1,
                     HeldDownload::Refused => return 0,
                 }
+                continue_download_with_dialog(
+                    browser.identifier(),
+                    download_id,
+                    callback,
+                    &download_path,
+                );
+                return 1;
             }
             callback.cont(
                 Some(&CefString::from(download_path.to_string_lossy().as_ref())),
                 1,
             );
             1
+        }
+
+        fn on_download_updated(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            download_item: Option<&mut DownloadItem>,
+            callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let (Some(browser), Some(item)) = (browser, download_item) else {
+                return;
+            };
+            if note_download_updated(
+                browser.identifier(),
+                item.id(),
+                item.is_in_progress() != 0,
+            ) && let Some(callback) = callback
+            {
+                callback.cancel();
+            }
         }
     }
 }
@@ -355,6 +409,7 @@ fn browser_context_menu_label(command_id: c_int, cef_label: &str) -> Option<Stri
         | CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID
         | CEF_CONTEXT_MENU_APP_OPEN_LINK_NEW_TAB_COMMAND_ID
         | CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID
+        | CEF_CONTEXT_MENU_OPEN_LINK_SLACK_COMMAND_ID
         | CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID
         | CEF_CONTEXT_MENU_COPY_LINK_ADDRESS_COMMAND_ID
         | CEF_CONTEXT_MENU_OPEN_IMAGE_NEW_TAB_COMMAND_ID
@@ -401,6 +456,34 @@ fn browser_context_menu_entries(model: &MenuModel) -> Vec<BrowserPageContextMenu
         }
     }
     entries
+}
+
+/// Leaves only what acts on the text, link or picture clicked in a Live page's menu, wherever the
+/// page shows. An emptied model shows no menu.
+///
+/// CDXC:ContextMenus 2026-12-26 DECISION:
+/// User: "can we please remove the inspect element and reload from live pages basically / we can have reload under more under the 3 dots at the top but inspect element kind of useless". Both are gone also with Show debug UI controls on; a developer opens the page with Open in browser and inspects it there. Reload is in More (gx-chat-core `extras/page_menu.rs`). Browser panes keep both. Supersedes the 2026-12-15 decision, whose check was in the Live page window only: the Inbox, a chat's Catch up and the Files view show CEF's own menu over a page and kept Inspect Element.
+fn trim_live_page_menu(model: &MenuModel) {
+    for index in (0..model.count()).rev() {
+        let kind = model.type_at(index);
+        let command_id = model.command_id_at(index);
+        // Back and Forward would only ever show disabled: a Live page never navigates.
+        let acts_on_page = matches!(command_id, MENU_ID_BACK | MENU_ID_FORWARD | MENU_ID_RELOAD);
+        let label = CefString::from(&model.label_at(index)).to_string();
+        let dropped = kind == cef::MenuItemType::COMMAND
+            && (acts_on_page || browser_context_menu_label(command_id, &label).is_none());
+        // A separator stays only between two rows; what is below it is done by now.
+        let loose = kind == cef::MenuItemType::SEPARATOR
+            && (index + 1 == model.count()
+                || index == 0
+                || model.type_at(index + 1) == cef::MenuItemType::SEPARATOR);
+        if dropped || loose {
+            model.remove_at(index);
+        }
+    }
+    if model.count() > 0 && model.type_at(0) == cef::MenuItemType::SEPARATOR {
+        model.remove_at(0);
+    }
 }
 
 /// Runs one page context-menu command on `browser`; returns whether it was handled.
@@ -498,18 +581,37 @@ fn run_browser_context_menu_command(
             popup_open_handler(url, BrowserPopupPlacement::Selected);
             true
         }
-        CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID => target
+        CEF_CONTEXT_MENU_OPEN_LINK_SLACK_COMMAND_ID => target
             .link_url
             .as_deref()
-            .is_some_and(crate::app::link_menu::open_link_in_default_browser),
-        CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID => target
-            .link_url
-            .as_deref()
-            .is_some_and(|url| start_browser_download(Some(&mut browser.clone()), url) != 0),
-        CEF_CONTEXT_MENU_SAVE_IMAGE_AS_COMMAND_ID => target
-            .image_url
-            .as_deref()
-            .is_some_and(|url| start_browser_download(Some(&mut browser.clone()), url) != 0),
+            .is_some_and(crate::app::slack_links::open_from_page_menu),
+        CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID => {
+            match (popup_open_handler, target.link_url.clone()) {
+                (Some(open), Some(url))
+                    if crate::app::helpers::gpui_terminal_link_is_web_url(&url) =>
+                {
+                    open(url, BrowserPopupPlacement::DefaultBrowser);
+                    true
+                }
+                (_, Some(url)) => crate::app::link_menu::open_link_in_default_browser(&url),
+                (_, None) => false,
+            }
+        }
+        CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID | CEF_CONTEXT_MENU_SAVE_IMAGE_AS_COMMAND_ID => {
+            let url = if command_id == CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID {
+                target.link_url.as_deref()
+            } else {
+                target.image_url.as_deref()
+            };
+            let Some(url) = url else {
+                return false;
+            };
+            // The choice in the menu is the press, however long the menu was open.
+            if let Some(host) = browser.host() {
+                note_real_user_press(host_view_key(&host));
+            }
+            start_browser_download(Some(&mut browser.clone()), url) != 0
+        }
         CEF_CONTEXT_MENU_COPY_LINK_ADDRESS_COMMAND_ID => {
             target.link_url.clone().is_some_and(copy_text)
         }
@@ -536,6 +638,7 @@ wrap_context_menu_handler! {
     pub(crate) struct GhostexGpuiContextMenuHandler {
         popup_open_handler: Option<BrowserPopupOpenHandler>,
         page_metadata_handler: Option<BrowserPageMetadataHandler>,
+        live_page: bool,
     }
 
     impl ContextMenuHandler {
@@ -564,15 +667,20 @@ wrap_context_menu_handler! {
             normal page/edit/link commands and appending one real Inspect
             Element command. Surfaces other than Browser pages keep this as
             Chromium-owned menu UI; Browser pages show these rows in Ghostex's
-            own menu (below).
+            own menu (below). A Live page has no Inspect Element
+            (`trim_live_page_menu`).
             */
-            if model.count() > 0 {
-                model.add_separator();
+            if self.live_page {
+                trim_live_page_menu(model);
+            } else {
+                if model.count() > 0 {
+                    model.add_separator();
+                }
+                model.add_item(
+                    CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID,
+                    Some(&CefString::from("Inspect Element")),
+                );
             }
-            model.add_item(
-                CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID,
-                Some(&CefString::from("Inspect Element")),
-            );
             /*
             CDXC:ContextMenus 2026-11-16 DECISION:
             User: right-clicking a browser pane should open "a regular small context menu, not this dumb huge white one". On Linux CEF's own menu is an X11 window that Hyprland managed like any new window (1100x760, white, away from the click), so Browser pages (the surfaces with a page metadata handler) show the rows of CEF's model in Ghostex's own GPUI context menu at the click instead, on every platform so the menu matches the app's other right-click menus. Clearing the model is CEF's documented way to show no menu of its own, and it leaves no CEF menu waiting on a callback; the chosen row runs through CEF's browser, frame and host calls (`run_browser_context_menu_command`). Other CEF surfaces keep CEF's menu.
@@ -584,6 +692,9 @@ wrap_context_menu_handler! {
             };
             let entries = browser_context_menu_entries(model);
             model.clear();
+            if entries.is_empty() {
+                return;
+            }
             let target = BrowserContextMenuTarget::from_params(params);
             let browser = browser.clone();
             let frame = frame.map(|frame| frame.clone());
@@ -688,6 +799,9 @@ wrap_life_span_handler! {
         code_window_popup_handler: Option<BrowserPopupOpenHandler>,
         page_metadata_handler: Option<BrowserPageMetadataHandler>,
         register_created_native_view: bool,
+        // Sandboxed extension pages (`sidebar.page`, `web` blocks): refuse every popup, sign-in
+        // popup, and external-app scheme launch (`mailto:`, `slack://`, etc.) unconditionally.
+        sandboxed: bool,
         app_initiated_close: StdRc<Cell<bool>>,
     }
 
@@ -704,6 +818,12 @@ wrap_life_span_handler! {
         }
 
         fn do_close(&self, browser: Option<&mut cef::Browser>) -> c_int {
+            if browser
+                .as_ref()
+                .is_some_and(|browser| browser_is_closing_for_download(browser.identifier()))
+            {
+                return 1;
+            }
             /*
             CDXC:CefRuntime 2026-12-09 WHY:
             A windowless page has no window for CEF to close: returning 0 lets the close finish (the renderer exits), which is what `CefBrowser::drop` asks for. A close the page or DevTools asks for itself goes to the tab model first and is held (1), as below; the tab model then drops the page, which closes it for real.
@@ -755,10 +875,17 @@ wrap_life_span_handler! {
                 handler(BrowserPageMetadataEvent::CloseRequested);
             }
             // CEF's Linux CloseHostWindow sends WM_DELETE_WINDOW to its own
-            // CefWindowX11, not the GPUI ancestor. Let that native close tear
-            // down Chromium's compositor before removing our embed host.
+            // CefWindowX11, not the GPUI ancestor. Hold DoClose while phase 1 of
+            // `linux_deferred_close` is still closing Aura's child window so a
+            // duplicate close cannot trigger CefWindowX11::Close() early and
+            // destroy the GLX drawable out from under the GPU process.
             #[cfg(target_os = "linux")]
-            if self.app_initiated_close.get() || self.register_created_native_view {
+            if (self.app_initiated_close.get()
+                && !is_linux_deferred_close_pending(
+                    browser.as_ref().map(|browser| browser.identifier()),
+                ))
+                || self.register_created_native_view
+            {
                 return 0;
             }
             1
@@ -785,6 +912,10 @@ wrap_life_span_handler! {
                 return;
             };
             site_prompts_browser_closed(browser.identifier());
+            forget_app_load(browser.identifier());
+            forget_download_close_guard(browser.identifier());
+            #[cfg(target_os = "linux")]
+            forget_linux_deferred_close(browser.identifier());
             let Some(host) = browser.host() else {
                 return;
             };
@@ -829,6 +960,13 @@ wrap_life_span_handler! {
             if self.app_initiated_close.get() {
                 return 1;
             }
+            // Sandboxed extension pages (Q1862) open no windows and no other apps.
+            if self.sandboxed {
+                if let Some(no_javascript_access) = no_javascript_access {
+                    *no_javascript_access = 1;
+                }
+                return 1;
+            }
             // A sign-in popup (OAuth, Google sign-in) opens as its own native window with its
             // opener intact (sign_in_popup.rs); only a Browser pane hands out popups.
             // A page that is not on screen gets no window of its own and nothing in front: its
@@ -841,12 +979,16 @@ wrap_life_span_handler! {
                 && is_sign_in_popup(target_disposition, target_url)
                 && let (Some(window_info), Some(client)) = (window_info, client)
             {
-                prepare_sign_in_popup(window_info, client, popup_features);
-                return 0;
+                return if prepare_sign_in_popup(window_info, client, popup_features) {
+                    0
+                } else {
+                    1
+                };
             }
             if let Some(no_javascript_access) = no_javascript_access {
                 *no_javascript_access = 1;
             }
+            let opener = browser.as_deref().cloned();
             if dispatch_external_app_popup(browser, target_url) {
                 return 1;
             }
@@ -862,6 +1004,7 @@ wrap_life_span_handler! {
                 } else {
                     BrowserPopupPlacement::Selected
                 };
+                note_tab_opened_by_page(opener.as_ref(), &requested_url);
                 (popup_open_handler)(requested_url, placement);
             }
             1
@@ -895,9 +1038,23 @@ wrap_display_handler! {
             1
         }
 
-        fn on_address_change(
+        // A windowed page's view shows its own tooltips; a windowless one's are the element's
+        // (app/element/page_tooltip.rs).
+        fn on_tooltip(
             &self,
             _browser: Option<&mut cef::Browser>,
+            text: Option<&mut CefString>,
+        ) -> c_int {
+            let Some(view) = self.view.as_ref() else {
+                return 0;
+            };
+            view.set_tooltip(text.map(|text| text.to_string()));
+            1
+        }
+
+        fn on_address_change(
+            &self,
+            browser: Option<&mut cef::Browser>,
             frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
@@ -915,6 +1072,12 @@ wrap_display_handler! {
             }
 
             let url = url.map(CefString::to_string).unwrap_or_default();
+            if let Some(browser) = browser
+                && !url.is_empty()
+                && !url.eq_ignore_ascii_case("about:blank")
+            {
+                forget_app_load(browser.identifier());
+            }
             if self.suppress_initial_about_blank.get() {
                 if url.eq_ignore_ascii_case("about:blank") {
                     return;
@@ -1091,6 +1254,12 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> c_int {
+            if (browser.as_deref()).is_some_and(|browser| page_is_waiting(browser.identifier()))
+                && let Some(callback) = callback
+            {
+                callback.cont(PermissionRequestResult::DISMISS);
+                return 1;
+            }
             let requesting_origin = requesting_origin.map(CefString::to_string).unwrap_or_default();
             // Local Network Access (CDXC:Browser 2026-10-03 in site_requests.rs): asked in the app
             // when the prompt is for nothing else.

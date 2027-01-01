@@ -4,9 +4,22 @@
 use crate::app::helpers::web_bridge_types::AppModalHostBridgeEvent;
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::support_logs;
 
 thread_local! {
     /// Dialogs asked for while another app was frontmost (`open_app_modal_from_bridge`).
@@ -88,16 +101,6 @@ impl GhostexGpuiApp {
                 ) {
                     self.close_gpui_app_modal_window_and_restore_command_focus(cx);
                 }
-            }
-            #[cfg(target_os = "windows")]
-            "downloadGhostexUpdate" => {
-                self.close_gpui_app_modal_window_and_restore_command_focus(cx);
-                self.download_windows_update(cx);
-            }
-            #[cfg(target_os = "windows")]
-            "restartAndUpdateGhostex" => {
-                self.close_gpui_app_modal_window_and_restore_command_focus(cx);
-                self.restart_and_apply_windows_update(cx);
             }
             "open" => {
                 self.open_app_modal_from_bridge(message, cx);
@@ -367,6 +370,8 @@ fn gpui_app_modal_open_message_allowed_fields(
             "ownerSessionId",
         ]),
         GpuiAppModalKind::RecentProjects => Some(&["machineId", "machineName"]),
+        GpuiAppModalKind::HexSetup => Some(&["machineId"]),
+        GpuiAppModalKind::HeyGhostexSetup => Some(&["mode"]),
         GpuiAppModalKind::SidebarSpaceEditor => Some(&[
             "memberCollectionId",
             "memberProjectId",
@@ -418,6 +423,8 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
         // CDXC:FocusRouting 2026-11-28 DECISION (issue #792): a dialog asked for while another app
         // is frontmost (an agent's first reply opening Connect a Device, an agent running
         // `ghostex settings open`) opens when the user comes back to Ghostex, never over the app
@@ -491,6 +498,13 @@ impl GhostexGpuiApp {
                     if let Some(value) = message.get(*field).and_then(serde_json::Value::as_str) {
                         open_message[*field] = serde_json::json!(value);
                     }
+                }
+                // The one field of a page that is no string: its place in the list it was opened
+                // from, `{at, of}`, read as just that by `open_gpui_visual_page_modal`.
+                if modal == GpuiAppModalKind::VisualPage
+                    && let Some(step) = message.get("step")
+                {
+                    open_message["step"] = step.clone();
                 }
                 open_message
             } else {

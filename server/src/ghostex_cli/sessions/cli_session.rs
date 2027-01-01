@@ -171,8 +171,12 @@ pub(super) fn to_cli_session(
         "backgroundWorkDetectedAt",
         &[p("backgroundWorkDetectedAt")],
     );
+    // The quiet dot of a coordinator with news (server/src/coordinators/unseen_news.rs).
+    insert_js(&mut map, "unseenNewsAt", &[p("unseenNewsAt")]);
     // The red waiting-for-approval dot (CDXC:SessionStatus 2026-10-27 in server/src/session_approval.rs); absent when false.
     insert_js(&mut map, "awaitingApproval", &[p("awaitingApproval")]);
+    // What it waits on is snoozed: its dots stay quiet (server/src/session_snoozed_waits.rs).
+    insert_js(&mut map, "waitSnoozed", &[p("waitSnoozed")]);
     // The red not-moving dot (server/src/coordinators/stall.rs); absent while it moves.
     insert_js(&mut map, "stuckSince", &[p("stuckSince")]);
     // The red blocked dot: every account out of usage, or an error recovery could not get past
@@ -233,6 +237,11 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "isMainCoordinator", &[p("isMainCoordinator")]);
     insert_js(
         &mut map,
+        "mainCoordinatorPickedAt",
+        &[p("mainCoordinatorPickedAt")],
+    );
+    insert_js(
+        &mut map,
         "startedByCoordinator",
         &[p("startedByCoordinator")],
     );
@@ -247,6 +256,9 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "nonCliMode", &[p("nonCliMode")]);
     // A GBot chat's bot and who opened it; the phone folds it under its bot (apps/mobile/app GbotsRows).
     insert_js(&mut map, "gbotsChat", &[p("gbotsChat")]);
+    // What a coordinator said last and when the user wrote last, for the phone's Gx Air list (server/src/coordinators/last_line.rs).
+    insert_js(&mut map, "lastMessage", &[p("lastMessage")]);
+    insert_js(&mut map, "lastUserMessageAt", &[p("lastUserMessageAt")]);
     insert_js(
         &mut map,
         "coordinatorProjectId",
@@ -257,6 +269,8 @@ pub(super) fn to_cli_session(
         "coordinatorSessionId",
         &[p("coordinatorSessionId")],
     );
+    // That coordinator only stands in for the worker's own, closed one (coordinators/left_workers.rs).
+    insert_js(&mut map, "coordinatorStandsIn", &[p("coordinatorStandsIn")]);
     insert_js(
         &mut map,
         "coordinatorThreadState",
@@ -267,6 +281,8 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "leadSessionId", &[p("leadSessionId")]);
     insert_js(&mut map, "isLead", &[p("isLead")]);
     insert_js(&mut map, "leadLinkCount", &[p("leadLinkCount")]);
+    // A subworker (server/src/agents/subworker_links), which the phone folds under its opener.
+    insert_js(&mut map, "isSubworker", &[p("isSubworker")]);
     // CDXC:Sidebar 2026-11-09 SEE-ALSO: the threads a coordinator here runs on other computers
     // (server/src/coordinators/remote_threads.rs), so the phone's Unified list nests them under it
     // too (gx-core unified_sidebar/tree.rs); absent when it has none, which is also what an older

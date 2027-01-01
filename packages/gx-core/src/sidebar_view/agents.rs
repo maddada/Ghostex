@@ -35,6 +35,7 @@ const AGENTS: &[(&str, &str, &str)] = &[
     ("freebuff", "freebuff", "Freebuff"),
     ("empryo", "empryo", "Empryo"),
     ("dsh", "dsh", "DeepSeek Harness"),
+    ("neon-hub", "neon", "Neon Hub"),
 ];
 
 /// `getDefaultSidebarAgentById(agentId)?.agentId`: the built-in agent with this id, trimmed and
@@ -64,6 +65,7 @@ fn secondary_labels(icon: &str) -> &'static [&'static str] {
         "codex" => &["codex", "codex cli", "openai codex"],
         "copilot" => &["copilot", "github copilot"],
         "mastra" => &["mastra", "mastra code", "mastracode"],
+        "neon" => &["neon hub", "neon-hub"],
         "devin" => &["devin"],
         "empryo" => &["empryo", "em"],
         "factory-droid" => &["droid", "factory droid"],

@@ -121,7 +121,7 @@ const EXPLICIT_SURFACE_TARGETS: &[&[&str]] = &[
 const MAX_POINTER_GAP_WORDS: usize = 6;
 
 /// Lowercase words from `text` outside quotes and backticks, punctuation treated as spaces.
-fn normalized_words(text: &str) -> Vec<String> {
+pub(super) fn normalized_words(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     for ch in unquoted(text).chars() {
@@ -140,7 +140,7 @@ fn normalized_words(text: &str) -> Vec<String> {
     out
 }
 
-fn slice_matches(words: &[String], at: usize, pattern: &[&str]) -> bool {
+pub(super) fn slice_matches(words: &[String], at: usize, pattern: &[&str]) -> bool {
     words.len() >= at + pattern.len()
         && pattern
             .iter()
@@ -316,8 +316,8 @@ pub fn live_page_pointer_refusal(title: &str, detail: &str) -> Option<String> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct InternalRef {
-    token: String,
+pub(super) struct InternalRef {
+    pub(super) token: String,
     /// Matching work item's title when `token` is a known `W<n>`.
     item_title: Option<String>,
 }
@@ -349,7 +349,7 @@ fn known_thread_id(items: &[WorkItem], token: &str) -> bool {
 
 /// Internal references in `title` (outside quotes and backticks): `W<n>`, `Q<n>`, `S<n>:`,
 /// `G[0-9a-z]{4}` thread refs, and commit-like hex IDs of 7+ chars.
-fn internal_refs_in_title(title: &str, items: &[WorkItem]) -> Vec<InternalRef> {
+pub(super) fn internal_refs_in_title(title: &str, items: &[WorkItem]) -> Vec<InternalRef> {
     let cleaned = unquoted(title);
     let chars: Vec<char> = cleaned.chars().collect();
     let mut found: Vec<InternalRef> = Vec::new();
@@ -1118,7 +1118,8 @@ const DECISION_LEADS: &[&str] = &[
 /// Why a to-do whose title asks the user to decide is refused when it offers no answers, or
 /// `None` when it may stand.
 pub fn decision_title_refusal(title: &str, answers: &[String], free_text: bool) -> Option<String> {
-    if free_text || answers.iter().any(|answer| !answer.trim().is_empty()) {
+    // "Done" alone answers no question (card_words.rs).
+    if free_text || super::card_words::has_choices(answers) {
         return None;
     }
     let trimmed = title
@@ -1143,7 +1144,7 @@ pub fn decision_title_refusal(title: &str, answers: &[String], free_text: bool) 
         return None;
     }
     Some(format!(
-        "\"{}\" asks the user to decide, but it offers no answers, so the user only gets Done and Reply. Put each choice in --answer \"<label>\" (a few words each), mark the one you recommend with --recommended \"<label>\", and keep --detail for the why: what each choice does, what you recommend and why. Never type the choices into --detail (``` blocks there are only for text the user pastes or posts somewhere else). If the user really answers in their own words (\"Tell me the tester count\"), add --free-text.",
+        "\"{}\" asks the user to decide, but it offers no choices, so the user only gets Done and Reply. Put each choice in --answer \"<label>\" (a few words each), mark the one you recommend with --recommended \"<label>\", and keep --detail for the why: what each choice does, what you recommend and why. Never type the choices into --detail (``` blocks there are only for text the user pastes or posts somewhere else). If the user really answers in their own words (\"Tell me the tester count\"), add --free-text.",
         title.trim()
     ))
 }
@@ -1151,7 +1152,7 @@ pub fn decision_title_refusal(title: &str, answers: &[String], free_text: bool) 
 /// Why `item ask` refuses a description that lists choices when the ask offers no answers, or
 /// `None` when it may stand (`free_text` for a question answered in the user's own words).
 pub fn choices_refusal(detail: &str, answers: &[String], free_text: bool) -> Option<String> {
-    if free_text || answers.iter().any(|answer| !answer.trim().is_empty()) {
+    if free_text || super::card_words::has_choices(answers) {
         return None;
     }
     let found = listed_choices(detail);
@@ -1167,6 +1168,8 @@ pub fn choices_refusal(detail: &str, answers: &[String], free_text: bool) -> Opt
 /// Why `ghostex visual check` refuses a ```questions block question, or `None` when it may stand.
 pub fn form_question_refusal(title: &str, detail: &str) -> Option<String> {
     check_question(title, detail, &[], "\"detail\"")
+        // Its choices are checked with the form.
+        .or_else(|| super::card_words::card_words_refusal(title, detail, true))
 }
 
 /// An open ask on the same item that a new `item ask` repeats.

@@ -42,19 +42,29 @@ pub(super) async fn send_pi_channel_message(
         "interrupt": interrupt,
         "deliverAs": pi_busy_delivery(state),
     });
+    let wanted = crate::session_chat_queue::current_delivery_wanted_check(&state.paths);
+    if wanted.as_ref().is_some_and(|wanted| !wanted()) {
+        return Some(Err(crate::accounts::continuation::not_ready_error()));
+    }
     let sent = tokio::task::spawn_blocking(move || {
-        crate::pi_chat_channel::request(
+        crate::pi_chat_channel::request_while(
             &project_id,
             &session_id,
             "send",
             params,
             Duration::from_secs(20),
+            wanted,
         )
     })
     .await;
     let label = if channel.agent == "omp" { "OMP" } else { "Pi" };
     let ran_command = match sent {
         Ok(Ok(result)) => result.get("delivered").and_then(Value::as_str) == Some("command"),
+        Ok(Err(crate::pi_chat_channel::ChannelError::Unavailable(
+            "no longer wanted" | "withdrawn",
+        ))) => {
+            return Some(Err(crate::accounts::continuation::not_ready_error()));
+        }
         Ok(Err(
             reason @ (crate::pi_chat_channel::ChannelError::Unavailable(_)
             | crate::pi_chat_channel::ChannelError::Unsupported(_)),
@@ -90,13 +100,9 @@ pub(super) async fn send_pi_channel_message(
         }
     };
     let (project_id, session_id) = (target.project_id.as_str(), target.session_id.as_str());
-    crate::telemetry::prompt_sent(
-        &target.session,
-        match source {
-            SessionChatMessageSource::Composer => "chat",
-            _ => "queue",
-        },
-    );
+    if let Some(prompt_source) = super::send::prompt_source_for_message_source(source) {
+        crate::telemetry::prompt_sent(&target.session, prompt_source);
+    }
     // A command the extension ran (`/model`, `/compact`, `/name`) is not the draft's first prompt;
     // what it changed is read back, as after the same command typed on the screen path.
     if ran_command {

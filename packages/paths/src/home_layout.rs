@@ -1,6 +1,6 @@
 //! CDXC:Storage 2026-12-21 DECISION: Q2128. Keep app-owned files in platform
 //! folders. An existing database tree switches only during an offline move.
-use super::{nonempty_env_path, uses_separate_profile, GhostexPaths};
+use super::{home_env, uses_separate_profile, GhostexPaths};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::{fs, io};
@@ -21,10 +21,7 @@ pub fn drawings(data: &Path, home: &Path) -> PathBuf {
 
 impl GhostexPaths {
     pub fn width_files(&self) -> Vec<PathBuf> {
-        if let Some(file) = std::env::var_os("ghostex_SETTINGS_PATH")
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-        {
+        if let Some(file) = home_env::env_dir_for_home(&self.home_dir, "ghostex_SETTINGS_PATH") {
             return vec![file];
         }
         let mut files = vec![self.state_dir.join("window-widths.json")];
@@ -42,8 +39,7 @@ impl GhostexPaths {
     }
 
     pub fn old_stars(&self) -> PathBuf {
-        nonempty_env_path("XDG_CONFIG_HOME")
-            .unwrap_or_else(|| self.home_dir.join(".config"))
+        home_env::xdg_dir_for_home(&self.home_dir, "XDG_CONFIG_HOME", ".config")
             .join("zehn/favorites")
     }
 
@@ -92,7 +88,7 @@ pub(super) fn mac_defaults(mut p: GhostexPaths) -> GhostexPaths {
         &mut p.state_dir,
         &mut p.cache_dir,
     ]) {
-        if nonempty_env_path(var).is_none()
+        if home_env::env_dir_for_home(&home, var).is_none()
             && (matches!(fs::symlink_metadata(&old), Err(e) if e.kind()==io::ErrorKind::NotFound)
                 || fs::read_link(&old).ok().as_ref() == Some(&new))
         {
@@ -106,7 +102,7 @@ pub(super) fn mac_defaults(mut p: GhostexPaths) -> GhostexPaths {
             p.logs_dir = logs;
         }
     }
-    p.runtime_dir = nonempty_env_path("XDG_RUNTIME_DIR")
+    p.runtime_dir = home_env::env_dir_for_home(&home, "XDG_RUNTIME_DIR")
         .map(|base| base.join("ghostex"))
         .unwrap_or_else(|| p.state_dir.join("runtime"));
     p
