@@ -28,7 +28,7 @@ function Tabs { foreach($w in Wins){ $h=[IntPtr][long]$w.Split('|')[0]; if($w.Sp
 $n=0; function Show($t){ Say $t; "      processes: " + ((Get-CimInstance Win32_Process -Filter "Name like '%otepad%'" | ForEach-Object { "$($_.ProcessId) parent $($_.ParentProcessId) $($_.ExecutablePath)" }) -join '; '); Wins | ForEach-Object { "      window: $_" }; Tabs
   $script:n++; $b=New-Object Drawing.Bitmap 1024,768; $g=[Drawing.Graphics]::FromImage($b); try { $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$D\$script:n.png") } catch { "      no picture: $_" } }
 function Main { [IntPtr][long](Wins | Where-Object { $_.Split('|')[2] -eq 'Notepad' } | Select-Object -First 1).Split('|')[0] }
-function Click { $r=New-Object W+R; [void][W]::GetWindowRect((Main),[ref]$r); [void][W]::SetCursorPos($r.l+300,$r.t+300); [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 400 }
+function Click { Get-Process StartMenuExperienceHost,SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 700; [void][W]::SetForegroundWindow((Main)); $r=New-Object W+R; [void][W]::GetWindowRect((Main),[ref]$r); [void][W]::SetCursorPos($r.l+300,$r.t+300); [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 400 }
 function Keys($k){ [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 1200 }
 # the same call and the same wait as #3635, with a mark when it is over and what the agent would then read
 function Agent($n){ $f="$D\$n.md"; Set-Content $f "text $n"; $c="`$s=(Get-Date).AddMilliseconds(-50); & notepad.exe '$f'; Get-CimInstance Win32_Process -Filter ""ParentProcessId=`$PID"" | Where-Object { `$_.CreationDate -ge `$s -and `$_.Name -ne 'conhost.exe' } | ForEach-Object { Wait-Process -Id `$_.ProcessId -ErrorAction SilentlyContinue }; Set-Content '$D\$n.done' (Get-Content -Raw '$f')"
@@ -42,7 +42,7 @@ Get-Process WWAHost,UserOOBEBroker,CloudExperienceHost* -ErrorAction SilentlyCon
 Set-Content "$D\warm.md" 'warm'; for($i=0;$i -lt 8;$i++){ $p=Start-Process notepad.exe -ArgumentList "$D\warm.md" -PassThru; Start-Sleep 4; $new=@(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object Path -like '*WindowsApps*'); if($new){ break }; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force }
 Show "newer Notepad up after $i tries"; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 Start-Process explorer.exe "shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"; Start-Sleep 4; Show 'a person has Notepad open already'; Click
-Agent 'one'; Show 'one is open'; Click; Keys '^{HOME}oat '; Show 'typed in one, not saved'; State
+Agent 'one'; Show 'one is open'; Click; Keys '^{HOME}oat '; Say "in front: $([W]::All() | Where-Object { $_.Split('|')[0] -eq [string][W]::GetForegroundWindow() })"; Show 'typed in one, not saved'; State
 Keys '^s'; Start-Sleep 1; Say 'saved one'; State; Show 'one saved, still open'
 Agent 'two'; Click; Keys '^{HOME}corn '; Keys '^s'; Say 'two typed and saved'; State
 Keys '^w'; Start-Sleep 2; Show 'closed the tab of two'; State
