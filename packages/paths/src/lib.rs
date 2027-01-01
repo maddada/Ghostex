@@ -22,6 +22,7 @@ pub mod loopback_owner;
 #[cfg(target_os = "macos")]
 pub mod macos_launch_agent;
 pub mod missing_folder;
+pub mod network_change;
 pub mod no_project;
 pub mod port_conflict;
 pub mod portable;
@@ -32,6 +33,7 @@ pub mod shell_path_line;
 pub mod sleep_watch;
 #[cfg(unix)]
 pub mod socket_waker;
+pub mod spare_sign_in;
 pub mod tailcat;
 pub mod tailcat_forward;
 pub mod test_isolation;
