@@ -257,9 +257,17 @@ async fn ask_model(
     if output.success && !text.is_empty() {
         return Ok(text);
     }
-    let why = [output.stderr.trim(), text.trim()]
-        .into_iter()
-        .find(|why| !why.is_empty())
+    // The shell's own warnings come first in stderr, the reason last.
+    let why = Some(text.trim())
+        .filter(|why| !why.is_empty())
+        .or_else(|| {
+            output
+                .stderr
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+        })
         .unwrap_or("it answered nothing");
     Err(why.chars().take(200).collect())
 }
