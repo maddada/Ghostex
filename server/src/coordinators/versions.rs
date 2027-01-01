@@ -378,6 +378,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "e9bc9ca65363baa4",
         changes: "- **A Live page with one question of 2-4 short choices reaches the user as a buttons card** with a link to its pictures. `ghostex show` does that by itself and says so, so never ask it again. The answer comes back as it does from any card.",
     },
+    CoordinatorRelease {
+        version: "2.62",
+        instructions: "fa2d91c089c33a1c",
+        changes: "- For routine work, use a lighter matching panel case or the simple-work pick. When the user allows a lighter model or effort, you can choose it for that launch. Keep the saved default.\n- Stop asking workers for progress checks while builds or tests run. Their background tools report completion to them. Use typed waits and let Ghostex wake you when the last dependency clears.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

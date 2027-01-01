@@ -33,6 +33,10 @@
 - **On Windows, tool windows snap to the screen's edges,** and Ghostex tries again when the graphics card isn't ready at the start.
 - **On the phone:** mute chats from their menu, a better Inbox filter, and a draft from an extension reaches the new chat.
 - **Fixes:** Catch up keeps its background while you type, a page with open questions stays in your Inbox, a Native chat says at once why its agent closed, and feedback that waits is never lost.
+- **Coordinators and their workers use fewer tokens with Claude.** They compact at about 250K, keep long command output in a file instead of reading all of it, and wait for a long build in one step instead of checking again and again. Your other chats compact as before. A size you saved in **Compact chats above** still decides when a coordinator compacts during a quiet moment.
+- **Fewer interruptions for a coordinator.** Workers that finish around the same time reach it in one message. Questions and blocked workers still come through on their own.
+- **A lighter model for routine work.** When you allow it, a coordinator can start a routine worker on a lighter model or effort. Your saved default stays.
+- **No suggested next message in worker chats,** where nobody reads it. Your own chats and coordinators keep it when **Suggested prompts** is on.
 
 ## 15.1.0 - 2026-12-31
 

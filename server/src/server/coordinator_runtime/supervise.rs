@@ -733,7 +733,10 @@ pub(super) fn supervise(
 
 /// Whether a pending report is urgent (Needs you, question, approval, or Blocked) and must bypass
 /// the coordinator compaction queue so the coordinator handles it without waiting.
-fn is_urgent_report(report: &PendingReport, turns: &HashMap<SessionKey, TurnReading>) -> bool {
+pub(super) fn is_urgent_report(
+    report: &PendingReport,
+    turns: &HashMap<SessionKey, TurnReading>,
+) -> bool {
     match &report.kind {
         ReportKind::Waiting { .. } => true,
         ReportKind::Finished { cut_off: false } => finished_report_reply_text(report, turns)
@@ -871,9 +874,7 @@ fn collect_deliveries(
         for target in rerouted_coords {
             crate::server::request_report_retry(&target);
         }
-        let batch_post_compaction = !holding
-            && (!thread_seqs.is_empty() || !filtered_notes.is_empty())
-            && coordinators::is_coordinator_v2(db, &coordinator);
+        let batch_updates = !holding && coordinators::is_coordinator_v2(db, &coordinator);
         let mut items: Vec<DeliveryItem> = filtered_notes
             .into_iter()
             .map(DeliveryItem::Note)
@@ -905,7 +906,7 @@ fn collect_deliveries(
             items,
             back_line,
             limit_resume_threads,
-            batch_post_compaction,
+            batch_updates,
         });
     }
     deliveries

@@ -13190,7 +13190,7 @@
     {
       "key": "claudeIdleCompactAbove",
       "title": "Compact chats above",
-      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait.",
+      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for idle compaction. Coordinators, leads and chats with a standing role can compact at a quiet moment. For Claude Code in those roles, the default is 250K unless you saved a size.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",

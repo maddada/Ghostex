@@ -273,8 +273,12 @@ fn coordinator_point() -> Option<u64> {
     if std::env::var(crate::coordinators::COORDINATOR_ROLE_ENV).as_deref() != Ok("coordinator") {
         return None;
     }
-    let settings = crate::agents::claude_idle_compaction::ClaudeCompaction::read();
-    settings.idle_compaction.then_some(settings.min_tokens)
+    let paths = crate::paths::get_gxserver_paths(None);
+    let saved = crate::shared_settings_file::read_shared_settings(&paths);
+    use crate::agents::claude_idle_compaction::{managed_idle_min_tokens, ClaudeCompaction};
+    ClaudeCompaction::from_settings(saved.as_ref())
+        .idle_compaction
+        .then(|| managed_idle_min_tokens(saved.as_ref()))
 }
 
 /// Whether the settings file itself says on, rather than the default: what a Codex chat needs where

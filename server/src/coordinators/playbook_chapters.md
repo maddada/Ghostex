@@ -3,7 +3,7 @@
 
 Ghostex nudges a quiet (8m) or idle-waiting (10m) thread silently on round 1. You wake on round 2 (stuck) or if self-heal gave up. A worker that ended its turn without telling you anything is asked once ("Done, waiting or stuck?"); you hear of it after 5 minutes without an answer.
 
-1. Run `ghostex coordinator thread <ref>` first (last tool call and state). Use `read-session-chat <ref> --last 1 --format text` or `read-text <ref>` only if needed. Leave active builds running.
+1. Run `ghostex coordinator thread <ref>` first (last tool call and state). Use `read-session-chat <ref> --last 1 --format text` or `read-text <ref>` only if needed. Leave active builds running. Let the worker’s background tool wake it on completion. Skip progress polls while the job runs.
 2. Hung command or silent pause: `ghostex interrupt-session-chat <ref>`, then `ghostex agents send <ref> "carry on"` with what you saw.
 3. Finished background job ignored: send `"Your <job> finished: read its result and carry on."`
 4. Unresponsive input box: `ghostex agents reload <ref>`, then `"carry on"`.
@@ -17,6 +17,7 @@ Note: a tool call rejected with "STOP what you are doing and wait" when a report
 
 `start-thread` picks the automatic account with the most room. Manual-only and disabled accounts are excluded unless named by the user (`--user-named`).
 
+- Use the configured defaults for ordinary work. For routine work, match a lighter panel case or pass `--work simple`. If the user allows you to pick a lighter model or effort for routine work, pass `--model` or `--effort` for that launch. Leave the saved defaults in place.
 - `LOW`: every usable account is >=80% 7d (or >=95% 5h with >=1h left). `OUT`: none has room. Inspect details via `ghostex coordinator status usage`.
 - `Switch agent` / `Wait for reset`: applied automatically by `start-thread --work`; mention in one line.
 - `Ask me`: ask once per agent via `item ask W<n> "<agent> running low: switch agent?" --holds` with concrete model mappings (`large / focused / simple`). Save the answer with `remember`.

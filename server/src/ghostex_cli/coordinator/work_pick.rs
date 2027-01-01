@@ -4,6 +4,8 @@
 //!
 //! CDXC:Coordinators 2026-12-04 DECISION:
 //! User (Q402, Q403): one shared setup in Settings > Coordinators decides the thread models by kind of work and what happens when usage runs low, and Ghostex applies it instead of the coordinator following memory notes. So `start-thread` picks them itself: Switch agent starts new threads on the agent the user named once every usable account of the usual one is low or out, Wait for reset stays on it, and Ask me keeps it and tells the coordinator to ask. Flags the coordinator passes (`--agent`, `--model`, `--effort`) still win: the user named another for this work, or a memory note says this coordinator differs.
+//! CDXC:Coordinators 2026-12-31 DECISION:
+//! The token usage review kept Opus 5.6 at high effort as the user's default and allowed the coordinator to choose a lighter model or effort for routine work. Those choices apply to the launch, without saving a different default.
 //! SEE-ALSO: server/src/coordinators/settings.rs (the shared setup), server/src/coordinators/playbook_chapters.md (chapter `usage`).
 
 use serde_json::Value;

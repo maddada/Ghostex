@@ -218,7 +218,7 @@ pub(super) async fn deliver(
     // GitHub #554 ("One failed report blocks every later report"): the round stopped at the first report that failed to send, so a report that keeps failing on its own held back every other thread's report to that coordinator for good. A failure now skips only that report; the round tries the next one, and stops at a second failure in a row, which says the coordinator itself is not taking messages (no point paying for every report's send then). The failed one is tried again on the next round, as before.
     let mut failed_in_a_row = 0usize;
     let mut pending_batch: Vec<BatchedPostCompactionItem> = Vec::new();
-    let batch_enabled = delivery.batch_post_compaction && items.len() >= 2;
+    let batch_enabled = delivery.batch_updates && items.len() >= 2;
     let mut item_iter = items.into_iter();
     while let Some(item) = item_iter.next() {
         let (report_seq, report) = match item {
@@ -302,12 +302,13 @@ pub(super) async fn deliver(
             }
             DeliveryItem::Report { seq, report } => (seq, report),
         };
-        // Preserve arrival order whenever a non-Finished report follows buffered post-compaction
-        // updates by flushing the batch before preparing or sending the non-batchable report.
-        if batch_enabled
-            && !pending_batch.is_empty()
-            && !matches!(report.kind, ReportKind::Finished { .. })
-        {
+        let can_batch_report = batch_enabled
+            && matches!(report.kind, ReportKind::Finished { cut_off: false })
+            && memory
+                .lock()
+                .is_ok_and(|memory| !super::supervise::is_urgent_report(&report, &memory.turns));
+        // Flush ready updates in order before sending an urgent report or a different kind of update.
+        if !pending_batch.is_empty() && !can_batch_report {
             let (batch_delivered, batch_failed) = flush_post_compaction_batch(
                 &state,
                 &memory,
@@ -1587,7 +1588,7 @@ pub(super) async fn deliver(
         } else {
             message
         };
-        if batch_enabled && !suppress_wake && matches!(report.kind, ReportKind::Finished { .. }) {
+        if can_batch_report && !suppress_wake && send_target == coordinator {
             let gbots_finished = match &report.kind {
                 ReportKind::Finished { cut_off: false } => Some(true),
                 _ => None,
