@@ -438,7 +438,7 @@ pub(crate) fn session_waiting_for_idle_compaction(session: &Value, now_ms: i64) 
 /// CDXC:SessionSleep 2027-01-01 DECISION:
 /// User (Q1 on the page "Less memory per chat", picked "compact"): "Sleep until it's time to compact. A finished Claude chat stops after 2 minutes like the others. Ghostex starts it again at 25 minutes, only to compact it. You notice nothing, and compacting works as before. One extra agent start per compacted chat, about half a second." So a Native Claude chat no longer stays running until its idle compaction: the release stops it like any idle chat, the pass starts it one minute before the compaction is due, and the release stops it again afterwards. "As before" includes the time, which for Claude is 52 minutes and not the page's 25 (CDXC:AgentProviders 2026-12-16 above). Every other agent's chat keeps running for its compaction.
 /// CDXC:SessionSleep 2027-01-01 WHY:
-/// A start that changes nothing the user sees needs three things an ordinary wake does not give: the finished turn nobody has read stays unread (a wake marks it read), the chat is started once per idle stretch however that start ends, and a chat that could not come back as it is (conversation or folder gone, account turned off or about to be swapped for another one, whose cache knows nothing of the chat) stays running for its compaction as it did before.
+/// A start that changes nothing the user sees needs three things an ordinary wake does not give: the finished turn nobody has read stays unread (a wake marks it read, and so does the idle a starting agent reports), the chat is started once per idle stretch however that start ends, and a chat that could not come back as it is (conversation or folder gone, account turned off or about to be swapped for another one, whose cache knows nothing of the chat) stays running for its compaction as it did before.
 /// SEE-ALSO: server/src/server/session_idle_compaction_sweep.rs (the start), server/src/zmx/endpoint.rs (the mark, and `keepActivity` on a wake), server/src/session_native_release.rs (the release).
 pub(crate) const RELEASED_AT_KEY: &str = "idleReleasedAt";
 
@@ -460,6 +460,21 @@ pub(crate) fn note_stop(
 ) {
     let now = by_release.then(|| Value::String(crate::domain::now_iso()));
     write_member(db, project_id, session_id, RELEASED_AT_KEY, now.as_ref());
+}
+
+/// Whether `params` are the first report of an agent Ghostex started only for this chat's
+/// compaction. It says idle, which would mark the finished turn nobody has read as read. A start
+/// for any other reason has done that before its agent reports (`keepActivity` in zmx/endpoint.rs).
+pub(crate) fn start_keeps_unread(session: &Value, params: &serde_json::Map<String, Value>) -> bool {
+    params
+        .get("eventName")
+        .and_then(Value::as_str)
+        .is_some_and(|event| event.eq_ignore_ascii_case("SessionStart"))
+        && IdleCompactAgent::of_session(session).is_some_and(IdleCompactAgent::sleeps_until_due)
+        && released_by_ghostex(session)
+        && crate::session_status::is_turn_complete_attention(
+            session.pointer("/runtimeSettings/agentActivity"),
+        )
 }
 
 /// The session's runtime setting that marks the turn Ghostex's compact command starts, until that

@@ -161,6 +161,38 @@ async fn its_agent_is_started_once_and_the_reply_stays_unread() {
     assert_eq!(wakes(&chat), 2);
 }
 
+/// What the Native host reports once its agent is up.
+async fn agent_reports_its_start(chat: &Chat) {
+    let routed = route_http(
+        chat.state.clone(),
+        rpc_request(
+            "/api/ingestAgentHookEvent",
+            &chat.state.auth_token,
+            json!({ "params": { "projectId": chat.project, "sessionId": chat.session,
+                "agentName": "claude", "eventName": "SessionStart", "status": "idle",
+                "timestamp": chrono::Utc::now().timestamp_millis() } }),
+        ),
+        "start".to_string(),
+    )
+    .await;
+    let answer = response_json(routed.response).await;
+    assert!(answer["result"]["session"].is_object(), "{answer}");
+}
+
+#[tokio::test]
+async fn the_report_of_the_started_agent_leaves_the_reply_unread() {
+    let chat = asleep(SOON);
+    let before = chat.runtime("/agentActivity");
+    store(&chat, "lifecycleState", "running");
+    agent_reports_its_start(&chat).await;
+    assert_eq!(chat.runtime("/agentActivity"), before);
+    // Any other start of the agent settles it as before.
+    sleeps(&chat, false);
+    store(&chat, "lifecycleState", "running");
+    agent_reports_its_start(&chat).await;
+    assert_eq!(chat.runtime("/agentActivity/activity"), "idle");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sleeping_chat_is_left_alone_when_nobody_would_expect_its_start() {
     let _alone = PASSES.lock().await;
