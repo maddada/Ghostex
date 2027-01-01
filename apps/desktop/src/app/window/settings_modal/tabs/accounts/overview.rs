@@ -396,7 +396,7 @@ impl AccountsTab {
     /// Back to accounts: the page the user was on, with the focused pane closed. A sign-in that is
     /// still waiting in the browser keeps going and stands in Needs you to resume.
     pub(crate) fn leave_focused(&mut self, cx: &mut Context<Self>) {
-        if let Some(Pane::Account(id)) = self.pane.clone() {
+        if let Some(Pane::Account(id) | Pane::SignIns(id)) = self.pane.clone() {
             self.commit_editor(&id, cx);
             self.editors.remove(&id);
         }
@@ -425,14 +425,13 @@ impl AccountsTab {
                     self.render_usage_account_detail(p, &account, window, cx)
                 }
                 Some(account) => {
-                    let accounts = data.registered(&account.provider());
                     let year = self
                         .connected
                         .as_ref()
                         .is_some_and(|(shown, _)| shown == id)
                         .then(|| self.render_year_card_after_sign_in(p, &account, data, cx))
                         .flatten();
-                    let detail = self.render_account_detail(p, &account, &accounts, window, cx);
+                    let detail = self.render_account_detail(p, &account, window, cx);
                     match year {
                         Some(year) => v_flex()
                             .w_full()
@@ -455,9 +454,17 @@ impl AccountsTab {
                 }
                 self.render_add_step(p, provider, data, window, cx)
             }
-            Pane::Token(id) => match data.accounts().into_iter().find(|a| a.id() == *id) {
+            Pane::SignIns(id) => match data.accounts().into_iter().find(|a| a.id() == *id) {
                 Some(account) => {
                     back = Some(("Back to the account", Pane::Account(id.clone())));
+                    let accounts = data.registered(&account.provider());
+                    self.render_sign_ins_pane(p, &account, &accounts, window, cx)
+                }
+                None => div().into_any_element(),
+            },
+            Pane::Token(id) => match data.accounts().into_iter().find(|a| a.id() == *id) {
+                Some(account) => {
+                    back = Some(("Back to sign-ins", Pane::SignIns(id.clone())));
                     self.render_token_pane(p, &account, window, cx)
                 }
                 None => div().into_any_element(),

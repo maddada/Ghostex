@@ -480,6 +480,44 @@ impl Account {
         )
     }
 
+    /// Until when nothing here asks for a sign-in: its own end, or the one-year sign-in's where that
+    /// one is used or takes over. `None` when that day is not known or a sign-in is needed already.
+    pub(crate) fn signed_in_until(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        if self.needs_sign_in() || self.user_disabled() {
+            return None;
+        }
+        let ends = if self.goes_without_sign_in() {
+            &self.raw["oneYear"]["endsAt"]
+        } else if self.raw["longToken"].is_object() {
+            &self.raw["longToken"]["endsAt"]
+        } else {
+            &self.raw["signInEndsAt"]
+        };
+        chrono::DateTime::parse_from_rfc3339(ends.as_str()?)
+            .ok()
+            .map(|at| at.to_utc())
+    }
+
+    /// How its sign-in stands, on a computer's row: "Signed in until 21 Jan", "Ends in 3 days".
+    pub(crate) fn signed_in_words(&self) -> String {
+        if self.on_token_since().is_some() {
+            return tr("On the one-year sign-in").to_string();
+        }
+        if self.sign_in_ends_soon()
+            && let Some(ends) = self.signed_in_until()
+        {
+            return match (ends - chrono::Utc::now()).num_days() {
+                ..=0 => tr("Ends within a day").to_string(),
+                1 => tr("Ends in 1 day").to_string(),
+                days => tr_args("Ends in {count} days", &[("count", &days.to_string())]),
+            };
+        }
+        match self.signed_in_until() {
+            Some(ends) => tr_args("Signed in until {day}", &[("day", &sign_in_day(ends))]),
+            None => tr("Signed in").to_string(),
+        }
+    }
+
     /// What the CLI itself said when a read stopped, shown only under Details.
     pub(crate) fn usage_error_detail(&self) -> Option<String> {
         self.raw
@@ -953,4 +991,12 @@ impl HelperTool {
                 || self.unavailable_reason().is_some()
                 || self.running_action().is_some())
     }
+}
+/// "21 Jan", with its year once it is more than half a year away ("3 Nov 2027").
+pub(crate) fn sign_in_day(at: chrono::DateTime<chrono::Utc>) -> String {
+    let far = (at - chrono::Utc::now()).num_days() > 180;
+    date(
+        at.with_timezone(&chrono::Local),
+        if far { "%-d %b %Y" } else { "%-d %b" },
+    )
 }

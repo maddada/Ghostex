@@ -73,7 +73,10 @@ impl AccountsTab {
                 self.pane = Some(Pane::Account("claude-1".into()));
                 self.preview_draft(
                     "claude-1",
-                    |draft| draft.confirm_reset = Some("grant_fable".into()),
+                    |draft| {
+                        draft.resets_open = true;
+                        draft.confirm_reset = Some("grant_fable#1".into());
+                    },
                     cx,
                 );
             }
@@ -82,7 +85,7 @@ impl AccountsTab {
             {
                 // Its rows are on their own page; `accounts-token-row` is the account's line to it.
                 self.pane = Some(if state == "accounts-token-row" {
-                    Pane::Account("claude-1".into())
+                    Pane::SignIns("claude-1".into())
                 } else {
                     Pane::Token("claude-1".into())
                 });
@@ -237,8 +240,13 @@ impl AccountsTab {
                 self.preview_hub_setup(&state, cx);
                 self.pane = Some(Pane::SetUpHub);
             }
-            "accounts-editor-actions" | "accounts-advanced" => {
+            "accounts-sign-ins" => self.pane = Some(Pane::SignIns("claude-1".into())),
+            "accounts-resets" => {
                 self.pane = Some(Pane::Account("claude-1".into()));
+                self.preview_draft("claude-1", |draft| draft.resets_open = true, cx);
+            }
+            "accounts-editor-actions" | "accounts-advanced" => {
+                self.pane = Some(Pane::SignIns("claude-1".into()));
                 self.preview_draft("claude-1", |draft| draft.advanced = true, cx);
             }
             "accounts-defaults" | "accounts-rules" => self.pane = Some(Pane::Rules("claude")),
@@ -391,7 +399,7 @@ impl AccountsTab {
                 );
             }
             "accounts-remove" => {
-                self.pane = Some(Pane::Account("claude-1".into()));
+                self.pane = Some(Pane::SignIns("claude-1".into()));
                 self.preview_draft("claude-1", |draft| draft.remove = true, cx);
             }
             _ => {}

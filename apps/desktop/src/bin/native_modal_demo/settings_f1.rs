@@ -22,6 +22,7 @@
 //! `accounts`,
 //! `accounts-editor` (an account's pane), `accounts-advanced` (its Advanced open),
 //! `accounts-fable-reset` (an account's pane with a Fable-only reset; `-confirm` asks to use it),
+//! `accounts-resets` (the same with its resets listed), `accounts-sign-ins` (the page Manage opens),
 //! `accounts-editor-actions` (scrolled to its buttons), `accounts-remove` (the Remove
 //! confirmation), `accounts-needs-sign-in` (an account whose login stopped working),
 //! `accounts-antigravity` (the Antigravity entry's pane), `accounts-antigravity-signed-out` (the
@@ -554,7 +555,7 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     }
     // Sign-ins with an end day: Work's in four weeks, the next Claude account's in three days
     // (gxserver's `signInEndsAt` and `signInEndsSoon`).
-    if state == "accounts-sign-in-ends"
+    if matches!(state, "accounts-sign-in-ends" | "accounts-sign-ins")
         && let Some(accounts) = data["accounts"].as_array_mut()
     {
         let at =
@@ -569,7 +570,7 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     }
     // GitHub #1656: Work has a reset that only covers Fable (gxserver's `scope`) and, expiring
     // later, one that covers all usage.
-    if state.starts_with("accounts-fable-reset")
+    if (state.starts_with("accounts-fable-reset") || state == "accounts-resets")
         && let Some(work) = data["accounts"]
             .as_array_mut()
             .and_then(|accounts| accounts.iter_mut().find(|a| a["id"] == "claude-1"))
@@ -578,8 +579,9 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
         work["resetCredits"] = json!(2);
         work["resetCreditDetails"] = json!([
             {"id": "grant_fable", "expiresAt": at(52), "clears": ["seven_day_overage_included"], "scope": "Fable"},
-            {"id": "grant_all", "expiresAt": at(124), "clears": ["five_hour", "seven_day", "seven_day_overage_included"]},
+            {"id": "grant_all", "expiresAt": at(1240), "clears": ["five_hour", "seven_day", "seven_day_overage_included"], "note": "Only works once you reach a usage limit."},
         ]);
+        work["lastReset"] = json!({"at": at(-400), "by": "agent", "chat": "Fix the login page"});
     }
     if state == "accounts-swap-missing" {
         data["helperTools"] = json!([

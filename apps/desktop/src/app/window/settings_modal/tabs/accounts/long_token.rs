@@ -14,8 +14,8 @@
 use super::super::super::super::native_modal_kit::{hsla, tr_text};
 use super::super::super::fields::{
     ListItemStatus, OpenRow, RowSpec, SizedButtonSize, SizedButtonVariant, keep_answer,
-    last_answer, setting_row, settings_list_item, settings_open_row, settings_section,
-    settings_sized_button, switch_control,
+    last_answer, setting_row, settings_icon, settings_list_item, settings_open_row,
+    settings_section, settings_sized_button, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
@@ -41,6 +41,8 @@ const DESCRIPTION: &str = "One approval a year. It can stand in when the sign-in
 const NIGHT_COVER_HINT: &str =
     "When no other account can take its chats, they carry on with it until you sign in again.";
 const TITLE: &str = "One-year sign-in";
+/// What it is for, on the account's Manage page.
+const SPARE: &str = "A spare. It takes over when a computer's own sign-in ends, so chats go on.";
 const TOKENS: &str = "tokens";
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(30);
 /// While an approval or a computer's answer is awaited.
@@ -248,7 +250,11 @@ impl AccountsTab {
     }
 
     /// The one-year sign-in as this page last read it, reading it when that is a while ago.
-    fn long_token(&mut self, account: &Account, cx: &mut Context<Self>) -> Option<LongToken> {
+    pub(super) fn long_token(
+        &mut self,
+        account: &Account,
+        cx: &mut Context<Self>,
+    ) -> Option<LongToken> {
         let id = account.id();
         let machine = self.client.read(cx).machine().map(str::to_string);
         if self.long_tokens.machine != machine {
@@ -297,7 +303,9 @@ impl AccountsTab {
             return None;
         }
         let id = account.id();
+        let key = || settings_icon("modals/settings/key.svg", 16.0, p.muted).into_any_element();
         let row = |detail: String, value: Option<String>| OpenRow {
+            icon: Some(key()),
             title: TITLE.into(),
             detail: Some(detail),
             value,
@@ -309,7 +317,7 @@ impl AccountsTab {
             let detail = if year["inUse"] == true {
                 "This computer uses it now."
             } else {
-                "It takes over when the normal sign-in here ends."
+                SPARE
             };
             return Some(settings_open_row(
                 p,
@@ -347,22 +355,24 @@ impl AccountsTab {
                 "Couldn't read it"
             };
             let detail = div().child(tr_text(words)).into_any_element();
-            return Some(settings_list_item(p, None, None, TITLE, Some(detail), None));
+            return Some(settings_list_item(
+                p,
+                None,
+                Some(key()),
+                TITLE,
+                Some(detail),
+                None,
+            ));
         };
         let ends = day(token.ends_at.as_deref())
             .map(|ends| ghostex_i18n::tr_args("Until {ends}", &[("ends", &ends)]));
         let (detail, value) = match &token.state {
-            LongTokenState::Ready if token.night_cover => {
-                ("It takes over when the sign-in ends.", ends)
-            }
+            LongTokenState::Ready if token.night_cover => (SPARE, ends),
             LongTokenState::Ready => ("For your computers without a screen.", ends),
             LongTokenState::Waiting => ("Approve it in your browser.", None),
             LongTokenState::Ended => ("It ended.", None),
             LongTokenState::Error => ("It didn't work.", None),
-            _ => (
-                "Stands in when the sign-in ends.",
-                Some("Not set up".to_string()),
-            ),
+            _ => (SPARE, Some("Not set up".to_string())),
         };
         let open = Pane::Token(id.clone());
         Some(settings_open_row(

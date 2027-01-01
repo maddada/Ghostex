@@ -54,6 +54,7 @@ mod history_parser;
 mod history_pi;
 mod history_zcode;
 pub mod hub;
+mod last_reset;
 pub(crate) mod launch;
 pub(crate) mod limit_hold;
 pub(crate) mod limit_wait;
