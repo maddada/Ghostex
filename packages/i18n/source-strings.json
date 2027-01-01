@@ -12512,6 +12512,7 @@
  "set per area",
  "shared with your Instabox team",
  "shown",
+ "signed in",
  "signed in for this workspace",
  "signs in over SSH",
  "systemctl was not found, so Ghostex cannot start the SSH server. Start sshd with your init system.",
