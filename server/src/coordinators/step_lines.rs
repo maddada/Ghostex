@@ -22,7 +22,7 @@ use super::playbook::{in_write_transaction, read_metadata, write_metadata};
 use super::records::{read_coordinator, sql_error, SessionKey};
 use super::work::WorkItem;
 use crate::domain::DomainStateError;
-use crate::session_needs_you::Stands;
+use crate::session_needs_you::{Stands, AUTO_CLOSED};
 
 const PENDING_PREFIX: &str = "coordinatorStepLines/pending/v1/";
 /// The first key after every [`PENDING_PREFIX`] one.
@@ -35,6 +35,8 @@ const SHOWN_KEEP: usize = 300;
 const SETTLE_MS: i64 = 60_000;
 /// How long a result waits for its pull request to be read, which says whether it needs the user.
 const UNREAD_PULL_REQUEST_MS: i64 = 60 * 60_000;
+/// A card's time and its finish's are written by two clocks' readings of the same moment.
+const CARD_SLACK_MS: i64 = 2_000;
 /// An item that finishes again this soon after its last result takes that line's place.
 const FINISHED_AGAIN_MS: i64 = 24 * 60 * 60_000;
 /// How long after a line the next progress line comes at the earliest.
@@ -221,11 +223,9 @@ pub(super) fn note_item(db: &Connection, key: &SessionKey, item: &WorkItem) {
     };
     let of = item.reference();
     let row = match event.kind.as_str() {
-        "done" => {
-            let page = item.link.contains("/visual/")
-                || item.links.iter().any(|link| link.contains("/visual/"));
-            (!page).then(|| (Kind::Result, plain_words(&event.text)))
-        }
+        // Also with a Live page among its links, which may be one the user read long ago: where a
+        // page really says it, `forget` takes this back.
+        "done" => Some((Kind::Result, plain_words(&event.text))),
         "now" => Some((Kind::Step, plain_words(&event.text)))
             .filter(|(_, text)| !text.is_empty() && !only_waits(text)),
         "drop" | "restore" => None,
@@ -261,7 +261,8 @@ fn sender_of(db: &Connection, item: &WorkItem) -> Sender {
 /// thread `from`.
 pub(crate) fn note_answer(db: &Connection, key: &SessionKey, id: &str, title: &str, from: Sender) {
     let title = clean(title);
-    let (subject, answer) = title.split_once(": ").unwrap_or((title.as_str(), ""));
+    // Without a subject its words are the whole title ("The build server is down").
+    let (subject, answer) = title.split_once(": ").unwrap_or(("", title.as_str()));
     let row = Pending {
         kind: Kind::Result,
         of: id.to_string(),
@@ -354,9 +355,10 @@ fn due_lines(rows: &[Pending], shown: &[Shown], now: i64) -> Option<(Vec<Shown>,
         .zip(&told)
         .map(|(at, row)| Shown {
             at,
-            text: match row.text.as_str() {
-                "" => format!("**{}:** done.", row.title),
-                text => format!("**{}:** {text}", row.title),
+            text: match (row.title.as_str(), row.text.as_str()) {
+                ("", text) => text.to_string(),
+                (title, "") => format!("**{title}:** done."),
+                (title, text) => format!("**{title}:** {text}"),
             },
             of: vec![(row.of.clone(), row.at)],
             say: said(row),
@@ -462,11 +464,7 @@ fn without_the_inbox(
             say.push(row);
             continue;
         }
-        let card = record
-            .statuses
-            .iter()
-            .rev()
-            .find(|note| note.id == row.of || note.item.eq_ignore_ascii_case(&row.of));
+        let card = card_of(&record, &row);
         match card.map(|note| note.stands(&record)) {
             Some(Stands::WithUser) => {}
             Some(Stands::Unknown) if now - row.at < UNREAD_PULL_REQUEST_MS => wait.push(row),
@@ -483,6 +481,20 @@ fn without_the_inbox(
         }
     }
     (say, wait)
+}
+
+/// The Inbox card sent for what `row` tells: an answer's own, or the newest one of the item since it
+/// finished. An earlier finish's card says nothing of this one.
+fn card_of<'a>(
+    record: &'a crate::session_needs_you::NeedsYouRecord,
+    row: &Pending,
+) -> Option<&'a crate::session_needs_you::StatusNote> {
+    (record.statuses.iter().rev()).find(|note| {
+        note.id == row.of
+            || (note.item.eq_ignore_ascii_case(&row.of)
+                && !note.title.starts_with(AUTO_CLOSED)
+                && at_ms(&note.sent_at).is_some_and(|sent| sent >= row.at - CARD_SLACK_MS))
+    })
 }
 
 fn waiting(db: &Connection) -> Result<Vec<(SessionKey, Vec<Pending>)>, DomainStateError> {
@@ -518,12 +530,16 @@ pub(super) fn written_at(db: &Connection, key: &SessionKey) -> Option<String> {
         .ok()
 }
 
-/// The lines of a coordinator's chat, oldest first: `[{ at, text, say?, thread?, threadRef? }]`.
+/// The lines of a coordinator's chat, oldest first: `[{ at, text, since?, say?, thread?, threadRef? }]`.
 pub(super) fn lines_value(db: &Connection, key: &SessionKey) -> Value {
     read_shown(db, key)
         .iter()
         .map(|line| {
             let mut value = json!({ "at": line.at, "text": line.text });
+            // When it happened: a reply of the coordinator since then may say it already.
+            if let Some((_, since)) = line.of.first() {
+                value["since"] = json!(since);
+            }
             if !line.from.thread_ref.is_empty() && !line.say.is_empty() {
                 value["say"] = json!(line.say);
                 value["thread"] = json!(line.from.thread);
@@ -632,6 +648,47 @@ mod tests {
                 (6, "**Item W1:** The map loads twice as fast.".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn only_the_card_of_this_finish_says_where_it_stands() {
+        use crate::session_needs_you::{NeedsYouRecord, StatusNote};
+        let card = |id: &str, title: &str, sent_at: &str| StatusNote {
+            id: id.to_string(),
+            title: title.to_string(),
+            item: "W1".to_string(),
+            sent_at: sent_at.to_string(),
+            ..Default::default()
+        };
+        let mut record = NeedsYouRecord {
+            statuses: vec![card("S1", "The map loads", "2027-01-01T10:00:00.000Z")],
+            ..Default::default()
+        };
+        let again = at_ms("2027-01-01T12:00:00.000Z").unwrap();
+        let finish = row(Kind::Result, "W1", "The map loads fast.", again);
+        assert!(card_of(&record, &finish).is_none());
+        record.statuses.extend([
+            card("S2", "The map loads fast", "2027-01-01T12:00:00.100Z"),
+            card(
+                "S3",
+                "Auto-closed from Later: Faster map",
+                "2027-01-01T12:00:00.200Z",
+            ),
+        ]);
+        assert_eq!(card_of(&record, &finish).unwrap().id, "S2");
+        let answer = row(Kind::Result, "S1", "Yes.", again);
+        assert_eq!(card_of(&record, &answer).unwrap().id, "S1");
+    }
+
+    #[test]
+    fn a_status_without_a_subject_keeps_its_own_words() {
+        let down = Pending {
+            title: String::new(),
+            ..row(Kind::Result, "S1", "The build server is down", 0)
+        };
+        let (lines, _) = due_lines(&[down], &[], MINUTE).expect("line");
+        assert_eq!(lines[0].say, "The build server is down");
+        assert_eq!(lines[0].text, "The build server is down");
     }
 
     #[test]

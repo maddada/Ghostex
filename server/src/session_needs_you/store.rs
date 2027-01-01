@@ -607,6 +607,8 @@ impl NeedsYouRecord {
             note.queued_at.clear();
             note.queued_in.clear();
             note.answer.clear();
+            // The user wants it there: it doesn't go back to Recent by itself (news.rs).
+            note.news = super::news::News::No;
         }
         if note.is_suggestion() {
             match at {

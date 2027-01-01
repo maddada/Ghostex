@@ -619,15 +619,16 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 .and_then(Value::as_array)
                 .filter(|arr| !arr.is_empty())
             {
+                use crate::session_needs_you::AUTO_CLOSED;
                 let count = closed_arr.len();
                 let title = if count == 1 {
                     let item_title = closed_arr[0]
                         .get("title")
                         .and_then(Value::as_str)
                         .unwrap_or("Later item");
-                    format!("Auto-closed from Later: {item_title}")
+                    format!("{AUTO_CLOSED} from Later: {item_title}")
                 } else {
-                    format!("Auto-closed {count} covered Later items")
+                    format!("{AUTO_CLOSED} {count} covered Later items")
                 };
                 let body = closed_arr
                     .iter()

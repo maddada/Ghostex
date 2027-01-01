@@ -114,23 +114,22 @@ pub fn with_step_line_rows(transcript: Vec<ChatRow>, state: &ChatState) -> Vec<C
     out
 }
 
-/// Whether the coordinator's own reply right before the line names the work it is about.
+/// Whether the coordinator's own reply right before the line names the work, and was written after
+/// what the line tells of happened: one from before then ("Lake page: started") says something else.
 fn just_told(rows: &[ChatRow], at: i64, line: &Value) -> bool {
     let name = line["text"]
         .as_str()
         .and_then(|text| text.strip_prefix("**")?.split_once(":**"))
         .map(|(name, _)| name.trim_end_matches('\u{2026}').to_lowercase())
         .filter(|name| name.chars().count() >= NAME_MIN_CHARS);
-    let Some(name) = name else {
+    let (Some(name), Some(since)) = (name, line["since"].as_i64()) else {
         return false;
     };
+    let since = since.max(at - JUST_TOLD_MS);
     rows.iter()
         .rev()
         .skip_while(|row| row.timestamp.is_none_or(|written| written >= at))
-        .take_while(|row| {
-            row.timestamp
-                .is_none_or(|written| written >= at - JUST_TOLD_MS)
-        })
+        .take_while(|row| row.timestamp.is_none_or(|written| written >= since))
         .filter(|row| row.role == ChatRole::Assistant && !is_placed_row(row))
         .any(|row| {
             crate::transcript::prose::prose_markdown(&row.blocks)

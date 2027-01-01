@@ -423,14 +423,27 @@ fn a_line_does_not_repeat_the_reply_before_it() {
         row("asked", "user", "Is the lake done?", 0),
         row("answer", "assistant", "Yes, the lake page is done.", 5_000),
     ];
-    let at = |line_at: i64, text: &str| {
-        ids(&compose(
-            &coordinator(rows.clone(), &[(line_at, text)]),
-            None,
-            false,
-        ))
+    // A line written at `line_at` about what happened at `since`.
+    let at = |line_at: i64, since: Option<i64>, text: &str| {
+        let mut state = coordinator(rows.clone(), &[]);
+        *state.session.coordinator_threads = Some(
+            json!({
+                "threads": [], "total": 0, "coordinatorVersion": "v2",
+                "v2Upgrade": { "version": "v2", "isV2": true },
+                "work": { "items": [], "stepLines": [
+                    { "at": T0 + line_at, "since": since.map(|since| T0 + since), "text": text },
+                ] },
+            })
+            .into(),
+        );
+        ids(&compose(&state, None, false)).len()
     };
-    assert_eq!(at(70_000, "**Lake page:** done."), ["asked", "answer"]);
-    assert_eq!(at(70_000, "**Forest page:** done.").len(), 3);
-    assert_eq!(at(400_000, "**Lake page:** done.").len(), 3);
+    let lake = "**Lake page:** done.";
+    assert_eq!(at(70_000, Some(2_000), lake), 2);
+    assert_eq!(at(70_000, Some(2_000), "**Forest page:** done."), 3);
+    // The reply is older than the news, or long ago.
+    assert_eq!(at(70_000, Some(6_000), lake), 3);
+    assert_eq!(at(400_000, Some(2_000), lake), 3);
+    // An older computer doesn't say when it happened.
+    assert_eq!(at(70_000, None, lake), 3);
 }

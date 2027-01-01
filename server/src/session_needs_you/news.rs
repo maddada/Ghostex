@@ -10,6 +10,9 @@ use super::review;
 use super::store::{NeedsYouRecord, StatusNote};
 use crate::coordinators::SessionKey;
 
+/// How the title of the note about covered Later items starts, which is no card of the work itself.
+pub(crate) const AUTO_CLOSED: &str = "Auto-closed";
+
 /// What a status of a chat with updates on is to the user. Additive: an older gxserver drops it, and
 /// the status stays unread under Finished there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +64,22 @@ impl StatusNote {
         } else {
             Stands::Filed
         }
+    }
+}
+
+impl StatusNote {
+    /// Whether a newer card of `item`, which names `links`, may take this unread one's place though
+    /// its title is another: not while the user still has to look at it, and only with the pull
+    /// requests it waits for.
+    pub(super) fn gives_way(&self, item: &str, links: &[String]) -> bool {
+        self.item.eq_ignore_ascii_case(item)
+            && !self.is_suggestion()
+            && self.review.is_empty()
+            && if self.pull_requests.is_empty() {
+                self.review_why.is_empty() && !self.awaits_merge
+            } else {
+                self.pull_requests.iter().all(|link| links.contains(link))
+            }
     }
 }
 
@@ -169,6 +188,39 @@ mod tests {
         file(&mut waits);
         assert!(waits.statuses[0].seen_at > waits.statuses[0].sent_at);
         assert_eq!(waits.statuses[0].stands(&waits), Stands::WithUser);
+    }
+
+    #[test]
+    fn a_card_the_user_should_look_at_never_gives_way() {
+        let card = |review: &str, why: &str, pull_requests: &[&str]| StatusNote {
+            item: "W1".to_string(),
+            review: review.to_string(),
+            review_why: why.to_string(),
+            pull_requests: pull_requests.iter().map(|link| link.to_string()).collect(),
+            ..Default::default()
+        };
+        let (one, two) = (
+            "https://github.com/bikes/shop/pull/990001",
+            "https://github.com/bikes/shop/pull/990002",
+        );
+        assert!(card("", "", &[]).gives_way("w1", &[]));
+        assert!(!card("", "", &[]).gives_way("W2", &[]));
+        assert!(!card("Check the colours", "asked", &[]).gives_way("W1", &[]));
+        assert!(!card("", "page", &[]).gives_way("W1", &[]));
+        assert!(card("", "notMerged", &[one]).gives_way("W1", &[one.to_string()]));
+        assert!(!card("", "notMerged", &[one]).gives_way("W1", &[two.to_string()]));
+    }
+
+    #[test]
+    fn what_the_user_marked_unread_stays_unread() {
+        let mut quiet = record(StatusNote {
+            news: News::Quiet,
+            ..Default::default()
+        });
+        file(&mut quiet);
+        assert!(quiet.set_status_seen("S1", None, ""));
+        file(&mut quiet);
+        assert!(quiet.statuses[0].seen_at.is_empty());
     }
 
     #[test]

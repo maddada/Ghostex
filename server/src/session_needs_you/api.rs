@@ -1495,16 +1495,13 @@ pub(crate) fn add_auto_status_note_with_extras(
                 return Ok(None);
             }
             // The item finished again before the user read its last card: the new words replace it,
-            // whatever its title says now, unless the last one waits for a pull request this one
-            // doesn't name.
+            // whatever its title says now, unless the last one still waits for the user
+            // (news.rs `gives_way`).
             if !item_trimmed.is_empty() && !extras.pre_seen {
                 let links =
                     super::review::pull_requests_of(extras.links.iter().map(String::as_str));
                 record.statuses.retain(|existing| {
-                    let replaced = same_work(existing)
-                        || (existing.item.eq_ignore_ascii_case(item_trimmed)
-                            && !existing.is_suggestion()
-                            && (existing.pull_requests.iter()).all(|link| links.contains(link)));
+                    let replaced = same_work(existing) || existing.gives_way(item_trimmed, &links);
                     !(existing.seen_at.is_empty() && replaced)
                 });
             }
