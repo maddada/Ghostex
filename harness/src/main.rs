@@ -1,5 +1,5 @@
 // What `ghostex prompt-editor <file>` does on Windows once Notepad is picked, without the rest of Ghostex
-mod platform { #[path = "../process.rs"] pub mod process; }
+mod platform { pub mod process; }
 mod windows_notepad;
 use base64::Engine;
 fn script(command: &str, file_path: &str) -> String {

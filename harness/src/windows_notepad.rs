@@ -7,7 +7,7 @@
 use std::io;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -15,6 +15,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const LOOK_EVERY: Duration = Duration::from_millis(150);
+/// A start that ends sooner may have handed the file to a Notepad that was already open.
+const QUICK_END: Duration = Duration::from_secs(3);
 const ESCAPE: u32 = 27;
 const ENTER: u32 = 13;
 /// Ctrl+G, so that the Ghostex app sees the key and brings the new window to the front.
@@ -57,6 +59,7 @@ pub(crate) fn run(command_args: &[String], cwd: &Path, file: &Path) -> io::Resul
         .unwrap_or_default();
     let mut seen: Option<Seen> = None;
     let mut told = false;
+    let started = Instant::now();
     let mut editor = Command::new(program)
         .args(program_args)
         .current_dir(cwd)
@@ -69,17 +72,20 @@ pub(crate) fn run(command_args: &[String], cwd: &Path, file: &Path) -> io::Resul
             seen = Some(now);
             if !told {
                 told = true;
-                eprintln!("Save your text in Notepad and close it there to hand it back.");
+                eprintln!("Waiting for Notepad: save your text there and close it to go on.");
             }
         }
         std::thread::sleep(LOOK_EVERY);
     };
-    // A window takes a moment to go after its program ended.
-    std::thread::sleep(LOOK_EVERY * 4);
-    if let Some(now) = look(&name) {
+    // A window takes a moment to go after its program ended. Another editor's end needs no such wait.
+    let may_be_notepad = seen.is_some() || started.elapsed() < QUICK_END;
+    if may_be_notepad {
+        std::thread::sleep(LOOK_EVERY * 4);
+    }
+    if let Some(now) = look(&name).filter(|_| may_be_notepad) {
         let window = now.window;
         seen = Some(now);
-        eprintln!("Save your text in Notepad, then close Notepad or press Enter here.");
+        eprintln!("Waiting for Notepad: save your text there, then close it or press Enter here to go on.");
         forget_keys();
         while is_open(window) {
             if let Some(now) = look(&name) {
