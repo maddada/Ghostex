@@ -88,6 +88,10 @@ fn fingerprint(app: &Path) -> Value {
 pub fn installed_commit() -> Option<String> {
     let app = rebuild::installed_app();
     let state = state();
+    // Broken off halfway, its files may already name the new commit.
+    if state["replacing"] == json!(true) {
+        return None;
+    }
     let now = fingerprint(&app);
     if !now.is_null() && state["installed"] == now {
         return state["commit"].as_str().map(str::to_string);
@@ -120,6 +124,10 @@ pub fn mark_replacing(on: bool) -> Res {
     write_state(|state| state["replacing"] = json!(on))
 }
 
+pub fn is_replacing() -> bool {
+    state()["replacing"] == json!(true)
+}
+
 pub struct Previous {
     pub app: PathBuf,
     pub commit: Option<String>,
@@ -144,7 +152,7 @@ pub fn keep_installed(installed: &Path, next: &str) -> Res {
     if !installed.exists() {
         return Ok(());
     }
-    if state()["replacing"] == json!(true) {
+    if is_replacing() {
         run::say("The last install did not finish, so the version kept before it stays the one to go back to.");
         return Ok(());
     }
@@ -279,7 +287,8 @@ pub fn check_way_back(previous: &Previous) -> Res {
         );
     }
     let version = previous.name.split(' ').next().unwrap_or_default();
-    if get::too_old_to_go_back(version) {
+    // Without a known commit the name holds no number.
+    if version.starts_with(|c: char| c.is_ascii_digit()) && get::too_old_to_go_back(version) {
         run::say(&format!("Your data was changed in a way {version} can't read, so parts of it may be missing there. A copy of your data is kept."));
     }
     if let (Some(now), Some(knows)) = (database_in_use()?, previous.database) {

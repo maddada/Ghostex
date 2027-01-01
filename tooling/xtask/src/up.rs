@@ -295,9 +295,11 @@ fn keep_and_begin(kind: &str, installed: &Path) -> Res {
     if kind != "back" {
         store::keep_installed(installed, &get::head()?)?;
     }
+    // An install before this one may have broken off; stopping here leaves its mark.
+    let broken_before = store::is_replacing();
     store::mark_replacing(true)?;
     run::begin_replacing().inspect_err(|_| {
-        let _ = store::mark_replacing(false);
+        let _ = store::mark_replacing(broken_before);
     })
 }
 
