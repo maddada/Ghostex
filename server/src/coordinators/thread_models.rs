@@ -93,10 +93,12 @@ fn record_of(session: &Value) -> Option<&Map<String, Value>> {
         .and_then(Value::as_object)
 }
 
-/// What the thread `session` may go on with; `None` for every other chat.
+/// What the thread `session`, which runs on `running` (empty when not known), may go on with;
+/// `None` for every other chat.
 pub(crate) fn thread_models(
     repository: &DomainRepository<'_>,
     session: &Value,
+    running: &str,
 ) -> Result<Option<ThreadModels>, DomainStateError> {
     let Some(record) = record_of(session) else {
         return Ok(None);
@@ -151,6 +153,16 @@ pub(crate) fn thread_models(
     let now = record.get("now").cloned().unwrap_or(Value::Null);
     let exact = record.get("exact").map(text).unwrap_or_default();
     let exact_model = exact == "model";
+    // A model the user picked in the chat since is no longer the one that was asked for.
+    let repicked = exact_model && {
+        let agent = find_agent(&agents, now["agent"].as_str().unwrap_or_default());
+        let known = |model: &str| agent?.model(model).map(|model| model.value.clone());
+        now["model"]
+            .as_str()
+            .and_then(known)
+            .zip(known(running))
+            .is_some_and(|(asked, runs)| asked != runs)
+    };
     let named = {
         let agent = find_agent(&agents, now["agent"].as_str().unwrap_or_default());
         let model = agent.and_then(|agent| agent.model(now["model"].as_str()?));
@@ -161,7 +173,7 @@ pub(crate) fn thread_models(
         }
     };
     Ok(Some(ThreadModels {
-        exact: (!exact.is_empty() && !named.is_empty()).then_some(named),
+        exact: (!exact.is_empty() && !named.is_empty() && !repicked).then_some(named),
         exact_model,
         carry_on: record
             .get("carryOn")

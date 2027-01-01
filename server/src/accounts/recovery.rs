@@ -1336,9 +1336,15 @@ pub(crate) fn plan_session(
         snapshot
     };
     let stays_stopped = stays_stopped_at_limit(&registry, provider, &policy);
+    // A coordinator's thread with a list goes on with its next model without a saved account too,
+    // or says on its card why it doesn't (next_model.rs).
+    let has_a_say = notice.kind == "usageLimit"
+        && hub_id.is_none()
+        && stays_stopped
+        && super::next_model::has_a_say(repo, &session);
     let autopilot_reset_wait = notice.kind == "usageLimit"
         && hub_id.is_none()
-        && autopilot_covered
+        && (autopilot_covered || has_a_say)
         && notice_reset.is_some()
         && stays_stopped;
     if notice.kind == "usageLimit" && hub_id.is_none() && stays_stopped && !autopilot_reset_wait {
@@ -1510,7 +1516,21 @@ pub(crate) fn plan_session(
         priority: policy.priority,
         pool: workspace_pool.as_deref(),
     };
+    // The account it is on has room again (the limit reset while it waited for the user, or while
+    // the computer slept): it continues there.
+    let own_room = match snapshot
+        .accounts
+        .iter()
+        .find(|a| Some(endpoint::account_id(a).as_str()) == current_id.as_deref())
+    {
+        Some(account) => {
+            has_room(account, &model, limited_at, now)
+                || limit_ran_out(account, &model, limited_at, message_resume_at, now)
+        }
+        None => message_resume_at.is_some_and(|at| at <= now),
+    };
     let mut next_model = if matches!(target, SwitchTarget::None)
+        && !own_room
         && notice.kind == "usageLimit"
         && policy.enabled
         && policy.at_limit == LimitAction::Switch
@@ -1526,7 +1546,24 @@ pub(crate) fn plan_session(
         super::limit_wait::forget(state, repo, &session);
         let from = model_label.as_deref();
         let accounts = Some(&list_accounts);
-        if super::next_model::go(state, repo, &project, &session, from, accounts, steps)? {
+        let again = message_resume_at.unwrap_or(now + chrono::Duration::minutes(5));
+        let waiting = super::next_model::Waiting {
+            recovery: json!({
+                "status": "waiting",
+                "reason": notice.title,
+                "trigger": notice.kind,
+                "attempt": attempts,
+                "nextAttemptAt": again.to_rfc3339(),
+                "updatedAt": now.to_rfc3339(),
+                "errorText": notice.detail,
+                "noticeDetectedAt": notice.detected_at,
+                "noticeEvidence": notice.details,
+            }),
+            ..Default::default()
+        };
+        if super::next_model::go(
+            state, repo, &project, &session, from, accounts, steps, waiting,
+        )? {
             return Ok(None);
         }
         next_model = super::next_model::Next::Nothing;
@@ -1637,7 +1674,14 @@ pub(crate) fn plan_session(
                 || current_id.is_none()
                 || autopilot_reset_wait
                 || named_reset_wait)
-            && super::limit_wait::enter_reset(&session, &mut recovery, next_at)
+            && super::limit_wait::enter_reset(
+                state,
+                repo,
+                &session,
+                &mut recovery,
+                next_at,
+                &next_model,
+            )
         {
             save(state, repo, &session, recovery)?;
         }

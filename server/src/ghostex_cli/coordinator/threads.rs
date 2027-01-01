@@ -1669,7 +1669,7 @@ pub(super) fn thread_pick(
     }
     // What the thread may go on with once this has no room (coordinators/thread_models.rs).
     let mut models = if launch.named {
-        json!({ "exact": if flag_text(&parsed.flags, "model").is_some() { "model" } else { "agent" } })
+        json!({ "exact": if launch.named_model { "model" } else { "agent" } })
     } else {
         picked.map_or_else(|| json!({}), |pick| pick.models.clone())
     };

@@ -794,9 +794,12 @@ pub(crate) fn acknowledge(
 /// (CDXC:AgentProviders 2026-11-14 in recovery.rs, Q3229). No bell row or push: nothing is blocked,
 /// the session waits as its settings say. Returns whether `recovery` changed and needs saving.
 pub(super) fn enter_reset(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
     session: &Value,
     recovery: &mut Value,
     at: Option<DateTime<Utc>>,
+    next_model: &super::next_model::Next,
 ) -> bool {
     let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
     else {
@@ -815,8 +818,15 @@ pub(super) fn enter_reset(
         .and_then(|w| w["since"].as_str())
         .map(str::to_string)
         .unwrap_or_else(|| Utc::now().to_rfc3339());
-    let wait = json!({ "mode": "reset", "resetsAt": resets_at, "since": since });
+    let mut wait = json!({ "mode": "reset", "resetsAt": resets_at, "since": since });
+    super::next_model::add_card_facts(&mut wait, next_model);
     let changed = existing.as_ref() != Some(&wait);
+    // A thread that stays only because its model was asked for by name does say so.
+    if let super::next_model::Next::Exact { named, .. } = next_model {
+        if existing.is_none_or(|before| before["exactModel"].is_null()) {
+            super::next_model::announce_exact(state, repo, session, named);
+        }
+    }
     recovery["accountWait"] = wait.clone();
     waits()
         .lock()

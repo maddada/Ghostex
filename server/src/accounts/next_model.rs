@@ -59,6 +59,54 @@ impl Next {
     }
 }
 
+/// How a thread waits at its limit, to put back when no other model started: stopping its agent for
+/// the switch also ends its wait, and nothing would ever continue it or show its card again.
+#[derive(Clone, Default)]
+pub(crate) struct Waiting {
+    /// `accountRecovery`, of an agent with saved accounts.
+    pub recovery: Value,
+    /// `quotaLimit`, of every other one (quota_wait.rs).
+    pub quota: Value,
+}
+
+impl Waiting {
+    fn of(session: &Value) -> Self {
+        Self {
+            recovery: session["runtimeSettings"]["accountRecovery"].clone(),
+            quota: session["runtimeSettings"][super::quota_wait::RUNTIME_KEY].clone(),
+        }
+    }
+
+    fn put_back(
+        self,
+        state: &AppState,
+        repo: &DomainRepository<'_>,
+        key: &Key,
+    ) -> Result<(), DomainStateError> {
+        const STOPPED: &str = "accountRecoverySuppressed";
+        let _gate = state.accounts.mutation_gate();
+        let Some(session) = repo.get_session(&key.0, &key.1)? else {
+            return Ok(());
+        };
+        let mut runtime = session["runtimeSettings"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        runtime.remove(STOPPED);
+        let mut members = vec![STOPPED];
+        if self.recovery.is_object() {
+            runtime.insert("accountRecovery".into(), self.recovery);
+            members.push("accountRecovery");
+        }
+        let row = endpoint::update_session_members(repo, &session, &runtime, &members)?;
+        super::limit_wait::restore(&row);
+        if self.quota.is_object() {
+            return super::quota_wait::save_state(state, repo, &row, Some(self.quota));
+        }
+        endpoint::publish(state, repo, &row)
+    }
+}
+
 /// What Ghostex reads of a session's accounts, for an agent that has saved ones.
 pub(super) struct Accounts<'a> {
     pub registry: &'a Registry,
@@ -104,6 +152,23 @@ fn has_room(state: &AppState, next: &ListModel) -> bool {
     if !super::autopilot::agent_has_room(&state.paths, &next.family, model) {
         return false;
     }
+    // Saved Grok accounts, which the usage-only rows below leave out.
+    if next.family == "grok" {
+        let registry = open_gxserver_database(&state.paths)
+            .ok()
+            .and_then(|db| super::store::read(&db).ok());
+        if let Some(registry) = registry.filter(|registry| {
+            let mut accounts = registry.accounts.iter();
+            accounts.any(|account| account.provider == Provider::Grok)
+        }) {
+            return super::autopilot::provider_has_eligible_room_for_model(
+                &registry,
+                &state.accounts.snapshot(),
+                Provider::Grok,
+                model,
+            );
+        }
+    }
     let read: Vec<Value> =
         super::usage_only::rows(&state.paths, false, super::usage_only::Wait::Never, false)
             .into_iter()
@@ -111,12 +176,21 @@ fn has_room(state: &AppState, next: &ListModel) -> bool {
             .collect();
     let full = |row: &Value| {
         row["usage"].as_array().into_iter().flatten().any(|window| {
-            window["model"].is_null()
-                && window["id"] != "spend"
+            let own = window["model"].as_str();
+            window["id"] != "spend"
+                && super::usage_only::window_counts(&next.family, own, &next.model)
                 && window["usedPercent"].as_f64().unwrap_or_default() >= 100.
         })
     };
     read.is_empty() || !read.iter().all(full)
+}
+
+/// Whether `session` is a thread with more models to go on with, or an exact one to say so about.
+pub(super) fn has_a_say(repo: &DomainRepository<'_>, session: &Value) -> bool {
+    thread_models(repo, session, "")
+        .ok()
+        .flatten()
+        .is_some_and(|list| list.exact.is_some() || list.models.len() > 1)
 }
 
 /// What `session`, at its limit on `model`, does next. `accounts` is `None` for an agent without
@@ -128,7 +202,7 @@ pub(super) fn next(
     model: &str,
     accounts: Option<&Accounts<'_>>,
 ) -> Result<Next, DomainStateError> {
-    let Some(list) = thread_models(repo, session)? else {
+    let Some(list) = thread_models(repo, session, model)? else {
         return Ok(Next::Nothing);
     };
     if key_of(session).is_some_and(|key| {
@@ -245,6 +319,7 @@ pub(super) fn go(
     from_label: Option<&str>,
     accounts: Option<&Accounts<'_>>,
     steps: Vec<Step>,
+    waiting: Waiting,
 ) -> Result<bool, DomainStateError> {
     let Some(key) = key_of(session) else {
         return Ok(false);
@@ -307,6 +382,7 @@ pub(super) fn go(
     let from = agent_name(project, session);
     let state = Arc::new(state.clone());
     runtime.spawn(async move {
+        let mut waiting = Some(waiting);
         for next in others {
             let because = format!("{from} is at its limit. Switched to {}", next.label);
             let went = crate::joined_chat::switch::carry_on_with(
@@ -342,8 +418,12 @@ pub(super) fn go(
             })
             .await;
             if went {
+                waiting = None;
                 break;
             }
+        }
+        if let Some(waiting) = waiting {
+            wait_again(&state, &key, waiting).await;
         }
         moving()
             .lock()
@@ -351,6 +431,17 @@ pub(super) fn go(
             .remove(&key);
     });
     Ok(true)
+}
+
+async fn wait_again(state: &Arc<AppState>, key: &Key, waiting: Waiting) {
+    let (worker, thread) = (state.clone(), key.clone());
+    let _ = tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&worker.paths)
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        let repo = DomainRepository::new(&db, &worker.metadata.server_id);
+        waiting.put_back(&worker, &repo, &thread)
+    })
+    .await;
 }
 
 fn agent_name(project: &Value, session: &Value) -> String {
@@ -405,10 +496,23 @@ fn listed(
     agent_id: &str,
 ) -> Option<ListModel> {
     let own = session["agentId"].as_str().unwrap_or_default();
-    let list = thread_models(repo, session).ok()??;
+    let list = thread_models(repo, session, "").ok()??;
     let others = list.others(own, "", Utc::now()).into_iter();
     let mut others = others.filter(|next| next.agent.eq_ignore_ascii_case(agent_id));
     others.find(|next| has_room(state, next))
+}
+
+/// How `key` waits before a Switch to ends its wait, for [`switch_from_card`].
+pub(crate) fn waiting(state: &AppState, key: &Key) -> Waiting {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return Waiting::default();
+    };
+    DomainRepository::new(&db, &state.metadata.server_id)
+        .get_session(&key.0, &key.1)
+        .ok()
+        .flatten()
+        .map(|session| Waiting::of(&session))
+        .unwrap_or_default()
 }
 
 /// Refuses a Switch to that the thread's own card no longer offers.
@@ -423,11 +527,13 @@ pub(crate) fn offers(state: &AppState, key: &Key, agent_id: &str) -> Result<(), 
 }
 
 /// The user picked Switch to on `key`'s limit card: it goes on with `agent_id`, on the model its
-/// list names for it. Answers what it went on with, or `None` when nothing changed.
+/// list names for it. Answers what it went on with, or `None` when nothing changed: then it waits
+/// as it did before (`waiting`), its card back in sight.
 pub(crate) async fn switch_from_card(
     state: &Arc<AppState>,
     key: &Key,
     agent_id: &str,
+    waiting: Waiting,
 ) -> Option<String> {
     let (worker, thread, wanted) = (state.clone(), key.clone(), agent_id.to_string());
     let next = tokio::task::spawn_blocking(move || {
@@ -444,6 +550,7 @@ pub(crate) async fn switch_from_card(
         .map(|next| (next.model.as_str(), next.effort.as_str()))
         .unwrap_or_default();
     if !crate::joined_chat::switch::carry_on_with(state, key, agent_id, on, None).await {
+        wait_again(state, key, waiting).await;
         return None;
     }
     let Some(next) = next else {

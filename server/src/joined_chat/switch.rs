@@ -422,12 +422,15 @@ fn agent_owns_launch_key(key: &str) -> bool {
 }
 
 /// Runtime settings that say how the agent stood when it left, which mean nothing when it returns.
-const PASSING_KEYS: [&str; 15] = [
+const PASSING_KEYS: [&str; 16] = [
     "agentActivity",
     "accountSwitch",
     "accountSwitchAttempt",
     "accountSwitchQueued",
     "accountRecovery",
+    // Stopping the agent for the switch sets it: kept, its next limit after it returns showed
+    // neither a card nor moved it to another account.
+    "accountRecoverySuppressed",
     crate::accounts::carry_on::RUNTIME_KEY,
     "quotaLimit",
     "sessionChatCompactingDetectedAt",

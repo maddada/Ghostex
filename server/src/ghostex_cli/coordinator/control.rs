@@ -361,6 +361,8 @@ pub(super) struct Launch {
     pub pick: Value,
     /// The caller named the agent or the model, so the case's own list doesn't count.
     pub named: bool,
+    /// The caller named the model itself (`parsed` has the case's filled in).
+    pub named_model: bool,
     request: Value,
 }
 impl Launch {
@@ -397,6 +399,7 @@ impl Launch {
             named: ["agent", "model"]
                 .iter()
                 .any(|name| flag_text(&parsed.flags, name).is_some()),
+            named_model: flag_text(&parsed.flags, "model").is_some(),
             pick,
             parsed: out,
             request: body,

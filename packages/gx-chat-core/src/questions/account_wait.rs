@@ -745,16 +745,21 @@ pub fn wait_words(
             let at = text("resetsAt")
                 .and_then(|at| parse_iso_millis(at, utc_offset_minutes))
                 .filter(|at| *at > now_ms);
+            let detail = match at {
+                Some(at) => format!(
+                    "Ghostex will continue this session {}. Stop if you\u{2019}d rather continue it yourself.",
+                    local_time(at, now_ms, utc_offset_minutes, clock)
+                ),
+                None => "Ghostex will continue this session when the limit resets. Stop if you\u{2019}d rather continue it yourself.".to_string(),
+            };
             return WaitWords {
                 title: "Continuing after the limit reset".to_string(),
-                detail: match at {
-                    Some(at) => format!(
-                        "Ghostex will continue this session {}. Stop if you\u{2019}d rather continue it yourself.",
-                        local_time(at, now_ms, utc_offset_minutes, clock)
-                    ),
-                    None => "Ghostex will continue this session when the limit resets. Stop if you\u{2019}d rather continue it yourself.".to_string(),
+                detail: match exact_words(wait) {
+                    Some(exact) => format!("{exact} {detail}"),
+                    None => detail,
                 },
-                action: None,
+                action: next_model_answer(wait)
+                    .map(|(label, answer)| ContinueAction { label, answer }),
                 fixes: Vec::new(),
                 others: Vec::new(),
             };

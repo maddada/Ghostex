@@ -88,7 +88,7 @@ fn set_cached(project_id: &str, session_id: &str, value: Option<Value>) {
 }
 
 /// Persists `runtimeSettings.quotaLimit` and notifies presentation + chat followers.
-fn save_state(
+pub(super) fn save_state(
     state: &AppState,
     repo: &DomainRepository<'_>,
     session: &Value,
@@ -363,15 +363,26 @@ pub(crate) fn observe(
         super::next_model::Next::Nothing
     };
     super::next_model::add_card_facts(&mut record, &next);
+    let waiting = super::next_model::Waiting {
+        quota: record.clone(),
+        ..Default::default()
+    };
     let _ = save_state(state, &repo, &session, Some(record));
     match next {
         super::next_model::Next::Exact { named, .. } => {
             super::next_model::announce_exact(state, &repo, &session, &named);
         }
         super::next_model::Next::Go(steps) => {
-            if let Ok(true) =
-                super::next_model::go(state, &repo, &project, &session, model_label, None, steps)
-            {
+            if let Ok(true) = super::next_model::go(
+                state,
+                &repo,
+                &project,
+                &session,
+                model_label,
+                None,
+                steps,
+                waiting,
+            ) {
                 return;
             }
         }
@@ -775,6 +786,70 @@ pub(crate) fn restore(state: &AppState, repo: &DomainRepository<'_>, session: &V
     }
 }
 
+/// A coordinator's thread that found no model of its list with room when it stopped looks again
+/// while it waits, as an agent with saved accounts does (recovery.rs). Whether it goes on now.
+fn look_again(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    session: &Value,
+    record: &Value,
+) -> Result<bool, DomainStateError> {
+    use super::next_model::{add_card_facts, go, next, Next, Waiting};
+    // A reset that is due sends Continue instead.
+    let due = |key: &str| parse_rfc3339(record.get(key)).is_some_and(|at| at <= Utc::now());
+    if !matches!(record["status"].as_str(), Some("blocked" | "waiting"))
+        || !session["runtimeSettings"][crate::coordinators::THREAD_MODELS_KEY].is_object()
+        || !record["moveTo"].is_null()
+        || due("resumeAt")
+        || due("resetsAt")
+    {
+        return Ok(false);
+    }
+    let model = record["model"].as_str().unwrap_or_default();
+    match next(state, repo, session, model, None)? {
+        Next::Moving => Ok(true),
+        Next::Go(steps) => {
+            let Some(project) = repo.get_project(session["projectId"].as_str().unwrap_or(""))?
+            else {
+                return Ok(false);
+            };
+            let waiting = Waiting {
+                quota: record.clone(),
+                ..Default::default()
+            };
+            let from = Some(model).filter(|model| !model.is_empty());
+            go(state, repo, &project, session, from, None, steps, waiting)
+        }
+        offer @ Next::Offer(_) => {
+            let mut offered = record.clone();
+            add_card_facts(&mut offered, &offer);
+            if offered != *record {
+                save_state(state, repo, session, Some(offered))?;
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Ends the wait of `session` as its card's Dismiss does, for a Stop from elsewhere. Whether it
+/// waited.
+pub(super) fn stop(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    session: &Value,
+) -> Result<bool, DomainStateError> {
+    if !is_quota_paused(session) {
+        return Ok(false);
+    }
+    let mut record = session["runtimeSettings"][RUNTIME_KEY].clone();
+    record["status"] = json!("dismissed");
+    record["resumeAt"] = Value::Null;
+    record["updatedAt"] = json!(Utc::now().to_rfc3339());
+    save_state(state, repo, session, Some(record))?;
+    Ok(true)
+}
+
 /// Called from `recovery::collect` for every running session: if this session is armed in
 /// `quotaLimit.status == "waiting"` and `resumeAt <= now`, claims a one-shot continuation plan.
 pub(crate) fn plan_due_resume(
@@ -796,6 +871,9 @@ pub(crate) fn plan_due_resume(
     else {
         return Ok(None);
     };
+    if look_again(state, repo, session, record)? {
+        return Ok(None);
+    }
     if record["status"].as_str() != Some("waiting") {
         return Ok(None);
     }

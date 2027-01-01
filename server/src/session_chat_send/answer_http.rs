@@ -384,6 +384,8 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
     }
     // The thread's own computer looks at its account before the wait is stopped: a coordinator can
     // answer a card without the button, and the card can be from before the account was kept apart.
+    // How it waits now, for a switch that doesn't come about: Stop ends the wait.
+    let mut waiting = crate::accounts::next_model::Waiting::default();
     let asks_to_switch = switch_agent.is_some()
         || peer_relayed && body.pointer("/params/switchesAgent") == Some(&json!(true));
     if let Some(relayed) = relayed
@@ -396,12 +398,13 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             if may.is_err() {
                 crate::coordinators::settle_answer(&worker_state, &relayed, false);
             }
-            may
+            may.map(|()| crate::accounts::next_model::waiting(&worker_state, &relayed.thread))
         })
         .await
         .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())));
-        if let Err(error) = may {
-            return domain_error_response(endpoint_path, request_id, error);
+        match may {
+            Ok(now) => waiting = now,
+            Err(error) => return domain_error_response(endpoint_path, request_id, error),
         }
     }
     let rerouted = relayed.as_ref().map(|relayed| {
@@ -538,6 +541,7 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
                         &state,
                         &relayed_thread,
                         &agent_id,
+                        waiting,
                     )
                     .await
                 } else {
@@ -615,19 +619,22 @@ async fn switch_on_own_card(
     let (worker, key, wanted) = (state.clone(), thread.clone(), agent_id.to_string());
     let may = tokio::task::spawn_blocking(move || {
         may_switch_agent(&worker, &key)?;
-        crate::accounts::next_model::offers(&worker, &key, &wanted)
+        crate::accounts::next_model::offers(&worker, &key, &wanted)?;
+        Ok(crate::accounts::next_model::waiting(&worker, &key))
     })
     .await
     .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())));
-    if let Err(error) = may {
-        return domain_error_response(endpoint_path, request_id, error);
-    }
+    let waiting = match may {
+        Ok(waiting) => waiting,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
     let response =
         answer_session_chat_prompt(state, caller, endpoint_path, request_id, &stop, false).await;
     if response.response.status().is_success() {
         let (state, agent_id) = (std::sync::Arc::new(state.clone()), agent_id.to_string());
         tokio::spawn(async move {
-            crate::accounts::next_model::switch_from_card(&state, &thread, &agent_id).await;
+            crate::accounts::next_model::switch_from_card(&state, &thread, &agent_id, waiting)
+                .await;
         });
     }
     response
