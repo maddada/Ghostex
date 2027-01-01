@@ -112,8 +112,9 @@ async fn call(
 async fn save(computer: &mut Computer, caller: &Caller, patch: Value) -> (StatusCode, Value) {
     let state = computer.state.clone();
     let params = json!({ "action": "updateSettingsPatch", "payload": { "patch": patch } });
-    let (answer, ()) = tokio::join!(call(&state, caller, SAVE, params), computer.app_saves());
-    answer
+    computer
+        .app_saves_during(call(&state, caller, SAVE, params))
+        .await
 }
 
 /// The call is refused, and says both ways that work.
@@ -468,7 +469,9 @@ async fn the_user_undoes_an_agents_change_that_turned_sync_off() {
     assert_eq!(main.settings()[SWITCH], json!(false));
 
     let state = main.state.clone();
-    let (answer, ()) = tokio::join!(call(&state, &user, CONTROLS, undo), main.app_saves());
+    let answer = main
+        .app_saves_during(call(&state, &user, CONTROLS, undo))
+        .await;
     taken(&user, answer);
     assert_eq!(main.settings()[SWITCH], json!(true));
 }

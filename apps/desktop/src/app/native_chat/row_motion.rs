@@ -33,7 +33,7 @@ thread_local! {
 
 /// What a part draws.
 #[derive(Clone)]
-enum MotionKind {
+pub(super) enum MotionKind {
     /// The label with the tool card's band of light sweeping across it (`shimmer_text`).
     Shimmer {
         label: SharedString,
@@ -42,6 +42,8 @@ enum MotionKind {
     },
     /// The spinner glyph turning once every `period`.
     Spin { color: Hsla, period: Duration },
+    /// The working spark with its glow (status_row.rs).
+    Spark(Box<ChatAppearance>),
 }
 
 /// Where a part's place painted: its bounds, the clip it was painted in, the text style its label
@@ -199,11 +201,35 @@ impl MotionKind {
                 })
                 .keep_phase()
                 .into_any_element(),
+            MotionKind::Spark(p) => div()
+                .size_full()
+                .opacity(opacity)
+                .child(super::working_spark::spark(&p, false, true))
+                .into_any_element(),
         }
     }
 }
 
 impl NativeChatView {
+    /// `kind`, `size` square, in the row being drawn: its place, which the layer over the rows
+    /// draws on, or the part itself where the rows draw their own motion.
+    pub(super) fn row_motion_part(
+        &self,
+        id: SharedString,
+        size: Pixels,
+        kind: MotionKind,
+    ) -> AnyElement {
+        match self.row_motion.hold(&id, kind.clone()) {
+            Some(place) => div()
+                .relative()
+                .size(size)
+                .flex_shrink_0()
+                .child(place)
+                .into_any_element(),
+            None => kind.element(id, gpui::size(size, size), 1.0),
+        }
+    }
+
     /// A running call's label in `container` with the shimmer sweeping across it.
     pub(super) fn running_shimmer(
         &self,

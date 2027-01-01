@@ -47,7 +47,7 @@ async fn a_chat_kept_apart_keeps_its_agent() {
     assert_eq!(refused.message, STAYS);
     let key = (chat.project.clone(), chat.session.clone());
     // A pick on a limit card, too.
-    assert!(!switch::carry_on_with(&chat.state, &key, "codex").await);
+    assert!(!switch::carry_on_with(&chat.state, &key, "codex", ("", ""), None).await);
     assert_eq!(chat.stored(), before);
 }
 

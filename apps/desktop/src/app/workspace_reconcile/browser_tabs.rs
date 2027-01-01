@@ -1081,6 +1081,11 @@ impl GhostexGpuiApp {
                 ViewStripEntry::View(_) | ViewStripEntry::SideChat(_) => None,
             })
             .collect::<Vec<_>>();
+        if let Some(tab) = self.browser_tabs.tab(tab_id) {
+            let project = self.browser_tabs_project_id.as_deref();
+            self.browser_closed_tabs
+                .remember(project, tab, &drawn_order);
+        }
         self.remove_browser_surface(tab_id, cx);
         self.forget_claude_cloud_tab(self.browser_tabs_project_id.as_deref(), tab_id);
         self.browser_find_states.remove(&tab_id);

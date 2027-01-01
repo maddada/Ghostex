@@ -124,7 +124,7 @@ fn when(ms: &Value) -> String {
     use chrono::{Local, TimeZone};
     ms.as_i64()
         .and_then(|ms| Local.timestamp_millis_opt(ms).single())
-        .map(|time| time.format("%-d %b %H:%M").to_string())
+        .map(|time| crate::clock_text::moment(&time, "%-d %b {time}"))
         .unwrap_or_default()
 }
 
@@ -656,15 +656,42 @@ pub(super) fn agents(verb: &str, args: &[String]) -> CliResult<()> {
     change(body, &flags)
 }
 
-/// `coordinator setup threads <large|focused|simple> …` and `setup low-usage <switch|ask|wait>`.
+/// `coordinator setup case <number|default> --models "…"`: the models of one case of `row`'s Control
+/// panel.
+pub(super) fn case_setup(row: &Value, parsed: &ParsedArgs, flags: &Flags) -> CliResult<()> {
+    refuse_dry_run(flag_is_dry_run(&parsed.flags))?;
+    let case = parsed.rest.first().map(String::as_str).unwrap_or_default();
+    let models = parsed.flags.string_value("models").unwrap_or_default();
+    if case.is_empty() || models.trim().is_empty() {
+        return Err(usage("ghostex coordinator setup case <number|default> --models \"<agent> <model> <effort>, <agent> <model> <effort>\""));
+    }
+    change(
+        json!({
+            "control": "caseModels",
+            "case": case,
+            "models": models,
+            "projectId": row["projectId"],
+            "sessionId": row["sessionId"],
+        }),
+        flags,
+    )
+}
+
+/// `coordinator setup threads <large|focused|simple> …`, `setup carry-on <on|off>` and `setup
+/// low-usage <switch|ask|wait>`.
 pub(super) fn thread_setup(verb: &str, parsed: &ParsedArgs) -> CliResult<()> {
     refuse_dry_run(flag_is_dry_run(&parsed.flags))?;
     let first = parsed.rest.first().map(String::as_str).unwrap_or_default();
     let mut body = if verb == "threads" {
         if !matches!(first, "large" | "focused" | "simple") {
-            return Err(usage("ghostex coordinator setup threads <large|focused|simple> [--agent <agent>] [--model <model>] [--effort <effort>]"));
+            return Err(usage("ghostex coordinator setup threads <large|focused|simple> [--agent <agent>] [--model <model>] [--effort <effort>], or --models \"<agent> <model> <effort>, <agent> <model> <effort>\" for a list"));
         }
         json!({ "control": "threadModel", "work": first })
+    } else if verb == "carry-on" {
+        if !matches!(first, "on" | "off") {
+            return Err(usage("ghostex coordinator setup carry-on <on|off>"));
+        }
+        json!({ "control": "carryOn", "on": first == "on" })
     } else {
         if !matches!(first, "switch" | "ask" | "wait") {
             return Err(usage(
@@ -673,7 +700,7 @@ pub(super) fn thread_setup(verb: &str, parsed: &ParsedArgs) -> CliResult<()> {
         }
         json!({ "control": "lowUsage", "choice": first })
     };
-    for key in ["agent", "model", "effort"] {
+    for key in ["agent", "model", "effort", "models"] {
         if let Some(value) = parsed.flags.string_value(key) {
             body[key] = json!(value);
         }

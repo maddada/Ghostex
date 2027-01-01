@@ -179,6 +179,14 @@ impl NativeChatView {
             && !self.chat_text_field_focused(window, cx)
     }
 
+    /// The empty box shows a suggested next message, which Tab puts in it.
+    fn next_message_shown(&self) -> bool {
+        self.snapshot["composerNextMessage"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty())
+            && prompt_suggestions_on()
+    }
+
     /// Tab or Shift+Tab while Tab indents: whether the key was the text's, not the focus's.
     fn indent_with_tab(
         &mut self,
@@ -189,7 +197,10 @@ impl NativeChatView {
         use super::edit_shortcuts::ComposerLineCommand;
         let writing = self.input.as_ref().is_some_and(|input| {
             let input = input.read(cx);
-            input.focus_handle(cx).is_focused(window) && !input.value().is_empty()
+            let empty = input.value().is_empty();
+            // An empty box has no indent to take away, and its suggested message is Tab's first.
+            input.focus_handle(cx).is_focused(window)
+                && (!empty || !outdent && !self.next_message_shown())
         });
         if !writing {
             return false;
@@ -619,7 +630,9 @@ impl NativeChatView {
             return;
         }
         // A message still waits and the box is empty: the key sends it now (unsend.rs).
-        if this.send_waiting_on_key(key, chord_held, cx) {
+        if this.send_waiting_on_key(key, chord_held, cx)
+            || this.queue_waiting_on_key(key, chord_held, cx)
+        {
             cx.stop_propagation();
             window.prevent_default();
             return;
@@ -674,11 +687,16 @@ impl NativeChatView {
                     .as_array()
                     .is_some_and(|rows| !rows.is_empty())
                     && (matches!(key.key.as_str(), "up" | "down" | "tab")
-                        || key.key == "enter" && !key.modifiers.shift))
+                        || key.key == "enter" && (!key.modifiers.shift || skips_unsend(key))))
         {
             this.suggestions.clear_hover();
             if key.key == "enter" && suggestions["sendOnEnter"] == true {
-                this.send(false, window, cx);
+                let mode = if skips_unsend(key) {
+                    "skipUnsend"
+                } else {
+                    "send"
+                };
+                this.submit(mode, window, cx);
             } else {
                 if matches!(key.key.as_str(), "enter" | "tab") {
                     this.pending_suggestion_pick = true;
@@ -911,10 +929,7 @@ impl NativeChatView {
             && !key.modifiers.control
             && !key.modifiers.platform
             && this.draft.trim().is_empty()
-            && this.snapshot["composerNextMessage"]
-                .as_str()
-                .is_some_and(|text| !text.trim().is_empty())
-            && prompt_suggestions_on()
+            && this.next_message_shown()
         {
             // The suggested next message (gx-chat-core composer/next_message.rs): Tab puts it in
             // the box, Escape hides it.
@@ -1305,14 +1320,28 @@ pub(in crate::app) fn tab_queues() -> bool {
 /// CDXC:SessionChat 2026-12-29 WHY: the user's decision (GitHub #2261) is on `composer_min_lines` in
 /// gx-chat-core composer/layout.rs. A box that keeps Tab for itself traps whoever works without a
 /// mouse, and Escape interrupts the agent, so the way out is Tab's own: Shift+Tab takes an indent
-/// away and leaves the box when there is none to take, and Tab in an empty box moves on as it does
-/// with the setting off.
+/// away and leaves the box when there is none to take.
+///
+/// CDXC:SessionChat 2027-01-01 DECISION: the user picked "4 spaces, and Tab works in an empty box" for
+/// GitHub #2261, with a setting for 2 or 4 spaces ("Put this setting under power user flags"):
+/// `tab_indent`. Until then Tab was 2 spaces and left an empty box.
 pub(super) fn tab_indents() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("chatTabIndents")
         .and_then(serde_json::Value::as_bool)
         == Some(true)
+}
+
+/// One indent: Settings > Chat Box > Tab indents by (`chatTabIndentsTwoSpaces`), 4 spaces unless it
+/// says 2.
+pub(super) fn tab_indent() -> &'static str {
+    let two = crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("chatTabIndentsTwoSpaces")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    if two { "  " } else { "    " }
 }
 
 /// Settings > Agents > Claude Code > Suggested prompts (`claudePromptSuggestions`); a missing key
@@ -1337,9 +1366,39 @@ fn confirm_escape_interrupt() -> bool {
         != Some(false)
 }
 
-/// Which submit mode an Enter keystroke triggers (`"send"` or `"interrupt"`), or `None` when it
-/// should insert a newline.
+/// Whether `key` sends the message in the box at once, without its Unsend wait: Settings > Chat >
+/// Send right away with Cmd+Enter (`chatSkipUnsendKey`, off by default).
+///
+/// CDXC:SessionChat 2027-01-01 DECISION:
+/// User: "please add a setting for unsend cmd + enter skip the unsend thingy (toggle under the
+/// unsend timer thingy please)". Ctrl+Enter is Interrupt & Send on Windows and Linux, so there they
+/// picked "Use Ctrl+Shift+Enter to skip" (Q4094); on a Mac it is Cmd+Enter. While Send with is
+/// Cmd+Enter these keys send or interrupt already, so the setting is hidden and does nothing.
+fn skips_unsend(key: &gpui::Keystroke) -> bool {
+    let held = &key.modifiers;
+    let chord = if chat_mac_keys() {
+        held.platform && !held.control && !held.shift
+    } else {
+        held.control && held.shift && !held.platform
+    };
+    key.key == "enter"
+        && chord
+        && !held.alt
+        && enter_sends()
+        && super::unsend::wait_ms() > 0
+        && crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get("chatSkipUnsendKey")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+}
+
+/// Which submit mode an Enter keystroke triggers (`"send"`, `"skipUnsend"` or `"interrupt"`), or
+/// `None` when it should insert a newline.
 fn send_mode_for_enter(key: &gpui::Keystroke) -> Option<&'static str> {
+    if skips_unsend(key) {
+        return Some("skipUnsend");
+    }
     let enter_sends = enter_sends();
     let mac = chat_mac_keys();
     let ctrl_only = key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform;

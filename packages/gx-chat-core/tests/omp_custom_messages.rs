@@ -1028,12 +1028,11 @@ fn without_custom_messages(rows: &[ChatMessage]) -> Vec<ChatMessage> {
     rows
 }
 
-/// The working card's "Worked for" line and the fold without its time ("Worked" while the prompt is
-/// the chat's only one, "Previous turn" after) stay with the prompt's turn through the wake-ups
-/// after it, timed from the prompt to the agent's newest reply, while each
+/// The working card's "Worked for" line and the fold's own time stay with the prompt's turn through
+/// the wake-ups after it, timed from the prompt to the agent's newest reply, while each
 /// wake-up keeps its own fold and time.
 #[test]
-fn omp_wake_ups_keep_the_worked_line_and_previous_turn_on_the_prompts_run() {
+fn omp_wake_ups_keep_the_worked_line_on_the_prompts_run() {
     let run = omp_run();
     let mut next = run.clone();
     next.push(row(
@@ -1048,13 +1047,13 @@ fn omp_wake_ups_keep_the_worked_line_and_previous_turn_on_the_prompts_run() {
     let phases: [(&[ChatMessage], &[(&str, &str)], &str); 3] = [
         (
             &run[..9],
-            &[("u1", "Worked"), ("j2", "Worked for 2s")],
+            &[("u1", "Worked for 1m 3s"), ("j2", "Worked for 2s")],
             "Worked for 1m 3s",
         ),
         (
             &run,
             &[
-                ("u1", "Worked"),
+                ("u1", "Worked for 1m 17s"),
                 ("j2", "Worked for 2s"),
                 ("v1", "Worked for 3s"),
             ],
@@ -1066,7 +1065,7 @@ fn omp_wake_ups_keep_the_worked_line_and_previous_turn_on_the_prompts_run() {
                 ("u1", "Worked for 1m 17s"),
                 ("j2", "Worked for 2s"),
                 ("v1", "Worked for 3s"),
-                ("u2", "Previous turn"),
+                ("u2", "Worked for 1m 45s"),
             ],
             "Worked for 1m 45s",
         ),
@@ -1095,8 +1094,7 @@ fn omp_wake_ups_keep_the_worked_line_and_previous_turn_on_the_prompts_run() {
 }
 
 /// A Claude background task that ends after the reply opens a turn that keeps its own Worked line,
-/// as before OMP wake-ups opened turns. The clock is past the bar's minute, so its fold keeps its
-/// own time (`rows::worked_line_shown`).
+/// as before OMP wake-ups opened turns.
 #[test]
 fn another_agents_wake_up_keeps_the_worked_line_on_its_own_turn() {
     let notification = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"cargo test\" completed (exit code 0)</summary>\n</task-notification>";

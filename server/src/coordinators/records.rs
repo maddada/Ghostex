@@ -1055,6 +1055,14 @@ pub fn set_thread_observed_working(
         .map_err(sql_error)?;
     if changed > 0 {
         note_coordinator_threads_written();
+        let coordinator = db.query_row(
+            "SELECT coordinatorProjectId, coordinatorSessionId FROM coordinator_threads WHERE projectId = ?1 AND sessionId = ?2",
+            params![project_id, session_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        );
+        if let Ok(coordinator) = coordinator {
+            super::workers_run::owe_all_done(db, &coordinator, true);
+        }
     }
     Ok(())
 }

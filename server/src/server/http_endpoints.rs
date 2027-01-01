@@ -207,16 +207,16 @@ pub(crate) async fn handle_board_associate_session_http(
     let gate = Arc::clone(&state.board_start_work_gate);
     let bd_executable_path = bd.executable_path;
     let outcome = tokio::task::spawn_blocking(move || {
-        let _gate = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let db = open_gxserver_database(&paths).map_err(|error| DomainStateError {
             code: "internalError",
             message: format!("SQLite gxserver state error: {error}"),
         })?;
         let repository = DomainRepository::new(&db, &server_id);
-        let result = crate::board_start_work::associate_board_session(
+        let result = crate::board_start_work::associate_board_session_gated(
             &repository,
             &params,
             &bd_executable_path,
+            &gate,
         )?;
         let project_id = value_text(&result, "projectId")?;
         schedule_presentation_project_delta(
@@ -288,18 +288,18 @@ pub(crate) async fn handle_board_start_work_http(
     let gate = Arc::clone(&state.board_start_work_gate);
     let bd_executable_path = bd.executable_path;
     let outcome = tokio::task::spawn_blocking(move || {
-        let _gate = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let db = open_gxserver_database(&paths).map_err(|error| DomainStateError {
             code: "internalError",
             message: format!("SQLite gxserver state error: {error}"),
         })?;
         let repository = DomainRepository::new(&db, &server_id);
-        crate::board_start_work::start_board_work(
+        crate::board_start_work::start_board_work_gated(
             &repository,
             &db,
             &server_id,
             &params,
             &bd_executable_path,
+            &gate,
         )
     })
     .await;

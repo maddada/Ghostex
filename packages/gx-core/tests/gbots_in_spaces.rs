@@ -3,13 +3,15 @@
 //! under the star after the user wrote to it. The phone has the same cases in
 //! apps/mobile/app/src/spaces/gbotPlaces.test.ts.
 
+use ghostex_gx_core::flow_lanes::{flow_list, FlowCopies, FlowDocument, FlowNewChats};
 use ghostex_gx_core::protocol::SidebarSpacesState;
+use ghostex_gx_core::unified_sidebar::unified_lane_inputs;
 use ghostex_gx_core::{
-    plan_merged_project_move, plan_project_move, plan_project_order_write, plan_project_step,
-    CollectionsDocument, Core, Event, Intent, MachineId, MachineTabInput, OrderWrite,
-    ProjectStepDirection, ProjectWrite, SideStateUpdate, SidebarInputs, SidebarViewModel,
-    SpacesDocument, WorkspaceGroupsDocument, ACTIVE_SPACE_ID, HOME_SPACE_ID,
-    MACHINE_STATE_CONNECTED, OTHER_SPACE_ID,
+    merged_projects_as_drawn, plan_merged_project_move, plan_project_move,
+    plan_project_order_write, plan_project_step, CollectionsDocument, Core, Event, Intent,
+    MachineId, MachineTabInput, OrderWrite, ProjectStepDirection, ProjectWrite, SideStateUpdate,
+    SidebarInputs, SidebarView, SidebarViewModel, SpacesDocument, WorkspaceGroupsDocument,
+    ACTIVE_SPACE_ID, HOME_SPACE_ID, MACHINE_STATE_CONNECTED, OTHER_SPACE_ID,
 };
 use serde_json::{json, Value};
 
@@ -165,21 +167,26 @@ impl Setup {
     /// The projects the Space draws, in order.
     fn drawn(&self, space: &str) -> Vec<String> {
         let view = SidebarViewModel::build_from_scratch(&self.core(), &inputs(space), NOW_MS);
-        let of = |id: &str| id.rsplit(':').next().unwrap_or(id).to_string();
-        let items = view.order.iter().flat_map(|item| {
-            let folder = view.collections.iter();
-            match folder.into_iter().find(|it| it.collection_id == item.id) {
-                Some(folder) => folder.group_ids.iter().map(|id| of(id)).collect(),
-                None => vec![of(&item.id)],
-            }
-        });
-        items.collect()
+        names_drawn(&view)
     }
 
     fn spaces_shown(&self) -> Vec<String> {
         let view = SidebarViewModel::build_from_scratch(&self.core(), &inputs(WORK), NOW_MS);
         view.spaces.iter().map(|space| space.id.clone()).collect()
     }
+}
+
+/// The projects of a list from top to bottom, folders opened up.
+fn names_drawn(view: &SidebarView) -> Vec<String> {
+    let of = |id: &str| id.rsplit(':').next().unwrap_or(id).to_string();
+    let items = view.order.iter().flat_map(|item| {
+        let mut folders = view.collections.iter();
+        match folders.find(|it| it.collection_id == item.id) {
+            Some(folder) => folder.group_ids.iter().map(|id| of(id)).collect(),
+            None => vec![of(&item.id)],
+        }
+    });
+    items.collect()
 }
 
 fn inputs(space: &str) -> SidebarInputs {
@@ -449,6 +456,87 @@ fn another_computers_bot_gets_a_place_only_by_its_own_drag() {
     let after_the_bot = order("otto", "site");
     let at = |id: &str| after_the_bot.iter().position(|known| known == id);
     assert_eq!(at(placed).map(|at| at + 1), at("site"), "{after_the_bot:?}");
+}
+
+/// The strips of Ghostex Flow, and so its overview, are in the order of the one list of all
+/// computers: another computer's bot nobody placed is on top, its projects stand where they were
+/// dragged, and a folder's projects are together.
+#[test]
+fn the_strips_of_flow_are_in_the_order_of_the_one_list() {
+    let folder = json!({
+        "collections": {
+            "c1": { "collectionId": "c1", "title": "Folder", "projectIds": ["shop", "loose"], "color": "#3f8fc7" },
+        },
+        "order": ["c1"],
+    });
+    let studio = Setup {
+        projects: vec![
+            ("depot", DAYS_AGO, None),
+            ("otto", DAYS_AGO, Some(bot("otto", json!({})))),
+        ],
+        chats: vec![chat("depot", json!({})), chat("otto", json!({}))],
+        ..Setup::default()
+    };
+    let depot = "remote:studio:project:depot";
+    let otto = "gbot:remote:studio:project:otto";
+    let none = json!({ "collections": {}, "order": [] });
+    for (order, collections, expected) in [
+        // Nothing dragged: only the new bots lead.
+        (
+            vec![],
+            &none,
+            ["bo", "ada", "otto", "loose", "shop", "site", "depot"],
+        ),
+        (
+            vec!["shop", depot, "gbot:ada", "site", otto, "loose"],
+            &none,
+            ["bo", "shop", "depot", "ada", "site", "otto", "loose"],
+        ),
+        (
+            vec!["shop", depot, "gbot:ada", "site", otto, "loose"],
+            &folder,
+            ["bo", "shop", "loose", "depot", "ada", "site", "otto"],
+        ),
+    ] {
+        let setup = Setup {
+            order,
+            collections: collections.clone(),
+            spaces: json!({ "order": [], "spaces": {} }),
+            ..Setup::default()
+        };
+        let mut core = setup.core();
+        let machine = MachineId::Remote("studio".to_string());
+        core.handle_raw_frame(machine.clone(), &studio.frame("S2h"), NOW_MS)
+            .expect("the frame parses");
+        let mut inputs = inputs(HOME_SPACE_ID);
+        inputs.settings.sidebar_spaces_enabled = false;
+        let mut tab = inputs.host.machines[0].clone();
+        tab.machine_id = "studio".to_string();
+        inputs.host.machines.push(tab);
+
+        let view = SidebarViewModel::build_from_scratch(&core, &inputs, NOW_MS);
+        assert_eq!(names_drawn(&view), expected, "the sidebar");
+
+        let views = [MachineId::Local, machine].map(|machine| {
+            let lane = unified_lane_inputs(&inputs, &machine);
+            let view = SidebarViewModel::build_from_scratch(&core, &lane, NOW_MS);
+            (machine, view)
+        });
+        let rows = &view.merged_project_rows;
+        let store = core.presentation();
+        let list = flow_list(
+            store,
+            &inputs,
+            &merged_projects_as_drawn(store, &inputs, rows, false),
+            views.iter().map(|(machine, view)| (machine, view, None)),
+            &FlowDocument::default(),
+            &FlowNewChats::default(),
+            FlowCopies::Together,
+            NOW_MS,
+        );
+        let strips: Vec<&str> = list.lanes().map(|lane| lane.name.as_str()).collect();
+        assert_eq!(strips, expected, "the strips");
+    }
 }
 
 /// What is dropped on a Space goes to its top (the 2026-09-08 decision in project_move.rs), above

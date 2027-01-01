@@ -62,6 +62,7 @@ use crate::app::helpers::web_runtime::{
 use crate::app::helpers::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
 use crate::*;
+use ghostex_gx_chat_core::PageStep;
 use gpui::{
     App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, SharedString, Styled as _, StyledImage as _,
@@ -118,9 +119,15 @@ use place::close_more_menu_on_press_beside;
 pub(crate) use place::{PageArea, PagePlace};
 /// The Refresh pill at its widest ("Refreshing…") with its gap.
 const REFRESH_ROOM: f32 = 104.0;
+/// Previous, Next and "100 of 100" with their gaps.
+const STEP_ROOM: f32 = 2.0 * CONTROL_SIZE + 90.0;
+/// The page a press of Previous or Next asks for has opened by then, or it won't.
+const STEP_OPENS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 const ICON_CLOSE: &str = "titlebar/x.svg";
 const ICON_MORE: &str = "titlebar/dots.svg";
 const ICON_REFRESH: &str = "titlebar/refresh.svg";
+const ICON_PREVIOUS: &str = "titlebar/chevron-left.svg";
+const ICON_NEXT: &str = "titlebar/chevron-right.svg";
 const ICON_HIDE: &str = "titlebar/window-minimize.svg";
 /// The pin pair the app's other pins use (session popup, links list, account usage).
 /// A focus loss this soon after a press in another window is that press, already counted.
@@ -167,6 +174,13 @@ pub(crate) enum VisualPageModalCommand {
     /// A click away or the Hide button: the window is put aside, still running
     /// (app/visual_page_hidden.rs).
     Hide,
+    /// Previous or Next page: the chat `owner` opens the page before or after `from` in its
+    /// Chat Resources list, in this one's place.
+    Step {
+        owner: PageOwnerChat,
+        from: String,
+        back: bool,
+    },
     /// The button that moves the page beside the chat, or back into a popup.
     MovePlace,
     /// The Keep open pin was turned on or off: the app saves it for every page window after this
@@ -241,6 +255,11 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// The chat whose card opened the page, whose pills bar shows its pill while it is hidden
     /// (CDXC:SessionChat 2026-12-05 in app/native_chat/minimized_pages.rs).
     owner_chat: Option<PageOwnerChat>,
+    /// Its place in the Chat Resources list it was opened from, for Previous and Next.
+    step: Option<PageStep>,
+    /// When one of them was last pressed: the page that opens takes this one's place, so this one
+    /// closes instead of leaving a pill (`close_stepped_visual_pages`).
+    stepped_at: Option<Instant>,
     /// gxserver says a question on the page has no answer yet (`source.rs`).
     questions_left: bool,
     /// Who sent the page: the agent, the chat's name and when (`sender` and `createdAtMs` of
@@ -484,6 +503,8 @@ impl GpuiVisualPageModalWindow {
             place,
             key,
             owner_chat,
+            step: None,
+            stepped_at: None,
             questions_left: false,
             sender: None,
             bar_group: bar_group::BarGroup::default(),
@@ -1316,6 +1337,68 @@ impl GpuiVisualPageModalWindow {
             .child(label)
     }
 
+    /// Shows Previous and Next for a page opened from Chat Resources.
+    pub(crate) fn set_step(&mut self, step: Option<PageStep>, cx: &mut Context<Self>) {
+        self.step = step;
+        cx.notify();
+    }
+
+    pub(crate) fn step(&self) -> Option<PageStep> {
+        self.step
+    }
+
+    /// Whether Previous or Next was just pressed on this page.
+    pub(crate) fn stepped_away(&self) -> bool {
+        self.stepped_at
+            .is_some_and(|at| at.elapsed() < STEP_OPENS_WITHIN)
+    }
+
+    /// Previous page, Next page and "14 of 86" for a page opened from Chat Resources.
+    fn step_buttons(&self, glass: ControlGlass, cx: &Context<Self>) -> Option<gpui::Div> {
+        let step = self.step?;
+        let button = |id, icon, label, back: bool, works: bool| {
+            let button = control_button(id, icon, label, glass);
+            if !works {
+                return button.opacity(0.4).cursor_default();
+            }
+            button.on_click(cx.listener(move |this, _, _, cx| {
+                let (Some(owner), Some(from)) = (this.owner_chat.clone(), this.page_id.clone())
+                else {
+                    return;
+                };
+                this.close_more_menu(cx);
+                this.stepped_at = Some(Instant::now());
+                (this.host)(VisualPageModalCommand::Step { owner, from, back }, cx)
+            }))
+        };
+        Some(
+            h_flex()
+                .flex_none()
+                .gap(px(6.0))
+                .child(button(
+                    "visual-page-previous",
+                    ICON_PREVIOUS,
+                    "Previous page",
+                    true,
+                    step.at > 1,
+                ))
+                .child(button(
+                    "visual-page-next",
+                    ICON_NEXT,
+                    "Next page",
+                    false,
+                    step.at < step.of,
+                ))
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_size(px(12.5))
+                        .text_color(glass.icon)
+                        .child(format!("{} of {}", step.at, step.of)),
+                ),
+        )
+    }
+
     /// The band over the page's top edge: nothing but the page's own backdrop, the round glass
     /// controls in one corner, the page's send bar across from them (`bar_group.rs`), and the
     /// loading spinner beside them. The rest of the band moves the window.
@@ -1330,7 +1413,9 @@ impl GpuiVisualPageModalWindow {
         let taken = CONTROL_INSET
             + buttons * CONTROL_SIZE
             + (buttons - 1.0) * 6.0
-            + if refresh { REFRESH_ROOM } else { 0.0 };
+            + if refresh { REFRESH_ROOM } else { 0.0 }
+            + if self.step.is_some() { STEP_ROOM } else { 0.0 };
+        let steps = self.step_buttons(glass, cx);
         let group = self.bar_group(taken, glass, window, cx);
         let focused = self.send_bar.focused_button.clone();
         let ringed = |name: &str, button: gpui::Stateful<gpui::Div>| {
@@ -1354,6 +1439,8 @@ impl GpuiVisualPageModalWindow {
         });
         let space = div().flex_1();
         let status = h_flex().size_full().gap(px(8.0));
+        // Previous and Next keep the band's outer end, where a longer or shorter send bar on the
+        // next page doesn't move them from under the pointer.
         let status = if on_left {
             status
                 .pl(px(12.0))
@@ -1362,10 +1449,12 @@ impl GpuiVisualPageModalWindow {
                 .children(notice)
                 .child(space)
                 .children(group)
+                .children(steps)
         } else {
             status
                 .pl(px(CONTROL_INSET - strip))
                 .pr(px(12.0))
+                .children(steps)
                 .children(group)
                 .children(notice)
                 .child(space)

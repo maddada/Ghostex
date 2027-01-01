@@ -116,13 +116,14 @@ pub(crate) fn create_started_workspace_terminal(
     let project = repository.get_project(&project_id)?.ok_or_else(|| {
         DomainStateError::not_found(format!("Project {project_id} does not exist."))
     })?;
-    let cwd = string_field(&project, "path")
-        .filter(|path| cwd_exists(path))
-        .ok_or_else(|| {
-            ZmxEndpointError::DependencyUnavailable(
-                "Cannot start terminal because the project directory is missing.".to_string(),
-            )
-        })?;
+    let path = string_field(&project, "path").unwrap_or_default();
+    if !cwd_exists(&path) {
+        return Err(ZmxEndpointError::DependencyUnavailable(format!(
+            "The terminal can't start because the project's folder can't be reached: {path}."
+        ))
+        .into());
+    }
+    let cwd = path;
     // The new terminal's daemon runs from a copy of the app that outlives updates (zmx/session_host.rs).
     let zmx = super::session_daemon_zmx(require_zmx()?);
     let mut create_params = Map::new();
@@ -715,15 +716,26 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 status". A session with an unanswered question card (the pink question dot) is
                 waiting on the user, so every client's inactivity sweep is declined here too; an
                 explicit Sleep on the row still goes through.
-                Cards and Needs you to-dos put the pink dot there too, and one can open after the
-                sweep picked the session.
+                Cards and (for Terminal-based Auto Sleep) Needs you to-dos put the pink dot there
+                too, and one can open after the sweep picked the session.
+
+                CDXC:SessionSleep 2026-12-29 DECISION:
+                User (Q3568, "Yes, both, and its pink dot stays", GitHub #3244 point 5): an open
+                Needs you to-do alone no longer holds a Native chat back from Native idle release
+                (`sleepTrigger: nativeIdle`), because released Native chats keep their pink dot
+                (`presentation/session_projection.rs`) and answering the to-do wakes the chat.
+                Approvals, question cards, unanswered pages/forms, coordinator asks, owner asks,
+                queued messages and background work still decline here, and Terminal-based Auto
+                Sleep still declines open to-dos.
                 */
                 let key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+                let include_todos = !(native_idle && crate::acp::session_is_non_cli(&session));
                 if crate::session_approval::session_has_question(&session)
                     || crate::coordinators::inbox_waits_on_user(
                         repository.connection(),
                         &key,
                         &session,
+                        include_todos,
                     )
                 {
                     return Ok(ZmxEndpointOutput {

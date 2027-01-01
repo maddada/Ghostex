@@ -12,6 +12,8 @@ pub(crate) use site_prompt::{SitePromptContent, SitePromptIcon, cef_surface_for_
 #[path = "blank_page.rs"]
 mod blank_page;
 pub(crate) use blank_page::PageStaysBlank;
+#[path = "first_load.rs"]
+mod first_load;
 #[path = "gpu_pause_guard.rs"]
 mod gpu_pause_guard;
 #[path = "live_video.rs"]
@@ -42,7 +44,8 @@ impl PageBridge {
 }
 
 /// After a failed wait (the page navigated), how long before asking its next document.
-const PAGE_BRIDGE_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+const PAGE_BRIDGE_RETRY_INITIAL: std::time::Duration = std::time::Duration::from_millis(50);
+const PAGE_BRIDGE_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// How long a hidden windowless page retains its last CPU/GPU frame before releasing RAM/VRAM.
 /// Fast back-and-forth switches under this timeout stay instant; pages left hidden release their
@@ -109,9 +112,13 @@ pub(crate) struct CefSurface {
     pub(crate) focus_handle: FocusHandle,
     id: String,
     visible: bool,
+    /// True while hidden behind a loading skeleton on screen: Chromium stays awake and receives
+    /// BeginFrame ticks so initial load and first paint run un-throttled.
+    keep_awake: bool,
     /// When the page last went off screen, for the idle sweep (`app/web_page_sleep.rs`).
     hidden_since: Option<std::time::Instant>,
-    workarea_theme: Option<(bool, u32, u32, bool)>,
+    /// Light, chrome, content, glass and 24-hour times, as the page last heard them.
+    workarea_theme: Option<(bool, u32, u32, bool, bool)>,
     /// What the page asked of the computer, waiting for an answer (`site_prompt`).
     site_prompts: site_prompt::SitePromptQueue,
     /// The id the DevTools endpoint lists this page under, once asked (`learn_devtools_target_id`).
@@ -147,6 +154,7 @@ pub(crate) struct CefSurface {
     /// (or after the single post-show repaint retry fires).
     evicted_while_hidden: bool,
     blank_check: blank_page::BlankCheck,
+    first_load: first_load::FirstLoad,
     /// Keeps a windowless surface with unsaved typed text open while it still draws after repeated
     /// GPU losses, and pauses it once clean, silent, or the helper crashes again.
     _gpu_pause_guard: Option<gpui::Task<()>>,
@@ -342,6 +350,7 @@ impl CefSurface {
             focus_handle: cx.focus_handle().tab_stop(false),
             id,
             visible,
+            keep_awake: false,
             hidden_since: (!visible).then(std::time::Instant::now),
             workarea_theme: None,
             site_prompts: site_prompt::SitePromptQueue::new(cx),
@@ -362,6 +371,7 @@ impl CefSurface {
             frame_wake_tx: None,
             evicted_while_hidden: false,
             blank_check: Default::default(),
+            first_load: Default::default(),
             _gpu_pause_guard: None,
         }
     }
@@ -404,8 +414,9 @@ impl CefSurface {
                 loop {
                     let state = surface.read_with(cx, |surface, _| {
                         let visible = surface.visible;
+                        let keep_awake = surface.keep_awake;
                         let mut has_frames = surface.has_retained_windowless_frames();
-                        if !visible && !has_frames {
+                        if !visible && !keep_awake && !has_frames {
                             // Clear any non-frame wake (such as a cursor update while hidden)
                             // before parking in `woken.next().await`, then re-check under the
                             // slot lock so a concurrently pushed frame cannot miss its wake.
@@ -416,24 +427,26 @@ impl CefSurface {
                         }
                         (
                             visible,
+                            keep_awake,
                             surface.hidden_for(),
                             has_frames,
                             surface.evicted_while_hidden,
                         )
                     });
-                    let (is_visible, hidden_for, has_frames, evicted_while_hidden) = match state {
-                        Ok(state) => state,
-                        Err(_) if surface.upgrade().is_none() => break,
-                        Err(_) => {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(16))
-                                .await;
-                            continue;
-                        }
-                    };
-                    if is_visible {
+                    let (is_visible, is_keep_awake, hidden_for, has_frames, evicted_while_hidden) =
+                        match state {
+                            Ok(state) => state,
+                            Err(_) if surface.upgrade().is_none() => break,
+                            Err(_) => {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(16))
+                                    .await;
+                                continue;
+                            }
+                        };
+                    if is_visible || is_keep_awake {
                         evicted_at = None;
-                        if evicted_while_hidden {
+                        if is_visible && evicted_while_hidden {
                             if has_frames {
                                 repaint_retry_deadline = None;
                                 let _ = surface.update(cx, |surface, _| {
@@ -446,17 +459,23 @@ impl CefSurface {
                         } else {
                             repaint_retry_deadline = None;
                         }
-                        let wait_for = match (external_bf, repaint_retry_deadline) {
-                            (true, Some(deadline)) => Some(
+                        let loading_probe = std::time::Duration::from_millis(32);
+                        let wait_for = match (
+                            external_bf,
+                            is_visible,
+                            repaint_retry_deadline,
+                        ) {
+                            (true, true, Some(deadline)) => Some(
                                 crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE.min(
                                     deadline.saturating_duration_since(std::time::Instant::now()),
                                 ),
                             ),
-                            (true, None) => Some(crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE),
-                            (false, Some(deadline)) => {
+                            (true, true, None) => Some(crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE),
+                            (true, false, _) => Some(loading_probe),
+                            (false, true, Some(deadline)) => {
                                 Some(deadline.saturating_duration_since(std::time::Instant::now()))
                             }
-                            (false, None) => None,
+                            (false, _, _) => None,
                         };
                         let woke = if let Some(wait) = wait_for {
                             let next_wake = woken.next();
@@ -501,7 +520,7 @@ impl CefSurface {
                                         }
                                     } else if external_bf {
                                         let _ = surface.read_with(cx, |surface, _| {
-                                            if surface.visible
+                                            if (surface.visible || surface.keep_awake)
                                                 && let Some(browser) = surface.browser.as_ref()
                                             {
                                                 browser.idle_probe();
@@ -736,6 +755,7 @@ impl CefSurface {
             focus_handle: cx.focus_handle().tab_stop(false),
             id,
             visible,
+            keep_awake: false,
             hidden_since: (!visible).then(std::time::Instant::now),
             workarea_theme: None,
             site_prompts: site_prompt::SitePromptQueue::new(cx),
@@ -756,6 +776,7 @@ impl CefSurface {
             frame_wake_tx,
             evicted_while_hidden: false,
             blank_check: Default::default(),
+            first_load: Default::default(),
             _gpu_pause_guard: None,
         }
     }
@@ -827,10 +848,11 @@ impl CefSurface {
             light,
         );
         let glass = crate::app::helpers::window_glass_active();
-        if self.workarea_theme != Some((light, chrome, content, glass))
+        let look = Some((light, chrome, content, glass, ghostex_i18n::clock::hour24()));
+        if self.workarea_theme != look
             && self.execute_app_owned_script(&workarea_theme_script(light, chrome, content, glass))
         {
-            self.workarea_theme = Some((light, chrome, content, glass));
+            self.workarea_theme = look;
             self.background = gpui::rgb(content).into();
         }
     }
@@ -1387,6 +1409,10 @@ impl CefSurface {
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
+        self.set_visible_with_keep_awake(visible, false);
+    }
+
+    pub(crate) fn set_visible_with_keep_awake(&mut self, visible: bool, keep_awake: bool) {
         if visible
             && !self.visible
             && crate::app::panel_motion::view_panel_would_slide_open()
@@ -1399,14 +1425,16 @@ impl CefSurface {
             self.video_bounds.set(None);
             self.picture.borrow_mut().page_hidden();
         }
-        if visible {
+        if visible || keep_awake {
             self.hidden_since = None;
         } else if self.visible || self.hidden_since.is_none() {
             self.hidden_since = Some(std::time::Instant::now());
         }
         let was_visible = self.visible;
+        let was_keep_awake = self.keep_awake;
         self.visible = visible;
-        if visible != was_visible
+        self.keep_awake = keep_awake;
+        if (visible != was_visible || keep_awake != was_keep_awake)
             && let Some(tx) = &self.frame_wake_tx
         {
             let _ = tx.unbounded_send(FrameWakeSignal::VisibilityChanged);
@@ -1422,7 +1450,7 @@ impl CefSurface {
             return;
         }
         self.pending_show.set(None);
-        browser.set_visible(visible);
+        browser.set_visible_with_keep_awake(visible, keep_awake);
     }
 
     /// Whether the page is meant to be on screen (`set_visible`).
@@ -1443,6 +1471,16 @@ impl CefSurface {
                 .browser
                 .as_ref()
                 .is_some_and(|browser| browser.has_retained_offscreen_frames())
+    }
+
+    /// As it was last drawn there was nothing of the page to see: it runs, but has not drawn yet, or
+    /// what it drew was let go while it was hidden.
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn lacks_its_picture(&self) -> bool {
+        self.browser.as_ref().is_some_and(|browser| {
+            let drew = browser.offscreen_view().frames().drew_page();
+            browser.is_windowless() && !(drew && self.frame.borrow().has_picture())
+        })
     }
 
     /// Releases retained CPU/GPU frame buffers when this windowless surface has remained hidden
@@ -1532,6 +1570,7 @@ impl CefSurface {
         let (sender, messages) = futures::channel::mpsc::unbounded();
         let surface = surface.downgrade();
         let driver = cx.spawn(async move |cx| {
+            let mut retry_delay = PAGE_BRIDGE_RETRY_INITIAL;
             loop {
                 let Ok(Some(answer)) = surface.update(cx, |surface, _| {
                     surface
@@ -1556,6 +1595,7 @@ impl CefSurface {
                 );
                 match answer {
                     Ok(Some(text)) => {
+                        retry_delay = PAGE_BRIDGE_RETRY_INITIAL;
                         let batch: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
                         for message in batch {
                             if sender.unbounded_send(message).is_err() {
@@ -1564,7 +1604,10 @@ impl CefSurface {
                         }
                     }
                     // The page navigated and its context went with the question; ask its next one.
-                    Ok(None) => cx.background_executor().timer(PAGE_BRIDGE_RETRY).await,
+                    Ok(None) => {
+                        cx.background_executor().timer(retry_delay).await;
+                        retry_delay = (retry_delay * 2).min(PAGE_BRIDGE_RETRY_MAX);
+                    }
                     // The page is gone.
                     Err(_) => return,
                 }
@@ -1971,8 +2014,21 @@ impl Element for CefElement {
             .video_bounds
             .set(Some((gpui::Window::window_handle(window), bounds)));
         if self.browser.is_windowless() {
-            if !self.parent.read(cx).visible {
-                self.browser.set_visible(false);
+            let parent = self.parent.read(cx);
+            if !parent.visible {
+                if parent.keep_awake {
+                    // Size and keep Chromium awake behind the loading skeleton so initial load
+                    // and first workbench paint run un-throttled without exposing hitboxes.
+                    self.browser.set_screen_origin(window.bounds().origin);
+                    if let Some(display) = super::page_frame::host_display(window, cx) {
+                        self.browser.set_host_display(display);
+                    }
+                    self.browser.set_bounds(bounds, window.scale_factor());
+                    self.browser.set_visible_with_keep_awake(false, true);
+                    self.browser.idle_probe();
+                } else {
+                    self.browser.set_visible(false);
+                }
                 return None;
             }
             // Sized first, so the frame Chromium paints when the page comes back on screen is
@@ -1988,7 +2044,13 @@ impl Element for CefElement {
         }
         let parent = self.parent.read(cx);
         if !parent.visible {
-            self.browser.set_visible(false);
+            if parent.keep_awake {
+                // Size the hidden native view to the final pane bounds while VS Code mounts
+                // behind the loading skeleton so nothing jumps or reflows when it appears.
+                self.browser.set_bounds(bounds, window.scale_factor());
+            }
+            self.browser
+                .set_visible_with_keep_awake(false, parent.keep_awake);
             return None;
         }
 

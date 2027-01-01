@@ -15,8 +15,7 @@ use serde_json::json;
 
 use super::folds::{MUTED, SNOOZED, SUGGESTIONS, URGENT};
 use super::menus::{
-    MenuItems, PROJECTS_MENU, project_menu, projects_menu, section_of, suggestions_menu,
-    urgent_menu,
+    MenuItems, PROJECTS_MENU, project_menu, section_of, suggestions_menu, urgent_menu,
 };
 use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
 use super::page::{InboxPage, ListedProject, ListedRow, session_of};
@@ -25,6 +24,7 @@ use super::parts::{
     LOOK_AT_FINISHED, ROW_TEXT, at, clear_button, finished_to_see, icon_at, icon_button,
     small_button, suggestions_tile, urgent_tile,
 };
+use super::projects_menu::{WAITS_UNTICKED, note_same_names, nothing_picked_words, projects_menu};
 use super::rows::{ROW, text};
 use crate::app::element::count_badge;
 use crate::app::gx_store::{InboxSweep, SnoozeSection, can_sweep};
@@ -251,9 +251,15 @@ impl InboxPage {
                 let Some(bounds) = this.projects_button.get() else {
                     return;
                 };
+                let mut items = items.clone();
+                if let Some(app) = this.app.upgrade() {
+                    let app = app.read(cx);
+                    note_same_names(&mut items, &app.gx_store.inbox.list(), app);
+                }
+                this.with_app(cx, |app, _| app.gx_store.inbox.projects_menu_opens());
                 this.show_menu(
                     PROJECTS_MENU.to_string(),
-                    items.clone(),
+                    items,
                     bounds,
                     press_position(event),
                     window,
@@ -955,7 +961,19 @@ fn foot_note(words: String, p: &ModalPalette) -> gpui::Div {
         .child(words)
 }
 
-fn render_empty(loaded: bool, p: &ModalPalette) -> AnyElement {
+fn render_empty(list: &InboxList, p: &ModalPalette) -> AnyElement {
+    let (title, words) = match nothing_picked_words(list) {
+        Some((title, words)) => (title, Some(words)),
+        None if list.loaded => (
+            "All caught up",
+            Some(if list.waits_unticked() {
+                ghostex_i18n::tr(WAITS_UNTICKED)
+            } else {
+                "Nothing waits in the projects shown here."
+            }),
+        ),
+        None => ("Looking through your projects\u{2026}", None),
+    };
     v_flex()
         .w_full()
         .py(at(72.0))
@@ -968,18 +986,14 @@ fn render_empty(loaded: bool, p: &ModalPalette) -> AnyElement {
                 .text_size(at(15.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hsla(p.foreground))
-                .child(if loaded {
-                    "All caught up"
-                } else {
-                    "Looking through your projects\u{2026}"
-                }),
+                .child(title),
         )
-        .when(loaded, |column| {
+        .when_some(words, |column, words| {
             column.child(
                 div()
                     .text_size(at(13.0))
                     .text_color(hsla(p.muted))
-                    .child("Nothing waits in the projects shown here."),
+                    .child(words),
             )
         })
         .into_any_element()
@@ -1092,7 +1106,7 @@ impl InboxPage {
         }
         // The offline line already says why nothing shows.
         if empty && list.offline.is_empty() {
-            column = column.child(render_empty(list.loaded, p));
+            column = column.child(render_empty(&list, p));
         }
         let column = div()
             .when(split.moving(), |page| page.w(at(self.page_width())))

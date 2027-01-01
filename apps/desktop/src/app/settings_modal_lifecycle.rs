@@ -233,6 +233,7 @@ impl GhostexGpuiApp {
         } else {
             (SETTINGS_MODAL_WIDTH, SETTINGS_MODAL_HEIGHT)
         };
+        crate::app::connect_app_lifecycle::offer_calls_to_settings(cx);
         self.open_native_app_modal(
             kind,
             width,

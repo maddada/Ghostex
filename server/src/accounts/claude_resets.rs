@@ -517,14 +517,9 @@ fn parse(block: &Value, now: chrono::DateTime<chrono::Utc>) -> Status {
 /// CDXC:AgentProviders 2026-12-15 DECISION:
 /// GitHub #1656: Claude offers resets that clear every limit and resets that clear only Fable's weekly limit, and Ghostex listed both the same way, so a Fable-only reset was offered to unblock an account at its all-usage weekly limit. User: a reset that only covers Fable shows just "Fable", and a reset that covers all usage shows nothing at all, in Settings > Accounts, the CLI and the reset confirmation, on the desktop and the phone. A reset is a model's own when every limit it clears is that model's weekly limit (`seven_day_overage_included` is Fable's, `seven_day_<model>` another model's); anything else, or a grant that names nothing, counts as all usage.
 pub(crate) fn scope(clears: &[String]) -> Option<String> {
-    let mut models = clears.iter().map(|limit| match limit.as_str() {
-        "seven_day_overage_included" => Some("Fable".to_string()),
-        "five_hour" | "seven_day" => None,
-        other => other
-            .strip_prefix("seven_day_")
-            .filter(|model| !model.is_empty() && model.bytes().all(|b| b.is_ascii_lowercase()))
-            .map(|model| model[..1].to_ascii_uppercase() + &model[1..]),
-    });
+    let mut models = clears
+        .iter()
+        .map(|limit| ghostex_gx_protocol::limit_resets::model_of_limit(limit));
     let first = models.next()??;
     models
         .all(|model| model.as_deref() == Some(first.as_str()))

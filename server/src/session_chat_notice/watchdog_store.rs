@@ -316,6 +316,8 @@ pub fn resolve_session_chat_terminal_notice(
     .or_else(|| removed_card.filter(visible))
     // A chat of a Space that waits for an account to start on (accounts/space_hold.rs).
     .or_else(|| crate::accounts::space_hold::card(project_id, session_id))
+    // A coordinator's thread whose limit is no longer on its screen (accounts/next_model.rs).
+    .or_else(|| crate::accounts::next_model::card(project_id, session_id).filter(visible))
     // A chat that moved to another account and did not carry on
     // (CDXC:AgentProviders 2026-12-23 in server/src/accounts/carry_on.rs).
     .or_else(|| crate::accounts::carry_on::card(project_id, session_id).filter(visible))

@@ -169,9 +169,11 @@ fn grouped_parts<'a>(turn: &'a GroupedTurn, work: &'a [ProjectedMessage]) -> Tur
 pub(super) fn is_empty(line: &QuietStretch, items: &[&TranscriptItem]) -> bool {
     line.cards.is_empty()
         && (line.start..line.end.min(items.len())).all(|row| match items[row] {
-            TranscriptItem::Message { message } => !row_draws(message),
+            TranscriptItem::Message { message } => {
+                line.tail_at(row).is_some() || !row_draws(message)
+            }
             item @ (TranscriptItem::CompletedWork { .. } | TranscriptItem::GroupedWork { .. }) => {
-                let tail = line.tail.as_ref().filter(|tail| tail.row == row);
+                let tail = line.tail_at(row);
                 !turns_drawn(item, tail).contains(&true)
             }
             TranscriptItem::Unknown(_) => false,

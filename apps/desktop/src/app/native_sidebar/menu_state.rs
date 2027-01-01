@@ -124,6 +124,12 @@ fn menu_left_centered(center: Pixels, area: Bounds<Pixels>, side: Pixels, width:
 /// The height of a searchable menu's field row above its rows, before the zoom.
 pub(crate) const SIDEBAR_MENU_SEARCH_HEIGHT: f32 = 40.0;
 
+/// The row of icon buttons above a menu's rows (`tools` on its first row, the Inbox's Projects
+/// menu), before the zoom. It stays in sight while the rows scroll.
+pub(crate) const SIDEBAR_MENU_TOOLS_HEIGHT: f32 = 36.0;
+/// One of those buttons, a square.
+pub(crate) const SIDEBAR_MENU_TOOL: f32 = 28.0;
+
 /// A sidebar menu row's height, before the zoom.
 pub(crate) const SIDEBAR_MENU_ROW_HEIGHT: f32 = 34.0;
 /// A searchable menu's row with a detail line under its label: the two lines and a little room.
@@ -177,7 +183,12 @@ pub(crate) fn searched_menu_rows(rows: &[Value], query: &str) -> Vec<Value> {
     }
     let mut left: Vec<Value> = Vec::new();
     let mut heading: Option<&Value> = None;
-    for row in rows {
+    // The rows a folded one holds are found too.
+    let folded = |row: &'_ Value| row["folded"].as_array().cloned().unwrap_or_default();
+    let listed: Vec<Value> = (rows.iter())
+        .flat_map(|row| std::iter::once(row.clone()).chain(folded(row)))
+        .collect();
+    for row in &listed {
         if row["separator"] == true || row["foot"] == true {
             heading = None;
         } else if row["heading"] == true {
@@ -265,10 +276,16 @@ fn row_confirm_id(item: &Value) -> Option<String> {
 /// A text's width in the menu's font at a size, both before the zoom.
 pub(crate) type MenuTextWidth = std::rc::Rc<dyn Fn(&str, f32) -> f32>;
 
+/// The tallest a page with a filter field gets (a project list), before the zoom: about eight rows,
+/// the last one cut so it shows there are more.
+pub(crate) const MENU_SEARCH_PAGE_HEIGHT: f32 = 344.0;
 /// The narrowest a menu gets, so one with short rows doesn't look thin.
 pub(crate) const MENU_MIN_WIDTH: f32 = 178.0;
 /// The widest rows make a menu; a longer text ends in "…".
 pub(crate) const MENU_MAX_WIDTH: f32 = 400.0;
+/// The button that leaves only its row ticked (`only`): its word, and the room on either side.
+pub(crate) const ONLY_LABEL: &str = "Only";
+pub(crate) const ONLY_PADDING: f32 = 6.0;
 /// Between a row's parts, and the size of its icons at the end (an arrow, a tick, a pin).
 const ROW_GAP: f32 = 8.0;
 const ROW_END_ICON: f32 = 14.0;
@@ -283,6 +300,8 @@ pub(crate) struct SidebarMenuPanel {
     /// its row. `None` centres it across the sidebar.
     pub(crate) center_x: Option<Pixels>,
     pub(crate) selected: Option<usize>,
+    /// Which of the icon buttons on top the keyboard is on, while `selected` is their row.
+    pub(crate) tool: usize,
     pub(crate) pages: Vec<Vec<Value>>,
     /// Border-box height of the rendered rows, measured after layout.
     pub(crate) measured_height: Option<Pixels>,
@@ -397,6 +416,7 @@ impl SidebarMenuPanel {
             placement: SidebarMenuPlacement::Pointer,
             center_x: None,
             selected: None,
+            tool: 0,
             pages: vec![],
             measured_height: None,
             child_item: None,
@@ -451,21 +471,69 @@ impl SidebarMenuPanel {
     /// Makes the panel searchable when its first row asks for it, with the first row picked as
     /// Quick Access's pickers start.
     pub(crate) fn with_requested_search(mut self) -> Self {
-        let Some(placeholder) = self
+        self.search_if_requested();
+        self
+    }
+
+    fn search_if_requested(&mut self) -> bool {
+        self.search = self
             .items
             .first()
             .and_then(|item| item["search"]["placeholder"].as_str())
-            .map(str::to_owned)
-        else {
-            return self;
+            .map(|placeholder| SidebarMenuSearch {
+                placeholder: super::menus::menu_text(placeholder),
+                query: String::new(),
+                rows: self.items.clone(),
+            });
+        if self.search.is_some() {
+            self.select_first_row();
+        }
+        self.search.is_some()
+    }
+
+    /// Puts a row's page in the menu's place, with a way back: a Back row, or, on a page with a
+    /// filter field (a project list), the arrow before the field.
+    pub(crate) fn open_page(&mut self, children: Vec<Value>) {
+        let menu = match self.search.take() {
+            Some(search) => search.rows,
+            None => self.items.clone(),
         };
-        self.search = Some(SidebarMenuSearch {
-            placeholder,
-            query: String::new(),
-            rows: self.items.clone(),
-        });
-        self.select_first_row();
-        self
+        self.pages.push(menu);
+        self.scroll.set_offset(Point::default());
+        self.replace_items(children);
+        if !self.search_if_requested() {
+            let children = std::mem::take(&mut self.items);
+            self.replace_items(
+                [
+                    serde_json::json!({"label": "Back", "icon": "chevron-left", "back": true}),
+                    serde_json::json!({"separator": true}),
+                ]
+                .into_iter()
+                .chain(children)
+                .collect(),
+            );
+        }
+    }
+
+    /// Goes back to the menu a page stands in. `false` when no page is open.
+    pub(crate) fn close_page(&mut self) -> bool {
+        let Some(menu) = self.pages.pop() else {
+            return false;
+        };
+        self.scroll.set_offset(Point::default());
+        self.replace_items(menu);
+        self.search_if_requested();
+        true
+    }
+
+    /// Whether what is shown is a page with a filter field.
+    pub(crate) fn is_search_page(&self) -> bool {
+        self.search.is_some() && !self.pages.is_empty()
+    }
+
+    /// Every row, also the ones the typed text leaves out.
+    pub(crate) fn all_items(&self) -> &[Value] {
+        (self.search.as_ref()).map_or(&self.items, |search| &search.rows)
     }
 
     pub(crate) fn select_first_row(&mut self) {
@@ -474,7 +542,56 @@ impl SidebarMenuPanel {
                 && item["heading"] != true
                 && item["disabled"] != true
                 && item.get("quick").is_none()
+                && item.get("tools").is_none()
         });
+    }
+
+    /// The icon buttons above the rows.
+    pub(crate) fn tools(&self) -> Option<&[Value]> {
+        self.items.first()?["tools"].as_array().map(Vec::as_slice)
+    }
+
+    /// What stands above the rows and doesn't scroll with them, before the zoom.
+    pub(crate) fn head_height(&self) -> f32 {
+        let field = self.search.as_ref().map(|_| SIDEBAR_MENU_SEARCH_HEIGHT);
+        let tools = self.tools().map(|_| SIDEBAR_MENU_TOOLS_HEIGHT);
+        field.unwrap_or(0.0) + tools.unwrap_or(0.0)
+    }
+
+    /// Moves the keyboard to the next icon button that works, `forward` or back; the first one
+    /// that works when it comes to their row.
+    pub(crate) fn move_tool(&mut self, forward: Option<bool>) {
+        let Some(tools) = self.tools() else { return };
+        let works = |at: &usize| tools[*at]["disabled"] != true;
+        let next = match forward {
+            None => (0..tools.len()).find(works),
+            Some(true) => (self.tool + 1..tools.len()).find(works),
+            Some(false) => (0..self.tool.min(tools.len())).rev().find(works),
+        };
+        if let Some(next) = next {
+            self.tool = next;
+        }
+    }
+
+    /// Swaps the rows for the same ones as they are now, under the pointer: the keyboard stays on
+    /// its row (by the rows' `id`), wherever that is, and the scroll where it was.
+    pub(crate) fn replace_items_in_place(&mut self, items: Vec<Value>) {
+        let id = (self.selected)
+            .and_then(|at| self.items.get(at))
+            .map(|item| item["id"].clone())
+            .filter(Value::is_string);
+        let selected = self.selected;
+        let items = match &mut self.search {
+            Some(search) => {
+                search.rows = items;
+                searched_menu_rows(&search.rows, &search.query)
+            }
+            None => items,
+        };
+        self.replace_items(items);
+        self.selected = id
+            .and_then(|id| self.items.iter().position(|item| item["id"] == id))
+            .or_else(|| selected.and_then(|selected| self.selectable_near(selected)));
     }
 
     /// A row's height, before the zoom: a separator's, a heading's, or a selectable row's.
@@ -486,6 +603,9 @@ impl SidebarMenuPanel {
             crate::app::window::snooze_picker::SNOOZE_PICKER_HEIGHT
         } else if item["separator"] == true {
             SIDEBAR_MENU_SEPARATOR_HEIGHT
+        } else if item["tools"].is_array() {
+            // Above the rows (`head_height`).
+            0.0
         } else if let Some(buttons) = item["quick"].as_array() {
             self.quick_row_height(buttons)
         } else if item["heading"] == true {
@@ -554,6 +674,7 @@ impl SidebarMenuPanel {
                 && item["heading"] != true
                 && item["disabled"] != true
                 && item.get("quick").is_none()
+                && item.get("tools").is_none()
         };
         let rows = || self.items.iter().enumerate();
         rows()
@@ -768,9 +889,6 @@ impl SidebarMenuPanel {
     /// CDXC:ContextMenus 2026-11-07 WHY:
     /// A row that opens a page (Sort & Filter in the sidebar's ☰ menu) swaps the rows in place, and the panel used to refit to the page's labels, so the page opened wider and further left than the menu it replaced and the menu jumped sideways. The panel now fits the longest row of its first page and every page it can open, so each page keeps the same width and edges.
     fn width_pages(&self) -> Vec<&[Value]> {
-        if let Some(search) = self.search.as_ref() {
-            return vec![&search.rows];
-        }
         fn with_pages<'a>(rows: &'a [Value], out: &mut Vec<&'a [Value]>) {
             out.push(rows);
             for row in rows {
@@ -779,13 +897,15 @@ impl SidebarMenuPanel {
                 {
                     with_pages(children, out);
                 }
+                // The rows a folded one holds: the menu keeps its width as they unfold.
+                if let Some(folded) = row["folded"].as_array() {
+                    out.push(folded);
+                }
             }
         }
         let mut pages = Vec::new();
         with_pages(
-            self.pages
-                .first()
-                .map_or(self.items.as_slice(), Vec::as_slice),
+            self.pages.first().map_or(self.all_items(), Vec::as_slice),
             &mut pages,
         );
         pages
@@ -854,7 +974,7 @@ impl SidebarMenuPanel {
                 button
             };
         }
-        let min = if self.search.is_some() {
+        let min = if self.search.is_some() && self.pages.is_empty() {
             // The field's placeholder has to fit.
             260.0
         } else {
@@ -898,7 +1018,9 @@ impl SidebarMenuPanel {
         let mut widest: f32 = 0.0;
         let mut lit: f32 = 0.0;
         for page in self.width_pages() {
-            let letters = if self.search.is_some() || no_letters(page) {
+            // A search page keeps the width of the menu it stands in, letters and all.
+            let typed_in = self.search.is_some() && self.pages.is_empty();
+            let letters = if typed_in || no_letters(page) {
                 MenuRowLetters::default()
             } else {
                 MenuRowLetters::new(page, super::menus::menu_text)
@@ -1017,7 +1139,15 @@ impl SidebarMenuPanel {
             });
         }
         let ticked = item["checked"] == true;
-        if ticked && !confirm {
+        // A row that can be ticked keeps the room for it, and for its "Only", in every state.
+        let picks = item["picks"] == true;
+        if (ticked && !confirm) || picks {
+            part(ROW_END_ICON);
+        }
+        if picks {
+            part(ONLY_PADDING * 2.0 + self.text_width(ONLY_LABEL, 11.0));
+        }
+        if item["fold"].is_boolean() {
             part(ROW_END_ICON);
         }
         // The arrow, or its column beside this row's key.
@@ -1053,6 +1183,15 @@ impl SidebarMenuPanel {
     /// How tall the panel is with every row in sight: as measured, or an estimate before the first
     /// layout.
     pub(crate) fn wanted_height(&self, width: Pixels, scale: f32) -> Pixels {
+        // A search page keeps its height while the typed text leaves fewer rows.
+        if self.is_search_page() {
+            let rows: f32 = (self.all_items().iter())
+                .map(|item| self.item_height(item))
+                .sum();
+            return gpui::px(
+                (14.0 + self.head_height() + rows).min(MENU_SEARCH_PAGE_HEIGHT) * scale,
+            );
+        }
         if let Some(height) = self.measured_height {
             return height;
         }
@@ -1061,10 +1200,7 @@ impl SidebarMenuPanel {
         } else {
             gpui::px(
                 (14.0
-                    + self
-                        .search
-                        .as_ref()
-                        .map_or(0.0, |_| SIDEBAR_MENU_SEARCH_HEIGHT)
+                    + self.head_height()
                     + self.foot_padding()
                     + self
                         .items
@@ -1226,6 +1362,8 @@ impl SidebarMenuPanel {
                     && item["heading"] != true
                     && item["disabled"] != true
                     && item.get("quick").is_none()
+                    && (item["tools"].as_array())
+                        .is_none_or(|tools| tools.iter().any(|tool| tool["disabled"] != true))
             })
             .map(|(index, _)| index)
             .collect();
@@ -1243,9 +1381,14 @@ impl SidebarMenuPanel {
                 .unwrap_or(enabled.len() - 1),
             _ => current
                 .map(|index| (index + 1) % enabled.len())
-                .unwrap_or(0),
+                // The first Down goes to the first row, past the icon buttons.
+                .unwrap_or_else(|| {
+                    let row = |at: &usize| self.items[*at].get("tools").is_none();
+                    enabled.iter().position(row).unwrap_or(0)
+                }),
         };
         self.selected = Some(enabled[index]);
+        self.move_tool(None);
         self.scroll.scroll_to_item(enabled[index]);
     }
 }

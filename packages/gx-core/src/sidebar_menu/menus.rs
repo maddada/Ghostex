@@ -950,7 +950,7 @@ impl<'a> SidebarMenus<'a> {
             let from = loaded.and_then(|loaded| loaded.project(&key.project_id));
             from.is_some_and(|project| project.is_no_project)
         });
-        let only_projects = |projects: Vec<(String, String)>| {
+        let only_projects = |projects: Vec<session::SessionProjectTarget>| {
             (!projects.is_empty()).then(|| session::SessionGroupMoves {
                 project_list_id: current.core.group_id.clone(),
                 groups: Vec::new(),
@@ -997,7 +997,7 @@ impl<'a> SidebarMenus<'a> {
     /// lists every computer's chats under this computer's group, so the computer is the row's, not
     /// the group's.
     /// CDXC:Projects 2026-12-24 WHY: they are read from the store and not from the drawn list, which holds the picked Space alone, and at Home that is no project at all.
-    fn project_moves(&self, row: &SessionRow) -> Vec<(String, String)> {
+    fn project_moves(&self, row: &SessionRow) -> Vec<session::SessionProjectTarget> {
         let targets = || {
             let key = row.key.as_ref()?;
             let store = self.core.presentation();
@@ -1039,7 +1039,11 @@ impl<'a> SidebarMenus<'a> {
             let projects = loaded.projects().iter().filter(listed);
             Some(
                 projects
-                    .map(|project| (project.project_id.clone(), project.title.clone()))
+                    .map(|project| session::SessionProjectTarget {
+                        project_id: project.project_id.clone(),
+                        name: project.title.clone(),
+                        path: project.path.clone().unwrap_or_default(),
+                    })
                     .collect(),
             )
         };

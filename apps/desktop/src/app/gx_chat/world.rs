@@ -270,6 +270,8 @@ pub(super) struct World {
     /// The screen mask's private-values generation the chats were last handed
     /// (gx-chat-core `screen_mask::known_values_generation`).
     mask_generation: u64,
+    /// How the chats last wrote times and dates (`platform::clock_format`).
+    clock_format: Option<ghostex_gx_chat_core::ClockFormat>,
     /// The session list revision each chat was last handed (`session_directory.rs`).
     directory_sent: std::collections::HashMap<String, DirectorySent>,
     /// The computers revision and per-chat computer value each chat was last handed (`computers.rs`).
@@ -947,6 +949,10 @@ fn settings_pass(world: &mut World) {
     let generation = ghostex_gx_chat_core::screen_mask::known_values_generation();
     let known_moved = std::mem::replace(&mut world.mask_generation, generation) != generation
         && settings.screenshot_mode == Some(true);
+    // Another Time format (Settings > General) or region: no chat event carries it either.
+    let clock = Some(platform::clock_format());
+    let before = std::mem::replace(&mut world.clock_format, clock);
+    let known_moved = known_moved || (before.is_some() && before != clock);
     let keys: Vec<String> = world.views.keys().cloned().collect();
     for key in keys {
         sync_view_pool_flags(world, &key);

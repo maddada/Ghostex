@@ -1,6 +1,6 @@
 import { IconExternalLink, IconHash, IconPaperclip } from '@tabler/icons-react';
 import { Avatar, Card } from './components';
-import { relativeTime } from './format';
+import { dateAndTime, relativeTime } from './format';
 import { MediaPlayer, SlackText } from './rich-text';
 import type { SlackMessage, SlackThread, SlackThreadRole } from './types';
 
@@ -116,7 +116,7 @@ function SlackMessageRow({
       <div className='w-comment-main'>
         <div className='w-comment-who'>
           {author}
-          <span className='w-faint' title={new Date(message.postedAt).toLocaleString()}>
+          <span className='w-faint' title={dateAndTime(message.postedAt)}>
             {relativeTime(new Date(message.postedAt).toISOString(), now)}
             {message.editedAt ? ' · edited' : ''}
           </span>

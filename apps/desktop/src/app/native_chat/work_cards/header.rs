@@ -12,9 +12,8 @@ impl NativeChatView {
     /// User, of the bar that had the agent's status at its left and Inbox at its right: "This word
     /// \"inbox\" needs to be on the left side. This \"idle,\" we need to shift it ... we need an
     /// indicator that stays visible. I think the biggest issue is that the header of the inbox is
-    /// both used for the activity and for the inbox buttons". The status is a plain line of its own
-    /// above the Inbox (working_card.rs `render_activity_line`), and this header holds only the
-    /// Inbox's things. Supersedes 2026-11-26 ("keep inbox on the right side of the bar and on the
+    /// both used for the activity and for the inbox buttons". This header holds only the
+    /// Inbox's things; since 2026-12-31 the status is the chat's own last row (status_row.rs). Supersedes 2026-11-26 ("keep inbox on the right side of the bar and on the
     /// left side we should always have some text there"); what that was for still holds, nothing in
     /// the header moves as the status changes.
     ///
@@ -150,7 +149,7 @@ impl NativeChatView {
         };
         let room = bar_width
             - (DOCK_ROW_PAD_X - HEAD_CHIP_PAD)
-            - STRIP_PAD_X
+            - DOCK_BAR_PAD_R
             - HEAD_GAP
             - if collapsible { 24.0 + HEAD_GAP } else { 0.0 }
             - if has_menu {
@@ -380,15 +379,16 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(HEAD_GAP * s))
-            // The icon stands under the activity line's (`render_activity_line`), over the rows'.
+            // The icon stands under the computer line's (`render_computer_line`), over the rows'.
             .pl(px((DOCK_ROW_PAD_X - HEAD_CHIP_PAD) * s))
             // CDXC:Coordinators 2026-11-25 DECISION:
             // User, of the Inbox label sitting almost on the bar's right edge, above the chat box
             // whose last pill (Boost) sits further in: "please make it shifted like the pill below
             // (have same space from the right edge)". The bar's last content ends as far from its
-            // border as the pills strip's last pill does (`STRIP_PAD_X`). With the chevron button
-            // (24px box, 14px glyph) its own 5px inset makes up the rest of that gap.
-            .pr(px((STRIP_PAD_X
+            // border as the pills strip's last pill does: its last button's box `STRIP_PAD` in, a
+            // glyph or label without a box `DOCK_BAR_PAD_R`, which the chevron button (24px box,
+            // 14px glyph) makes up with its own 5px inset.
+            .pr(px((DOCK_BAR_PAD_R
                 - if collapsible {
                     (24.0 - 14.0) / 2.0
                 } else {

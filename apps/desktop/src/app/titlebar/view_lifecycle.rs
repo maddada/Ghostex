@@ -12,6 +12,23 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn sleep_titlebar_view(&mut self, mode: TitlebarMode, cx: &mut gpui::Context<Self>) {
+        self.sleep_titlebar_view_with_code_server_policy(mode, false, cx);
+    }
+
+    pub(crate) fn sleep_titlebar_view_keeping_local_code_warm(
+        &mut self,
+        mode: TitlebarMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.sleep_titlebar_view_with_code_server_policy(mode, true, cx);
+    }
+
+    fn sleep_titlebar_view_with_code_server_policy(
+        &mut self,
+        mode: TitlebarMode,
+        keep_local_code_warm: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if !mode.is_project_editor_mode() {
             return;
         }
@@ -19,7 +36,13 @@ impl GhostexGpuiApp {
         self.project_editor_shell.mark_mode_sleeping(mode);
         self.project_editor_auto_sleep_epochs.bump(mode);
         if mode == TitlebarMode::Source {
-            self.stop_source_code_server_runtime(cx);
+            if keep_local_code_warm {
+                if self.remove_classic_code_editor_surfaces(cx) {
+                    self.refresh_project_workarea_runtime_cef_surfaces_from_runtime_state(cx);
+                }
+            } else {
+                self.stop_source_code_server_runtime(cx);
+            }
         } else if mode == TitlebarMode::Browser {
             // Explicit Browser sleep cancels any pending startup reload so async context/tunnel
             // callbacks cannot wake or recreate surfaces behind the user's back.
@@ -40,6 +63,9 @@ impl GhostexGpuiApp {
         }
         let project_id = self.agents_workspace_project_id.clone();
         self.release_parked_project_pages(project_id.as_deref(), Some(mode));
+        if mode == TitlebarMode::Source && keep_local_code_warm {
+            self.stop_code_runtimes_without_pages(cx);
+        }
         self.update_active_mode_cef_child_visibility(cx);
         self.persist_shell_layout_state();
         cx.notify();

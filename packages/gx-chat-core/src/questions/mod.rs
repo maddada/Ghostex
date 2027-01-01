@@ -43,6 +43,7 @@ pub mod pending_approval;
 pub mod permission_card;
 pub mod press_guard;
 pub mod recorded_answers;
+pub mod removed_account;
 pub mod resource_index;
 pub mod resource_modal;
 pub(crate) mod row_actions;

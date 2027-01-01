@@ -144,10 +144,13 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
         // User (Q3448, picked B, which has "A place with chats in it can't be hidden"): it has no
         // Hide, after a user looked for a chat in it while it wasn't showing (#3010). Supersedes
         // the Hide of 2026-12-15. One hidden before shows again (sidebar_view/model.rs).
+        // CDXC:Mute 2027-01-01 FIX:
+        // User: "i muted "chats" project in the sidebar from the inbox but then i couldn't unmute it from sidebar only from the inbox itself pls add unmute/mute in it's context menu". So every entry the Inbox can mute (Chats, a GBot, Ghostex AI in the desktop's chief.rs) has the row a project has.
         let mut menu: Vec<MenuItem> = input.header.new_chat.iter().cloned().collect();
         if !menu.is_empty() {
             menu.push(MenuItem::separator());
         }
+        menu.extend(mute_rows(input, project));
         menu.push(MenuItem::row(
             "Configure",
             "settings",
@@ -160,6 +163,7 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
         let spaces = gbot_space_menu(input.spaces, group_id, &project.project_id);
         let hide = MenuCommand::project_membership(group_id, "hide", None);
         return (spaces.filter(|_| input.collection_id.is_none()).into_iter())
+            .chain(mute_rows(input, project))
             .chain([entry_row("hide", input.hidden_group, hide)])
             .collect();
     }
@@ -248,6 +252,40 @@ fn muted_space<'a>(
                     .map(|tree| tree.parent_project_id.as_str()),
             )
     })
+}
+
+/// Mute or Unmute, where the project's computer can mute. In a muted Space the Space is what can be
+/// unmuted.
+fn mute_rows(
+    input: &ProjectMenuInput<'_>,
+    project: &crate::sidebar_view::view::ProjectContextView,
+) -> Vec<MenuItem> {
+    let group_id = input.group.group_id;
+    if project.muted_by_space {
+        let machine = crate::ProjectKey::parse_sidebar_group_id(group_id);
+        return muted_space(input, project)
+            .map(|space| {
+                MenuItem::row(
+                    &format!("Unmute {}", space.name),
+                    "bell",
+                    MenuCommand::command(message::set_space_muted(
+                        &space.space_id,
+                        (machine.as_ref()).and_then(|project| project.machine.remote_id()),
+                        false,
+                    )),
+                )
+            })
+            .into_iter()
+            .collect();
+    }
+    if input.group.is_stale || !input.mutes {
+        return Vec::new();
+    }
+    vec![entry_row(
+        "mute",
+        project.muted,
+        MenuCommand::command(message::set_project_muted(group_id, !project.muted)),
+    )]
 }
 
 /// What each place of the project menu's layout shows for one project right now.
@@ -370,27 +408,7 @@ impl ProjectPlaces<'_, '_> {
             // User: a project's menu does not have both a sessions group row and Add to Group > New Group; only
             // the second stays. A session still starts a sessions group with its own Move to New
             // Group (Q1312, 2026-11-05: the project menu stays without one).
-            // In a muted Space the Space is what can be unmuted.
-            "mute" if project.muted_by_space => muted_space(input, project)
-                .map(|space| {
-                    MenuItem::row(
-                        &format!("Unmute {}", space.name),
-                        "bell",
-                        command(message::set_space_muted(
-                            &space.space_id,
-                            (crate::ProjectKey::parse_sidebar_group_id(group_id).as_ref())
-                                .and_then(|project| project.machine.remote_id()),
-                            false,
-                        )),
-                    )
-                })
-                .into_iter()
-                .collect(),
-            "mute" if !bot && !group.is_stale && input.mutes => vec![entry_row(
-                "mute",
-                project.muted,
-                command(message::set_project_muted(group_id, !project.muted)),
-            )],
+            "mute" if !bot => mute_rows(input, project),
             "hide" => vec![entry_row(
                 "hide",
                 input.hidden_group,

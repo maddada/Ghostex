@@ -787,7 +787,7 @@ fn full_date_time(visited_at_ms: i64) -> String {
     chrono::Local
         .timestamp_millis_opt(visited_at_ms)
         .single()
-        .map(|time| time.format("%-m/%-d/%Y, %-I:%M:%S %p").to_string())
+        .map(|time| crate::app::helpers::clock::moment(&time, "%-m/%-d/%Y, {time:s}"))
         .unwrap_or_default()
 }
 

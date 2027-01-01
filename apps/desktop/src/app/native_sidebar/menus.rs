@@ -1,6 +1,7 @@
 mod panels;
 mod row_hint;
 pub(super) mod space_rows;
+mod tools;
 mod turn_off;
 
 use super::{
@@ -969,20 +970,10 @@ impl GhostexGpuiApp {
         // This row already owns the submenu on screen, so a click on it is a request to shut it.
         let owns_open_child = child_open && panel.child_item == Some(item_index);
         if item["back"] == true {
-            if let Some(items) = panel.pages.pop() {
-                panel.replace_items(items);
-            }
+            panel.close_page();
         } else if let Some(children) = item["children"].as_array() {
             if item["presentation"] == "page" {
-                panel.pages.push(panel.items.clone());
-                panel.replace_items(
-                    std::iter::once(
-                        serde_json::json!({"label": "Back", "icon": "chevron-left", "back": true}),
-                    )
-                    .chain(std::iter::once(serde_json::json!({"separator": true})))
-                    .chain(children.clone())
-                    .collect(),
-                );
+                panel.open_page(children.clone());
                 truncate_panels(menu, panel_index + 1);
             } else if owns_open_child {
                 if toggle {
@@ -1144,7 +1135,8 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// A click on one of a quick row's buttons: it runs that button's command and closes the menu,
+    /// A click on one of a quick row's buttons, on an icon button above the rows (`tools`) or on a
+    /// row's Only: it runs that button's command and closes the menu,
     /// as a click on a row with a command does.
     fn activate_native_sidebar_menu_quick(
         &mut self,
@@ -1180,7 +1172,12 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|menu| menu.panels.get(panel_index))
             .and_then(|panel| panel.items.get(item_index))
-            .and_then(|item| item["quick"].get(button_index))
+            .and_then(|item| {
+                let named = |row: &'static str| item[row].get(button_index);
+                named("quick")
+                    .or_else(|| named("tools"))
+                    .or_else(|| item.get("only"))
+            })
             .cloned()
         else {
             return;
@@ -1437,6 +1434,35 @@ impl GhostexGpuiApp {
         let Some(menu) = app.native_sidebar.menu.as_mut() else {
             return;
         };
+        // On the icon buttons Left and Right move along them. On a row with an Only, Right runs it.
+        let panel_index = menu.panels.len() - 1;
+        let panel = &mut menu.panels[panel_index];
+        if let Some(index) = panel.selected {
+            let has =
+                |part: &str| (panel.items.get(index)).is_some_and(|item| item.get(part).is_some());
+            let tools = has("tools");
+            let only = key == "right" && has("only");
+            let (run, tool) = match key {
+                "left" | "right" if tools => {
+                    panel.move_tool(Some(key == "right"));
+                    (false, 0)
+                }
+                "enter" | "space" if tools => (true, panel.tool),
+                _ => (only, 0),
+            };
+            if run {
+                app.activate_native_sidebar_menu_quick(panel_index, index, tool, window, cx);
+            }
+            if run || tools && matches!(key, "left" | "right") {
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+        let Some(menu) = app.native_sidebar.menu.as_mut() else {
+            return;
+        };
         // The agent account page returns on Escape or Left, like the React launcher.
         let back = menu
             .panels
@@ -1447,14 +1473,27 @@ impl GhostexGpuiApp {
             .cloned();
         match key {
             "escape" => {
-                if let Some(command) = back {
+                // A project list goes back to the menu it opened from.
+                let project_list = (menu.panels.last_mut()).filter(|panel| panel.is_search_page());
+                if let Some(panel) = project_list {
+                    panel.close_page();
+                } else if let Some(command) = back {
                     app.dispatch_native_sidebar_ui(command, cx);
                 } else {
                     app.close_native_sidebar_menu(window, cx);
                 }
             }
+            // In a typed text it is no way back.
+            "left"
+                if menu
+                    .panels
+                    .last()
+                    .is_some_and(|panel| panel.is_typed_into()) => {}
             "left" => {
-                if menu.panels.len() > 1 {
+                let page = menu.panels.last_mut();
+                if page.is_some_and(SidebarMenuPanel::close_page) {
+                    // Back to the menu the page stands in.
+                } else if menu.panels.len() > 1 {
                     let len = menu.panels.len() - 1;
                     truncate_panels(menu, len);
                     // The parent row keeps the keyboard cursor but no longer owns a panel,
@@ -1462,8 +1501,6 @@ impl GhostexGpuiApp {
                     if let Some(panel) = menu.panels.last_mut() {
                         panel.child_item = None;
                     }
-                } else if let Some(items) = menu.panels[0].pages.pop() {
-                    menu.panels[0].replace_items(items);
                 } else if let Some(command) = back {
                     app.dispatch_native_sidebar_ui(command, cx);
                 }

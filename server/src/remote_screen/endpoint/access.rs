@@ -23,6 +23,14 @@ pub(super) fn may_use_agent_screen(caller: &Principal) -> bool {
     )
 }
 
+/// Whether a locked screen keeps this caller from a screenshot, clicks or typing. This computer's own agents are not kept away while they may use the screen; paired phones and the person's app are.
+///
+/// CDXC:RemoteScreen 2026-12-31 DECISION: User, on agents and a locked computer: "Let agents deal with it. It's not my problem. If the agent takes a screenshot and sees, for example, on the lock screen or however, he's going to tell the user to unlock or whatever. [...] I don't want to block agents from doing stuff unnecessarily at all, especially when we have skip permissions, no block as much as possible." This supersedes refusing agents on a locked computer.
+pub(super) fn lock_refuses(paths: &crate::paths::GxserverPaths, caller: &Principal) -> bool {
+    let own_agent = matches!(caller, Principal::LocalAgent | Principal::Session { .. });
+    !(own_agent && gate::remote_screen_agent_access_enabled(paths))
+}
+
 /// Only the host computer's own owner app or local CLI may list or revoke remote screen devices.
 pub(super) fn may_manage_screen(caller: &Principal) -> bool {
     matches!(caller, Principal::Owner { .. } | Principal::LocalAgent)

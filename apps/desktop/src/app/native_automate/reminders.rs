@@ -15,16 +15,16 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
-/// "Dec 10, 09:00" in this computer's time zone, with the year when it is not this year's.
+/// "Dec 10, 9:00 AM" in this computer's time zone, with the year when it is not this year's.
 fn local_time(value: &str) -> String {
     let Ok(at) = DateTime::parse_from_rfc3339(value) else {
         return value.to_string();
     };
     let at = at.with_timezone(&Local);
     if at.format("%Y").to_string() == Local::now().format("%Y").to_string() {
-        at.format("%b %-d, %H:%M").to_string()
+        crate::app::helpers::clock::moment(&at, "%b %-d, {time}")
     } else {
-        at.format("%b %-d %Y, %H:%M").to_string()
+        crate::app::helpers::clock::moment(&at, "%b %-d %Y, {time}")
     }
 }
 

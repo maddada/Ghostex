@@ -570,22 +570,28 @@ fn tile_numbers(account: &Value) -> Vec<TileNumber> {
         // CDXC:AgentProviders 2026-11-07 DECISION:
         // User, with a screenshot of the sidebar's usage meters (Claude and Codex stacked "74%" over "0%", Gemini packed as "0/0%"): "pls make the gemini one 2 lines like the others". A usage-only provider draws one stacked "N%" line per window, in the order gxserver lists them (Gemini's 5h then 7d); Cursor's and Copilot's single Mo window stays one line. The tile has no tooltip (2026-09-21), so the window labels stay in the usage popup.
         // CDXC:AgentProviders 2026-11-08 DECISION:
-        // Gemini also listed Antigravity's Claude/GPT group as model-scoped 5h and 7d windows; since 2026-11-29 the Antigravity entry lists them, read from what agy hands its status line (server/src/accounts/usage_only/antigravity.rs). The tile keeps one line per main window, and each line shows the most used window of that length across every group, so the limit agy hits first is the one on the tile; the settings pane and the chat's accounts panel list each group.
-        return windows
-            .iter()
-            .filter(|w| w["model"].is_null())
-            .filter_map(|main| {
-                let seconds = main["limitWindowSeconds"].as_i64();
-                windows
-                    .iter()
-                    .filter(|w| {
-                        std::ptr::eq(*w, main)
-                            || (seconds.is_some() && w["limitWindowSeconds"].as_i64() == seconds)
-                    })
-                    .filter_map(|w| w["usedPercent"].as_f64())
-                    .reduce(f64::max)
-                    .map(TileNumber::new)
-            })
+        // CDXC:AgentProviders 2026-12-31 DECISION:
+        // User (W1692, supersedes the 2026-11-08 rule that put the most used window of each length across every group on the tile): "I thought i didn't have any usage for antigravity but i actually had usage there (opus and sonnet)". One group's full limit hid the other's room. When the entry also lists model-scoped windows (Antigravity's Claude/GPT group, read from agy in server/src/accounts/usage_only/antigravity.rs), the tile shows two lines like Claude's and Codex's: the most used Gemini window on top, the most used Claude/GPT window below, so a used-up Gemini over a Claude/GPT with room reads at a glance. Without model windows each main window keeps its own line (2026-11-07). The usage popup still lists every window with its label and reset time.
+        let (main, scoped): (Vec<&Value>, Vec<&Value>) =
+            windows.iter().partition(|w| w["model"].is_null());
+        let numbers = |group: &[&Value]| -> Vec<f64> {
+            group
+                .iter()
+                .filter_map(|w| w["usedPercent"].as_f64())
+                .collect()
+        };
+        if scoped.is_empty() {
+            return numbers(&main).into_iter().map(TileNumber::new).collect();
+        }
+        let most_used = |group: &[&Value]| {
+            numbers(group)
+                .into_iter()
+                .reduce(f64::max)
+                .map(TileNumber::new)
+        };
+        return [most_used(&main), most_used(&scoped)]
+            .into_iter()
+            .flatten()
             .collect();
     }
     if text(account, "provider") == "codex" {
@@ -1143,8 +1149,7 @@ impl GhostexGpuiApp {
                     }
                     _ => {}
                 }
-                // Only banked resets count, independent of usage and refresh times.
-                let has_reset = reset_worth_showing(account, &fill, now);
+                let has_reset = reset_worth_showing(account, reading, &fill, now);
                 if has_reset {
                     explain("A limit reset is saved. Click to use it.".into());
                 }
@@ -1568,6 +1573,37 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// W1692: a used-up Gemini must not hide the Claude/GPT room left on the same Antigravity tile.
+    #[test]
+    fn an_antigravity_tile_shows_gemini_over_claude() {
+        let both = with(
+            account("local", "antigravity", "antigravity", "A"),
+            "usage",
+            json!([
+                {"id": "fiveHour", "usedPercent": 40, "limitWindowSeconds": 18000},
+                {"id": "sevenDay", "usedPercent": 100, "limitWindowSeconds": 604800},
+                {"id": "3p-5h", "model": "Claude/GPT", "usedPercent": 12, "limitWindowSeconds": 18000},
+                {"id": "3p-weekly", "model": "Claude/GPT", "usedPercent": 30, "limitWindowSeconds": 604800},
+            ]),
+        );
+        assert_eq!(
+            tile_numbers(&both),
+            [TileNumber::new(100.0), TileNumber::new(30.0)]
+        );
+        let gemini_only = with(
+            account("local", "antigravity", "antigravity", "A"),
+            "usage",
+            json!([
+                {"id": "fiveHour", "usedPercent": 40, "limitWindowSeconds": 18000},
+                {"id": "sevenDay", "usedPercent": 100, "limitWindowSeconds": 604800},
+            ]),
+        );
+        assert_eq!(
+            tile_numbers(&gemini_only),
+            [TileNumber::new(40.0), TileNumber::new(100.0)]
+        );
     }
 
     /// The user's sidebar on 2026-10-30: MS and ST are signed in here and on the Windows machine.

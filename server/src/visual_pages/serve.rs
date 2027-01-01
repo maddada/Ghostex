@@ -88,6 +88,7 @@ pub(crate) async fn serve(
         .as_deref()
         .or_else(|| served_host(host.as_deref()));
     let assets = wants_assets && host.is_some();
+    let pictures = super::phone_pictures::asked(query.as_deref()).filter(|_| assets);
     let policy = served_policy(&id, host, assets);
     let content_security_policy = format!("{}; {policy}", super::saves::sandbox(in_app));
     let read_only = query
@@ -127,6 +128,7 @@ pub(crate) async fn serve(
             answers_to_thread,
             in_app,
             assets,
+            pictures,
             policy: policy.clone(),
             broadcast,
         };
@@ -165,6 +167,7 @@ pub(crate) async fn serve(
                 page_script,
                 in_app,
                 assets,
+                pictures,
                 broadcast,
             },
         ));
@@ -210,6 +213,8 @@ struct PageAsked {
     /// In the app, where the page may start a download (saves.rs).
     in_app: bool,
     assets: bool,
+    /// The width a phone wants large pictures at (phone_pictures.rs).
+    pictures: Option<u32>,
     broadcast: bool,
 }
 
@@ -243,6 +248,10 @@ fn page_body(
         page
     } else {
         super::shared::with_video_prefix(page, prefix)
+    };
+    let page = match asked.pictures {
+        Some(width) => super::phone_pictures::sized(page, width),
+        None => page,
     };
     let mut body = render(page, record, asked.page_script, policy, note);
     if asked.in_app {
@@ -752,6 +761,7 @@ mod tests {
                 page_script: false,
                 in_app: false,
                 assets: true,
+                pictures: None,
                 broadcast,
             },
         );

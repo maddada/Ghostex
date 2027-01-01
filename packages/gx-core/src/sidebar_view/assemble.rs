@@ -1181,6 +1181,9 @@ fn mark_projects_holding_active_session_group(groups: &mut [GroupView]) {
 /// CDXC:Projects 2026-12-29 DECISION:
 /// User: "when i click on project that has just 1 coordinataor we go and just show that coordiantor without expanding the project", "there's no indicator that this is what happened vs why sometimes we expand", "i think we just need to show crown and u hover says "Showing main coordinator"", "and we dont allow expanding it so chevron is dimmed basically". A click on a project opens its coordinator while that is the project's only chat (Q3451, 2026-12-28), the row shows the coordinator's crown, and it cannot be unfolded. This supersedes that day's "its arrow still folds the project". With other chats a click folds, as before. A coordinator with everything under it is one chat (own_rows.rs); a parked, snoozed or sleeping chat, a terminal, a browser tab and a chat in one of the project's session groups each count as another. Main Hub, No project, bots and GBots have no coordinator of their own and always fold.
 ///
+/// CDXC:Projects 2026-12-31 DECISION:
+/// User: "remove the crown from here not needed anymore" (when a project has just 1 coordinator). The project's row no longer shows the coordinator's crown, nor its "Showing main coordinator" hover text; the click and the dimmed chevron stay. This supersedes the crown of 2026-12-29.
+///
 /// CDXC:Projects 2026-12-29 WHY:
 /// What only the unfolded project shows must stay reachable, so the chevron still works while the coordinator has threads under it (its chat lists only those that work or need the user), while the project has a session group, and while a tag filter or a hidden computer leaves some of its chats out.
 /// SEE-ALSO: apps/desktop/src/app/native_sidebar/project_header.rs.

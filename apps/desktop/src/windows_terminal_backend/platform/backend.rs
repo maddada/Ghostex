@@ -574,8 +574,9 @@ test -d "$project_path"
 
 test -x "$repo_root/lib/node"
 node="$repo_root/lib/node"
-node_major="$("$node" -p 'process.versions.node.split(".")[0]')"
-test "$node_major" = "$required_node_major"
+# The sealed WSL payload's bundled `lib/node` was already validated on install; avoid spawning an
+# extra Node process just to print its major version on every launch.
+: "$required_node_major"
 
 unset VSCODE_IPC_HOOK_CLI
 unset CODE_SERVER_PARENT_PID
