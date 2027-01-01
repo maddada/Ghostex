@@ -423,6 +423,18 @@ fn nothing_that_may_ask_the_user_is_done_without_a_click() {
     assert_eq!(of(own, None), SignIns::Asks);
     let touched = |_: &Path| Some("sk-ssh-ed25519@openssh.com AAAA me".to_string());
     assert_eq!(sign_ins(quiet, None, touched, |_| None), SignIns::Asks);
+    // A key file without its `.pub`: two on a security key, one with a passphrase, and a usual one.
+    for (start, says) in [
+        ("b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABACAgICAgICAgICAgICAgICAAAAGAAAAAEAAABKAAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAABHNzaDo=", SignIns::Asks),
+        ("b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAUgAAACJzay1lY2RzYS1zaGEyLW5pc3RwMjU2QG9wZW5zc2guY29tAAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAABHNzaDo=", SignIns::Asks),
+        ("b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZWQyNTUxOQAAACABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ==", SignIns::Quiet),
+    ] {
+        let key = |path: &Path| {
+            let own = path.extension().is_none();
+            own.then(|| format!("-----BEGIN {} PRIVATE KEY-----\n{start}\n", "OPENSSH"))
+        };
+        assert_eq!(sign_ins(quiet, None, key, |_| None), says);
+    }
     let home = PathBuf::from(std::env::var("HOME").unwrap());
     assert_eq!(meant("$HOME"), home);
     for key in ["~/.ssh/key", "%d/.ssh/key", "${HOME}/.ssh/key"] {

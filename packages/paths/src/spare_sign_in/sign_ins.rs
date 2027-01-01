@@ -260,6 +260,37 @@ fn agent<'a>(config: &'a str, usual: Option<&'a str>) -> Option<&'a str> {
     }
 }
 
+/// What a private key's own file says about it, for one whose `.pub` is missing. Its public part
+/// comes first and needs no passphrase.
+fn is_on_a_security_key(key: &str) -> bool {
+    let (_, body) = key
+        .split_once("-----BEGIN OPENSSH PRIVATE KEY-----")
+        .unwrap_or_default();
+    let (mut start, mut bits, mut held) = (Vec::new(), 0_u32, 0);
+    for one in body
+        .bytes()
+        .filter(|one| !one.is_ascii_whitespace())
+        .take(400)
+    {
+        let value = match one {
+            b'A'..=b'Z' => one - b'A',
+            b'a'..=b'z' => one - b'a' + 26,
+            b'0'..=b'9' => one - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => break,
+        };
+        bits = (bits << 6 | u32::from(value)) & 0xffff;
+        held += 6;
+        if held >= 8 {
+            held -= 8;
+            start.push((bits >> held) as u8);
+        }
+    }
+    let start = String::from_utf8_lossy(&start);
+    start.contains("sk-ssh-ed25519@") || start.contains("sk-ecdsa-sha2-")
+}
+
 /// `config` is what `ssh -G` says, `agent` the SSH_AUTH_SOCK of this app. What asks without a sign
 /// of it in there can't be told: a key added with `ssh-add -c`, above all.
 pub(super) fn sign_ins(
@@ -284,6 +315,7 @@ pub(super) fn sign_ins(
         // A key on a security key that has to be touched: `sk-ssh-ed25519@openssh.com …`.
         read(&PathBuf::from(format!("{}.pub", file.display())))
             .is_some_and(|public| public.starts_with("sk-"))
+            || read(&file).is_some_and(|key| is_on_a_security_key(&key))
             || (file.to_string_lossy().ends_with("_sk") && file.exists())
     });
     // The computer on the way and the program that leads there sign in by rules of their own, which
