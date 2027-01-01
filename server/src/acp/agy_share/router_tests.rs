@@ -4,6 +4,7 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,10 +16,13 @@ use crate::acp::codex_share::outbox::{outbox, OutboxOut};
 use crate::acp::codex_share::serve::ChatRouter;
 
 #[derive(Clone, Default)]
-struct ToAgy(Arc<Mutex<Vec<u8>>>);
+struct ToAgy(Arc<Mutex<Vec<u8>>>, Arc<AtomicBool>);
 
 impl Write for ToAgy {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.1.load(Ordering::Acquire) {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
         self.0.lock().unwrap().extend_from_slice(bytes);
         Ok(bytes.len())
     }
@@ -48,7 +52,14 @@ struct Chat {
 }
 
 impl Chat {
+    /// Without the word that agy has a message, which has a test of its own.
     fn heard(&self) -> Vec<Value> {
+        let mut heard = self.all_heard();
+        heard.retain(|it| it["method"] != super::TAKEN);
+        heard
+    }
+
+    fn all_heard(&self) -> Vec<Value> {
         let lines = self.lines.all();
         lines
             .iter()
@@ -197,6 +208,19 @@ fn each_chat_hears_only_its_own_conversation() {
     shared.agy_says(json!({ "method": "news", "params": {} }));
     assert!(a.heard().is_empty());
     assert_eq!(b.heard().len(), 1);
+}
+
+/// The host calls a message delivered when it hears this (host/transport.rs, `start_prompt`).
+#[test]
+fn a_message_counts_as_taken_only_when_agy_got_it() {
+    let shared = Shared::new("taken");
+    let a = shared.chat("chat-a");
+    shared.sends(&a, prompt(2, "chat-a"));
+    assert_eq!(a.all_heard(), [super::taken(&json!(2))]);
+    // agy died, and nobody has noticed yet.
+    shared.agy.1.store(true, Ordering::Release);
+    shared.sends(&a, prompt(3, "chat-a"));
+    assert!(a.all_heard().is_empty());
 }
 
 #[test]

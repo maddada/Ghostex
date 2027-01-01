@@ -133,13 +133,16 @@ impl AgyRouter {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Never called while the state is held: agy may only read again once we read from it.
-    fn to_agy(&self, message: &Value) {
+    /// Never called while the state is held: agy may only read again once we read from it. Says
+    /// whether agy was there to take it.
+    fn to_agy(&self, message: &Value) -> bool {
         let mut line = message.to_string();
         line.push('\n');
-        if let Some(agy) = self.agy.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
-            let _ = agy.write_all(line.as_bytes()).and_then(|()| agy.flush());
-        }
+        let mut agy = self.agy.lock().unwrap_or_else(|p| p.into_inner());
+        agy.as_mut().is_some_and(|agy| {
+            let written = agy.write_all(line.as_bytes()).and_then(|()| agy.flush());
+            written.is_ok()
+        })
     }
 
     fn own_call(&self, method: &str, params: Value, kind: CallKind) {
@@ -186,8 +189,11 @@ impl AgyRouter {
         if matches!(kind, CallKind::Opens(_)) {
             self.own_servers(host, &mut message["params"]);
         }
-        message["id"] = json!(self.state().call(Some(host), id, kind));
-        self.to_agy(&message);
+        let is_message = matches!(kind, CallKind::Prompt);
+        message["id"] = json!(self.state().call(Some(host), id.clone(), kind));
+        if self.to_agy(&message) && is_message {
+            self.state().tell(host, &super::taken(&id));
+        }
     }
 
     /// Fits the tool servers a chat brings along (Ghostex's own) for the shared `agy`.

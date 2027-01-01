@@ -549,6 +549,10 @@ pub(super) fn run_generic(
                             .shared_agent = msg["params"].clone();
                         return;
                     }
+                    if msg.get("method").and_then(Value::as_str) == Some(super::agy_share::TAKEN) {
+                        t_out.note_taken(msg["params"]["id"].as_u64().unwrap_or_default());
+                        return;
+                    }
                     // JSON-RPC notification from agent.
                     if msg.get("method").and_then(Value::as_str) == Some("$/cancel_request") {
                         if let Some(cancel_id) = msg.pointer("/params/requestId") {
@@ -1848,13 +1852,10 @@ pub(super) fn run_generic(
                         }
                         (prev_working, prev_gen, s.turn_generation)
                     };
-                    let (rpc_id, rx) = match transport.start_call(
-                        "session/prompt",
-                        json!({
-                            "sessionId": sid,
-                            "prompt": blocks,
-                        }),
-                    ) {
+                    let (rpc_id, rx) = match transport.start_prompt(json!({
+                        "sessionId": sid,
+                        "prompt": blocks,
+                    })) {
                         Ok(pair) => pair,
                         Err(err) => {
                             {

@@ -154,7 +154,7 @@ impl Relay {
         passing.note_request(&message);
         match passing.held.as_mut() {
             Some(held) => held.push(line.to_string()),
-            None => passing.send(line),
+            None => passing.send(line, &message),
         }
     }
 
@@ -253,7 +253,10 @@ impl Relay {
         passing.moved = true;
         if !passing.over {
             passing.to = Some(Box::new(to));
-            held.iter().for_each(|line| passing.send(line));
+            for line in held {
+                let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
+                passing.send(&line, &message);
+            }
         }
         drop(passing);
         Ok((agy, from))
@@ -261,9 +264,15 @@ impl Relay {
 }
 
 impl Passing {
-    fn send(&mut self, line: &str) {
-        if let Some(to) = self.to.as_mut() {
-            let _ = writeln!(to, "{line}").and_then(|()| to.flush());
+    /// The shared `agy` has a message only once the sharing program says so, one of the chat's own
+    /// has it here.
+    fn send(&mut self, line: &str, message: &Value) {
+        let Some(to) = self.to.as_mut() else {
+            return;
+        };
+        let written = writeln!(to, "{line}").and_then(|()| to.flush());
+        if written.is_ok() && self.moved && message["method"] == "session/prompt" {
+            say(&super::taken(&message["id"]).to_string());
         }
     }
 
