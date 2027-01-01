@@ -630,12 +630,13 @@ impl World {
             }
             Effect::SetComposerText { mut content, .. } => {
                 let back = self.app.as_mut().and_then(|app| app.came_back.as_mut());
-                if let Some(back) = back.filter(|back| content.starts_with(&back.text)) {
-                    let sent = back.sent.take().filter(|_| back.on_its_way);
-                    if sent.is_some_and(|sent| content == format!("{}\n{sent}", back.text)) {
-                        content = back.text.clone();
+                if let Some(back) = back.filter(|back| back.on_its_way) {
+                    let sent = back.sent.as_ref().map(|sent| format!("\n{sent}"));
+                    let without = sent.and_then(|sent| content.strip_suffix(&sent));
+                    if let Some(without) = without.filter(|some| back.text.starts_with(*some)) {
+                        content = without.to_string();
                     }
-                    back.on_its_way = false;
+                    back.on_its_way = !content.starts_with(&back.text);
                 }
                 self.note_boxed(&content);
                 if let Some(app) = &mut self.app {
@@ -768,6 +769,8 @@ impl World {
                 let Some(app) = &mut self.app else { return };
                 // `failed` in apps/mobile/app/src/chat/rust/composer.ts.
                 let (mut back, mut current) = (text.clone(), app.field.clone());
+                let before = app.came_back.as_ref().filter(|back| back.on_its_way);
+                let sent = before.and_then(|back| back.sent.clone());
                 if let Some(CameBack {
                     text: before,
                     on_its_way,
@@ -784,7 +787,7 @@ impl World {
                 app.came_back = Some(CameBack {
                     text: back.clone(),
                     on_its_way: true,
-                    sent: None,
+                    sent,
                 });
                 self.answer_app(action(
                     json!({ "type": "restoreSubmission", "text": back, "current": current }),
