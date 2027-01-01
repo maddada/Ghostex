@@ -280,7 +280,7 @@ impl GhostexGpuiApp {
             };
             let current = id == now;
             let note = match &place {
-                _ if current => None,
+                _ if current && machine.is_connected() => None,
                 None => Some("Not connected"),
                 Some((_, home)) => home.then_some("Opens in home folder"),
             };
