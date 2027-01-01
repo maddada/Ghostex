@@ -368,10 +368,11 @@ pub(crate) fn start_session_provider_with_observed_state(
         ));
     }
     let cwd = string_field(&probed_session, "cwd").or_else(|| string_field(&project, "path"));
-    let Some(cwd) = cwd.filter(|path| cwd_exists(path)) else {
-        return Err(ZmxEndpointError::DependencyUnavailable(
-            "Cannot start session provider because the project directory is missing.".to_string(),
-        ));
+    let Some(cwd) = cwd.clone().filter(|path| cwd_exists(path)) else {
+        return Err(ZmxEndpointError::DependencyUnavailable(match cwd {
+            Some(cwd) => format!("It can't start because its folder can't be reached: {cwd}."),
+            None => "It can't start because it has no folder.".to_string(),
+        }));
     };
     // The daemon runs from a copy of the app that outlives updates (zmx/session_host.rs).
     let zmx = super::session_daemon_zmx(zmx);

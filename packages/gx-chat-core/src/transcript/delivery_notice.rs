@@ -131,7 +131,9 @@ pub fn short_delivery_reason(raw: &str) -> String {
     {
         return "the session was closed".to_string();
     }
-    if lower.contains("folder") && lower.contains("no longer exists") {
+    if lower.contains("folder")
+        && (lower.contains("no longer exists") || lower.contains("can't be reached"))
+    {
         return "its folder is missing".to_string();
     }
     if lower.contains("session was removed")
