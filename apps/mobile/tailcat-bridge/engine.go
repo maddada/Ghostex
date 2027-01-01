@@ -3,6 +3,7 @@ package tailcatbridge
 import (
 	"context"
 	"errors"
+	"io"
 	"net/netip"
 	"reflect"
 	"sync"
@@ -12,9 +13,11 @@ import (
 
 	"github.com/tailscale/tailcat"
 	"github.com/tailscale/wireguard-go/device"
+	"tailscale.com/derp/derphttp"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsd"
+	"tailscale.com/wgengine/magicsock"
 )
 
 // clientTunnel is a tailcat client whose links can be made again while it runs.
@@ -103,10 +106,77 @@ func (t clientTunnel) Relink() bool {
 	}
 	conn := sys.MagicSock.Get()
 	conn.SetNetworkUp(true)
+	dropUnsent(conn)
 	_ = conn.DebugBreakDERPConns()
 	conn.Rebind()
 	conn.ReSTUN("ghostex-relink")
 	return true
+}
+
+// dropUnsent has the relay connections open now end with their close, whatever still waits in them, and returns how many
+// those are.
+//
+// CDXC:RemotePairing 2027-01-01 WHY:
+// The system goes on delivering what a closed connection still holds. After a gap in the network that can reach the relay a moment after the new connection, and a relay sends a device's packets to whichever of its connections spoke last. Answers would then go into the old one and be lost until the phone says something again. That is read from the relay's code; no single loss was traced to it.
+func dropUnsent(conn *magicsock.Conn) (dropped int) {
+	c := reflect.ValueOf(conn)
+	guard := field[sync.Mutex](c, "mu")
+	if guard == nil {
+		return 0
+	}
+	guard.Lock()
+	defer guard.Unlock()
+	relays := c.Elem().FieldByName("activeDerp")
+	if !relays.IsValid() || relays.Kind() != reflect.Map || relays.Type().Elem().Kind() != reflect.Struct {
+		return 0
+	}
+	for each := relays.MapRange(); each.Next(); {
+		client := each.Value().FieldByName("c")
+		if !client.IsValid() || client.Type() != reflect.TypeFor[*derphttp.Client]() || client.IsNil() {
+			continue
+		}
+		if endsWithClose((*derphttp.Client)(client.UnsafePointer())) {
+			dropped++
+		}
+	}
+	return dropped
+}
+
+func endsWithClose(client *derphttp.Client) bool {
+	c := reflect.ValueOf(client)
+	guard, conn := field[sync.Mutex](c, "mu"), field[io.Closer](c, "netConn")
+	if guard == nil || conn == nil {
+		return false
+	}
+	// One that is still connecting keeps the lock for all of that time, and has nothing to send.
+	for try := 0; !guard.TryLock(); try++ {
+		if try == 20 {
+			return false
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
+	defer guard.Unlock()
+	tcp, ok := (*conn).(interface{ SetLinger(sec int) error })
+	return ok && tcp.SetLinger(0) == nil
+}
+
+// RelayHeard is when the relay last sent something, which says nothing about the computer behind it. The library notes the
+// first message of a new relay connection at once, and later ones at most every five seconds.
+func (t clientTunnel) RelayHeard() time.Time {
+	sys := t.system()
+	info, err := tailcat.ParseAddr(t.Server)
+	if sys == nil || err != nil {
+		return time.Time{}
+	}
+	region := info.RegionID
+	if len(info.Region) > 0 && info.Region[0] != nil {
+		region = info.Region[0].RegionID
+	}
+	health, ok := sys.HealthTracker.GetOK()
+	if !ok {
+		return time.Time{}
+	}
+	return health.GetDERPRegionReceivedTime(region)
 }
 
 // NoteNetwork makes the library read the phone's interfaces again.

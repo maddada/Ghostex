@@ -58,8 +58,8 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     settings.insert(
         "remoteMachines".into(),
         json!([
-            { "id": "remote-1", "name": "Kubuntu VM", "sshHost": "100.98.229.105", "sshUser": "madda" },
-            { "id": "remote-2", "name": "M5", "sshHost": "100.77.81.4", "sshUser": "madda" },
+            { "id": "remote-1", "name": "Kubuntu VM", "sshHost": "100.64.0.12", "sshUser": "madda" },
+            { "id": "remote-2", "name": "M5", "sshHost": "100.64.0.10", "sshUser": "madda" },
             { "id": "remote-3", "name": "Old box", "sshHost": "10.0.0.9", "sshUser": "madda", "disabled": true }
         ]),
     );

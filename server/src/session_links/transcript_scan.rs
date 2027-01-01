@@ -476,6 +476,24 @@ fn follow_rows(
     Some(last_rows)
 }
 
+/// One lock per transcript path so two concurrent passes on the same transcript deduplicate
+/// without letting a slow cold scan of one huge transcript stall every other session's link scan.
+fn transcript_path_lock(path: &Path) -> std::sync::Arc<Mutex<()>> {
+    use std::sync::{Arc, OnceLock, Weak};
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    let table = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = table
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(existing) = guard.get(path).and_then(Weak::upgrade) {
+        return existing;
+    }
+    let lock = Arc::new(Mutex::new(()));
+    guard.insert(path.to_path_buf(), Arc::downgrade(&lock));
+    lock
+}
+
 /// BLOCKING. What the transcript said so far, reading only what was added since the last call, also
 /// one of an earlier gxserver run. `None` when it could not be read, or has to be read from its
 /// beginning and the pass has used up its `full_reads`.
@@ -487,10 +505,10 @@ pub(crate) fn scan_transcript(
     session_id: &str,
     full_reads: &mut usize,
 ) -> Option<TranscriptLinks> {
-    // Two passes can run at once (the minute's and one a client asked for). The second waits here and
-    // finds what the first one read, or it would read the same transcript in full too.
-    static READING: Mutex<()> = Mutex::new(());
-    let _reading = READING
+    // Two passes can run at once (the minute's and one a client asked for). The second waits on
+    // this transcript's lock and finds what the first one read, while other transcripts proceed.
+    let path_lock = transcript_path_lock(path);
+    let _reading = path_lock
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let metadata = std::fs::metadata(path).ok()?;

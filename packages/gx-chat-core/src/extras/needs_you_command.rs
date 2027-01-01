@@ -70,7 +70,7 @@ pub fn parse_runnable_command(raw: &str) -> Option<Vec<String>> {
 
 /// Quote-aware tokenizer that rejects shell control operators, pipes, redirections, and variable or
 /// command substitutions so commands can never be chained or expanded.
-fn split_safe_words(input: &str) -> Option<Vec<String>> {
+pub(super) fn split_safe_words(input: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut current = String::new();
     let mut in_token = false;
