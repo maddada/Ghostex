@@ -77,6 +77,16 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "programStatus", &[p("programStatus")]);
     insert_js(&mut map, "createdAt", &[p("createdAt"), s("createdAt")]);
     insert_js(&mut map, "forkedFromSessionId", &[p("forkedFromSessionId")]);
+    // A live session can still be missing from the presentation snapshot.
+    let parent_key = crate::side_chats::PARENT_KEY;
+    if let Some(parent) = p(parent_key)
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .or_else(|| crate::side_chats::parent_of(session))
+    {
+        map.insert(parent_key.to_string(), Value::String(parent));
+    }
     insert_js(&mut map, "isDraft", &[p("isDraft")]);
     insert_js(&mut map, "globalRef", &[s("globalRef")]);
     // The refs it had before a move to another project, which a selector still names

@@ -1066,12 +1066,12 @@ pub fn compact_command_usage() -> String {
 
 Compacts a session's conversation with its agent's own /compact (Claude Code and Codex, Native or
 Terminal-based), so its next turn reads a short summary instead of the whole conversation. A
-sleeping session is woken first (up to 120 seconds). Then it waits until the compaction's turn
-ends (up to 600 seconds; --timeout sets both, --no-wait skips the second) and prints the size the
+sleeping session is woken first (up to 120 seconds). Then it waits until the agent has recorded the
+compaction (up to 600 seconds; --timeout sets both, --no-wait skips the second) and prints the size the
 conversation had before. The compaction ends quietly, with no finished notice.
 
-Exit codes: 0 compacted (or sent with --no-wait); 2 sent, but the session was not seen working on
-it within 30 seconds, or it was still compacting when the wait ran out (JSON "status":
+Exit codes: 0 compacted (or sent with --no-wait); 2 sent, but the session was idle for 30 seconds
+with no compaction recorded, or it was still compacting when the wait ran out (JSON "status":
 "sentNotConfirmed" or "stillCompacting"); 1 not compacted: a refusal.
 
 Refused, with nothing typed, while the session is working, waits on you (a permission prompt, a

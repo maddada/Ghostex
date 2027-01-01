@@ -1059,6 +1059,13 @@ pub(crate) fn on_a_handoff(db: &Connection, key: &SessionKey) -> bool {
 }
 
 fn active_handoff(db: &Connection, key: &SessionKey) -> Option<String> {
+    try_active_handoff(db, key).ok().flatten()
+}
+
+pub(super) fn try_active_handoff(
+    db: &Connection,
+    key: &SessionKey,
+) -> Result<Option<String>, DomainStateError> {
     db.query_row(
         "SELECT handoffId FROM role_handoffs \
          WHERE state IN ('preparing', 'transferred', 'acknowledged') \
@@ -1069,8 +1076,7 @@ fn active_handoff(db: &Connection, key: &SessionKey) -> Option<String> {
         |row| row.get::<_, String>(0),
     )
     .optional()
-    .ok()
-    .flatten()
+    .map_err(sql_error)
 }
 
 #[path = "handoff/operation.rs"]

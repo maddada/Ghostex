@@ -60,6 +60,9 @@ use child_lifecycle::TerminalChild;
 mod viewer_detach;
 pub(crate) use viewer_detach::ViewerDetachPreparation;
 use viewer_detach::{ViewerDetachParser, ViewerDetachState};
+#[path = "terminal_model/pty_writer.rs"]
+mod pty_writer;
+use pty_writer::PtyWriteRequest;
 #[path = "terminal_model/working_directory.rs"]
 mod working_directory;
 pub(crate) use working_directory::{
@@ -89,10 +92,6 @@ const CLIPBOARD_WRITE_QUEUE_LIMIT: usize = 16;
 
 /// PTY read buffer size per read call.
 const PTY_READ_BUFFER_LEN: usize = 64 * 1024;
-
-struct PtyWriteRequest {
-    bytes: Vec<u8>,
-}
 
 pub type Rgb = ffi::GhosttyColorRgb;
 
@@ -453,19 +452,23 @@ impl TerminalModel {
                 )
                 .ok()
             });
+        #[cfg(windows)]
+        let client_reads = zmx_control.as_ref().map(zmx_control::ZmxControl::connected);
+        #[cfg(not(windows))]
+        let client_reads = None;
         let writer_pending_input = Arc::clone(&pending_input);
         let writer_events = Arc::clone(&events);
         thread::Builder::new()
             .name("ghostex-terminal-pty-write".into())
             .spawn(move || {
-                while let Ok(Some(request)) = write_rx.recv() {
-                    if pty_writer.write_all(&request.bytes).is_ok() {
+                pty_writer::write_requests(&write_rx, client_reads, |bytes| {
+                    if pty_writer.write_all(bytes).is_ok() {
                         let _ = pty_writer.flush();
                     }
                     if writer_pending_input.fetch_sub(1, Ordering::AcqRel) == 1 {
                         writer_events(TerminalEvent::InputDrained);
                     }
-                }
+                });
             })?;
 
         let mut vt = VtTerminal::new(config.cols, config.rows, config.max_scrollback)?;
@@ -498,6 +501,7 @@ impl TerminalModel {
                     if reply_tx
                         .send(Some(PtyWriteRequest {
                             bytes: bytes.to_vec(),
+                            reply: true,
                         }))
                         .is_err()
                     {
@@ -717,7 +721,14 @@ impl TerminalModel {
             return ViewerDetachPreparation::Pending;
         }
         self.pending_input.fetch_add(1, Ordering::AcqRel);
-        if self.write_tx.send(Some(PtyWriteRequest { bytes })).is_err() {
+        if self
+            .write_tx
+            .send(Some(PtyWriteRequest {
+                bytes,
+                reply: false,
+            }))
+            .is_err()
+        {
             self.pending_input.fetch_sub(1, Ordering::AcqRel);
             detach.nonce = None;
             detach.retiring = false;
@@ -802,6 +813,7 @@ impl TerminalModel {
         }
         self.queue_input(PtyWriteRequest {
             bytes: bytes.to_vec(),
+            reply: false,
         })
     }
 
@@ -924,7 +936,10 @@ impl TerminalModel {
         let bracketed = self.mode_active(ffi::GHOSTTY_MODE_BRACKETED_PASTE);
         let bytes = ghostty_vt::encode_paste(text, bracketed)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        self.queue_input(PtyWriteRequest { bytes })
+        self.queue_input(PtyWriteRequest {
+            bytes,
+            reply: false,
+        })
     }
 
     /// Report a focus change to the PTY when focus reporting (mode 1004) is
