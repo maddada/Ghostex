@@ -137,7 +137,7 @@ pub(crate) fn stuck_worker_moves(state: &AppState, db: &Connection, worker: &Rem
 pub(crate) fn read_settled_worker_failures(state: &AppState, repository: &DomainRepository<'_>) {
     let db = repository.connection();
     let Ok(mut statement) = db.prepare_cached(
-        "SELECT projectId, sessionId, attentionEventId FROM notification_feed
+        "SELECT projectId, sessionId, attentionEventId, id FROM notification_feed
          WHERE readAt IS NULL AND kind = ?1 AND attentionEventId LIKE ?2",
     ) else {
         return;
@@ -147,14 +147,14 @@ pub(crate) fn read_settled_worker_failures(state: &AppState, repository: &Domain
             NOTIFICATION_FEED_KIND_NEEDS_INPUT,
             format!("{STUCK_WORKER_NOTIFICATION_PREFIX}%{FAILED_SUFFIX}")
         ],
-        |row| Ok(((row.get(0)?, row.get(1)?), row.get::<_, String>(2)?)),
+        |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?, row.get(3)?)),
     ) else {
         return;
     };
-    let rows: Vec<(SessionKey, String)> = rows.flatten().collect();
+    let rows: Vec<(SessionKey, String, String)> = rows.flatten().collect();
     drop(statement);
     let mut changed = false;
-    for (coordinator, event) in rows {
+    for (coordinator, event, id) in rows {
         let Some(address) = event
             .strip_prefix(STUCK_WORKER_NOTIFICATION_PREFIX)
             .and_then(|event| event.strip_suffix(FAILED_SUFFIX))
@@ -172,7 +172,7 @@ pub(crate) fn read_settled_worker_failures(state: &AppState, repository: &Domain
         };
         let worker = (server.to_string(), project.to_string(), session.to_string());
         if !crate::coordinators::worker_failure_still_open(repository, &coordinator, &worker) {
-            changed |= mark_event_notifications_read(db, &event).unwrap_or(0) > 0;
+            changed |= mark_notification_read(db, &id).unwrap_or(0) > 0;
         }
     }
     if changed {

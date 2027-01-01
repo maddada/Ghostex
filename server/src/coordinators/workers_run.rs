@@ -24,7 +24,7 @@ use super::stall::session_stuck_since;
 use super::state::{
     thread_needs_user_approval, thread_wait_info, ThreadProgress, ThreadState, ThreadWaitKind,
 };
-use super::work::{list_work_items, WorkItem, WorkThread};
+use super::work::{list_work_items, until_ahead, WorkItem, WorkThread};
 use crate::domain::DomainRepository;
 
 /// Whether any open thread of the coordinator, here or on another computer, runs.
@@ -138,10 +138,21 @@ pub(super) fn worker_hold(repository: &DomainRepository<'_>, key: &SessionKey) -
     }
     for thread in &remote {
         let waiting = thread.last_state.as_deref() == Some(ThreadState::Waiting.as_str());
-        if waiting
-            && super::remote_thread_read(&thread.key())
-                .is_some_and(|read| read["failedSince"].is_string())
-        {
+        // The peer read expires. An already delivered failure report still holds while the
+        // peer is offline, even if we never saw the worker working between polls.
+        let failed_remotely = matches!(
+            thread.last_state.as_deref(),
+            Some("waiting" | "unreachable" | "sleeping")
+        ) && super::remote_thread_read(&thread.key()).map_or_else(
+            || {
+                thread
+                    .reported_prompt_key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("failed:"))
+            },
+            |read| read["failedSince"].is_string(),
+        );
+        if failed_remotely {
             failed |= worker_failure_is_open(
                 &thread.server_id,
                 &thread.project_id,
@@ -205,15 +216,17 @@ pub(super) fn worker_failure_is_open(
             })
         })
         .peekable();
+    let now = chrono::Utc::now();
     assigned.peek().is_none()
         || assigned.any(|item| {
+            let deferred_to_date = item.status == "waiting"
+                && item.waits.iter().any(|wait| {
+                    wait.over.is_empty() && wait.on == "date" && until_ahead(&wait.until, now)
+                });
             item.finished_at.is_none()
                 && item.dropped_at.is_none()
                 && !(item.status == "later" && item.reason == "held")
-                && !item
-                    .waits
-                    .iter()
-                    .any(|wait| wait.over.is_empty() && wait.on == "date")
+                && !deferred_to_date
         })
 }
 

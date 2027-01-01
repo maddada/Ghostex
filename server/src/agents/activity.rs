@@ -123,6 +123,8 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
         !compaction_turn_end && super::command_turns::quiet_no_model_turn_end(params, &mut update);
     let recovered = !compaction_turn_end
         && !no_model_turn_end
+        && params.get(crate::program_status::PROGRAM_STATUS_ERROR_PARAM)
+            != Some(&Value::Bool(true))
         && crate::accounts::api_errors::turn_recovers_failure(&current, &update);
     let quiet_turn_end = !compaction_turn_end
         && !no_model_turn_end

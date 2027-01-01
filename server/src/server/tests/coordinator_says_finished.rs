@@ -640,6 +640,116 @@ async fn a_failed_worker_holds_finished_until_its_item_is_closed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_failed_worker_on_a_recurring_item_holds_finished_while_it_is_active_or_due() {
+    let shop = Shop::new();
+    let future = json!([{ "on": "date", "until": "2099-01-01", "every": "7d" }]);
+    shop.item("waiting", future.clone());
+    let response = route_http(
+        shop.state.clone(),
+        rpc_request(
+            "/api/coordinatorWork",
+            &shop.state.auth_token,
+            json!({ "params": {
+                "projectId": shop.project, "sessionId": shop.coordinator,
+                "op": "now", "item": "W1", "text": "Checking billing.",
+            } }),
+        ),
+        "start-recurring-work".to_string(),
+    )
+    .await;
+    assert_eq!(response.response.status(), StatusCode::OK);
+
+    let db = open_gxserver_database(&shop.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, shop.state.metadata.server_id.as_str());
+    let coordinator = (shop.project.clone(), shop.coordinator.clone());
+    let items = crate::coordinators::list_work_items(&db, &coordinator).expect("items");
+    assert_eq!(items[0].status, "moving");
+    assert_eq!(items[0].waits[0].every, "7d");
+    crate::accounts::api_errors::announce_failed_turn(
+        &shop.state,
+        &repository,
+        &shop.project,
+        &shop.worker,
+    )
+    .expect("failed run");
+
+    assert!(!shop.turn(REPORT));
+    tell(&shop);
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+    assert_eq!(rows(&shop, "needsInput"), (1, 1));
+
+    let due = json!([{ "on": "date", "until": "2026-01-01", "every": "7d" }]);
+    shop.sql(
+        "UPDATE coordinator_work_items SET status = 'waiting', waitsJson = ?1",
+        [due.to_string()],
+    );
+    assert!(!shop.turn(REPORT));
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+    assert_eq!(rows(&shop, "needsInput"), (1, 1));
+
+    shop.sql(
+        "UPDATE coordinator_work_items SET waitsJson = ?1",
+        [future.to_string()],
+    );
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+    assert_eq!(rows(&shop, "needsInput"), (0, 1));
+    assert!(shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settling_a_transferred_workers_old_alert_keeps_the_new_alert_unread() {
+    let shop = Shop::new();
+    let db = open_gxserver_database(&shop.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, shop.state.metadata.server_id.as_str());
+    crate::accounts::api_errors::announce_failed_turn(
+        &shop.state,
+        &repository,
+        &shop.project,
+        &shop.worker,
+    )
+    .expect("failed run");
+    tell(&shop);
+    assert_eq!(rows(&shop, "needsInput"), (1, 1));
+
+    let new_coordinator = repository
+        .create_session(
+            json!({
+                "projectId": shop.project, "kind": "agent", "agentId": "claude",
+                "title": "New coordinator", "lifecycleState": "running",
+                "runtimeSettings": { "agentName": "claude" },
+            })
+            .as_object()
+            .expect("session"),
+            false,
+        )
+        .expect("create session");
+    let new_id = new_coordinator["sessionId"].as_str().expect("id");
+    let new_owner = (shop.project.clone(), new_id.to_string());
+    crate::coordinators::insert_coordinator(&db, &shop.project, new_id, "New rollout", "")
+        .expect("insert new coordinator");
+    crate::coordinators::mark_coordinator_v2(&db, &new_owner).expect("v2");
+    crate::coordinators::link_thread(
+        &db,
+        &shop.project,
+        &shop.worker,
+        &shop.project,
+        new_id,
+        "Billing",
+    )
+    .expect("transfer worker");
+    crate::notification_feed::tell_of_stuck_workers(&shop.state, &new_owner);
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+
+    assert_eq!(rows(&shop, "needsInput"), (0, 1));
+    let unread: u32 = db.query_row(
+        "SELECT COUNT(*) FROM notification_feed WHERE sessionId = ?1 AND kind = 'needsInput' AND readAt IS NULL",
+        [new_id], |row| row.get(0),
+    ).expect("unread alert");
+    assert_eq!(unread, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_unassigned_failed_worker_can_be_resolved() {
     let shop = Shop::new();
     let db = open_gxserver_database(&shop.state.paths).expect("db");
@@ -766,6 +876,24 @@ async fn a_failed_worker_on_another_computer_alerts_and_can_be_resolved() {
 
     let db = open_gxserver_database(&shop.state.paths).expect("db");
     let repository = DomainRepository::new(&db, shop.state.metadata.server_id.as_str());
+    crate::coordinators::record_remote_thread_report(
+        &db,
+        &key,
+        Some("failed:2026-12-30T12:00:00.000Z"),
+        None,
+        "It stopped on an error.",
+    )
+    .expect("reported failure");
+    crate::coordinators::note_remote_thread_read(&key, None);
+    crate::coordinators::record_remote_thread_progress(&db, &key, false, "unreachable")
+        .expect("peer offline");
+    assert!(
+        !shop.turn(REPORT),
+        "the stored failure holds without a cached read"
+    );
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+    assert_eq!(rows(&shop, "needsInput"), (1, 1));
+
     crate::coordinators::record_remote_thread_progress(&db, &key, true, "working")
         .expect("worker retrying");
     crate::coordinators::note_remote_thread_read(&key, None);

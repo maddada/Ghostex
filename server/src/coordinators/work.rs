@@ -3015,7 +3015,7 @@ fn overdue_wait(item: &WorkItem, now: DateTime<Utc>) -> Option<(i64, String)> {
 
 /// An `--until` that is a date or time strictly ahead of today/now: the wait is expected later,
 /// not forgotten. Today counts as due (`until_due_days == Some(0)`), never ahead.
-fn until_ahead(until: &str, now: DateTime<Utc>) -> bool {
+pub(super) fn until_ahead(until: &str, now: DateTime<Utc>) -> bool {
     is_valid_until(until) && until_due_days(until, now).is_none()
 }
 
