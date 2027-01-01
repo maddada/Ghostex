@@ -99,6 +99,11 @@ pub const PRIVATE_LINK_NOTE: &str = "A lock link to secret-requests is a private
 /// User (Q3675): only agents on Skip permissions may start a command in a terminal; for the others "they can run in background like they do now but pls we need to adjust instructions so tehyre right". So this line goes only to a chat that may ([`super::own_terminal`]), and [`BACKGROUND_PROCESSES_NOTE`] to the rest. A running chat keeps the note it started with, so this one also says what to do when its level was lowered since.
 pub const LASTING_PROCESSES_NOTE: &str = "Start anything meant to keep running after your turn (a dev server, a watcher, an app you relaunch) in a Quick terminal with `ghostex terminal --title <name> -- <command>`, so the user can see and stop it; keep short commands in your own background tool. If Ghostex refuses the terminal, use your own background tool for it too.";
 
+/// The sentence after it that has an ordinary chat leave a long command with Ghostex
+/// (kept_commands/). A coordinator's worker isn't told: it stays loaded while it waits
+/// (coordinators/live.rs `thread_owes_work`), so its brief names the plain `ghostex wait`.
+pub const WAKE_ME_NOTE: &str = "When a command takes minutes and you only wait for its end (a build, tests, a pipeline), run `ghostex wait --for 2h --wake-me \"<reason>\" -- <command>` and end your turn: a message brings you its result.";
+
 /// [`LASTING_PROCESSES_NOTE`] for a chat that may not start a command in a terminal.
 pub const BACKGROUND_PROCESSES_NOTE: &str = "Start anything meant to keep running after your turn (a dev server, a watcher, an app you relaunch) with your own background tool, and tell the user in your reply that it keeps running. Don't try a Ghostex terminal for it: in this chat Ghostex refuses a terminal that starts with a command.";
 
@@ -187,10 +192,11 @@ pub(crate) fn ghostex_note_text(
     role: NoteRole,
     own_terminals: bool,
 ) -> String {
-    let lasting = if own_terminals {
-        LASTING_PROCESSES_NOTE
-    } else {
-        BACKGROUND_PROCESSES_NOTE
+    let lasting = match (own_terminals, role) {
+        // Windows can't keep a command yet.
+        (true, NoteRole::Chat) if cfg!(unix) => format!("{LASTING_PROCESSES_NOTE} {WAKE_ME_NOTE}"),
+        (true, _) => LASTING_PROCESSES_NOTE.to_string(),
+        (false, _) => BACKGROUND_PROCESSES_NOTE.to_string(),
     };
     let links = links_note(images_dir);
     let reports = role.reports_note();
@@ -342,7 +348,8 @@ mod tests {
         assert_eq!(
             ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES), NoteRole::Chat, true),
             format!(
-                "{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE} {CHAT_REPORTS_NOTE}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{}",
+                "{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE} {CHAT_REPORTS_NOTE}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}{}\n\n{}",
+                if cfg!(unix) { format!(" {WAKE_ME_NOTE}") } else { String::new() },
                 links_note(Path::new(IMAGES))
             )
         );

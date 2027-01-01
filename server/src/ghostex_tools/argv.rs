@@ -43,7 +43,17 @@ fn any_command(arguments: &Map<String, Value>) -> Result<Command, String> {
     if args.iter().any(|arg| arg.contains('\0')) {
         return Err("args can't hold a NUL character.".to_string());
     }
+    // A command left running takes the folder and the environment of the shell tool it is run in.
+    if args.first().is_some_and(|first| first == "wait") && leaves_running(&args) {
+        return Err("Run `ghostex wait --wake-me` in your own shell tool: the command takes along that tool's folder and environment.".to_string());
+    }
     Ok(Command { args, stdin: None })
+}
+
+fn leaves_running(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--wake-me")
 }
 
 /// `_` and `-` name the same argument: models write either.
@@ -223,4 +233,24 @@ fn named_command(tool: &Tool, arguments: &Map<String, Value>) -> Result<Command,
         args.extend(words);
     }
     Ok(Command { args, stdin })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_command_is_left_running_from_these_tools() {
+        let wait = |args: &[&str]| {
+            let arguments = serde_json::json!({ "args": args });
+            any_command(arguments.as_object().unwrap())
+        };
+        for args in [
+            ["wait", "--for", "2h", "--wake-me", "Build", "--", "make"],
+            ["ghostex", "wait", "--wake-me", "--for", "2h", "--", "make"],
+        ] {
+            assert!(wait(&args).is_err(), "{args:?}");
+        }
+        assert!(wait(&["wait", "--for", "2h", "Look", "--", "ls", "--wake-me"]).is_ok());
+    }
 }

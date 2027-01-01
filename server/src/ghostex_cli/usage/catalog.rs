@@ -530,7 +530,7 @@ pub fn usage() -> String {
             "Manage scheduled/event-triggered automations and self-scheduled reminders",
         ),
         format_help_command(
-            "wait --for <duration> <reason> -- <program> [args...]",
+            "wait --for <duration> [--wake-me] <reason> -- <program> [args...]",
             "Run a long background command while pausing quiet-session alerts (up to 8h)",
         ),
         format_help_command(

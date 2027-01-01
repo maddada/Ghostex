@@ -127,6 +127,9 @@ pub(super) fn why_it_stays(
     if let Some(reason) = switch::keeps_its_agent(db, session) {
         return Some(plain(reason));
     }
+    if crate::kept_commands::has_any(&key.0, &key.1) {
+        return Some("a command it waits for runs on this computer".to_string());
+    }
     if is_kept_apart(db, session).unwrap_or(true)
         || crate::accounts::apart::leaving::refuse(db, session).is_err()
     {

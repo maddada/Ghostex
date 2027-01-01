@@ -159,6 +159,10 @@ pub(crate) fn insert_screen_state(
     if screen.agent_gone {
         frame.insert("agentGone".to_string(), Value::Bool(true));
     }
+    let id = |key: &str| frame.get(key).and_then(Value::as_str).map(str::to_string);
+    if let (Some(project_id), Some(session_id)) = (id("projectId"), id("sessionId")) {
+        crate::kept_commands::insert_into_frame(frame, &project_id, &session_id);
+    }
 }
 
 /*

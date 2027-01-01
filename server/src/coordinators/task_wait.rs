@@ -2,6 +2,8 @@
 //! child can hold quiet reminders. No command crosses the wire. Losing either
 //! process, its heartbeat or gxserver itself releases the hold. The CLI reports
 //! the child's actual exit to its background tool (ghostex_cli/task_wait.rs).
+//! A command left running with `--wake-me` needs no agent: kept_commands/ has those. A chat that
+//! waits for one waits here too ([`detail`]), but may sleep ([`holds_awake`]).
 
 use super::{read_thread, SessionKey};
 use crate::domain::{DomainRepository, DomainStateError};
@@ -50,7 +52,17 @@ pub(crate) fn cancel(project: &str, session: &str) {
     }
 }
 
+/// What the chat waits on, whoever runs it: nobody asks it how it is meanwhile.
 pub(crate) fn detail(project: &str, session: &str) -> Option<String> {
+    own_wait(project, session).or_else(|| crate::kept_commands::detail(project, session))
+}
+
+/// Whether the chat's own agent runs what it waits on, which would end with the agent.
+pub(crate) fn holds_awake(project: &str, session: &str) -> bool {
+    own_wait(project, session).is_some()
+}
+
+fn own_wait(project: &str, session: &str) -> Option<String> {
     let mut waits = WAITS.lock().ok()?;
     if waits.is_empty() {
         return None;
@@ -89,6 +101,7 @@ pub(crate) fn bots() -> Vec<Value> {
                 "until": wait.until,
             }))
         })
+        .chain(crate::kept_commands::bots())
         .collect()
 }
 
@@ -112,6 +125,12 @@ pub(super) fn handle(
     };
     let number = |name: &str| params.get(name).and_then(Value::as_u64).unwrap_or(0);
     let op = word("op");
+    if op.starts_with("keep") {
+        let paths = crate::paths::get_gxserver_paths(None);
+        if let Some(answer) = crate::kept_commands::handle(&paths, repo, key, params)? {
+            return Ok(answer);
+        }
+    }
     if matches!(op, "cancel" | "finish") {
         let mut waits = lock()?;
         let current = waits

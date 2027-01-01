@@ -22,6 +22,7 @@ use super::router::{Router, NOBODY};
 use super::EndReason;
 use crate::acp::child_lifetime::{end_with_host, force_kill_child, ChildLifetime};
 use crate::ghostex_cli::launchers::{cli_command, running_program};
+use crate::platform::orphans;
 
 /// The first Codex that may be shared.
 ///
@@ -116,7 +117,8 @@ fn serve(key: &str) -> i32 {
             end_was_asked as extern "C" fn(libc::c_int) as libc::sighandler_t,
         );
     }
-    take_in_orphans();
+    // CDXC:AgentProviders 2026-12-28 WHY: a command that detached itself (`setsid`, a double fork) goes to init once the shell that started it ends, and with a cleaned environment nothing then says that an agent started it: it could speak as the user (agent_hooks/ancestor_session.rs). Such processes come to this program instead, so the walk up from them ends here.
+    orphans::take_in();
     let answer = |answer: Value| {
         println!("{answer}");
         let _ = std::io::stdout().flush();
@@ -176,7 +178,7 @@ fn serve(key: &str) -> i32 {
                 if router.tick(Instant::now()) {
                     stop_strays(&router);
                 }
-                reap_orphans(codex_pid);
+                orphans::reap(codex_pid);
             }
         });
     }
@@ -287,41 +289,6 @@ fn status_of_ended(codex: &mut Child) -> String {
             }
         }
     }
-}
-
-/// CDXC:AgentProviders 2026-12-28 WHY: a command that detached itself (`setsid`, a double fork) goes to init once the shell that started it ends, and with a cleaned environment nothing then says that an agent started it: it could speak as the user (agent_hooks/ancestor_session.rs). Such processes come to this program instead, so the walk up from them ends here.
-fn take_in_orphans() {
-    #[cfg(target_os = "linux")]
-    // SAFETY: sets one flag of this process.
-    unsafe {
-        let on: libc::c_ulong = 1;
-        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, on);
-    }
-}
-
-/// Forgets the ended ones among them, as init would. Codex itself is `codex.child`'s to wait for.
-fn reap_orphans(codex_pid: u32) {
-    #[cfg(target_os = "linux")]
-    loop {
-        // SAFETY: a plain C buffer the call fills in; `WNOWAIT` leaves the process as it is.
-        let pid = unsafe {
-            let mut info: libc::siginfo_t = std::mem::zeroed();
-            let options = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
-            if libc::waitid(libc::P_ALL, 0, &mut info, options) != 0 {
-                return;
-            }
-            info.si_pid()
-        };
-        if pid <= 0 || u32::try_from(pid) == Ok(codex_pid) {
-            return;
-        }
-        // SAFETY: an ended child of this process that nothing else here waits for.
-        unsafe {
-            libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG);
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = codex_pid;
 }
 
 /// Each line of `from`, until its end. One that is no text loses only its broken characters.

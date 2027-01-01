@@ -95,6 +95,7 @@ pub(crate) async fn handle_read_session_details_http(
         let state = state.clone();
         tokio::task::spawn_blocking(move || {
             let mut result = read_details(&state, &project_id, &session_id, mode, progressive)?;
+            crate::kept_commands::add_to_details(&mut result, &project_id, &session_id);
             // The Related card's earlier agents (session_handovers.rs `handed_over_from`).
             if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
                 result["handedOverFrom"] = json!(crate::session_handovers::handed_over_from(
@@ -501,6 +502,44 @@ fn read_claude_sections(
     Ok(())
 }
 
+/// The answer for `kept` stopped commands of Ghostex's own beside what came of the agent's. That
+/// the agent had none, or none that can be stopped, is no failure then: what is left of its own
+/// stays in the list.
+fn with_kept(kept: usize, of_agent: Result<Value, DomainStateError>) -> Value {
+    let of_agent = of_agent.unwrap_or_default();
+    let count = |name: &str| of_agent[name].as_u64().unwrap_or(0);
+    json!({
+        "stopped": true,
+        "stoppedCount": count("stoppedCount") + kept as u64,
+        "stillRunningCount": count("stillRunningCount"),
+        "cannotStopCount": count("cannotStopCount"),
+    })
+}
+
+/// Asks the chat's kept commands to end (kept_commands/), the one `only` names or all; how many it
+/// was. They leave the list at once, and the chat gets its message when each has ended.
+fn stop_kept(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    only: Option<&String>,
+) -> Result<usize, DomainStateError> {
+    use crate::kept_commands::{has_any, is_kept_id, stop, stop_all, StopBy};
+    let any = match only {
+        Some(id) => is_kept_id(project_id, session_id, id),
+        None => has_any(project_id, session_id),
+    };
+    if !any {
+        return Ok(0);
+    }
+    let db = open_gxserver_database(&state.paths)
+        .map_err(|error| failure("internalError", error.to_string()))?;
+    match only {
+        Some(id) => stop(&db, id, StopBy::User).map(|_| 1),
+        None => stop_all(&db, project_id, session_id, StopBy::User),
+    }
+}
+
 /// `/api/stopSessionBackgroundTask`: ends one background command (`taskId`), or all background
 /// work (`all: true`), of a Claude or OpenCode session. It answers once the commands are gone or
 /// could not be ended, with `stoppedCount`, `stillRunningCount` and `cannotStopCount` (how many of
@@ -515,6 +554,7 @@ pub(crate) async fn handle_stop_session_background_task_http(
     request_id: String,
     body: &Value,
 ) -> RoutedResponse {
+    let mut kept = 0;
     let outcome = async {
         let params = read_domain_rpc_params(body)?;
         let (project_id, session_id, task_id) = (
@@ -538,6 +578,11 @@ pub(crate) async fn handle_stop_session_background_task_http(
                 "invalidParams",
                 "That isn't a background command id.",
             ));
+        }
+        // What Ghostex keeps running for the chat needs no agent, and every agent's can be stopped.
+        kept = stop_kept(state, &project_id, &session_id, (!stop_all).then_some(&task_id))?;
+        if kept > 0 && !stop_all {
+            return Ok(json!({}));
         }
         let (session, project) = read_session(state, &project_id, &session_id)?;
         let raw_agent = crate::session_chat_follower::session_chat_display_agent_for_session(&session);
@@ -674,6 +719,11 @@ pub(crate) async fn handle_stop_session_background_task_http(
         }))
     }
     .await;
+    let outcome = if kept > 0 {
+        Ok(with_kept(kept, outcome))
+    } else {
+        outcome
+    };
     match outcome {
         Ok(result) => routed_json(
             Some(endpoint_path),

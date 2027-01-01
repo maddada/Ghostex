@@ -708,6 +708,59 @@ pub(super) fn stop_background_tasks(
     Ok(outcome)
 }
 
+/// The processes below `root` a stop may end.
+#[cfg(unix)]
+pub(crate) fn processes_below(root: i64) -> Vec<i64> {
+    let ghostex = GhostexProcesses::new();
+    ProcessTree::read(&[root]).below(root, |pid, command| {
+        ghostex.standing(pid, command) == Standing::Ordinary
+    })
+}
+
+/// The processes in the session `leader` began, without `leader`.
+#[cfg(unix)]
+pub(crate) fn processes_in_session(leader: i64) -> Vec<i64> {
+    crate::zmx::all_process_ids()
+        .into_iter()
+        .filter(|pid| {
+            // SAFETY: only asks.
+            i32::try_from(*pid).is_ok_and(|pid| i64::from(unsafe { libc::getsid(pid) }) == leader)
+                && *pid != leader
+        })
+        .collect()
+}
+
+/// Ends `pids` and everything below them by the rules above, for the commands Ghostex keeps
+/// (kept_commands/): asked first, ended after `grace`.
+#[cfg(unix)]
+pub(crate) fn end_processes(pids: &[i64], grace: Duration) {
+    let ghostex = GhostexProcesses::new();
+    let seeds: Vec<Target> = pids
+        .iter()
+        .filter_map(|pid| {
+            let start = facts(*pid)?.start;
+            (ghostex.standing(*pid, &command_now(*pid)?) == Standing::Ordinary).then_some(Target {
+                pid: *pid,
+                start,
+                holder: *pid,
+            })
+        })
+        .collect();
+    if seeds.is_empty() {
+        return;
+    }
+    let mut frozen = Frozen::default();
+    frozen.freeze(seeds, &ghostex);
+    frozen.signal_all(libc::SIGTERM, &ghostex);
+    frozen.resume_all();
+    let left = frozen.wait_until_gone(grace);
+    if !left.is_empty() {
+        frozen.freeze(left, &ghostex);
+        frozen.signal_all(libc::SIGKILL, &ghostex);
+        frozen.wait_until_gone(KILL_GRACE);
+    }
+}
+
 /// The asked commands when the session's agent is not running: none of them can be stopped, and
 /// each one has ended unless a process still writes to its file.
 #[cfg(unix)]

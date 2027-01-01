@@ -679,6 +679,8 @@ pub async fn run_gxserver_foreground(
                 crate::work_mode::sync_sealed_work_credentials_at_startup(&paths, &logger);
             });
     }
+    // Before the sweeps below ask what a chat waits on.
+    crate::kept_commands::start(state.clone());
     session_auto_sleep_sweep::start_session_auto_sleep_sweep(state.clone());
     crate::session_snoozed_waits::start_wakes(state.clone());
     session_native_release_sweep::start_session_native_release_sweep(state.clone());

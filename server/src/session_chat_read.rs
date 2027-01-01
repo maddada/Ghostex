@@ -388,6 +388,7 @@ pub(crate) fn resolve_session_chat_read_state(
     crate::secret_requests::secret_requests_identity(project_id, session_id).hash(&mut hasher);
     crate::owner_asks::owner_asks_identity(project_id, session_id).hash(&mut hasher);
     crate::session_snoozed_waits::snoozed_waits_identity(project_id, session_id).hash(&mut hasher);
+    crate::kept_commands::identity(project_id, session_id).hash(&mut hasher);
     // A Needs you to-do opening or closing too (session_needs_you/).
     crate::session_needs_you::needs_you_identity(project_id, session_id).hash(&mut hasher);
     // Coordinator panel (`coordinatorThreads`, including work-item asks, threads and relayed
@@ -1432,6 +1433,7 @@ pub(crate) async fn handle_read_session_chat_http(
         }
         result.insert("screenProbed".to_string(), json!(true));
     }
+    crate::kept_commands::insert_into_frame(&mut result, &project_id, &session_id);
     if !sign_in_link {
         crate::session_chat_agent_sign_in::drop_link(&mut result);
     }

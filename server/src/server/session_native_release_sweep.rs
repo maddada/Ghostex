@@ -174,7 +174,7 @@ fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
     let now = crate::presentation::now_iso();
     let activity = crate::presentation::presentation_activity(&session, &now);
     !pending
-        && crate::coordinators::task_wait::detail(project, id).is_none()
+        && !crate::coordinators::task_wait::holds_awake(project, id)
         && !crate::acp::channel::is_switching(project, id)
         && crate::acp::session_is_acp(&session)
         && session["agentId"] == "codex"
@@ -256,7 +256,7 @@ fn select_targets(state: &AppState) -> Vec<(String, String, bool, PickedState)> 
         };
         let codex = session["agentId"] == "codex";
         if codex {
-            if crate::coordinators::task_wait::detail(&project_id, &session_id).is_some()
+            if crate::coordinators::task_wait::holds_awake(&project_id, &session_id)
                 || !codex_writer_due(idle_since, now_ms)
             {
                 continue;
