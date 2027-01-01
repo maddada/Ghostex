@@ -608,6 +608,11 @@ fn conversation_on_disk(session: &Value) -> Transcript {
     conversation_file(session).0
 }
 
+/// BLOCKING. Whether the chat's conversation was found on disk with something in it.
+pub(crate) fn conversation_is_written(session: &Value) -> bool {
+    matches!(conversation_file(session), (Transcript::Written, Some(_)))
+}
+
 /// [`conversation_on_disk`], with the conversation's file when Ghostex found one.
 fn conversation_file(session: &Value) -> (Transcript, Option<std::path::PathBuf>) {
     let Some(agent_session_id) = read_runtime_text(session, "agentSessionId") else {

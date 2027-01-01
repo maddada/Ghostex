@@ -379,7 +379,7 @@ pub(crate) async fn wake_session(
     project_id: &str,
     session_id: &str,
 ) -> WakeOutcome {
-    wake(state, project_id, session_id, false).await
+    wake(state, project_id, session_id, &[]).await
 }
 
 /// [`wake_session`] for a start nobody asked for: a chat closed by now stays closed.
@@ -388,24 +388,41 @@ pub(crate) async fn wake_sleeping_session(
     project_id: &str,
     session_id: &str,
 ) -> WakeOutcome {
-    wake(state, project_id, session_id, true).await
+    wake(state, project_id, session_id, &["unlessClosed"]).await
 }
 
+/// [`wake_sleeping_session`] for a compaction Ghostex starts on its own: the chat's finished turn
+/// stays as unread as it is (`keepActivity` in zmx/endpoint.rs).
+pub(crate) async fn wake_for_compaction(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> WakeOutcome {
+    wake(
+        state,
+        project_id,
+        session_id,
+        &["unlessClosed", "keepActivity"],
+    )
+    .await
+}
+
+/// `switches`: the params of `/api/wakeSession` set to true.
 async fn wake(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    unless_closed: bool,
+    switches: &[&str],
 ) -> WakeOutcome {
     let Some(under_way) = UnderWay::begin(project_id, session_id) else {
         return WakeOutcome::AlreadyWaking;
     };
     let mut body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
-    if unless_closed {
-        body["params"]["unlessClosed"] = json!(true);
+    for switch in switches {
+        body["params"][*switch] = json!(true);
     }
     #[cfg(test)]
-    if let Some(outcome) = stand_in::wake(state, session_id).await {
+    if let Some(outcome) = stand_in::wake(state, session_id, switches).await {
         return outcome;
     }
     let routed = crate::server::handle_zmx_lifecycle_http(
@@ -638,8 +655,9 @@ async fn wake_for_waiting_message(
         project_id.to_string(),
         session_id.to_string(),
     );
+    let switches: &[&str] = if was_held { &[] } else { &["unlessClosed"] };
     let mut wake =
-        tokio::spawn(async move { wake(&state, &project_id, &session_id, !was_held).await });
+        tokio::spawn(async move { wake(&state, &project_id, &session_id, switches).await });
     let in_time = tokio::time::timeout(crate::session_draft_start::HOLD_SENDS, &mut wake).await;
     drop(sends_wait);
     match in_time {
@@ -1525,6 +1543,8 @@ pub(crate) mod stand_in {
         /// How long a start takes.
         pub(crate) slow: Duration,
         pub(crate) cannot_start: bool,
+        /// The switches of the last wake.
+        pub(crate) switches: Vec<String>,
     }
 
     /// By database folder and session: every test has a folder of its own.
@@ -1553,16 +1573,28 @@ pub(crate) mod stand_in {
         get(state, session_id).map(|daemon| !daemon.up)
     }
 
-    pub(super) async fn wake(state: &AppState, session_id: &str) -> Option<WakeOutcome> {
+    pub(super) async fn wake(
+        state: &AppState,
+        session_id: &str,
+        switches: &[&str],
+    ) -> Option<WakeOutcome> {
         let daemon = get(state, session_id)?;
         tokio::time::sleep(daemon.slow).await;
         let mut daemons = DAEMONS.lock().unwrap();
         let daemon = daemons.get_mut(&key(state, session_id))?;
         daemon.wakes += 1;
+        daemon.switches = switches.iter().map(|name| name.to_string()).collect();
         if daemon.cannot_start {
             return Some(WakeOutcome::Failed("no such program".to_string()));
         }
         daemon.up = true;
+        open_gxserver_database(&state.paths)
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET lifecycleState = 'running' WHERE sessionId = ?1 AND lifecycleState = 'sleeping'",
+                [session_id],
+            )
+            .unwrap();
         Some(WakeOutcome::Woke)
     }
 }

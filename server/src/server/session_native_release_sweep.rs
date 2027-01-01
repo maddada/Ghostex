@@ -5,7 +5,7 @@
 //!
 //! Each stop is marked `sleepTrigger: nativeIdle`, so the daemon's automatic-sleep declines (a
 //! queued message, a question card, background work, a coordinator's active threads, a thread that
-//! owes work, a Claude chat waiting for idle compaction) still apply; only the keep-awake lease of
+//! owes work, a chat about to be compacted) still apply; only the keep-awake lease of
 //! a client that shows the chat is weighed here instead, as a longer idle time. Background work its
 //! transcript shows (`session_details::session_has_running_background_work`: background commands,
 //! subagents and jobs, or a tool call still waiting for its result) keeps it running for at most
@@ -135,7 +135,17 @@ fn still_as_picked(state: &AppState, project: &str, id: &str, seen: &PickedState
     let Ok(Some(session)) = repository.get_session(project, id) else {
         return false;
     };
-    seen.lifecycle == "running" && picked_state(&session) == *seen
+    seen.lifecycle == "running" && picked_state(&session) == *seen && !sends_wait(&db, project, id)
+}
+
+/// A delayed send can be armed or firing before a queue row exists. Checks both under the send
+/// lock, including a paused queue.
+fn sends_wait(db: &rusqlite::Connection, project: &str, id: &str) -> bool {
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM delayed_sends WHERE projectId = ?1 AND sessionId = ?2 AND state IN ('armed', 'firing'))
+            OR EXISTS (SELECT 1 FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2 AND state <> 'failed')",
+        [project, id], |row| row.get::<_, bool>(0),
+    ).unwrap_or(true)
 }
 
 fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
@@ -164,13 +174,7 @@ fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
     let Ok(Some(session)) = repository.get_session(project, id) else {
         return false;
     };
-    // A delayed send can be armed or firing before a queue row exists.
-    // Check both again under the send lock, including a paused queue.
-    let pending = db.query_row(
-        "SELECT EXISTS (SELECT 1 FROM delayed_sends WHERE projectId = ?1 AND sessionId = ?2 AND state IN ('armed', 'firing'))
-            OR EXISTS (SELECT 1 FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2 AND state <> 'failed')",
-        [project, id], |row| row.get::<_, bool>(0),
-    ).unwrap_or(true);
+    let pending = sends_wait(&db, project, id);
     let now = crate::presentation::now_iso();
     let activity = crate::presentation::presentation_activity(&session, &now);
     !pending
