@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use super::args::Flags;
 use super::rpc::{call_gxserver_rpc, CliError, CliResult};
 
-const SKILL: &str = include_str!("visual_guide.md");
+static SKILL: &str = include_str!("visual_guide.md");
 const EXAMPLE: &str = include_str!("visual_guide_example.html");
 
 const GUIDE_HELP: &str = "Usage: ghostex visual guide <topic>

@@ -59,7 +59,7 @@ pub(crate) mod words {
     pub(crate) const CODE_PLACEHOLDER: &str = "Paste the code copied from the other computer";
     pub(crate) const NAME_PLACEHOLDER: &str = "Machine one";
     pub(crate) const SHORT_NAME_PLACEHOLDER: &str = "WN";
-    pub(crate) const HOST_PLACEHOLDER: &str = "100.77.81.4";
+    pub(crate) const HOST_PLACEHOLDER: &str = "100.x.y.z";
     pub(crate) const USER_PLACEHOLDER: &str = "machine username";
     pub(crate) const PORT_PLACEHOLDER: &str = "22";
     pub(crate) const IDENTITY_PLACEHOLDER: &str = "~/.ssh/id_ed25519";
