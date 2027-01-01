@@ -32,6 +32,9 @@
 //! - Q3245: not moving, an error Ghostex could not get past, and a memory-guard stop are the
 //!   coordinator's to handle; the user sees the red dot only. Every account out of usage and a
 //!   sign-in that stopped working still alert: only the user can fix those.
+//!   Since 2026-12-31 (the Ghostex coordinator's decision on the user's R1011) one exception: a
+//!   worker that stays stuck after its coordinator was told, when the coordinator ends its turn
+//!   without asking the user, alerts once (coordinators/stuck_told.rs).
 //! - Q3246: a session an ordinary agent started (not a coordinator) is not a worker; it notifies
 //!   like the user's own sessions.
 //! - Q3247: one Workers choice in Settings > Notifications, Off by default, brings them back:
