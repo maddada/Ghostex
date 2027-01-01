@@ -29,6 +29,10 @@ const (
 	// later, so the second caller usually finds one that answered just now.
 	freshAnswer = time.Second
 
+	// relayIsNew is how long after a repair a relay that speaks up does so over the connection the repair asked for. The
+	// library dials the relay every 1.5 s until it gets through, and a gap in the network can outlast a whole check.
+	relayIsNew = 10 * time.Second
+
 	// networkRepairs is how often a tunnel is repaired after a network change before it is left to the next dial.
 	networkRepairs = 4
 )
@@ -38,6 +42,9 @@ var errTunnelDead = errors.New("the tunnel does not answer, also over a new rela
 // errSilent is a tunnel over which nothing at all comes from the computer; without it the path answered, but not the
 // session.
 var errSilent = fmt.Errorf("%w: nothing comes from the computer", errTunnelDead)
+
+// errRelayBack is a silent tunnel whose relay can be reached again while the tunnel's own try has not got through.
+var errRelayBack = fmt.Errorf("%w: its relay is back", errSilent)
 
 // checkRun is one check of a settled tunnel; callers that come while it runs share it.
 type checkRun struct {
@@ -115,11 +122,20 @@ func (f *forward) runCheck(run *checkRun, relinkFirst bool, repairs int) {
 //
 // CDXC:RemotePairing 2026-12-31 WHY:
 // Pings wait behind the data on a slow link. Someone loading a large answer over one had its tunnel counted as dead when the app dialled beside it: the relay connection was made again, which threw away what was on its way, and a tunnel still silent after that was stopped with the answer in it. Data that keeps coming proves a tunnel as well as a pong does. At first only what came late counts, because the relay can still hold data for a phone whose way out is gone; over a new relay connection everything does.
+//
+// CDXC:RemotePairing 2027-01-01 WHY:
+// After 12 to 17 s without the network the tunnel needed up to a second longer than a new one. The relay connection of the repair before got through by itself when the network was back, but the next check had begun meanwhile and made it again, often a few milliseconds later. So a relay that spoke up during a check, soon after a repair, gives the computer one more wait to answer.
+// SEE-ALSO: knock.go (when a silent relay connection is made again)
 func (f *forward) checkAndRepair(run *checkRun, relinkFirst bool, repairs int) error {
 	limit := quickCheckLimit(f.roundTrip())
+	if !f.linked() {
+		limit = repairLimit(f.roundTrip())
+	}
+	waited := false
 	for repaired := 0; ; {
 		if !relinkFirst {
-			since := time.Now()
+			asked := time.Now()
+			since := asked
 			if repaired == 0 {
 				since = since.Add(limit / 2)
 			}
@@ -133,14 +149,20 @@ func (f *forward) checkAndRepair(run *checkRun, relinkFirst bool, repairs int) e
 			if !errors.Is(answer, errNetworkChanged) && f.heardSince(since) {
 				return nil
 			}
-			if repaired >= repairs && !errors.Is(answer, errNetworkChanged) {
+			back := errors.Is(answer, errRelayBack) && repaired < networkRepairs
+			if repaired >= repairs && !back && !errors.Is(answer, errNetworkChanged) {
 				return answer
+			}
+			if !waited && !back && !errors.Is(answer, errNetworkChanged) && time.Since(f.relinkedAt) < relayIsNew && f.client.RelayHeard().After(asked) {
+				waited = true
+				continue
 			}
 		}
 		relinkFirst = false
 		if !f.client.Relink() {
 			return errTunnelDead
 		}
+		f.relinkedAt = time.Now()
 		repaired++
 		run.repaired = true
 		limit = repairLimit(f.roundTrip())
@@ -149,10 +171,41 @@ func (f *forward) checkAndRepair(run *checkRun, relinkFirst bool, repairs int) e
 
 var errNetworkChanged = errors.New("the network changed during the check")
 
-// probe says hello again and pings until the computer answers through the tunnel or limit passed.
+// linked reports whether the relay connection of the last repair got through; the one before any repair did.
+func (f *forward) linked() bool {
+	return f.relinkedAt.IsZero() || f.client.RelayHeard().After(f.relinkedAt)
+}
+
+// probe says hello again and pings until the computer answers through the tunnel or limit passed. While the relay can't
+// be reached either, a relay connection that worked before gets as long again as a repair would.
+//
+// CDXC:RemotePairing 2027-01-01 WHY:
+// After the computer's helper restarted, it answered over the relay within a second, but the new session needed a little longer than the check had. So a relay connection that worked was made again, which took another second. One over which the computer answers is now kept while the session is renewed.
 func (f *forward) probe(run *checkRun, limit time.Duration) error {
-	ctx, cancel := context.WithTimeout(f.ctx, limit)
+	ctx, cancel := context.WithCancel(f.ctx)
 	defer cancel()
+	linked := f.linked()
+	over := time.After(limit)
+	knocks := make(chan knocked, 1)
+	var relay []string
+	if f.roundTrip() < knockMaxTrip {
+		relay = relayAddresses(f.token)
+	}
+	away, reached, late := f.relayAway, false, false
+	defer func() { f.relayAway = len(relay) > 0 && late && !reached }()
+	if len(relay) > 0 {
+		// A repair's own connection goes first, unless it began while the relay was out of reach.
+		wait := knockEvery
+		if linked {
+			wait = limit / 2
+		} else if away {
+			wait = 0
+		}
+		knock := knockRelay
+		knocking := time.AfterFunc(wait, func() { knock(ctx, relay, knocks) })
+		defer knocking.Stop()
+	}
+	var giveUp <-chan time.Time
 	path := make(chan *ipnstate.PingResult, 1)
 	session := make(chan error, 1)
 	send := func() {
@@ -182,7 +235,7 @@ func (f *forward) probe(run *checkRun, limit time.Duration) error {
 	var renew <-chan time.Time
 	var renewed time.Time
 	var renewWait time.Duration
-	pathAnswered, sessionless := false, false
+	pathAnswered, sessionless, agreed := false, false, false
 	for {
 		select {
 		case res := <-path:
@@ -212,9 +265,12 @@ func (f *forward) probe(run *checkRun, limit time.Duration) error {
 		case <-renew:
 			renew = time.After(renewWait)
 			renewWait *= 2
-			if !renewed.IsZero() && f.client.SessionSince(renewed) {
+			if !renewed.IsZero() && !agreed && f.client.SessionSince(renewed) {
+				// Its answer may still be on its way; one that stays silent is no session (renewSession).
+				agreed = true
 				continue
 			}
+			agreed = false
 			log.Printf("tailcat[%s]: the path answers, the session does not; starting a new one", f.id)
 			f.client.RenewSession()
 			renewed = time.Now()
@@ -223,19 +279,50 @@ func (f *forward) probe(run *checkRun, limit time.Duration) error {
 			send()
 		case <-run.relink:
 			return errNetworkChanged
-		case <-ctx.Done():
-			if !pathAnswered {
-				return fmt.Errorf("%w (%v)", errSilent, elapsed(start))
+		case k := <-knocks:
+			reached = true
+			switch {
+			case pathAnswered:
+			case linked && late && k.lost:
+				return f.unanswered(pathAnswered, start)
+			case linked && late:
+				// What the stall held back is on its way now, and so is its answer.
+				giveUp = time.After(f.roundTrip()*5/4 + 50*time.Millisecond)
+			case !linked && (k.lost || away) && !f.linked():
+				// The tunnel's own try got lost with the others. One that began when the relay could be reached is left alone.
+				return errRelayBack
 			}
-			return fmt.Errorf("%w (%v)", errTunnelDead, elapsed(start))
+		case <-over:
+			late = true
+			if pathAnswered {
+				// The relay connection works, only the session is missing: time for two requests, of which one may get lost.
+				giveUp = time.After(repairLimit(f.roundTrip()) / 2)
+				continue
+			}
+			if linked && !reached && !pathAnswered && len(relay) > 0 {
+				giveUp = time.After(repairLimit(f.roundTrip()))
+				continue
+			}
+			return f.unanswered(pathAnswered, start)
+		case <-giveUp:
+			return f.unanswered(pathAnswered, start)
+		case <-ctx.Done():
+			return f.unanswered(pathAnswered, start)
 		}
 	}
+}
+
+func (f *forward) unanswered(pathAnswered bool, start time.Time) error {
+	if !pathAnswered {
+		return fmt.Errorf("%w (%v)", errSilent, elapsed(start))
+	}
+	return fmt.Errorf("%w (%v)", errTunnelDead, elapsed(start))
 }
 
 // dial opens a connection to a port of the computer.
 //
 // CDXC:RemotePairing 2026-12-31 WHY:
-// A tunnel that answered within the last second is used without asking it again. When its relay link died just then, the connection waited 20 s and more, because nothing looked at the tunnel any more. So the tunnel is checked for a connection that stays unanswered as long as a check would, and once it answers the connection is asked for again: the first request repeats itself only after 1, 3 and 7 s.
+// A tunnel that answered within the last second is used without asking it again. When its relay link died just then, the connection waited 20 s and more, because nothing looked at the tunnel any more. So the tunnel is checked for a connection that is overdue, and once it answers the connection is asked for again: the first request repeats itself only after 1, 3 and 7 s.
 func (f *forward) dial(ctx context.Context, port uint16) (net.Conn, error) {
 	ctx, done := context.WithCancel(ctx)
 	defer done()
@@ -245,12 +332,18 @@ func (f *forward) dial(ctx context.Context, port uint16) (net.Conn, error) {
 	}
 	answers := make(chan answer, 2)
 	ask := func() {
+		start := time.Now()
 		conn, err := f.client.DialTCPPort(ctx, port)
+		if err == nil {
+			// The hello's time includes the way to the relay; this is the first plain round trip of a new tunnel.
+			f.noteRoundTrip(time.Since(start))
+		}
 		answers <- answer{conn, err}
 	}
 	go ask()
 	asked := 1
-	unanswered := time.NewTimer(quickCheckLimit(f.roundTrip()))
+	// A third of a check's wait is just over a round trip; the check then takes its own time before it repairs anything.
+	unanswered := time.NewTimer(quickCheckLimit(f.roundTrip()) / 3)
 	defer unanswered.Stop()
 	checked := make(chan error, 1)
 	for {

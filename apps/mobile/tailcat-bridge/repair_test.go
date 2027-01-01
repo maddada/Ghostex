@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/netip"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -50,6 +52,9 @@ func TestEngineFieldsAreThere(t *testing.T) {
 	}
 	if !client.SessionSince(before) {
 		t.Fatal("the session ping was answered in the old session")
+	}
+	if heard := client.RelayHeard(); heard.IsZero() || time.Since(heard) > 20*time.Second {
+		t.Fatalf("the relay was last heard at %v", heard)
 	}
 }
 
@@ -188,6 +193,18 @@ func TestRestartedHelperIsReachedOverTheSameTunnel(t *testing.T) {
 	echo(t, dialEcho(t, mustStart(t, l, "helper")), 10*time.Second)
 	if currentForward(t, "helper") != before {
 		t.Fatal("the tunnel was replaced")
+	}
+}
+
+func TestRestartedHelperNeedsNoNewRelayConnection(t *testing.T) {
+	l := newLab(t, 942)
+	usePhoneKey(t)
+	d, _ := countedTunnel(t, l, "kept")
+	l.restartServer()
+	time.Sleep(1200 * time.Millisecond)
+	echo(t, dialEcho(t, mustStart(t, l, "kept")), 10*time.Second)
+	if n := d.relinks.Load(); n != 0 {
+		t.Fatalf("the relay connection was made again %d times", n)
 	}
 }
 
@@ -666,6 +683,241 @@ func TestTunnelThatStillBringsDataIsNotDead(t *testing.T) {
 	f.forgetAnswer()
 	if got := readCheck(t, "slow"); got.Alive || d.relinks.Load() == 0 {
 		t.Fatalf("a silent tunnel counts as alive: %+v after %d repairs", got, d.relinks.Load())
+	}
+}
+
+// lateRelay is a tunnel whose relay connection only comes back while a check runs, and the computer's answer later still.
+type lateRelay struct {
+	deafTunnel
+	heard atomic.Pointer[time.Time]
+}
+
+func (r *lateRelay) RelayHeard() time.Time {
+	if heard := r.heard.Load(); heard != nil {
+		return *heard
+	}
+	return time.Time{}
+}
+
+func TestRelayThatJustCameBackIsNotDroppedAgain(t *testing.T) {
+	var r *lateRelay
+	before := newTunnel
+	newTunnel = func(id, token string, k key.NodePrivate) tunnel {
+		r = &lateRelay{deafTunnel: deafTunnel{tunnel: before(id, token, k)}}
+		return r
+	}
+	t.Cleanup(func() { newTunnel = before })
+	l := newLab(t, 937)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "late"))
+	defer c.Close()
+	echo(t, c, 10*time.Second)
+	f := currentForward(t, "late")
+	keepRelayAway(t, true)
+	limit := repairLimit(f.roundTrip())
+	f.forgetAnswer()
+	f.relinkedAt = time.Now().Add(-5 * time.Second)
+	r.deaf.Store(true)
+	time.AfterFunc(limit*8/10, func() { now := time.Now(); r.heard.Store(&now) })
+	time.AfterFunc(limit*12/10, func() { r.deaf.Store(false) })
+	if got := readCheck(t, "late"); !got.Alive {
+		t.Fatalf("the tunnel counts as dead: %+v", got)
+	}
+	if n := r.relinks.Load(); n != 0 {
+		t.Fatalf("the relay connection that had just come back was made again %d times", n)
+	}
+}
+
+// keepRelayAway keeps every relay out of reach of the knocks until the test calls the function it returns; lost says what
+// the knocks report then.
+func keepRelayAway(t *testing.T, lost bool) (back func()) {
+	t.Helper()
+	before, reached := knockRelay, make(chan struct{})
+	knockRelay = func(ctx context.Context, _ []string, knocks chan<- knocked) {
+		k := knocked{lost: lost}
+		select {
+		case <-reached:
+			k = knocked{}
+		default:
+		}
+		select {
+		case <-ctx.Done():
+		case <-reached:
+			knocks <- k
+		}
+	}
+	t.Cleanup(func() { StopAll(); knockRelay = before })
+	return sync.OnceFunc(func() { close(reached) })
+}
+
+// countedTunnel starts machine id's tunnel with an open connection through it, and counts its repairs.
+func countedTunnel(t *testing.T, l *lab, id string) (*deafTunnel, *forward) {
+	t.Helper()
+	var d *deafTunnel
+	before := newTunnel
+	newTunnel = func(id, token string, k key.NodePrivate) tunnel {
+		d = &deafTunnel{tunnel: before(id, token, k)}
+		return d
+	}
+	t.Cleanup(func() { newTunnel = before })
+	c := dialEcho(t, mustStart(t, l, id))
+	t.Cleanup(func() { c.Close() })
+	echo(t, c, 10*time.Second)
+	f := currentForward(t, id)
+	f.forgetAnswer()
+	return d, f
+}
+
+func TestStalledRelayConnectionIsKept(t *testing.T) {
+	l := newLab(t, 938)
+	usePhoneKey(t)
+	d, f := countedTunnel(t, l, "stall")
+	back := keepRelayAway(t, false)
+	l.link.hold(true)
+	time.AfterFunc(quickCheckLimit(f.roundTrip())+500*time.Millisecond, func() { l.link.hold(false); back() })
+	if got := readCheck(t, "stall"); !got.Alive || got.Repaired || d.relinks.Load() != 0 {
+		t.Fatalf("after a stall: %+v, %d repairs", got, d.relinks.Load())
+	}
+}
+
+func TestDeadRelayConnectionIsMadeAgainOnceTheRelayIsBack(t *testing.T) {
+	l := newLab(t, 939)
+	usePhoneKey(t)
+	d, f := countedTunnel(t, l, "gone")
+	back := keepRelayAway(t, true)
+	l.link.cut()
+	checked := make(chan tunnelCheck, 1)
+	go func() { checked <- readCheck(t, "gone") }()
+	time.Sleep(quickCheckLimit(f.roundTrip()) + 500*time.Millisecond)
+	if n := d.relinks.Load(); n != 0 {
+		t.Fatalf("repaired %d times without a relay", n)
+	}
+	start := time.Now()
+	back()
+	got := <-checked
+	if took := time.Since(start); !got.Alive || d.relinks.Load() != 1 || took > time.Second {
+		t.Fatalf("%+v after %v and %d repairs", got, took, d.relinks.Load())
+	}
+}
+
+func TestRepairIsMadeAgainOnceTheRelayIsBack(t *testing.T) {
+	l := newLab(t, 940)
+	usePhoneKey(t)
+	d, f := countedTunnel(t, l, "again")
+	back := keepRelayAway(t, true)
+	l.link.hold(true)
+	checked := make(chan error, 1)
+	go func() {
+		_, err := f.check(f.ctx, true, 1)
+		checked <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	if n := d.relinks.Load(); n != 1 {
+		t.Fatalf("repaired %d times", n)
+	}
+	// The repair's own connection never gets through, as after a lost packet.
+	l.link.cut()
+	l.link.hold(false)
+	start := time.Now()
+	back()
+	err := <-checked
+	if took := time.Since(start); err != nil || d.relinks.Load() != 2 || took > time.Second {
+		t.Fatalf("%v after %v and %d repairs", err, took, d.relinks.Load())
+	}
+}
+
+func TestKnockTellsAStallFromALoss(t *testing.T) {
+	const trip, gap = 150 * time.Millisecond, 1500 * time.Millisecond
+	for _, c := range []struct {
+		name string
+		gap  time.Duration
+		held bool
+		want knocked
+	}{
+		{"always there", 0, false, knocked{}},
+		{"a loss", gap, false, knocked{lost: true}},
+		{"a stall", gap, true, knocked{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			back := time.Now().Add(c.gap)
+			dial := func(ctx context.Context, address string) error {
+				if address == "unreachable" {
+					return errors.New("no route")
+				}
+				ctx, cancel := context.WithTimeout(ctx, knockWait)
+				defer cancel()
+				answer := time.After(trip)
+				if gone := time.Until(back); gone > 0 {
+					answer = nil
+					if c.held {
+						answer = time.After(gone + trip)
+					}
+				}
+				select {
+				case <-answer:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			knocks := make(chan knocked, 1)
+			knock(ctx, []string{"relay", "unreachable"}, knocks, dial)
+			select {
+			case got := <-knocks:
+				if got != c.want {
+					t.Fatalf("%+v instead of %+v", got, c.want)
+				}
+			default:
+				t.Fatal("it gave up")
+			}
+			if took := time.Since(back); took > trip+2*knockEvery+knockLook+100*time.Millisecond {
+				t.Fatalf("noticed %v after the relay was back", took)
+			}
+		})
+	}
+}
+
+func TestAnswerAfterAGapIsNoRoundTrip(t *testing.T) {
+	f := &forward{}
+	for _, step := range []struct{ took, want time.Duration }{
+		{time.Second, time.Second},
+		{200 * time.Millisecond, 200 * time.Millisecond},
+		{6 * time.Second, 400 * time.Millisecond},
+		{500 * time.Millisecond, 500 * time.Millisecond},
+	} {
+		f.noteRoundTrip(step.took)
+		if got := f.roundTrip(); got != step.want {
+			t.Fatalf("after an answer that took %v the round trip is %v", step.took, got)
+		}
+		if !f.justAnswered() {
+			t.Fatal("the answer does not count")
+		}
+	}
+}
+
+func TestRelayAddressesAreTheKnownNumbers(t *testing.T) {
+	l := newLab(t, 941)
+	info, err := tailcat.ParseAddr(tailcat.Addr(l.address))
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := info.Region[0].Nodes[0]
+	want := net.JoinHostPort("127.0.0.1", strconv.Itoa(node.DERPPort))
+	if got := relayAddresses(l.address); len(got) != 1 || got[0] != want {
+		t.Fatalf("%v instead of %s", got, want)
+	}
+	node.IPv4, node.IPv6, node.HostName = "", "", "relay.example"
+	named := string(info.Addr())
+	if got := relayAddresses(named); len(got) != 1 || got[0] != net.JoinHostPort("relay.example", strconv.Itoa(node.DERPPort)) {
+		t.Fatalf("by name: %v", got)
+	}
+	keepRelay("relay.example", relayIPs{V4: "192.0.2.7"})
+	t.Cleanup(func() { keepRelay("relay.example", relayIPs{}) })
+	if got := relayAddresses(named); len(got) != 1 || got[0] != net.JoinHostPort("192.0.2.7", strconv.Itoa(node.DERPPort)) {
+		t.Fatalf("with its last number: %v", got)
 	}
 }
 

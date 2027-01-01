@@ -109,6 +109,25 @@ func (t clientTunnel) Relink() bool {
 	return true
 }
 
+// RelayHeard is when the relay last sent something, which says nothing about the computer behind it. The library notes the
+// first message of a new relay connection at once, and later ones at most every five seconds.
+func (t clientTunnel) RelayHeard() time.Time {
+	sys := t.system()
+	info, err := tailcat.ParseAddr(t.Server)
+	if sys == nil || err != nil {
+		return time.Time{}
+	}
+	region := info.RegionID
+	if len(info.Region) > 0 && info.Region[0] != nil {
+		region = info.Region[0].RegionID
+	}
+	health, ok := sys.HealthTracker.GetOK()
+	if !ok {
+		return time.Time{}
+	}
+	return health.GetDERPRegionReceivedTime(region)
+}
+
 // NoteNetwork makes the library read the phone's interfaces again.
 func (t clientTunnel) NoteNetwork() {
 	if sys := t.system(); sys != nil {

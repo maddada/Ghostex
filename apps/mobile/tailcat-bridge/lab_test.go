@@ -294,6 +294,27 @@ func (l *pausableLink) hold(on bool) {
 	}
 }
 
+// stallNetwork holds back every packet of this network for a while and delivers them all at its end, as a phone's radio
+// does. It needs the delay on the loopback device (LAB_DELAY=50ms says how long), and stalls everything in the process.
+func stallNetwork(lasts time.Duration) {
+	delay, err := time.ParseDuration(os.Getenv("LAB_DELAY"))
+	if err != nil {
+		panic(err)
+	}
+	set := func(d time.Duration) {
+		if said, err := exec.Command("tc", "qdisc", "change", "dev", "lo", "root", "netem", "delay", fmt.Sprintf("%dus", d.Microseconds()), "limit", "20000").CombinedOutput(); err != nil {
+			panic(fmt.Sprintf("tc: %v: %s", err, said))
+		}
+	}
+	for end := time.Now().Add(lasts); ; time.Sleep(10 * time.Millisecond) {
+		left := time.Until(end)
+		set(max(left, 0) + delay)
+		if left <= 0 {
+			return
+		}
+	}
+}
+
 // lose drops every packet to and from the link's port. Who sent one learns nothing and sends it again in its own time.
 func (l *pausableLink) lose(on bool) {
 	table := fmt.Sprintf("inet lab%d", l.port())

@@ -83,6 +83,7 @@ type tunnel interface {
 	SessionPing(ctx context.Context) error
 	SessionSince(start time.Time) bool
 	Relink() bool
+	RelayHeard() time.Time
 	RenewSession()
 	SetOnline(online bool)
 	NoteNetwork()
@@ -131,6 +132,10 @@ type forward struct {
 	// checking is the check of this tunnel that runs now (repair.go).
 	checkMu  sync.Mutex
 	checking *checkRun
+	// relinkedAt is when a check last made the links again. Only the check that runs touches it.
+	relinkedAt time.Time
+	// relayAway is whether the last check ended with the relay out of reach. Only the check that runs touches it.
+	relayAway bool
 
 	// lastDialErr is the most recent per-connection dial failure, cleared on the
 	// next successful dial. It has its own mutex so a dial never waits behind a
@@ -171,9 +176,14 @@ func (f *forward) currentPath() linkPath {
 	return f.path
 }
 
+// noteRoundTrip keeps an answer through the tunnel that took d. One that came after a gap in the network says little
+// about the link, and the waits that go by the round trip would all grow with it, so it grows in steps.
 func (f *forward) noteRoundTrip(d time.Duration) {
 	f.errMu.Lock()
 	defer f.errMu.Unlock()
+	if f.rtt > 0 {
+		d = min(d, max(2*f.rtt, 200*time.Millisecond))
+	}
 	f.rtt = d
 	f.answeredAt = time.Now()
 }

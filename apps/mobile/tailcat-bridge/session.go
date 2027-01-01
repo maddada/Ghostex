@@ -51,6 +51,9 @@ func (f *forward) awaitSession() {
 //
 // CDXC:RemotePairing 2026-12-31 WHY:
 // WireGuard drops a request that arrives within 20 ms of the one before, and asks again by itself only after 5 s. A relay link that stalled for a moment delivers two requests at once, so the first connection through a new tunnel could wait those 5 s.
+//
+// CDXC:RemotePairing 2027-01-01 WHY:
+// That the library agreed on a session does not prove it. When a request is taken back in the instant its answer is being worked out, the library keeps a session whose answers it cannot assign any more, and notices only after 15 s. So a session counts once something came through it, and is asked for again otherwise.
 func (f *forward) renewSession() {
 	ctx, cancel := context.WithTimeout(f.ctx, dialTimeout)
 	defer cancel()
@@ -73,8 +76,18 @@ func (f *forward) renewSession() {
 			return
 		case <-time.After(wait):
 		}
+		if !f.client.SessionSince(asked) {
+			continue
+		}
 		// The ping can wait behind other data in a session that is there.
-		if f.client.SessionSince(asked) {
+		select {
+		case <-answered:
+			return
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		if f.heardSince(asked) {
 			return
 		}
 	}

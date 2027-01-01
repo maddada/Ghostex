@@ -3,6 +3,8 @@ package tailcatbridge
 import (
 	"fmt"
 	"net"
+	"os"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -99,20 +101,34 @@ func TestLabOpenStreamOverDeadRelayLink(t *testing.T) {
 
 // An SSH connection is open, nothing comes from the computer for a while, and the app dials beside it after a second:
 // how long after the network is back until either of the two connections answers.
+//
+// The library tries the relay every 1.5 s, so a silence of one exact length always ends at the same point between two
+// tries. LAB_SHIFT=<ms> makes every silence that much longer; runs with different ones show all points.
 func TestLabSilence(t *testing.T) {
 	usePhoneKey(t)
+	shift, _ := time.ParseDuration(os.Getenv("LAB_SHIFT") + "ms")
+	lengths := []int{3, 5, 8, 10, 12, 14, 17, 20}
+	// LAB_STALLS=<seconds> stalls the whole network instead, for a single length.
+	stalls, _ := strconv.Atoi(os.Getenv("LAB_STALLS"))
+	if stalls > 0 {
+		lengths = []int{stalls}
+	}
 	rtt := loopbackRTT(t)
 	var all sync.WaitGroup
-	for i, seconds := range []int{3, 5, 8, 10, 12, 14, 17, 20} {
-		l, id, lasts := newLab(t, int64(940+i)), fmt.Sprintf("silence%d", i), time.Duration(seconds)*time.Second
+	for i, seconds := range lengths {
+		l, id, lasts := newLab(t, int64(940+i)), fmt.Sprintf("silence%d", i), time.Duration(seconds)*time.Second+shift
 		c := dialEcho(t, mustStart(t, l, id))
 		echo(t, c, 10*time.Second)
 		all.Add(1)
 		go func() {
 			defer all.Done()
-			l.link.hold(true)
 			back := time.Now().Add(lasts)
-			time.AfterFunc(lasts, func() { l.link.hold(false) })
+			if stalls > 0 {
+				go stallNetwork(lasts)
+			} else {
+				l.link.hold(true)
+				time.AfterFunc(lasts, func() { l.link.hold(false) })
+			}
 			works := make(chan string, 2)
 			ask := func(c net.Conn, who string) {
 				_ = c.SetDeadline(back.Add(20 * time.Second))
