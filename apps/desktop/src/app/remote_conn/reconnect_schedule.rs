@@ -125,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn knocking_makes_no_full_try_later() {
+    fn after_the_first_tries_knocking_makes_no_full_try_later() {
         for answers_knocks in [false, true] {
             assert_eq!(wait(3, MINUTE, 0, answers_knocks), 15);
             assert_eq!(wait(9, 9 * MINUTE, 8, answers_knocks), 7);

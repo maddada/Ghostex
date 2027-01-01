@@ -150,6 +150,25 @@ impl RemoteReconnectLadder {
         current
     }
 
+    /// `remote_reconnect_admit`.
+    fn admit(&mut self, machine_id: &str, automatic: bool) -> bool {
+        if !automatic {
+            self.reset(machine_id);
+        } else if self.in_flight.contains(machine_id) {
+            return false;
+        }
+        self.timers.remove(machine_id);
+        self.in_flight.insert(machine_id.to_string());
+        self.attempt_started
+            .insert(machine_id.to_string(), Instant::now());
+        if automatic {
+            self.runs_to_its_end.remove(machine_id);
+        } else {
+            self.runs_to_its_end.insert(machine_id.to_string());
+        }
+        true
+    }
+
     /// The running attempt found something to install or update.
     pub(crate) fn note_installing(&mut self, machine_id: &str) {
         self.runs_to_its_end.insert(machine_id.to_string());
@@ -390,7 +409,8 @@ impl GhostexGpuiApp {
         self.remote_reconnect_start(machine_id, true, cx);
     }
 
-    /// Knocks once on a machine that has just connected, to know whether that finds it later.
+    /// Knocks once on a machine that has just connected, to know whether that finds it later: the
+    /// way to it may be another one than last time.
     pub(crate) fn remote_reconnect_learn_door(
         &mut self,
         machine_id: &str,
@@ -399,25 +419,22 @@ impl GhostexGpuiApp {
         let Some(door) = door_of(machine_id) else {
             return;
         };
-        if self
-            .gx_store
-            .remote_reconnect
-            .answering_doors
-            .get(machine_id)
-            == Some(&door)
-        {
-            return;
-        }
         let machine_id = machine_id.to_string();
         cx.spawn(async move |this, cx| {
-            if knock(door.clone()).await {
-                let _ = this.update(cx, |this, _| {
-                    this.gx_store
-                        .remote_reconnect
-                        .answering_doors
-                        .insert(machine_id, door);
-                });
-            }
+            let answered = knock(door.clone()).await;
+            let _ = this.update(cx, |this, _| {
+                // One that is gone again by now says nothing about the way to it.
+                let connected = this
+                    .remote_gxserver_connections
+                    .get(&machine_id)
+                    .is_some_and(|connection| !connection.silent);
+                let doors = &mut this.gx_store.remote_reconnect.answering_doors;
+                if answered {
+                    doors.insert(machine_id, door);
+                } else if connected && doors.get(&machine_id) == Some(&door) {
+                    doors.remove(&machine_id);
+                }
+            });
         })
         .detach();
     }
@@ -483,23 +500,7 @@ impl GhostexGpuiApp {
     /// automatic one is dropped while another attempt for the machine is still running. Returns
     /// whether the attempt may go ahead.
     pub(crate) fn remote_reconnect_admit(&mut self, machine_id: &str, automatic: bool) -> bool {
-        let ladder = &mut self.gx_store.remote_reconnect;
-        if !automatic {
-            ladder.reset(machine_id);
-        } else if ladder.in_flight.contains(machine_id) {
-            return false;
-        }
-        ladder.timers.remove(machine_id);
-        ladder.in_flight.insert(machine_id.to_string());
-        ladder
-            .attempt_started
-            .insert(machine_id.to_string(), Instant::now());
-        if automatic {
-            ladder.runs_to_its_end.remove(machine_id);
-        } else {
-            ladder.runs_to_its_end.insert(machine_id.to_string());
-        }
-        true
+        self.gx_store.remote_reconnect.admit(machine_id, automatic)
     }
 
     /// Every status transition of a machine, from the status funnel.
@@ -619,5 +620,61 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ladder whose attempt for "mac" has run for three seconds.
+    fn ladder_with_an_attempt(automatic: bool) -> RemoteReconnectLadder {
+        let mut ladder = RemoteReconnectLadder::default();
+        assert!(ladder.admit("mac", automatic));
+        began(&mut ladder, Duration::from_secs(3));
+        ladder
+    }
+
+    fn began(ladder: &mut RemoteReconnectLadder, ago: Duration) {
+        let started = Instant::now().checked_sub(ago).expect("a while ago");
+        ladder.attempt_started.insert("mac".into(), started);
+    }
+
+    #[test]
+    fn only_an_automatic_attempt_is_started_again_after_a_change() {
+        assert!(ladder_with_an_attempt(true).is_stuck_after_a_change("mac"));
+        assert!(!ladder_with_an_attempt(false).is_stuck_after_a_change("mac"));
+        // One that has just begun asks at the new address already.
+        let mut ladder = RemoteReconnectLadder::default();
+        assert!(ladder.admit("mac", true));
+        assert!(!ladder.is_stuck_after_a_change("mac"));
+        assert!(!ladder.admit("mac", true));
+    }
+
+    #[test]
+    fn an_attempt_that_installs_runs_to_its_end() {
+        let mut ladder = ladder_with_an_attempt(true);
+        ladder.note_installing("mac");
+        assert!(!ladder.is_stuck_after_a_change("mac"));
+        // The next one is an ordinary one again.
+        ladder.reset("mac");
+        assert!(ladder.admit("mac", true));
+        began(&mut ladder, Duration::from_secs(3));
+        assert!(ladder.is_stuck_after_a_change("mac"));
+    }
+
+    #[test]
+    fn a_network_that_comes_and_goes_lets_an_attempt_finish() {
+        let mut ladder = ladder_with_an_attempt(true);
+        ladder.started_again.insert("mac".into(), Instant::now());
+        ladder.reset("mac");
+        assert!(ladder.admit("mac", true));
+        began(&mut ladder, Duration::from_secs(3));
+        assert!(!ladder.is_stuck_after_a_change("mac"));
+        let before = Instant::now().checked_sub(STARTED_AGAIN_AT_MOST_EVERY);
+        ladder
+            .started_again
+            .insert("mac".into(), before.expect("a while ago"));
+        assert!(ladder.is_stuck_after_a_change("mac"));
     }
 }

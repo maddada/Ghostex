@@ -18,6 +18,8 @@ use crate::app::helpers::remote::tunnel_and_auth::gpui_try_reserve_remote_tunnel
 
 /// The replaced tunnel's ssh has just been ended, and lets go of its port in a moment.
 const FREE_WITHIN: Duration = Duration::from_secs(3);
+/// How often a port is asked for that something else has by then.
+const ASKED_FOR_EVERY: Duration = Duration::from_secs(1);
 const CONNECTIONS_AT_ONCE: usize = 64;
 
 /// The ports of a computer's earlier tunnels, which lead to the one it has now. They end, with
@@ -80,7 +82,9 @@ async fn serve(from: u16, to: u16) {
             None if started.elapsed() < FREE_WITHIN => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            None => return,
+            // Another window's port of the same computer may have it, which lets go of it when
+            // that window is closed.
+            None => tokio::time::sleep(ASKED_FOR_EVERY).await,
         }
     };
     let mut going = JoinSet::new();
@@ -155,13 +159,21 @@ mod tests {
     fn earlier_ports_lead_to_the_tunnel_there_is_now() {
         let (tunnel, another_windows) = (answers("tunnel"), answers("another window"));
         let earlier = [free_port(), free_port(), free_port()];
+        // One that another window's tunnel is about to open.
+        let about_to_open = free_port();
+        let reserved = gpui_try_reserve_remote_tunnel_port(about_to_open).expect("a free port");
         let mut from = earlier.to_vec();
-        from.push(another_windows);
+        from.extend([another_windows, about_to_open]);
         let kept = GpuiRemoteKeptPorts::lead(from, tunnel).expect("there are earlier ones");
         for port in earlier {
             assert_eq!(says(port).as_deref(), Some("tunnel hi"));
         }
         assert_eq!(says(another_windows).as_deref(), Some("another window hi"));
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, about_to_open)).is_ok());
+        // One that comes free later leads to the tunnel then.
+        std::thread::sleep(FREE_WITHIN);
+        drop(reserved);
+        assert_eq!(says(about_to_open).as_deref(), Some("tunnel hi"));
         drop(kept);
         let started = Instant::now();
         while TcpListener::bind((Ipv4Addr::LOCALHOST, earlier[0])).is_err() {

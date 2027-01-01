@@ -198,7 +198,7 @@ impl GhostexGpuiApp {
                         }
                         let connecting =
                             matches!(progress.state, GpuiRemoteGxserverConnectState::Connecting);
-                        if !connecting {
+                        if progress.installs {
                             this.gx_store
                                 .remote_reconnect
                                 .note_installing(progress_remote_machine_id.as_str());
