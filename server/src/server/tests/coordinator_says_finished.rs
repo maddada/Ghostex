@@ -603,6 +603,59 @@ async fn only_a_question_about_the_stuck_worker_replaces_its_alert() {
     }
 }
 
+/// A failed run leaves an open item and needs one alert even with worker notifications off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_worker_holds_finished_until_its_item_is_closed() {
+    let shop = Shop::new();
+    shop.item("moving", json!([]));
+    shop.activity(&shop.worker, "working");
+    assert!(!shop.turn(REPORT));
+    shop.activity(&shop.worker, "idle");
+
+    let db = open_gxserver_database(&shop.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, shop.state.metadata.server_id.as_str());
+    crate::accounts::api_errors::announce_failed_turn(
+        &shop.state,
+        &repository,
+        &shop.project,
+        &shop.worker,
+    )
+    .expect("failed run");
+
+    assert!(!shop.turn(REPORT));
+    tell(&shop);
+    assert_eq!(rows(&shop, "needsInput"), (1, 1));
+    assert!(!shop.turn(MINE));
+    tell(&shop);
+    assert_eq!(rows(&shop, "needsInput").1, 1);
+
+    shop.sql(
+        "UPDATE coordinator_work_items SET status = 'finished', finishedAt = ?1",
+        [crate::presentation::now_iso()],
+    );
+    assert!(shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unassigned_failed_worker_can_be_resolved() {
+    let shop = Shop::new();
+    let db = open_gxserver_database(&shop.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, shop.state.metadata.server_id.as_str());
+    crate::accounts::api_errors::announce_failed_turn(
+        &shop.state,
+        &repository,
+        &shop.project,
+        &shop.worker,
+    )
+    .expect("failed run");
+    assert!(!shop.turn(REPORT));
+    crate::coordinators::set_thread_resolved(&db, &shop.project, &shop.worker, true)
+        .expect("resolved");
+    assert!(shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
+}
+
 /// Ghostex's restarts gave up on the worker: that has alerted by itself.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_that_could_not_restart_adds_no_second_alert() {

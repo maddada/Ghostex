@@ -228,7 +228,9 @@ pub fn classify_thread_session(
     if working {
         return ThreadState::Working;
     }
-    if thread_prompt(session).is_some() {
+    if thread_prompt(session).is_some()
+        || crate::accounts::api_errors::failed_turn_since(session).is_some()
+    {
         return ThreadState::Waiting;
     }
     // A Stop hook's attention is a finished turn; any other attention (a permission, a bell, an
@@ -428,7 +430,8 @@ pub fn thread_needs_user_approval(session: &Value) -> bool {
     if session_usage_limit_info(session, None, false).is_some() {
         return false;
     }
-    !crate::session_approval::session_has_question(session)
+    crate::accounts::api_errors::failed_turn_since(session).is_none()
+        && !crate::session_approval::session_has_question(session)
 }
 
 /// Structured wait classification for a thread row, reading cached screen notices/prompts,
@@ -578,6 +581,15 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
     }
     if let Some(limit) = session_usage_limit_info(session, None, false) {
         return Some(limit);
+    }
+    if crate::accounts::api_errors::failed_turn_since(session).is_some() {
+        return Some(ThreadWaitInfo {
+            kind: ThreadWaitKind::Other,
+            summary: "It stopped on an error.".to_string(),
+            resets_at: None,
+            auto_recover: false,
+            needs_user: false,
+        });
     }
     let approval = thread_needs_user_approval(session);
     Some(ThreadWaitInfo {
@@ -1436,7 +1448,14 @@ pub fn waiting_prompt(session: &Value) -> Option<ThreadPrompt> {
                 key: format!("prompt:{}", prompt.key),
                 summary: prompt.summary,
             })
-            .or(screen.map(|wait| wait.prompt)),
+            .or(screen.map(|wait| wait.prompt))
+            .or_else(|| {
+                let since = crate::accounts::api_errors::failed_turn_since(session)?;
+                Some(ThreadPrompt {
+                    key: format!("failed:{since}"),
+                    summary: "It stopped on an error.".to_string(),
+                })
+            }),
     }
 }
 

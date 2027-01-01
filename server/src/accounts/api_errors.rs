@@ -557,6 +557,21 @@ fn owed(recovery: &Value) -> bool {
 
 /// CDXC:Notifications 2026-10-31 WHY:
 /// A connection or server error the quick tries get past is not worth a notification, so an error episode gets one failed row, at the first of: the fifth quick try failed (the slow schedule takes over, the moment the orchestrator's report changes too), recovery gave up on it (`needsAttention`: retries turned off mid-way, a disabled account with no replacement, no saved conversation, a queued message to review, a send that failed, a restart during a try), recovery will not retry an error that waits or stands (`announce_episode`: switched off, retries after temporary errors off, never started), or an agent's hook reported the failed run (server/src/notification_feed/failure.rs). Only error triggers count (`is_error_trigger`); sending the fifth try is not a failure, a try the screen turned away gives its count back, and Stop retrying never notifies.
+/// When Ghostex recorded an error that still blocks this run.
+pub(crate) fn failed_turn_since(session: &Value) -> Option<&str> {
+    let runtime = &session["runtimeSettings"];
+    if runtime["accountRecoverySuppressed"] == true {
+        return None;
+    }
+    let since = runtime["accountRecovery"][FAILURE_NOTIFIED_AT].as_str()?;
+    let started = crate::session_status::working_started_ms(runtime.get("agentActivity"));
+    let failed = crate::session_status::parse_iso_ms(since);
+    (!started
+        .zip(failed)
+        .is_some_and(|(started, failed)| started > failed))
+    .then_some(since)
+}
+
 /// The row and the marker are stored in one transaction (`store_failure_notice`), so a dismissed row, a pruned feed or a gxserver restart cannot announce the episode again, and neither can a row stored without its marker. A row that could not be stored leaves the marker `null` with the episode's trigger and status kept, and the episode's next save or the next recovery pass (`settle_failure_notice`, ahead of everything that skips a session) stores it.
 /// The marker stays across everything that is the same episode: wait metadata, an attempt-zero wait rebuilt for an error a hook already announced, Retry now, an automatic continuation, an account switch Ghostex makes by itself and the continuation after it (`switch_recovery`), settings saves, recovery switched off. It goes where the episode ends: a new failure after a try the API answered, a minute of progress, a new run the user starts from the composer (`recovery::user_action`) or in the agent's terminal (`end_failure_episode`), an account the user picks, Stop retrying. A network that stays down and a screen that keeps holding the tries back are waits, not ends: recovery reports neither, so neither notifies.
 /// SEE-ALSO: `save`, `collect` and `plan_session` in recovery.rs, `sessionPolicy`, `select` in endpoint.rs and `state_value` in endpoint_state.rs, restart.rs, continuation.rs, wake_account.rs, server/src/notification_feed/failure.rs.

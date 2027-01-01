@@ -29,9 +29,6 @@ fn event_of(worker: &RemoteThreadKey) -> String {
 pub(super) fn look_after_turn_end(state: &AppState, session: &Value) {
     let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let coordinator: SessionKey = (text("projectId").to_string(), text("sessionId").to_string());
-    if !crate::coordinators::anything_is_stuck() {
-        return;
-    }
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
@@ -93,10 +90,14 @@ pub(crate) fn tell_of_stuck_workers(state: &AppState, coordinator: &SessionKey) 
                 kind: NOTIFICATION_FEED_KIND_NEEDS_INPUT,
                 title: title.clone(),
                 subtitle: subtitle.clone(),
-                body: bounded_notification_body(&format!(
-                    "Worker not moving: {}. The coordinator could not get it going again.",
-                    worker.title
-                )),
+                body: bounded_notification_body(&if worker.failed {
+                    format!("Worker stopped: {}. It ended with an error.", worker.title)
+                } else {
+                    format!(
+                        "Worker not moving: {}. The coordinator could not get it going again.",
+                        worker.title
+                    )
+                }),
                 agent_name: notification_agent_icon(&session),
                 attention_event_id: Some(event_of(&worker.key)),
             },
