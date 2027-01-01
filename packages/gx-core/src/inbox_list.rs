@@ -73,12 +73,27 @@ pub(crate) fn suggestion_order(row: &Value) -> (u8, std::cmp::Reverse<i64>) {
     )
 }
 
-/// Secret requests lead what is urgent, the oldest of them first, whichever project they are from
-/// (CDXC:Secrets 2026-12-25 in gx-chat-core `extras/secret_requests.rs`); the rest keeps its order.
-pub(crate) fn secrets_first(row: &Value) -> (bool, i64) {
-    let secret = row["kind"] == "secret";
-    let at = row["at"].as_i64().filter(|_| secret);
-    (!secret, at.unwrap_or(0))
+/// A ping's place among the others, in a project and in Urgent over all of them: the newest first
+/// (CDXC:Inbox 2027-01-01 in gx-chat-core `extras/work_cards/dock.rs`). Secret requests still lead
+/// (CDXC:Secrets 2026-12-25 there in `extras/secret_requests.rs`), then the other notices:
+/// what gxserver itself is asked for, and a chat's or thread's approval, sign-in or usage limit
+/// (CDXC:Inbox 2026-12-26 there in `extras/notice_rows.rs`), the newest first in both. An
+/// approval that names no time waits now, so it is the newest.
+pub fn ping_order(row: &Value) -> (u8, std::cmp::Reverse<i64>) {
+    let rank = if row["kind"] == "secret" {
+        0
+    } else if row["approvalRequest"].is_object()
+        || row["kind"] == "approval"
+        || row["kind"] == "wait"
+    {
+        1
+    } else {
+        2
+    };
+    (
+        rank,
+        std::cmp::Reverse(row["at"].as_i64().unwrap_or(i64::MAX)),
+    )
 }
 
 impl InboxProject {
@@ -162,7 +177,8 @@ impl InboxList {
     }
 
     /// The rows an agent has stopped for, with their project, for the Urgent group on top of the
-    /// list. One thing in the whole Inbox needs no group.
+    /// list, the newest first whichever project it is from. One thing in the whole Inbox needs no
+    /// group.
     pub fn urgent(&self) -> Vec<(&InboxProject, &Value)> {
         if self.shown().map(InboxProject::open).sum::<usize>() < 2 {
             return Vec::new();
@@ -172,7 +188,7 @@ impl InboxList {
             .flat_map(|project| project.pings.iter().map(move |row| (project, row)))
             .filter(|(_, row)| row["urgent"] == true)
             .collect();
-        rows.sort_by_key(|(_, row)| secrets_first(row));
+        rows.sort_by_key(|(_, row)| ping_order(row));
         rows
     }
 
@@ -446,5 +462,42 @@ mod tests {
         assert_eq!(list.projects_label(), "0 of 1 projects");
         assert!(list.waits_unticked());
         assert!(joined(unticked, &["a"]).nothing_picked());
+    }
+
+    #[test]
+    fn urgent_is_newest_first_over_all_projects() {
+        let list = joined(
+            json!([
+                { "projectId": "a", "name": "a", "pings": [
+                    { "id": "secret-old", "kind": "secret", "urgent": true, "at": 10 },
+                    { "id": "a-new", "urgent": true, "at": 50 },
+                    { "id": "a-old", "urgent": true, "at": 20 },
+                    { "id": "approval-old", "kind": "approval", "urgent": true, "at": 12 },
+                ] },
+                { "projectId": "b", "name": "b", "pings": [
+                    { "id": "secret-new", "kind": "secret", "urgent": true, "at": 15 },
+                    { "id": "b-now", "kind": "approval", "urgent": true, "at": null },
+                    { "id": "b-newest", "urgent": true, "at": 60 },
+                    { "id": "b-middle", "urgent": true, "at": 30 },
+                ] },
+            ]),
+            &["a", "b"],
+        );
+        let ids: Vec<&str> = (list.urgent().iter())
+            .filter_map(|(_, row)| row["id"].as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "secret-new",
+                "secret-old",
+                "b-now",
+                "approval-old",
+                "b-newest",
+                "a-new",
+                "b-middle",
+                "a-old"
+            ]
+        );
     }
 }
