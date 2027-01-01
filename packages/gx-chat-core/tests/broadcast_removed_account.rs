@@ -13,7 +13,7 @@ fn drawn(broadcast: bool, title: &str, detail: &str, reason: &str) -> (Value, Va
         "kind": "loginExpired", "severity": "error", "source": "watchdog", "title": title, "detail": detail,
         "actions": [{"id": "useOwnLogin", "label": "Use this computer's login", "kind": "restartAgent"}],
     }));
-    state.session.queue_prompts = Some(vec![
+    *state.session.queue_prompts = Some(vec![
         json!({"id": "q1", "text": "Go on", "state": "queued", "waitReason": reason}),
     ]);
     let mut document = Document::default();
