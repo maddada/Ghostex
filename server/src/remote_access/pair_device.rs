@@ -1808,13 +1808,17 @@ fn finish_pairing(
     )?;
     // One an earlier entry got while this pairing was being saved.
     for own_key in &dropped_keys {
-        super::paired_devices::remove_tailcat_client_key(
+        let removed = super::paired_devices::remove_tailcat_client_key(
             context.paths,
             context.db,
             context.tailcat_runtime,
             own_key,
             Some(&pending.device_key.public_key),
-        )?;
+        );
+        // The phone is paired by now: it still gets its answer.
+        if let Err(error) = removed {
+            log_dropped_key_kept(context.logger, &device_id, &error);
+        }
     }
     for device in &replaced {
         super::paired_devices::forget_approver_key(context.security, device, &Principal::Anonymous);
@@ -2109,6 +2113,20 @@ fn log_replaced_pairing_kept(
         duration_ms: None,
         error: Some(format!("{error:#}")),
         details: Some(serde_json::json!({ "deviceId": device.id })),
+    });
+}
+
+/// The key of its own that an earlier entry had is still on the allow-list.
+fn log_dropped_key_kept(logger: &GxserverLogger, device_id: &str, error: &anyhow::Error) {
+    let _ = logger.log(GxserverLogInput {
+        level: LogLevel::Warn,
+        event: "remotePairing.droppedKeyKept".to_string(),
+        server_id: None,
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: Some(format!("{error:#}")),
+        details: Some(serde_json::json!({ "deviceId": device_id })),
     });
 }
 
