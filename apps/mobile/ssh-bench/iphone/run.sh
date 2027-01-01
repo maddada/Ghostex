@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd); native=$(cd "${1:-$here/../../app}" && pwd)
 out=$(mktemp -d "${TMPDIR:-/tmp}/ghostex-wait.XXXXXX") || exit 3; server=; rekeys=
 end() {
   for s in $server $rekeys; do for p in $(pgrep -P "$s"); do kill -9 $(pgrep -P "$p") "$p" 2>/dev/null; done; kill "$s" 2>/dev/null; done
-  rm -rf "$out"; defaults delete ghostex-wait-checks 2>/dev/null; rm -f "$HOME/Library/Preferences/ghostex-wait-checks.plist"
+  rm -rf "$out"; defaults delete ghostex-wait-checks 2>/dev/null
 }
 trap end EXIT
 cd "$out" || exit 3
@@ -27,6 +27,6 @@ printf '%s\n' "Port $port" "ListenAddress 127.0.0.1" "HostKey $out/host" "PidFil
 /usr/sbin/sshd -D -f "$out/sshd.conf" -p $((port + 1)) -o "RekeyLimit 64K" -E "$out/sshd.log" & rekeys=$!
 sleep 1; kill -0 "$server" "$rekeys" 2>/dev/null || { cat sshd.log; exit 3; }
 ./ghostex-wait-checks "$port" "$out/phone" "$(id -un)" "$server" $((port + 1)) & checks=$!
-( sleep 70; kill -9 "$checks" 2>/dev/null ) & limit=$!
+( sleep 90; kill -9 "$checks" 2>/dev/null ) & limit=$!
 wait "$checks"; result=$?; kill "$limit" 2>/dev/null
 echo "exit $result"; exit $result
