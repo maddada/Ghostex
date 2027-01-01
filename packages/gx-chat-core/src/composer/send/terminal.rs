@@ -44,6 +44,7 @@ pub fn handoff(
         resend: false,
         unsend: None,
         start_paused: false,
+        pairing: crate::session::computer::pairing(state),
     };
     // The head phase writes the unsubmitted record a handoff parks from.
     start_or_wait(state, context, submission)

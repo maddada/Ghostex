@@ -217,6 +217,8 @@ pub struct UnsentSend {
     /// This device keeps it for its computer: it goes by itself once that is there, and its row is
     /// drawn as a held one (`session/computer.rs`, `settle_kept`).
     pub waits: bool,
+    /// The pairing it was written for (`session/computer.rs`, `is_its_computer`).
+    pub pairing: Option<String>,
 }
 
 /// The `/`, `$` and `@` popup's own state.
@@ -335,6 +337,8 @@ pub struct Submission {
     pub unsend: Option<crate::composer::unsend::Ticket>,
     /// Queued directly as paused (Stash, Q3826): never held by the send gate or converted to Send.
     pub start_paused: bool,
+    /// The pairing it was written for (`session/computer.rs`, `is_its_computer`).
+    pub pairing: Option<String>,
 }
 
 /// A send waiting to go again after a failure time can fix.
