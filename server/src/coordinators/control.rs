@@ -224,11 +224,16 @@ impl Config {
         let (only, changed): (Vec<Kind>, Vec<Kind>) =
             before.into_iter().partition(|kind| kind.only);
         self.work = changed;
+        // A case named the coordinator's own computer `default`; empty was Everything else's.
         let computer = |own: &str| {
-            if own.is_empty() {
-                fallback.computer.clone()
+            let named = if own.is_empty() {
+                fallback.computer.as_str()
             } else {
-                own.to_string()
+                own
+            };
+            match named {
+                "default" => String::new(),
+                named => named.to_string(),
             }
         };
         for rule in &self.rules {
@@ -240,7 +245,7 @@ impl Config {
             });
             if known.is_some_and(|known| case_of(known) != *rule) {
                 kind.models = picks_of(rule);
-                kind.computer = rule.computer.clone();
+                kind.computer = computer(&rule.computer);
             }
             if self.work.iter().any(|other| other.id == kind.id) {
                 continue;
@@ -1865,6 +1870,7 @@ mod tests {
                 "rules": [
                     {"when": "Design", "agent": "claude", "model": "opus", "computer": "main"},
                     {"when": "Tests", "agent": "", "computer": ""},
+                    {"when": "Here", "agent": "claude", "computer": "default"},
                 ],
                 "fallback": {"agent": "codex", "computer": "auto"},
             },
@@ -1891,6 +1897,7 @@ mod tests {
             [
                 ("Design".to_string(), vec!["claude", "codex"], "main", true),
                 ("Tests".to_string(), vec![], "auto", true),
+                ("Here".to_string(), vec!["claude"], "", true),
                 ("large".to_string(), vec!["codex"], "auto", false),
                 ("hard".to_string(), vec!["codex"], "auto", false),
                 ("simple".to_string(), vec!["codex"], "auto", false),
