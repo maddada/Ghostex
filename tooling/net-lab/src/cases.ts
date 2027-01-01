@@ -374,6 +374,22 @@ function sendBlind(lab: Lab, phone: Phone, sent: string[]): void {
   phone.tell('send', { text });
 }
 
+/** The network is away for `ms`, and a message is sent 1 s into it. `known`: the phone is told; otherwise every packet is lost in silence. */
+const sentWhileAway = (title: string, ms: number, known: boolean): Case => ({
+  title,
+  route: 'tailscale',
+  async run(lab, phone, sent) {
+    await chatOpen(lab, phone);
+    const broken = known ? lab.noNetwork(phone, true, true) : lab.wifi(phone, false);
+    await Bun.sleep(1000);
+    const accepted = send(lab, phone, sent);
+    await Bun.sleep(Math.max(0, broken + ms - Date.now()));
+    if (known) lab.noNetwork(phone, false, false);
+    else lab.wifi(phone, true);
+    return { ...noticed(phone, broken), sendAccepted: await accepted };
+  },
+});
+
 /** The rows of a queued message, as the phone shows them now. */
 const queueRows = (phone: Phone, text: string): string[] =>
   (phone.reports.findLast((one) => one.event === 'queue.rows' && one.text === text)?.rows as string[] | undefined) ??
@@ -861,6 +877,35 @@ const cases: Record<string, Case> = {
       return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, sendAccepted: await send(lab, phone, sent) };
     },
   },
+  '4u': {
+    title: '400 kbit/s and 300 ms: back in front after 5 min on a new connection, a chat tapped 2.8 s later',
+    route: 'tailscale',
+    async run(lab, phone, sent) {
+      slowWay(lab);
+      const other = lab.computer.sessions[1]!;
+      phone.tell('watch', { title: lab.change().title });
+      phone.tell('start');
+      phone.tell('ahead', { chats: lab.computer.sessions });
+      await phone.event('list.fresh', LIMIT);
+      await Bun.sleep(1500);
+      await sleep(lab, phone, 300_000, true);
+      const answer = lab.marker('answer');
+      lab.computer.appendAnswer(other, `Something new: ${answer}`);
+      const told = Date.now();
+      phone.tell('active');
+      const { at: from } = await phone.event('app.resume', 10, told);
+      await Bun.sleep(Math.max(0, from + 2800 - Date.now()));
+      phone.tell('open', { chat: other, marker: answer });
+      const { at: tap } = await phone.event('chat.open', 10, from);
+      const [listFresh, chatSaved, chatFresh] = await Promise.all([
+        after(phone, 'list.fresh', from),
+        after(phone, 'chat.painted', tap),
+        after(phone, 'chat.live', tap),
+      ]);
+      const sendAccepted = await send(lab, phone, sent);
+      return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, sendAccepted };
+    },
+  },
   '5': {
     title: 'Wi-Fi to mobile data with a chat open, over Tailscale',
     route: 'tailscale',
@@ -1152,6 +1197,8 @@ const cases: Record<string, Case> = {
     await Bun.sleep(15_000);
     return lab.wifi(phone, true);
   }),
+  '6s': sentWhileAway('Wi-Fi carries nothing for 5 s, and a message is sent 1 s into it', 5000, false),
+  '6t': sentWhileAway('No network at all for 5 s, and a message is sent 1 s into it', 5000, true),
   '7': startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) =>
     lab.network.cable('home', { delay: 140.5, mbit: 100 })
   ),
