@@ -168,7 +168,6 @@ impl GhostexGpuiApp {
                         row,
                     ]
                 }))
-                .children(self.render_space_panel_here(&appearance, window, cx))
                 .children(self.render_space_suggestion_here(&appearance, cx))
                 // CDXC:Chief 2026-11-08 DECISION: User (Q1922): Main Hub shows in the Unified sidebar too, under its header, drawn as in the Project sidebar (native_sidebar/chief.rs); its block lines up with the Unified group headers' box.
                 .child(gap(super::selectors::SIDEBAR_TOP_LIST_GAP))
