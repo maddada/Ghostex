@@ -702,6 +702,11 @@ impl GhostexGpuiApp {
             return;
         }
         self.native_app_modal = None;
+        // An answer has taken the paste before this, so only a question closed by the system still
+        // has one, and that is a cancel.
+        if kind == GpuiAppModalKind::TerminalPasteConfirm {
+            self.drop_terminal_paste_question(cx);
+        }
         #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::Onboarding {
             self.put_message_box_after_setup(cx);
