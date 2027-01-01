@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Choose your eight chat shortcuts on the phone.** Open **Customize Menu** in Chat settings or under **••• > More** in a chat. Tap a tile, then choose a shortcut to replace it or swap places.
+
 ## 15.2.0 - 2027-01-01
 
 **Ghostex 15.2.0 is out.** See at a glance which chats are open in Flow, bring back a browser tab you closed, queue a message you just sent, and let coordinators and their workers use fewer tokens.
