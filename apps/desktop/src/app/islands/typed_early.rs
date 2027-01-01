@@ -292,7 +292,7 @@ impl GhostexGpuiApp {
 mod tests {
     use super::*;
 
-    fn key(early: &mut TypedEarly, key: &str) -> bool {
+    fn key(early: &mut TypedEarly, key: &'static str) -> bool {
         early.push(Input::Key {
             event: KeyDownEvent {
                 keystroke: gpui::Keystroke::parse(key).unwrap(),
