@@ -570,8 +570,13 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize, new: bool)
     } else {
         SubmissionMode::Send
     };
-    if let Some(id) = crate::composer::send::id_from_before(state, mode, &text).filter(|_| new) {
-        state.composer.unsend.waiting[at].id = id;
+    if new {
+        let failed = state.composer.failed_send.as_ref();
+        if let Some(id) = crate::composer::send::id_from_before(state, mode, &text) {
+            state.composer.unsend.waiting[at].id = id;
+        } else if failed.is_some_and(|failed| failed.text != text) {
+            state.composer.failed_send = None;
+        }
     }
     let id = state.composer.unsend.waiting[at].id.clone();
     let can_push = crate::composer::document::queue(state)
@@ -1939,7 +1944,13 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
             state, context, sent,
         ));
     }
+    let sent_again: Vec<String> = (stored.iter().filter(|kept| !kept.boxed))
+        .map(|kept| kept.id.clone())
+        .collect();
     for kept in stored {
+        if kept.boxed && sent_again.contains(&kept.id) {
+            continue;
+        }
         if kept.boxed {
             crate::session::computer::was_taken_back(state, context, &kept.id);
             if !masked(&state.composer.text).contains(&kept.text) {

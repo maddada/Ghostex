@@ -552,7 +552,12 @@ fn submission_send_request_id(
     // ids it would be two messages.
     let copied = crate::composer::unsend::leaves_a_copy(state);
     let retried = id_from_before(state, mode, text).filter(|_| !copied);
-    state.composer.failed_send = None;
+    // That one's Enter looked at the words that were back by then (`unsend.rs`, `keep_copy`). What
+    // came back since is for the next Enter.
+    let failed = state.composer.failed_send.as_ref();
+    if !copied || failed.map(|failed| &failed.send_request_id) == named.as_ref() {
+        state.composer.failed_send = None;
+    }
     // The id the chat box chose at Enter comes before one made here: the box sends its action
     // again under it when it cannot see the action taken (`composer/delivery.rs`).
     retried

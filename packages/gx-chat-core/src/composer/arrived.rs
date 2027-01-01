@@ -203,6 +203,14 @@ fn could_not_ask(state: &ChatState) -> Effect {
 
 /// Asks about every message that may have arrived, once its computer can be reached.
 fn ask_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let gone: Vec<String> = taken_back(state).map(str::to_string).collect();
+    // Sent again from the chat box, it is wanted, also by a chat that is opened again before the
+    // computer is there.
+    let (wanted, gone): (Vec<String>, Vec<String>) =
+        (gone.into_iter()).partition(|id| computer::goes_under(state, id));
+    for id in wanted {
+        forget(state, Some(&id));
+    }
     if !computer::reachable(state) {
         return Vec::new();
     }
@@ -211,16 +219,7 @@ fn ask_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         .filter(|unsent| unsent.uncertain)
         .filter_map(|unsent| unsent.send_request_id.clone())
         .collect();
-    let gone = state.composer.arrivals.asks.iter().filter(|ask| ask.gone);
-    let gone: Vec<String> = gone.map(|ask| ask.id.clone()).collect();
-    for id in gone {
-        // Sent again from the chat box, it is wanted.
-        if computer::goes_under(state, &id) {
-            forget(state, Some(&id));
-        } else {
-            owed.push(id);
-        }
-    }
+    owed.extend(gone);
     let mut effects = Vec::new();
     for id in owed {
         let at = position(state, &id);

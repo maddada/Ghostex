@@ -2654,6 +2654,7 @@ fn a_kept_message_waits_for_the_list_of_another_computer() {
         key,
         value: Some(record),
     });
+    again.wait(100.0);
     assert_eq!(again.called(Send), 0);
     again.holder_away = false;
     again.wait(6_000.0);
@@ -2759,6 +2760,20 @@ fn the_same_words_sent_again_have_one_id_with_their_copy() {
     phone.offline(false);
     assert_eq!(phone.ids(Send), ["id-1"]);
 
+    // Also when a message that was typed before the Cancel leaves in between.
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.send("hello", "id-1");
+    phone.refused(Hold, "noHoldComputer");
+    phone.send_with_unsend("message 1", "id-2");
+    phone.press("removeQueue", "hello");
+    phone.takes_back("hello");
+    phone.lose_all();
+    phone.wait(5_000.0);
+    assert_eq!(phone.kept(), ["message 1"]);
+    phone.send_with_unsend("hello", "id-3");
+    assert_eq!(copies(&phone), ["id-2", "id-1"]);
+
     // The same words twice are two messages.
     let mut phone = Phone::keeping();
     phone.away_for_long();
@@ -2769,6 +2784,35 @@ fn the_same_words_sent_again_have_one_id_with_their_copy() {
     phone.send_with_unsend("hello", "id-2");
     phone.send_with_unsend("hello", "id-3");
     assert_eq!(copies(&phone), ["id-1", "id-3"]);
+}
+
+/// Cancelled and sent again, the message waits at another computer. Nothing is left on this device's
+/// record that would take it back once more when the chat is opened again.
+#[test]
+fn a_message_sent_again_after_a_cancel_is_not_taken_back_later() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    let held =
+        |id: &str| json!({ "id": id, "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let takes = |phone: &mut Phone, id: &str| {
+        phone.held = vec![held(id)];
+        let result = json!({ "held": held(id) });
+        phone.answer(Hold, RpcOutcome::Ok { result });
+    };
+    phone.send("hello", "id-1");
+    takes(&mut phone, "held-7");
+    phone.press("removeQueue", "hello");
+    phone.held.clear();
+    let result = json!({ "cancelled": true, "text": "hello" });
+    phone.answer(Unhold, RpcOutcome::Ok { result });
+    phone.takes_back("hello");
+    assert!(phone.record.is_some(), "its computer is still to refuse it");
+    phone.send("hello", "id-2");
+    assert_eq!(phone.ids(Hold), ["id-1", "id-1"]);
+    takes(&mut phone, "held-8");
+    assert!(phone.record.is_none(), "{:?}", phone.record);
+    phone.offline(false);
+    assert_eq!((phone.called(Ask), phone.called(Unhold)), (0, 1));
 }
 
 /// Its call was still out when another computer took it on hold, and answers after the Cancel.
