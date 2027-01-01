@@ -101,6 +101,10 @@ pub struct Document {
     /// Byte cursor after the most recently accepted history window.
     pub earlier_page_cursor: i64,
     pub loading_earlier: bool,
+    /// Whether older rows of the window are still to come, in a chat that opens with its last rows
+    /// (`session::older_rows`). Absent from every other chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_rows_owed: Option<bool>,
     /// The ids of the turns whose reply is final, so the renderer can mark them.
     pub final_ids: Vec<String>,
     /// The published pages (`ghostex show`) whose answers arrived, so their cards read Answered.

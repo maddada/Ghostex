@@ -788,7 +788,7 @@ pub fn advance_jump(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
             || crate::composer::files_links::row_of(&rows, &pending.message_id, None).is_some());
     if !exact && state.messages.has_more && pending.pages < MAX_JUMP_PAGES {
         let effects = crate::session::actions::load_earlier(state, context);
-        if !effects.is_empty() {
+        if !effects.is_empty() || state.messages.loading_earlier {
             if let Some(pending) = state.composer.sent_history.pending_jump.as_mut() {
                 pending.pages += 1;
             }

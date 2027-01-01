@@ -163,7 +163,7 @@ pub fn advance_seek(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
     };
     if state.messages.has_more && seek.pages < pages {
         let effects = crate::session::actions::load_earlier(state, context);
-        if !effects.is_empty() {
+        if !effects.is_empty() || state.messages.loading_earlier {
             if let Some(seek) = state.extras.search.seek.as_mut() {
                 seek.pages += 1;
             }

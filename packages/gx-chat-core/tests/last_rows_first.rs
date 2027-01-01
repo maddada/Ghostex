@@ -1,0 +1,647 @@
+//! A chat that opens with its last rows, and gets the older ones of its window after them
+//! (CDXC:SessionChat 2027-01-02 in `session/older_rows.rs`).
+
+use ghostex_gx_chat_core::{
+    ActionKind, ChatContext, ChatCore, ChatFrame, Effect, Event, RpcOutcome, StartConfig,
+    UserAction,
+};
+use serde_json::{json, Value};
+
+const T0: f64 = 1_798_070_400_000.0;
+const FIRST: usize = 40;
+
+/// The computer: a transcript, read the way gxserver reads it (`session_chat_read.rs`,
+/// `session_chat_history.rs`). A row's place in the file is a hundred times its number.
+#[derive(Clone)]
+struct Computer {
+    rows: Vec<Value>,
+    epoch: i64,
+    seq: i64,
+}
+
+fn is_prompt(row: &Value) -> bool {
+    row["role"] == "user"
+}
+
+impl Computer {
+    /// One turn per entry, oldest first: a prompt and that many rows of work, the last of them the reply.
+    fn new(turns: &[usize]) -> Self {
+        let mut rows = Vec::new();
+        for (turn, work) in turns.iter().enumerate() {
+            let mut add = |id: String, role: &str, block: Value| {
+                let place = rows.len() * 100 + 100;
+                rows.push(json!({
+                    "id": id, "role": role, "blocks": [block], "byteOffset": place,
+                    "timestamp": T0 as i64 + place as i64, "source": "transcript",
+                }));
+            };
+            add(
+                format!("t{turn}"),
+                "user",
+                json!({"type": "text", "text": format!("Question {turn}")}),
+            );
+            for step in 1..=*work {
+                let id = format!("t{turn}-{step}");
+                if step == *work {
+                    add(
+                        id,
+                        "assistant",
+                        json!({"type": "text", "text": format!("Answer {turn}")}),
+                    );
+                } else {
+                    let call = json!({"type": "toolCall", "callId": id.clone(), "name": "Bash",
+                        "input": {"command": format!("step {step}")}});
+                    add(id, "assistant", call);
+                }
+            }
+        }
+        Self {
+            rows,
+            epoch: 7,
+            seq: 3,
+        }
+    }
+
+    /// A turn without its work, as a snapshot and a page by turns bring it.
+    fn folded(rows: &[Value], before: u64) -> Vec<Value> {
+        let mut turn = vec![rows[0].clone()];
+        if rows.len() > 1 {
+            let held = rows.len() - 2;
+            if held > 0 {
+                turn[0]["deferredWork"] = json!({"beforeOffset": before, "startId": rows[0]["id"],
+                    "endId": rows[rows.len() - 2]["id"], "messageCount": held, "toolCallCount": held});
+            }
+            turn.push(rows[rows.len() - 1].clone());
+        }
+        turn
+    }
+
+    fn place(row: &Value) -> u64 {
+        row["byteOffset"].as_u64().unwrap()
+    }
+
+    fn tail(&self, limit: usize) -> Value {
+        let start = self.rows.len().saturating_sub(limit);
+        let window = &self.rows[start..];
+        let newest = window.iter().rposition(is_prompt).unwrap_or(0);
+        let mut messages = Vec::new();
+        let mut at = window.iter().position(is_prompt).unwrap_or(0).min(newest);
+        messages.extend(window[..at].iter().cloned());
+        while at < newest {
+            let end = at + 1 + window[at + 1..].iter().position(is_prompt).unwrap();
+            messages.extend(Self::folded(&window[at..end], Self::place(&window[end])));
+            at = end;
+        }
+        messages.extend(window[newest..].iter().cloned());
+        let mut page = self.page(messages, start);
+        page["epoch"] = json!(self.epoch);
+        page["seq"] = json!(self.seq);
+        page["agent"] = json!("claude");
+        page
+    }
+
+    fn page(&self, messages: Vec<Value>, start: usize) -> Value {
+        let before = self.rows.get(start).map_or(0, Self::place);
+        json!({"messages": messages, "hasMore": start > 0, "hasMoreExact": true,
+            "beforeOffset": if start > 0 { before } else { 0 }, "status": "ready", "epoch": 0, "seq": 0})
+    }
+
+    fn read(&self, params: &Value) -> Value {
+        let limit = params["limit"].as_u64().unwrap() as usize;
+        let Some(before) = params["beforeOffset"].as_u64() else {
+            return self.tail(limit);
+        };
+        let end = self
+            .rows
+            .iter()
+            .position(|row| Self::place(row) >= before)
+            .unwrap();
+        if params["historyMode"] == "detail" {
+            let start = end.saturating_sub(limit.min(200));
+            return self.page(self.rows[start..end].to_vec(), start);
+        }
+        assert_eq!(params["historyMode"], "turns");
+        let mut messages = Vec::new();
+        let (mut last, mut start) = (end, end);
+        while start > 0 {
+            start -= 1;
+            if is_prompt(&self.rows[start]) {
+                let cursor = self.rows.get(last).map_or(before, Self::place);
+                messages.splice(0..0, Self::folded(&self.rows[start..last], cursor));
+                last = start;
+                if end - start >= limit {
+                    break;
+                }
+            }
+        }
+        self.page(messages, start)
+    }
+}
+
+/// A chat on the phone, and everything it asked its computer for.
+struct Phone {
+    core: ChatCore,
+    now: f64,
+    asked: Vec<(u64, Value)>,
+    subscribed: Vec<u32>,
+    saved: Option<String>,
+}
+
+impl Phone {
+    fn open(first: Option<u32>, saved: Option<String>) -> Self {
+        let mut phone = Self {
+            core: ChatCore::new(),
+            now: T0,
+            asked: Vec::new(),
+            subscribed: Vec::new(),
+            saved: saved.clone(),
+        };
+        let start = StartConfig {
+            project_id: "project-1".into(),
+            session_id: "session-1".into(),
+            retained_key: "[\"local\",\"project-1\",\"session-1\"]".into(),
+            last_rows_first: first,
+            ..Default::default()
+        };
+        phone.event(Event::Start(Box::new(start)));
+        phone.event(Event::ComposerBootRead(Box::default()));
+        phone.event(Event::RetainedSnapshotLoaded { value: saved });
+        phone
+    }
+
+    fn event(&mut self, event: Event) {
+        let mut pending = vec![event];
+        while let Some(event) = pending.pop() {
+            let context = ChatContext {
+                now_ms: self.now,
+                ..Default::default()
+            };
+            for effect in self.core.handle(event, context) {
+                match effect {
+                    Effect::ReadStorage { key } => {
+                        pending.push(Event::StorageLoaded { key, value: None })
+                    }
+                    Effect::ReadStorageBatch { keys } => pending.extend(
+                        keys.into_iter()
+                            .map(|key| Event::StorageLoaded { key, value: None }),
+                    ),
+                    Effect::WriteRetainedSnapshot { value } => self.saved = value,
+                    Effect::Subscribe { limit, .. } => self.subscribed.push(limit),
+                    Effect::SendRpc {
+                        request_id,
+                        method,
+                        params,
+                    } if serde_json::to_value(&method).unwrap() == "readSessionChat" => {
+                        self.asked.push((request_id, *params));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn act(&mut self, action: Value) {
+        let action: UserAction = serde_json::from_value(action).unwrap();
+        self.event(Event::Action(Box::new(action)));
+    }
+
+    /// Answers the oldest open read.
+    fn answer(&mut self, computer: &Computer) -> Value {
+        let (request_id, params) = self.asked.remove(0);
+        let result = computer.read(&params);
+        self.event(Event::RpcSettled {
+            request_id,
+            outcome: Box::new(RpcOutcome::Ok { result }),
+        });
+        params
+    }
+
+    fn answer_all(&mut self, computer: &Computer) -> Vec<Value> {
+        let mut answered = Vec::new();
+        while !self.asked.is_empty() {
+            answered.push(self.answer(computer));
+            assert!(answered.len() < 40, "it never ends: {answered:?}");
+        }
+        answered
+    }
+
+    fn snapshot(&mut self, computer: &Computer, limit: usize) {
+        let mut frame = computer.tail(limit);
+        frame["type"] = json!("sessionChatSnapshot");
+        frame["projectId"] = json!("project-1");
+        frame["sessionId"] = json!("session-1");
+        frame["serverId"] = json!("server-1");
+        frame["protocolVersion"] = json!(1);
+        let frame: ChatFrame = serde_json::from_value(frame).unwrap();
+        self.event(Event::Frame(Box::new(frame)));
+    }
+
+    fn wait(&mut self, ms: f64) {
+        self.now += ms;
+        self.event(Event::Tick);
+    }
+
+    fn rows(&self) -> Vec<String> {
+        self.core
+            .state()
+            .messages
+            .list
+            .iter()
+            .map(|row| row.id.clone())
+            .collect()
+    }
+
+    /// The rows with what each holds back, which tells a folded turn from a whole one.
+    fn window(&self) -> Vec<(String, u64)> {
+        let held = |row: &ghostex_gx_chat_core::state::ChatRow| {
+            row.deferred_work
+                .as_ref()
+                .map_or(0, |work| work.message_count)
+        };
+        self.core
+            .state()
+            .messages
+            .list
+            .iter()
+            .map(|row| (row.id.clone(), held(row)))
+            .collect()
+    }
+
+    fn owed(&self) -> bool {
+        self.core.state().messages.older.owed
+    }
+
+    fn saved_rows(&self) -> Vec<String> {
+        let saved: Value =
+            serde_json::from_str(self.saved.as_deref().expect("a saved copy")).unwrap();
+        let rows = saved["snapshot"]["messages"].as_array().expect("its rows");
+        rows.iter()
+            .map(|row| row["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+}
+
+/// The same chat as an app without the switch has it.
+fn at_once(computer: &Computer) -> Phone {
+    let mut phone = Phone::open(None, None);
+    phone.answer(computer);
+    phone
+}
+
+fn short() -> Phone {
+    Phone::open(Some(FIRST as u32), None)
+}
+
+const CHATS: [&[usize]; 6] = [
+    &[
+        5, 8, 3, 12, 6, 9, 30, 4, 7, 22, 15, 3, 60, 10, 5, 90, 20, 8, 6, 12,
+    ],
+    &[10, 20, 100],
+    &[10, 20, 30, 250],
+    &[40, 700],
+    &[3, 4, 5],
+    &[150, 1, 1, 1, 200, 45, 39],
+];
+
+#[test]
+fn without_the_switch_nothing_is_asked_otherwise() {
+    let computer = Computer::new(CHATS[0]);
+    let mut phone = Phone::open(None, None);
+    assert_eq!(phone.subscribed, [300]);
+    assert_eq!(phone.answer(&computer)["limit"], 300);
+    assert!(!phone.owed());
+    let document = serde_json::to_value(phone.core.document()).unwrap();
+    assert!(document.get("olderRowsOwed").is_none());
+}
+
+#[test]
+fn the_last_rows_show_first_and_the_window_ends_up_as_one_read_of_it() {
+    for turns in CHATS {
+        let computer = Computer::new(turns);
+        let mut phone = short();
+        assert_eq!(phone.subscribed, [FIRST as u32]);
+        assert_eq!(phone.answer(&computer)["limit"], FIRST);
+        let whole_chat = computer.rows.len() <= FIRST;
+        assert_eq!(phone.owed(), !whole_chat, "{turns:?}");
+        // The newest row stands there before anything older was asked for.
+        assert_eq!(
+            phone.rows().last(),
+            Some(
+                &computer.rows.last().unwrap()["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            )
+        );
+        phone.act(json!({"type": "loadOlder"}));
+        let pages = phone.answer_all(&computer);
+        assert!(!phone.owed(), "{turns:?}");
+        for page in &pages {
+            assert!(page["limit"].as_u64().unwrap() <= 60, "{page}");
+        }
+        let all = at_once(&computer).window();
+        let got = phone.window();
+        // A page by turns goes on to the turn's prompt, so there can be a few more rows above.
+        let shared = got.iter().position(|row| all.contains(row)).unwrap();
+        let first = all.iter().position(|row| *row == got[shared]).unwrap();
+        // What one read begins with in the middle of an older turn is that whole turn here.
+        assert!(
+            all[..first]
+                .iter()
+                .all(|(id, _)| !id.contains('-') || !computer_has_whole(&all, id)),
+            "{turns:?}"
+        );
+        assert_eq!(got[shared..], all[first..], "{turns:?}");
+    }
+}
+
+/// Whether the window has the prompt of this row's turn.
+fn computer_has_whole(window: &[(String, u64)], id: &str) -> bool {
+    let turn = id.split('-').next().unwrap();
+    window.iter().any(|(other, _)| other == turn)
+}
+
+#[test]
+fn nothing_below_moves_while_older_rows_come() {
+    let computer = Computer::new(CHATS[3]);
+    let mut phone = short();
+    phone.answer(&computer);
+    phone.act(json!({"type": "loadOlder"}));
+    let shown = phone.rows();
+    let newest = &shown[shown.len() - FIRST..];
+    while !phone.asked.is_empty() {
+        phone.answer(&computer);
+        let rows = phone.rows();
+        assert_eq!(&rows[rows.len() - FIRST..], newest);
+        let mut once = rows.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), rows.len(), "a row is there twice");
+    }
+}
+
+#[test]
+fn what_opens_the_turn_comes_by_itself() {
+    let computer = Computer::new(&[10, 20, 100]);
+    let mut phone = short();
+    phone.answer(&computer);
+    let page = phone.answer(&computer);
+    assert_eq!(
+        (&page["historyMode"], &page["limit"]),
+        (&json!("turns"), &json!(1))
+    );
+    assert!(phone.rows().contains(&"t2".to_string()));
+    // And nothing else, until somebody wants it.
+    assert!(phone.asked.is_empty() && phone.owed());
+}
+
+#[test]
+fn a_saved_copy_stays_above_the_last_rows_and_is_confirmed() {
+    let mut computer = Computer::new(CHATS[0]);
+    let mut before = at_once(&computer);
+    before.wait(60_000.0);
+    let saved = before.saved.clone();
+    let there = before.rows();
+    for id in ["new-1", "new-2"] {
+        let place = computer.rows.len() * 100 + 100;
+        computer.rows.push(
+            json!({"id": id, "role": "assistant", "byteOffset": place, "source": "transcript",
+            "blocks": [{"type": "text", "text": id}]}),
+        );
+    }
+    let mut phone = Phone::open(Some(FIRST as u32), saved);
+    assert_eq!(phone.rows(), there);
+    phone.answer(&computer);
+    let rows = phone.rows();
+    assert_eq!(rows.last().unwrap(), "new-2");
+    assert_eq!(rows[0], there[0], "the saved rows above stay");
+    assert!(phone.owed(), "they are as old as the copy");
+    phone.act(json!({"type": "loadOlder"}));
+    phone.answer_all(&computer);
+    assert!(!phone.owed());
+    phone.wait(60_000.0);
+    assert!(phone.saved_rows().len() >= there.len());
+}
+
+#[test]
+fn the_saved_copy_never_gets_shorter_by_opening_a_chat() {
+    let computer = Computer::new(CHATS[0]);
+    let mut before = at_once(&computer);
+    before.wait(60_000.0);
+    let long = before.saved_rows();
+    // So much is new that the last rows don't reach the copy.
+    let mut later = Computer::new(CHATS[0]);
+    let more = Computer::new(&[10, 30, 90, 20]);
+    let offset = later.rows.len() as u64 * 100;
+    for mut row in more.rows {
+        row["id"] = json!(format!("later-{}", row["id"].as_str().unwrap()));
+        row["byteOffset"] = json!(row["byteOffset"].as_u64().unwrap() + offset);
+        later.rows.push(row);
+    }
+    let mut phone = Phone::open(Some(FIRST as u32), before.saved.clone());
+    phone.answer(&later);
+    phone.wait(60_000.0);
+    assert_eq!(
+        phone.saved_rows(),
+        long,
+        "the short window is not written over it"
+    );
+    phone.act(json!({"type": "loadOlder"}));
+    phone.answer_all(&later);
+    phone.wait(60_000.0);
+    assert!(phone
+        .saved_rows()
+        .iter()
+        .any(|id| id.starts_with("later-t0")));
+    assert!(phone.saved_rows().len() > FIRST);
+}
+
+#[test]
+fn a_reader_further_up_keeps_the_saved_rows_until_the_others_are_in() {
+    let computer = Computer::new(&[12; 30]);
+    let mut before = at_once(&computer);
+    before.wait(60_000.0);
+    let there = before.rows();
+    let later = Computer::new(&[12; 36]);
+    for up in [false, true] {
+        let mut phone = Phone::open(Some(FIRST as u32), before.saved.clone());
+        phone.act(json!({"type": "readerPlace", "up": up}));
+        phone.answer(&later);
+        assert_eq!(phone.rows().starts_with(&there), up);
+        phone.act(json!({"type": "loadOlder"}));
+        let place = there[there.len() / 2].clone();
+        while !phone.asked.is_empty() {
+            phone.answer(&later);
+            assert!(
+                !up || phone.rows().contains(&place),
+                "the row the reader is at is gone"
+            );
+        }
+        let turns: Vec<String> = phone
+            .rows()
+            .into_iter()
+            .filter(|id| !id.contains('-'))
+            .collect();
+        let first: usize = turns[0][1..].parse().unwrap();
+        let all: Vec<String> = (first..36).map(|turn| format!("t{turn}")).collect();
+        assert_eq!(turns, all, "no turn is missing in between");
+    }
+}
+
+#[test]
+fn a_later_short_window_throws_nothing_away() {
+    let mut computer = Computer::new(CHATS[0]);
+    let mut phone = short();
+    phone.answer(&computer);
+    phone.act(json!({"type": "loadOlder"}));
+    phone.answer_all(&computer);
+    let all = phone.window();
+    // Another app opened the chat: everybody gets the follower's window in a new generation.
+    computer.epoch += 1;
+    phone.snapshot(&computer, FIRST);
+    assert_eq!(phone.window(), all);
+    assert!(!phone.owed());
+    assert!(phone.asked.is_empty());
+}
+
+#[test]
+fn a_computer_that_sends_the_whole_window_owes_nothing() {
+    let computer = Computer::new(CHATS[3]);
+    let mut phone = short();
+    phone.snapshot(&computer, 300);
+    assert!(!phone.owed());
+    assert_eq!(phone.rows().len(), 300);
+}
+
+#[test]
+fn a_window_that_comes_while_a_page_is_on_its_way_does_not_mix_with_it() {
+    let mut computer = Computer::new(CHATS[3]);
+    let mut phone = short();
+    phone.answer(&computer);
+    phone.act(json!({"type": "loadOlder"}));
+    phone.answer(&computer);
+    phone.answer(&computer);
+    computer.epoch += 1;
+    phone.snapshot(&computer, FIRST);
+    phone.answer_all(&computer);
+    phone.act(json!({"type": "loadOlder"}));
+    phone.answer_all(&computer);
+    assert!(!phone.owed());
+    let work: Vec<usize> = phone
+        .rows()
+        .iter()
+        .filter_map(|id| id.strip_prefix("t1-")?.parse().ok())
+        .collect();
+    assert!(
+        work.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "{work:?}"
+    );
+    assert!(work.len() >= 299);
+}
+
+#[test]
+fn scrolling_up_says_it_loads_and_gets_the_window_first() {
+    let computer = Computer::new(&[12; 60]);
+    let mut phone = short();
+    phone.answer(&computer);
+    phone.act(json!({"type": "loadEarlier"}));
+    assert!(phone.core.state().messages.loading_earlier);
+    phone.answer_all(&computer);
+    assert!(!phone.core.state().messages.loading_earlier);
+    assert!(!phone.owed());
+    let window = phone.rows().len();
+    // From here on it is paged as ever.
+    phone.act(json!({"type": "loadEarlier"}));
+    assert_eq!(phone.answer(&computer)["limit"], 200);
+    assert!(phone.rows().len() > window);
+}
+
+#[test]
+fn a_page_that_fails_is_asked_again_and_then_rests() {
+    let computer = Computer::new(CHATS[3]);
+    let mut phone = short();
+    phone.answer(&computer);
+    phone.answer(&computer);
+    phone.act(json!({"type": "loadEarlier"}));
+    let mut tries = 0;
+    for _ in 0..40 {
+        if let Some((request_id, _)) = phone.asked.pop() {
+            tries += 1;
+            phone.event(Event::RpcSettled {
+                request_id,
+                outcome: Box::new(RpcOutcome::Err {
+                    code: Some("unreachable".into()),
+                    message: "no".into(),
+                    endpoint: None,
+                }),
+            });
+        }
+        phone.wait(2_000.0);
+    }
+    assert_eq!(tries, 4);
+    assert!(
+        !phone.core.state().messages.loading_earlier,
+        "the spinner ends"
+    );
+    assert!(phone.owed());
+    phone.act(json!({"type": "loadEarlier"}));
+    phone.answer_all(&computer);
+    assert!(!phone.owed());
+    assert_eq!(ActionKind::LoadOlder.as_str(), "loadOlder");
+}
+
+#[test]
+fn a_reader_who_goes_up_gets_the_rest() {
+    let computer = Computer::new(CHATS[0]);
+    let mut phone = short();
+    phone.answer(&computer);
+    phone.answer_all(&computer);
+    assert!(phone.owed(), "nobody needed it so far");
+    phone.act(json!({"type": "readerPlace", "up": true}));
+    phone.answer_all(&computer);
+    assert!(!phone.owed());
+}
+
+#[test]
+fn a_search_looks_through_the_whole_window() {
+    let computer = Computer::new(CHATS[0]);
+    let mut phone = short();
+    // As from the session search: before anything is there.
+    phone.act(json!({"type": "searchOpen", "query": "Answer"}));
+    phone.answer(&computer);
+    phone.answer_all(&computer);
+    assert!(!phone.owed());
+}
+
+#[test]
+fn a_message_from_before_is_found_above_the_last_rows() {
+    let mut computer = Computer::new(&[10, 20, 30]);
+    let mut before = at_once(&computer);
+    before.act(json!({"type": "submit", "text": "And one more thing", "mode": "send"}));
+    before.wait(60_000.0);
+    let saved = before.saved.clone().unwrap();
+    assert!(
+        saved.contains("And one more thing"),
+        "the copy keeps the message"
+    );
+    // It was recorded in the middle of the turn, and much came after it.
+    for at in 0..90 {
+        let place = computer.rows.len() * 100 + 100;
+        let (role, text) = if at == 0 {
+            ("user", "And one more thing")
+        } else {
+            ("assistant", "more")
+        };
+        computer.rows.push(
+            json!({"id": format!("more-{at}"), "role": role, "byteOffset": place,
+            "timestamp": T0 as i64 + 60_000 + place as i64, "source": "transcript",
+            "blocks": [{"type": "text", "text": text}]}),
+        );
+    }
+    let mut phone = Phone::open(Some(FIRST as u32), Some(saved));
+    phone.now += 120_000.0;
+    phone.answer(&computer);
+    phone.answer_all(&computer);
+    let state = phone.core.state();
+    assert!(state.pending.sends.is_empty(), "{:?}", state.pending.sends);
+}

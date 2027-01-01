@@ -409,6 +409,10 @@ action_kinds! {
     // (`session::actions::release_history`).
     ReleaseHistory => "releaseHistory",
     LoadWork => "loadWork",
+    // A chat that opened with its last rows (`session/older_rows.rs`): the older ones may come now,
+    // and whether the reader is further up (`up`).
+    LoadOlder => "loadOlder",
+    ReaderPlace => "readerPlace",
 }
 
 impl Serialize for ActionKind {

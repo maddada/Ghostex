@@ -41,6 +41,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         ActionKind::Retry
         | ActionKind::Refresh
         | ActionKind::LoadEarlier
+        | ActionKind::LoadOlder
+        | ActionKind::ReaderPlace
         | ActionKind::ReleaseHistory
         | ActionKind::ComputerRetry => Family::Session,
 
@@ -358,7 +360,11 @@ pub fn dispatch(state: &mut ChatState, action: &UserAction, context: &ChatContex
     state.core.quiet_action = renders_nothing(&action.kind);
     let outer_chain = state.core.publish_chain;
     state.core.begin_publish_chain();
-    let effects = dispatch_action(state, action, context);
+    let mut effects = dispatch_action(state, action, context);
+    // Up walks through every message of the window.
+    if matches!(action.kind, ActionKind::RecallHistory) {
+        effects.extend(crate::session::older_rows::want(state, context));
+    }
     if outer_chain.is_some() {
         state.core.publish_chain = outer_chain;
     }

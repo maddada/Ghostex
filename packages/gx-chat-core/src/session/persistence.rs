@@ -362,7 +362,9 @@ pub fn flush_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         _ => return Vec::new(),
     }
     state.messages.persist_due_ms = None;
-    let Some(snapshot) = state.messages.snapshot.as_ref() else {
+    // Not the short window a chat opened with, while the longer one before it is all there is.
+    let kept_copy = crate::session::older_rows::copy_to_keep(state);
+    let Some(snapshot) = kept_copy.or(state.messages.snapshot.as_ref()) else {
         return Vec::new();
     };
     // An oversized snapshot keeps its newest rows, or deletes the record (`None`).

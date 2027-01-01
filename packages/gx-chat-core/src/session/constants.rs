@@ -177,6 +177,7 @@ pub const TIMER_STALL: &str = "a:stall";
 pub const TIMER_READ_DEADLINE: &str = "a:read-deadline";
 pub const TIMER_TERMINAL_TOOL_HOLD: &str = "a:terminal-tool-hold";
 pub const TIMER_LEFT_QUEUE: &str = "a:left-queue";
+pub const TIMER_OLDER_ROWS_RETRY: &str = "a:older-rows-retry";
 
 /// The `notFound` retry delay for `attempt`, zero-based.
 pub fn not_found_retry_delay_ms(attempt: u32) -> u64 {

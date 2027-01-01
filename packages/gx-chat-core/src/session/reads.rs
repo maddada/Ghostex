@@ -58,7 +58,7 @@ fn issue_read_sized(
     let limit = match kind {
         ReadKind::Page => PAGE,
         _ if light => 1,
-        _ => state.messages.limit,
+        _ => crate::session::older_rows::tail_limit(state),
     };
     if matches!(kind, ReadKind::Resync) {
         state.messages.resync.in_flight = true;
@@ -133,13 +133,13 @@ pub fn open_reads(state: &ChatState) -> impl Iterator<Item = &OutstandingRead> {
 
 /// Whether a read of the chat's newest rows is on its way: the next one waits for it.
 pub fn asking(state: &ChatState) -> bool {
-    open_reads(state).any(|read| !matches!(read.kind, ReadKind::Page))
+    open_reads(state).any(|read| !matches!(read.kind, ReadKind::Page | ReadKind::Older))
 }
 
 /// When this read is given up ([`READ_ENDS_MS`]).
 fn ends_at_ms(read: &OutstandingRead) -> f64 {
     let ends = match read.kind {
-        ReadKind::Page => READ_TIMEOUT_MS,
+        ReadKind::Page | ReadKind::Older => READ_TIMEOUT_MS,
         ReadKind::Seed | ReadKind::Resync => READ_ENDS_MS,
     };
     read.started_at_ms + ends as f64
@@ -337,7 +337,7 @@ pub fn fail_read(
     if read.generation != state.messages.generation {
         return Vec::new();
     }
-    if !matches!(read.kind, ReadKind::Page) {
+    if !matches!(read.kind, ReadKind::Page | ReadKind::Older) {
         note_reachable(state, context, !unreachable);
         if unreachable && context.now_ms - read.started_at_ms >= READ_TIMEOUT_MS as f64 {
             let failures = &mut state.messages.unreachable_failures;
@@ -416,6 +416,9 @@ pub fn fail_read(
                 .core
                 .timers
                 .arm(TIMER_SEED_RETRY, context.now_ms, delay as f64);
+        }
+        ReadKind::Older => {
+            crate::session::older_rows::page_failed(state, context, read.request_id);
         }
         ReadKind::Page => {
             // A failed page must not become the view's error state: the live tail is still valid.

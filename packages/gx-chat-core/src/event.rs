@@ -233,6 +233,10 @@ pub struct StartConfig {
     /// for one row (`session::reads::issue_light_seed`). Absent from the desktop and older phones.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub light_seed: bool,
+    /// The chat opens with this many of its newest rows, and the older ones of its window follow
+    /// (`session::older_rows`). Absent from the desktop and older phones, which get all at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_rows_first: Option<u32>,
     /// The computer cuts long tool outputs for this host (`toolOutputCut`): the chat's reads ask for
     /// the cut (`transcript::output_cut`). Absent from the desktop and older phones.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

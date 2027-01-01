@@ -57,6 +57,8 @@ pub struct MessagesState {
     pub before_offset: u64,
     pub has_more: bool,
     pub loading_earlier: bool,
+    /// What of the window is still to come, in a chat that opens with its last rows.
+    pub older: crate::session::older_rows::OlderRows,
     /// The epoch the detail-mode history prefix belongs to, or `None` when no prefix is held.
     pub history_epoch: Option<i64>,
     /// How many rows of that prefix are held, so the read window can exclude them.
@@ -254,6 +256,8 @@ pub enum ReadKind {
     Resync,
     /// One "Load earlier" page.
     Page,
+    /// One page of the window's older rows (`session::older_rows`).
+    Older,
 }
 
 /// One read family a is waiting on.

@@ -76,6 +76,9 @@ pub fn read_refused_asleep(state: &mut ChatState, context: &ChatContext, read: &
                 .timers
                 .arm(TIMER_RESYNC_RETRY, context.now_ms, delay);
         }
+        ReadKind::Older => {
+            crate::session::older_rows::page_failed(state, context, read.request_id);
+        }
         ReadKind::Page => {
             if state
                 .messages

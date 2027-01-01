@@ -17,6 +17,7 @@ use crate::session::constants::{
 };
 use crate::session::fold::{fold_state, FoldedSnapshot, StateCarrier};
 use crate::session::frame_publish::{side_state_moves, FrameIdentity};
+use crate::session::older_rows::{after_tail, tail_limit, take_tail};
 use crate::session::pagination::{page_has_more, PageBoundary};
 use crate::session::reads::{
     arm_read_deadline, asking, expire_overdue_reads, fail_read, inside_seed_window, issue_read,
@@ -266,6 +267,9 @@ fn start(state: &mut ChatState, config: &StartConfig, context: &ChatContext) -> 
     state.messages.retained_key = config.retained_key.clone();
     state.messages.generation += 1;
     state.messages.limit = state.messages.limit.max(INITIAL_LIMIT);
+    state.messages.older.short = config
+        .last_rows_first
+        .map(|rows| rows.clamp(1, INITIAL_LIMIT));
     state.messages.last_frame_at_ms = context.now_ms;
     state.messages.seed_started_at_ms = context.now_ms;
     state.messages.seed_attempt = 0;
@@ -279,7 +283,7 @@ fn start(state: &mut ChatState, config: &StartConfig, context: &ChatContext) -> 
     state.session.boot_read_request = Some(request_id);
     // Overlap `Effect::Subscribe` with `ReadComposerBoot` and `ReadRetainedSnapshot` so the
     // WebSocket subscription frame leaves immediately instead of waiting on local storage.
-    let limit = state.messages.limit;
+    let limit = tail_limit(state);
     state.session.boot_subscribed_limit = Some(limit);
     vec![
         Effect::Subscribe {
@@ -301,7 +305,7 @@ pub fn restart_boot(state: &mut ChatState) -> Vec<Effect> {
     state.session.boot_read_request = Some(request_id);
     let mut effects = Vec::with_capacity(2);
     if state.session.boot_subscribed_limit.is_none() {
-        let limit = state.messages.limit;
+        let limit = tail_limit(state);
         state.session.boot_subscribed_limit = Some(limit);
         effects.push(Effect::Subscribe {
             limit,
@@ -499,13 +503,13 @@ pub fn boot_read(
     };
     let mut effects = Vec::with_capacity(2);
     match already_subscribed {
-        Some(subscribed_limit) if state.messages.limit <= subscribed_limit => {}
+        Some(subscribed_limit) if tail_limit(state) <= subscribed_limit => {}
         Some(_) => effects.push(Effect::Subscribe {
-            limit: state.messages.limit,
+            limit: tail_limit(state),
             catalog: false,
         }),
         None => effects.push(Effect::Subscribe {
-            limit: state.messages.limit,
+            limit: tail_limit(state),
             catalog: true,
         }),
     }
@@ -575,6 +579,29 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
 
     match frame {
         ChatFrame::Snapshot(snapshot) | ChatFrame::Replaced(snapshot) => {
+            // A short window keeps the rows that are there above it.
+            let widened = take_tail(
+                state,
+                &snapshot.messages,
+                PageBoundary {
+                    message_count: snapshot.messages.len(),
+                    has_more: snapshot.has_more,
+                    has_more_exact: snapshot.has_more_exact,
+                    before_offset: snapshot.before_offset,
+                },
+                snapshot.base.epoch,
+            );
+            let mut wide;
+            let snapshot = match widened {
+                Some(window) => {
+                    wide = snapshot.clone();
+                    wide.messages = window.messages;
+                    wide.before_offset = window.before_offset;
+                    wide.has_more = window.has_more;
+                    &wide
+                }
+                None => snapshot,
+            };
             // `const previous = this.serverId && this.serverId !== event.serverId ? undefined :
             // this.snapshot` (`store.ts:208`): a different daemon restarts the numbering, so
             // nothing of the old one's state may carry into the new one's fold.
@@ -636,6 +663,7 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
             crate::session::merge::share_with_list(&mut folded.rows, &state.messages);
             state.messages.snapshot = Some(folded);
             crate::session::apply::share_side_with_fold(state);
+            after_tail(state);
             state.messages.authoritative_revision += 1;
             if moved || before != FrameIdentity::capture(state) {
                 state.core.request_render();
@@ -774,6 +802,7 @@ pub fn resubscribe(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> 
     state.messages.boundary_attempt = None;
     state.messages.island_loaded = false;
     state.messages.loading_earlier = false;
+    crate::session::older_rows::restarted(state);
     state.messages.resync = Default::default();
     state.messages.last_frame_at_ms = context.now_ms;
     state.messages.last_watchdog_resync_at_ms = 0.0;
@@ -842,6 +871,12 @@ fn rpc_settled(
                 ReadKind::Seed => seed_read_settled(state, &read, context),
                 ReadKind::Resync => resync_read_settled(state, &read, context),
                 ReadKind::Page => page_read_settled(state, &read, &request, context),
+                ReadKind::Older => crate::session::older_rows::page_settled(
+                    state,
+                    &read,
+                    request.request_id,
+                    context,
+                ),
             }
         }
         RpcOutcome::Err { code, .. } => {
@@ -1026,9 +1061,33 @@ fn apply_read_result(
     // The chat's gxserver can have gone back to an older version since the last read.
     state.core.answer_tap_supported = read.answer_tap_in_chat.is_some();
     apply_draft_agent_carriage(state, read);
+    // A short window keeps the rows that are there above it.
+    let widened = take_tail(
+        state,
+        &read.messages,
+        PageBoundary {
+            message_count: read.messages.len(),
+            has_more: read.has_more,
+            has_more_exact: read.has_more_exact,
+            before_offset: read.before_offset,
+        },
+        read.epoch,
+    );
+    let mut wide;
+    let read = match widened {
+        Some(window) => {
+            wide = read.clone();
+            wide.messages = window.messages;
+            wide.before_offset = window.before_offset;
+            wide.has_more = window.has_more;
+            &wide
+        }
+        None => read,
+    };
     let folded = fold_state(state.messages.snapshot.as_ref(), StateCarrier::Read(read));
     apply_authoritative(state, read, true, true, context);
     state.messages.snapshot = Some(folded);
+    after_tail(state);
     // CDXC:SessionChat 2026-12-29 WHY: only frames bumped this, so a chat that loaded by its read
     // alone (a sleeping one: nothing follows it, so no snapshot comes) never got a saved copy and
     // opened empty the next time its computer was slow. An answer without rows keeps the copy.
@@ -1208,6 +1267,12 @@ fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
                 crate::session::constants::LIGHT_SEED_GRACE_MS as f64,
             );
         }
+    }
+    if state
+        .core
+        .timer_fired(crate::session::constants::TIMER_OLDER_ROWS_RETRY)
+    {
+        effects.extend(crate::session::older_rows::retry(state, context));
     }
     if state.core.timer_fired(TIMER_RESYNC_RETRY) {
         effects.extend(request_resync(state, context));

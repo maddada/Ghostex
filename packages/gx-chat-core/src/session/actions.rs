@@ -8,6 +8,7 @@ use crate::action::{ActionKind, UserAction};
 use crate::effect::Effect;
 use crate::session::constants::RELEASE_HISTORY_ABOVE;
 use crate::session::events::resubscribe;
+use crate::session::older_rows;
 use crate::session::pagination::{page_has_more, PageBoundary};
 use crate::session::reads::{issue_read, request_resync};
 use crate::state::{ChatContext, ChatState, LoadEarlierRequest, ReadKind};
@@ -37,6 +38,11 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         // in a read result, because no frame carries those fields.
         ActionKind::Refresh => request_resync(state, context),
         ActionKind::LoadEarlier => load_earlier(state, context),
+        ActionKind::LoadOlder => older_rows::want(state, context),
+        ActionKind::ReaderPlace => {
+            let up = action.param("up").and_then(serde_json::Value::as_bool) == Some(true);
+            older_rows::reader_moved(state, up, context)
+        }
         ActionKind::ReleaseHistory => {
             if release_history(state) {
                 state.core.request_publish();
@@ -54,6 +60,10 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
 /// allowed to complete a newer request in the same epoch, and a page that crosses a resubscribe
 /// belongs to the previous conversation.
 pub fn load_earlier(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    // The window itself comes first, while it is still short.
+    if let Some(effects) = older_rows::ask(state, context) {
+        return effects;
+    }
     if state.messages.loading_earlier
         || state.messages.load_earlier_request.is_some()
         || !state.messages.has_more
@@ -176,6 +186,9 @@ pub fn load_window_ending_at(
 ///
 /// CDXC:SessionChat 2026-09-27 WHY: a background-task notification, a held prompt and a hidden slash command are user-role rows too, so testing the role stopped the fill on them. A long turn whose window began at a task notification then held no prompt at all, and summary mode drew an empty chat with only "Load earlier turns". The fill uses the summary's own turn test instead.
 pub fn fill_history_boundary(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    if let Some(effects) = older_rows::advance(state, context) {
+        return effects;
+    }
     let starts_mid_turn = state
         .messages
         .list

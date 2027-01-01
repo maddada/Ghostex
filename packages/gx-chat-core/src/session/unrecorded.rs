@@ -73,7 +73,9 @@ pub fn settle(state: &mut ChatState, context: &ChatContext) {
         && !crate::session::computer::holds_sends(state)
         && state.core.unreachable_run.is_none()
         && !agent_reports_work(state)
-        && !waits_on_user(state);
+        && !waits_on_user(state)
+        // Its row may be among those still to come.
+        && !crate::session::older_rows::hides_a_send(state);
     let waiting: Vec<usize> = if idle {
         (0..state.pending.sends.len())
             .filter(|at| is_with_the_agent(state, &state.pending.sends[*at]))
