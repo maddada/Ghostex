@@ -2201,6 +2201,7 @@ mod v2_quiet_tests {
             working: false,
             waits: false,
             expand_last: false,
+            bubbles: false,
             all_open: false,
             quiet_style: false,
             approvals: BTreeSet::new(),

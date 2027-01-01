@@ -95,6 +95,8 @@ pub fn with_step_line_rows(transcript: Vec<ChatRow>, state: &ChatState) -> Vec<C
         .filter(|(at, _)| !state.messages.has_more || *at >= first_at)
         .filter(|(at, line)| !just_told(&transcript, *at, line))
         .filter_map(|(at, line)| step_line_row(at, line))
+        .collect::<Vec<_>>()
+        .into_iter()
         .peekable();
     if next.peek().is_none() {
         return transcript;
