@@ -151,6 +151,11 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
         .iter()
         .map(|id| id.to_ascii_lowercase())
         .collect();
+    // Marked Seen or dismissed in the Inbox, which its record doesn't say.
+    let dealt_with: HashSet<String> = crate::questions::later::removed_ids(state)
+        .into_iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
     let mut candidates: Vec<(usize, PublishedPageMark)> = Vec::new();
     let mut seen_ids: HashMap<String, usize> = HashMap::new();
     for &idx in indices {
@@ -186,7 +191,7 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
                 entry.tags.clone()
             },
             awaits_seen,
-            waits: entry.status == "waiting",
+            waits: entry.status == "waiting" && !dealt_with.contains(&lower_id),
             thread_title: from_thread.title.trim().to_string(),
             thread_ref: thread_ref(from_thread),
             at_ms: entry.at_ms.unwrap_or(0),
