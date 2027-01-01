@@ -309,6 +309,7 @@ fn another_id(state: &mut ChatState, id: &str) {
 /// The same words sent after this are a new message: under the first id nothing would arrive.
 fn too_late(state: &mut ChatState, id: &str) -> Effect {
     another_id(state, id);
+    computer::told(state, id);
     toast(format!(
         "Too late: {} already has this message.",
         computer::name(state)

@@ -1741,6 +1741,35 @@ fn a_cancelled_message_does_not_show_again_from_an_older_list() {
     assert_eq!(phone.called(Unhold), 1);
 }
 
+/// Cancelled while the call that asks for its hold is still out, and the list shows it before that
+/// call ends: it comes off hold, and does not stand in the chat as a waiting message again.
+#[test]
+fn a_message_cancelled_during_its_hold_comes_off_the_list() {
+    let held = |id: &str, text: &str, send_id: &str| json!({ "id": id, "text": text, "heldAtMs": 1, "sendRequestId": send_id });
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.held = vec![held("held-1", "message 0", "id-0")];
+    phone.send("message 0", "id-0");
+    let result = json!({ "held": held("held-1", "message 0", "id-0") });
+    phone.answer(Hold, RpcOutcome::Ok { result });
+    phone.send("hello", "id-1");
+    phone.press("removeQueue", "hello");
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.held.push(held("held-2", "hello", "id-1"));
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 1);
+    assert_eq!(phone.rows().len(), 1);
+    phone.lost(Hold);
+    phone.held.pop();
+    let result = json!({ "cancelled": true, "text": "hello" });
+    phone.answer(Unhold, RpcOutcome::Ok { result });
+    phone.wait(6_000.0);
+    assert_eq!(phone.rows().len(), 1);
+    assert_eq!((phone.called(Unhold), phone.boxed.len()), (1, 1));
+    assert!(phone.toasts.is_empty(), "{:?}", phone.toasts);
+}
+
 /// "It stays here until you press Retry, and is paused there then": also after the app was closed.
 #[test]
 fn a_stashed_message_that_was_not_sent_stays_paused_after_the_app_was_closed() {

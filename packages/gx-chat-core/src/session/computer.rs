@@ -128,7 +128,8 @@ struct Hold {
     unsent: UnsentSend,
     /// It went to the computer itself already, past what is held.
     past_held: bool,
-    /// The computer itself said meanwhile that it has it ([`arrived`]).
+    /// The computer itself said meanwhile that it has it ([`arrived`]), or another call takes it off
+    /// hold already ([`withdrawn`]): this one's answer has nothing to tell the reader.
     arrived: bool,
 }
 
@@ -886,6 +887,24 @@ pub fn cancel(state: &mut ChatState, id: &str) -> Vec<Effect> {
     effects
 }
 
+/// The hold of this message whose call is still out although its row is gone: the reader took the
+/// message back, or it arrived. The list can show it before that call answers.
+fn withdrawn(state: &ChatState, id: Option<&str>) -> Option<usize> {
+    let id = id.filter(|id| !goes_under(state, id))?;
+    let computer = &state.session.computer;
+    computer.holds.iter().position(|hold| {
+        hold.unsent.send_request_id.as_deref() == Some(id)
+            && !(computer.held.iter()).any(|held| held.id == hold.local_id)
+    })
+}
+
+/// The reader knows what became of this message: the answer to its Cancel does not say it again.
+pub(crate) fn told(state: &mut ChatState, id: &str) {
+    for cancel in &mut state.session.computer.cancels {
+        cancel.pressed &= cancel.send_request_id.as_deref() != Some(id);
+    }
+}
+
 /// The reader has the words of a message back that may reach the agent all the same.
 fn took_back(state: &mut ChatState, id: Option<&str>) -> Vec<Effect> {
     match id {
@@ -1355,13 +1374,19 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
         {
             continue;
         }
+        let withdrawn = withdrawn(state, message.send_request_id.as_deref());
+        let told = withdrawn
+            .map(|at| std::mem::replace(&mut state.session.computer.holds[at].arrived, true));
         match row["returned"].as_str() {
             Some(reason) => {
                 let id = message.send_request_id.as_deref();
                 let mut unsure = state.session.computer.unsure_holds.iter();
                 let revoked = unsure.any(|hold| hold.revoked && Some(hold.id.as_str()) == id)
                     && !id.is_some_and(|id| goes_under(state, id));
-                if revoked || state.session.computer.returned_seen.contains(&message.id) {
+                if revoked
+                    || told.is_some()
+                    || state.session.computer.returned_seen.contains(&message.id)
+                {
                     // Its words are in the chat box or were removed; only the cancel got lost.
                     there.extend(message.send_request_id.clone());
                     effects.push(cancel_call(
@@ -1393,6 +1418,11 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
                 ));
             }
             None => {
+                if let Some(told) = told {
+                    let send_id = message.send_request_id;
+                    effects.push(cancel_call(state, message.id, send_id, None, !told));
+                    continue;
+                }
                 if let Some(id) = &message.send_request_id {
                     // This chat draws it as the message it is sending.
                     if on_its_way(state, id) {

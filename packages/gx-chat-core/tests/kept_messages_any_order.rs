@@ -977,6 +977,11 @@ impl World {
 
     fn again(&mut self, run: u32, number: usize) {
         let message = &mut self.messages[number];
+        // Whoever read that and sends the same words means a second message.
+        let arrived = (self.computer.agent.iter()).any(|got| got.text == message.text);
+        if arrived && (self.toasts.iter()).any(|toast| toast.contains(TOLD[1])) {
+            return;
+        }
         let alone = (self.app.as_ref()).is_some_and(|app| app.field == message.text);
         // Pictures come back in the chat box's own way, and Stash is another button.
         if run != self.run || !alone || !message.images.is_null() || message.stashed {
