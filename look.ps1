@@ -26,9 +26,15 @@ $n=0; function Show($t){ Say $t; "      processes: " + ((Get-CimInstance Win32_P
 function Front { $w=Wins | Where-Object { $_.Split('|')[2] -eq 'Notepad' } | Select-Object -First 1; if($w){ [W]::keybd_event(0x12,0,0,[IntPtr]::Zero); [W]::keybd_event(0x12,0,2,[IntPtr]::Zero); [void][W]::SetForegroundWindow([IntPtr][long]$w.Split('|')[0]); Start-Sleep -Milliseconds 500; $w.Split('|')[0] } }
 function Keys($k){ [void](Front); [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 1200 }
 function Open($f){ $s=$clock.Elapsed.TotalSeconds; $p=Start-Process notepad.exe -ArgumentList "`"$f`"" -PassThru; $null=$p.Handle; if($p.WaitForExit(6000)){ Say "start of $(Split-Path -Leaf $f) ENDED after $([math]::Round($clock.Elapsed.TotalSeconds-$s,2)) s, code $($p.ExitCode)" } else { Say "start of $(Split-Path -Leaf $f) still runs after 6 s, pid $($p.Id)" } }
+# a fresh sign-in: wait for the newer Notepad to be set up, and close the first-run page that covers the screen
+for($i=0;$i -lt 120 -and -not (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\notepad.exe");$i++){ Start-Sleep 1 }
+Say "notepad alias there: $(Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\notepad.exe")"
+Get-Process WWAHost,UserOOBEBroker,CloudExperienceHost* -ErrorAction SilentlyContinue | ForEach-Object { "      closing $($_.ProcessName)"; Stop-Process -Id $_.Id -Force }; Start-Sleep 3
+Set-Content "$D\warm.md" 'warm'; for($i=0;$i -lt 8;$i++){ $p=Start-Process notepad.exe -ArgumentList "$D\warm.md" -PassThru; Start-Sleep 4; $new=@(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object Path -like '*WindowsApps*'); if($new){ break }; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force }
+Show "newer Notepad up after $i tries"; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 1..3 | ForEach-Object { Set-Content "$D\rye$_.md" "text $_" }
 Open "$D\rye1.md"; Show 'rye1 opened, none was open before'
-Open "$D\rye2.md"; Show 'rye2 opened with one already open'
+Open "$D\rye2.md"; Say "in front: $([W]::All() | Where-Object { $_.Split('|')[0] -eq [string][W]::GetForegroundWindow() })"; Show 'rye2 opened with one already open'
 Keys 'oat '; Show 'typed in rye2, not saved'
 Keys '^s'; Show 'saved'; "      file: [$(Get-Content -Raw "$D\rye2.md")]"
 Keys '^{TAB}'; Show 'went to the other tab'
