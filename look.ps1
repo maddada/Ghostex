@@ -8,6 +8,10 @@ public static class W { public delegate bool P(IntPtr h, IntPtr l);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,uint f,IntPtr e);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,uint d,IntPtr e);
+[StructLayout(LayoutKind.Sequential)] public struct R { public int l,t,r,b; }
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
@@ -23,8 +27,13 @@ function Tabs { foreach($w in Wins){ $h=[IntPtr][long]$w.Split('|')[0]; if($w.Sp
   $e.FindAll([Windows.Automation.TreeScope]::Descendants,$c) | ForEach-Object { "      tab: [$($_.Current.Name)] help [$($_.Current.HelpText)] status [$($_.Current.ItemStatus)] id [$($_.Current.AutomationId)]" }; "      (tabs read in $($clock.ElapsedMilliseconds-$t0) ms)" } }
 $n=0; function Show($t){ Say $t; "      processes: " + ((Get-CimInstance Win32_Process -Filter "Name like '%otepad%'" | ForEach-Object { "$($_.ProcessId) parent $($_.ParentProcessId) $($_.ExecutablePath)" }) -join '; '); Wins | ForEach-Object { "      window: $_" }; Tabs
   $script:n++; $b=New-Object Drawing.Bitmap 1024,768; $g=[Drawing.Graphics]::FromImage($b); try { $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$D\$script:n.png") } catch { "      no picture: $_" } }
-function Front { $w=Wins | Where-Object { $_.Split('|')[2] -eq 'Notepad' } | Select-Object -First 1; if($w){ [W]::keybd_event(0x12,0,0,[IntPtr]::Zero); [W]::keybd_event(0x12,0,2,[IntPtr]::Zero); [void][W]::SetForegroundWindow([IntPtr][long]$w.Split('|')[0]); Start-Sleep -Milliseconds 500; $w.Split('|')[0] } }
-function Keys($k){ [void](Front); [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 1200 }
+function Main { [IntPtr][long](Wins | Where-Object { $_.Split('|')[2] -eq 'Notepad' } | Select-Object -First 1).Split('|')[0] }
+function Click { $r=New-Object W+R; [void][W]::GetWindowRect((Main),[ref]$r); [void][W]::SetCursorPos($r.l+300,$r.t+300); [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 400 }
+function Keys($k){ [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 1200 }
+# the same call and the same wait as #3635, with a mark when it is over and what the agent would then read
+function Agent($n){ $f="$D\$n.md"; Set-Content $f "text $n"; $c="`$s=(Get-Date).AddMilliseconds(-50); & notepad.exe '$f'; Get-CimInstance Win32_Process -Filter ""ParentProcessId=`$PID"" | Where-Object { `$_.CreationDate -ge `$s -and `$_.Name -ne 'conhost.exe' } | ForEach-Object { Wait-Process -Id `$_.ProcessId -ErrorAction SilentlyContinue }; Set-Content '$D\$n.done' (Get-Content -Raw '$f')"
+  Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand',([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))); Start-Sleep 5; Say "agent call for $n"; State }
+function State { Get-ChildItem "$D\*.md" -Exclude warm.md | ForEach-Object { $d=[IO.Path]::ChangeExtension($_.FullName,'.done'); "      $($_.BaseName): file [$((Get-Content -Raw $_.FullName).Trim())], agent " + $(if(Test-Path $d){ "GOT [$((Get-Content -Raw $d).Trim())]" } else { 'waits' }) } }
 function Open($f){ $s=$clock.Elapsed.TotalSeconds; $p=Start-Process notepad.exe -ArgumentList "`"$f`"" -PassThru; $null=$p.Handle; if($p.WaitForExit(6000)){ Say "start of $(Split-Path -Leaf $f) ENDED after $([math]::Round($clock.Elapsed.TotalSeconds-$s,2)) s, code $($p.ExitCode)" } else { Say "start of $(Split-Path -Leaf $f) still runs after 6 s, pid $($p.Id)" } }
 # a fresh sign-in: wait for the newer Notepad to be set up, and close the first-run page that covers the screen
 for($i=0;$i -lt 120 -and -not (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\notepad.exe");$i++){ Start-Sleep 1 }
@@ -32,14 +41,11 @@ Say "notepad alias there: $(Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\n
 Get-Process WWAHost,UserOOBEBroker,CloudExperienceHost* -ErrorAction SilentlyContinue | ForEach-Object { "      closing $($_.ProcessName)"; Stop-Process -Id $_.Id -Force }; Start-Sleep 3
 Set-Content "$D\warm.md" 'warm'; for($i=0;$i -lt 8;$i++){ $p=Start-Process notepad.exe -ArgumentList "$D\warm.md" -PassThru; Start-Sleep 4; $new=@(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object Path -like '*WindowsApps*'); if($new){ break }; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force }
 Show "newer Notepad up after $i tries"; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-1..3 | ForEach-Object { Set-Content "$D\rye$_.md" "text $_" }
-Open "$D\rye1.md"; Show 'rye1 opened, none was open before'
-Open "$D\rye2.md"; Say "in front: $([W]::All() | Where-Object { $_.Split('|')[0] -eq [string][W]::GetForegroundWindow() })"; Show 'rye2 opened with one already open'
-Keys 'oat '; Show 'typed in rye2, not saved'
-Keys '^s'; Show 'saved'; "      file: [$(Get-Content -Raw "$D\rye2.md")]"
-Keys '^{TAB}'; Show 'went to the other tab'
-Keys '^{TAB}'; Keys '^w'; Show 'closed the tab of rye2'
-Open "$D\rye3.md"; Keys 'corn '; Keys '^w'; Show 'rye3: typed, then closed the tab without saving'
-Keys '{ESC}'; Show 'escape'
-$h=Front; if($h){ [void][W]::PostMessage([IntPtr][long]$h,0x10,[IntPtr]::Zero,[IntPtr]::Zero) }; Start-Sleep 3; Show 'closed the whole window, rye3 not saved'; "      file: [$(Get-Content -Raw "$D\rye3.md")]"
-Open "$D\rye1.md"; Show 'opened rye1 again'
+Start-Process explorer.exe "shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"; Start-Sleep 4; Show 'a person has Notepad open already'; Click
+Agent 'one'; Show 'one is open'; Click; Keys '^{HOME}oat '; Show 'typed in one, not saved'; State
+Keys '^s'; Start-Sleep 1; Say 'saved one'; State; Show 'one saved, still open'
+Agent 'two'; Click; Keys '^{HOME}corn '; Keys '^s'; Say 'two typed and saved'; State
+Keys '^w'; Start-Sleep 2; Show 'closed the tab of two'; State
+Agent 'three'; Click; Keys '^{HOME}bean '; Keys '^w'; Start-Sleep 1; Show 'three typed, tab closed without saving'; State; Keys '{ESC}'; Start-Sleep 1; Say 'escape'; State
+[void][W]::PostMessage((Main),0x10,[IntPtr]::Zero,[IntPtr]::Zero); Start-Sleep 4; Show 'window closed while three is not saved'; State
+Agent 'four'; Show 'Notepad was closed, four opened'; State
