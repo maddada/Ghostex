@@ -1747,6 +1747,7 @@ impl Render for GpuiVisualPageModalWindow {
             // A press on the page itself reaches them as a page press.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.close_window_over(cx);
+                super::popup_dismissal::raise_staying_list(cx);
             }))
             .on_key_down(cx.listener(Self::on_key_down))
             // The ⋯ menu's own windows never take the keyboard: its letters are read here.
@@ -2019,6 +2020,7 @@ fn dismiss_page_context_menu_on_click_away(
                 if !super::popup_dismissal::page_press_closes_popups_in(own_window, press) {
                     return;
                 }
+                super::popup_dismissal::raise_staying_list(cx);
                 // The ⋯ menu opens from a GPUI click, never from the page, so any page press
                 // seen while it is open came after it (user: "allow me to close this pop up in
                 // live page by clicking on the live page").

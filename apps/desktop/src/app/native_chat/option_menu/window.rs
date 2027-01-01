@@ -517,7 +517,18 @@ impl ChatOptionMenu {
     ///
     /// CDXC:SessionChat 2027-01-01 DECISION:
     /// User: "for this one let's keep resources open when i click on one to open it please right now i keep needing to lcick again on it to pick anbother one". The list stays over what a row opened, and the user closes it: its pill, Escape in it or in the chat, or a click in Ghostex beside it. The click that puts the page aside leaves it, so the list is there for the next page; the click after that closes it. The phone's list stays under the page's sheet (ChatPills.tsx).
-    pub(in crate::app::native_chat) fn stay_open(&mut self) {
+    pub(in crate::app::native_chat) fn stay_open(&mut self, _cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        if !self.stays
+            && let Some(window) = self.windows.first().copied()
+        {
+            // The click that asks for this is still in that window.
+            _cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, _| {
+                    window.set_window_title(&crate::linux_hyprland::staying_menu_title())
+                });
+            });
+        }
         self.stays = true;
         crate::app::window::popup_dismissal::set_staying_list(
             self.windows.first().map(|window| (*window).into()),
@@ -534,32 +545,23 @@ impl ChatOptionMenu {
         opened: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
+        use crate::app::window::popup_dismissal::raise_staying_list;
         let menu = cx.entity();
         cx.defer(move |cx| {
             let over = opened.update(cx, |_, window, cx| {
                 menu.update(cx, |_, cx| {
-                    cx.observe_window_activation(window, |menu, window, cx| {
+                    cx.observe_window_activation(window, |_, window, cx| {
                         if window.is_window_active() {
-                            menu.raise(cx);
+                            raise_staying_list(cx);
                         }
                     })
                 })
             });
             menu.update(cx, |menu, cx| {
                 menu.over = over.ok();
-                menu.raise(cx);
+                raise_staying_list(cx);
             });
         });
-    }
-
-    fn raise(&mut self, cx: &mut Context<Self>) {
-        for handle in &self.windows {
-            let _ = handle.update(cx, |_, window, _| {
-                if let Ok(native) = crate::app::helpers::cef_parent_native_view(window) {
-                    crate::app::ghostex_capture::platform::raise_among_own(native as usize);
-                }
-            });
-        }
     }
 
     /// A press in Ghostex outside the menu.

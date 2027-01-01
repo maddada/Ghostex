@@ -50,6 +50,23 @@ pub(crate) fn set_staying_list(window: Option<gpui::AnyWindowHandle>) {
     STAYING_LIST.with(|list| list.set(window));
 }
 
+/// Puts that list over what was opened from it, which a click in it brings to the front.
+pub(crate) fn raise_staying_list(cx: &mut gpui::App) {
+    let Some(list) = STAYING_LIST.with(|list| list.get()) else {
+        return;
+    };
+    #[cfg(target_os = "linux")]
+    crate::linux_hyprland::raise_staying_menu();
+    // It may be the window whose click is being handled.
+    cx.defer(move |cx| {
+        let _ = list.update(cx, |_, window, _| {
+            if let Ok(native) = crate::app::helpers::cef_parent_native_view(window) {
+                crate::app::ghostex_capture::platform::raise_among_own(native as usize);
+            }
+        });
+    });
+}
+
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 fn is_staying_list(window: gpui::AnyWindowHandle) -> bool {
     STAYING_LIST.with(|list| list.get() == Some(window))

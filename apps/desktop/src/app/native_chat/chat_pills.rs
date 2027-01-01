@@ -936,7 +936,7 @@ impl NativeChatView {
     pub(super) fn keep_question_list_open(&mut self, cx: &mut Context<Self>) {
         self.question_list.stays = true;
         if let Some(menu) = &self.option_menu {
-            menu.update(cx, |menu, _| menu.stay_open());
+            menu.update(cx, |menu, cx| menu.stay_open(cx));
         }
     }
 
