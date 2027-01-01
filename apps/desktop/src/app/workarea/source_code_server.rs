@@ -13,6 +13,7 @@ use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::source_server::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
+use crate::component_store;
 use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
@@ -127,6 +128,7 @@ impl GhostexGpuiApp {
             .source_code_server_runtime
             .launching_matches(&target, &settings)
         {
+            self.prepare_code_view_web_runtime(cx);
             return changed;
         }
         if self
@@ -138,6 +140,7 @@ impl GhostexGpuiApp {
                     .pending_remote_prompt_editor_request = None;
             }
             self.source_code_server_runtime.target = Some(target);
+            self.prepare_code_view_web_runtime(cx);
             return true;
         }
         if self
@@ -156,6 +159,7 @@ impl GhostexGpuiApp {
         let started_at = Instant::now();
         self.source_code_server_runtime
             .set_launching(target.clone(), settings.clone(), started_at);
+        self.prepare_code_view_web_runtime(cx);
         self.trace_source_runtime_state("launchStarted");
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -269,6 +273,15 @@ impl GhostexGpuiApp {
         })
         .detach();
         true
+    }
+
+    /// Starts CEF and the Code view's disk-backed RequestContext as soon as the user opens a
+    /// visible Code view so browser/profile setup overlaps with `code-server` startup instead of
+    /// waiting sequentially until `/healthz` answers. No hidden CEF page is created before the
+    /// runtime is ready (respects CDXC:CodeEditor 2026-06-24-23:17).
+    fn prepare_code_view_web_runtime(&mut self, cx: &mut gpui::Context<Self>) {
+        self.request_cef_runtime(cx);
+        let _ = self.prepare_workspace_browser_context(CODE_VIEW_CEF_PROFILE, cx);
     }
 
     /// The launch `generation` is still running past `SOURCE_CODE_SERVER_LAUNCH_GIVE_UP`: the
@@ -466,6 +479,9 @@ impl GhostexGpuiApp {
             return;
         }
 
+        if !matches!(&result, Ok((_, _, output)) if output.http_runtime_ready) {
+            component_store::forget_verified_component(SOURCE_CODE_SERVER_COMPONENT_NAME);
+        }
         match result {
             Ok((launched_target, settings, output))
                 if output.http_runtime_ready && output.prompt_editor_ipc_ready =>
