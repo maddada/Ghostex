@@ -794,6 +794,8 @@ impl Render for GhostexGpuiApp {
             // before the panes it is dragged across do.
             .child(self.render_resize_drag_pointer_tracker(cx))
             .into_any_element();
+        // What's New, in the middle of the window (app/in_window_modal_lifecycle.rs).
+        let content = self.with_in_window_modal(content);
 
         #[cfg(target_os = "linux")]
         let content = crate::app::render::linux_window_edges::main_window_frame(content, window);

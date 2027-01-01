@@ -138,6 +138,11 @@ impl ModalWindowFrame {
         }))
     }
 
+    /// The corner close button's window, while it is open.
+    pub(crate) fn corner_close_window(&self) -> Option<AnyWindowHandle> {
+        self.button_window.get()
+    }
+
     /// A new palette for the frame's corner close button, which draws in it from then on.
     pub(crate) fn set_palette(&mut self, palette: ModalPalette, cx: &mut Context<Self>) {
         self.palette = palette;

@@ -428,6 +428,8 @@ impl GhostexGpuiApp {
                     crate::app::gx_store::read_primary_agent_launcher_id(),
                 hex_setup: Default::default(),
                 native_app_modal: None,
+                in_window_modal: None,
+                in_window_modal_opening: None,
                 settings_window: None,
                 hidden_visual_pages: Vec::new(),
                 native_automate: None,
