@@ -601,7 +601,7 @@ fn a_computer_left_out_of_the_sidebar_leaves_every_project() {
     // None ticked: nothing is listed, and the empty list says why.
     let (none, _) = build(&["local", REMOTE]);
     assert!(none.groups.is_empty());
-    assert_eq!(none.empty_state.copy, "No computer is ticked.");
+    assert_eq!(none.empty_state.copy, "No computer is picked.");
 }
 
 /// With one computer in the sidebar there is no choice, so an old one doesn't apply.

@@ -912,6 +912,7 @@ mod project_layout_tests {
             filled(ProjectMenuSpot::Sidebar, &every),
             [
                 "[Edit Project, Add Worktree, New Terminal]",
+                "Computers",
                 "Copy › (Copy Path, Copy Remote URL)",
                 "Folders",
                 "Organise › (Project Group, Spaces, Move to Workspace)",
@@ -960,6 +961,7 @@ mod project_layout_tests {
             filled(ProjectMenuSpot::Phone, &every),
             [
                 "Actions…",
+                "Computers",
                 "Edit Project",
                 "Copy Path",
                 "Folders",

@@ -1063,7 +1063,7 @@ fn empty_state(
             error,
             can_add_project,
             copy: match none {
-                true => "No computer is ticked.",
+                true => "No computer is picked.",
                 false => "Nothing on the computers shown here.",
             }
             .to_string(),
