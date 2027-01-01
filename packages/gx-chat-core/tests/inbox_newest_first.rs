@@ -38,13 +38,16 @@ fn pings_and_blocked_are_newest_first() {
         todo("an hour", "2026-12-31T11:00:00Z"),
         todo("five hours", "2026-12-31T07:00:00Z"),
     ] }));
-    *state.session.coordinator_threads = Some(
-        json!({ "threads": [], "items": [
-            { "ref": "W1", "title": "blocked for three hours", "status": "blocked", "at": "2026-12-31T09:00:00Z" },
-            { "ref": "W2", "title": "blocked for two hours", "status": "blocked", "at": "2026-12-31T10:00:00Z" },
-        ] })
-        .into(),
-    );
+    let blocked = |number: u64, title: &str, at: &str| {
+        json!({
+            "key": format!("work:{number}"), "ref": format!("W{number}"), "kind": "item",
+            "title": title, "status": "blocked", "at": at, "asks": [], "threads": [], "history": [],
+        })
+    };
+    *state.session.session_work = Some(json!({ "enabled": true, "work": { "threads": [], "items": [
+        blocked(1, "blocked for three hours", "2026-12-31T09:00:00Z"),
+        blocked(2, "blocked for two hours", "2026-12-31T10:00:00Z"),
+    ] } }));
     let dock = shown(&state);
     let order = titles(&dock["rows"]);
     assert_eq!(
