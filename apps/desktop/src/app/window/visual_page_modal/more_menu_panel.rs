@@ -110,7 +110,11 @@ pub(crate) fn menu_lines(offers: &PageOffers) -> Vec<MenuLine> {
 
 /// The lines of the panel More opens.
 pub(crate) fn more_lines(offers: &PageOffers) -> Vec<MenuLine> {
-    page_menu::more(offers).into_iter().map(row).collect()
+    // Export page is the browser's: here it is in the Share window.
+    (page_menu::more(offers).into_iter())
+        .filter(|action| *action != PageAction::Export)
+        .map(row)
+        .collect()
 }
 
 /// The label and icon of the row that switches a page's theme, named by what a press does.

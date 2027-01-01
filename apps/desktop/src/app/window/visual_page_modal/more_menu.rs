@@ -406,48 +406,7 @@ impl GpuiVisualPageModalWindow {
         }
         match action {
             PageAction::ShareLink => {
-                if let Some(page_id) = self.page_id.clone() {
-                    let title = if self.title.trim().is_empty() {
-                        "Live page".to_string()
-                    } else {
-                        self.title.clone()
-                    };
-                    crate::app::window::share_link_popover::open_share_link_popover(
-                        crate::app::window::share_link_popover::ShareLinkTarget::Page {
-                            page_id,
-                            title,
-                        },
-                        self.remote.clone(),
-                        page_window,
-                        cx,
-                    );
-                } else {
-                    (self.host)(
-                        VisualPageModalCommand::Notice {
-                            level: "warning",
-                            title: "This page cannot be shared".to_string(),
-                            message: "Only published Live pages can be shared with a link."
-                                .to_string(),
-                        },
-                        cx,
-                    );
-                }
-            }
-            // The page's own address, as the page card's Export sends it: `/api/exportVisualPage
-            // {url}` (server/src/visual_pages/exported.rs `export_url`) reads a page address, and
-            // refused this window's `<page>/export` as "That is not a page address", so Export
-            // page in the window saved nothing for any page.
-            PageAction::Export => {
-                let url = self.page_address();
-                (self.host)(VisualPageModalCommand::ExportPage { url }, cx);
-            }
-            PageAction::SendToClaude => {
-                let url = self.page_address();
-                (self.host)(VisualPageModalCommand::SendToClaude { url }, cx);
-            }
-            PageAction::ExportPdf => {
-                let surface = self.surface.clone();
-                (self.host)(VisualPageModalCommand::ExportPdf { surface }, cx);
+                self.open_share(page_window, cx);
             }
             PageAction::OpenInBrowser => {
                 let url = self.url.clone();
@@ -461,7 +420,6 @@ impl GpuiVisualPageModalWindow {
             PageAction::OpenSender => self.open_sender(false, cx),
             PageAction::TakeBack => self.change_answer(false, cx),
             PageAction::PutBack => self.change_answer(true, cx),
-            PageAction::Import => self.import_answers(cx),
             PageAction::AskForChanges => {
                 if let Some(surface) = &self.surface {
                     surface.update(cx, |surface, _| {
@@ -479,8 +437,59 @@ impl GpuiVisualPageModalWindow {
             PageAction::Reload => self.reload_page(cx),
             // The field takes the keyboard, so the menu does not give it back to the page.
             PageAction::Find => self.open_find(cx),
-            PageAction::Snooze | PageAction::More => {}
+            // The browser's own.
+            PageAction::Export | PageAction::Snooze | PageAction::More => {}
         }
+    }
+
+    /// The Share window, from the bar's Share button and the menu's row. It is put over `page_window`.
+    pub(super) fn open_share(
+        &mut self,
+        page_window: Option<gpui::AnyWindowHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::window::share_link_popover::{
+            ShareLinkTarget, SharedPage, open_share_link_popover,
+        };
+        let Some(page_id) = self.page_id.clone() else {
+            (self.host)(
+                VisualPageModalCommand::Notice {
+                    level: "warning",
+                    title: "This page can't be shared".to_string(),
+                    message: "Only Live pages can be shared.".to_string(),
+                },
+                cx,
+            );
+            return;
+        };
+        let title = match self.title.trim() {
+            "" => "Live page".to_string(),
+            title => title.to_string(),
+        };
+        let (printing, importing) = (cx.weak_entity(), cx.weak_entity());
+        let page = SharedPage {
+            page_id,
+            title,
+            // Without what the window adds to it: `/api/exportVisualPage {url}`
+            // (server/src/visual_pages/exported.rs `export_url`) reads a page address, and refused
+            // this window's `<page>/export` as "That is not a page address".
+            url: self.page_address(),
+            print: Some(std::rc::Rc::new(move |cx| {
+                let _ = printing.update(cx, |this, cx| {
+                    let surface = this.surface.clone();
+                    (this.host)(VisualPageModalCommand::ExportPdf { surface }, cx);
+                });
+            })),
+            import: Some(std::rc::Rc::new(move |cx| {
+                let _ = importing.update(cx, |this, cx| this.import_answers(cx));
+            })),
+        };
+        open_share_link_popover(
+            ShareLinkTarget::Page(page),
+            self.remote.clone(),
+            page_window,
+            cx,
+        );
     }
 
     /// The page's address without what the window adds to it.

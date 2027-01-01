@@ -1406,8 +1406,8 @@ const PAGE_MENU_TRIGGER: &str = "chat-page-card-more";
 impl NativeChatView {
     /// A Live page card's ⋯ and right-click menu, in the page window's groups
     /// (window/visual_page_modal/more_menu_panel.rs): Your answer (Take back answer), Off my list (Snooze and Dismiss while it
-    /// waits, Mark as unread once dismissed), Use elsewhere, then More with Star, Export page and
-    /// Import answers. `reference_title` names the page in a copied reference; `title` is the one
+    /// waits, Mark as unread once dismissed), Use elsewhere with Share, then Star (in the browser
+    /// under More, beside Export page). `reference_title` names the page in a copied reference; `title` is the one
     /// drawn. The page's theme stays in its window, which it acts on.
     /// SEE-ALSO: the phone's `pageMenuRows` (apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx).
     fn page_menu_rows(
@@ -1466,16 +1466,14 @@ impl NativeChatView {
         rows.extend(page_reference_rows(page_id, reference_title));
         #[cfg(not(ghostex_web))]
         rows.push(json!({
-            "label": if crate::app::window::share_link_popover::is_page_shared(page_id) {
-                "Manage shared link"
-            } else {
-                "Share link\u{2026}"
-            },
-            "iconPath": "titlebar/link.svg",
+            "label": PageAction::ShareLink.label(),
+            "iconPath": PageAction::ShareLink.icon(),
+            "tooltip": PageAction::ShareLink.hint(),
             "command": {"type": PAGE_CARD_HOST_COMMAND, "event": {
                 "type": "shareVisualPage",
                 "pageId": page_id,
                 "title": title,
+                "url": page_url,
             }},
         }));
         #[cfg(ghostex_web)]
@@ -1485,60 +1483,33 @@ impl NativeChatView {
         let starred = self.snapshot["starredPages"]
             .as_array()
             .is_some_and(|ids| ids.iter().any(|id| id == page_id));
-        // The desktop has its own gxserver build the file and saves it
-        // (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), which works for a page
-        // on a computer with an older Ghostex; the web build hands the page's export address to
-        // the browser. The file is one HTML page anyone can open and answer in a browser; its Send
-        // gives the answers as JSON, which the chat box imports (CDXC:SessionChat 2026-11-13
-        // DECISION in server/src/visual_pages/exported.rs).
-        #[cfg(not(ghostex_web))]
-        let export = json!({"type": PAGE_CARD_HOST_COMMAND, "event": {
-            "type": "exportVisualPage",
-            "url": page_url,
-        }});
-        #[cfg(ghostex_web)]
-        let export = json!({
-            "type": "openMarkdownLink",
-            "href": exported_page_url(page_url),
-            "external": true,
+        let star = json!({
+            "label": if starred { "Unstar page" } else { "Star page" },
+            "iconPath": if starred { "titlebar/star-filled.svg" } else { "titlebar/star.svg" },
+            "command": {"type": "pageStar", "id": page_id, "starred": !starred},
         });
-        #[allow(unused_mut)]
-        let mut more = vec![
-            json!({
-                "label": if starred { "Unstar page" } else { "Star page" },
-                "iconPath": if starred { "titlebar/star-filled.svg" } else { "titlebar/star.svg" },
-                "command": {"type": "pageStar", "id": page_id, "starred": !starred},
-            }),
-            json!({
-                "label": "Export page",
-                "iconPath": "titlebar/file-down.svg",
-                "command": export,
-            }),
-        ];
         #[cfg(not(ghostex_web))]
-        more.push(json!({
-            "label": PageAction::SendToClaude.label(),
-            "iconPath": PageAction::SendToClaude.icon(),
-            "tooltip": PageAction::SendToClaude.hint(),
-            "command": {"type": PAGE_CARD_HOST_COMMAND, "event": {
-                "type": "sendVisualPageToClaude",
-                "url": page_url,
-            }},
-        }));
-        // The web build picks no file here: its chat box takes the answers file.
-        #[cfg(not(ghostex_web))]
-        more.push(json!({
-            "label": "Import answers",
-            "iconPath": "titlebar/file-up.svg",
-            "command": {"type": PAGE_CARD_IMPORT_COMMAND},
-        }));
-        rows.push(json!({"label": "More", "iconPath": "titlebar/dots.svg", "children": more}));
+        rows.push(star);
+        // The browser has no Share window: it hands the page's export address on. The file is one
+        // HTML page anyone can open and answer in a browser; its Send gives the answers as JSON,
+        // which the chat box imports (CDXC:SessionChat 2026-11-13 DECISION in
+        // server/src/visual_pages/exported.rs).
+        #[cfg(ghostex_web)]
+        {
+            let export = json!({
+                "label": PageAction::Export.label(),
+                "iconPath": PageAction::Export.icon(),
+                "command": {
+                    "type": "openMarkdownLink",
+                    "href": exported_page_url(page_url),
+                    "external": true,
+                },
+            });
+            rows.push(json!({"label": "More", "iconPath": "titlebar/dots.svg", "children": [star, export]}));
+        }
         rows
     }
 }
-
-/// Import answers on the card's menu, which the chat runs itself (composer_attach.rs).
-pub(super) const PAGE_CARD_IMPORT_COMMAND: &str = "pageCardImport";
 
 /// Copy reference and Reference in chat for a Live page: `[<label of its title>](page:<id>)` for
 /// both (gx-chat-core `item_references::page_link`), the pill gxserver quotes for the agent (the
