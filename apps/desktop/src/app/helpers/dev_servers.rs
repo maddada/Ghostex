@@ -161,7 +161,24 @@ fn local_listeners() -> Result<Vec<DevListener>, String> {
             });
         }
     }
+    #[cfg(target_os = "linux")]
+    for listener in &mut listeners {
+        if let Some(program) = program_behind_thread_name(listener.pid, &listener.command) {
+            listener.command = program;
+        }
+    }
     Ok(listeners)
+}
+
+/// CDXC:Browser 2027-01-01 WHY:
+/// On Linux lsof gives the name of a process's first thread, and newer Node versions name theirs (`node-MainThread`, seen with 26.13), so their servers were missing from the list. The program's own file says what it is.
+#[cfg(target_os = "linux")]
+fn program_behind_thread_name(pid: u32, name: &str) -> Option<String> {
+    if !name.ends_with("MainThread") {
+        return None;
+    }
+    let program = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    Some(program.file_name()?.to_string_lossy().into_owned())
 }
 
 /// CDXC:Browser 2026-10-05 WHY:
