@@ -70,7 +70,7 @@ use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::composer::attaching::{AttachingHold, AttachmentSlot};
-use crate::composer::delivery::KeptUnsent;
+use crate::composer::delivery::{KeptUnsent, RowMark};
 use crate::composer::queue::DraftVersion;
 use crate::composer::queue_take_back::{QueueTakeBack, QueueTakeBackStage};
 use crate::composer::send::SendPhase;
@@ -155,6 +155,8 @@ pub struct WaitingMessage {
     /// The draft push ahead of the copy: its call, and whether gxserver has the revision.
     push: Option<u64>,
     pushed: bool,
+    /// The pairing it was written for (`session/computer.rs`, `is_its_computer`).
+    pairing: Option<String>,
 }
 
 /// gxserver's copy of a waiting message.
@@ -177,6 +179,8 @@ enum Copy {
 pub struct Leaving {
     pub pending_id: Option<String>,
     ticket: Option<Ticket>,
+    /// The pairing the message was written for.
+    pub pairing: Option<String>,
 }
 
 /// What a submission that waited carries on to its delivery.
@@ -495,6 +499,7 @@ pub fn intercept(
         copy_sends: false,
         push: None,
         pushed: false,
+        pairing: crate::session::computer::pairing(state),
     });
     name_as_before(state);
     if wait.is_none() {
@@ -569,6 +574,7 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     let waiting = &state.composer.unsend.waiting[at];
     let action = waiting.action.clone();
     if waiting.attaching.is_some()
+        || !crate::session::computer::is_its_computer(state, waiting.pairing.as_deref())
         || action.kind == ActionKind::Compact
         || state.composer.clear_armed
         || crate::composer::send::gate_shut(state)
@@ -1147,9 +1153,13 @@ fn leave(state: &mut ChatState, context: &ChatContext, waiting: WaitingMessage) 
     // the bubble gives way until then, as it always did.
     let clears = state.composer.clear_armed;
     state.composer.unsend.leaving = Some(if clears {
-        Leaving::default()
+        Leaving {
+            pairing: waiting.pairing.clone(),
+            ..Leaving::default()
+        }
     } else {
         Leaving {
+            pairing: waiting.pairing.clone(),
             pending_id: waiting.pending_id.clone(),
             ticket: Some(Ticket {
                 id: waiting.id.clone(),
@@ -1734,6 +1744,7 @@ fn goes_later(state: &ChatState, waiting: &WaitingMessage) -> Option<UnsentSend>
         uncertain: true,
         paused: false,
         waits: false,
+        pairing: waiting.pairing.clone(),
     };
     unsent.waits = crate::session::computer::keeps(state, &unsent);
     unsent.waits.then_some(unsent)
@@ -1741,7 +1752,7 @@ fn goes_later(state: &ChatState, waiting: &WaitingMessage) -> Option<UnsentSend>
 
 /// A message on the record: its id, its words, and what may still change of its row, or of how it
 /// goes.
-type Mark = (String, String, [Option<[bool; 4]>; 2]);
+type Mark = (String, String, [Option<RowMark>; 2]);
 
 /// What tells one state of the record from the next.
 fn marks(kept: &[Kept]) -> Vec<Mark> {

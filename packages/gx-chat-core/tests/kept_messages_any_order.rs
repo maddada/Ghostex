@@ -486,6 +486,7 @@ impl World {
             name: "Windows PC".into(),
             remote: true,
             keeps_sends: true,
+            pairing: Some("pairing-1".into()),
             ..Default::default()
         };
         // Only the chat was closed: the app still knows its computer.
@@ -757,7 +758,12 @@ impl World {
             None => json!({ "text": "", "version": fresh, "submitted": false, "parked": false }),
         };
         if let Some(app) = &mut self.app {
-            if entry["submitted"] != true {
+            if entry["submitted"] == true {
+                // Noted as sent, and closed before the box was cleared.
+                for message in &mut self.messages {
+                    message.stayed &= entry["text"] != message.text.as_str();
+                }
+            } else {
                 app.field = entry["text"].as_str().unwrap_or_default().to_string();
                 for message in &mut self.messages {
                     let sent = message.sent_at.is_finite() && !message.boxed;

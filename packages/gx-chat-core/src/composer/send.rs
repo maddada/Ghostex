@@ -327,6 +327,11 @@ pub fn begin_with_pause(
     let attaching = (!waited)
         .then(|| crate::composer::attaching::claim(state, context, text, caret))
         .flatten();
+    // One that waited out its Unsend was written at its Enter.
+    let pairing = match &state.composer.unsend.leaving {
+        Some(leaving) => leaving.pairing.clone(),
+        None => crate::session::computer::pairing(state),
+    };
     let unsend = crate::composer::unsend::take_ticket(state);
     let mut phases = vec![SendPhase::WriteDraft, SendPhase::FlushDraft];
     // Already saved while it waited: pushing it again would put it over what was typed since.
@@ -390,6 +395,7 @@ pub fn begin_with_pause(
         resend: false,
         unsend,
         start_paused,
+        pairing,
     };
     let mut effects = crate::session::computer::kept_go_first(state, context);
     draw_at_enter(state, context, &mut submission);
@@ -697,7 +703,9 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
                 .is_some_and(|submission| !submission.past_held);
     let away = crate::session::computer::holds_sends(state)
         && !crate::session::computer::may_try(state, context);
-    if holds_head(state, phase) && (away || waits_its_turn || too_old(state, context)) {
+    let written_for = (state.composer.submitting.as_ref()).and_then(|head| head.pairing.as_deref());
+    let goes = crate::session::computer::is_its_computer(state, written_for);
+    if holds_head(state, phase) && (away || waits_its_turn || !goes || too_old(state, context)) {
         return hold_head(state, context);
     }
     if matches!(

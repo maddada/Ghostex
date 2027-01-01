@@ -41,6 +41,10 @@ const HANDED_ON_FOR_MS: i64 = 5 * 60 * 1000;
 /// those that went: it looks every 15 s (server/src/connected_computers/held_sends.rs).
 const BEHIND_HELD_MS: f64 = 30_000.0;
 const TIMER_HELD_POLL: &str = "a:computer-held-poll";
+/// While messages wait for what another computer holds, its list is asked for again when it got no
+/// answer this long: the call may be on a connection that is gone, and the phone gives it 75 s.
+const LIST_AGAIN_MS: f64 = 10_000.0;
+const TIMER_LIST_AGAIN: &str = "a:computer-list-again";
 const TIMER_CHECK: &str = "a:computer-check";
 const TIMER_RETRY: &str = "a:computer-retry";
 const TIMER_SEND_WAIT: &str = "a:computer-send-wait";
@@ -101,6 +105,10 @@ pub struct SessionComputer {
     /// computer known to be too old for that.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub keeps_sends: bool,
+    /// Names the pairing with this computer. The host gives the entry another one before the entry
+    /// can lead to another computer, and keeps it on the device ([`is_its_computer`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<String>,
 }
 
 /// One message this computer holds for the session's computer.
@@ -176,7 +184,10 @@ pub struct ComputerState {
     /// before this chat opened and nobody knows since when.
     offline_since_ms: Option<f64>,
     holds: Vec<Hold>,
-    list_request: Option<u64>,
+    /// The questions for the list that are still out, oldest first.
+    lists: Vec<u64>,
+    /// The answers to this question and the ones before it say nothing new any more.
+    lists_over: u64,
     /// What another computer holds was read since this chat opened.
     list_read: bool,
     /// `cancelHeldSessionChatSend` calls in flight, and whether the text goes back to the box.
@@ -490,7 +501,50 @@ pub(crate) fn keeps_here(state: &ChatState) -> bool {
 }
 
 pub(crate) fn keeps(state: &ChatState, unsent: &UnsentSend) -> bool {
-    keeps_here(state) && unsent.send_request_id.is_some()
+    keeps_here(state)
+        && unsent.send_request_id.is_some()
+        && is_its_computer(state, unsent.pairing.as_deref())
+}
+
+/// The pairing a message written now is for.
+pub(crate) fn pairing(state: &ChatState) -> Option<String> {
+    remote(state).and_then(|computer| computer.pairing.clone())
+}
+
+/// Whether the chat's computer is the one a message was written for, by the pairing it remembers.
+/// One that doesn't know its pairing is not for a computer that has one.
+///
+/// CDXC:SessionChat 2027-01-01 WHY:
+/// A kept message remembers its pairing, on the device's record too, and goes by itself only under
+/// that one. Under another one it stays in the chat as "Not sent", and the person decides.
+pub(crate) fn is_its_computer(state: &ChatState, written_for: Option<&str>) -> bool {
+    remote(state).is_none_or(|computer| wrote_for(computer, written_for))
+}
+
+fn wrote_for(computer: &SessionComputer, written_for: Option<&str>) -> bool {
+    match &computer.pairing {
+        Some(pairing) => written_for == Some(pairing.as_str()),
+        // Hosts that keep nothing themselves don't tell.
+        None => !computer.keeps_sends,
+    }
+}
+
+/// A message written for the computer this entry was paired with before goes nowhere by itself.
+fn leave_to_person(state: &mut ChatState) {
+    let computer = state.session.computer.computer.as_ref();
+    let Some(computer) = computer.filter(|computer| computer.remote) else {
+        return;
+    };
+    let mut left = false;
+    for unsent in &mut state.composer.unsent {
+        if unsent.waits && !wrote_for(computer, unsent.pairing.as_deref()) {
+            unsent.waits = false;
+            left = true;
+        }
+    }
+    if left {
+        changed_rows(state);
+    }
 }
 
 /// Whether this device keeps messages for the computer.
@@ -561,12 +615,19 @@ fn watch_held(state: &mut ChatState, context: &ChatContext) {
         let starts = computer.held_still_since_ms.is_none();
         computer.held_still_since_ms.get_or_insert(context.now_ms);
         // Its first list got no answer, and nobody knew then that a message would wait for it.
-        if starts && !computer.list_read && computer.list_request.is_none() {
+        if starts && !computer.list_read && !list_out(computer) {
             arm_poll(state, context);
         }
     } else if computer.held_still_since_ms.take().is_some() {
         // The last one went, or the computer is away again.
         computer.try_kept_at_ms = 0.0;
+    }
+    let hangs = list_out(&state.session.computer) && held_go_first(state, context).is_some();
+    let timers = &mut state.core.timers;
+    if hangs {
+        timers.arm_once(TIMER_LIST_AGAIN, context.now_ms, LIST_AGAIN_MS);
+    } else {
+        timers.cancel(TIMER_LIST_AGAIN);
     }
 }
 
@@ -587,6 +648,7 @@ pub(crate) fn held_ahead(state: &ChatState, context: &ChatContext) -> bool {
 /// The messages this device keeps: they go once the computer can be reached, and after a day they
 /// are the chat box's again.
 fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    leave_to_person(state);
     watch_held(state, context);
     let Some(computer) = remote(state).filter(|_| keeps_earlier(state)) else {
         return Vec::new();
@@ -646,6 +708,9 @@ pub(crate) fn hold(
     past_held: bool,
 ) -> Vec<Effect> {
     unsent.waits = keeps(state, &unsent);
+    if !is_its_computer(state, unsent.pairing.as_deref()) {
+        return not_sent(state, unsent);
+    }
     let computer = &mut state.session.computer;
     // Taken back once under this id and sent again: from here on it is wanted.
     let mut unsure = computer.unsure_holds.iter_mut();
@@ -684,6 +749,13 @@ pub(crate) fn hold(
     ask_to_hold(state, context)
 }
 
+/// The message stays in the chat as "Not sent", with its Retry.
+fn not_sent(state: &mut ChatState, unsent: UnsentSend) -> Vec<Effect> {
+    let reason = crate::composer::delivery_words::cant_reach(&name(state));
+    crate::composer::delivery::keep_away(state, unsent, &reason);
+    Vec::new()
+}
+
 /// Asks another computer to hold the next message, one after the other: it sends them in the order
 /// they came, and two calls at once can change places on their way.
 fn ask_to_hold(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
@@ -703,7 +775,15 @@ fn ask_to_hold(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         if next.request.is_some() {
             break;
         }
-        let waits = next.unsent.waits;
+        let (waits, pairing) = (next.unsent.waits, next.unsent.pairing.clone());
+        if !is_its_computer(state, pairing.as_deref()) {
+            let computer = &mut state.session.computer;
+            computer.held.remove(row);
+            let unsent = computer.holds.remove(at).unsent;
+            changed_rows(state);
+            effects.extend(not_sent(state, unsent));
+            continue;
+        }
         // Behind one that is kept here since.
         if waits && keeps_earlier(state) {
             let computer = &mut state.session.computer;
@@ -903,6 +983,10 @@ pub(crate) fn told(state: &mut ChatState, id: &str) {
     for cancel in &mut state.session.computer.cancels {
         cancel.pressed &= cancel.send_request_id.as_deref() != Some(id);
     }
+    // And so does the cancel that follows a hold which is still out.
+    for hold in &mut state.session.computer.holds {
+        hold.arrived |= hold.unsent.send_request_id.as_deref() == Some(id);
+    }
 }
 
 /// The reader has the words of a message back that may reach the agent all the same.
@@ -923,7 +1007,7 @@ pub(crate) fn from_holder(state: &ChatState, request_id: u64, outcome: &RpcOutco
     if matches!(outcome, RpcOutcome::Ok { .. }) && !phone {
         return false;
     }
-    computer.list_request == Some(request_id)
+    computer.lists.contains(&request_id)
         || computer
             .holds
             .iter()
@@ -970,12 +1054,24 @@ fn restore(state: &mut ChatState, text: String, send_request_id: Option<String>)
     }
 }
 
+/// Whether an answer with the newest list is still to come.
+fn list_out(computer: &ComputerState) -> bool {
+    (computer.lists.last()).is_some_and(|newest| *newest > computer.lists_over)
+}
+
 fn read_held(state: &mut ChatState) -> Vec<Effect> {
-    if remote(state).is_none() || state.session.computer.list_request.is_some() {
+    if list_out(&state.session.computer) {
+        return Vec::new();
+    }
+    ask_for_list(state)
+}
+
+fn ask_for_list(state: &mut ChatState) -> Vec<Effect> {
+    if remote(state).is_none() {
         return Vec::new();
     }
     let request_id = state.core.allocate_request_id();
-    state.session.computer.list_request = Some(request_id);
+    state.session.computer.lists.push(request_id);
     let mut params = computer_params(state);
     params["computerName"] = Value::Null;
     vec![Effect::SendRpc {
@@ -1131,6 +1227,9 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
     if state.core.timer_fired(TIMER_HELD_POLL) {
         effects.extend(read_held(state));
     }
+    if state.core.timer_fired(TIMER_LIST_AGAIN) {
+        effects.extend(ask_for_list(state));
+    }
     effects.extend(settle_kept(state, context));
     if let Event::RpcSettled {
         request_id,
@@ -1157,8 +1256,8 @@ fn settle_call(
         effects.extend(ask_to_hold(state, context));
         return effects;
     }
-    if computer.list_request == Some(request_id) {
-        computer.list_request = None;
+    if let Some(at) = computer.lists.iter().position(|id| *id == request_id) {
+        computer.lists.remove(at);
         let result = match outcome {
             RpcOutcome::Ok { result } => result,
             RpcOutcome::Err { code, .. } => {
@@ -1170,11 +1269,17 @@ fn settle_call(
                 return settle_kept(state, context);
             }
         };
+        if request_id <= computer.lists_over {
+            arm_poll(state, context);
+            return settle_kept(state, context);
+        }
+        computer.lists_over = request_id;
         computer.list_read = true;
-        let before = state.session.computer.held.len();
+        let before = state.session.computer.held.clone();
         let mut effects = adopt_list(state, result, context);
         let computer = &mut state.session.computer;
-        if computer.held.len() < before {
+        let still = |held: &HeldMessage| computer.held.iter().any(|now| now.id == held.id);
+        if !before.iter().all(still) {
             let since = &mut computer.held_still_since_ms;
             *since = since.map(|_| context.now_ms);
         }
@@ -1258,6 +1363,9 @@ fn settle_hold(
                 }
                 computer.held[index] = held;
             }
+            // A list that is still out may be from before this message was on it.
+            let newest = computer.lists.last().copied();
+            computer.lists_over = computer.lists_over.max(newest.unwrap_or(0));
             arm_poll(state, context);
             changed_rows(state);
             Vec::new()

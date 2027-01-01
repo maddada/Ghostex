@@ -300,6 +300,7 @@ fn as_unsent(state: &ChatState, submission: &Submission, echo: PendingSend) -> U
         uncertain: submission.tried,
         paused: crate::composer::queue_early::is_paused(state, submission),
         waits: false,
+        pairing: submission.pairing.clone(),
     }
 }
 
@@ -453,6 +454,7 @@ pub(crate) fn keep_failed_combined_send(
             uncertain: false,
             paused: false,
             waits: false,
+            pairing: None,
         },
         message,
         code,
@@ -518,15 +520,23 @@ pub(crate) struct KeptUnsent {
     /// Another computer was being asked to hold it, and may do so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     asked: bool,
+    /// The pairing it was written for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pairing: Option<String>,
     /// The row's own words for why.
     error: String,
 }
 
+/// What tells one state of a row on the record from the next ([`KeptUnsent::mark`]).
+pub(crate) type RowMark = ([bool; 4], Option<String>);
+
 impl KeptUnsent {
     /// What may change of it while it is on the record: whether it goes by itself, whether the agent
-    /// may have it, whether it is paused there, and whether another computer may hold it.
-    pub(crate) fn mark(&self) -> [bool; 4] {
-        [self.waits, self.uncertain, self.paused, self.asked]
+    /// may have it, whether it is paused there, whether another computer may hold it, and the
+    /// pairing it is for.
+    pub(crate) fn mark(&self) -> RowMark {
+        let flags = [self.waits, self.uncertain, self.paused, self.asked];
+        (flags, self.pairing.clone())
     }
 
     pub(crate) fn sent_at_ms(&self) -> i64 {
@@ -562,6 +572,7 @@ impl KeptUnsent {
             paused: unsent.paused,
             waits: unsent.waits,
             asked: false,
+            pairing: unsent.pairing.clone(),
             error: unsent
                 .echo
                 .startup_delivery
@@ -614,6 +625,7 @@ pub(crate) fn restore_unsent(
         uncertain: kept.uncertain || kept.asked,
         paused: kept.paused,
         waits: kept.waits,
+        pairing: kept.pairing,
     });
     state.messages.new_composition_identity();
     state.core.request_publish();
@@ -652,6 +664,7 @@ fn take_unsent(state: &mut ChatState, prompt_id: &str) -> Option<UnsentSend> {
                 uncertain: false,
                 paused: false,
                 waits: false,
+                pairing: None,
                 echo,
             }
         }
@@ -674,6 +687,10 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
     let mut rows: Vec<String> = unsent[..pressed.unwrap_or(0)]
         .iter()
         .filter(|unsent| unsent.away && unsent.send_request_id.is_some())
+        // One for the computer before goes only by its own Retry.
+        .filter(|unsent| {
+            crate::session::computer::is_its_computer(state, unsent.pairing.as_deref())
+        })
         .map(|unsent| format!("{UNSENT_PROMPT_PREFIX}{}", unsent.echo.id))
         .collect();
     rows.push(prompt_id.to_string());
@@ -682,7 +699,8 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
         effects.extend(crate::session::computer::reconnect(state));
     }
     for row in rows {
-        if let Some(unsent) = take_unsent(state, &row) {
+        if let Some(mut unsent) = take_unsent(state, &row) {
+            unsent.pairing = crate::session::computer::pairing(state);
             effects.extend(resend(state, context, unsent, false));
         }
     }
@@ -745,6 +763,7 @@ pub(crate) fn resend(
         resend: true,
         unsend: None,
         start_paused: unsent.paused,
+        pairing: unsent.pairing,
     };
     let effects = crate::composer::send::start_or_wait(state, context, submission);
     state.core.publish_after(&effects);
