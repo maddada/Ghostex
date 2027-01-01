@@ -221,6 +221,8 @@ pub struct TranscriptViewState {
     /// The host sent Quiet View settings of its own, which a read's never replace
     /// (`quiet_view::apply_from_read`).
     pub quiet_view_from_host: bool,
+    /// The host said it draws bubbles (`HostSettings::draws_bubbles`).
+    pub draws_bubbles: bool,
     /// Quiet View is on for this chat now (`quiet_view::sync`).
     pub quiet_view_on: bool,
     /// The chat's view across devices (`transcript/view_sync.rs`).
@@ -387,6 +389,7 @@ impl Default for TranscriptViewState {
             chat_look_from_host: false,
             quiet_view_settings: None,
             quiet_view_from_host: false,
+            draws_bubbles: false,
             quiet_view_on: false,
             view_sync: Default::default(),
         }

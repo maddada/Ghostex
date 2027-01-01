@@ -65,6 +65,7 @@ USAGE
   ghostex coordinator withdraw <Q12|Q12-Q19|page-id|url|file.html>... [--coordinator <ref>] [--json]
   ghostex coordinator sleep-inactive-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator acknowledge-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
+  ghostex coordinator progress [--coordinator <ref>]
   ghostex coordinator item list [<W7>] [--all | --check] [--answers] [--json] [--coordinator <ref>]
   ghostex coordinator item ready [--json] [--coordinator <ref>]
   ghostex coordinator item add "<line of work>" [--from <R12|last>]... [--thread <thread-ref>]... [--now "<line>"]

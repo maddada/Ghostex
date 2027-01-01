@@ -1,26 +1,23 @@
-//! What a thread sent to the Inbox, in its coordinator's chat: the line "From <thread>" with the
-//! time, and under it a row of its icon and title, whose box shows under the pointer. A thread's
-//! Live page has the same line over its window card, and takes the row once it is answered
-//! (page_card.rs).
+//! What a thread sent to the Inbox, in its coordinator's chat once the user dealt with it: a bubble
+//! with its icon and title and the check mark on its corner (thread_bubble.rs). A thread's Live page
+//! has the same bubble with a picture of the page once it is answered or seen (page_card.rs).
 //!
 //! CDXC:Coordinators 2026-12-30 SEE-ALSO: packages/gx-chat-core/src/transcript/inbox_deliveries.rs
 //! (the user's decisions, the words and the icons) and
 //! apps/mobile/app/src/chat/native/transcript/InboxDelivery.tsx (the phone's card).
 
 use super::{
-    appearance::ChatAppearance, cards::SINGLE_LINE_CARD, cursor::ChatCursor as _,
-    state::NativeChatView, transcript::text,
+    appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView, thread_bubble,
+    transcript::text,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
 };
 use serde_json::{Value, json};
 
-const ROW_HEIGHT: f32 = 30.0;
-/// The box under the pointer reaches this far past the icon, which stands at the column's edge.
-const ROW_PADDING: f32 = 8.0;
+const TITLE_LINE_HEIGHT: f32 = 21.0;
 const ICON_SIZE: f32 = 16.0;
 const CHECK_SIZE: f32 = 17.0;
 
@@ -33,6 +30,10 @@ pub(super) struct Delivery {
     pub title: String,
     /// What the user did with it, over the check mark; empty while it waits and for finished work.
     pub happened: String,
+    /// When it stands in the chat, at the end of its words.
+    pub time: String,
+    /// A page's picture and how wide it is to its height.
+    pub picture: Option<(std::sync::Arc<gpui::Image>, f32)>,
     pub menu: Vec<Value>,
 }
 
@@ -50,18 +51,6 @@ fn icon_path(name: &str) -> &'static str {
     }
 }
 
-/// `row` under the line that names the thread it came from.
-pub(super) fn under_sender_line(line: AnyElement, row: AnyElement) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .min_w_0()
-        .child(line)
-        .child(row)
-        .into_any_element()
-}
-
 impl NativeChatView {
     pub(super) fn inbox_card(
         &self,
@@ -77,6 +66,8 @@ impl NativeChatView {
             tooltip,
             title,
             happened,
+            time,
+            picture,
             menu,
         } = delivery;
         let settled = !happened.is_empty();
@@ -85,26 +76,51 @@ impl NativeChatView {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(", ");
-        let words = self.find_label(&format!("inbox-delivery:{key}"), title.clone());
-        let layout = words.layout().clone();
+        let words = self.find_label(&format!("inbox-delivery:{key}"), title);
         let more = self.hover_menu_button(&key, &menu, p, cx);
-        let row = div()
+        let check = settled.then(|| {
+            mark(
+                format!("inbox-delivery-check:{key}"),
+                "titlebar/circle-check-filled.svg",
+                CHECK_SIZE,
+                super::page_answers::answered_color(p),
+                happened,
+                s,
+            )
+        });
+        let icon = mark(
+            format!("inbox-delivery-kind:{key}"),
+            icon,
+            ICON_SIZE,
+            p.card_muted,
+            tooltip,
+            s,
+        );
+        let words = div()
+            .text_size(px(super::chat_text_look::PROSE_SIZE * s))
+            .line_height(px(TITLE_LINE_HEIGHT * s))
+            .text_color(p.foreground)
+            .child(words)
+            .into_any_element();
+        let width = picture.is_some().then(thread_bubble::picture_width);
+        let bubble = thread_bubble::frame(width, p)
             .id(SharedString::from(format!("inbox-delivery:{key}")))
             .role(gpui::Role::Button)
             .aria_label(SharedString::from(label))
-            .flex()
-            .items_center()
-            .max_w_full()
-            .min_w_0()
-            .h(px(ROW_HEIGHT * s))
-            .gap(px(super::cards::TITLE_ROW_GAP * s))
-            .px(px(ROW_PADDING * s))
-            .rounded(px(SINGLE_LINE_CARD.radius * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(super::cards::card_hover_fill(p)))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
-            .when(!menu.is_empty(), |card| {
-                card.on_hover(self.page_card_hover(&key, cx)).on_mouse_down(
+            .children(picture.map(|(image, aspect)| thread_bubble::picture(image, aspect, p)))
+            .child(thread_bubble::words(Some(icon), words, time, p))
+            .into_any_element();
+        div()
+            .id(SharedString::from(format!("inbox-delivery-row:{key}")))
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap(px(super::cards::TITLE_ROW_GAP * s))
+            .when(!menu.is_empty(), |row| {
+                row.on_hover(self.page_card_hover(&key, cx)).on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
@@ -112,45 +128,9 @@ impl NativeChatView {
                     }),
                 )
             })
-            .child(mark(
-                format!("inbox-delivery-kind:{key}"),
-                icon,
-                ICON_SIZE,
-                p.card_muted,
-                tooltip,
-                s,
-            ))
-            .child(
-                SINGLE_LINE_CARD
-                    .title(div().min_w_0().truncate(), p)
-                    .id(SharedString::from(format!("inbox-delivery-title:{key}")))
-                    .text_color(if settled { p.card_muted } else { p.foreground })
-                    .child(words)
-                    .tooltip(move |window, cx| {
-                        // Only for a title the card cuts short.
-                        if layout.text() == title {
-                            return cx.new(|_| gpui::EmptyView).into();
-                        }
-                        crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
-                    }),
-            )
-            .when(settled, |card| {
-                card.child(mark(
-                    format!("inbox-delivery-check:{key}"),
-                    "titlebar/circle-check-filled.svg",
-                    CHECK_SIZE,
-                    super::page_answers::answered_color(p),
-                    happened,
-                    s,
-                ))
-            })
-            // Last, so nothing before it moves when it comes.
-            .children(more);
-        div()
-            .flex()
-            .min_w_0()
-            .mx(px(-ROW_PADDING * s))
-            .child(row)
+            .child(thread_bubble::with_check(bubble, check, p))
+            // Beside the bubble, so nothing in it moves when it comes.
+            .children(more)
             .into_any_element()
     }
 
@@ -186,6 +166,8 @@ impl NativeChatView {
                 tooltip: text(card, "tooltip"),
                 title,
                 happened: text(card, "happened"),
+                time: text(&message["delivered"], "time"),
+                picture: None,
                 menu,
             },
             move |chat, _, cx| chat.open_delivery(&item, &page, &session, cx),
@@ -208,7 +190,7 @@ impl NativeChatView {
     }
 }
 
-fn open_thread(session: &Value) -> Value {
+pub(super) fn open_thread(session: &Value) -> Value {
     json!({
         "type": "openAgentSession",
         "serverId": session["serverId"],

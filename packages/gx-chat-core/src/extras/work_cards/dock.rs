@@ -316,7 +316,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             asker.title.as_str()
         };
         let key = format!("answered:questions:{}", asker.id);
-        let show = if asker.message_id.is_empty() {
+        let show = if !asker.in_chat() {
             Value::Null
         } else {
             json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
@@ -375,7 +375,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             crate::transcript::open_questions::AskerKind::Page
         );
         let key = format!("dismissed:questions:{}", asker.id);
-        let show = if asker.message_id.is_empty() {
+        let show = if !asker.in_chat() {
             Value::Null
         } else {
             json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })

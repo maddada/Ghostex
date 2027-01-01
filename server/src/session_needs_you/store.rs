@@ -289,6 +289,9 @@ pub(crate) struct StatusNote {
     /// The agent said it is only to look at (`--look-only`): never asked to merge. Additive.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) look_only: bool,
+    /// Whether it asks nothing and goes under Recent by itself (news.rs).
+    #[serde(skip_serializing_if = "super::news::News::is_no")]
+    pub(crate) news: super::news::News,
     /// The user said there is nothing to check, so it stays under Finished.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) review_cleared: bool,
@@ -573,7 +576,7 @@ impl NeedsYouRecord {
         Ok(note)
     }
 
-    fn prune_seen_statuses(&mut self) {
+    pub(super) fn prune_seen_statuses(&mut self) {
         // The ones seen longest ago go, wherever they stand in the list: a card seen just now may
         // well be the oldest one. Never one whose answer still has to reach the agent.
         let over = |note: &StatusNote| {
@@ -607,6 +610,8 @@ impl NeedsYouRecord {
             note.queued_at.clear();
             note.queued_in.clear();
             note.answer.clear();
+            // The user wants it there: it doesn't go back to Recent by itself (news.rs).
+            note.news = super::news::News::No;
         }
         if note.is_suggestion() {
             match at {

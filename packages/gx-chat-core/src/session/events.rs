@@ -206,6 +206,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(look) = &settings.chat_look {
                 crate::transcript::chat_look::apply_from_host(&mut state.transcript_view, look);
             }
+            if let Some(draws) = settings.draws_bubbles {
+                state.transcript_view.draws_bubbles = draws;
+            }
             if let Some(quiet) = settings.quiet_view {
                 crate::transcript::quiet_view::apply_from_host(state, quiet);
             }
@@ -395,6 +398,9 @@ pub fn boot_read(
         }
         if let Some(look) = &settings.chat_look {
             crate::transcript::chat_look::apply_from_host(&mut state.transcript_view, look);
+        }
+        if let Some(draws) = settings.draws_bubbles {
+            state.transcript_view.draws_bubbles = draws;
         }
         if let Some(quiet) = settings.quiet_view {
             crate::transcript::quiet_view::apply_from_host(state, quiet);

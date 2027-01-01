@@ -388,6 +388,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "4618341eccb05611",
         changes: "- **Several models for a kind of work:** each kind in Settings > Coordinators, and each Control panel case, can name up to six models in order. `start-thread` takes the first with room, and a thread whose model runs out goes on with the next one by itself; say either in one line. When the user asks, set a list with `ghostex coordinator setup threads <large|focused|simple> --models \"<agent> <model> <effort>, ...\"` or `ghostex coordinator setup case <number|default> --models \"...\"`, and going on by itself with `ghostex coordinator setup carry-on <on|off>`. Pass `--agent` or `--model` only when the user named one for this work: such a thread stops at its limit and asks.",
     },
+    CoordinatorRelease {
+        version: "2.64",
+        instructions: "701415d21351b2f8",
+        changes: "- **Asked for an update:** when the user asks how it is going, run `ghostex coordinator progress`: it makes a Live page from your work items and puts it in the Inbox. Answer in the chat right after it: where things stand in at most four short lines, and that the page is there. Stop answering such a question with only `ok`, and don't start a thread for that page.\n- **One place at a time:** finished work and answers that ask nothing are a line in your chat and stand under Recent; a page, a pull request or a question stands only in the Inbox until the user dealt with it. Stop telling the user in the chat what waits in the Inbox.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

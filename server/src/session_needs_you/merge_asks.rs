@@ -172,6 +172,7 @@ pub(super) fn settle(
     ask(record, &agents, floor, review::is_ready, |link| {
         crate::work_mode::cached_work_pull_request("", link)?.head_commit
     });
+    super::news::file(record);
     *record != before
 }
 

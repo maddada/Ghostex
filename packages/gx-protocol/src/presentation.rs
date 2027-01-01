@@ -1370,6 +1370,10 @@ pub struct PresentationSession {
     /// turn; the sidebar draws it as a grey dot, separate from `activity`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_work_detected_at: Option<String>,
+    /// A coordinator has news in its chat the user has not seen, since then
+    /// (server/src/coordinators/unseen_news.rs). The sidebar draws it as a quiet blue ring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unseen_news_at: Option<String>,
     /// Why the model change the user picked could not be applied; the messages behind it are held.
     /// The sidebar draws it as a red dot.
     #[serde(default, skip_serializing_if = "Option::is_none")]

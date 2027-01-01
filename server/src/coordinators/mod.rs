@@ -111,6 +111,7 @@ mod title;
 mod turn_work;
 mod turns;
 mod unread_answer;
+mod unseen_news;
 pub(crate) mod user_first;
 mod user_handoff;
 mod user_lists;
@@ -249,7 +250,10 @@ pub use stale_report::*;
 pub use stall::*;
 pub use standing_rules::*;
 pub use state::*;
-pub(crate) use step_lines::{note_answer as note_answer_line, note_next_model, write_due_lines};
+pub(crate) use step_lines::{
+    forget as forget_line, note_answer as note_answer_line, note_next_model, updates_on,
+    write_due_lines, Sender as NewsSender,
+};
 pub(crate) use stop_guard::*;
 pub use stopped_by_restart::*;
 pub(crate) use stuck_told::*;
@@ -268,6 +272,7 @@ pub(crate) use unread_answer::{
     follow_unread_answer, keep_answer_unread, note_send, report_turn_keeps_unread,
     seen_with_turn_end,
 };
+pub(crate) use unseen_news::{seen as news_seen, unseen_news_at};
 pub use user_lists::*;
 pub use v2_numbers_page::*;
 #[cfg(test)]

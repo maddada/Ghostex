@@ -233,12 +233,12 @@ fn a_line_that_waits_is_written_where_its_coordinator_went() {
 
     // On its way it stays as it was packed, or the old computer wouldn't let it go.
     let packed = Records::read(&old, &here).expect("read");
-    coordinators::write_due_lines(&old);
+    coordinators::write_due_lines(&old, |_| false);
     assert_eq!(Records::read(&old, &here).expect("read"), packed);
 
     coordinators::insert_coordinator(&new, &there.0, &there.1, "", "").expect("row");
     packed.write(&new, &there).expect("written");
-    coordinators::write_due_lines(&new);
+    coordinators::write_due_lines(&new, |_| false);
     assert!(
         has_it(&new, &there),
         "it waited for a chat that isn't there"
@@ -250,7 +250,7 @@ fn a_line_that_waits_is_written_where_its_coordinator_went() {
     assert!(!has_it(&old, &here));
     old.execute("UPDATE coordinator_moves SET state = 'takenBack'", [])
         .expect("taken back");
-    coordinators::write_due_lines(&old);
+    coordinators::write_due_lines(&old, |_| false);
     assert!(has_it(&old, &here));
 }
 
