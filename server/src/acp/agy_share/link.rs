@@ -381,3 +381,81 @@ fn each_line(from: impl Read, mut each: impl FnMut(&str) -> bool) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    /// A message lost or sent twice here would show only as a reply that never came or came twice.
+    #[test]
+    fn a_chat_that_moves_out_sends_each_message_once_and_in_order() {
+        let relay = Relay::default();
+        let (to_shared, mut shared) = UnixStream::pair().unwrap();
+        relay.passing().to = Some(Box::new(to_shared));
+        let host = |message: Value| relay.from_host(&message.to_string());
+        let agy = |message: Value| {
+            let mut passing = relay.passing();
+            passing.note_answer(&message);
+            passing.leave_when_idle();
+        };
+        let prompt = |id: u64, text: &str| json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": { "text": text } });
+        let mode = |id: u64, mode: &str| json!({ "jsonrpc": "2.0", "id": id, "method": "session/set_mode", "params": { "modeId": mode } });
+        host(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "v": 1 } }));
+        agy(json!({ "id": 1, "result": {} }));
+        host(
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": { "cwd": "/a" } }),
+        );
+        agy(json!({ "id": 2, "result": { "sessionId": "one" } }));
+        host(mode(3, "yolo"));
+        agy(json!({ "id": 3, "result": {} }));
+        host(prompt(4, "first"));
+        host(json!({ "method": super::super::MAY_STAY, "params": false }));
+        // The reply still runs, so the chat is still there and so is its next message.
+        host(mode(5, "default"));
+        agy(json!({ "id": 5, "result": {} }));
+        host(prompt(6, "second"));
+        agy(json!({ "id": 4, "result": {} }));
+        assert!(relay.passing().held.is_none());
+        agy(json!({ "id": 6, "result": {} }));
+        // Nothing is open any more: it leaves, and what comes now waits.
+        host(prompt(7, "third"));
+        host(prompt(8, "fourth"));
+
+        let mut there = String::new();
+        shared.read_to_string(&mut there).unwrap();
+        let texts = |all: &str| -> Vec<String> {
+            all.lines()
+                .filter_map(|line| {
+                    let message = serde_json::from_str::<Value>(line).unwrap();
+                    Some(message["params"]["text"].as_str()?.to_string())
+                })
+                .collect()
+        };
+        assert_eq!(texts(&there), ["first", "second"]);
+        assert!(!there.contains(super::super::MAY_STAY));
+
+        let heard =
+            std::env::temp_dir().join(format!("ghostex-agy-link-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&heard);
+        let script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$0"
+case "$line" in *4503599627370496*) echo '{"jsonrpc":"2.0","id":4503599627370496,"result":{}}';; esac; done"#;
+        let argv = ["-c".to_string(), script.into(), heard.display().to_string()];
+        let (mut own, _from) = relay.start_own("sh", &argv).unwrap();
+        host(prompt(9, "fifth"));
+        relay.passing().to = None;
+        own.wait().unwrap();
+        let here = std::fs::read_to_string(&heard).unwrap();
+        let _ = std::fs::remove_file(&heard);
+        assert_eq!(texts(&here), ["third", "fourth", "fifth"]);
+        let asked: Vec<Value> = here
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .take(3)
+            .collect();
+        assert_eq!(asked[0]["method"], "initialize");
+        assert_eq!(asked[1]["method"], "session/resume");
+        assert_eq!(asked[1]["params"]["sessionId"], "one");
+        assert_eq!(asked[2]["params"]["modeId"], "default");
+    }
+}

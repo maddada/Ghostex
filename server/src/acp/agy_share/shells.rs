@@ -133,6 +133,13 @@ exec {real} "$@"
         }
     }
 
+    /// No token stays behind in a file.
+    pub(super) fn remove(&self) {
+        for dir in [&self.chats, &self.bin] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
     fn file_of(&self, conversation: &str) -> Option<PathBuf> {
         let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
         (!conversation.is_empty() && conversation.chars().all(plain))
@@ -142,9 +149,7 @@ exec {real} "$@"
 
 impl Drop for Shells {
     fn drop(&mut self) {
-        for dir in [&self.chats, &self.bin] {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        self.remove();
     }
 }
 

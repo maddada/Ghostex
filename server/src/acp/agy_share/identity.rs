@@ -86,6 +86,9 @@ pub(super) fn share_or_own(prog: &str, argv: &[String], cwd: &Path) -> Result<Sh
         return Err("a tool server of the user's own runs once per Antigravity".into());
     }
     let login = login(&paths, &home).ok_or("no file tells which Google account it is")?;
+    if crashed_often(&read_crashes(&paths), chrono::Utc::now().timestamp()) {
+        return Err("the shared one ended by itself more than once a short while ago".into());
+    }
     let spec = ShareSpec {
         program: &super::ANTIGRAVITY,
         key: group_key(prog, argv, &env, &login, &paths, &home),
@@ -221,6 +224,48 @@ pub(crate) fn note_sign_in() {
     }
 }
 
+/// How long the chats stay apart after the shared `agy` crashed twice within that time.
+const APART_SECONDS: i64 = 30 * 60;
+
+fn crashes_file(paths: &GxserverPaths) -> std::path::PathBuf {
+    paths
+        .runtime_dir
+        .join(format!("{}.crashes", super::ANTIGRAVITY.folder))
+}
+
+/// When a shared `agy` crashed, as Unix seconds, oldest first.
+fn read_crashes(paths: &GxserverPaths) -> Vec<i64> {
+    std::fs::read_to_string(crashes_file(paths))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect()
+}
+
+/// The shared `agy` ended by itself, with every chat in it.
+///
+/// CDXC:AgentProviders 2027-01-01 WHY: the chats start again by themselves and come together again, so one conversation that ends `agy` each time would end the replies of all the others over and over. After the second crash each chat has an `agy` of its own for a while, where that one ends only itself.
+#[cfg(unix)]
+pub(super) fn note_crash() {
+    if cfg!(test) {
+        return;
+    }
+    let paths = crate::paths::get_gxserver_paths(None);
+    let mut crashes = read_crashes(&paths);
+    crashes.push(chrono::Utc::now().timestamp());
+    let last = crashes.len().saturating_sub(5);
+    let text: String = crashes[last..].iter().map(|at| format!("{at}\n")).collect();
+    let _ = std::fs::write(crashes_file(&paths), text);
+}
+
+fn crashed_often(crashes: &[i64], now: i64) -> bool {
+    crashes
+        .iter()
+        .filter(|at| (0..APART_SECONDS).contains(&(now - **at)))
+        .count()
+        >= 2
+}
+
 /// Whether `agy` would start a command as a tool server by itself: from the user's own config, a
 /// plugin of theirs, or a folder this chat works in. A file that can't be read counts as one.
 fn has_command_server(home: &Path, cwd: &Path) -> bool {
@@ -349,6 +394,16 @@ mod tests {
         for name in ["GHOSTEX_SESSION_TOKEN", "ZMX_SESSION", secret] {
             assert!(!program.contains_key(name), "{name}");
         }
+    }
+
+    #[test]
+    fn after_two_crashes_chats_stay_apart_for_a_while() {
+        let now = 1_000_000;
+        assert!(!crashed_often(&[], now) && !crashed_often(&[now - 5], now));
+        assert!(crashed_often(&[now - 600, now - 5], now));
+        assert!(!crashed_often(&[now - APART_SECONDS, now - 5], now));
+        // A clock that was set back must not keep them apart for good.
+        assert!(!crashed_often(&[now + 50, now + 60], now));
     }
 
     #[test]

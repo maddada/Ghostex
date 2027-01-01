@@ -58,6 +58,8 @@ pub(in crate::acp) trait ChatRouter: Send + Sync + 'static {
     /// Closes the agent's input, which ends it.
     fn close_agent(&self);
     fn agent_ended(&self);
+    /// The agent ended by itself or froze. Called before its chats hear it: they start again at once.
+    fn agent_crashed(&self) {}
 }
 
 /// Set by SIGTERM, which is how the memory guard asks for an agent with less memory.
@@ -253,7 +255,9 @@ fn serve<R: ChatRouter>(
                 // In this order: nobody joins any more, every chat knows why before its connection
                 // ends, and the agent is gone before any of them opens its conversation elsewhere.
                 remove_own_socket(&files.socket, socket);
-                if why != EndReason::Frozen {
+                if why == EndReason::Frozen {
+                    router.agent_crashed();
+                } else {
                     router.say_goodbye(why);
                 }
                 force_kill_child(&mut agent.child);
@@ -274,6 +278,9 @@ fn serve<R: ChatRouter>(
             {
                 ending = Some(EndReason::Kernel);
                 router.say_goodbye(EndReason::Kernel);
+            }
+            if ending.is_none() {
+                router.agent_crashed();
             }
             router.agent_ended();
             let words = agent.last_words.lock().map(|words| words.join(" | "));

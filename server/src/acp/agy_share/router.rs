@@ -453,6 +453,11 @@ impl ChatRouter for AgyRouter {
 
     fn close_agent(&self) {
         *self.agy.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.shells.remove();
+    }
+
+    fn agent_crashed(&self) {
+        super::identity::note_crash();
     }
 
     fn agent_ended(&self) {
@@ -463,6 +468,7 @@ impl ChatRouter for AgyRouter {
         state.kept.clear();
         drop(state);
         self.changed.notify_all();
+        self.shells.remove();
     }
 }
 
@@ -717,6 +723,7 @@ fn give_back_names(params: &mut Value, suffix: &str) {
             "/rawInput/ServerName",
             "/rawInput/serverName",
             "/rawInput/server_name",
+            "/args/ServerName",
         ];
         for field in fields {
             if let Some(Value::String(text)) = call.pointer_mut(field) {
