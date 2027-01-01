@@ -1214,7 +1214,9 @@ impl CefBrowser {
         select_all_in_browser(&browser);
     }
 
-    /// Lightweight idle BeginFrame probe for visible windowless pages (`frame_rate.rs`).
+    /// Lightweight idle BeginFrame probe for visible windowless pages (`frame_rate.rs`). A page kept
+    /// awake behind its loading skeleton is asked more often: nothing else makes it draw, and it has
+    /// to have drawn before the skeleton lifts.
     pub fn idle_probe(&self) {
         if !self.windowless {
             return;
@@ -1222,6 +1224,9 @@ impl CefBrowser {
         if self.last_visible.get() == Some(true) {
             let browser = self.browser.borrow();
             self.view.frame_rate().idle_probe(&browser);
+        } else if self.last_keep_awake.get() {
+            let browser = self.browser.borrow();
+            self.view.frame_rate().loading_probe(&browser);
         }
         self.docked_dev_tools.idle_probe();
     }

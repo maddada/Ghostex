@@ -507,7 +507,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:CodeEditor 2026-12-30 WHY:
-    /// VS Code finishes `on_load_end` about a second before `.monaco-workbench` mounts, so lifting the skeleton on `on_load_end` exposed an empty box before the editor jumped in. `prepare_code_editor_page` lifts the skeleton as soon as `.monaco-workbench` mounts, while this handler keeps a short fallback timer so error pages or bridge failures still lift cleanly in both Classic and Flow panes.
+    /// VS Code finishes `on_load_end` about a second before `.monaco-workbench` mounts, so lifting the skeleton on `on_load_end` exposed an empty box before the editor jumped in. `prepare_code_editor_page` lifts the skeleton once `.monaco-workbench` is mounted and painted, while this handler keeps a short fallback timer so error pages or bridge failures still lift cleanly in both Classic and Flow panes.
     fn code_editor_page_load_end_handler(
         &self,
         slot_key: ProjectWorkareaCefSurfaceSlotKey,

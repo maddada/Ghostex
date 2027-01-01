@@ -70,8 +70,9 @@ const CODE_WINDOW_PAGE_SCRIPT: &str = r#"(() => {
 /// Signals when VS Code's workbench has mounted its chrome so the loading skeleton lifts directly
 /// onto the rendered editor instead of exposing an empty blank box after `load`.
 /// Non-VS-Code documents (e.g. an error page) report immediately on DOMContentLoaded.
-/// Note: do not wait on `requestAnimationFrame` here because unmapped X11 / hidden native views
-/// do not tick animation frames until the skeleton lifts and maps the view.
+/// The parts are in the page up to half a second before it first paints, which showed an empty pane
+/// in Flow, so it waits for that paint too. A hidden native view may not paint until the skeleton
+/// lifts, so a second after the parts are there it reports without one.
 const CODE_WORKBENCH_PAINT_SCRIPT: &str = r#"(() => {
   if (window.top !== window || window.__ghostexCodePaintWatch || !/^https?:$/.test(location.protocol)) return;
   window.__ghostexCodePaintWatch = true;
@@ -83,13 +84,30 @@ const CODE_WORKBENCH_PAINT_SCRIPT: &str = r#"(() => {
   };
   const ready = () =>
     !!document.querySelector('.monaco-workbench .part.activitybar, .monaco-workbench .part.editor');
-  const check = () => {
-    if (sent) return true;
-    if (ready()) {
-      done();
-      return true;
+  const paints = () => performance.getEntriesByName('first-contentful-paint').length > 0;
+  const afterPaint = () => {
+    setTimeout(done, 1000);
+    if (paints()) {
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      return;
     }
-    return false;
+    try {
+      new PerformanceObserver((_, obs) => {
+        if (!paints()) return;
+        obs.disconnect();
+        done();
+      }).observe({ type: 'paint', buffered: true });
+    } catch (_) {
+      done();
+    }
+  };
+  let found = false;
+  const check = () => {
+    if (!found && ready()) {
+      found = true;
+      afterPaint();
+    }
+    return found;
   };
   const start = () => {
     if (check()) return;

@@ -66,6 +66,8 @@ const LONE_PAINT_TAIL: Duration = Duration::from_millis(50);
 /// delayed timers, SSE/fetch DOM updates, newly started videos) without waking GPUI unless
 /// Chromium actually paints a new frame.
 pub(crate) const EXTERNAL_BEGIN_FRAME_IDLE_PROBE: Duration = Duration::from_millis(125);
+/// How often a page that loads behind its skeleton is asked for a frame, about 30 times a second.
+const LOADING_PROBE: Duration = Duration::from_millis(30);
 
 /// `GHOSTEX_CEF_EXTERNAL_BEGIN_FRAME=0` leaves every page to Chromium's internal timer, for
 /// diagnostics.
@@ -342,6 +344,15 @@ impl PageFrameRate {
     /// if a caret blinked or an animation/video started, Chromium paints and wakes GPUI back to
     /// full display rate.
     pub(crate) fn idle_probe(&self, browser: &cef::Browser) {
+        self.probe_every(EXTERNAL_BEGIN_FRAME_IDLE_PROBE, browser);
+    }
+
+    /// The same for a page that loads behind its skeleton.
+    pub(crate) fn loading_probe(&self, browser: &cef::Browser) {
+        self.probe_every(LOADING_PROBE, browser);
+    }
+
+    fn probe_every(&self, interval: Duration, browser: &cef::Browser) {
         if !self.external_begin_frame() {
             return;
         }
@@ -351,9 +362,9 @@ impl PageFrameRate {
                 .external
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            state.last_begin_frame.is_none_or(|last| {
-                now.saturating_duration_since(last) >= EXTERNAL_BEGIN_FRAME_IDLE_PROBE
-            })
+            state
+                .last_begin_frame
+                .is_none_or(|last| now.saturating_duration_since(last) >= interval)
         };
         if should_send {
             self.send_begin_frame(browser, now);
