@@ -285,7 +285,7 @@ pub fn replace_earlier_pairings_of_same_phone(
 ) -> Result<Vec<RemotePairedDeviceRecord>> {
     let earlier =
         earlier_pairings_of_same_device(db, new_device_id, tailcat_client_key, device_public_key)?;
-    retire_earlier_pairings(
+    let (replaced, _) = retire_earlier_pairings(
         paths,
         db,
         new_device_id,
@@ -293,8 +293,8 @@ pub fn replace_earlier_pairings_of_same_phone(
         remove_key_line,
         on_kept,
         |_| {},
-        |_| {},
-    )
+    )?;
+    Ok(replaced)
 }
 
 /// The entries `replace_earlier_pairings_of_same_phone` retires for the new entry `new_device_id`.
@@ -344,8 +344,8 @@ pub(crate) fn earlier_ssh_trusts_of_same_device(
 }
 
 /// Retires `earlier` (`earlier_pairings_of_same_device`) for the new entry `new_device_id`; an
-/// entry already gone is skipped. `on_own_key_dropped` hears of an own key the new entry didn't take
-/// over because it has one already: the caller takes it off the allow-list.
+/// entry already gone is skipped. Returns the retired entries and the own keys the new entry didn't
+/// take over because it has one already: the caller takes those off the allow-list.
 pub(crate) fn retire_earlier_pairings(
     paths: &GxserverPaths,
     db: &Connection,
@@ -354,10 +354,10 @@ pub(crate) fn retire_earlier_pairings(
     mut remove_key_line: impl FnMut(&str) -> Result<bool>,
     mut on_kept: impl FnMut(&RemotePairedDeviceRecord, &anyhow::Error),
     mut on_removed: impl FnMut(&str),
-    mut on_own_key_dropped: impl FnMut(String),
-) -> Result<Vec<RemotePairedDeviceRecord>> {
+) -> Result<(Vec<RemotePairedDeviceRecord>, Vec<String>)> {
     let repository = RemotePairingRepository::new(db);
     let mut replaced = Vec::new();
+    let mut dropped_keys = Vec::new();
     for device in earlier {
         if repository.find_device(&device.id)?.is_none() {
             continue;
@@ -386,7 +386,7 @@ pub(crate) fn retire_earlier_pairings(
         if let Some(link_key) = repository.remove_device_link_key(&device.id)? {
             match repository.device_link_key(new_device_id)? {
                 None => repository.set_device_link_key(new_device_id, &link_key)?,
-                Some(taken) if taken != link_key => on_own_key_dropped(link_key),
+                Some(taken) if taken != link_key => dropped_keys.push(link_key),
                 Some(_) => {}
             }
         }
@@ -404,7 +404,7 @@ pub(crate) fn retire_earlier_pairings(
             replaced.push(removed);
         }
     }
-    Ok(replaced)
+    Ok((replaced, dropped_keys))
 }
 
 /*

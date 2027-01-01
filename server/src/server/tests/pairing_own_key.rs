@@ -8,9 +8,7 @@ use crate::remote_access::pair_device::{
 };
 use crate::remote_access::paired_devices::{register_device_link_key, remove_paired_device_using};
 use crate::remote_access::pairing_code::PendingPairing;
-use crate::remote_access::{
-    parse_signed_ask, parse_ssh_pairing_params, PairingStatusAnswer, RemotePairingRepository,
-};
+use crate::remote_access::{parse_signed_ask, parse_ssh_pairing_params, PairingStatusAnswer};
 use crate::security::{now_ms, Principal};
 use ghostex_gx_protocol::pairing::{PairingStatus, DEVICE_KEY_ALGORITHM};
 

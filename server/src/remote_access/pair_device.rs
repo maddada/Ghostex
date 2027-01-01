@@ -1794,9 +1794,7 @@ fn finish_pairing(
             &pending.device_key.public_key,
         );
     }
-    // One an earlier entry got while this pairing was being saved.
-    let mut dropped_keys = Vec::new();
-    let replaced = super::paired_devices::retire_earlier_pairings(
+    let (replaced, dropped_keys) = super::paired_devices::retire_earlier_pairings(
         context.paths,
         context.db,
         &device_id,
@@ -1807,8 +1805,8 @@ fn finish_pairing(
             context.device_tokens.revoke_device(id);
             crate::remote_screen::forget_device(context.paths, id);
         },
-        |own_key| dropped_keys.push(own_key),
     )?;
+    // One an earlier entry got while this pairing was being saved.
     for own_key in &dropped_keys {
         super::paired_devices::remove_tailcat_client_key(
             context.paths,
