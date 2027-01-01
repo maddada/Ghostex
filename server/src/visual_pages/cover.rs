@@ -58,20 +58,30 @@ pub(super) fn cover(paths: &GxserverPaths, wait: Duration) -> Cover {
         Some(Value::Object(settings)) => settings,
         _ => Map::new(),
     };
-    let chosen = |key: &str, default: &'static str| {
-        theme::current_setting(&settings, key)
-            .as_str()
-            .and_then(artwork_by_id)
-            .map_or(default, |artwork| artwork.id)
-    };
+    let (dark, light) = artworks(&settings);
     // Both are asked for before either is waited for.
-    let dark = Fetched::of(chosen("windowArt", DEFAULT_DARK));
-    let light = Fetched::of(chosen("windowArtLight", DEFAULT_LIGHT));
+    let dark = Fetched::of(dark);
+    let light = Fetched::of(light);
     let until = Instant::now() + wait;
     Cover {
         dark: dark.here(until),
         light: light.here(until),
     }
+}
+
+/// The dark and the light artwork of Ghostex's own that `settings` name, never a picture of the
+/// user's.
+fn artworks(settings: &Map<String, Value>) -> (&'static str, &'static str) {
+    let chosen = |key: &str, default: &'static str| {
+        theme::current_setting(settings, key)
+            .as_str()
+            .and_then(artwork_by_id)
+            .map_or(default, |artwork| artwork.id)
+    };
+    (
+        chosen("windowArt", DEFAULT_DARK),
+        chosen("windowArtLight", DEFAULT_LIGHT),
+    )
 }
 
 /// An artwork, and what tells that its download ended when it is not on this computer.
@@ -258,4 +268,44 @@ pub(super) fn with_cover(html: String, cover: Cover, reader: Reader) -> String {
 <style>@media screen{{html[data-gx-cover]{{--gx-cover-height:clamp(270px,30vw,430px);--gx-cover-fade:linear-gradient(#000 38%,rgba(0,0,0,.42) 54%,rgba(0,0,0,.14) 72%,transparent 96%)}}{looks}}}</style>"
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn artworks_of(settings: Value) -> (&'static str, &'static str) {
+        artworks(settings.as_object().expect("settings"))
+    }
+
+    #[test]
+    fn a_picture_of_the_users_own_never_goes_along() {
+        let own = serde_json::json!({
+            "windowArt": "yourImage", "windowArtImage": "/home/me/family.jpg",
+            "windowArtLight": "yourImage", "windowArtLightImage": "/home/me/family.jpg",
+        });
+        assert_eq!(artworks_of(own), (DEFAULT_DARK, DEFAULT_LIGHT));
+        let chosen = serde_json::json!({ "windowArt": "moonwater", "windowArtLight": "sage-hill" });
+        assert_eq!(artworks_of(chosen), ("moonwater", "sage-hill"));
+    }
+
+    #[test]
+    fn a_page_without_an_artwork_at_hand_stays_as_it_is() {
+        let html = "<html><head></head><body>Hello</body></html>".to_string();
+        let none = Cover {
+            dark: None,
+            light: None,
+        };
+        assert_eq!(with_cover(html.clone(), none, Reader::Copy), html);
+    }
+
+    #[test]
+    fn the_page_takes_the_artworks_own_hue() {
+        assert_eq!(page_colour([128, 128, 128], false), "#0b0b0b");
+        assert_eq!(page_colour([128, 128, 128], true), "#f7f7f7");
+        let [r, b] = [1..3, 5..7].map(|part| {
+            u8::from_str_radix(&page_colour([20, 40, 90], false)[part], 16).expect("hex")
+        });
+        assert!(b > r, "a blue artwork gives a blue page");
+    }
 }
