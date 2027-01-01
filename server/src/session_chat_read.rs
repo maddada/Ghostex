@@ -41,6 +41,8 @@ pub(crate) struct SessionChatReadResolution {
     stored_prompt: Option<String>,
     /// What an approval card says about the level that asked (stop_asking/).
     approval_why: Option<Box<crate::stop_asking::ApprovalWhy>>,
+    /// What an approval asks, in plain words (server/autopilot_hard_limits/plain.rs).
+    approval_plain: Option<Box<ghostex_gx_protocol::plain_step::PlainStep>>,
     transcript_path: Option<std::path::PathBuf>,
     /*
     CDXC:SessionChat 2026-08-21: the Ghostex prompt queue and the
@@ -531,6 +533,7 @@ pub(crate) fn resolve_session_chat_read_state(
         working,
         stored_prompt,
         approval_why,
+        approval_plain,
         transcript_path,
         queue,
         available_agents,
@@ -799,6 +802,7 @@ pub(crate) async fn handle_read_session_chat_http(
         mut working,
         stored_prompt,
         approval_why,
+        approval_plain,
         transcript_path,
         queue,
         available_agents,

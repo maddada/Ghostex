@@ -441,6 +441,7 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
                     },
                     quiet_since: None,
                     why: String::new(),
+                    step: String::new(),
                     decided_ms: now,
                     card: None,
                 });

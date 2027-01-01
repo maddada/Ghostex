@@ -91,6 +91,7 @@ pub(super) fn hand_over(
                     .to_string(),
             rule: CheckKind::Delete.rule().to_string(),
             why: String::new(),
+            step: String::new(),
             outcome: crate::autopilot::Outcome::Waited,
         },
     );

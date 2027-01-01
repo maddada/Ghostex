@@ -1349,15 +1349,6 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 "source": crate::questions::approval_text::plain_visible(&source),
                 "path": (!path.is_empty()).then_some(path),
                 "pathDisplay": path_display,
-                // The command folded under its plain words; `code` stays for apps from before.
-                "step": plain.as_ref().map(|plain| {
-                    crate::questions::plain_step::block(
-                        plain,
-                        &code,
-                        &approval_server_cut(card),
-                        &code_cut,
-                    )
-                }),
                 "code": code,
                 "codeDisplay": code_display,
                 "codePreview": code_preview,
@@ -1409,6 +1400,13 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 "askedAt": text(card, "askedAt"),
                 "anchorId": anchors.get(text(card, "sessionId")).cloned().unwrap_or_default(),
             });
+            // The command folded under its plain words; `code` stays for apps from before.
+            if let Some(plain) = plain.as_ref() {
+                let code = text(&shown, "code").to_string();
+                let cuts = approval_server_cut(card);
+                shown["step"] =
+                    crate::questions::plain_step::block(plain, &code, &cuts, &approval_code_cut(card));
+            }
             // Which level asked, and "Stop asking in that chat" (questions/approval_why.rs).
             if status == "open" && !busy {
                 if let Some(why) = crate::questions::approval_why::relayed(state, card) {
