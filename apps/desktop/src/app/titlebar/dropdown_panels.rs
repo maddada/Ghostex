@@ -37,6 +37,7 @@ use gpui_component::v_flex;
 use crate::app::actions::*;
 use crate::app::consts::*;
 use crate::app::helpers::*;
+use crate::app::titlebar::in_window_popup::IN_WINDOW_POPUP_PRIORITY;
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -145,7 +146,7 @@ impl GhostexGpuiApp {
                         }),
                 ),
         )
-        .with_priority(1)
+        .with_priority(IN_WINDOW_POPUP_PRIORITY)
         .into_any_element();
         Some(popup)
     }
