@@ -6,7 +6,11 @@
 //! SEE-ALSO: apps/desktop/src/windows_updater.rs (the hook Update.exe runs before it ends programs), apps/desktop/src/bin/ghostex_windows_installer.rs (Setup run over an install), server/src/server/storage_cleanup_sweep.rs (the clean-up), apps/desktop/src/go_back/swap.rs (Go back moves the whole folder aside instead).
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use std::path::Path;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 /// One running program, as the snapshot saw it.
 #[derive(Clone, Debug)]
@@ -33,7 +37,12 @@ impl Program {
         let line = self.command_line.trim_start();
         let (program, rest) = match line.strip_prefix('"') {
             Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
-            None => line.split_once(char::is_whitespace).unwrap_or((line, "")),
+            // Without quotes a user name with a space splits the path, so it ends at `.exe`.
+            None => match line.to_ascii_lowercase().find(".exe ") {
+                Some(at) => line.split_at(at + 4),
+                None if line.to_ascii_lowercase().ends_with(".exe") => (line, ""),
+                None => line.split_once(char::is_whitespace).unwrap_or((line, "")),
+            },
         };
         let name = match program {
             "" => self.image_name().to_string(),
@@ -97,6 +106,43 @@ fn session_programs<'a>(programs: &'a [Program], root: &str) -> Vec<&'a Program>
         .collect()
 }
 
+/// Moves a running program's file into `folder` and puts the same file back under its old name.
+/// Until `deadline` it tries again when something holds the file; one try is always made.
+///
+/// The file that goes back is there before the running one moves, so whatever fails or a virus
+/// scanner takes away in between, the installed Ghostex keeps its program.
+fn move_out(image: &Path, folder: &Path, deadline: Instant) -> io::Result<PathBuf> {
+    let name = image
+        .file_name()
+        .ok_or_else(|| io::Error::other("no file name"))?;
+    let spare_folder = folder.join("back");
+    fs::create_dir_all(&spare_folder)?;
+    let (to, spare) = (folder.join(name), spare_folder.join(name));
+    let result = fs::hard_link(image, &spare)
+        .or_else(|_| fs::copy(image, &spare).map(|_| ()))
+        .and_then(|()| rename_until(image, &to, deadline))
+        .and_then(|()| {
+            rename_until(&spare, image, deadline).or_else(|error| {
+                fs::rename(&to, image)?;
+                Err(error)
+            })
+        });
+    let _ = fs::remove_file(&spare);
+    let _ = fs::remove_dir(&spare_folder);
+    let _ = fs::remove_dir(folder);
+    result.map(|()| to)
+}
+
+fn rename_until(from: &Path, to: &Path, deadline: Instant) -> io::Result<()> {
+    while let Err(error) = fs::rename(from, to) {
+        if Instant::now() >= deadline {
+            return Err(error);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 pub use windows::{delete_unused, end_and_delete_all, keep_running, update_keeps_sessions};
 
@@ -107,9 +153,9 @@ pub fn keep_running(_install_root: &Path) -> Vec<String> {
 
 #[cfg(windows)]
 mod windows {
-    use super::{comparable, is_inside, session_programs, Path, Program};
+    use super::{comparable, is_inside, move_out, session_programs, Path, Program};
     use std::{
-        fs, io,
+        fs,
         path::PathBuf,
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
@@ -133,7 +179,7 @@ mod windows {
     };
 
     /// A virus scanner can hold a file for a moment; Update.exe gives its hook 15 seconds in all.
-    const MOVE_TIME: Duration = Duration::from_secs(3);
+    const MOVE_TIME: Duration = Duration::from_secs(9);
     /// A folder this new may belong to an update that still runs.
     const UPDATE_GRACE: Duration = Duration::from_secs(10 * 60);
 
@@ -178,6 +224,7 @@ mod windows {
             return vec!["Sessions end: their programs can't move from this folder".to_string()];
         };
         let root = comparable(install_root);
+        let deadline = Instant::now() + MOVE_TIME;
         let mut log = Vec::new();
         for program in programs() {
             if is_inside(&program.image, &root)
@@ -212,7 +259,7 @@ mod windows {
             }
             for (index, image) in images.into_iter().enumerate() {
                 let image = Path::new(image);
-                let moved = move_out(image, &folder.join(format!("{round}-{index}")));
+                let moved = move_out(image, &folder.join(format!("{round}-{index}")), deadline);
                 log.push(match moved {
                     Ok(to) => format!("Sessions keep {} as {}", image.display(), to.display()),
                     Err(error) => format!("{} could not move: {error}", image.display()),
@@ -220,31 +267,6 @@ mod windows {
             }
         }
         log
-    }
-
-    /// Moves a running program's file into `folder` and puts the same file back under its old name.
-    fn move_out(image: &Path, folder: &Path) -> io::Result<PathBuf> {
-        fs::create_dir_all(folder)?;
-        let name = image
-            .file_name()
-            .ok_or_else(|| io::Error::other("no file name"))?;
-        let to = folder.join(name);
-        let deadline = Instant::now() + MOVE_TIME;
-        while let Err(error) = fs::rename(image, &to) {
-            if Instant::now() >= deadline {
-                let _ = fs::remove_dir(folder);
-                return Err(error);
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if fs::hard_link(&to, image).is_err() {
-            if let Err(error) = fs::copy(&to, image) {
-                let _ = fs::remove_file(image);
-                fs::rename(&to, image)?;
-                return Err(error);
-            }
-        }
-        Ok(to)
     }
 
     fn kept_folders(kept_root: &Path) -> Vec<PathBuf> {
@@ -524,5 +546,26 @@ mod tests {
             .map(|program| program.pid)
             .collect();
         assert_eq!(ended, [10, 20, 35, 36]);
+    }
+
+    /// Without its program under the old name an update that then fails leaves a broken Ghostex.
+    #[test]
+    fn the_program_stays_under_its_old_name_whether_it_can_move_or_not() {
+        let folder = std::env::temp_dir().join(format!("ghostex-move-out-{}", std::process::id()));
+        let installed = folder.join("installed");
+        fs::create_dir_all(&installed).unwrap();
+        let image = installed.join("wmx.exe");
+        fs::write(&image, "program").unwrap();
+
+        let to = move_out(&image, &folder.join("0-0"), Instant::now()).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "program");
+        assert_eq!(fs::read_to_string(&image).unwrap(), "program");
+        assert_eq!(fs::read_dir(folder.join("0-0")).unwrap().count(), 1);
+
+        // Something in the way of the new name.
+        fs::create_dir_all(folder.join("0-1").join("wmx.exe").join("full")).unwrap();
+        assert!(move_out(&image, &folder.join("0-1"), Instant::now()).is_err());
+        assert_eq!(fs::read_to_string(&image).unwrap(), "program");
+        fs::remove_dir_all(&folder).unwrap();
     }
 }
