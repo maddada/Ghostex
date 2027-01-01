@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A coordinator's chat is easier to follow.** What its threads did stands there as short bubbles beside the thread's icon: hover it for the name, click it to open that chat. The coordinator's own work folds into one line. Also on the phone.
+- **Ask how it is going and get a page.** A coordinator answers in a few lines and puts a Live page with the progress into your Inbox: what waits for you, what is being worked on, what is finished and what comes next.
 - **Security updates on Linux:** Ghostex takes the fixed versions of zbus, the library it talks to the desktop with.
 - **The Inbox is newest first.** Pings, Blocked, Review and Finished all go by when something arrived, on the computer and on the phone. Secret requests and approvals still stand on top of Pings.
 - **The Resources list remembers where you were.** Open it again and your search, your place and the page you opened last are still there. Arrows on a Live page take you to the previous and the next page of that list. The same on the phone.
