@@ -75,6 +75,7 @@ impl StatusNote {
         self.item.eq_ignore_ascii_case(item)
             && !self.is_suggestion()
             && self.review.is_empty()
+            && self.review_why != "page"
             && if self.pull_requests.is_empty() {
                 self.review_why.is_empty() && !self.awaits_merge
             } else {
@@ -209,6 +210,8 @@ mod tests {
         assert!(!card("", "page", &[]).gives_way("W1", &[]));
         assert!(card("", "notMerged", &[one]).gives_way("W1", &[one.to_string()]));
         assert!(!card("", "notMerged", &[one]).gives_way("W1", &[two.to_string()]));
+        // Merged, but its Live page still waits.
+        assert!(!card("", "page", &[one]).gives_way("W1", &[one.to_string()]));
     }
 
     #[test]
