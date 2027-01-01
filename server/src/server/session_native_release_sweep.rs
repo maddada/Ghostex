@@ -101,7 +101,7 @@ async fn run_sweep(state: &Arc<AppState>) {
 /// What the sweep saw of a chat when it picked it: whether it read running, and when its activity
 /// last changed, its last turn started and its unsent text last changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct PickedState {
+pub(super) struct PickedState {
     lifecycle: String,
     activity_changed_at: Option<String>,
     last_active_at: Option<String>,
@@ -127,7 +127,12 @@ fn picked_state(session: &Value) -> PickedState {
 
 /// The chat still reads as it did when the sweep picked it: running, with no turn, wake or
 /// activity change since.
-fn still_as_picked(state: &AppState, project: &str, id: &str, seen: &PickedState) -> bool {
+pub(super) fn still_as_picked(
+    state: &AppState,
+    project: &str,
+    id: &str,
+    seen: &PickedState,
+) -> bool {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return false;
     };
@@ -197,7 +202,7 @@ fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
 }
 
 /// The Native chats to release now, read from the same presentation snapshot every client reads.
-fn select_targets(state: &AppState) -> Vec<(String, String, bool, PickedState)> {
+pub(super) fn select_targets(state: &AppState) -> Vec<(String, String, bool, PickedState)> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };

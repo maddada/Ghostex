@@ -8,6 +8,7 @@ use crate::agents::idle_compaction::{
     IdleCompactAgent, IdleTiming,
 };
 use crate::server::session_idle_compaction_sweep::{run_sweep, Started};
+use crate::server::session_native_release_sweep::{select_targets, still_as_picked};
 use crate::session_chat_send_wake::stand_in::{self, Daemon};
 use std::time::Duration;
 
@@ -315,6 +316,34 @@ async fn no_command_is_queued_for_an_agent_that_is_not_up() {
         assert!(chat.waiting().is_empty());
         assert!(chat.runtime("/idleCompactionSentAt").is_null());
     }
+}
+
+/// The release picks its chats first and stops them one by one.
+#[tokio::test]
+async fn what_arrives_while_a_chat_is_about_to_sleep_keeps_it_running() {
+    let chat = finished(3.0);
+    let picked = select_targets(&chat.state);
+    let [(_, _, _, seen)] = picked.as_slice() else {
+        panic!("{} chats picked", picked.len());
+    };
+    let may_stop = || still_as_picked(&chat.state, &chat.project, &chat.session, seen);
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    assert!(may_stop());
+    queue(&chat, "just in time", "queued");
+    assert!(!may_stop());
+    db.execute("DELETE FROM session_chat_queued_prompts", [])
+        .unwrap();
+    assert!(may_stop());
+    db.execute(
+        "INSERT INTO delayed_sends (projectId, sessionId, trigger, deadlineAt, state, createdAt, updatedAt) VALUES (?1, ?2, 'timer', '2099-01-01T00:00:00Z', 'armed', '2027-01-01T00:00:00Z', '2027-01-01T00:00:00Z')",
+        [&chat.project, &chat.session],
+    )
+    .unwrap();
+    assert!(!may_stop());
+    db.execute("DELETE FROM delayed_sends", []).unwrap();
+    assert!(may_stop());
+    chat.works();
+    assert!(!may_stop());
 }
 
 #[tokio::test(flavor = "multi_thread")]
