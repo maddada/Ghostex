@@ -71,8 +71,8 @@ const CODE_WINDOW_PAGE_SCRIPT: &str = r#"(() => {
 /// onto the rendered editor instead of exposing an empty blank box after `load`.
 /// Non-VS-Code documents (e.g. an error page) report immediately on DOMContentLoaded.
 /// The parts are in the page up to half a second before it first paints, which showed an empty pane
-/// in Flow, so it waits for that paint too. A hidden native view may not paint until the skeleton
-/// lifts, so a second after the parts are there it reports without one.
+/// in Flow, so a windowless page waits for that paint too, a second at most. A native view reports
+/// at once: hidden, it may not paint until the skeleton lifts.
 const CODE_WORKBENCH_PAINT_SCRIPT: &str = r#"(() => {
   if (window.top !== window || window.__ghostexCodePaintWatch || !/^https?:$/.test(location.protocol)) return;
   window.__ghostexCodePaintWatch = true;
@@ -86,6 +86,10 @@ const CODE_WORKBENCH_PAINT_SCRIPT: &str = r#"(() => {
     !!document.querySelector('.monaco-workbench .part.activitybar, .monaco-workbench .part.editor');
   const paints = () => performance.getEntriesByName('first-contentful-paint').length > 0;
   const afterPaint = () => {
+    if (!__GX_WAITS_FOR_PAINT__) {
+      done();
+      return;
+    }
     setTimeout(done, 1000);
     if (paints()) {
       requestAnimationFrame(() => requestAnimationFrame(done));
@@ -706,7 +710,11 @@ impl GhostexGpuiApp {
             script.push_str(CODE_WINDOW_PAGE_SCRIPT);
             script.push('\n');
         }
-        script.push_str(CODE_WORKBENCH_PAINT_SCRIPT);
+        let waits_for_paint = surface.read(cx).is_windowless();
+        script.push_str(
+            &CODE_WORKBENCH_PAINT_SCRIPT
+                .replace("__GX_WAITS_FOR_PAINT__", &waits_for_paint.to_string()),
+        );
         let Some(mut bridge) = CefSurface::install_page_bridge(surface, &script, cx) else {
             // Fall back to lifting immediately on load if DevTools bridge isn't available.
             if windows_as_tabs && extra_window_id.is_none() {
