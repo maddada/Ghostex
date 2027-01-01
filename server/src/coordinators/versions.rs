@@ -378,6 +378,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "e9bc9ca65363baa4",
         changes: "- **A Live page with one question of 2-4 short choices reaches the user as a buttons card** with a link to its pictures. `ghostex show` does that by itself and says so, so never ask it again. The answer comes back as it does from any card.",
     },
+    CoordinatorRelease {
+        version: "2.62",
+        instructions: "fb7bd76a586c8299",
+        changes: "- **Several models for a kind of work:** each kind in Settings > Coordinators, and each Control panel case, can name up to six models in order. `start-thread` takes the first with room, and a thread whose model runs out goes on with the next one by itself; say either in one line. When the user asks, set a list with `ghostex coordinator setup threads <large|focused|simple> --models \"<agent> <model> <effort>, ...\"` or `ghostex coordinator setup case <number|default> --models \"...\"`, and going on by itself with `ghostex coordinator setup carry-on <on|off>`. Pass `--agent` or `--model` only when the user named one for this work: such a thread stops at its limit and asks.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
