@@ -351,12 +351,14 @@ impl NativeChatView {
         // can be drawn before the chat is told so, and it has to have the column already. Before
         // the core's first document its room is kept, so the transcript arrives at its width.
         let applies = self.session_details_available() || self.awaits_first_document();
-        let wanted = self.session_details.wanted && applies && self.maximized_window.is_none();
+        let wanted = self.session_details.wanted && applies;
         let pane = self.session_details.pane_bounds.get().size.width.as_f32();
         let fits = match self.session_details.air {
             Some(_) => pane >= (air::WIDTH + air::CHAT_MIN_WIDTH) * p.scale,
             None => super::coordinator_board::side_panel_fits(pane, p.scale),
         };
+        // Docked, it stays while the chat box is maximized, as the board does (coordinator_board/dock.rs);
+        // the floating card goes (`session_details_placeable`).
         let docked = wanted && fits;
         if self.session_details.docked != docked {
             self.session_details.docked = docked;
