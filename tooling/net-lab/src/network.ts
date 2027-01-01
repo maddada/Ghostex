@@ -80,6 +80,17 @@ export class Network {
     this.cable(name, USUAL[name]);
   }
 
+  /** For `ms` nothing gets through this cable, and nothing is lost: then all of it arrives at once, as after a router or a mobile network that stood still. */
+  async holds(name: CableName, ms: number): Promise<void> {
+    const until = Date.now() + ms;
+    // netem gives each packet its delay as it comes in, so the delay shrinks with the time that is left.
+    for (let left = ms; left > 0; left = until - Date.now()) {
+      this.cable(name, { ...USUAL[name], delay: USUAL[name].delay + left });
+      await Bun.sleep(20);
+    }
+    this.usual(name);
+  }
+
   /** Both ends of the Tailscale stand-in only this fast, whatever the cables carry; undefined: no limit of its own. */
   tailscaleSpeed(mbit?: number): void {
     for (const [space, device] of [

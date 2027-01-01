@@ -374,20 +374,42 @@ function sendBlind(lab: Lab, phone: Phone, sent: string[]): void {
   phone.tell('send', { text });
 }
 
-/** The network is away for `ms`, and a message is sent 1 s into it. `known`: the phone is told; otherwise every packet is lost in silence. */
-const sentWhileAway = (title: string, ms: number, known: boolean, route: Route = 'tailscale'): Case => ({
+async function nothingFor20s(lab: Lab, phone: Phone, sent: string[]): Promise<number> {
+  lab.noNetwork(phone, true, true);
+  await Bun.sleep(5000);
+  sendBlind(lab, phone, sent);
+  await Bun.sleep(15_000);
+  return lab.noNetwork(phone, false, false);
+}
+
+async function wifiEmptyFor20s(lab: Lab, phone: Phone, sent: string[]): Promise<number> {
+  lab.wifi(phone, false);
+  await Bun.sleep(5000);
+  sendBlind(lab, phone, sent);
+  await Bun.sleep(15_000);
+  return lab.wifi(phone, true);
+}
+
+/**
+ * The network is away for `ms`, and a message is sent 1 s into it. `told`: the phone hears that it has none; `lost`: every
+ * packet is lost in silence; `held`: none is lost, all of them arrive at the end.
+ */
+const sentWhileAway = (title: string, ms: number, how: 'told' | 'lost' | 'held', route: Route = 'tailscale'): Case => ({
   title,
   route,
   async run(lab, phone, sent) {
     await chatOpen(lab, phone);
     const broken = Date.now();
-    if (known) lab.noNetwork(phone, true, true);
-    else lab.network.cable('wifi', { delay: 2, loss: 100 });
+    let held: Promise<void> | undefined;
+    if (how === 'told') lab.noNetwork(phone, true, true);
+    else if (how === 'lost') lab.network.cable('wifi', { delay: 2, loss: 100 });
+    else held = lab.network.holds('wifi', ms);
     await Bun.sleep(1000);
     const accepted = send(lab, phone, sent);
     await Bun.sleep(Math.max(0, broken + ms - Date.now()));
-    if (known) lab.noNetwork(phone, false, false);
-    else lab.network.usual('wifi');
+    if (how === 'told') lab.noNetwork(phone, false, false);
+    else if (how === 'lost') lab.network.usual('wifi');
+    await held;
     return { ...noticed(phone, broken), sendAccepted: await accepted };
   },
 });
@@ -1248,36 +1270,45 @@ const cases: Record<string, Case> = {
       return moveToCellular(lab, phone, sent, 2 * TAILSCALE_FOLLOWS_MS);
     },
   },
-  '6n': breakWith('No network at all for 20 s, then back', 'tailscale', async (lab, phone, sent) => {
-    lab.noNetwork(phone, true, true);
-    await Bun.sleep(5000);
-    sendBlind(lab, phone, sent);
-    await Bun.sleep(15_000);
-    return lab.noNetwork(phone, false, false);
-  }),
-  '6': breakWith('Wi-Fi carries nothing for 20 s, then again', 'tailscale', async (lab, phone, sent) => {
-    lab.wifi(phone, false);
-    await Bun.sleep(5000);
-    sendBlind(lab, phone, sent);
-    await Bun.sleep(15_000);
-    return lab.wifi(phone, true);
-  }),
+  '6n': breakWith('No network at all for 20 s, then back', 'tailscale', nothingFor20s),
+  '6': breakWith('Wi-Fi carries nothing for 20 s, then again', 'tailscale', wifiEmptyFor20s),
+  '6no': breakWith(
+    'No network at all for 20 s, then back; paired through Easy Connect only',
+    'easyConnectOnly',
+    nothingFor20s
+  ),
+  '6o': breakWith(
+    'Wi-Fi carries nothing for 20 s, then again; paired through Easy Connect only',
+    'easyConnectOnly',
+    wifiEmptyFor20s
+  ),
+  '6h': sentWhileAway(
+    'The network stands still for 3 s and loses nothing, and a message is sent 1 s into it',
+    3000,
+    'held'
+  ),
+  '6ho': sentWhileAway(
+    'The network stands still for 3 s and loses nothing, and a message is sent 1 s into it; paired through Easy Connect only',
+    3000,
+    'held',
+    'easyConnectOnly'
+  ),
   '6s': sentWhileAway(
     'Every packet is lost for 5 s without the phone being told, and a message is sent 1 s into it',
     5000,
-    false
+    'lost'
   ),
-  '6t': sentWhileAway('No network at all for 5 s, and a message is sent 1 s into it', 5000, true),
+  '6t': sentWhileAway('No network at all for 5 s, and a message is sent 1 s into it', 5000, 'told'),
   '6so': sentWhileAway(
     'Every packet is lost for 5 s without the phone being told, and a message is sent 1 s into it; paired through Easy Connect only',
     5000,
-    false,
+    'lost',
     'easyConnectOnly'
   ),
   '6to': sentWhileAway(
     'No network at all for 5 s, and a message is sent 1 s into it; paired through Easy Connect only',
     5000,
-    true,
+    'told',
     'easyConnectOnly'
   ),
   '7': startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) =>
