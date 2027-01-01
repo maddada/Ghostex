@@ -545,6 +545,7 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
         // from `waiting` to `withdrawn` on the first pass instead of leaving stale `waiting` rows.
         note_retired(dir, &id);
         remember_retired(&id);
+        super::one_question::take_back_card(state, &db, &record);
         super::user_actions::forget_active_change_request(dir, &id, None);
         let retired_title = record
             .get("title")

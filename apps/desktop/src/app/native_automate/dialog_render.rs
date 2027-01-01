@@ -51,20 +51,24 @@ impl AutomationDialog {
         disabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let select = match kind {
+            DialogSelect::Project => &self.project_picker.select,
+            _ => self.select(kind),
+        };
         let trigger = h_flex()
             .w_full()
-            .on_children_prepainted(capture_child_bounds(
-                self.select(kind).trigger_bounds.clone(),
-                0,
-            ))
+            .on_children_prepainted(capture_child_bounds(select.trigger_bounds.clone(), 0))
             .child(modal_select_trigger(
                 &self.palette,
-                self.select(kind),
+                select,
                 kind.trigger_id(),
                 self.selected_label(kind),
                 placeholder,
                 disabled,
-                move |this: &mut Self, _window, cx| this.toggle_select(kind, cx),
+                move |this: &mut Self, window, cx| match kind {
+                    DialogSelect::Project => this.toggle_project_picker(window, cx),
+                    _ => this.toggle_select(kind, cx),
+                },
                 cx,
             ))
             .into_any_element();
@@ -460,6 +464,20 @@ impl AutomationDialog {
                 hide_hosted_modal_popover(kind.menu_id(), window, cx);
             }
         }
+        if self.project_picker.select.open {
+            return self.project_picker.menu(
+                &self.palette,
+                DialogSelect::Project.menu_id(),
+                &self.project_choices(),
+                |this: &mut Self, index, window, cx| {
+                    this.choose(DialogSelect::Project, index, cx);
+                    this.focus_handle.focus(window, cx);
+                },
+                |this: &mut Self, _window, cx| this.close_select(DialogSelect::Project, cx),
+                window,
+                cx,
+            );
+        }
         let kind = DialogSelect::ALL
             .into_iter()
             .find(|kind| self.select(*kind).open)?;
@@ -514,7 +532,9 @@ impl Render for AutomationDialog {
         )
         .capture_action(cx.listener(|this, _: &Escape, window, cx| {
             cx.stop_propagation();
-            if let Some(kind) = DialogSelect::ALL
+            if this.project_picker.select.open {
+                this.toggle_project_picker(window, cx);
+            } else if let Some(kind) = DialogSelect::ALL
                 .into_iter()
                 .find(|kind| this.select(*kind).open)
             {

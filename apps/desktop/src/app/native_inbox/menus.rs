@@ -28,6 +28,8 @@ use crate::app::native_sidebar::menus::{
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_inset};
 
 pub(super) const PROJECTS_MENU: &str = "inbox-projects";
+/// Its tallest: the filter field, the icon buttons and about nine projects.
+const PROJECTS_MENU_HEIGHT: f32 = 400.0;
 
 /// Makes a menu's rows when it opens: they are far more work than the button that opens them.
 pub(super) type MenuItems = std::rc::Rc<dyn Fn() -> Vec<Value>>;
@@ -615,7 +617,7 @@ impl InboxPage {
         let mut opener = SidebarMenuOpener::below(owner).toggled_by(name, press);
         if changes {
             // It grows and shrinks while it is open: always under its button, its rows scrolling.
-            opener = opener.capped(f32::from(region.size.height));
+            opener = opener.capped(PROJECTS_MENU_HEIGHT);
         }
         opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(

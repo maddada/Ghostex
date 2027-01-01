@@ -150,7 +150,7 @@ impl NativeChatView {
         };
         let room = bar_width
             - (DOCK_ROW_PAD_X - HEAD_CHIP_PAD)
-            - STRIP_PAD_X
+            - DOCK_BAR_PAD_R
             - HEAD_GAP
             - if collapsible { 24.0 + HEAD_GAP } else { 0.0 }
             - if has_menu {
@@ -386,9 +386,10 @@ impl NativeChatView {
             // User, of the Inbox label sitting almost on the bar's right edge, above the chat box
             // whose last pill (Boost) sits further in: "please make it shifted like the pill below
             // (have same space from the right edge)". The bar's last content ends as far from its
-            // border as the pills strip's last pill does (`STRIP_PAD_X`). With the chevron button
-            // (24px box, 14px glyph) its own 5px inset makes up the rest of that gap.
-            .pr(px((STRIP_PAD_X
+            // border as the pills strip's last pill does: its last button's box `STRIP_PAD` in, a
+            // glyph or label without a box `DOCK_BAR_PAD_R`, which the chevron button (24px box,
+            // 14px glyph) makes up with its own 5px inset.
+            .pr(px((DOCK_BAR_PAD_R
                 - if collapsible {
                     (24.0 - 14.0) / 2.0
                 } else {

@@ -24,7 +24,7 @@ pub(crate) fn view_order(platform: Platform) -> Section {
         "viewOrder",
         "Views",
         vec![
-            row("titlebarViewOrder", "Arrange views", format!("Reorder built-in, extension, and custom views. New tabs open in this order, and {} through {} follow the tabs in the view panel.", hotkey_words("alt+1", platform), hotkey_words("alt+9", platform))),
+            row("titlebarViewOrder", "Arrange views", format!("Reorder the views you added: websites, extensions, and custom views. In an empty pane, the keys 1 to 9 open them in this order. {} through {} follow the tabs in the view panel.", hotkey_words("alt+1", platform), hotkey_words("alt+9", platform))),
         ],
     )
 }

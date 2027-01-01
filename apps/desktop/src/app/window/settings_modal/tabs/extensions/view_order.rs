@@ -1,7 +1,7 @@
 //! `TitlebarViewOrderDialog` (settings-modal/tabs/titlebar-view-order-dialog.tsx (deleted 2026-10-01)): the nested
-//! "Arrange views" dialog over Settings. Every built-in, extension and custom view in one list,
-//! dragged by its grip or moved with the arrows, with its numbered shortcut while it is one of the
-//! first nine visible views; Reset order and Done.
+//! "Arrange views" dialog over Settings. Every view the user added (websites, extensions, custom
+//! views) in one list, dragged by its grip or moved with the arrows; Reset order and Done. Ghostex's
+//! own views are dragged in `Open a view` only (render/view_card_drag.rs).
 //!
 //! CDXC:Settings 2026-09-09 DECISION (see the React twin): a button in Settings opens the
 //! view-order popup with a backdrop behind it, inside the Settings window.
@@ -12,8 +12,12 @@ use super::super::super::fields::{
     settings_icon, settings_sized_button, settings_square_button,
 };
 use super::super::super::palette::SettingsPalette;
+use super::super::super::store::SettingsValues;
 use super::ExtensionsTab;
-use super::data::{merged_view_order, move_id, titlebar_view_order, view_order_items};
+use super::data::{
+    InstalledExtension, ViewOrderItem, canvas_added, merged_view_order, move_id,
+    titlebar_view_order, view_can_be_arranged, view_order_items,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -22,6 +26,14 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 const LIST: &str = "titlebar-view-order";
+
+/// The views the dialog lists: those the user added.
+fn arranged_items(values: &SettingsValues, installed: &[InstalledExtension]) -> Vec<ViewOrderItem> {
+    let mut items = view_order_items(values, installed);
+    let canvas_added = canvas_added(installed);
+    items.retain(|item| view_can_be_arranged(&item.id, canvas_added));
+    items
+}
 
 impl ExtensionsTab {
     pub(crate) fn open_arrange(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -38,7 +50,7 @@ impl ExtensionsTab {
     /// `move(from, to)`: saves the moved order followed by the stored ids it does not list.
     fn move_view(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         let values = self.store.read(cx).values();
-        let items = view_order_items(&values, &self.browser.installed);
+        let items = arranged_items(&values, &self.browser.installed);
         if from == to || to >= items.len() {
             return;
         }
@@ -61,13 +73,7 @@ impl ExtensionsTab {
             return None;
         }
         let values = self.store.read(cx).values();
-        let items = view_order_items(&values, &self.browser.installed);
-        let hotkeys = values.value("hotkeys");
-        let visible_ids: Vec<String> = items
-            .iter()
-            .filter(|item| item.visible)
-            .map(|item| item.id.clone())
-            .collect();
+        let items = arranged_items(&values, &self.browser.installed);
         let count = items.len();
         // `.settings-titlebar-view-order-list [data-dragging='true'] { opacity: 0.5 }`; the list
         // scrolls itself, so it is the auto-scroll container.
@@ -95,14 +101,6 @@ impl ExtensionsTab {
         let mut rows: Vec<AnyElement> = Vec::new();
         for (slot, index) in order.iter().copied().enumerate() {
             let item = &items[index];
-            let visible_index = visible_ids.iter().position(|id| *id == item.id);
-            let shortcut = visible_index.filter(|index| *index < 9).and_then(|index| {
-                hotkeys
-                    .get(format!("switchTitlebarView{}", index + 1))
-                    .and_then(|value| value.as_str())
-                    .filter(|value| !value.is_empty())
-                    .map(crate::hotkey_label::terminal_overlay_hotkey_chord_label)
-            });
             let grip = div()
                 .size(px(28.0))
                 .flex()
@@ -182,14 +180,6 @@ impl ExtensionsTab {
                                 )),
                         ),
                 )
-                .children(shortcut.map(|shortcut| {
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(13.0))
-                        .line_height(px(18.57))
-                        .text_color(hsla(p.muted))
-                        .child(shortcut)
-                }))
                 .child(up)
                 .child(down)
                 .into_any_element();
@@ -228,7 +218,8 @@ impl ExtensionsTab {
             |page: &mut Self, _window, cx| {
                 let store = page.store.clone();
                 store.update(cx, |store, cx| {
-                    store.update_setting("titlebarViewOrder", serde_json::json!([]), cx)
+                    store.update_setting("titlebarViewOrder", serde_json::json!([]), cx);
+                    store.update_setting("builtInViewOrder", serde_json::json!([]), cx)
                 });
             },
             cx,
@@ -261,7 +252,7 @@ impl ExtensionsTab {
             "Arrange views",
             Some(
                 div()
-                    .child(ghostex_i18n::tr("Drag views into order or use the arrows. A view you open lands in this order in the view panel's tabs, and numbered view shortcuts follow those tabs. Hidden views keep their place for when you enable them."))
+                    .child(ghostex_i18n::tr("Drag views into order or use the arrows. In an empty pane, the keys 1 to 9 open the first nine that are on. You can also drag any view there, Ghostex's own too. Hidden views keep their place for when you enable them."))
                     .into_any_element(),
             ),
             544.0,

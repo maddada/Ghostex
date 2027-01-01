@@ -9,10 +9,12 @@
 use std::collections::HashMap;
 
 use crate::keys::{MachineId, ProjectKey};
+use crate::presentation_store::PresentationStore;
 
+use super::collections::{project_sidebar_collections, CollectionItem};
 use super::gbots::{place_name, project_of_place};
 use super::groups::{GroupKind, GroupPlan};
-use super::inputs::LOCAL_MACHINE_ID;
+use super::inputs::{SidebarInputs, LOCAL_MACHINE_ID};
 
 /// One group of the one list, in its order, for the drag (`plan_merged_project_move`). Every
 /// group the merge made is here, whether or not a Space, a filter or hiding draws it: a drag is
@@ -163,6 +165,58 @@ pub(super) fn merged_rows(plans: &[GroupPlan], ids: &[Vec<String>]) -> Vec<Merge
                     .map(|worktree| workspace_id(&machine, &worktree.parent_project_id)),
             }
         })
+        .collect()
+}
+
+/// Every copy of every project of the one list, by workspace project id, from top to bottom as the
+/// list draws them, whichever Space is picked: `rows` ([`super::SidebarView::merged_project_rows`])
+/// with the projects of a folder together where its first one stands. `flat` is without folders, as
+/// Active projects draws them. Empty while each computer has a list of its own.
+pub fn merged_projects_as_drawn(
+    store: &PresentationStore,
+    inputs: &SidebarInputs,
+    rows: &[MergedProjectRow],
+    flat: bool,
+) -> Vec<String> {
+    let rows = rows.iter().filter(|row| !row.project_ids.is_empty());
+    let copies = |row: &MergedProjectRow| {
+        let copies = row.project_ids.iter();
+        copies
+            .map(|id| project_of_place(id).to_string())
+            .collect::<Vec<_>>()
+    };
+    if flat {
+        return rows.flat_map(copies).collect();
+    }
+    let by_group: HashMap<&str, &MergedProjectRow> = rows
+        .clone()
+        .map(|row| (row.group_id.as_str(), row))
+        .collect();
+    let group_ids: Vec<String> = rows.map(|row| row.group_id.clone()).collect();
+    if group_ids.is_empty() {
+        return Vec::new();
+    }
+    let own = super::model::machine_collections(store, inputs, &MachineId::Local);
+    let (_, collections) = super::merged::union_documents(store, inputs, None, own);
+    let project_of_group =
+        |group_id: &str| ProjectKey::parse_sidebar_group_id(group_id).map(|key| key.project_id);
+    let parent_of_group = |group_id: &str| {
+        let parent = by_group.get(group_id)?.parent_project_id.as_deref()?;
+        ProjectKey::parse_workspace_project_id(parent).map(|key| key.project_id)
+    };
+    let items = project_sidebar_collections(
+        &group_ids,
+        &collections,
+        &project_of_group,
+        &parent_of_group,
+    );
+    let drawn = items.into_iter().flat_map(|item| match item {
+        CollectionItem::Project { group_id } => vec![group_id],
+        CollectionItem::Collection { group_ids, .. } => group_ids,
+    });
+    drawn
+        .filter_map(|group_id| by_group.get(group_id.as_str()).copied())
+        .flat_map(copies)
         .collect()
 }
 
