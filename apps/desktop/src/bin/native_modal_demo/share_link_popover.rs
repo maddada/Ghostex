@@ -182,7 +182,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let light = palette.light;
     let _ = super::open_modal_window(
         1700.0,
-        1560.0,
+        1700.0,
         move |_, cx| {
             let cards = (models().into_iter())
                 .map(|model| cx.new(|_| ShareCardDemo { palette, model }))
