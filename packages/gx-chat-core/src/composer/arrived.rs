@@ -219,7 +219,9 @@ fn ask_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         .filter(|unsent| unsent.uncertain)
         .filter_map(|unsent| unsent.send_request_id.clone())
         .collect();
-    owed.extend(gone);
+    // One that waits out its Unsend under that id goes again in a moment. Only an Undo takes it back.
+    let waiting = &state.composer.unsend.waiting;
+    owed.extend((gone.into_iter()).filter(|id| !waiting.iter().any(|waiting| waiting.id == *id)));
     let mut effects = Vec::new();
     for id in owed {
         let at = position(state, &id);
@@ -304,7 +306,9 @@ fn another_id(state: &mut ChatState, id: &str) {
     }
 }
 
-fn too_late(state: &ChatState) -> Effect {
+/// The same words sent after this are a new message: under the first id nothing would arrive.
+fn too_late(state: &mut ChatState, id: &str) -> Effect {
+    another_id(state, id);
     toast(format!(
         "Too late: {} already has this message.",
         computer::name(state)
@@ -343,7 +347,7 @@ fn arrived(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect
     }
     let mut effects = computer::arrived(state, id);
     if owed {
-        effects.push(too_late(state));
+        effects.push(too_late(state, id));
     }
     effects
 }
@@ -387,7 +391,7 @@ fn answered(
             if taken_back {
                 another_id(state, &id);
             } else if tell != Tell::Told && says("sent") {
-                return vec![too_late(state)];
+                return vec![too_late(state, &id)];
             } else if tell == Tell::InDoubt || tell == Tell::IfArrived && says("unknown") {
                 return vec![toast(MAY_HAVE_IT.to_string())];
             }
@@ -398,7 +402,7 @@ fn answered(
         RpcOutcome::Ok { result } if result["sent"] == true => {
             let mut effects = arrived(state, context, &id);
             if wish.is_some() {
-                effects.push(too_late(state));
+                effects.push(too_late(state, &id));
             }
             effects
         }

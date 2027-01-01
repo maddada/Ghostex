@@ -2293,6 +2293,33 @@ impl Phone {
         .expect("the action parses");
         self.drive(Event::Action(Box::new(action)));
     }
+
+    fn act(&mut self, action: Value) {
+        let action: UserAction = serde_json::from_value(action).expect("the action parses");
+        self.drive(Event::Action(Box::new(action)));
+    }
+
+    /// Every call that is out gets through.
+    fn all_ok(&mut self) {
+        for (request_id, _, _) in std::mem::take(&mut self.out) {
+            let result = json!({ "held": true });
+            let outcome = Box::new(RpcOutcome::Ok { result });
+            self.drive(Event::RpcSettled {
+                request_id,
+                outcome,
+            });
+        }
+    }
+
+    /// "hello" was cancelled while its computer was away, and is back in the chat box.
+    fn cancelled() -> Self {
+        let mut phone = Self::keeping();
+        phone.away_for_long();
+        phone.send("hello", "id-1");
+        phone.refused(Hold, "noHoldComputer");
+        phone.press("removeQueue", "hello");
+        phone
+    }
 }
 
 /// The app is closed right after Enter, before the first call was answered. The computer is asked
@@ -2784,6 +2811,59 @@ fn the_same_words_sent_again_have_one_id_with_their_copy() {
     phone.send_with_unsend("hello", "id-2");
     phone.send_with_unsend("hello", "id-3");
     assert_eq!(copies(&phone), ["id-1", "id-3"]);
+}
+
+/// "Too late" says that the first one arrived. The same words sent after that are a new message.
+#[test]
+fn the_same_words_sent_after_too_late_are_a_new_message() {
+    let mut phone = Phone::cancelled();
+    phone.offline(false);
+    phone.says_of_it(json!({ "waiting": false, "sent": true }));
+    assert_eq!(
+        phone.toasts,
+        ["Too late: Windows PC already has this message."]
+    );
+    phone.takes_back("hello");
+    phone.send("hello", "id-2");
+    for _ in 0..3 {
+        phone.all_ok();
+    }
+    assert_eq!(phone.ids(Send), ["id-2"]);
+}
+
+/// Cancelled and sent again with an Unsend, and the computer is back before that is over: nobody
+/// takes back what goes again in a moment, only an Undo does.
+#[test]
+fn a_message_that_is_about_to_go_again_is_not_taken_back() {
+    let sent_again = || {
+        let mut phone = Phone::cancelled();
+        phone.takes_back("hello");
+        phone.lose_all();
+        phone.send_with_unsend("hello", "id-2");
+        phone.offline(false);
+        phone
+    };
+    let taken_back = |phone: &Phone| {
+        let asked = phone.calls.iter();
+        asked
+            .filter(|(method, params)| *method == Ask && params["takeBack"] == true)
+            .count()
+    };
+    let mut phone = sent_again();
+    assert_eq!(taken_back(&phone), 0);
+    phone.act(json!({ "type": "unsend" }));
+    phone.wait(100.0);
+    assert_eq!(taken_back(&phone), 1);
+
+    // A computer that took the first one back says yes to the copy and keeps none. Put away now, the
+    // phone sends the message itself.
+    let mut phone = sent_again();
+    phone.all_ok();
+    assert_eq!(phone.called(Send), 0);
+    phone.act(json!({ "type": "sendWaitingNow", "appLeft": true }));
+    phone.all_ok();
+    assert_eq!(phone.ids(Send), ["id-1"]);
+    assert_eq!(taken_back(&phone), 0);
 }
 
 /// Cancelled and sent again, the message waits at another computer. Nothing is left on this device's

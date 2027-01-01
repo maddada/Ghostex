@@ -137,6 +137,8 @@ pub const UNSENDING_PROMPT_ID_PREFIX: &str = "unsending:";
 pub struct WaitingMessage {
     /// Its `sendRequestId`.
     pub id: String,
+    /// That is the id of a message with the same words that came back ([`name_as_before`]).
+    again: bool,
     /// The Enter as it will run. Its text gains the references of pictures that land meanwhile.
     action: UserAction,
     /// Its bubble in `state.pending.sends`; `None` while it waits as a row of the queue strip.
@@ -482,6 +484,7 @@ pub fn intercept(
     });
     state.composer.unsend.waiting.push(WaitingMessage {
         id,
+        again: false,
         action,
         pending_id,
         attaching,
@@ -493,13 +496,14 @@ pub fn intercept(
         push: None,
         pushed: false,
     });
+    name_as_before(state);
     if wait.is_none() {
         for waiting in &mut state.composer.unsend.waiting {
             waiting.due_ms = waiting.due_ms.min(now);
         }
     } else {
         let at = state.composer.unsend.waiting.len() - 1;
-        effects.extend(keep_copy(state, context, at, true));
+        effects.extend(keep_copy(state, context, at));
     }
     state.core.request_render();
     Some(effects)
@@ -509,14 +513,54 @@ fn masked(text: &str) -> String {
     crate::composer::secret_like::mask_key_fragments(text).unwrap_or_else(|| text.to_string())
 }
 
+/// The newest message takes the id of one that came back to the chat box with the same words: the
+/// computer knows a message by its id, and its copy may be typed long before the message leaves.
+/// After other words, nothing goes under that id any more.
+fn name_as_before(state: &mut ChatState) {
+    let Some(waiting) = state.composer.unsend.waiting.last() else {
+        return;
+    };
+    let mode = match waiting.action.kind {
+        ActionKind::Compact => SubmissionMode::Compact,
+        _ if waiting.pending_id.is_none() => SubmissionMode::Queue,
+        _ => SubmissionMode::Send,
+    };
+    let (text, _) = as_sent(state, text_of(&waiting.action));
+    // With a picture still on its way it is another message.
+    let whole = waiting.attaching.is_none();
+    let before = crate::composer::send::id_from_before(state, mode, &text).filter(|_| whole);
+    let composer = &mut state.composer;
+    let same = (composer.failed_send.as_ref()).is_some_and(|failed| failed.text == text);
+    if let Some(id) = before {
+        if let Some(waiting) = composer.unsend.waiting.last_mut() {
+            waiting.id = id;
+            waiting.again = true;
+        }
+    } else if !whole || !same {
+        composer.failed_send = None;
+    }
+}
+
+/// The words as `send::begin_named` writes them, a question card's pill and the skill pills, and how
+/// many revisions of the draft that takes.
+fn as_sent(state: &ChatState, typed: &str) -> (String, i64) {
+    let cards = crate::questions::answer_pills::expand_cards(typed);
+    let opened = cards.is_some();
+    let typed = cards.unwrap_or_else(|| typed.to_string());
+    let pilled = crate::composer::skill_invocation::pill_typed_skills(
+        &typed,
+        state.composer.sources.skills.as_deref().unwrap_or_default(),
+        state.session.agent.as_deref(),
+    );
+    let revisions = i64::from(opened) + i64::from(pilled.is_some());
+    (pilled.unwrap_or(typed), revisions)
+}
+
 /// Asks gxserver to keep a copy of the message at `at`, once its text is whole.
 ///
 /// The copy is the call the message will make. What takes more than that one call (a compact, the
 /// `/clear` ahead of it, a move into a worktree) has none; the record alone stands behind it.
-///
-/// A `new` one with the words of a message that came back takes that one's id, as it would on its
-/// way out: the copy may be typed long before, and the computer knows a message by its id.
-fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize, new: bool) -> Vec<Effect> {
+fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Effect> {
     if uploads_ahead(state, at) {
         state.composer.unsend.waiting[at].copy = Copy::Owed;
         return Vec::new();
@@ -549,36 +593,12 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize, new: bool)
         }
     }
     let queues = waiting.pending_id.is_none();
-    let due_ms = waiting.due_ms;
-    // A question card's pill and the skill pills as `send::begin_named` writes them, each as the
-    // draft's next revision there too.
-    let cards = crate::questions::answer_pills::expand_cards(&typed);
-    let opened = cards.is_some();
-    let typed = cards.unwrap_or(typed);
-    let pilled = crate::composer::skill_invocation::pill_typed_skills(
-        &typed,
-        state.composer.sources.skills.as_deref().unwrap_or_default(),
-        state.session.agent.as_deref(),
-    );
+    let (id, due_ms) = (waiting.id.clone(), waiting.due_ms);
+    let (text, revisions) = as_sent(state, &typed);
     let mut version = version_of(&action);
     if let Some(version) = version.as_mut() {
-        version.revision += i64::from(opened) + i64::from(pilled.is_some());
+        version.revision += revisions;
     }
-    let text = pilled.unwrap_or(typed);
-    let mode = if queues {
-        SubmissionMode::Queue
-    } else {
-        SubmissionMode::Send
-    };
-    if new {
-        let failed = state.composer.failed_send.as_ref();
-        if let Some(id) = crate::composer::send::id_from_before(state, mode, &text) {
-            state.composer.unsend.waiting[at].id = id;
-        } else if failed.is_some_and(|failed| failed.text != text) {
-            state.composer.failed_send = None;
-        }
-    }
-    let id = state.composer.unsend.waiting[at].id.clone();
     let can_push = crate::composer::document::queue(state)
         .capabilities
         .can_sync_draft
@@ -660,7 +680,7 @@ fn keep_owed_copies(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
     for at in 0..state.composer.unsend.waiting.len() {
         let waiting = &state.composer.unsend.waiting[at];
         if waiting.copy == Copy::Owed && waiting.due_ms > now {
-            effects.extend(keep_copy(state, context, at, false));
+            effects.extend(keep_copy(state, context, at));
         }
     }
     effects
@@ -992,10 +1012,12 @@ pub fn send_before_change(state: &mut ChatState) -> bool {
 /// The phone is about to stop running this chat (the app went to the background, where the clock
 /// stands still): what gxserver has no confirmed copy of leaves now, so no message sits on a
 /// locked phone. A copy it has goes out by itself, unless the message was queued since: that copy
-/// would go into the running turn, or stop it.
+/// would go into the running turn, or stop it. Nor does one count whose id was taken back before:
+/// gxserver says yes to that copy too, and keeps none.
 pub fn send_uncopied(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let last = state.composer.unsend.waiting.iter().rposition(|waiting| {
         waiting.copy_sends
+            || waiting.again
             || !matches!(
                 waiting.copy,
                 Copy::Kept {
@@ -1077,7 +1099,7 @@ pub fn landed(
     }
     let mut effects = Vec::new();
     if done && state.composer.unsend.waiting[at].due_ms > context.now_millis() {
-        effects.extend(keep_copy(state, context, at, false));
+        effects.extend(keep_copy(state, context, at));
     }
     effects.extend(release(state, context));
     Some(effects)
@@ -1161,11 +1183,10 @@ fn leave(state: &mut ChatState, context: &ChatContext, waiting: WaitingMessage) 
     effects
 }
 
-/// Whether the message that leaves now has a copy at gxserver.
-pub(super) fn leaves_a_copy(state: &ChatState) -> bool {
+/// Whether the message that leaves now waited out its Unsend.
+pub(super) fn waited(state: &ChatState) -> bool {
     let leaving = state.composer.unsend.leaving.as_ref();
-    let ticket = leaving.and_then(|leaving| leaving.ticket.as_ref());
-    ticket.is_some_and(|ticket| ticket.copy_until_ms.is_some())
+    leaving.is_some_and(|leaving| leaving.ticket.is_some())
 }
 
 /// The submission being built takes the message's ticket over.

@@ -548,14 +548,13 @@ fn submission_send_request_id(
     text: &str,
     named: Option<String>,
 ) -> Option<String> {
-    // One that waited out its Unsend keeps the id which gxserver's own copy of it has: under two
-    // ids it would be two messages.
-    let copied = crate::composer::unsend::leaves_a_copy(state);
-    let retried = id_from_before(state, mode, text).filter(|_| !copied);
-    // That one's Enter looked at the words that were back by then (`unsend.rs`, `keep_copy`). What
-    // came back since is for the next Enter.
+    // One that waited out its Unsend got its id at Enter (`unsend.rs`, `name_as_before`), and so did
+    // gxserver's own copy of it: under two ids it would be two messages. What came back to the chat
+    // box since is for the next Enter.
+    let waited = crate::composer::unsend::waited(state);
+    let retried = id_from_before(state, mode, text).filter(|_| !waited);
     let failed = state.composer.failed_send.as_ref();
-    if !copied || failed.map(|failed| &failed.send_request_id) == named.as_ref() {
+    if !waited || failed.map(|failed| &failed.send_request_id) == named.as_ref() {
         state.composer.failed_send = None;
     }
     // The id the chat box chose at Enter comes before one made here: the box sends its action
