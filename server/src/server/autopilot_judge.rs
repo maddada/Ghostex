@@ -22,6 +22,8 @@ use crate::presentation::presentation_activity;
 
 use crate::accounts::autopilot::AgentRoom;
 use crate::autopilot::{SupervisorRecord, SUPERVISOR_TITLE};
+/// Small checks at once, at most.
+const SMALL_CHECKS: usize = 3;
 /// Least time between two wakes.
 const WAKE_GAP_MS: i64 = 60_000;
 /// A wake that the supervisor has not finished after this long lets the next one through.
@@ -166,6 +168,10 @@ struct Judge {
     compacted_ms: i64,
     /// Its context is too big and its agent can't compact: the next wake starts a new session.
     start_fresh: bool,
+    /// Sessions a small check looks at right now (autopilot_small_check.rs).
+    checking: HashSet<SessionKey>,
+    /// Sessions a small check could not settle: the full supervisor looks at them.
+    deeper: HashSet<SessionKey>,
     /// What the supervisor was handed and nobody decided on yet.
     undecided: Vec<JudgmentItem>,
     /// Since when the supervisor shows a card of its own, in which session. A sweep saw it, so it
@@ -212,7 +218,11 @@ pub(super) fn waiting_sessions() -> HashSet<SessionKey> {
         .lock()
         .map(|judge| {
             let queued = judge.queue.iter().map(|item| &item.key);
-            queued.chain(&judge.waking_sessions).cloned().collect()
+            queued
+                .chain(&judge.waking_sessions)
+                .chain(&judge.checking)
+                .cloned()
+                .collect()
         })
         .unwrap_or_default()
 }
@@ -533,6 +543,7 @@ pub(super) fn forget_session(key: &SessionKey) {
     if let Ok(mut judge) = judge().lock() {
         judge.handed.retain(|(handed, _)| handed != key);
         judge.waking_sessions.remove(key);
+        judge.deeper.remove(key);
         let judge = &mut *judge;
         let checks = &judge.checks;
         judge.undecided.retain(|item| {
@@ -591,12 +602,16 @@ impl Judge {
     /// Whether there is anything for a wake: something new, or what a supervisor stuck on its own
     /// card left undecided.
     fn has_work(&self, supervisor: Option<&SessionKey>, enabled: bool, now: i64) -> bool {
-        !self.queue.is_empty()
-            || (supervisor.is_some_and(|key| self.stuck_on_own_card(key, now))
-                && self
-                    .undecided
-                    .iter()
-                    .any(|item| self.still_open(item, enabled)))
+        !self.queue.is_empty() || self.left_behind(supervisor, enabled, now)
+    }
+
+    /// Whether a supervisor stuck on its own card left anything undecided.
+    fn left_behind(&self, supervisor: Option<&SessionKey>, enabled: bool, now: i64) -> bool {
+        supervisor.is_some_and(|key| self.stuck_on_own_card(key, now))
+            && self
+                .undecided
+                .iter()
+                .any(|item| self.still_open(item, enabled))
     }
 
     /// Adds what the supervisor just replaced left undecided to the fresh one's first wake. Until
@@ -629,6 +644,34 @@ impl Judge {
         undecided.extend(items.iter().cloned());
         self.undecided = undecided;
     }
+
+    /// Takes what a small check can look at now. A card to check and a session an earlier small
+    /// check could not settle stay for the full supervisor.
+    fn take_small(&mut self) -> Vec<JudgmentItem> {
+        let mut small = Vec::new();
+        let mut rest = Vec::new();
+        for item in std::mem::take(&mut self.queue) {
+            let fits = self.checking.len() < SMALL_CHECKS
+                && !asks_for_a_check(&item.why)
+                && !self.deeper.contains(&item.key)
+                && !self.checking.contains(&item.key);
+            if fits {
+                self.checking.insert(item.key.clone());
+                small.push(item);
+            } else {
+                rest.push(item);
+            }
+        }
+        self.queue = rest;
+        small
+    }
+
+    /// Whether everything that waits is for small checks, which run on without a wake.
+    fn only_small_waits(&self) -> bool {
+        self.queue
+            .iter()
+            .all(|item| !asks_for_a_check(&item.why) && !self.deeper.contains(&item.key))
+    }
 }
 
 /// Whether the supervisor has been busy for too long: since its last wake or, for one that got none
@@ -641,6 +684,40 @@ fn is_busy_too_long(working: bool, last_wake: i64, started: i64, now: i64) -> bo
 /// Whether one decision settles both: a look at the same session, or its card to check.
 fn same_matter(one: &JudgmentItem, other: &JudgmentItem) -> bool {
     one.key == other.key && asks_for_a_check(&one.why) == asks_for_a_check(&other.why)
+}
+
+/// Starts a small check for each session that waits for a look, and says whether the supervisor's
+/// agent can do them at all.
+fn start_small_checks(state: &Arc<AppState>, config: &AutopilotConfig) -> bool {
+    if !config.enabled || judge().lock().is_ok_and(|judge| judge.queue.is_empty()) {
+        return true;
+    }
+    let Some(pick) = super::autopilot_small_check::pick_for(state, config) else {
+        return false;
+    };
+    let items = judge()
+        .lock()
+        .map(|mut judge| judge.take_small())
+        .unwrap_or_default();
+    for item in items {
+        let (state, config, pick) = (state.clone(), config.clone(), pick.clone());
+        tokio::spawn(async move {
+            let checked = super::autopilot_small_check::check(&state, &config, &pick, &item).await;
+            let Ok(mut judge) = judge().lock() else {
+                return;
+            };
+            judge.checking.remove(&item.key);
+            if let super::autopilot_small_check::Checked::Deeper(why) = checked {
+                let mut item = item;
+                item.detail.push_str(&format!(
+                    "\n\nA first small check could not settle it: {why}"
+                ));
+                judge.deeper.insert(item.key.clone());
+                judge.queue.push(item);
+            }
+        });
+    }
+    true
 }
 
 fn read_record(paths: &crate::paths::GxserverPaths) -> Option<SupervisorRecord> {
@@ -982,6 +1059,23 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
     if !should_check_setup {
         return;
     }
+    let small = {
+        let (state, config) = (state.clone(), config.clone());
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let _inside = runtime.enter();
+            start_small_checks(&state, &config)
+        })
+        .await
+        .unwrap_or(false)
+    };
+    if small
+        && judge().lock().is_ok_and(|judge| {
+            judge.only_small_waits() && !judge.left_behind(supervisor.as_ref(), config.enabled, now)
+        })
+    {
+        return;
+    }
     let setup = {
         let paths = state.paths.clone();
         let config_for_key = config.clone();
@@ -1017,8 +1111,15 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
             return;
         }
         judge.waking = true;
-        judge.waking_sessions = judge.queue.iter().map(|item| item.key.clone()).collect();
-        std::mem::take(&mut judge.queue)
+        // What waits for a free small check goes on waiting for it.
+        let (items, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut judge.queue)
+            .into_iter()
+            .partition(|item| {
+                !small || asks_for_a_check(&item.why) || judge.deeper.contains(&item.key)
+            });
+        judge.queue = rest;
+        judge.waking_sessions = items.iter().map(|item| item.key.clone()).collect();
+        items
     };
     let woke = wake(&state, &config, &mut items, now).await;
     let Ok(mut judge) = judge().lock() else {
@@ -1040,6 +1141,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
             judge.parked_no_usage = false;
             judge.clearing = None;
             for item in &items {
+                judge.deeper.remove(&item.key);
                 judge.handed.insert((item.key.clone(), item.why.clone()));
                 if !asks_for_a_check(&item.why) {
                     judge.handed_at.insert(item.key.clone(), now);
@@ -1737,13 +1839,8 @@ fn log_failure(state: &AppState, items: &[JudgmentItem], error: &str, delay: i64
     );
 }
 
-/// What one wake asks: what the supervisor may and may not do, then each session.
-fn wake_body(
-    paths: &crate::paths::GxserverPaths,
-    config: &AutopilotConfig,
-    items: &[JudgmentItem],
-    n: u64,
-) -> String {
+/// What the supervisor may not do or tell an agent to do, as the user's Autopilot settings say.
+pub(super) fn not_allowed(config: &AutopilotConfig) -> String {
     let limits = &config.limits;
     let not_allowed: Vec<&str> = [
         (!limits.push_branch, "push a branch"),
@@ -1770,9 +1867,8 @@ fn wake_body(
     .into_iter()
     .filter_map(|(blocked, what)| blocked.then_some(what))
     .collect();
-    let mut body = format!(
-        "# Wake {n} ({})\n\nNot allowed without the user: {}; and never sign-ins, 2FA, identity checks or payments.\n",
-        crate::clock_text::moment(&chrono::Local::now(), "%Y-%m-%d {time}"),
+    let mut text = format!(
+        "\nNot allowed without the user: {}; and never sign-ins, 2FA, identity checks or payments.\n",
         if not_allowed.is_empty() {
             "nothing beyond the never list".to_string()
         } else {
@@ -1783,11 +1879,26 @@ fn wake_body(
     if (!limits.delete_outside_project || !limits.write_outside_project)
         && !config.allowed_folders.is_empty()
     {
-        body.push_str(&format!(
+        text.push_str(&format!(
             "Changing and deleting files in these folders the user allowed counts as inside the project: {}.\n",
             config.allowed_folders.join(", ")
         ));
     }
+    text
+}
+
+/// What one wake asks: what the supervisor may and may not do, then each session.
+fn wake_body(
+    paths: &crate::paths::GxserverPaths,
+    config: &AutopilotConfig,
+    items: &[JudgmentItem],
+    n: u64,
+) -> String {
+    let mut body = format!(
+        "# Wake {n} ({})\n{}",
+        crate::clock_text::moment(&chrono::Local::now(), "%Y-%m-%d {time}"),
+        not_allowed(config)
+    );
     if items
         .iter()
         .any(|item| item.why == super::autopilot_answers::FLAGGED_WHY)

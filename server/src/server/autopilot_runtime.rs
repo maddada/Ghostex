@@ -595,6 +595,7 @@ fn checkup(
     let history = super::autopilot_checkup::recent_history(state, now);
     let waiting = super::autopilot_judge::waiting_sessions();
     let handed = super::autopilot_judge::handed_sessions(now);
+    let watch = autopilot::read_watch(&state.paths);
     for session in sessions {
         let key = (
             text_field(session, "projectId"),
@@ -630,6 +631,7 @@ fn checkup(
                 carried_on_at: pilot.carried_on_at,
                 carry_on_failed: pilot.carry_on_failed,
                 job_ran_at: pilot.job_ran_at,
+                watched: watch.session(&key.0, &key.1),
             },
             seen,
             period_ms,
