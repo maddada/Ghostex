@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **On Windows, an update leaves your running terminals and agents alone,** as on a Mac and on Linux. This starts with the update after this one: the update that brings it still ends them, and Ghostex says first how many. A portable copy, or a Ghostex installed on another drive than your user folder, still ends them too.
+
 ## 15.2.0 - 2027-01-01
 
 **Ghostex 15.2.0 is out.** See at a glance which chats are open in Flow, bring back a browser tab you closed, queue a message you just sent, and let coordinators and their workers use fewer tokens.
