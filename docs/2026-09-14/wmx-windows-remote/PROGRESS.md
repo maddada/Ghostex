@@ -27,7 +27,7 @@ User scope: native PowerShell remote machines from macOS GPUI and Android, prese
 
 - Parent: `/Users/madda/dev/_worktrees/Ghostex-wmx-20260914`, branch `feat/wmx-windows-remote-20260914`.
 - Mobile: its isolated `apps/mobile/app` checkout, branch `feat/windows-remote-20260914`.
-- Windows test host: `w`, `100.105.82.19`; existing debug checkout and isolated profile from the preceding work.
+- Windows test host: `w`, `100.x.y.z`; existing debug checkout and isolated profile from the preceding work.
 - macOS main started clean at `7967cbc4`; no edits there.
 - Android SDK is `/opt/homebrew/share/android-commandlinetools`; no device connected initially, two emulator AVDs available.
 - Expo SDK 57 documentation read as required by mobile AGENTS.md.

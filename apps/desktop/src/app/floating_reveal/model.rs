@@ -371,6 +371,14 @@ impl GhostexGpuiApp {
         self.schedule_floating_reveal_focus(cx);
     }
 
+    /// After a click on a row. One that is kept until its computer is connected has nothing to show
+    /// yet (app/row_wait.rs reveals it then).
+    pub(crate) fn reveal_opened_session(&mut self, row_id: &str, cx: &mut gpui::Context<Self>) {
+        if self.row_waiting_for_its_computer() != Some(row_id) {
+            self.reveal_floating_sessions(cx);
+        }
+    }
+
     /// What is folded away and could float back.
     pub(crate) fn floating_reveal_available(&self) -> FloatingRevealContent {
         let rail = !self.gx_air_on()
