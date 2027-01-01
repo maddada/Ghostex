@@ -13575,5 +13575,7 @@
   "When no app needs Funnel any more, run this in a terminal: {command}": "Artık hiçbir uygulamanın Funnel'a ihtiyacı kalmadığında bunu bir terminalde çalıştırın: {command}",
   "When no app needs Tailscale Funnel any more, this switches it off:": "Artık hiçbir uygulamanın Tailscale Funnel'a ihtiyacı kalmadığında bu onu kapatır:",
   "You can change what it may do, or remove it, on this page at any time.": "Neler yapabileceğini istediğiniz zaman bu sayfadan değiştirebilir ya da uygulamayı buradan kaldırabilirsiniz.",
-  "signed in": "oturum açık"
+  "signed in": "oturum açık",
+  "Next page": "Sonraki sayfa",
+  "Previous page": "Önceki sayfa"
 }

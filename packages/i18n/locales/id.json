@@ -13573,5 +13573,7 @@
   "When no app needs Funnel any more, run this in a terminal: {command}": "Jika tidak ada lagi aplikasi yang memerlukan Funnel, jalankan ini di terminal: {command}",
   "When no app needs Tailscale Funnel any more, this switches it off:": "Jika tidak ada lagi aplikasi yang memerlukan Tailscale Funnel, ini mematikannya:",
   "You can change what it may do, or remove it, on this page at any time.": "Anda bisa mengubah apa yang boleh dilakukannya, atau menghapusnya, di halaman ini kapan saja.",
-  "signed in": "sudah masuk"
+  "signed in": "sudah masuk",
+  "Next page": "Halaman berikutnya",
+  "Previous page": "Halaman sebelumnya"
 }

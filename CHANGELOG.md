@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The Resources list remembers where you were.** Open it again and your search, your place and the page you opened last are still there. Arrows on a Live page take you to the previous and the next page of that list. On the phone the list remembers its place too.
 - **Connecting an app is now step by step.** **Settings > Devices > Apps > Connect an app** asks how Grok Bot, Claude or ChatGPT should reach this computer and walks you through it: Ghostex's tunnel, Tailscale Funnel or your own address. It checks each step and tells you when the app has reached Ghostex. Beta.
 - **A chat tells you when its folder can't be reached,** for example because its drive isn't connected. Ghostex names the folder, keeps your message and sends it once the folder is back.
 - **Flow shows your projects in the sidebar's order,** also when they come from several computers.

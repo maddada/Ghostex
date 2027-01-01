@@ -13578,5 +13578,7 @@
   "When no app needs Funnel any more, run this in a terminal: {command}": "Funnel を必要とするアプリがなくなったら、ターミナルで次を実行してください: {command}",
   "When no app needs Tailscale Funnel any more, this switches it off:": "Tailscale Funnel を必要とするアプリがなくなったら、次のコマンドでオフにできます:",
   "You can change what it may do, or remove it, on this page at any time.": "できることの変更や削除は、いつでもこのページで行えます。",
-  "signed in": "サインイン済み"
+  "signed in": "サインイン済み",
+  "Next page": "次のページ",
+  "Previous page": "前のページ"
 }

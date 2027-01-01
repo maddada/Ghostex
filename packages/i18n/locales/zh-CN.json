@@ -13580,5 +13580,7 @@
   "When no app needs Funnel any more, run this in a terminal: {command}": "当不再有应用需要 Funnel 时，在终端中运行：{command}",
   "When no app needs Tailscale Funnel any more, this switches it off:": "当不再有应用需要 Tailscale Funnel 时，用以下命令将其关闭：",
   "You can change what it may do, or remove it, on this page at any time.": "你可以随时在此页面上更改它的权限或将其移除。",
-  "signed in": "已登录"
+  "signed in": "已登录",
+  "Next page": "下一页",
+  "Previous page": "上一页"
 }

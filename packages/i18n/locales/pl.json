@@ -13575,5 +13575,7 @@
   "When no app needs Funnel any more, run this in a terminal: {command}": "Gdy żadna aplikacja nie potrzebuje już Funnel, uruchom to w terminalu: {command}",
   "When no app needs Tailscale Funnel any more, this switches it off:": "Gdy żadna aplikacja nie potrzebuje już Tailscale Funnel, to go wyłącza:",
   "You can change what it may do, or remove it, on this page at any time.": "W każdej chwili możesz na tej stronie zmienić, co jej wolno, lub ją usunąć.",
-  "signed in": "zalogowano"
+  "signed in": "zalogowano",
+  "Next page": "Następna strona",
+  "Previous page": "Poprzednia strona"
 }
