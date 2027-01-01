@@ -7,8 +7,8 @@
 //! SEE-ALSO: server/src/accounts/last_reset.rs (who used the last one), packages/gx-protocol/src/limit_resets.rs (which limits a reset clears).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    Off, SizedButtonSize, SizedButtonVariant, settings_icon, settings_list_item_wrapped,
-    settings_list_item_wrapped_with_icon, settings_sized_button,
+    Off, SizedButtonSize, SizedButtonVariant, settings_list_item_wrapped, settings_note_row,
+    settings_sized_button,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::machine_picker::store_choices;
@@ -85,8 +85,13 @@ fn joined(names: &[String]) -> String {
 
 /// The limits of the account this reset clears; empty when its computer doesn't say.
 fn cleared(account: &Account, reset: &Reset) -> Vec<UsageWindow> {
-    account
-        .usage_bars()
+    // `usage_bars` keeps only a Claude account's two fullest limits; a Codex reset is about the
+    // account's own limits, not those of a single model.
+    let limits = match account.provider().as_str() {
+        "claude" => account.usage(),
+        _ => account.usage_bars(),
+    };
+    limits
         .into_iter()
         .filter(|window| {
             limit_resets::clears_limit(
@@ -329,18 +334,7 @@ impl AccountsTab {
                 self.reset_row(p, account, reset, busy.or(draft.reset_busy), cx)
             });
         }
-        rows.extend(last.map(|last| {
-            settings_list_item_wrapped_with_icon(
-                p,
-                settings_icon("titlebar/history.svg", 15.0, p.muted).into_any_element(),
-                div()
-                    .text_size(px(13.0))
-                    .text_color(hsla(p.muted))
-                    .child(last),
-                div().into_any_element(),
-                None,
-            )
-        }));
+        rows.extend(last.map(|last| settings_note_row(p, last)));
         rows
     }
 
