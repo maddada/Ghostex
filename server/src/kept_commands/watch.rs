@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 use tokio::sync::Notify;
 
-use super::message::{ended_at_ms, read_ending, text_for, Ending};
+use super::message::{ended_at_ms, output_for, read_ending, text_for, Ending};
 use super::store::{self, Kept, Process, StopBy};
 use super::{all_folders, folder, now_ms};
 use crate::domain::{DomainRepository, DomainStateError};
@@ -93,23 +93,31 @@ pub(crate) fn start(state: Arc<AppState>) {
     tokio::spawn(async move {
         let mut shown: HashMap<Key, Vec<String>> = HashMap::new();
         let mut cleaned: Option<Instant> = None;
+        let mut reports = HashMap::new();
         while !is_quitting() {
             let clean = cleaned.is_none_or(|at| at.elapsed() >= WITHOUT_ANY);
             if clean {
                 cleaned = Some(Instant::now());
             }
             let worker = state.clone();
-            let told = tokio::task::spawn_blocking(move || {
+            let (told, seen) = tokio::task::spawn_blocking(move || {
                 let Ok(db) = open_gxserver_database(&worker.paths) else {
-                    return Vec::new();
+                    return (Vec::new(), reports);
                 };
                 if clean {
                     clean_up(&db, &worker.paths);
                 }
-                look(&db, &worker.paths, worker.metadata.server_id.as_str())
+                let told = look(
+                    &db,
+                    &worker.paths,
+                    worker.metadata.server_id.as_str(),
+                    &mut reports,
+                );
+                (told, reports)
             })
             .await
             .unwrap_or_default();
+            reports = seen;
             for (project_id, session_id) in &told {
                 crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
                     &state, project_id, session_id,
@@ -144,45 +152,58 @@ pub(crate) fn start(state: Arc<AppState>) {
 }
 
 /// One round over every kept command; the chats that got a message.
-pub(super) fn look(db: &Connection, paths: &GxserverPaths, server_id: &str) -> Vec<Key> {
+pub(super) fn look(
+    db: &Connection,
+    paths: &GxserverPaths,
+    server_id: &str,
+    reports: &mut HashMap<String, Instant>,
+) -> Vec<Key> {
     let repository = DomainRepository::new(db, server_id);
     let mut told = Vec::new();
-    for kept in store::load(db).unwrap_or_default() {
+    let Ok(active) = store::load(db) else {
+        return told;
+    };
+    reports.retain(|id, _| active.iter().any(|kept| kept.id == *id));
+    for kept in active {
         // One that could not be settled now (the queue is full, the database busy) is tried again.
-        if let Ok(true) = look_at(db, &repository, paths, &kept) {
-            told.push((kept.project_id.clone(), kept.session_id.clone()));
+        if let Ok(Some(chat)) = look_at(db, &repository, paths, &kept, reports) {
+            told.push(chat);
         }
     }
     told
 }
 
-/// Whether the chat of `kept` got its message now.
-fn look_at(
+/// The chat that got the result, if any.
+pub(super) fn look_at(
     db: &Connection,
     repository: &DomainRepository<'_>,
     paths: &GxserverPaths,
     kept: &Kept,
-) -> Result<bool, DomainStateError> {
+    reports: &mut HashMap<String, Instant>,
+) -> Result<Option<Key>, DomainStateError> {
     let folder = folder(paths, &kept.id);
     let now = now_ms();
     let Some(runner) = &kept.runner else {
         // Nothing has run: whoever wanted it gave up, or is told so by `ghostex wait` itself.
         if (kept.stop.is_some() || now - kept.started_at_ms > STARTING_MS)
-            && store::forget(db, kept)?
+            && store::forget(db, &kept.id)?
         {
             let _ = std::fs::remove_dir_all(&folder);
         }
-        return Ok(false);
+        return Ok(None);
     };
-    // In this order: a runner writes its result before it ends.
-    let runner_is_there = runner.is_there();
-    let ending = read_ending(&folder);
-    if ending.is_some() || !runner_is_there {
-        if ending.is_none() {
+    if !runner.is_there() {
+        let ending = read_ending(&folder);
+        if ending.is_none() || reports.contains_key(&kept.id) {
             end_without_runner(runner);
         }
         let ended_at = ended_at_ms(&folder).map_or(now, |at| at.min(now));
         return settle(db, kept, ending.as_ref(), repository, &folder, ended_at);
+    }
+    // A runner normally exits just after writing. Measure from the first sight
+    // of the file, independent of its timestamp or any subsequent rewrites.
+    if folder.join(super::RESULT_FILE).symlink_metadata().is_ok() {
+        reports.entry(kept.id.clone()).or_insert_with(Instant::now);
     }
     let session = repository.get_session(&kept.project_id, &kept.session_id)?;
     match &session {
@@ -194,10 +215,14 @@ fn look_at(
         }
         Some(_) => {}
     }
-    if kept.stop.is_some_and(|(_, at)| now - at > ENDING_MS) {
+    if kept.stop.is_some_and(|(_, at)| now - at > ENDING_MS)
+        || reports
+            .get(&kept.id)
+            .is_some_and(|at| at.elapsed() >= Duration::from_millis(ENDING_MS as u64))
+    {
         end_without_runner(runner);
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn is_closed(session: &Value) -> bool {
@@ -213,24 +238,23 @@ fn settle(
     repository: &DomainRepository<'_>,
     folder: &Path,
     ended_at_ms: i64,
-) -> Result<bool, DomainStateError> {
-    let text = text_for(kept, ending, folder, ended_at_ms);
-    let mut queued = false;
-    store::end(db, kept, |db| {
-        let Some(text) = &text else {
-            return Ok(());
+) -> Result<Option<Key>, DomainStateError> {
+    let output = output_for(folder);
+    let delivered = store::end(db, &kept.id, |db, kept| {
+        let Some(text) = text_for(kept, ending, &output, ended_at_ms) else {
+            return Ok(None);
         };
         let (project_id, session_id) = (&kept.project_id, &kept.session_id);
         // Read inside the write transaction so a close or deletion cannot slip in
         // between this check and the enqueue.
         let Some(session) = repository.get_session(project_id, session_id)? else {
-            return Ok(());
+            return Ok(None);
         };
         // A closed chat's message comes back paused even if the chat is already
         // restored (CDXC:SessionChat 2026-12-26 in session_chat_queue_stranded.rs).
         let closed = is_closed(&session) || matches!(kept.stop, Some((StopBy::Closed, _)));
         let message = crate::session_chat_queue::enqueue_session_chat_prompt(
-            db, project_id, session_id, text, false,
+            db, project_id, session_id, &text, false,
         )?;
         if closed {
             crate::session_chat_queue::set_prompt_paused(
@@ -241,10 +265,9 @@ fn settle(
                 true,
             )?;
         }
-        queued = true;
-        Ok(())
+        Ok(Some((project_id.clone(), session_id.clone())))
     })?;
-    Ok(queued)
+    Ok(delivered.flatten())
 }
 
 /// Removes what ended a week ago, and folders no row names any more.

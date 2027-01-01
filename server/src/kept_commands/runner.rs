@@ -165,6 +165,9 @@ mod unix {
         if line_of(&mut input).as_deref() != Some(GO) {
             return not_started(&folder, "`ghostex wait` ended before it was started.");
         }
+        if asked_to_end() {
+            return i32::from(write_ending(&folder, &Ending::Stopped).is_err());
+        }
         let began = (Instant::now(), chrono::Utc::now().timestamp_millis());
         let child = match spawn(&folder, program) {
             Ok(child) => child,

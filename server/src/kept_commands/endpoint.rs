@@ -58,7 +58,7 @@ pub(crate) fn handle(
                 .and_then(|pid| u32::try_from(pid).ok())
                 .and_then(|pid| runner_of(pid, &kept.id));
             let Some(runner) = runner else {
-                if store::forget(db, &kept)? {
+                if store::forget(db, &kept.id)? {
                     let _ = std::fs::remove_dir_all(folder(paths, &kept.id));
                 }
                 // A container or a sandbox with processes of its own.
@@ -75,10 +75,14 @@ pub(crate) fn handle(
         // It could not be started, and `ghostex wait` has said so.
         "keepForget" => {
             let kept = own()?;
-            if !store::forget(db, &kept)? {
+            if kept.runner.is_some() {
+                // Keep tracking the runner until it exits. The CLI already reports the failure.
+                store::stop(db, &kept.id, store::StopBy::Agent)?;
+            } else if store::forget(db, &kept.id)? {
+                let _ = std::fs::remove_dir_all(folder(paths, &kept.id));
+            } else {
                 return Err(bad("The command changed while it was starting."));
             }
-            let _ = std::fs::remove_dir_all(folder(paths, &kept.id));
             watch::look_again();
             json!({ "forgotten": true })
         }
@@ -189,9 +193,9 @@ fn keep(
         until_ms: started_at_ms + seconds as i64 * 1000,
     };
     let (id, folder) = (kept.id.clone(), folder(paths, &kept.id));
-    store::add(repository.db, kept.clone(), MOST_PER_CHAT)?;
+    store::add(repository.db, kept, MOST_PER_CHAT)?;
     if let Err(error) = make_folder(&folder) {
-        store::forget(repository.db, &kept)?;
+        store::forget(repository.db, &id)?;
         return Err(bad(format!(
             "Could not make {} for the output: {error}",
             folder.display()

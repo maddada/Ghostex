@@ -3,7 +3,7 @@
 
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
 use super::now_ms;
@@ -283,52 +283,45 @@ pub(super) fn set_runner(
 }
 
 /// Ignore a stale request to drop a reservation if a runner has since registered.
-pub(super) fn forget(db: &Connection, kept: &Kept) -> Result<bool, DomainStateError> {
+pub(super) fn forget(db: &Connection, id: &str) -> Result<bool, DomainStateError> {
     let _both = rows_and_list();
-    let removed = db.execute(
-        "DELETE FROM session_kept_commands WHERE commandId = ?1 AND runnerPid IS ?2 AND state != 'ended'",
-        params![kept.id, kept.runner.as_ref().map(|runner| runner.pid)],
-    )
-    .map_err(sql_error)? > 0;
+    let removed = db
+        .execute(
+            "DELETE FROM session_kept_commands WHERE commandId = ?1 AND state = 'starting'",
+            [id],
+        )
+        .map_err(sql_error)?
+        > 0;
     if removed {
-        kepts().retain(|row| row.id != kept.id);
+        kepts().retain(|row| row.id != id);
     }
     Ok(removed)
 }
 
-/// Ends a command's row together with what `deliver` writes, both or neither, and only the first
-/// time. Whether this was it.
-pub(super) fn end(
+/// The chat and stop reason may have changed during the watcher's pass. Read
+/// both in the same transaction that ends the command and delivers its message.
+pub(super) fn end<T>(
     db: &Connection,
-    kept: &Kept,
-    deliver: impl FnOnce(&Connection) -> Result<(), DomainStateError>,
-) -> Result<bool, DomainStateError> {
+    id: &str,
+    deliver: impl FnOnce(&Connection, &Kept) -> Result<T, DomainStateError>,
+) -> Result<Option<T>, DomainStateError> {
     let _both = rows_and_list();
     let ended = with_write_tx(db, |db| {
-        // A cancel or restore can land after the watcher read this row. Leave the
-        // command active for the next pass to deliver under its new owner and stop reason.
-        let first = db
-            .execute(
-                "UPDATE session_kept_commands SET state = 'ended', endedAtMs = ?2 \
-                 WHERE commandId = ?1 AND state = 'running' AND projectId = ?3 \
-                   AND sessionId = ?4 AND stopBy IS ?5",
-                params![
-                    kept.id,
-                    now_ms(),
-                    kept.project_id,
-                    kept.session_id,
-                    kept.stop.map(|(by, _)| by.word())
-                ],
+        let row = db
+            .query_row(
+                &format!(
+                    "UPDATE session_kept_commands SET state = 'ended', endedAtMs = ?2 \
+                          WHERE commandId = ?1 AND state = 'running' RETURNING {COLUMNS}"
+                ),
+                params![id, now_ms()],
+                from_row,
             )
-            .map_err(sql_error)?
-            > 0;
-        if first {
-            deliver(db)?;
-        }
-        Ok(first)
+            .optional()
+            .map_err(sql_error)?;
+        row.map(|current| deliver(db, &current)).transpose()
     })?;
-    if ended {
-        kepts().retain(|other| other.id != kept.id);
+    if ended.is_some() {
+        kepts().retain(|other| other.id != id);
     }
     Ok(ended)
 }

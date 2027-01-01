@@ -90,7 +90,20 @@ impl Chat {
     }
 
     fn look(&self) {
-        watch::look(&self.db(), &self.paths, "S7k");
+        watch::look(&self.db(), &self.paths, "S7k", &mut Default::default());
+    }
+
+    fn finish_snapshot(&self, before: &store::Kept) -> Option<(String, String)> {
+        let db = self.db();
+        let repository = DomainRepository::new(&db, "S7k");
+        watch::look_at(
+            &db,
+            &repository,
+            &self.paths,
+            before,
+            &mut Default::default(),
+        )
+        .unwrap()
     }
 
     fn messages(&self) -> Vec<(String, bool)> {
@@ -213,10 +226,41 @@ fn a_late_start_is_not_forgotten_by_an_earlier_cleanup() {
     let id = kept["id"].as_str().unwrap();
     let before = store::of_session(&chat.key.0, &chat.key.1).pop().unwrap();
     assert!(store::set_runner(&chat.db(), id, gone()).unwrap());
-    assert!(!store::forget(&chat.db(), &before).unwrap());
+    assert!(!store::forget(&chat.db(), &before.id).unwrap());
     chat.ended(id, &Ending::Exited { code: 0 }, "done");
     chat.look();
     assert_eq!(chat.messages().len(), 1);
+}
+
+#[test]
+fn a_result_waits_for_its_runner_to_exit() {
+    let chat = Chat::new();
+    let runner = Runner::new();
+    let id = chat.keep(runner.process());
+    chat.ended(&id, &Ending::Exited { code: 0 }, "done");
+    let mut reports = std::collections::HashMap::new();
+    watch::look(&chat.db(), &chat.paths, "S7k", &mut reports);
+    assert!(chat.messages().is_empty());
+    assert!(super::has_any(&chat.key.0, &chat.key.1));
+    assert!(reports.contains_key(&id));
+    drop(runner);
+    watch::look(&chat.db(), &chat.paths, "S7k", &mut reports);
+    chat.look();
+    assert_eq!(chat.messages().len(), 1);
+}
+
+#[test]
+fn a_registered_runner_is_stopped_before_it_is_forgotten() {
+    let chat = Chat::new();
+    let runner = Runner::new();
+    let id = chat.keep(runner.process());
+    chat.ask(json!({"op":"keepForget", "id":id})).unwrap();
+    let kept = store::of_session(&chat.key.0, &chat.key.1).pop().unwrap();
+    assert!(matches!(kept.stop, Some((StopBy::Agent, _))));
+    drop(runner);
+    chat.look();
+    assert!(!super::has_any(&chat.key.0, &chat.key.1));
+    assert!(chat.messages().is_empty());
 }
 
 #[test]
@@ -291,8 +335,8 @@ fn restoring_between_read_and_delivery_keeps_one_paused_result() {
     let before = store::of_session(&chat.key.0, &chat.key.1).pop().unwrap();
     chat.lifecycle("stopped");
     let restored = chat.restore();
-    assert!(!store::end(&chat.db(), &before, |_| panic!("old chat")).unwrap());
-    assert!(super::has_any(&restored.0, &restored.1));
+    assert_eq!(chat.finish_snapshot(&before), Some(restored.clone()));
+    assert!(!super::has_any(&restored.0, &restored.1));
     chat.look();
     chat.look();
     assert!(chat.messages().is_empty());
@@ -322,8 +366,8 @@ fn an_agent_that_cancels_gets_no_message_and_cannot_cancel_anothers() {
         .expect_err("another chat's command");
     let before = store::of_session(&chat.key.0, &chat.key.1).pop().unwrap();
     chat.ask(json!({"op":"keepCancel","id":id})).unwrap();
-    assert!(!store::end(&chat.db(), &before, |_| panic!("cancelled result")).unwrap());
-    assert!(super::has_any(&chat.key.0, &chat.key.1));
+    assert_eq!(chat.finish_snapshot(&before), None);
+    assert!(!super::has_any(&chat.key.0, &chat.key.1));
     chat.look();
     assert_eq!(chat.messages(), []);
     assert!(!super::has_any(&chat.key.0, &chat.key.1));
