@@ -76,7 +76,8 @@ export async function prepareNative(): Promise<number[]> {
   const socket = `${DATA}/bridge.sock`;
   bridge = Bun.spawn([settings.bridge, socket], { stdin: 'ignore', stdout: 'pipe', stderr: Bun.file(`${LOG}.bridge`) });
   await new Promise<void>((resolve) => void readLines(bridge.stdout, () => resolve()));
-  const pipes = ['asks', 'answers'].map((name) => `${DATA}/${name}`);
+  // Beside the data folder, not in it: that is copied for the next phone, and a pipe can't be.
+  const pipes = ['asks', 'answers'].map((name) => `${LOG}.${name}`);
   Bun.spawnSync(['mkfifo', '-m', '600', ...pipes.filter((path) => !existsSync(path))]);
   [asks, answers] = pipes.map((path) => openSync(path, constants.O_RDWR)) as [number, number];
   const ready = event('ready');
