@@ -47,9 +47,9 @@ const PAGE_BRIDGE_PRELUDE: &str = r#"(() => {
 })();
 "#;
 
-/// The app's evaluate: the queued messages, `"[]"` after two seconds when the bridge is not in the
-/// page yet (so asking again at once does not spin).
-const NEXT_PAGE_MESSAGES: &str = "(window.__ghostexNextPageMessages ? window.__ghostexNextPageMessages('__GX_READER__') : new Promise((resolve) => setTimeout(() => resolve('[]'), 2000)))";
+/// The app's evaluate: the queued messages, `"[]"` briefly when the bridge is not in the page yet
+/// (so asking again at once does not spin while initial redirects settle quickly).
+const NEXT_PAGE_MESSAGES: &str = "(window.__ghostexNextPageMessages ? window.__ghostexNextPageMessages('__GX_READER__') : new Promise((resolve) => setTimeout(() => resolve('[]'), 150)))";
 
 /// What one waiting evaluate answers: the JSON array of messages, or `None` when it failed (the
 /// page navigated away and its context went with it).

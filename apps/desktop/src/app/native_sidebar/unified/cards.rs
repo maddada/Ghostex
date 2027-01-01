@@ -380,7 +380,7 @@ impl GhostexGpuiApp {
                     cx,
                 );
                 let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
-                app.reveal_floating_sessions(cx);
+                app.reveal_opened_session(&session_id, cx);
             }),
         )
         .on_mouse_down(
@@ -581,9 +581,14 @@ impl GhostexGpuiApp {
                 .child(if coordinator {
                     crate::app::native_sidebar::icons::session_agent_logo(session, hud, appearance)
                 } else {
-                    crate::app::native_sidebar::icons::session_icon(
+                    let icon = crate::app::native_sidebar::icons::session_icon(
                         session, hud, appearance, false, false,
-                    )
+                    );
+                    // One with a mark before its title turns there.
+                    match has_identity {
+                        true => icon,
+                        false => self.icon_or_waiting(session, icon, appearance),
+                    }
                 })
         };
         let title_color = if needs_you || focused {
@@ -680,11 +685,11 @@ impl GhostexGpuiApp {
                     })
                     // A one-line card's agent icon leads its title, as the Settings preview draws it.
                     .when(one_line && !has_identity, |line| {
-                        line.child(div().flex_shrink_0().opacity(0.75).child(
-                            crate::app::native_sidebar::icons::session_icon(
-                                session, hud, appearance, false, hovered,
-                            ),
-                        ))
+                        let icon = crate::app::native_sidebar::icons::session_icon(
+                            session, hud, appearance, false, hovered,
+                        );
+                        let icon = self.icon_or_waiting(session, icon, appearance);
+                        line.child(div().flex_shrink_0().opacity(0.75).child(icon))
                     })
                     .when(title_line_only && session.is_pinned, |line| {
                         line.child(pin())

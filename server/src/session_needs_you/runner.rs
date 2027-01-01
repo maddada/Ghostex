@@ -255,7 +255,8 @@ fn resolve_target(
     })
 }
 
-/// Handles `/api/coordinatorBoard` with `op: "runCommand"` or `op: "stopCommand"`.
+/// Handles `/api/coordinatorBoard` with `op: "runCommand"`, `"stopCommand"` or `"connectOpened"` (a
+/// connect card's page was opened).
 pub(crate) fn handle_board_command_op(
     state: &AppState,
     caller: &Principal,
@@ -280,6 +281,19 @@ pub(crate) fn handle_board_command_op(
         return Err(DomainStateError::bad_request(
             "projectId, sessionId, and item are required.",
         ));
+    }
+
+    if op == "connectOpened" {
+        let target = resolve_target(
+            db,
+            repository,
+            &project_id,
+            &session_id,
+            &item_ref,
+            &ask_tag,
+        )?;
+        super::connect_watch::opened(state, target.command());
+        return Ok(json!({ "ok": true }));
     }
 
     if op == "stopCommand" {

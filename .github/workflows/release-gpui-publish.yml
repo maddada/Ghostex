@@ -222,10 +222,12 @@ jobs:
           done
           # A publish-only recovery or an amend may target an older release. The
           # AUR carries exactly one version, so pushing one of those would
-          # silently downgrade every Arch user.
+          # silently downgrade every Arch user. This release itself is only marked
+          # Latest once every desktop platform is on it (publish-staged.mjs).
           latest="$(gh release view --repo "${GITHUB_REPOSITORY}" --json tagName --jq '.tagName')"
-          if [ "${latest}" != "v${VERSION}" ]; then
-            echo "v${VERSION} is not the latest release (${latest}); skipping the ghostex-bin AUR update."
+          newest="$(printf '%s\n' "v${VERSION}" "${latest}" | sort -V | tail -n 1)"
+          if [ "${newest}" != "v${VERSION}" ]; then
+            echo "v${VERSION} is older than the latest release (${latest}); skipping the ghostex-bin AUR update."
             echo 'publish=false' >>"$GITHUB_OUTPUT"
             exit 0
           fi

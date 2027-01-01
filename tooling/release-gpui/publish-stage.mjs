@@ -22,6 +22,11 @@
  * from `v<version>` and must never find it missing. The runtimes therefore
  * belong to several stages; whichever publishes first uploads them, and later
  * stages verify the live digest instead of uploading again.
+ *
+ * 'Latest' waits: Linux updates and the README's links read GitHub's
+ * releases/latest, so the release gets that mark only once every desktop
+ * platform is on it. Until then they keep the previous, whole release.
+ * macOS (appcast.xml) and Windows (the list of releases) update on their own.
  * SEE-ALSO: .github/workflows/release-gpui.yml (the stage jobs),
  * .github/workflows/release-gpui-publish.yml (one call per stage),
  * publish-staged.mjs (create-or-amend), assemble.mjs, amend-existing.mjs.
@@ -45,6 +50,19 @@ export const PUBLISH_STAGE_NAMES = Object.freeze(Object.keys(PUBLISH_STAGES));
 
 /* assemble.mjs exits with this when the remote tag appeared under it; publish-staged.mjs then amends. */
 export const LOST_CREATION_RACE_EXIT_CODE = 75;
+
+/*
+ * The desktop downloads a release still lacks. Every desktop platform Ghostex
+ * ships counts, not only this run's scope: a redispatch for one failed
+ * platform has just that one in its plan.
+ */
+export function missingDesktopAssets({ assetNames, version }) {
+  const live = new Set(assetNames);
+  return PUBLISH_STAGE_NAMES.filter((stage) => stage !== 'android')
+    .flatMap((stage) => PUBLISH_STAGES[stage])
+    .flatMap((productId) => productDefinition(productId).artifacts(version))
+    .filter((name) => !live.has(name));
+}
 
 /* The stages that ship at least one product a plan expects. */
 export function stagesForPlan(plan) {
