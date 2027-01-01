@@ -78,6 +78,11 @@ async fn serve(from: u16, to: u16) {
             continue;
         }
         going.spawn(async move {
+            // What comes through carries a token, which goes only to a listener of this account
+            // (ghostex_paths::loopback_owner).
+            if ghostex_paths::loopback_owner::check_host_port("127.0.0.1", to).is_err() {
+                return;
+            }
             if let Ok(mut there) = TcpStream::connect((Ipv4Addr::LOCALHOST, to)).await {
                 let _ = tokio::io::copy_bidirectional(&mut here, &mut there).await;
             }
