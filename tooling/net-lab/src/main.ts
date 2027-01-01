@@ -17,7 +17,7 @@ const USAGE = `net-lab: how long the phone app waits on bad networks, measured w
   bun tooling/net-lab/src/main.ts run [--checkout <folder>] [--server <folder>] [--app <folder>] [--case 1,2,4a] [--runs 20] [--out <file.json>]
       Runs each case that many times and prints a table. --server: a folder with gxserver, ghostex, zmx and tailcat.
       --app: a phone app other than the checkout's own.
-      --sessions 400: a list as long as people's lists get; without it there are three.
+      --sessions 400: a list as long as people's lists get; without it there are three. --chats 20: so many of them have a chat to read.
       --capture: the time and length of every packet of each run, never what is in it, beside the phone's logs; keeps the files.
   bun tooling/net-lab/src/main.ts compare <before> <after> [--case …] [--runs 20] [--out <folder>]
       Two result files, or two checkouts, which then run in turns. A checkout is a folder, or <folder>=<server folder>,<phone app folder>.
@@ -38,6 +38,7 @@ const { values, positionals } = parseArgs({
     turns: { type: 'string', default: '200' },
     text: { type: 'string', default: '' },
     sessions: { type: 'string', default: '0' },
+    chats: { type: 'string', default: '0' },
     keep: { type: 'boolean', default: false },
     capture: { type: 'boolean', default: false },
     'chat-core': { type: 'string' },
@@ -113,6 +114,7 @@ async function measure({ checkout, server, app: ownApp }: Side, runs: number, ou
     turns: Number(values.turns),
     text: values.text,
     sessions: Number(values.sessions),
+    chats: Number(values.chats),
     keep: values.keep || values.capture,
     capture: values.capture,
   };

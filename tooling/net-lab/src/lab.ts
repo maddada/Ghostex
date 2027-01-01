@@ -18,6 +18,8 @@ export type Setup = {
   /** What the chats say: `docs` is another piece of a manual in every answer, which packs as real chats do; otherwise one text over and over. */
   text: string;
   sessions: number;
+  /** So many of them have a chat of their own. */
+  chats: number;
   keep: boolean;
   capture?: boolean;
 };
@@ -76,7 +78,7 @@ export class Lab {
     this.computer.allowKey(readFileSync(join(this.setup.folder, 'phone_key.pub'), 'utf8'));
     this.computer.startChats(['Oven schedule', 'Order list', 'Last winter'], this.setup.turns, this.setup.text);
     this.computer.ghostex('sleep', this.computer.sessions[2]!.sessionId);
-    if (this.setup.sessions > 0) await this.computer.addSleeping(this.setup.sessions);
+    if (this.setup.sessions > 0) await this.computer.addSleeping(this.setup.sessions, this.setup.chats);
     this.used = await this.usedOverEasyConnect(await this.pairedPhone('first-use'));
   }
 

@@ -273,8 +273,8 @@ export class Computer {
     }
   }
 
-  /** So many more sessions in the list, all asleep like the third one. */
-  async addSleeping(count: number): Promise<void> {
+  /** So many more sessions in the list, all asleep like the third one; the first `chats` of them have a chat of their own. */
+  async addSleeping(count: number, chats = 0): Promise<void> {
     await this.stopServer();
     this.do([
       'python3',
@@ -282,6 +282,7 @@ export class Computer {
       readFileSync(join(LAB, 'computer/more.py'), 'utf8'),
       this.sessions[2]!.sessionId,
       String(count),
+      String(chats),
     ]);
     await this.startServer();
   }
