@@ -804,6 +804,8 @@ fn suggestion_actions(
             // It waits with the others, so the card shows the next one.
             "queues": super::suggestion_queue::queues(state),
         },
+        // The same, but its row waits paused (`suggestion_queue::pause`).
+        "pause": super::suggestion_queue::pause(state, id),
         // Queue it with the user's words, beside it (`suggestion_queue::comment`).
         "comment": super::suggestion_queue::comment(state, note, key, title),
     })
@@ -903,6 +905,9 @@ pub(super) fn answer_suggestion(
     });
     if let Some(undo_ms) = params.get("undoMs").filter(|_| op == "do") {
         call["undoMs"] = undo_ms.clone();
+    }
+    if op == "do" && params.get("paused") == Some(&Value::Bool(true)) {
+        call["paused"] = json!(true);
     }
     let params = call;
     let id_lower = id.to_ascii_lowercase();

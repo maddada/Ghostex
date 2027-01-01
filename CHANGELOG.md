@@ -6,6 +6,7 @@
 - **Flow shows your projects in the sidebar's order,** also when they come from several computers.
 - **Calmer looks:** the shape behind an icon in the Spaces row is a square, and the choices of a question have no background until you point at them.
 - **Power User Flags** is now also the name of the fold in **Settings > Terminal**.
+- **Keep a suggestion for later.** The pause button on a suggestion in the Inbox, **Queue & Pause**, puts it at the end of the chat's queue, where it waits until you send it. **Handle it** still queues it to go out by itself, behind what already waits. On the computer and the phone.
 - **Swipe between the pictures in What's New.** Two fingers sideways on the trackpad over a picture go to the next or previous one, one picture per swipe. A sideways mouse wheel works too, and up and down still scrolls the page.
 - **A coordinator no longer says Finished while its workers are still running.** It tells you once, when everything is done.
 - **Messages wait reliably while an agent is signed out.** Right after a restart, one could still go to a signed-out agent in a Native chat.
