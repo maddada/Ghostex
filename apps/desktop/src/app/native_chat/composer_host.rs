@@ -97,6 +97,8 @@ impl Render for ComposerHost {
                         return composer_band.into_any_element();
                     }
                     let s = p.scale;
+                    // The chat box of a card that narrows is still wider than the pane (glide.rs).
+                    let over = chat.glide.box_over(chat.pane_width());
                     let bottom_fade = (!glass).then(|| {
                         div()
                             .absolute()
@@ -133,7 +135,7 @@ impl Render for ComposerHost {
                         .child(
                             div()
                                 .relative()
-                                .w_full()
+                                .mx(px(-over))
                                 .min_h_0()
                                 .flex()
                                 .flex_col()

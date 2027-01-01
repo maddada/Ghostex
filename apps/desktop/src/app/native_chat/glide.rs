@@ -13,8 +13,8 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Window, point, px,
+    AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, Window, point, px,
 };
 
 use super::appearance::ChatAppearance;
@@ -186,6 +186,7 @@ fn moved(what: What, child: AnyElement) -> AnyElement {
     Moved {
         what,
         opacity: 1.0,
+        mask: None,
         child,
     }
     .into_any_element()
@@ -343,6 +344,12 @@ impl Glide {
         self.chat_box.get().map(|chat_box| chat_box.shown)
     }
 
+    /// How far the chat box's column reaches over each side of a pane this wide.
+    pub(super) fn box_over(&self, pane: f32) -> f32 {
+        self.box_width()
+            .map_or(0.0, |width| ((width - pane) * 0.5).max(0.0))
+    }
+
     fn box_moves(&self) -> bool {
         let chat_box = self.chat_box.get();
         chat_box.is_some_and(|chat_box| (chat_box.shown - chat_box.to).abs() > AT_REST)
@@ -350,7 +357,7 @@ impl Glide {
 
     /// Whether anything is drawn over the pane's sides, whose card ends it.
     pub(super) fn reaches_over(&self, pane: f32) -> bool {
-        self.reach().is_some() || self.box_width().is_some_and(|width| width > pane)
+        self.reach().is_some() || self.box_over(pane) > 0.0
     }
 
     /// Beside Classic's sidebar, a chat box as wide as the transcript glides with the rows, as far as
@@ -414,17 +421,21 @@ impl Run {
         (x, y)
     }
 
-    /// The same for a part of a row that is drawn `shift` from its place, and how visible it is.
+    /// The same for a part of a row that is drawn `shift` from its place, how visible it is, and how
+    /// much of its height shows when that is not all.
+    ///
+    /// CDXC:Islands 2027-01-02 WHY:
+    /// With Share the window a paragraph gets many more lines at once, while what stands below it is still on its way down, and the two were drawn over each other. So in Flow it unfolds, from the height it had.
     fn part_offset(
         &mut self,
         part: Part,
         words: bool,
         bounds: Bounds<Pixels>,
         shift: f32,
-    ) -> (f32, f32) {
+    ) -> (f32, f32, Option<f32>) {
         let Some((old, old_height)) = self.old_parts.get(&part).copied() else {
             self.shown_parts.insert(part, bounds.top().as_f32());
-            return (0.0, 1.0);
+            return (0.0, 1.0, None);
         };
         let (natural, height) = (bounds.top().as_f32() - shift, bounds.size.height.as_f32());
         let known = self.part_ways.get(&part).copied().filter(|_| !self.fresh);
@@ -436,9 +447,12 @@ impl Run {
             true => FADES_FROM + (1.0 - FADES_FROM) * smooth(self.done),
             false => 1.0,
         };
-        let y = way * (1.0 - self.done);
+        let still = 1.0 - self.done;
+        let y = way * still;
         self.shown_parts.insert(part, natural + y);
-        (y - shift, opacity)
+        let folded = (height - old_height) * still;
+        let shows = (self.nth > 0 && folded > 0.5).then_some(height - folded);
+        (y - shift, opacity, shows)
     }
 }
 
@@ -751,6 +765,8 @@ enum What {
 struct Moved {
     what: What,
     opacity: f32,
+    /// What of it shows, when that is not all.
+    mask: Option<ContentMask<Pixels>>,
     child: AnyElement,
 }
 
@@ -786,8 +802,9 @@ impl Moved {
         })
     }
 
-    /// How far it is moved in this frame, and how visible it is.
-    fn way(&self, bounds: Bounds<Pixels>) -> (f32, f32, f32) {
+    /// How far it is moved in this frame, how visible it is, and how much of its height shows when
+    /// that is not all.
+    fn way(&self, bounds: Bounds<Pixels>) -> (f32, f32, f32, Option<f32>) {
         match &self.what {
             What::Row {
                 glide,
@@ -797,23 +814,26 @@ impl Moved {
                 .run
                 .borrow_mut()
                 .as_mut()
-                .map_or((0.0, 0.0, 1.0), |run| {
+                .map_or((0.0, 0.0, 1.0, None), |run| {
                     let card_left = glide.card.get().map_or(0.0, |card| card.left);
                     let (x, y) = run.row_offset(*index, *at_right, card_left, bounds);
-                    (x, y, 1.0)
+                    (x, y, 1.0, None)
                 }),
-            What::ChatBox(glide) => glide.run.borrow().as_ref().map_or((0.0, 0.0, 1.0), |run| {
-                let room = ((bounds.size.width.as_f32() - run.width) * 0.5).max(0.0);
-                (run.shown_x.clamp(-room, room), 0.0, 1.0)
-            }),
+            What::ChatBox(glide) => {
+                let run = glide.run.borrow();
+                run.as_ref().map_or((0.0, 0.0, 1.0, None), |run| {
+                    let room = ((bounds.size.width.as_f32() - run.width) * 0.5).max(0.0);
+                    (run.shown_x.clamp(-room, room), 0.0, 1.0, None)
+                })
+            }
             What::Block { .. } | What::Named(_) => PLACING.with_borrow(|placing| {
                 let Some(placing) = placing else {
-                    return (0.0, 0.0, 1.0);
+                    return (0.0, 0.0, 1.0, None);
                 };
                 let (part, words) = match &self.what {
                     What::Block { index, words } => ((placing.text, *index), *words),
                     What::Named(name) => ((*name, usize::MAX), false),
-                    _ => return (0.0, 0.0, 1.0),
+                    _ => return (0.0, 0.0, 1.0, None),
                 };
                 let top = bounds.top().as_f32();
                 let mark = Mark {
@@ -828,9 +848,9 @@ impl Moved {
                 }
                 marks.insert(part, mark);
                 let mut run = placing.glide.run.borrow_mut();
-                run.as_mut().map_or((0.0, 0.0, 1.0), |run| {
-                    let (y, opacity) = run.part_offset(part, words, bounds, placing.shift);
-                    (0.0, y, if placing.fades { 1.0 } else { opacity })
+                run.as_mut().map_or((0.0, 0.0, 1.0, None), |run| {
+                    let (y, opacity, shows) = run.part_offset(part, words, bounds, placing.shift);
+                    (0.0, y, if placing.fades { 1.0 } else { opacity }, shows)
                 })
             }),
         }
@@ -881,18 +901,28 @@ impl Element for Moved {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (x, y, opacity) = self.way(bounds);
+        let (x, y, opacity, shows) = self.way(bounds);
         self.opacity = opacity;
         // Whole pixels, so letters stay as sharp as at rest.
         let scale = window.scale_factor();
         let snap = |v: f32| (v * scale).round() / scale;
         let (x, y) = (snap(x), snap(y));
+        // Only its height: what hangs over at its sides stays.
+        self.mask = shows.map(|height| {
+            let whole = window.content_mask().bounds;
+            ContentMask {
+                bounds: Bounds::from_corners(
+                    point(whole.left(), whole.top()),
+                    point(whole.right(), bounds.top() + px(y + snap(height))),
+                ),
+            }
+        });
         let outer = self
             .enter_row(bounds.top().as_f32() + y, y)
             .or_else(|| self.enter_part(y, opacity).map(Some));
         window.with_element_opacity(Some(opacity), |window| {
             window.with_element_offset(point(px(x), px(y)), |window| {
-                self.child.prepaint(window, cx)
+                window.with_content_mask(self.mask, |window| self.child.prepaint(window, cx))
             })
         });
         if let Some(outer) = outer {
@@ -910,6 +940,8 @@ impl Element for Moved {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_element_opacity(Some(self.opacity), |window| self.child.paint(window, cx));
+        window.with_element_opacity(Some(self.opacity), |window| {
+            window.with_content_mask(self.mask, |window| self.child.paint(window, cx))
+        });
     }
 }

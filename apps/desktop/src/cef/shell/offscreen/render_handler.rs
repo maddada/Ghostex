@@ -49,6 +49,18 @@ pub struct OffscreenDrag {
     pub operation: DragOperationsMask,
 }
 
+/// How long after a page was told a new size its pictures of the old size may be squeezed ones.
+const SQUEEZED_FOR: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// See `OffscreenView::takes_cpu_paint`.
+#[derive(Default)]
+struct CpuPaint {
+    size: (i32, i32),
+    left_out: bool,
+    /// When Chromium was told another size last.
+    resized: Option<std::time::Instant>,
+}
+
 /// One windowless page's shared state. See the module comment.
 pub struct OffscreenView {
     geometry: Mutex<ViewGeometry>,
@@ -64,6 +76,8 @@ pub struct OffscreenView {
     display: Mutex<Option<HostDisplay>>,
     /// The size in device pixels Chromium was last told and has not painted yet (`place`).
     unpainted: Mutex<Option<(i32, i32)>>,
+    /// The last picture taken from CPU memory (`takes_cpu_paint`).
+    cpu_paint: Mutex<CpuPaint>,
     /// The page was made to hand over GPU frames (`accelerated_paint`).
     gpu_frames: AtomicBool,
     /// The page has a transparent background (`background_color == 0`), so translucent pixels need
@@ -139,6 +153,7 @@ impl OffscreenView {
             rate: PageFrameRate::new(driven),
             display: Mutex::new(None),
             unpainted: Mutex::new(None),
+            cpu_paint: Mutex::new(CpuPaint::default()),
             gpu_frames: AtomicBool::new(false),
             transparent: AtomicBool::new(false),
         })
@@ -242,12 +257,40 @@ impl OffscreenView {
             cef::ImplBrowserHost::notify_screen_info_changed(&host);
         }
         if resized || rescaled {
+            self.cpu_paint
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .resized = Some(std::time::Instant::now());
             cef::ImplBrowserHost::was_resized(&host);
             self.rate.note_load_activity(browser);
         } else if other_monitor {
             cef::ImplBrowserHost::invalidate(&host, PaintElementType::VIEW);
         }
         true
+    }
+
+    /// Whether to draw a picture Chromium painted into CPU memory, and whether all of it is new
+    /// because some before it were left out.
+    ///
+    /// CDXC:Browser 2027-01-02 WHY:
+    /// While a page changes its size, Chromium also paints pictures as large as the page was, with the page at its new size squeezed between black bars. One in GPU memory says where the page is in it (`PageInPicture`), one in CPU memory does not, and as a pane of Flow filled the window the page shrank for single frames. So until a picture of another size comes, those of the old size are left out, for `SQUEEZED_FOR` at most.
+    fn takes_cpu_paint(&self, width: i32, height: i32) -> Option<bool> {
+        let waits = self
+            .unpainted
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .is_some();
+        let mut last = self
+            .cpu_paint
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let just_resized = last.resized.is_some_and(|at| at.elapsed() < SQUEEZED_FOR);
+        if waits && just_resized && last.size == (width, height) {
+            last.left_out = true;
+            return None;
+        }
+        last.size = (width, height);
+        Some(std::mem::take(&mut last.left_out))
     }
 
     /// Chromium painted a frame of `width` by `height` device pixels.
@@ -547,6 +590,14 @@ wrap_render_handler! {
             }
             self.view.rate.note_cef_paint(false);
             self.view.note_painted(&type_, width, height);
+            let mut dirty_rects = dirty_rects;
+            if type_ == PaintElementType::VIEW {
+                match self.view.takes_cpu_paint(width, height) {
+                    Some(true) => dirty_rects = None,
+                    Some(false) => {}
+                    None => return,
+                }
+            }
             self.view
                 .frames
                 .push_cpu_paint(type_, dirty_rects, source, width as u32, height as u32);

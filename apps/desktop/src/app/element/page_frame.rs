@@ -297,9 +297,9 @@ impl PageFrame {
         self.in_middle = true;
     }
 
-    /// Until a picture of the element's own size comes, those for a slightly older one are drawn as
-    /// wide as the element is: with an island that goes to another width, a page's pictures come a
-    /// step or two late, and a dark strip ran along its edge.
+    /// Until a picture of the element's own size comes, one for a slightly smaller element goes on at
+    /// its right and lower edge with the colors it has there: with an island that goes to another
+    /// width, a page's pictures come a step or two late, and a dark strip ran along its edge.
     pub(crate) fn follow_width(&mut self) {
         self.follows_width = true;
     }
@@ -890,8 +890,30 @@ fn page_refresh_interval(window: &Window, cx: &App) -> Option<std::time::Duratio
     interval
 }
 
-/// The widest a late picture is drawn (`PageFrame::follow_width`), as a share of its own width.
-const MOST_STRETCHED: f32 = 1.25;
+/// Where a stretch of the element shows a picture along one axis: what of it, and the whole
+/// picture's place.
+struct Stretch {
+    shows: (Pixels, Pixels),
+    picture: (Pixels, Pixels),
+}
+
+/// A picture `long` at its own size from `start` in an element with `room`, and what is left of the
+/// room behind it: the picture's last row of `pixels`, widened until half of it fills that.
+fn stretches(start: Pixels, long: Pixels, room: Pixels, pixels: u32) -> Vec<Stretch> {
+    let mut stretches = vec![Stretch {
+        shows: (start, long.min(room)),
+        picture: (start, long),
+    }];
+    let left = room - long;
+    if left > px(0.0) {
+        let widened = left * (2.0 * pixels as f32);
+        stretches.push(Stretch {
+            shows: (start + long, left),
+            picture: (start + room - widened, widened),
+        });
+    }
+    stretches
+}
 
 fn paint_picture(
     frame: &SharedPageFrame,
@@ -918,40 +940,54 @@ fn paint_picture(
     } else if !state.matched {
         return;
     }
-    let late = state.follows_width
-        && (frame_size.height - bounds.size.height).abs() < px(1.0)
-        && (1.0 / MOST_STRETCHED..=MOST_STRETCHED)
-            .contains(&(bounds.size.width / frame_size.width));
-    let (draw_bounds, corners) = if close || late {
-        (bounds, corner_radii)
+    let late = state.follows_width && !state.in_middle;
+    let draws = if close {
+        vec![(bounds, bounds, corner_radii)]
+    } else if late {
+        let (at, room) = (bounds.origin, bounds.size);
+        let across = stretches(at.x, frame_size.width, room.width, width);
+        let down = stretches(at.y, frame_size.height, room.height, height);
+        let part =
+            |x: (Pixels, Pixels), y: (Pixels, Pixels)| Bounds::new(point(x.0, y.0), size(x.1, y.1));
+        down.iter()
+            .flat_map(|y| {
+                across.iter().map(move |x| {
+                    let (shows, picture) = (part(x.shows, y.shows), part(x.picture, y.picture));
+                    (shows, picture, Corners::default())
+                })
+            })
+            .collect()
     } else {
         let mut origin = bounds.origin;
         if state.in_middle {
             origin.x += (bounds.size.width - frame_size.width) / 2.0;
         }
-        (Bounds::new(origin, frame_size), Corners::default())
+        let place = Bounds::new(origin, frame_size);
+        vec![(bounds, place, Corners::default())]
     };
     let Some(picture) = state.picture.as_ref() else {
         return;
     };
-    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-        let painted = match picture {
-            Picture::Texture { texture, .. } => {
-                window.paint_dynamic_texture_with_corners(draw_bounds, *texture, corners)
+    for (shows, place, corners) in draws {
+        window.with_content_mask(Some(gpui::ContentMask { bounds: shows }), |window| {
+            let painted = match picture {
+                Picture::Texture { texture, .. } => {
+                    window.paint_dynamic_texture_with_corners(place, *texture, corners)
+                }
+                #[cfg(target_os = "linux")]
+                Picture::WgpuTexture { texture, .. } => {
+                    texture.paint_with_corners(window, place, corners)
+                }
+                Picture::Image { image, .. } => {
+                    window.paint_image(place, place, corners, image.clone(), 0, false)
+                }
+                Picture::Gpu(gpu) => gpu.paint(window, place, corners),
+            };
+            if let Err(error) = painted {
+                log::debug!("windowless page: frame not drawn: {error:#}");
             }
-            #[cfg(target_os = "linux")]
-            Picture::WgpuTexture { texture, .. } => {
-                texture.paint_with_corners(window, draw_bounds, corners)
-            }
-            Picture::Image { image, .. } => {
-                window.paint_image(draw_bounds, draw_bounds, corners, image.clone(), 0, false)
-            }
-            Picture::Gpu(gpu) => gpu.paint(window, draw_bounds, corners),
-        };
-        if let Err(error) = painted {
-            log::debug!("windowless page: frame not drawn: {error:#}");
-        }
-    });
+        });
+    }
 }
 
 /// How many of the page's DIPs one point of the window is: a web page does not grow with the app's
