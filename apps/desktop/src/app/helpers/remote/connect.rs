@@ -758,6 +758,12 @@ fn gpui_remote_sign_in(
         (GitHub #360: gxserver answered and the machine read connected, and every new session
         failed because `bin/zmx` was a dangling link).
         */
+        if let Some(progress_tx) = progress_tx.as_ref() {
+            let _ = progress_tx.unbounded_send(GpuiRemoteGxserverConnectProgress {
+                state: GpuiRemoteGxserverConnectState::Connecting,
+                installs: true,
+            });
+        }
         match gpui_install_bundled_remote_gxserver_and_read_token(
             &config,
             &execution_target,

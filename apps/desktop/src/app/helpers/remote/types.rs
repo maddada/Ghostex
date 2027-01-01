@@ -405,6 +405,8 @@ pub(crate) struct GpuiRemoteGxserverConnectResult {
 
 pub(crate) struct GpuiRemoteGxserverConnectProgress {
     pub(crate) state: GpuiRemoteGxserverConnectState,
+    /// Whether the attempt now installs or updates gxserver there.
+    pub(crate) installs: bool,
 }
 
 impl GpuiRemoteGxserverConnectResult {

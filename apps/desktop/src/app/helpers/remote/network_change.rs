@@ -54,8 +54,7 @@ impl NetworkWatch {
             self.had_none = true;
             return None;
         };
-        let first = self.way_out.is_none();
-        let moved = !first && (self.had_none || self.way_out != Some(way_out));
+        let moved = self.had_none || self.way_out.is_some_and(|before| before != way_out);
         self.way_out = Some(way_out);
         self.had_none = false;
         if slept {
@@ -100,6 +99,13 @@ mod tests {
         assert_eq!(look(8, 8, cafe), Some(NetworkChange::AnotherNetwork));
         assert_eq!(look(10, 3610, cafe), Some(NetworkChange::Slept));
         assert_eq!(look(12, 3612, cafe), None);
+        // An app that was started before there was a network.
+        let mut early = NetworkWatch::default();
+        assert_eq!(early.look_at(every, at(0), says(0), None), None);
+        assert_eq!(
+            early.look_at(every, at(2), says(2), home),
+            Some(NetworkChange::AnotherNetwork)
+        );
         // Windows: the watch ran on.
         assert_eq!(look(3612, 7212, cafe), Some(NetworkChange::Slept));
     }

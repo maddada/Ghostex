@@ -651,9 +651,6 @@ impl MeshWays {
     }
 }
 
-/// A round trip and Tailscale's own handshake, also over one of its relays.
-const TAILSCALE_ALONE: Duration = Duration::from_millis(500);
-
 impl Ways for MeshWays {
     fn tailscale(&self, to: To, recorded: SocketAddr) -> Option<SocketAddr> {
         let door = self.door_of(to).map(|(_, door)| door);
@@ -667,14 +664,6 @@ impl Ways for MeshWays {
     }
     fn door(&self, to: To) -> Option<(TcpStream, Duration)> {
         dial(self.end(to)?, self.round)
-    }
-    /// The round each minute is what brings the calls back to Tailscale, also to a slow one.
-    fn head_start(&self) -> Duration {
-        if self.round {
-            Duration::from_secs(3)
-        } else {
-            TAILSCALE_ALONE
-        }
     }
     fn door_first(&self, to: To) -> bool {
         !self.round && self.door_of(to).is_some_and(|(id, _)| lately(id))
