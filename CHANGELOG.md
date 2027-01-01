@@ -16,6 +16,10 @@
 - **Catch up always goes on to the next item below the one you handled,** and no longer jumps back up the list.
 - **Queue a message you just sent.** While the agent works, a clock stands beside Unsend: press it and the message waits in the queue until the agent or coordinator has finished its reply, then goes by itself. On the computer Tab does the same while the chat box is empty. On the phone too.
 - **A queued message has its buttons in its popup too.** Click a queued message: **Edit**, **Pause** and **Send now** are at the bottom right, and **Delete** at the bottom left.
+- **Coordinators and their workers use fewer tokens with Claude.** They compact at about 250K, keep long command output in a file instead of reading all of it, and wait for a long build in one step instead of checking again and again. Your other chats compact as before. A size you saved in **Compact chats above** still decides when a coordinator compacts during a quiet moment.
+- **Fewer interruptions for a coordinator.** Workers that finish around the same time reach it in one message. Questions and blocked workers still come through on their own.
+- **A lighter model for routine work.** When you allow it, a coordinator can start a routine worker on a lighter model or effort. Your saved default stays.
+- **No suggested next message in worker chats,** where nobody reads it. Your own chats and coordinators keep it when **Suggested prompts** is on.
 
 ## 15.1.0 - 2026-12-31
 

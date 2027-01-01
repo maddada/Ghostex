@@ -30,7 +30,11 @@ const COMPACT_BEFORE_SENDING_ABOVE_SETTING: &str = "compactBeforeSendingAbove";
 
 /// CDXC:AgentProviders 2026-12-31 DECISION:
 /// The token usage review chose about 250K for Claude coordinators, workers and standing roles, while ordinary chats keep their existing compaction behaviour.
-pub(crate) const MANAGED_COMPACT_WINDOW: u64 = 250_000;
+const MANAGED_COMPACT_TOKENS: u64 = 250_000;
+/// What Claude Code keeps free below its automatic window: it compacts this far before the window is full (`/context` calls it the autocompact buffer; 400K compacts at 367K).
+const CLAUDE_AUTO_COMPACT_BUFFER: u64 = 33_000;
+/// The window that makes Claude compact at [`MANAGED_COMPACT_TOKENS`] during a turn.
+pub(crate) const MANAGED_COMPACT_WINDOW: u64 = MANAGED_COMPACT_TOKENS + CLAUDE_AUTO_COMPACT_BUFFER;
 
 /// The idle point for a Claude coordinator, lead or standing role. An explicitly saved Claude or
 /// shared size still sets the idle point. Claude's automatic window during a turn is separate.
@@ -39,7 +43,7 @@ pub(crate) fn managed_idle_min_tokens(settings: Option<&Value>) -> u64 {
         .or_else(|| {
             super::idle_compaction::own_min_tokens(settings, IDLE_COMPACT_MIN_TOKENS_SETTING)
         })
-        .unwrap_or(MANAGED_COMPACT_WINDOW)
+        .unwrap_or(MANAGED_COMPACT_TOKENS)
         .max(CLAUDE_MIN_TOKENS_FLOOR)
 }
 
