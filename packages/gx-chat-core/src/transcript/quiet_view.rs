@@ -1081,17 +1081,9 @@ struct Answering {
     wake: bool,
     /// The user's newest message has no reply yet.
     owed: bool,
-    /// The agent wrote to the user since, in words without work around them ("Started: the lake
-    /// page."), which end no turn's row.
-    wrote: bool,
 }
 
 impl Answering {
-    /// Whether the work that begins now is on the user's message.
-    fn works_for_the_user(&self) -> bool {
-        self.owed && !self.wrote
-    }
-
     fn older_compaction(&self, message: &Value) -> bool {
         is_compaction(message) && self.newest_compaction.as_deref() != message["id"].as_str()
     }
@@ -1111,12 +1103,7 @@ impl Answering {
         }
         if row["role"] == "user" {
             self.wake = is_internal_coordinator_wake(row, inputs);
-            let asks = !self.wake && suppressed.is_null() && awaits_a_reply(row);
-            self.owed |= asks;
-            self.wrote &= !asks;
-        } else if row["role"] == "assistant" && !is_bare_ack(row) {
-            self.wrote |= row["text"].as_str().is_some_and(|text| !text.is_empty())
-                && !row["id"].as_str().is_some_and(is_placed);
+            self.owed |= !self.wake && suppressed.is_null() && awaits_a_reply(row);
         }
     }
 
@@ -1688,7 +1675,7 @@ fn stretches<'a>(
             .as_mut()
             .map(|open| std::mem::take(&mut open.counts))
             .unwrap_or_default();
-        let owed = answering.works_for_the_user();
+        let owed = answering.owed;
         let placed = match place(item, &mut counts, inputs, &mut answering) {
             Place::Stays(turns) if turns.is_empty() && open.is_none() => Place::Reads,
             Place::Stays(turns) if newest_bubble == Some(at) => {

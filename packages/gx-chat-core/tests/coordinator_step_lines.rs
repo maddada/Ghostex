@@ -359,7 +359,13 @@ fn the_coordinators_own_work_is_one_line_past_every_bubble() {
         ],
         "{lines:?}"
     );
-    assert_eq!(lines, ["Coordinator\u{2019}s own work"]);
+    // The answer to what the user wrote keeps its time; everything after it is one line.
+    assert_eq!(lines.len(), 2, "FAILED {lines:?}");
+    assert!(lines[0].starts_with("Worked for"), "FAILED {lines:?}");
+    assert_eq!(
+        lines[1], "Coordinator\u{2019}s own work",
+        "FAILED {lines:?}"
+    );
     // The phone's app doesn't know bubbles yet: a line ends at each update, as before.
     let (_, lines) = quiet(rows, &news);
     assert!(lines.len() > 1, "{lines:?}");
