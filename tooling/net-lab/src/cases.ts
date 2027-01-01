@@ -1,9 +1,9 @@
 /** The cases: what happens to the phone, and which moments count. Times are in milliseconds from the case's own start. */
-import type { Session } from './computer.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
+import type { Session } from './computer';
 import { SECOND_KEY_DUE, TAILSCALE_FOLLOWS_MS, type Lab, type Route } from './lab';
 import type { Phone } from './phone';
 
