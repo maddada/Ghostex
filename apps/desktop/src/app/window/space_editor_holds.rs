@@ -1022,11 +1022,12 @@ fn paused_line(accounts: &HeldList<ShownAccount>) -> Option<String> {
 
 /// The same for the connectors, where picking none means none.
 fn connectors_note(apps: &[ShownApp], only: bool) -> String {
-    let off: Vec<&str> = apps
-        .iter()
-        .filter(|app| !app.on)
-        .map(|app| app.name.as_str())
-        .collect();
+    // With its label: of two Slacks only one may be off.
+    let named = |app: &ShownApp| match app.label.as_str() {
+        "" => app.name.clone(),
+        label => format!("{} · {label}", app.name),
+    };
+    let off: Vec<String> = apps.iter().filter(|app| !app.on).map(named).collect();
     if only {
         return tr(match off.len() == apps.len() {
             true => "None picked, so chats get none of them",
