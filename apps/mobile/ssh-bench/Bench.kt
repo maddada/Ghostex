@@ -38,6 +38,8 @@ fun main(args: Array<String>) {
   val roundTrip = args[5].toDouble()
   val runs = args[6].toInt()
   val key = File(keyFile).readText()
+  // It goes into format strings below, and a network with losses has a % in its name.
+  val name = args[7].replace("%", "%%")
   fun one() = dial(host, port.toInt(), user, key, serverPort.toInt())
   // The first loads classes and compiles them; it is shown on its own, not counted.
   val first = one()
@@ -52,14 +54,14 @@ fun main(args: Array<String>) {
   }.filterNotNull()
   fun line(what: String, times: List<Double>) {
     val sorted = times.sorted()
-    if (sorted.isEmpty()) return println("MEASURE $VERSION ${args[7]} $what: no run succeeded")
+    if (sorted.isEmpty()) return println("MEASURE $VERSION ${args[7]} $what: no run succeeded, $failed failed")
     val median = sorted[sorted.size / 2]
     val slow = sorted[minOf(sorted.size - 1, (sorted.size * 0.95).toInt())]
     val trips = if (roundTrip > 0) " (%.1f round trips)".format(median / roundTrip) else ""
-    println("MEASURE $VERSION ${args[7]} $what: median %.0f ms%s, slowest 5%% %.0f ms, %d runs, %d failed".format(median, trips, slow, sorted.size, failed))
+    println("MEASURE $VERSION $name $what: median %.0f ms%s, slowest 5%% %.0f ms, %d runs, %d failed".format(median, trips, slow, sorted.size, failed))
   }
   line("connected", all.map { it.first })
   line("first byte", all.map { it.second })
-  println("MEASURE $VERSION ${args[7]} first run of the process: %.0f ms".format(first.second))
+  println("MEASURE $VERSION $name first run of the process: %.0f ms".format(first.second))
   System.exit(0)
 }

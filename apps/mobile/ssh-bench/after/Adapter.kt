@@ -2,7 +2,7 @@ package expo.modules.ghostexnative
 
 import android.content.Context
 
-internal const val VERSION = "15.2"
+internal const val VERSION = "after "
 
 internal fun newConnection(id: String, config: SshConfigRecord) =
   GhostexSshConnection(Context(), id, config, { _, _, _ -> }) { _, _ -> }

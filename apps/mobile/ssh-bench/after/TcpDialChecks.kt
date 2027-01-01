@@ -66,7 +66,8 @@ private class Computers(private val fate: (InetAddress, Long) -> Fate) {
 private val pc = InetAddress.getByName("100.64.0.1")
 private val other = InetAddress.getByName("100.64.0.2")
 
-private fun took(ms: Long, wanted: LongRange) = check(ms in wanted) { "took $ms ms, wanted $wanted" }
+/** The dial reads its clock in whole milliseconds, so a wait can end up to one of them early. */
+private fun took(ms: Long, wanted: LongRange) = check(ms in wanted.first - 1..wanted.last) { "took $ms ms, wanted $wanted" }
 
 internal fun tcpDialChecks(case: (String, () -> Unit) -> Unit) {
   case("a computer that hears nothing for 1.7 s is reached with the next request") {

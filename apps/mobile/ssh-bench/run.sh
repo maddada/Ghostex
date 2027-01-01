@@ -5,7 +5,7 @@
 #
 # It runs in user and network namespaces of its own and changes nothing on the computer: sshd runs as you, on addresses
 # only the bench sees, with keys made for this run. A sign-in with the right password needs root, so it is not checked.
-# Usage: ./run.sh <earlier phone commit> [runs]
+# Usage: ./run.sh <earlier phone commit> [runs]      SSH_BENCH_ONLY="checks waits" runs only those parts.
 # Needs: a JDK (17 or newer), kotlinc (or KOTLINC=<command>), openssh-server, iproute2, util-linux, python3.
 set -euo pipefail
 
@@ -53,7 +53,7 @@ compile before "$out"/before/src/*.kt
 [ -z "${SSH_BENCH_COMPILE_ONLY:-}" ] || exit 0
 echo "== running"
 running=()
-for part in checks wifi-20ms mobile-100ms far-300ms lossy-100ms-5% waits; do
+for part in ${SSH_BENCH_ONLY:-checks wifi-20ms mobile-100ms far-300ms lossy-100ms-5% waits}; do
   SSH_BENCH_PART="$part" unshare --user --net --map-current-user --keep-caps "$0" "$@" > "$out/$part.txt" 2>&1 &
   running+=("$!:$part")
 done
