@@ -375,7 +375,12 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     },
     CoordinatorRelease {
         version: "2.61",
-        instructions: "2981143b673e5014",
+        instructions: "e9bc9ca65363baa4",
+        changes: "- **A Live page with one question of 2-4 short choices reaches the user as a buttons card** with a link to its pictures. `ghostex show` does that by itself and says so, so never ask it again. The answer comes back as it does from any card.",
+    },
+    CoordinatorRelease {
+        version: "2.62",
+        instructions: "701415d21351b2f8",
         changes: "- **Asked for an update:** when the user asks how it is going, run `ghostex coordinator progress`: it makes a Live page from your work items and puts it in the Inbox. Answer in the chat right after it: where things stand in at most four short lines, and that the page is there. Stop answering such a question with only `ok`, and don't start a thread for that page.\n- **One place at a time:** finished work and answers that ask nothing are a line in your chat and stand under Recent; a page, a pull request or a question stands only in the Inbox until the user dealt with it. Stop telling the user in the chat what waits in the Inbox.",
     },
 ];

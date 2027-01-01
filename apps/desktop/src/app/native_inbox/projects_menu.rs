@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use ghostex_gx_core::{InboxList, InboxProject, MachineId, ProjectKey};
+use ghostex_gx_core::{InboxList, InboxProject, MachineId, PROJECT_PICKER_PLACEHOLDER, ProjectKey};
 use ghostex_i18n::{tr, tr_args};
 use gpui::Context;
 use serde_json::{Map, Value, json};
@@ -97,6 +97,34 @@ fn menu_rows(list: &InboxList, standing: &Standing<'_>) -> Vec<Value> {
     rows
 }
 
+/// Says after two projects of one name on one computer which folder each is.
+pub(super) fn note_same_names(rows: &mut [Value], list: &InboxList, app: &GhostexGpuiApp) {
+    let named: Vec<(MachineId, String, String)> = (list.projects.iter())
+        .map(|project| {
+            let name = match &project.computer {
+                Some(computer) => format!("{} {computer}", project.name),
+                None => project.name.clone(),
+            };
+            (project.machine.clone(), project.project_id.clone(), name)
+        })
+        .collect();
+    let notes = app.gx_store_same_name_notes(&named);
+    let noted: BTreeMap<String, String> = (list.projects.iter().zip(notes))
+        .filter_map(|(project, note)| Some((project.key(), masked_string(note?))))
+        .collect();
+    let write = |row: &mut Value| {
+        if let Some(note) = row["id"].as_str().and_then(|id| noted.get(id)) {
+            row["detail"] = json!(note);
+        }
+    };
+    for row in rows {
+        if let Some(folded) = row.get_mut("folded").and_then(Value::as_array_mut) {
+            folded.iter_mut().for_each(write);
+        }
+        write(row);
+    }
+}
+
 fn project_row(project: &InboxProject) -> Value {
     let mut row = json!({
         "id": project.key(),
@@ -139,6 +167,7 @@ fn tools(ticked: usize, all: usize) -> Value {
     };
     json!({
         "id": "tools",
+        "search": { "placeholder": PROJECT_PICKER_PLACEHOLDER, "startsFirst": true },
         "noLetters": true,
         "tools": [
             button("Select all", "checks", "all", ticked < all),
@@ -184,21 +213,27 @@ impl GhostexGpuiApp {
     fn redraw_inbox_projects_menu(&mut self, toggle_muted: bool) {
         let list = self.gx_store.inbox.list();
         let known = self.gx_store.inbox.projects_when_opened();
-        let Some(panel) = (self.native_sidebar.menu.as_mut())
+        let Some(panel) = (self.native_sidebar.menu.as_ref())
             .filter(|menu| menu.opened_by(PROJECTS_MENU))
-            .and_then(|menu| menu.panels.first_mut())
+            .and_then(|menu| menu.panels.first())
         else {
             return;
         };
-        let was_open = panel.items.iter().any(|item| item["fold"] == true);
-        let rows = menu_rows(
+        let was_open = panel.all_items().iter().any(|item| item["fold"] == true);
+        let mut rows = menu_rows(
             &list,
             &Standing {
                 muted_open: was_open != toggle_muted,
                 known,
             },
         );
-        if rows != panel.items {
+        note_same_names(&mut rows, &list, self);
+        let Some(panel) =
+            (self.native_sidebar.menu.as_mut()).and_then(|menu| menu.panels.first_mut())
+        else {
+            return;
+        };
+        if rows != panel.all_items() {
             panel.replace_items_in_place(rows);
         }
         // At the end of a long menu the muted ones unfold below its edge: as many as fit come into

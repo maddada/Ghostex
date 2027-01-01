@@ -316,6 +316,11 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     if keep_local {
         params["keepLocal"] = Value::Bool(true);
     }
+    // A page with one question goes out as a buttons card (server/src/visual_pages/one_question.rs).
+    // Only a `ghostex` that can say so asks for it.
+    if !shipped_page {
+        params["oneQuestionCard"] = Value::Bool(true);
+    }
     // A file on another computer is published here, in the chat of the session that runs this.
     let target = match &computer {
         Some(_) => resolve_local_gxserver_target()?,
@@ -339,6 +344,10 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         .filter(|title| !title.is_empty())
         .unwrap_or(title.as_str());
     let url = format!("{}{page_path}", target.base_url.trim_end_matches('/'));
+    if let Some(card) = result.get("questionCard") {
+        print_question_card(card, id, title, &url, parsed.flags.truthy("json"));
+        return Ok(());
+    }
     // A Windows path read on another computer (`--computer`) splits on either slash.
     let identity = if computer.is_some() {
         crate::visual_pages::with_forward_slashes_if_windows_path(&path)
@@ -502,6 +511,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
                 "Published \"{title}\".\n{hint}Put the ```visual block printed on stdout in your reply where the page should appear (the chat shows it as a Live page card that opens where the reader's Open Live pages in setting says, a floating window over the chat by default)."
             );
         }
+        if let Some(why) = result.get("staysPage").and_then(Value::as_str) {
+            eprintln!("It asks one question, which normally goes out as a card with buttons; this one stays a page: {why}.");
+        }
         if let Some(tags) = assigned_tags.as_deref() {
             eprintln!("Auto-assigned question tags: {}.", tags.join(", "));
         }
@@ -589,6 +601,40 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         }
     }
     Ok(())
+}
+
+/// What the agent is told when its page's one question went out as a buttons card. Nothing goes to
+/// stdout but the JSON it asked for: there is no block to paste.
+fn print_question_card(card: &Value, id: &str, title: &str, url: &str, as_json: bool) {
+    let tag = card["tag"].as_str().unwrap_or_default();
+    let answers: Vec<&str> = card["answers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let place = if card["coordinator"] == true {
+        "in your coordinator's Inbox"
+    } else {
+        "above your chat box and in the Inbox"
+    };
+    let link = if card["linked"] == true {
+        " The card links to the page for the rest."
+    } else {
+        ""
+    };
+    let note = format!(
+        "This page asks one question, so the user got it as a card with buttons ({tag}: {}) {place}, and no page card.{link} The answer comes to you as a message, as \"{tag}: <choice>\". Don't ask it again and paste no ```visual block. To take it back: ghostex needs-you drop {tag}.",
+        answers.join(", ")
+    );
+    if as_json {
+        println!(
+            "{}",
+            json!({ "ok": true, "id": id, "title": title, "url": url, "block": "", "questionCard": card, "note": note })
+        );
+    } else {
+        eprintln!("{note}\nThe page itself, without the question: {url}");
+    }
 }
 
 /// How many numbered lines `ghostex show` prints; the rest are a command away.

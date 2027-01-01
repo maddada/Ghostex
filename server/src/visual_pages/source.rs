@@ -371,7 +371,7 @@ pub(crate) fn handle_refresh_http(
         state,
         record.get("sessionRef").and_then(Value::as_str),
         &id,
-        &prepared.html,
+        &super::one_question::as_kept(&record, prepared.html),
         source,
     );
     match replace_page_html(state_dir, &id, &html, modified) {

@@ -22,6 +22,7 @@ use super::group::MenuGroup;
 use super::hover::{hover_strip, HoverAction, HoverStrip};
 use super::item::MenuItem;
 use super::layout::{self, SessionMenuSpot};
+use super::project_picker::{project_picker_rows, PickedProject};
 use super::text::transcript_agent;
 
 /// The icons of the Snooze submenu's lengths (gx-protocol `SNOOZE_CHOICES`, in its order) and of
@@ -82,10 +83,18 @@ pub struct SessionGroupMoves {
     pub project_list_id: String,
     pub groups: Vec<SessionGroupTarget>,
     /// The projects Move to project can take it to (the chat's own computer's projects, without
-    /// Ghostex's), as `(project id, name)`. Empty for a row that can't go.
-    pub projects: Vec<(String, String)>,
+    /// Ghostex's). Empty for a row that can't go.
+    pub projects: Vec<SessionProjectTarget>,
     /// It is in No project now, so Move to Project is how it gets a project.
     pub from_no_project: bool,
+}
+
+/// A project the chat can go to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionProjectTarget {
+    pub project_id: String,
+    pub name: String,
+    pub path: String,
 }
 
 /// One of the project's user-made groups.
@@ -556,18 +565,17 @@ fn move_to_project_item(
     if !is_chat {
         return None;
     }
-    let children = moves
-        .projects
-        .iter()
-        .map(|(project_id, name)| {
-            MenuItem::row(
-                name,
-                "folder",
-                MenuCommand::command(message::move_session_to_project(id, project_id)),
-            )
+    let projects = (moves.projects.iter())
+        .map(|project| PickedProject {
+            name: &project.name,
+            path: &project.path,
+            command: MenuCommand::command(message::move_session_to_project(
+                id,
+                &project.project_id,
+            )),
         })
         .collect();
-    Some(layout_submenu(place, children).with_page())
+    Some(layout_submenu(place, project_picker_rows(projects)).with_page())
 }
 
 /// Move to New Group, or the Move to Group page once the project has a group to move to or

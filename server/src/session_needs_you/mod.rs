@@ -45,7 +45,7 @@ pub(crate) const INBOX_FULL_NAME: &str = "Session Inbox";
 pub(crate) use answer_details::checked_answer_details;
 pub use api::SESSION_NEEDS_YOU_ENDPOINT;
 pub(crate) use api::{
-    add_auto_status_note_with_extras, add_ghostex_item, add_ghostex_question,
+    add_auto_status_note_with_extras, add_checked, add_ghostex_item, add_ghostex_question,
     add_ghostex_question_item, add_question_item, changed as notify_changed,
     changed_without_delta as notify_changed_without_delta, drop_ghostex_item, ghostex_item_open,
     handle_needs_you_request_with_window, highest_tag, hold_tags, hold_tags_locked,

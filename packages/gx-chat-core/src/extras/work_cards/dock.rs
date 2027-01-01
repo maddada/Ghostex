@@ -283,10 +283,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             // If an ask (e.g. from an older server) links a Live page that is not already open in
             // Pings, expose the floating card's native "Open Live page" button in its footer
             // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
-            if let Some(url) = first_live_page_url(text(ask, "detail"))
-                .or_else(|| first_live_page_url(text(ask, "text")))
-            {
-                row["statusAction"] = super::inbox_statuses::status_action("Open Live page", &url);
+            if let Some((label, url)) = live_page_button(text(ask, "detail"), text(ask, "text")) {
+                row["statusAction"] = super::inbox_statuses::status_action(&label, &url);
             }
             // Only a reminder (re-filed by Ghostex, or back from a snooze): a clock (`reminder_of`).
             if reminder_of(ask, &key, state, now_ms) {

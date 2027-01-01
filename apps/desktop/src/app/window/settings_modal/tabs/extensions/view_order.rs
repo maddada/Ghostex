@@ -15,8 +15,8 @@ use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
 use super::ExtensionsTab;
 use super::data::{
-    InstalledExtension, ViewOrderItem, merged_view_order, move_id, titlebar_view_order,
-    view_can_be_arranged, view_order_items,
+    InstalledExtension, ViewOrderItem, canvas_added, merged_view_order, move_id,
+    titlebar_view_order, view_can_be_arranged, view_order_items,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -30,7 +30,8 @@ const LIST: &str = "titlebar-view-order";
 /// The views the dialog lists: those the user added.
 fn arranged_items(values: &SettingsValues, installed: &[InstalledExtension]) -> Vec<ViewOrderItem> {
     let mut items = view_order_items(values, installed);
-    items.retain(|item| view_can_be_arranged(&item.id));
+    let canvas_added = canvas_added(installed);
+    items.retain(|item| view_can_be_arranged(&item.id, canvas_added));
     items
 }
 

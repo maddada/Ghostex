@@ -567,6 +567,7 @@ impl LibraryPage {
             let rows: Vec<ModalSearchableSelectRow> = (rows.into_iter())
                 .map(|label| ModalSearchableSelectRow {
                     label,
+                    note: None,
                     disabled: false,
                 })
                 .collect();

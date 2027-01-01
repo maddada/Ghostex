@@ -290,6 +290,7 @@ pub use crate::sidebar_menu::{
     NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS, NEW_SPACE_ACTION, SHOW_ONLY_TAGGED_LABEL,
     TOGGLE_PROJECTS_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
+pub use crate::sidebar_menu::{same_name_notes, PROJECT_PICKER_PLACEHOLDER};
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).
 pub mod session_menu_layout {
@@ -322,7 +323,7 @@ pub use crate::sidebar_ui::{
 };
 pub use crate::sidebar_view::copies_on_other_computers;
 pub use crate::sidebar_view::extension_panel;
-pub use crate::sidebar_view::MergedProjectRow;
+pub use crate::sidebar_view::{merged_projects_as_drawn, MergedProjectRow};
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
     close_project_successor_group_order, finished_turn_waits_for_crew,

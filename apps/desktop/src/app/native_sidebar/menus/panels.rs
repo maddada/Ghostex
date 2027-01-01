@@ -1074,14 +1074,23 @@ impl GhostexGpuiApp {
                                 .children(backdrop)
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                                .children(tools)
                                 .children(panel.search.as_ref().map(|search| {
-                                    div()
+                                    h_flex()
                                         .h(px(SIDEBAR_MENU_SEARCH_HEIGHT * scale))
                                         .flex_shrink_0()
+                                        .gap(px(4.0 * scale))
                                         .px(px(6.0 * scale))
                                         .pt(px(6.0 * scale))
                                         .pb(px(2.0 * scale))
+                                        .children(panel.is_search_page().then(|| {
+                                            self.native_sidebar_menu_page_back(
+                                                panel_index,
+                                                foreground,
+                                                hover,
+                                                scale,
+                                                cx,
+                                            )
+                                        }))
                                         .child(
                                             modal_typed_filter_field(
                                                 light,
@@ -1093,10 +1102,13 @@ impl GhostexGpuiApp {
                                                 14.0 * scale,
                                                 16.0 * scale,
                                             )
+                                            .flex_1()
+                                            .min_w_0()
                                             .h(px(32.0 * scale))
                                             .text_size(px(13.0 * scale)),
                                         )
                                 }))
+                                .children(tools)
                                 .child(
                                     div()
                                         .relative()

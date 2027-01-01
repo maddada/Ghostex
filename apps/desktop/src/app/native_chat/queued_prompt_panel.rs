@@ -1,12 +1,14 @@
 //! A queued message's popup: the to-do panel's floating window (dock_ask_modal.rs), opened by a
 //! click on the message's row in the queue above the chat box (queue.rs), showing the whole
-//! message and its pictures as the chat box's own tiles, or the suggestions of an entry of them.
+//! message and its pictures as the chat box's own tiles, or the suggestions of an entry of them, and
+//! the row's own buttons in the foot.
 //! The decision is on `ghostex_gx_chat_core::composer::queue::queue_row_pictures`.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
 use super::floating_card::{
     CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CardFrame, CardHeights,
 };
+use super::tone_card::ToneButton;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -123,6 +125,56 @@ impl NativeChatView {
         self.open_dock_ask_modal_cx(&format!("{QUEUED_PANEL_PREFIX}{prompt_id}"), cx);
     }
 
+    /// The popup's foot: Delete (Take back for a suggestion) at its left, away from the rest, and
+    /// what else the row can do at its right, Send now last. All but Pause and Retry close it.
+    ///
+    /// CDXC:SessionChat 2027-01-01 DECISION:
+    /// User, of this popup, which had no buttons: "put buttons bottom right here like we do for
+    /// other cards so i can action on a queued message easier please".
+    fn queued_prompt_foot(
+        &self,
+        row: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> (Vec<AnyElement>, Vec<AnyElement>) {
+        let (mut lead, mut buttons) = (Vec::new(), Vec::new());
+        let takes_back = !text(row, "removeLabel").is_empty();
+        for action in self.queue_row_actions(row) {
+            let removes = action.name == "canRemove";
+            let kind = if removes && !takes_back {
+                ToneButton::Danger
+            } else {
+                ToneButton::Secondary
+            };
+            let command = action.command;
+            let button = self
+                .dock_tone_button(
+                    gpui::SharedString::from(format!("queued-prompt-{}", action.name)),
+                    &action.label,
+                    Some(action.icon),
+                    kind,
+                    None,
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.invoke(command.clone(), cx);
+                }))
+                .into_any_element();
+            let button = match action.name {
+                "pause" | "canRetry" => button,
+                _ => self.closes_panel(button, cx),
+            };
+            if removes {
+                lead.push(button);
+            } else {
+                buttons.push(button);
+            }
+        }
+        (lead, buttons)
+    }
+
     /// The popup's content: the to-do panel's band, the title, then the whole message and its
     /// pictures, scrolling when the panel is shorter than them. `None` closes it.
     pub(super) fn queued_prompt_panel(
@@ -199,7 +251,11 @@ impl NativeChatView {
             .line_height(px(PROSE_LINE_HEIGHT * s));
         let suggestions = row["suggestions"].as_array();
         if let Some(suggestions) = suggestions.filter(|list| !list.is_empty()) {
-            column = column.child(self.queued_suggestions(suggestions, row["busy"] == true, p, cx));
+            // The foot's Take back is a single suggestion's own.
+            let in_foot = suggestions.len() == 1
+                && (self.queue_row_actions(&row).iter()).any(|action| action.name == "canRemove");
+            let going = row["busy"] == true || in_foot;
+            column = column.child(self.queued_suggestions(suggestions, going, p, cx));
         }
         // A suggestion has words here only when the user edited its message.
         let suggested = suggestions.is_some_and(|list| !list.is_empty());
@@ -251,11 +307,12 @@ impl NativeChatView {
             column = column.child(tiles);
         }
 
-        // No foot: the row's own buttons edit, send and delete it.
+        let (lead, buttons) = self.queued_prompt_foot(&row, p, cx);
         Some(
             CardFrame::new("queued-prompt-content", title, band, head)
                 .body(column)
                 .on_text_menu(cx.listener(Self::panel_text_menu))
+                .foot(lead, buttons, true)
                 .draw(Some(measured), p)
                 .into_any_element(),
         )

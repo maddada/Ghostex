@@ -56,6 +56,25 @@ pub(crate) fn why_not_changed(message: String) -> String {
 }
 
 impl GhostexGpuiApp {
+    /// What tells projects of one name apart in a list of `(computer, project id, name)`: the end
+    /// of each one's folder (gx-core `same_name_notes`).
+    pub(crate) fn gx_store_same_name_notes(
+        &self,
+        projects: &[(ghostex_gx_core::MachineId, String, String)],
+    ) -> Vec<Option<String>> {
+        let store = self.gx_store.core.presentation();
+        let places: Vec<(&str, &str)> = (projects.iter())
+            .map(|(machine, id, name)| {
+                let project = (store.loaded(machine)).and_then(|loaded| loaded.project(id));
+                let path = project.and_then(|project| project.path.as_deref());
+                (name.as_str(), path.unwrap_or_default())
+            })
+            .collect();
+        ghostex_gx_core::same_name_notes(&places)
+    }
+}
+
+impl GhostexGpuiApp {
     /// Reads the places: when this computer's gxserver is back, and when it says they changed (here,
     /// in the CLI, or on another computer). An older gxserver has none.
     pub(super) fn gx_store_read_chat_places(&mut self, cx: &mut gpui::Context<Self>) {

@@ -24,7 +24,7 @@ use super::parts::{
     LOOK_AT_FINISHED, ROW_TEXT, at, clear_button, finished_to_see, icon_at, icon_button,
     small_button, suggestions_tile, urgent_tile,
 };
-use super::projects_menu::{WAITS_UNTICKED, nothing_picked_words, projects_menu};
+use super::projects_menu::{WAITS_UNTICKED, note_same_names, nothing_picked_words, projects_menu};
 use super::rows::{ROW, text};
 use crate::app::element::count_badge;
 use crate::app::gx_store::{InboxSweep, SnoozeSection, can_sweep};
@@ -251,10 +251,15 @@ impl InboxPage {
                 let Some(bounds) = this.projects_button.get() else {
                     return;
                 };
+                let mut items = items.clone();
+                if let Some(app) = this.app.upgrade() {
+                    let app = app.read(cx);
+                    note_same_names(&mut items, &app.gx_store.inbox.list(), app);
+                }
                 this.with_app(cx, |app, _| app.gx_store.inbox.projects_menu_opens());
                 this.show_menu(
                     PROJECTS_MENU.to_string(),
-                    items.clone(),
+                    items,
                     bounds,
                     press_position(event),
                     window,
