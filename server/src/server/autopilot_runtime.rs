@@ -420,10 +420,14 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         if supervisor.as_ref() == Some(&key) {
             let pilot = memory.pilots.entry(key.clone()).or_default();
             covered.insert(key.clone());
-            if sweep
-                && !pilot.busy
-                && effective_lifecycle_state(session) == "running"
-                && shows_update_prompt(session)
+            let running = effective_lifecycle_state(session) == "running";
+            if let Some(waits) = (sweep && running)
+                .then(|| super::autopilot_answers::waits_on_own_card(state, session, &key))
+                .flatten()
+            {
+                super::autopilot_judge::note_own_card(&key, waits, now);
+            }
+            if sweep && !pilot.busy && running && shows_update_prompt(session)
             {
                 pilot.busy = true;
                 plans.push(Plan {

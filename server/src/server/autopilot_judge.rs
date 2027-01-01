@@ -26,6 +26,10 @@ use crate::autopilot::{SupervisorRecord, SUPERVISOR_TITLE};
 const WAKE_GAP_MS: i64 = 60_000;
 /// A wake that the supervisor has not finished after this long lets the next one through.
 const WAKE_STALE_MS: i64 = 20 * 60_000;
+/// How long the supervisor may wait on a card of its own before a fresh one takes its place.
+const OWN_CARD_MS: i64 = 2 * 60_000;
+/// Fresh supervisors for that reason within an hour, at most.
+const MAX_REPLACED_AN_HOUR: usize = 2;
 /// `wake`'s answer while the supervisor is still on an earlier wake: no failure.
 const BUSY: &str = "busy";
 /// `wake`'s answer while every eligible supervisor account pool is at 100%: park quietly without
@@ -162,6 +166,12 @@ struct Judge {
     compacted_ms: i64,
     /// Its context is too big and its agent can't compact: the next wake starts a new session.
     start_fresh: bool,
+    /// What the last wake handed over and nobody decided on yet.
+    undecided: Vec<JudgmentItem>,
+    /// Since when the supervisor shows a card of its own, in which session.
+    own_card: Option<(SessionKey, i64)>,
+    /// When a stuck supervisor was replaced, in the past hour.
+    replaced_at: Vec<i64>,
     /// When the clear before the wake that waits now was first tried, and whether it is done.
     clearing: Option<(i64, bool)>,
     /// Already logged once that every supervisor account pool is at its usage limit.
@@ -519,6 +529,43 @@ pub(super) fn flagged_check_detail(
 pub(super) fn forget_session(key: &SessionKey) {
     if let Ok(mut judge) = judge().lock() {
         judge.handed.retain(|(handed, _)| handed != key);
+        judge.undecided.retain(|item| item.key != *key);
+    }
+}
+
+/// What a sweep saw in the supervisor's own chat: whether it waits on a card there.
+///
+/// CDXC:Autopilot 2027-01-01 WHY:
+/// A supervisor runs without asking, but Claude's own safety check can still ask. On 31 December one sat on such a card for over a day: nothing answers the supervisor's cards, its row shows as idle, and every later wake queued up behind the card. Autopilot approves nothing for it, so a fresh supervisor takes over instead (`wake`) and gets what was left undecided.
+pub(super) fn note_own_card(key: &SessionKey, waits: bool, now: i64) {
+    let Ok(mut judge) = judge().lock() else {
+        return;
+    };
+    if !waits {
+        judge.own_card = None;
+    } else if judge.own_card.as_ref().is_none_or(|(seen, _)| seen != key) {
+        judge.own_card = Some((key.clone(), now));
+    }
+}
+
+impl Judge {
+    /// Whether the supervisor in `key` has waited too long on a card of its own.
+    fn stuck_on_own_card(&self, key: &SessionKey, now: i64) -> bool {
+        self.own_card.as_ref().is_some_and(|(seen, since)| {
+            seen == key && now - since >= crate::coordinators::test_scaled(OWN_CARD_MS)
+        })
+    }
+
+    /// Puts what the stuck supervisor left undecided in front of the queue again. A card whose
+    /// check ran out is the user's by now.
+    fn take_back_undecided(&mut self) {
+        let undecided = std::mem::take(&mut self.undecided);
+        let back: Vec<JudgmentItem> = undecided
+            .into_iter()
+            .filter(|item| !asks_for_a_check(&item.why) || self.checks.contains_key(&item.key))
+            .filter(|item| !self.queue.iter().any(|queued| queued.key == item.key))
+            .collect();
+        self.queue.splice(0..0, back);
     }
 }
 
@@ -770,15 +817,66 @@ async fn move_supervisor(
     Ok(moved)
 }
 
+/// Starts a fresh supervisor in place of one that waits on its own card or never finished its
+/// last wake, where a new message would only queue up.
+async fn replace_stuck(
+    state: &Arc<AppState>,
+    record: &SupervisorRecord,
+    candidates: &[SupervisorPick],
+    on_card: bool,
+    now: i64,
+) -> std::result::Result<SupervisorRecord, String> {
+    let too_often = judge().lock().is_ok_and(|mut judge| {
+        judge.replaced_at.retain(|at| now - at < HANDED_COUNTS_MS);
+        judge.replaced_at.len() >= MAX_REPLACED_AN_HOUR
+    });
+    if too_often {
+        return Err("The supervisor got stuck again and again in the past hour.".to_string());
+    }
+    let pick = candidates
+        .iter()
+        .find(|pick| runs_on(record, pick))
+        .or(candidates.first())
+        .ok_or("No agent can run as the supervisor. Pick one in Settings > Autopilot.")?;
+    let saw = match on_card {
+        true => "It waited on an approval or a question of its own, which nobody answers there.",
+        false => "It was still busy long after its last wake.",
+    };
+    let fresh = move_supervisor(
+        state,
+        record,
+        false,
+        pick,
+        record.left_at_limit.clone(),
+        now,
+        (
+            saw.to_string(),
+            "Started a fresh Autopilot supervisor; its notes keep what it knows.".to_string(),
+        ),
+    )
+    .await?;
+    if let Ok(mut judge) = judge().lock() {
+        judge.replaced_at.push(now);
+        judge.own_card = None;
+    }
+    Ok(fresh)
+}
+
 /// Wakes the supervisor when something waits for it and it is free. Called after every tick.
 pub(super) async fn maybe_wake(state: Arc<AppState>) {
     let config = autopilot::read_config(&state.paths);
     let now = chrono::Utc::now().timestamp_millis();
     expire_flagged_checks(&state, &config, now);
+    let supervisor = supervisor_key(&state.paths);
     let should_check_setup = {
         let Ok(mut judge) = judge().lock() else {
             return;
         };
+        if !judge.waking
+            && supervisor.is_some_and(|supervisor| judge.stuck_on_own_card(&supervisor, now))
+        {
+            judge.take_back_undecided();
+        }
         // With Autopilot off only Skip permissions' delete checks wake the supervisor
         // (delete_check.rs).
         if !config.enabled {
@@ -851,6 +949,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
             judge.retry_at_ms = 0;
             judge.parked_no_usage = false;
             judge.clearing = None;
+            judge.undecided = items.clone();
             for item in &items {
                 judge.handed.insert((item.key.clone(), item.why.clone()));
                 if !asks_for_a_check(&item.why) {
@@ -1026,10 +1125,17 @@ async fn wake(
                 if working && now - last_wake < WAKE_STALE_MS {
                     return Err(BUSY.to_string());
                 }
-                if clears_first(state, &record, &session, now).await {
+                let own = (record.project_id.clone(), record.session_id.clone());
+                let on_card = judge()
+                    .lock()
+                    .is_ok_and(|judge| judge.stuck_on_own_card(&own, now));
+                if on_card || working {
+                    replace_stuck(state, &record, &candidates, on_card, now).await?
+                } else if clears_first(state, &record, &session, now).await {
                     return Err(BUSY.to_string());
+                } else {
+                    record
                 }
-                record
             } else {
                 // CDXC:Autopilot 2026-11-22 DECISION (Q4471):
                 // When the live supervisor's eligible account pool is empty (or it sits at a
