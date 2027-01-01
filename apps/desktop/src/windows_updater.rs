@@ -38,7 +38,21 @@ pub(crate) fn run_startup_hooks() {
         .set_auto_apply_on_startup(false)
         .on_after_install_fast_callback(|_| crate::windows_cli_link::link_installed_cli())
         .on_after_update_fast_callback(|_| crate::windows_cli_link::link_installed_cli())
-        .on_before_uninstall_fast_callback(|_| crate::windows_url_scheme::unregister_if_ours())
+        .on_before_update_fast_callback(|_| {
+            if let Some(root) = install_root() {
+                let log = ghostex_paths::windows_running_programs::keep_running(&root);
+                let _ = std::fs::write(
+                    root.join("Logs").join("update-sessions.log"),
+                    log.join("\r\n"),
+                );
+            }
+        })
+        .on_before_uninstall_fast_callback(|_| {
+            crate::windows_url_scheme::unregister_if_ours();
+            if let Some(root) = install_root() {
+                ghostex_paths::windows_running_programs::end_and_delete_all(&root);
+            }
+        })
         .run();
     crate::windows_cli_link::link_installed_cli();
     adopt_release_app_user_model_id();
@@ -50,6 +64,17 @@ pub(crate) fn run_startup_hooks() {
     {
         ghostex_paths::windows_tray_pause::resume(&app_dir);
     }
+}
+
+/// The folder Update.exe works on: the one that holds `current`.
+fn install_root() -> Option<std::path::PathBuf> {
+    Some(
+        std::env::current_exe()
+            .ok()?
+            .parent()?
+            .parent()?
+            .to_path_buf(),
+    )
 }
 
 /// The id `VelopackApp::run` gives a release install (`velopack.<packId>`, packId Ghostex), which its Start Menu shortcut carries.

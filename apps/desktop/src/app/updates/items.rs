@@ -15,6 +15,11 @@ use crate::{GhostexGpuiApp, SourceCodeServerRuntimeLaunchState, TitlebarMode};
 /// This app's release version, which a server-only machine's gxserver is compared with.
 const APP_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
 
+/// Whether an update of the computer that sent `status` ends its terminals and agents. `platform` is its gxserver's own system: in WSL the sessions run inside Linux. A Windows computer that keeps them says so (server/src/app_update/ends_sessions.rs).
+fn update_ends_sessions(status: &Value) -> bool {
+    text(status, "platform").as_deref() == Some("windows") && status["updateKeepsSessions"] != true
+}
+
 /// Whether dotted release `version` is `floor` or newer (numbers compared part by part; a part
 /// that is not a number, such as a build suffix, ends the comparison there).
 ///
@@ -161,7 +166,7 @@ impl GhostexGpuiApp {
                     && status["phase"] == "ready"
                     && status["autoUpdate"] == true
                 {
-                    let ends_sessions = text(status, "platform").as_deref() == Some("windows");
+                    let ends_sessions = update_ends_sessions(status);
                     item.insert(
                         "note".into(),
                         json!(if ends_sessions {
@@ -171,7 +176,7 @@ impl GhostexGpuiApp {
                         }),
                     );
                 } else if available && status["autoUpdate"] == true {
-                    let ends_sessions = text(status, "platform").as_deref() == Some("windows");
+                    let ends_sessions = update_ends_sessions(status);
                     item.insert(
                         "note".into(),
                         json!(if ends_sessions {
@@ -183,13 +188,10 @@ impl GhostexGpuiApp {
                 } else if available {
                     item.insert(
                         "note".into(),
-                        // Its gxserver's own system: in WSL the sessions run inside Linux
-                        // (ends_sessions.rs).
-                        json!(match text(status, "platform").as_deref() {
-                            Some("windows") => {
-                                "Restarts Ghostex there; its running terminals and agents end."
-                            }
-                            _ => "Restarts Ghostex there; its agents keep running.",
+                        json!(if update_ends_sessions(status) {
+                            "Restarts Ghostex there; its running terminals and agents end."
+                        } else {
+                            "Restarts Ghostex there; its agents keep running."
                         }),
                     );
                 }
