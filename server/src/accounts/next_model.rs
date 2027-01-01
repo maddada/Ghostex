@@ -224,7 +224,11 @@ pub(super) fn next(
         });
     }
     // Before the first reading nothing is known of the thread's own other accounts.
-    if accounts.is_some_and(|accounts| accounts.snapshot.fetched_at.is_none()) {
+    if accounts.is_some_and(|accounts| {
+        let mut saved = accounts.registry.accounts.iter();
+        accounts.snapshot.fetched_at.is_none()
+            && saved.any(|account| account.provider == accounts.provider)
+    }) {
         return Ok(Next::Nothing);
     }
     let mut steps: Vec<Step> = Vec::new();

@@ -47,6 +47,7 @@ mod live_page_unsent_changes;
 mod login_expired_hold;
 mod moved_chat_asks;
 mod named_session_reads;
+mod next_model_at_limit;
 mod notification_failures;
 mod old_codex_questions;
 #[cfg(unix)]
