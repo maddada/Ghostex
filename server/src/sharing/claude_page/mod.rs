@@ -145,7 +145,10 @@ impl ClaudePages {
             json!({
                 "url": copy.url,
                 "accountId": copy.account_id,
-                "accountName": names.get(copy.account_id.as_str()),
+                // "In {name}'s Claude account": this computer's own sign-in has no name to say there.
+                "accountName": names
+                    .get(copy.account_id.as_str())
+                    .filter(|_| copy.account_id != THIS_LOGIN),
                 "updatedAtMs": copy.updated_at_ms,
                 "access": copy.access,
                 "older": kept_as != page_id,
