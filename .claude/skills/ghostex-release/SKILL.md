@@ -446,10 +446,11 @@ While one platform is still missing (15.1.0: Windows followed hours after the ot
   `linux-appimage-x64`, `linux-appimage-arm64`, `linux-deb-x64`, `linux-rpm-x64`, `linux-tar-x64`)
   and follow each to its file. A missing file falls back to `LAST_COMPLETE_VERSION` in
   `src/routes/download/$platform.tsx` of `maddada/maddada-com`; raise it once a release is complete.
-- **Windows and Linux aren't offered the version yet,** because they ask `releases/latest`, which is
-  marked only once every desktop platform is out. macOS is: it has its own feed. If a platform is given
-  up for this version, mark it by hand with `gh release edit vX.Y.Z --repo maddada/Ghostex --latest`,
-  but never without Windows x64: Linux reads the version from its `releases.win-x64-stable.json` too.
+- **Linux isn't offered the version yet,** because it asks `releases/latest`, which is marked only once
+  every desktop platform is out. macOS and Windows are, as soon as their own stage is through. If a
+  platform is given up for this version, mark it by hand with
+  `gh release edit vX.Y.Z --repo maddada/Ghostex --latest`, but never without Windows x64: Linux reads
+  the version from `releases.win-x64-stable.json`. Don't add that file by hand: Windows reads it too.
 - **The publish command stops at the second stage** when `build/release-gpui/source-run-<run>/release-plan.json`
   is still there from the first. Delete that one file before each stage. A `--dry-run` of every stage
   before the first real one finds such things.

@@ -23,9 +23,10 @@
  * belong to several stages; whichever publishes first uploads them, and later
  * stages verify the live digest instead of uploading again.
  *
- * 'Latest' waits: GitHub's releases/latest is where Windows, Linux, the README
- * and the install scripts look, so the release gets that mark only once every
- * desktop platform is on it. Until then they keep the previous, whole release.
+ * 'Latest' waits: Linux updates and the README's links read GitHub's
+ * releases/latest, so the release gets that mark only once every desktop
+ * platform is on it. Until then they keep the previous, whole release.
+ * macOS (appcast.xml) and Windows (the list of releases) update on their own.
  * SEE-ALSO: .github/workflows/release-gpui.yml (the stage jobs),
  * .github/workflows/release-gpui-publish.yml (one call per stage),
  * publish-staged.mjs (create-or-amend), assemble.mjs, amend-existing.mjs.
