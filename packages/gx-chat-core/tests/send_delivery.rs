@@ -849,3 +849,39 @@ mod queue_waiting {
         assert_eq!(host.went(), list(&[(SEND, "a")]));
     }
 }
+
+/// Settings > Chat > Send right away with Cmd+Enter: such a message carries no wait. It takes the
+/// ones still waiting out their Unsend along, ahead of it, and each goes once.
+#[test]
+fn a_message_that_skips_unsend_goes_at_once_after_the_ones_that_wait_and_each_goes_once() {
+    let mut host = Host::new();
+    let enter = |id: &str, unsend_ms: u64| {
+        json!({ "type": "send", "text": id, "sendRequestId": id, "unsendMs": unsend_ms,
+            "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } })
+    };
+
+    host.act(enter("alone", 0));
+    assert_eq!(
+        host.ids(),
+        ["alone"],
+        "nothing waits: it leaves with the key"
+    );
+    host.ok();
+
+    host.act(enter("waits", 5_000));
+    assert_eq!(host.ids(), ["alone"], "Enter still waits");
+    host.act(enter("skips", 0));
+    // The same press reaching the core twice is still one message.
+    host.act(enter("skips", 0));
+    for _ in 0..4 {
+        host.wait(0.0);
+        if !host.out.is_empty() {
+            host.ok();
+        }
+    }
+    assert_eq!(host.ids(), ["alone", "waits", "skips"], "in order, no wait");
+
+    host.wait(60_000.0);
+    assert_eq!(host.ids(), ["alone", "waits", "skips"], "and never again");
+    assert!(host.handed_back().is_empty(), "none came back as unsent");
+}

@@ -107,7 +107,7 @@ fn done_is_only_for_a_step_the_user_does() {
 }
 
 #[test]
-fn a_reminder_is_the_question_with_its_choices_and_stays_on_top() {
+fn a_reminder_is_the_question_with_its_choices_and_stands_by_its_time() {
     let choices = json!([
         { "label": "After 40% of the window", "recommended": true },
         { "label": "When it is large", "recommended": false },
@@ -118,19 +118,20 @@ fn a_reminder_is_the_question_with_its_choices_and_stays_on_top() {
         TWO_DAYS_AGO,
     );
     waited["reminder"] = json!(true);
-    let mut sunk = ask("Sidebar: keep the old arrows?", choices, A_DAY_AGO);
-    sunk["tag"] = json!("Q2");
+    let mut newer = ask("Sidebar: keep the old arrows?", choices, A_DAY_AGO);
+    newer["tag"] = json!("Q2");
     let rows = rows(vec![
-        item(1, "Sidebar", vec![sunk]),
+        item(1, "Sidebar", vec![newer]),
         item(2, "Automatic compaction", vec![waited]),
     ]);
+    assert_eq!(rows[0]["title"], "Sidebar: keep the old arrows?");
     assert_eq!(
-        rows[0]["title"],
+        rows[1]["title"],
         "Automatic compaction: which words should its card say?"
     );
-    assert_eq!(rows[0]["reminder"], true);
+    assert_eq!(rows[1]["reminder"], true);
     assert_eq!(
-        labels(&rows[0]),
+        labels(&rows[1]),
         ["After 40% of the window", "When it is large"]
     );
 }

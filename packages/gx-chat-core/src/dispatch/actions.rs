@@ -80,6 +80,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InlineAnswerText
         | ActionKind::PreviousQuestion
         | ActionKind::JumpToQuestion
+        | ActionKind::StepPage
         | ActionKind::QuestionForLater
         | ActionKind::ImportPageAnswers
         | ActionKind::ExportPage
@@ -262,6 +263,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
+        | ActionKind::OpenConnectStep
         | ActionKind::ShowInChat
         | ActionKind::HideWorkDock
         | ActionKind::ShowWorkDock
@@ -520,6 +522,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
+        | ActionKind::OpenConnectStep
         | ActionKind::ShowInChat
         | ActionKind::HideWorkDock
         | ActionKind::ShowWorkDock
@@ -616,6 +619,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::InboxAnswer
             | ActionKind::RunNeedsYouCommand
             | ActionKind::StopNeedsYouCommand
+            | ActionKind::OpenConnectStep
             | ActionKind::ShowInChat
             | ActionKind::HideWorkDock
             | ActionKind::ShowWorkDock

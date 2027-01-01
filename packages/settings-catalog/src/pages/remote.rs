@@ -149,7 +149,7 @@ pub(crate) fn outside_apps() -> Section {
         vec![
             row("outsideApps", "Your apps", "Claude, ChatGPT, Grok Bot, Poke, Muse, Instinct, OpenClaw, Hermes Agent or another app with MCP can look at your chats and, if you allow it, send messages and start chats. Each row says what the app may do; change it, switch it off or remove it there."),
             row("outsideAppsOn", "Let other apps in", "Off closes the address for all connected apps. On again, they come back by themselves."),
-            row("outsideAppsWay", "Address", "How the apps reach this computer: Ghostex's tunnel or your own address."),
+            row("outsideAppsWay", "Address", "How the apps reach this computer: Ghostex's tunnel, Tailscale Funnel or your own address. Connect an app walks you through each."),
             row("outsideAppsLog", "What apps did", "Every message an app sent, every chat it started and every change to its access is in the activity log."),
         ],
     )

@@ -120,7 +120,7 @@ pub(crate) fn limit_notice(db: &Connection, account_id: Option<&str>) -> String 
             Some(at) => format!(
                 "{name} hit its {} limit · resumes {}",
                 window.label,
-                at.with_timezone(&chrono::Local).format("%-I:%M %P")
+                crate::clock_text::moment(&at.with_timezone(&chrono::Local), "{time}")
             ),
             None => format!("{name} hit its {} limit", window.label),
         },

@@ -672,7 +672,7 @@ fn ends_at(p: &ShareModel, expires_at_ms: Option<i64>) -> String {
         Some(at) => match chrono::DateTime::from_timestamp_millis(at) {
             Some(at) => format!(
                 "ends {}",
-                at.with_timezone(&chrono::Local).format("%-I:%M %p")
+                crate::app::helpers::clock::moment(&at.with_timezone(&chrono::Local), "{time}")
             ),
             None => {
                 let _ = p;

@@ -71,7 +71,22 @@ fn rows(
         ),
     ));
     rows.push(("sessionChatConfirmEscapeInterrupt", page.bool_choice(g, s, "sessionChatConfirmEscapeInterrupt", "Interrupt with", "While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.", [("One Escape", false), ("Two Escapes", true)], false, cx)));
-    rows.push(("chatTabIndents", page.toggle(g, s, "chatTabIndents", "Tab indents", "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.", false, cx)));
+    rows.push(("chatTabIndents", page.toggle(g, s, "chatTabIndents", "Tab indents", "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.", false, cx)));
+    if g.values.bool("chatTabIndents") {
+        rows.push((
+            "chatTabIndentsTwoSpaces",
+            page.bool_choice(
+                g,
+                s,
+                "chatTabIndentsTwoSpaces",
+                "Tab indents by",
+                "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.",
+                [("4 spaces", false), ("2 spaces", true)],
+                false,
+                cx,
+            ),
+        ));
+    }
     // Tab has one job: while it indents, the switch for queueing would change nothing.
     if !g.values.bool("chatTabIndents") {
         rows.push(("chatTabQueues", page.toggle(g, s, "chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.", false, cx)));

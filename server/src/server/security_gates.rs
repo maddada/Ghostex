@@ -1264,7 +1264,7 @@ fn agent_controls_action(
         )
     };
     match endpoint_path {
-        "/api/setCoordinatorSettings" => ["work", "lowUsage", "otherAgent"]
+        "/api/setCoordinatorSettings" => ["work", "carryOn", "lowUsage", "otherAgent"]
             .iter()
             .any(|key| params.contains_key(*key))
             .then(thread_models)?,

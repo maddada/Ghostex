@@ -77,11 +77,21 @@ pub(crate) struct ModelPickerConfig {
     pub(crate) extra: Option<ExtraRow>,
 }
 
-/// What the owning page hears: a pick's answer (the page saves it or reads its new state) or a
-/// call that failed.
+/// A row at the card's bottom that does something with the pick itself (Settings > Coordinators'
+/// "Add another model" and "Remove").
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PickerAction {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) icon: &'static str,
+}
+
+/// What the owning page hears: a pick's answer (the page saves it or reads its new state), a call
+/// that failed, or the [`PickerAction`] that was pressed, by its id.
 pub(crate) enum ModelPickerEvent {
     Picked(Value),
     Failed(String),
+    Action(&'static str),
 }
 
 /// The open picker: what gxserver last projected and what this side owns (the open tab, the
@@ -127,6 +137,7 @@ pub(crate) struct ModelPickerField {
     label_coming: bool,
     icon: Option<String>,
     show_extra: bool,
+    actions: Vec<PickerAction>,
     no_agent_hint: Option<&'static str>,
     width: f32,
     palette: Option<SettingsPalette>,
@@ -258,6 +269,7 @@ impl ModelPickerField {
             label_coming: false,
             icon: None,
             show_extra: true,
+            actions: Vec::new(),
             no_agent_hint: None,
             width: MODEL_PICKER_BUTTON_WIDTH,
             palette: None,
@@ -296,6 +308,20 @@ impl ModelPickerField {
         self.icon = icon;
         self.params = params;
         self.show_extra = show_extra;
+    }
+
+    /// The rows at the card's bottom.
+    pub(crate) fn set_actions(&mut self, actions: Vec<PickerAction>) {
+        self.actions = actions;
+    }
+
+    /// Opens the card as a press on the button does. `params` is what [`Self::sync`] gives it:
+    /// a control opened before it was ever drawn has none yet.
+    pub(crate) fn open_now(&mut self, params: Value, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open.is_none() {
+            self.params = params;
+            self.open_picker(window, cx);
+        }
     }
 
     /// Sends this control's calls to `machine`'s gxserver (`None` is this computer); a change
@@ -877,7 +903,8 @@ impl ModelPickerField {
                         .child(error)
                 }))
                 .child(self.render_rows(&menu, &tones, light, cx))
-                .child(self.render_bottom_line(&menu, &tones, window, cx));
+                .child(self.render_bottom_line(&menu, &tones, window, cx))
+                .children(self.render_actions(&tones, cx));
         } else {
             card = card.child(
                 div()
@@ -1000,6 +1027,51 @@ impl ModelPickerField {
                     ),
             )
             .into_any_element()
+    }
+
+    fn render_actions(&self, tones: &Tones, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.actions.is_empty() {
+            return None;
+        }
+        let hover = tones.ink(0.05);
+        let mut list = div()
+            .flex_shrink_0()
+            .p(px(4.0))
+            .border_t_1()
+            .border_color(tones.ink(0.08));
+        for action in self.actions.iter().copied() {
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "{}-{}",
+                        self.config.id, action.id
+                    )))
+                    .role(gpui::Role::MenuItem)
+                    .aria_label(ghostex_i18n::tr(action.label))
+                    .h(px(TRAIT_ROW_HEIGHT))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .rounded(px(ITEM_RADIUS))
+                    .hover(move |style| style.bg(hover))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |page, _, _, cx| {
+                        cx.stop_propagation();
+                        page.close_picker(cx);
+                        cx.emit(ModelPickerEvent::Action(action.id));
+                    }))
+                    .child(
+                        svg()
+                            .path(action.icon)
+                            .size(px(14.0))
+                            .flex_shrink_0()
+                            .text_color(tones.muted),
+                    )
+                    .child(ghostex_i18n::tr(action.label)),
+            );
+        }
+        Some(list.into_any_element())
     }
 
     fn render_tabs(
@@ -1664,6 +1736,10 @@ impl Render for ModelPickerField {
                     }),
             )
             .child(settings_icon(icon::CHEVRON_DOWN, 16.0, p.muted).flex_shrink_0());
+        if open && self.trigger.get().is_none() {
+            // Opened before it was ever drawn (`open_now`): the card needs the button's place.
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
         let popover = open
             .then(|| self.trigger.get())
             .flatten()

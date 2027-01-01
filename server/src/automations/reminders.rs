@@ -369,11 +369,7 @@ fn settle_reminder(
 /// The text the agent receives when its reminder fires.
 fn reminder_prompt(reminder: &ReminderRecord) -> String {
     let set_at = DateTime::parse_from_rfc3339(&reminder.created_at)
-        .map(|date| {
-            date.with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(|date| crate::clock_text::moment(&date.with_timezone(&Local), "%Y-%m-%d {time}"))
         .unwrap_or_else(|_| reminder.created_at.clone());
     format!(
         "Reminder {} (you set it on {set_at} with `ghostex reminder add`):\n\n{}",
@@ -592,7 +588,7 @@ pub(super) fn parse_reminder_due(
     if due <= now {
         return Err(DomainStateError::bad_request(format!(
             "{} has already passed.",
-            due.format("%Y-%m-%d %H:%M")
+            crate::clock_text::moment(&due, "%Y-%m-%d {time}")
         )));
     }
     if due > now + Duration::days(REMINDER_MAX_DAYS) {
@@ -664,6 +660,7 @@ fn parse_reminder_time(
             .earliest()
             .ok_or_else(invalid)
     };
+    // machine-time: what `--at` and the app send; both ways of typing a time are read below.
     for format in [
         "%Y-%m-%d %H:%M",
         "%Y-%m-%dT%H:%M",
@@ -687,6 +684,7 @@ fn parse_reminder_time(
         ),
         _ => (None, lower.clone()),
     };
+    // machine-time: input.
     let time = ["%H:%M", "%H:%M:%S", "%I:%M%p", "%I%p", "%I:%M %p", "%I %p"]
         .iter()
         .find_map(|format| NaiveTime::parse_from_str(&time_text.to_ascii_uppercase(), format).ok())

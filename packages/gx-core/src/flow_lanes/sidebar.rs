@@ -37,6 +37,11 @@ impl FlowScope {
         !self.away_from_home
     }
 
+    /// Whether the Active projects tile is picked.
+    pub fn is_active_projects(&self) -> bool {
+        self.active
+    }
+
     /// Whether Home is picked.
     pub fn is_home(&self) -> bool {
         self.home

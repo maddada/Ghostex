@@ -95,6 +95,13 @@ pub(crate) fn insert_needs_you(frame: &mut Map<String, Value>, project_id: &str,
             obj.insert("commandRuns".to_string(), Value::Object(command_runs));
         }
     }
+    if let Some(connections) =
+        super::connect_watch::of_chat(project_id, session_id, &value["items"])
+    {
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("connections".to_string(), connections);
+        }
+    }
     frame.insert("needsYou".to_string(), value);
 }
 
@@ -106,7 +113,10 @@ pub(crate) fn needs_you_identity(project_id: &str, session_id: &str) -> String {
         .and_then(|frames| frames.get(&frame_key(project_id, session_id)).cloned())
         .map(|value| format!("{}{}", value["items"], value["statuses"]))
         .unwrap_or_default();
-    let runs = super::runner::identity_for_session(project_id, session_id);
+    let mut runs = super::runner::identity_for_session(project_id, session_id);
+    if let Some(connections) = super::connect_watch::of_chat(project_id, session_id, &Value::Null) {
+        runs.push_str(&connections.to_string());
+    }
     if runs.is_empty() {
         items
     } else {
@@ -434,7 +444,7 @@ pub(crate) fn handle_needs_you_request_with_window(
     }
     require_writer(caller, &project_id, &session_id)?;
     let op = text(params, "op");
-    if matches!(op.as_str(), "add" | "status")
+    if matches!(op.as_str(), "add" | "connect" | "status")
         && crate::autopilot::is_supervisor_project_id(&project_id)
     {
         return Err(bad(crate::autopilot::NOBODY_READS_THIS_CHAT));
@@ -442,7 +452,16 @@ pub(crate) fn handle_needs_you_request_with_window(
     let key = (project_id.clone(), session_id.clone());
     let thread = super::thread::coordinator_of(db, &key);
     match op.as_str() {
+        "connect" => super::connect::handle(state, db, repository, params),
         "add" => {
+            if let Some(refusal) = super::connect::words_refusal(
+                db,
+                &text(params, "title"),
+                &text(params, "detail"),
+                &text(params, "command"),
+            ) {
+                return Err(bad(refusal));
+            }
             let new = NewItem {
                 title: text(params, "title"),
                 detail: text(params, "detail"),
@@ -629,11 +648,22 @@ pub(crate) fn handle_needs_you_request_with_window(
                 if !note.pull_requests.is_empty() {
                     super::merge_asks::settle(db, &owner, &mut record);
                 }
+                super::news::note(db, &owner, &mut record, &note.id);
                 store::write(db, &owner.0, &owner.1, &record)?;
                 Ok((record, note))
             })?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
-            crate::coordinators::note_answer_line(db, &owner, &note.id, &note.title);
+            let sender = thread.as_ref().map(|_| crate::coordinators::NewsSender {
+                thread: from_thread.clone(),
+                thread_ref: format!("{project_id}:{session_id}"),
+            });
+            crate::coordinators::note_answer_line(
+                db,
+                &owner,
+                &note.id,
+                &note.title,
+                sender.unwrap_or_default(),
+            );
             drop(_lock);
             if !note.pull_requests.is_empty() {
                 super::merge_asks::alert(state, repository, &owner);
@@ -1483,11 +1513,16 @@ pub(crate) fn add_auto_status_note_with_extras(
             if known {
                 return Ok(None);
             }
-            // The item finished again before the user read its last card: the new words replace it.
+            // The item finished again before the user read its last card: the new words replace it,
+            // whatever its title says now, unless the last one still waits for the user
+            // (news.rs `gives_way`).
             if !item_trimmed.is_empty() && !extras.pre_seen {
-                record
-                    .statuses
-                    .retain(|existing| !(existing.seen_at.is_empty() && same_work(existing)));
+                let links =
+                    super::review::pull_requests_of(extras.links.iter().map(String::as_str));
+                record.statuses.retain(|existing| {
+                    let replaced = same_work(existing) || existing.gives_way(item_trimmed, &links);
+                    !(existing.seen_at.is_empty() && replaced)
+                });
             }
         }
         let now = crate::coordinators::now_iso();
@@ -1528,6 +1563,9 @@ pub(crate) fn add_auto_status_note_with_extras(
         }
         if !extras.links.is_empty() {
             super::merge_asks::settle(db, &owner, &mut record);
+        }
+        if !item.trim().is_empty() {
+            super::news::note(db, &owner, &mut record, &note.id);
         }
         store::write(db, project_id, session_id, &record)?;
         Ok(Some((record, note)))

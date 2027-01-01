@@ -6,7 +6,7 @@ use chrono::{DateTime, Datelike, Local, TimeZone};
 /// `timestamp_ms` (milliseconds since the epoch) relative to `now`.
 pub(super) fn spoken(timestamp_ms: i64, now: DateTime<Local>) -> Option<String> {
     let at = Local.timestamp_millis_opt(timestamp_ms).single()?;
-    let clock = at.format("%-I:%M %p").to_string();
+    let clock = crate::clock_text::moment(&at, "{time}");
     let minutes = (now - at).num_minutes();
     let days = (now.date_naive() - at.date_naive()).num_days();
     Some(match (minutes, days) {

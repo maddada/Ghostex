@@ -138,6 +138,7 @@ pub struct GhostexGpuiApp {
     /// The page on screen that another page opened, while it has stayed on screen since; see
     /// `forget_browser_tab_opener_once_hidden`.
     pub(crate) browser_tab_opener: Option<BrowserTabOpener>,
+    pub(crate) browser_closed_tabs: crate::app::browser_closed_tabs::ClosedBrowserTabs,
     pub(crate) parked_browser_tabs_by_project: HashMap<String, BrowserTabModel>,
     /*
     CDXC:Browser 2026-08-26:
@@ -1165,6 +1166,8 @@ pub struct GhostexGpuiApp {
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
     /// The session whose row was clicked, until it is in place; see app/row_open.rs.
     pub(crate) row_open: Option<(ghostex_gx_core::SessionKey, crate::app::row_open::RowOpen)>,
+    /// The click on a row that waits for its computer; see app/row_wait.rs.
+    pub(crate) row_wait: Option<crate::app::row_wait::RowWait>,
     /// The sessions in windows of their own; see app/session_popup/.
     pub(crate) session_popups: crate::app::session_popup::SessionPopups,
     /// The side panel in a window of its own; see app/side_panel_window/.

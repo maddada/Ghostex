@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 use ghostex_gx_core::{
     INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT, InboxList, InboxMark, MachineId, MachineInbox,
-    ProjectKey, SessionKey, joined_inbox, sidebar_project_order,
+    ProjectKey, SessionKey, joined_inbox, same_project_keys, sidebar_project_order,
 };
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
@@ -501,6 +501,7 @@ impl GhostexGpuiApp {
             })
             .collect();
         let choosing = self.inbox_projects_menu_is_open();
+        let same = same_project_keys(self.gx_store.core.presentation());
         let store = &mut self.gx_store;
         store.inbox.note_projects_menu(choosing);
         store.inbox.ordered = ordered;
@@ -524,6 +525,7 @@ impl GhostexGpuiApp {
                     list: list.as_ref(),
                     order,
                     every,
+                    same: &same,
                 },
             )
             .collect();

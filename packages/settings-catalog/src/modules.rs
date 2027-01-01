@@ -507,6 +507,7 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
             ),
             ("SIDEBAR_VIEW_OPTIONS", SIDEBAR_VIEW_OPTIONS.to_json()),
             ("LANGUAGE_OPTIONS", LANGUAGE_OPTIONS.to_json()),
+            ("TIME_FORMAT_OPTIONS", TIME_FORMAT_OPTIONS.to_json()),
             ("AUTO_PARK_IDLE_OPTIONS", AUTO_PARK_IDLE_OPTIONS.to_json()),
             (
                 "STORAGE_WORKTREE_IDLE_DAYS_OPTIONS",

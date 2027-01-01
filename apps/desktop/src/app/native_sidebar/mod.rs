@@ -57,6 +57,7 @@ mod menu_state;
 mod menu_tile_fit;
 mod move_to_project;
 mod muted;
+pub(crate) mod open_in_flow;
 mod own_line;
 #[cfg(not(ghostex_web))]
 pub(crate) mod page_answers_notice;

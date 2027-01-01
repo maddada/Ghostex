@@ -139,9 +139,9 @@ pub(super) fn local_date(value: &str, with_date: bool) -> String {
     };
     let local = date.with_timezone(&chrono::Local);
     if with_date {
-        local.format("%b %-d, %Y, %-I:%M %p").to_string()
+        crate::app::helpers::clock::moment(&local, "%b %-d, %Y, {time}")
     } else {
-        local.format("%I:%M %p").to_string()
+        crate::app::helpers::clock::moment(&local, "{time}")
     }
 }
 

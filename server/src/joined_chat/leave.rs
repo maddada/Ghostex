@@ -21,6 +21,8 @@ pub(crate) enum Change<'a> {
         to: &'a str,
         to_id: &'a str,
         to_icon: &'a str,
+        /// The line's own words, when Ghostex changed the agent itself.
+        because: Option<&'a str>,
     },
     /// Another project (`folder`) or another computer.
     Place {
@@ -79,10 +81,11 @@ pub(crate) fn save(
             to,
             to_id,
             to_icon,
+            because,
         } => {
             let back = joined.part(to_id).is_some();
             let unchanged = replaces && joined.last_agent_id.eq_ignore_ascii_case(to_id);
-            (!unchanged).then(|| dividers::switched(from, to, to_icon, back, at))
+            (!unchanged).then(|| dividers::switched(from, to, to_icon, back, because, at))
         }
         Change::Place {
             from, to, folder, ..

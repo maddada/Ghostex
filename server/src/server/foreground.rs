@@ -746,6 +746,7 @@ pub async fn run_gxserver_foreground(
     crate::visual_pages::resume_pending_withdrawals(state.clone());
     crate::session_needs_you::resume_suggestion_answers(state.clone());
     crate::session_needs_you::resume_approvals(state.clone());
+    crate::session_needs_you::start_connect_watch(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
     // Chats on their way to a project when gxserver stopped (no_project/after_turn.rs).

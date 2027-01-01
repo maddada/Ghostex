@@ -1127,10 +1127,10 @@ fn mergeable(
 }
 
 /// The key every computer's home project shares, so the homes are one entry (`identity_of`).
-const HOME_KEY: &str = "home:";
+pub(super) const HOME_KEY: &str = "home:";
 
 /// The key every computer's No project project shares, so they are one entry (`identity_of`).
-const NO_PROJECT_KEY: &str = "no-project:";
+pub(super) const NO_PROJECT_KEY: &str = "no-project:";
 
 /// Whether an entry is the one No project group: it names no computer on its header and its New
 /// Chat (header button) starts on the copy the entry is drawn as, this computer's.

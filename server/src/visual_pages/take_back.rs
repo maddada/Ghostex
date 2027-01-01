@@ -666,11 +666,7 @@ pub(super) fn send_again(record: &mut Value, answers: &Value, questions: &[PageQ
 /// What the agent is told under a second answer.
 fn note_for(sent_at: &str, changes: &Changes, newer_version: bool) -> String {
     let when = chrono::DateTime::parse_from_rfc3339(sent_at)
-        .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%-d %b %Y, %H:%M")
-                .to_string()
-        })
+        .map(|at| crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%-d %b %Y, {time}"))
         .unwrap_or_else(|_| "before".to_string());
     let page = if newer_version {
         "an earlier version of this page"

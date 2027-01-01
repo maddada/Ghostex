@@ -302,6 +302,7 @@ impl DictationHistory {
             .unwrap_or_else(|| "m4a".to_string());
         let when = chrono::DateTime::from_timestamp_millis(created_at)
             .map(|at| {
+                // machine-time: a file name.
                 at.with_timezone(&chrono::Local)
                     .format("%Y-%m-%d %H.%M")
                     .to_string()
@@ -389,7 +390,9 @@ impl DictationHistory {
         // Only gxserver's look at the disk says so; one that doesn't look leaves the buttons.
         let audio_gone = item["audioKept"].as_bool() == Some(false);
         let time = chrono::DateTime::from_timestamp_millis(created_at)
-            .map(|at| at.with_timezone(&chrono::Local).format("%H:%M").to_string())
+            .map(|at| {
+                crate::app::helpers::clock::moment(&at.with_timezone(&chrono::Local), "{time}")
+            })
             .unwrap_or_default();
         let length = clock(item["durationMs"].as_u64().unwrap_or(0));
         let group: SharedString = format!("dictation-row-{id}").into();

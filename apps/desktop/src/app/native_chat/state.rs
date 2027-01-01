@@ -242,8 +242,6 @@ pub(crate) struct NativeChatView {
     /// Each one-line card's title width as last painted, the time stepped aside (unscaled), by
     /// card, which its name and time fit in (cards.rs `title_fit`).
     pub(super) title_room: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
-    /// What the working card measured at its last paint (`working_card.rs`).
-    pub(super) working_card: super::working_card::WorkingCardCells,
     /// The running tool calls' shimmer and spinner, drawn over the rows (row_motion.rs).
     pub(super) row_motion: super::row_motion::RowMotion,
     /// The repeating indicators the pane draws over the chat (indicator_overlay.rs).
@@ -275,6 +273,12 @@ pub(crate) struct NativeChatView {
     /// How many rows the transcript list holds after the transcript's own for messages just
     /// sent that the core has not drawn yet (send_watch.rs).
     pub(super) sent_rows_listed: usize,
+    /// The transcript list ends with the agent's status row (status_row.rs).
+    pub(super) status_row: bool,
+    /// The end of the chat, where the agent's status is, is scrolled out of sight.
+    pub(super) status_out_of_sight: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The ring round the ↓ button, where the pane draws it (scroll_bottom.rs).
+    pub(super) jump_ring: super::indicator_overlay::LiftedPlace,
     /// The chat box's pill strip (pills_strip.rs).
     pub(super) pills_strip: super::pills_strip::PillsStripCells,
     pub(super) save_markdown_window: super::save_markdown::SaveMarkdownWindowState,
@@ -304,9 +308,13 @@ pub(crate) struct NativeChatView {
     /// True while an opened Quiet View Working line's rows render (`line.running`): running
     /// thoughts sit in `SINGLE_LINE_CARD.shell` like plain tool-call groups (`thinking_card.rs`).
     pub(super) quiet_working: bool,
-    /// True while a row a thread sent renders under its "From" line (inbox_delivery_card.rs): the
-    /// line has the time, and an answered page takes one small row.
+    /// True while a row a thread sent renders beside its icon (thread_bubble.rs): the bubble has
+    /// the time, and an answered page is a bubble too.
     pub(super) delivered_row: bool,
+    /// That row's time.
+    pub(super) delivered_time: String,
+    /// The bubbles in the chat by row id, with whether another one follows right after it.
+    pub(super) joined_bubbles: HashMap<String, bool>,
     /// How the finished turn row an opened Quiet View line is drawing right now looks there
     /// (gx-chat-core `QuietTurnLook`); the turn's row takes it, so nothing nested in it sees it.
     pub(super) quiet_turn: Option<ghostex_gx_chat_core::transcript::quiet_view::QuietTurnLook>,
@@ -1073,7 +1081,6 @@ impl NativeChatView {
             pill_bounds: Default::default(),
             stat_room: Default::default(),
             title_room: Default::default(),
-            working_card: Default::default(),
             row_motion: Default::default(),
             indicator_overlay,
             _indicator_overlay_host: indicator_overlay_host,
@@ -1085,6 +1092,9 @@ impl NativeChatView {
             link_presentations_cache: Default::default(),
             transcript_appearance: None,
             sent_rows_listed: 0,
+            status_row: false,
+            status_out_of_sight: Default::default(),
+            jump_ring: Default::default(),
             pills_strip: Default::default(),
             context_editor_window: Default::default(),
             save_markdown_window: Default::default(),
@@ -1101,6 +1111,8 @@ impl NativeChatView {
             quiet_steps: false,
             quiet_boxed: false,
             delivered_row: false,
+            delivered_time: String::new(),
+            joined_bubbles: HashMap::new(),
             quiet_working: false,
             quiet_turn: None,
             quiet_card_header: false,
@@ -2269,10 +2281,11 @@ impl NativeChatView {
     }
 
     fn notify_if_shown_immediate(&mut self, cx: &mut Context<Self>) {
-        if self.pictured {
+        if self.pictured && !cfg!(target_os = "macos") {
             return self.notify_if_shown(cx);
         }
-        if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
+        let hidden = self.pane_hidden && !self.pictured;
+        if self.option_menu.is_none() && (hidden || self.last_render.is_none()) {
             return;
         }
         self.last_notified = Some(web_time::Instant::now());
@@ -2291,13 +2304,14 @@ impl NativeChatView {
     /// Elapsed time since a draw cannot tell whether a pane is hidden: an idle visible chat stopped painting model results after one second until a hover redrew it. Use the pane's existing visibility state. Claude's first-run cards on a new Windows install stayed blank the same way.
     fn notify_if_shown(&mut self, cx: &mut Context<Self>) {
         const NOTIFY_MIN_INTERVAL: Duration = Duration::from_millis(50);
-        /// Each one lays the whole chat out again for its picture.
+        /// Each one lays the whole chat out again for its picture. On the Mac the picture itself
+        /// sees to it that this is not too often (`FRESH_SMALL` in islands/picture.rs).
         const PICTURED_MIN_INTERVAL: Duration = Duration::from_millis(250);
         let hidden = self.pane_hidden && !self.pictured;
         if self.option_menu.is_none() && (hidden || self.last_render.is_none()) {
             return;
         }
-        let min_interval = if self.pictured {
+        let min_interval = if self.pictured && !cfg!(target_os = "macos") {
             PICTURED_MIN_INTERVAL
         } else {
             NOTIFY_MIN_INTERVAL

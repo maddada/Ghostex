@@ -1,3 +1,4 @@
+use super::composer_rows::BOX_BOTTOM;
 use super::edit_shortcuts::ChatEditMenuActions as _;
 use super::keyboard::ComposerInputActions as _;
 use super::{appearance::ChatAppearance, state::NativeChatView};
@@ -33,18 +34,21 @@ impl Render for MaximizedComposer {
             let composer = chat.render_composer(&p, window, cx);
             let edit_menu = chat.edit_menu(window, cx);
             let available = window.viewport_size();
-            let width = (available.width.as_f32() - 48.0 * p.scale)
-                .min(896.0 * p.scale)
-                .max(1.0);
-            let height = (available.height.as_f32() - 48.0 * p.scale)
+            // The box grows up from where it stands in the chat, in the same column, so its row of
+            // buttons stays on the same spot and a second click on Maximize's place undoes the first
+            // (CDXC:SessionChat 2026-12-31 in toolbar.rs).
+            let bottom = BOX_BOTTOM * p.scale;
+            let height = (available.height.as_f32() - 24.0 * p.scale - bottom)
                 .min(720.0 * p.scale)
                 .max(1.0);
+            let column = chat.composer_column(&p, false);
             div()
                 .size_full()
                 .min_h_0()
                 .flex()
-                .items_center()
+                .items_end()
                 .justify_center()
+                .pb(px(bottom))
                 .bg(scrim)
                 .child(crate::app::window::menu_press::watch_presses())
                 .child(chat.watch_composer_menu_presses(cx))
@@ -98,12 +102,14 @@ impl Render for MaximizedComposer {
                 .chat_edit_menu_actions(edit_menu)
                 .on_drop(cx.listener(NativeChatView::drop_composer_files))
                 .child(
-                    div()
-                        .w(px(width))
-                        .h(px(height))
-                        .min_h_0()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(composer),
+                    column.child(
+                        div()
+                            .w_full()
+                            .h(px(height))
+                            .min_h_0()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(composer),
+                    ),
                 )
         })
     }

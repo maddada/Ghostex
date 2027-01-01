@@ -38,6 +38,7 @@ pub(crate) fn row_blocks(kind: &str, session_id: &str, event: &str) -> bool {
             !event.starts_with(WORKER_ASK_NOTIFICATION_PREFIX)
                 || event.starts_with(WORKER_ASK_HOLDS_PREFIX)
                 || event.starts_with(OWNER_ASK_NOTIFICATION_PREFIX)
+                || event.starts_with(STUCK_WORKER_NOTIFICATION_PREFIX)
                 || event.starts_with(RESET_ASK_LAST_DAY_PREFIX)
         }
         NOTIFICATION_FEED_KIND_FAILED

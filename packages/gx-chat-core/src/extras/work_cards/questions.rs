@@ -1,8 +1,5 @@
 use super::*;
 
-/// A day, in ms: a needs-you row older than this sinks below the newer ones (`dock`).
-pub(super) const DAY_MS: i64 = 86_400_000;
-
 /// The mention a work item's Mention button puts in the chat box: `[title](board:B12)`, the
 /// reference a + pick inserts.
 pub(super) fn mention_of(item: &Value) -> String {
@@ -227,7 +224,7 @@ fn question_rows_of(
             let open = asker.waiting(None);
             let noun = if open == 1 { "question" } else { "questions" };
             let snooze = snooze_choices(json!({ "type": "snoozeQuestion", "id": asker.id }));
-            let show_in_chat = if asker.message_id.is_empty() {
+            let show_in_chat = if !asker.in_chat() {
                 Value::Null
             } else {
                 json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })

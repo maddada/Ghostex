@@ -135,11 +135,14 @@ const OWN: [Own; 13] = [
 /// either, so these are no reason to refuse a coordinator as [`newer`] does: they go in a field of
 /// their own, and what isn't known there is left out. They come and go by themselves, so they are
 /// no change ([`Records::seal`]).
-const ALERTS: [Own; 1] = [
+const ALERTS: [Own; 2] = [
     // That it still owes the user "all done" (coordinators/workers_run.rs): its workers stay its
     // own, whether they follow or not.
     own("coordinatorAllDoneOwed/", '/'),
+    // Which stuck workers the user was told of (coordinators/stuck_told.rs).
+    own(STUCK_TOLD, '/'),
 ];
+const STUCK_TOLD: &str = "coordinatorStuckTold/";
 
 impl Own {
     fn key(&self, chat: &Key) -> String {
@@ -255,6 +258,15 @@ fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {
     names.collect::<rusqlite::Result<_>>().map_err(internal)
 }
 
+/// The workers in a [`STUCK_TOLD`] row, each `[server, project, session]`. None in one of another
+/// shape, which a pack could hold.
+fn stuck_told(row: &mut Value) -> impl Iterator<Item = &mut Value> {
+    row.get_mut("workers")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+}
+
 /// A worker of the coordinator `coordinator` has another address: what it keeps about that worker
 /// names it as before. `from` is its server, project and session there; it is in the chat `to` here.
 pub(super) fn name_worker(
@@ -312,6 +324,18 @@ pub(super) fn name_worker(
             params![coordinator.0, coordinator.1, from.0, from.1, from.2, to.0, to.1],
         )
         .map_err(internal)?;
+    }
+    let told_key = own(STUCK_TOLD, '/').key(coordinator);
+    if let Some(told) = metadata(db, &told_key)? {
+        // Only about an alert: one that can't be read keeps no worker from following.
+        if let Ok(mut all) = serde_json::from_str::<Value>(&told) {
+            for worker in stuck_told(&mut all) {
+                if *worker == json!(from) {
+                    *worker = json!(["", to.0, to.1]);
+                }
+            }
+            write_metadata(db, &told_key, &all.to_string())?;
+        }
     }
     // What it sent to the Inbox: who sent it is written once (inbox_deliveries.rs `put`).
     db.execute(
@@ -556,6 +580,17 @@ impl Records {
                     json!(now)
                 };
                 row.insert(server.to_string(), now);
+            }
+        }
+        if let Some(told) = self.alerts.get_mut(&own(STUCK_TOLD, '/').name()) {
+            if let Ok(mut all) = serde_json::from_str::<Value>(told) {
+                for worker in stuck_told(&mut all) {
+                    let server = named(worker[0].as_str().unwrap_or_default());
+                    if let Some(its) = worker.get_mut(0) {
+                        *its = json!(server);
+                    }
+                }
+                *told = all.to_string();
             }
         }
         // `<project>:<session>` for a thread here, with its computer before it for any other.

@@ -42,19 +42,23 @@ fn menu_rows(list: &InboxList, standing: &Standing<'_>) -> Vec<Value> {
             part.sort_by_key(|project| !known.contains(&project.key()));
         }
     }
-    let ticked = choices.iter().filter(|project| !project.left_out).count();
+    let choices = InboxList::lines(choices);
+    let muted = InboxList::lines(muted);
+    let shows = |line: &Vec<&InboxProject>| line.iter().all(|project| !project.left_out);
+    let ticked = choices.iter().filter(|line| shows(line)).count();
     let mut rows = vec![tools(ticked, choices.len())];
-    rows.extend(choices.iter().map(|project| {
-        let mut row = project_row(project);
-        row["checked"] = json!(!project.left_out);
+    rows.extend(choices.iter().map(|line| {
+        let project = line[0];
+        let ticks = shows(line);
+        let mut row = line_row(line);
+        row["checked"] = json!(ticks);
         row["command"] = json!({
             "type": "inboxMenu",
             "op": "project",
-            "machineId": project.machine.remote_id(),
-            "projectId": project.project_id,
-            "leftOut": !project.left_out,
+            "copies": copies(line),
+            "leftOut": ticks,
         });
-        if project.left_out || ticked > 1 {
+        if !ticks || ticked > 1 {
             let name = masked_string(project.name.clone());
             row["only"] = json!({
                 "label": "Only",
@@ -63,8 +67,7 @@ fn menu_rows(list: &InboxList, standing: &Standing<'_>) -> Vec<Value> {
                 "command": {
                     "type": "inboxMenu",
                     "op": "projectOnly",
-                    "machineId": project.machine.remote_id(),
-                    "projectId": project.project_id,
+                    "copies": copies(line),
                 },
             });
         }
@@ -76,7 +79,7 @@ fn menu_rows(list: &InboxList, standing: &Standing<'_>) -> Vec<Value> {
     if !choices.is_empty() {
         rows.push(json!({ "separator": true }));
     }
-    let muted: Vec<Value> = muted.into_iter().map(muted_row).collect();
+    let muted: Vec<Value> = muted.iter().map(|line| muted_row(line)).collect();
     let mut head = json!({
         "id": "muted",
         "label": "Muted",
@@ -125,7 +128,35 @@ pub(super) fn note_same_names(rows: &mut [Value], list: &InboxList, app: &Ghoste
     }
 }
 
-fn project_row(project: &InboxProject) -> Value {
+/// Every copy of the project a line stands for, for its command.
+fn copies(line: &[&InboxProject]) -> Value {
+    (line.iter())
+        .map(|project| {
+            json!({
+                "machineId": project.machine.remote_id(),
+                "projectId": project.project_id,
+            })
+        })
+        .collect()
+}
+
+/// The copies a line's command names.
+pub(super) fn copies_of(command: &Value) -> Vec<ProjectKey> {
+    (command["copies"].as_array().into_iter().flatten())
+        .filter_map(|copy| {
+            Some(ProjectKey {
+                machine: match copy["machineId"].as_str() {
+                    Some(id) => MachineId::Remote(id.to_string()),
+                    None => MachineId::Local,
+                },
+                project_id: copy["projectId"].as_str()?.to_string(),
+            })
+        })
+        .collect()
+}
+
+fn line_row(line: &[&InboxProject]) -> Value {
+    let project = line[0];
     let mut row = json!({
         "id": project.key(),
         "label": project.name,
@@ -133,14 +164,15 @@ fn project_row(project: &InboxProject) -> Value {
         "noLetters": true,
         "picks": true,
     });
-    if let Some(computer) = &project.computer {
+    if let (Some(computer), [_]) = (&project.computer, line) {
         row["suffix"] = json!(computer);
+        row["computer"] = json!(project.machine.remote_id());
     }
     row
 }
 
-fn muted_row(project: &InboxProject) -> Value {
-    let mut row = project_row(project);
+fn muted_row(line: &[&InboxProject]) -> Value {
+    let mut row = line_row(line);
     row["dim"] = json!(true);
     // A second click in the same place would unmute the project that moved there.
     row["firstClickOnly"] = json!(true);
@@ -148,8 +180,7 @@ fn muted_row(project: &InboxProject) -> Value {
     row["command"] = json!({
         "type": "inboxMenu",
         "op": "unmuteProject",
-        "machineId": project.machine.remote_id(),
-        "projectId": project.project_id,
+        "copies": copies(line),
     });
     row
 }
@@ -246,23 +277,56 @@ impl GhostexGpuiApp {
 
     /// Select all, Deselect all and Invert the selection. Muted projects stay muted.
     pub(super) fn pick_inbox_projects(&mut self, pick: &str, cx: &mut Context<Self>) {
-        let pick = pick.to_string();
+        // Inverting goes by what the lines say: one is ticked when all of its copies are.
+        let list = self.gx_store.inbox.list();
+        let inverted: HashSet<String> = (InboxList::lines(list.choices().collect()).iter())
+            .filter(|line| line.iter().any(|project| project.left_out))
+            .flatten()
+            .map(|project| project.key())
+            .collect();
         self.show_inbox_projects(
-            |project| match pick.as_str() {
+            |project| match pick {
                 "all" => true,
                 "none" => false,
-                _ => project.left_out,
+                _ => inverted.contains(&project.key()),
             },
             cx,
         );
     }
 
     /// Only this one of the projects that aren't muted.
-    pub(super) fn show_only_inbox_project(&mut self, only: &ProjectKey, cx: &mut Context<Self>) {
+    pub(super) fn show_only_inbox_project(&mut self, only: &[ProjectKey], cx: &mut Context<Self>) {
         self.show_inbox_projects(
-            |project| project.machine == only.machine && project.project_id == only.project_id,
+            |project| {
+                (only.iter()).any(|copy| {
+                    copy.machine == project.machine && copy.project_id == project.project_id
+                })
+            },
             cx,
         );
+    }
+
+    /// A line ticked or unticked, on every computer that has the project.
+    pub(super) fn leave_out_inbox_projects(
+        &mut self,
+        copies: &[ProjectKey],
+        left_out: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let list = self.gx_store.inbox.list();
+        let is_copy = |project: &InboxProject| {
+            (copies.iter()).any(|copy| {
+                copy.machine == project.machine && copy.project_id == project.project_id
+            })
+        };
+        let shows = |project: &InboxProject| match is_copy(project) {
+            true => !left_out,
+            false => !project.left_out,
+        };
+        for (machine, left_out) in left_out_changes(&list, shows) {
+            let params = json!({ "op": "projects", "leftOut": left_out });
+            self.gx_store_choose_inbox_project(machine, params, cx);
+        }
     }
 
     fn show_inbox_projects(
@@ -306,6 +370,7 @@ mod tests {
 
     fn project(id: &str, muted: bool, left_out: bool) -> InboxProject {
         InboxProject {
+            same: None,
             machine: MachineId::Local,
             computer: None,
             project_id: id.to_string(),
@@ -383,6 +448,36 @@ mod tests {
             known: Some(&known),
         };
         assert_eq!(labels(&menu_rows(&list, &standing)), ["a", "new"]);
+    }
+
+    #[test]
+    fn the_same_project_on_two_computers_is_one_line() {
+        let there = |id: &str, same: Option<&str>, left_out: bool| InboxProject {
+            machine: MachineId::Remote("m2".to_string()),
+            computer: Some("Studio".to_string()),
+            same: same.map(str::to_string),
+            name: "a".to_string(),
+            ..project(id, false, left_out)
+        };
+        let here = InboxProject {
+            same: Some("repo".to_string()),
+            ..project("a", false, false)
+        };
+        let list = list(vec![
+            here,
+            there("a2", Some("repo"), true),
+            there("a3", None, false),
+        ]);
+        assert_eq!(list.projects_label(), "1 of 2 projects");
+        let rows = projects_menu(&list);
+        assert_eq!(labels(&rows), ["a", "a"]);
+        // One copy is left out, so the line isn't ticked and a click shows both.
+        assert_eq!(rows[1]["checked"], false);
+        assert_eq!(rows[1]["command"]["leftOut"], false);
+        assert_eq!(copies_of(&rows[1]["command"]).len(), 2);
+        assert!(rows[1].get("suffix").is_none());
+        assert_eq!(rows[2]["suffix"], "Studio");
+        assert_eq!(rows[2]["computer"], "m2");
     }
 
     #[test]

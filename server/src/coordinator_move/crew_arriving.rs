@@ -123,6 +123,9 @@ fn comes_as(load: &Load, folders: &[Here], coordinator: &Key) -> As {
             asked.insert(param.to_string(), json!(true));
         }
     }
+    if let Some(models) = load.marks.get(coordinators::THREAD_MODELS_KEY) {
+        asked.insert(coordinators::THREAD_MODELS_KEY.to_string(), models.clone());
+    }
     if let Some(account) = &load.account {
         asked.insert("account".into(), json!(account.id));
         asked.insert("accountUserNamed".into(), json!(true));

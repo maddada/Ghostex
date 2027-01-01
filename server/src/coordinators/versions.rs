@@ -378,6 +378,21 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "e9bc9ca65363baa4",
         changes: "- **A Live page with one question of 2-4 short choices reaches the user as a buttons card** with a link to its pictures. `ghostex show` does that by itself and says so, so never ask it again. The answer comes back as it does from any card.",
     },
+    CoordinatorRelease {
+        version: "2.62",
+        instructions: "fa2d91c089c33a1c",
+        changes: "- For routine work, use a lighter matching panel case or the simple-work pick. When the user allows a lighter model or effort, you can choose it for that launch. Keep the saved default.\n- Stop asking workers for progress checks while builds or tests run. Their background tools report completion to them. Use typed waits and let Ghostex wake you when the last dependency clears.",
+    },
+    CoordinatorRelease {
+        version: "2.63",
+        instructions: "4618341eccb05611",
+        changes: "- **Several models for a kind of work:** each kind in Settings > Coordinators, and each Control panel case, can name up to six models in order. `start-thread` takes the first with room, and a thread whose model runs out goes on with the next one by itself; say either in one line. When the user asks, set a list with `ghostex coordinator setup threads <large|focused|simple> --models \"<agent> <model> <effort>, ...\"` or `ghostex coordinator setup case <number|default> --models \"...\"`, and going on by itself with `ghostex coordinator setup carry-on <on|off>`. Pass `--agent` or `--model` only when the user named one for this work: such a thread stops at its limit and asks.",
+    },
+    CoordinatorRelease {
+        version: "2.64",
+        instructions: "52a3c6e977a07b7d",
+        changes: "- **Asked for an update:** when the user asks how it is going, run `ghostex coordinator progress`: it makes a Live page from your work items and puts it in the Inbox. Answer in the chat right after it: where things stand in at most four short lines, and that the page is there. Stop answering such a question with only `ok`, and don't start a thread for that page.\n- **One place at a time:** finished work and answers that ask nothing are a line in your chat and stand under Recent; a page, a pull request or a question stands only in the Inbox until the user dealt with it. Stop telling the user in the chat what waits in the Inbox.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

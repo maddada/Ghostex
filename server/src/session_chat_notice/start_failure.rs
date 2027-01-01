@@ -161,18 +161,33 @@ pub(crate) fn waiting_words(message_waits: bool) -> &'static str {
 /// CDXC:AgentProviders 2026-11-06 DECISION: User, about "Account 5 is signed out": "how would i know wtf is Account 5. why not put the email or the nickname i gave the account anywhere??" The name comes first (the nickname, or the email Settings shows when there is none), then the email, and the number only when neither is known. Hidden emails are masked as Settings masks them instead of turning the card into "Account 5", so the card and the Accounts list read the same.
 /// SEE-ALSO: server/src/session_chat_account_sign_in.rs, accounts/store.rs (`saved_name`), packages/gx-core/src/sidebar_accounts/usage.rs (`mask_account_text`), packages/settings-catalog/src/data/defaults.rs (`hideAccountEmails`).
 pub(crate) fn card_account_name(selector: &str, name: Option<&str>, email: Option<&str>) -> String {
+    card_account_name_with(
+        selector,
+        name,
+        email,
+        account_emails_hidden(),
+        screenshot_mode_on(),
+    )
+}
+
+/// [`card_account_name`] with what is hidden given: Hide account emails, and Broadcast mode.
+pub(crate) fn card_account_name_with(
+    selector: &str,
+    name: Option<&str>,
+    email: Option<&str>,
+    hide_emails: bool,
+    broadcast: bool,
+) -> String {
     fn known(value: Option<&str>) -> Option<&str> {
         value.map(str::trim).filter(|value| !value.is_empty())
     }
     // Screenshot mode names no account (CDXC:ScreenshotMode 2026-12-16 in
     // apps/desktop/src/app/screenshot_mode.rs).
-    let label = known(name)
-        .or_else(|| known(email))
-        .filter(|_| !screenshot_mode_on());
+    let label = known(name).or_else(|| known(email)).filter(|_| !broadcast);
     let Some(label) = label else {
         return format!("Account {selector}");
     };
-    if account_emails_hidden() {
+    if hide_emails {
         ghostex_gx_core::mask_account_text(label)
     } else {
         label.to_string()

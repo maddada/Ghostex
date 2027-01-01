@@ -68,6 +68,9 @@ pub(crate) const WORKER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:";
 pub(crate) const OWNER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:owner:";
 /// Ghostex's own question about a usage reset (accounts/reset_asks/), which goes read by itself too.
 pub(crate) const RESET_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:reset:";
+/// A worker its coordinator could not get going again (stuck_worker.rs), which goes read once it
+/// moves.
+pub(crate) const STUCK_WORKER_NOTIFICATION_PREFIX: &str = "worker-ask:stuck:";
 /// An agent's turn ended on an error Ghostex positively identified (failure.rs); clients draw it red.
 pub(crate) const NOTIFICATION_FEED_KIND_FAILED: &str = "failed";
 /// A banked usage reset of a saved account expires soon; clients draw it red.
@@ -546,13 +549,14 @@ pub(crate) fn mark_worker_ask_notifications_read(
     session_id: &str,
 ) -> DomainResult<usize> {
     db.execute(
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE ?4 AND COALESCE(attentionEventId, '') NOT LIKE ?5",
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE ?4 AND COALESCE(attentionEventId, '') NOT LIKE ?5 AND COALESCE(attentionEventId, '') NOT LIKE ?6",
         params![
             now_iso(),
             session_id,
             format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
             format!("{OWNER_ASK_NOTIFICATION_PREFIX}%"),
-            format!("{RESET_ASK_NOTIFICATION_PREFIX}%")
+            format!("{RESET_ASK_NOTIFICATION_PREFIX}%"),
+            format!("{STUCK_WORKER_NOTIFICATION_PREFIX}%")
         ],
     )
     .map_err(sql_error)

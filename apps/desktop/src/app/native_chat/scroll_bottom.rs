@@ -1,4 +1,5 @@
 use super::{appearance::ChatAppearance, state::NativeChatView};
+use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::hotkeys::{
     GPUI_DEFAULT_GHOSTEX_HOTKEYS, gpui_configured_hotkey_label, gpui_keystroke_from_shared_hotkey,
     gpui_migrated_hotkey_for_action, gpui_platform_hotkey_for_action,
@@ -188,11 +189,6 @@ impl NativeChatView {
     pub(super) fn notify_scroll_bottom_changed(&self, cx: &mut Context<Self>) {
         if self.composer_overlay_active && self.row_motion.is_empty() {
             gpui::App::notify(cx, self.jump_down_host.entity_id());
-            if self.working_card_shown()
-                && let Some(host) = &self.composer_host
-            {
-                gpui::App::notify(cx, host.entity_id());
-            }
         } else {
             cx.notify();
         }
@@ -419,21 +415,17 @@ impl NativeChatView {
         } else {
             cx.entity_id()
         };
-        let composer_target = (self.composer_overlay_active
-            && self.row_motion.is_empty()
-            && self.working_card_shown())
-        .then(|| self.composer_host.as_ref().map(|host| host.entity_id()))
-        .flatten();
+        let away = self.status_out_of_sight.clone();
         let scale = ChatAppearance::current(&self.snapshot).scale;
         gpui::canvas(
             move |_, _, cx| {
                 spliced.laid_out();
                 let left = transcript_left_bottom(&list, &spliced, scale);
-                if drawn.replace(left) != left {
+                let now_away = transcript_distance_to_end(&list, &spliced)
+                    > super::status_row::status_height(scale);
+                let ring = away.replace(now_away) != now_away;
+                if drawn.replace(left) != left || ring {
                     cx.notify(notify_target);
-                    if let Some(composer_target) = composer_target {
-                        cx.notify(composer_target);
-                    }
                 }
                 let top = list.logical_scroll_top();
                 let now_top = top.item_ix == 0 && top.offset_in_item <= px(0.0);
@@ -453,8 +445,8 @@ impl NativeChatView {
     }
 
     /// What still floats over the transcript's bottom edge: the Escape and "Agent was interrupted"
-    /// toasts, and the saved copy's "Loading" pill (saved_copy_line.rs). "Scroll to bottom" and "Previous question" are icon pills on the working card
-    /// (working_card.rs, chat_pills.rs).
+    /// toasts, and the saved copy's "Loading" pill (saved_copy_line.rs). "Scroll to bottom" and "Previous question" are buttons of their own
+    /// (`render_jump_down`, chat_pills.rs).
     pub(super) fn scroll_bottom_button(&self, cx: &Context<Self>) -> AnyElement {
         let glass = crate::app::helpers::window_glass_active_for(self.main_window);
         let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
@@ -555,8 +547,16 @@ impl NativeChatView {
             // In the pane the button keeps the chat box's solid colours, as the pill does
             // (`scroll_bottom_button`).
             let solid = ChatAppearance::current(&self.snapshot);
-            self.jump_down_button(&solid, cx)
+            let button = self.jump_down_button(&solid, cx);
+            let ring = self.lifted_jump_ring(&solid, cx);
+            div()
+                .relative()
+                .child(button)
+                .children(ring)
+                .into_any_element()
         } else {
+            self.indicator_overlay
+                .set(super::indicator_overlay::JUMP_RING, None);
             return (None, false);
         };
         let row = self.floating_row(p, |column| column.justify_end().child(button));
@@ -590,6 +590,30 @@ impl NativeChatView {
             .child(fill(column))
     }
 
+    /// The turning ring round the ↓ button while the agent works and its status at the chat's end
+    /// is scrolled out of sight (status_row.rs has the user's words). The pane draws it over the
+    /// button when it can, so its frames wake nothing else.
+    fn lifted_jump_ring(&self, p: &ChatAppearance, cx: &Context<Self>) -> Option<AnyElement> {
+        let overlay = &self.indicator_overlay;
+        if !self.status_ring_shown() {
+            overlay.set(super::indicator_overlay::JUMP_RING, None);
+            return None;
+        }
+        let still = cx.reduce_motion();
+        if still || !self.indicators_lifted(cx.entity_id()) {
+            overlay.set(super::indicator_overlay::JUMP_RING, None);
+            return Some(jump_ring(p, still));
+        }
+        let (place, look) = (self.jump_ring.clone(), p.clone());
+        overlay.set(
+            super::indicator_overlay::JUMP_RING,
+            Some(std::rc::Rc::new(move || {
+                place.draw(jump_ring(&look, false))
+            })),
+        );
+        Some(self.jump_ring.recorder())
+    }
+
     fn jump_down_button(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
         use super::cursor::ChatCursor as _;
         let label = label().to_string();
@@ -617,6 +641,40 @@ impl NativeChatView {
 
 /// The ↓ button's diameter, unscaled: the pills' 16px glyph with room around it.
 pub(super) const JUMP_DOWN_SIZE: f32 = 28.0;
+
+/// The ring itself, over the button's edge: a turning arc, or a whole quiet ring with Reduce Motion.
+pub(super) fn jump_ring(p: &ChatAppearance, still: bool) -> AnyElement {
+    let s = p.scale;
+    let ring = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size(px(JUMP_DOWN_SIZE * s));
+    if still {
+        return ring
+            .rounded_full()
+            .border(px(2.0 * s))
+            .border_color(p.muted)
+            .into_any_element();
+    }
+    ring.child(
+        gpui::svg()
+            .path("chat-working/ring")
+            .size_full()
+            .text_color(p.primary)
+            .with_throttled_animation(
+                "chat-jump-ring",
+                std::time::Duration::from_millis(1600),
+                |glyph, progress| {
+                    glyph.with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                        progress,
+                    )))
+                },
+            )
+            .keep_phase(),
+    )
+    .into_any_element()
+}
 
 /// The ↓ button's look, in the pane and in its glass window: the shared floating face, the pills'
 /// hover (chat_pills.rs) and the down arrow.
@@ -686,8 +744,8 @@ pub(super) fn floating_face(
         )
 }
 
-/// The centred row the toasts sit in, at the transcript's bottom edge, just above the working card
-/// or the composer.
+/// The centred row the toasts sit in, at the transcript's bottom edge, just above the
+/// composer's stack.
 fn pill_row(p: &ChatAppearance) -> gpui::Div {
     div()
         .absolute()

@@ -77,6 +77,7 @@ impl AgentsTab {
                         None
                     }
                     ModelPickerEvent::Failed(error) => Some(error.clone()),
+                    ModelPickerEvent::Action(_) => None,
                 };
                 if let Some(picker) = page.default_model_pickers.get_mut(&key) {
                     picker.error = error;

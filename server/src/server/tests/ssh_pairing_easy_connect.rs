@@ -89,7 +89,7 @@ fn ed25519_line() -> String {
 
 fn owned() -> TailnetOwnerCheck {
     TailnetOwnerCheck::Owned {
-        peer_ip: "100.71.245.28".parse().unwrap(),
+        peer_ip: "100.64.0.9".parse().unwrap(),
         node_name: "test-phone".to_string(),
     }
 }

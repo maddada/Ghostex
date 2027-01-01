@@ -58,6 +58,14 @@ pub(crate) fn asset(key: &str) -> Option<String> {
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-{SPARK_PAD} -{SPARK_PAD} {box_units} {box_units}"><path d="{path}"/></svg>"#
         ));
     }
+    // The ring round the ↓ button (native_chat/scroll_bottom.rs): two thirds of a turn, on the
+    // button's edge, in its 28px box.
+    if key == "ring" {
+        return Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><path d="M14 1a13 13 0 1 1-11.26 19.5" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/></svg>"#
+                .to_string(),
+        );
+    }
     let (color, step) = key.split_once('-')?;
     let step = step.parse::<u8>().ok().filter(|step| *step <= 32)?;
     let progress = f32::from(step) / 32.0;

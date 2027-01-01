@@ -253,10 +253,10 @@ pub fn outage_length(ms: i64) -> String {
     }
 }
 
-/// "21:02" in this computer's time.
+/// "9:02 PM" in this computer's time.
 pub fn local_clock(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
-        .map(|at| at.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .map(|at| crate::clock_text::moment(&at.with_timezone(&chrono::Local), "{time}"))
         .unwrap_or_default()
 }
 

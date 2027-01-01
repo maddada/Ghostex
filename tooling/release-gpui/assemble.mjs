@@ -114,8 +114,10 @@ function remoteTagExists(tagName) {
  * live state instead of trusting one API reply.
  */
 function publishDraftRelease(tagName) {
+  // GitHub marks a release Latest as it goes public; a staged one waits for its siblings (publish-staged.mjs).
+  const edits = ['--draft=false', ...(publishStage ? ['--latest=false'] : [])];
   for (let attempt = 1; attempt <= 5; attempt += 1) {
-    const edit = spawnSync('gh', ['release', 'edit', tagName, '--repo', 'maddada/Ghostex', '--draft=false'], {
+    const edit = spawnSync('gh', ['release', 'edit', tagName, '--repo', 'maddada/Ghostex', ...edits], {
       encoding: 'utf8',
     });
     const live = spawnSync('gh', ['api', `repos/maddada/Ghostex/releases/tags/${tagName}`], { encoding: 'utf8' });

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::DomainStateError;
 use crate::session_chat_queue::{
-    append_prompt, bump_queue_version, SESSION_CHAT_QUEUE_STATE_QUEUED,
+    append_prompt, bump_queue_version, set_prompt_paused, SESSION_CHAT_QUEUE_STATE_QUEUED,
     SESSION_CHAT_QUEUE_STATE_SENDING,
 };
 
@@ -178,16 +178,18 @@ pub(crate) fn chats_with_shared_rows(
     rows.collect::<Result<_, _>>().map_err(sql_error)
 }
 
-/// Puts a new entry at the end of the queue and returns its row's id.
+/// Puts a new entry at the end of the queue and returns its row's id. A `paused` one is never there
+/// unpaused: the caller's transaction has both writes.
 pub(crate) fn add_entry(
     db: &Connection,
     project_id: &str,
     session_id: &str,
     text: &str,
     entry: &Entry,
+    paused: bool,
 ) -> Result<String, DomainStateError> {
     let (images, column) = (&[], entry.encode());
-    append_prompt(
+    let row = append_prompt(
         None,
         db,
         project_id,
@@ -197,8 +199,11 @@ pub(crate) fn add_entry(
         images,
         None,
         Some(&column),
-    )
-    .map(|row| row.id)
+    )?;
+    if paused {
+        set_prompt_paused(db, project_id, session_id, &row.id, true)?;
+    }
+    Ok(row.id)
 }
 
 /// Puts row `id` right behind row `after`, paused as that one is.

@@ -330,8 +330,10 @@ pub(super) fn chat_settings() -> ChatSettings {
                     .get("chatQuietViewExpandLast")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                bubbles: true,
             }
         }),
+        draws_bubbles: None,
         // The desktop draws its own status line, which is what its gxserver sends the phone
         // (gx-chat-core `menus/context/computer_pins.rs`).
         status_line_from_computer: None,

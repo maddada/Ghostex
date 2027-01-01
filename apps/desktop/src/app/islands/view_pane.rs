@@ -4,6 +4,8 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+#[cfg(not(target_os = "macos"))]
+use std::time::Instant;
 
 use ghostex_islands_core::ContentId;
 use gpui::{
@@ -28,6 +30,8 @@ pub(crate) struct ViewPane {
     focus: FocusHandle,
     /// The web page of its view, while it runs (`view_pages`).
     page: Option<(Entity<CefSurface>, Subscription)>,
+    /// Whether the page was ready to be seen as the view was last drawn, if it was in it.
+    page_drawn: Cell<Option<bool>>,
     /// Where it was drawn last, for its page to start at that size (`cef::CreatingDrawn`).
     area: Rc<Cell<Option<cef::NewPageFrame>>>,
     _app_changes: Option<Subscription>,
@@ -57,6 +61,7 @@ impl ViewPane {
             painted_focused: Cell::default(),
             focus: cx.focus_handle(),
             page: None,
+            page_drawn: Cell::default(),
             area: Rc::default(),
             _app_changes: changes,
         }
@@ -104,6 +109,11 @@ impl ViewPane {
         if self.page() == page.as_ref() {
             return false;
         }
+        if let Some(page) = &page {
+            page.update(cx, |page, cx| page.note_first_load(cx));
+        }
+        // What was drawn last had something else in its place.
+        self.page_drawn.set(Some(false));
         // It is drawn inside this view, which is drawn again only when it is told.
         self.page = page.map(|page| {
             let watched = cx.observe(&page, |_, _, cx| cx.notify());
@@ -123,6 +133,25 @@ impl ViewPane {
     pub(super) fn lacks_its_page(&self) -> bool {
         let page = |mode| super::view_pages::ViewScope::of(mode).is_page();
         self.page.is_none() && self.mode.is_some_and(page)
+    }
+
+    /// The view was last drawn with its page in it, which loads for the first time, since then.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn loads_since(&self, cx: &App) -> Option<Instant> {
+        let page = self.page().filter(|_| self.is_page())?;
+        self.page_drawn.get()?;
+        page.read(cx).loads_since()
+    }
+
+    /// The view is a web page, of which there was nothing to see as it was last drawn. A cover or a
+    /// setup screen in its place is something to see.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn was_blank(&self, cx: &App) -> bool {
+        let Some(page) = self.page().filter(|_| self.is_page()) else {
+            return false;
+        };
+        let drawn = self.page_drawn.get();
+        drawn.is_some_and(|ready| !ready || page.read(cx).lacks_its_picture())
     }
 
     pub(super) fn set_mode(&mut self, mode: Option<TitlebarMode>, cx: &mut Context<Self>) {
@@ -172,10 +201,16 @@ impl Render for ViewPane {
         let content = self.content;
         let mode = self.mode;
         let cards = self.cards.clone();
-        let body = self.app.update(cx, |app, cx| match mode {
-            None if app.island_waits(content).is_some() => app.render_island_waiting(content),
-            None => Some(app.render_island_view_picker(content, &cards, cx)),
-            Some(mode) => app.render_island_view_surface(content, mode, window, cx),
+        let page_drawn = &self.page_drawn;
+        let body = self.app.update(cx, |app, cx| {
+            app.take_view_page_drawn();
+            let body = match mode {
+                None if app.island_waits(content).is_some() => app.render_island_waiting(content),
+                None => Some(app.render_island_view_picker(content, &cards, cx)),
+                Some(mode) => app.render_island_view_surface(content, mode, window, cx),
+            };
+            page_drawn.set(app.take_view_page_drawn());
+            body
         });
         // A pane that was closed fades away with the page it had.
         let last = || match self.page() {

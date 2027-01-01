@@ -21,6 +21,7 @@ path = "src/bin/ghostex-find.rs"
 [dependencies]
 # The rule for which words of a prompt are Ghostex's own (scan/prompt_text.rs).
 ghostex-gx-chat-core = { path = "../gx-chat-core" }
+ghostex-i18n = { path = "../i18n" }
 ghostex-paths = { path = "../paths" }
 libc = "0.2"
 # SQLite is compiled in on every platform: CDXC:Deps 2026-11-21 DECISION in server/Cargo.toml.

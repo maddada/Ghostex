@@ -46,6 +46,10 @@ pub struct QuietViewSettings {
     /// 2026-12-28, [`running_words`]), until the agent stops ([`last_stays_open`]).
     #[serde(default)]
     pub expand_last: bool,
+    /// The host draws a thread's rows as bubbles that stay in view while a line goes on past them
+    /// ([`QuietStretch::kept`]). An app that doesn't know them gets a line before each one.
+    #[serde(default)]
+    pub bubbles: bool,
 }
 
 /// The document's `quietView`: absent where the host sends no settings.
@@ -300,7 +304,7 @@ pub struct QuietStretch {
     /// "3 reports · 1 message sent · 3 tool calls · 1 item updated".
     pub text: String,
     /// What the line says while it is open, without the counts its rows now show: "Working",
-    /// "Worked for 2m 5s", "Previous turn", "Reports" or "Worked".
+    /// "Worked for 2m 5s", "Reports" or "Worked".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub open_text: String,
     /// "1:08 to 1:09 AM" on a line that reports came in on; empty otherwise.
@@ -327,6 +331,11 @@ pub struct QuietStretch {
     /// The parts of the last row that stay in view after the line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<QuietTail>,
+    /// Rows inside the line that stay in view while it goes on past them: what threads sent, placed
+    /// among the coordinator's work by its time. One without `turns` is a row of its own, which an
+    /// opened line leaves off its rail too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<QuietTail>,
     /// The keys of the work item lines (`workCards`, `turnLine`) the line holds, drawn at the top
     /// of the opened line instead of under the reply before it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -344,6 +353,16 @@ pub struct QuietStretch {
     /// the line when the user expands it (`quiet_inner.rs`, CDXC:SessionChat 2026-11-24).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_inner: Option<String>,
+}
+
+impl QuietStretch {
+    /// What of `row` stays in view while the line is shut.
+    pub fn tail_at(&self, row: usize) -> Option<&QuietTail> {
+        self.tail
+            .iter()
+            .chain(&self.kept)
+            .find(|tail| tail.row == row)
+    }
 }
 
 /// One read of a turn's rows still on the server: `id` is the owner a finished turn's card reads
@@ -559,7 +578,7 @@ fn turn_looks(
         }
         // A turn with nothing inside gets no mark, which would stand over nothing.
         let mut first = true;
-        let tail = line.tail.as_ref();
+        let tails: Vec<QuietTail> = line.tail.iter().chain(&line.kept).cloned().collect();
         line.turns = held
             .iter()
             .map(|turn| QuietTurnLook {
@@ -570,7 +589,7 @@ fn turn_looks(
                     .iter()
                     .zip(crate::transcript::quiet_contents::turns_drawn(
                         items[turn.row],
-                        tail.filter(|tail| tail.row == turn.row),
+                        tails.iter().find(|tail| tail.row == turn.row),
                     ))
                     .filter(|(_, drawn)| *drawn && !std::mem::take(&mut first))
                     .map(|((at, label), _)| QuietTurnMark {
@@ -655,7 +674,8 @@ pub struct QuietTurnTail {
 }
 
 /// The host's own settings (the desktop and the web build), which a read's never replace.
-pub fn apply_from_host(state: &mut ChatState, settings: QuietViewSettings) {
+pub fn apply_from_host(state: &mut ChatState, mut settings: QuietViewSettings) {
+    settings.bubbles |= state.transcript_view.draws_bubbles;
     state.transcript_view.quiet_view_from_host = true;
     apply_settings(state, settings);
 }
@@ -674,6 +694,7 @@ pub fn apply_from_read(
     }
     let next = QuietViewSettings {
         expand_last: settings.expand_last.unwrap_or_default(),
+        bubbles: state.transcript_view.draws_bubbles,
     };
     if state.transcript_view.quiet_view_settings != Some(next) {
         apply_settings(state, next);
@@ -899,6 +920,8 @@ struct Inputs {
     /// The newest turn stands still for the user ([`crate::session::working::turn_waits_on_user`]).
     waits: bool,
     expand_last: bool,
+    /// A coordinator's chat in an app that draws bubbles ([`QuietViewSettings::bubbles`]).
+    bubbles: bool,
     /// Detailed view: every line and answers card starts open ([`detailed`]).
     all_open: bool,
     /// Agent work is Reduced or Quiet (`effective_chat_look`).
@@ -929,6 +952,9 @@ impl Inputs {
                 .transcript_view
                 .quiet_view_settings
                 .is_some_and(|settings| settings.expand_last),
+            bubbles: coordinator(state)
+                && (state.transcript_view.quiet_view_settings)
+                    .is_some_and(|settings| settings.bubbles),
             all_open: detailed(state),
             quiet_style: state.transcript_view.effective_chat_look().agent_work
                 != crate::transcript::chat_look::AgentWork::Default,
@@ -1292,9 +1318,6 @@ struct Counts {
     held: Vec<(String, usize)>,
     /// The finished turns' first start and latest end, for "Worked for".
     worked: Option<(Option<i64>, Option<i64>)>,
-    /// A turn whose time the working card shows: the line says its fold's heading instead,
-    /// "Previous turn", or "Worked" in a one-turn chat (`rows::without_worked_time`).
-    previous_turn: Option<&'static str>,
     first_at: Option<i64>,
     last_at: Option<i64>,
     /// The work items its cards name, and how many of them were finished.
@@ -1338,7 +1361,7 @@ impl Counts {
         }
     }
 
-    fn turn(&mut self, label: &str, tally: &crate::document::WorkTally) {
+    fn turn(&mut self, tally: &crate::document::WorkTally) {
         if tally.held.is_empty() {
             self.tools += tally.tool_calls - tally.sent_calls;
         }
@@ -1348,13 +1371,6 @@ impl Counts {
             }
         }
         self.files.extend(tally.changed.iter().cloned());
-        let timed =
-            matches!((tally.started_ms, tally.ended_ms), (Some(start), Some(end)) if end > start);
-        if label == "Previous turn" {
-            self.previous_turn = Some("Previous turn");
-        } else if label == "Worked" && timed && self.previous_turn.is_none() {
-            self.previous_turn = Some("Worked");
-        }
         self.worked = Some(match self.worked {
             None => (tally.started_ms, tally.ended_ms),
             Some((started, ended)) => (started, ended.max(tally.extends_to_ms)),
@@ -1433,6 +1449,38 @@ enum Place {
     Folds,
     /// It folds into the line and ends it, with what of it stays in view after the line.
     Ends(Vec<QuietTurnTail>),
+    /// It stays in view, or these parts of it do, and the line goes on ([`QuietStretch::kept`]).
+    Stays(Vec<QuietTurnTail>),
+}
+
+fn is_placed(id: &str) -> bool {
+    crate::transcript::inbox_deliveries::is_placed_row_id(id)
+}
+
+/// Whether all that stays in view of a finished turn is what threads sent while it ran.
+fn keeps_only_bubbles(tails: &[QuietTurnTail]) -> bool {
+    tails.iter().all(|tail| {
+        tail.artifacts.iter().all(|id| is_placed(id))
+            && !tail.questions
+            && !tail.plans
+            && !tail.helpers
+            && !tail.reply
+            && tail.sends.is_empty()
+    })
+}
+
+/// Whether a thread's row stands in `item`.
+fn holds_a_bubble(item: &TranscriptItem) -> bool {
+    let any = |rows: &[crate::document::ProjectedMessage]| {
+        rows.iter()
+            .any(|row| row["id"].as_str().is_some_and(is_placed))
+    };
+    match item {
+        TranscriptItem::Message { message } => any(std::slice::from_ref(message)),
+        TranscriptItem::CompletedWork { artifacts, .. } => any(artifacts),
+        TranscriptItem::GroupedWork { turns, .. } => turns.iter().any(|turn| any(&turn.artifacts)),
+        TranscriptItem::Unknown(_) => false,
+    }
 }
 
 /// Whether a row only says the chat was compacted. One the user can still undo, or whose change
@@ -1485,6 +1533,9 @@ fn place(
                 return Place::Folds;
             }
             if reads(message, inputs) {
+                if inputs.bubbles && message["id"].as_str().is_some_and(is_placed) {
+                    return Place::Stays(Vec::new());
+                }
                 Place::Reads
             } else {
                 counts.row(message);
@@ -1492,7 +1543,6 @@ fn place(
             }
         }
         TranscriptItem::CompletedWork {
-            label,
             tally,
             artifacts,
             questions,
@@ -1502,7 +1552,7 @@ fn place(
             final_message,
             ..
         } => {
-            counts.turn(label, tally);
+            counts.turn(tally);
             match counts.turn_tail(
                 0,
                 artifacts,
@@ -1515,17 +1565,12 @@ fn place(
                 inputs,
                 answering,
             ) {
-                Some(tail) => Place::Ends(vec![tail]),
+                Some(tail) => ends(vec![tail], inputs),
                 None => Place::Folds,
             }
         }
-        TranscriptItem::GroupedWork {
-            label,
-            tally,
-            turns,
-            ..
-        } => {
-            counts.turn(label, tally);
+        TranscriptItem::GroupedWork { tally, turns, .. } => {
+            counts.turn(tally);
             let tails: Vec<QuietTurnTail> = turns
                 .iter()
                 .enumerate()
@@ -1547,10 +1592,18 @@ fn place(
             if tails.is_empty() {
                 Place::Folds
             } else {
-                Place::Ends(tails)
+                ends(tails, inputs)
             }
         }
         TranscriptItem::Unknown(_) => Place::Reads,
+    }
+}
+
+fn ends(tails: Vec<QuietTurnTail>, inputs: &Inputs) -> Place {
+    if inputs.bubbles && keeps_only_bubbles(&tails) {
+        Place::Stays(tails)
+    } else {
+        Place::Ends(tails)
     }
 }
 
@@ -1581,6 +1634,9 @@ struct Open {
     start: usize,
     key: String,
     counts: Counts,
+    kept: Vec<QuietTail>,
+    /// The user's message had no reply yet when the work began, so it is work on that message.
+    owed: bool,
 }
 
 /// The lines over `items` (see the module).
@@ -1590,6 +1646,8 @@ fn stretches<'a>(
     context: &ChatContext,
 ) -> (Vec<QuietStretch>, Vec<QuietAnswers>) {
     let mut built: Vec<(QuietStretch, Counts)> = Vec::new();
+    // The lines of the coordinator's own work, by key: nobody wrote before it.
+    let mut own_work: BTreeSet<String> = BTreeSet::new();
     // The answers cards, with the row each is drawn in.
     let mut answers: Vec<(QuietAnswers, usize)> = Vec::new();
     let mut open: Option<Open> = None;
@@ -1600,6 +1658,11 @@ fn stretches<'a>(
     let mut answering = Answering::default();
     let all_items: Vec<&'a TranscriptItem> = items.collect();
     answering.newest_compaction = newest_compaction(&all_items);
+    // While the agent works its line stands under the newest bubble, so that one ends the line
+    // before it.
+    let newest_bubble = (inputs.bubbles && inputs.working)
+        .then(|| all_items.iter().rposition(|item| holds_a_bubble(item)))
+        .flatten();
     for (at, item) in all_items.iter().copied().enumerate() {
         length = at + 1;
         turn_rows.extend(TurnRow::of(at, item, inputs.worker));
@@ -1612,36 +1675,73 @@ fn stretches<'a>(
             .as_mut()
             .map(|open| std::mem::take(&mut open.counts))
             .unwrap_or_default();
-        let placed = place(item, &mut counts, inputs, &mut answering);
+        let owed = answering.owed;
+        let placed = match place(item, &mut counts, inputs, &mut answering) {
+            Place::Stays(turns) if turns.is_empty() && open.is_none() => Place::Reads,
+            Place::Stays(turns) if newest_bubble == Some(at) => {
+                if turns.is_empty() {
+                    Place::Reads
+                } else {
+                    Place::Ends(turns)
+                }
+            }
+            placed => placed,
+        };
+        let begun = |open: Option<Open>| {
+            open.unwrap_or_else(|| Open {
+                start: at,
+                key: format!("quiet:{}", row_id(item)),
+                counts: Counts::default(),
+                kept: Vec::new(),
+                owed,
+            })
+        };
+        let mut build = |open: Open, end: usize, tail: Option<QuietTail>, counts: Counts| {
+            if inputs.bubbles && !open.owed {
+                own_work.insert(open.key.clone());
+            }
+            let mut line = stretch(open.key, open.start, end, tail);
+            line.kept = open.kept;
+            built.push((line, counts));
+        };
         match placed {
             Place::Reads => {
-                if let Some(Open { start, key, .. }) = open.take() {
-                    built.push((stretch(key, start, at, None), counts));
+                if let Some(open) = open.take() {
+                    build(open, at, None, counts);
                 }
             }
             Place::Folds => {
-                let (start, key) = open.take().map_or_else(
-                    || (at, format!("quiet:{}", row_id(item))),
-                    |open| (open.start, open.key),
-                );
-                open = Some(Open { start, key, counts });
+                open = Some(Open {
+                    counts,
+                    ..begun(open.take())
+                });
+            }
+            Place::Stays(turns) => {
+                let mut line = begun(open.take());
+                line.kept.push(QuietTail { row: at, turns });
+                open = Some(Open { counts, ..line });
             }
             Place::Ends(turns) => {
-                let (start, key) = open.take().map_or_else(
-                    || (at, format!("quiet:{}", row_id(item))),
-                    |open| (open.start, open.key),
-                );
-                built.push((
-                    stretch(key, start, at + 1, Some(QuietTail { row: at, turns })),
-                    counts,
-                ));
+                let tail = QuietTail { row: at, turns };
+                build(begun(open.take()), at + 1, Some(tail), counts);
             }
         }
     }
     // The stretch after the last thing read: the running turn while the agent works.
     let mut trailing: Option<usize> = None;
-    if let Some(Open { start, key, counts }) = open.take() {
+    if let Some(Open {
+        start,
+        key,
+        counts,
+        kept,
+        owed,
+    }) = open.take()
+    {
+        if inputs.bubbles && !owed {
+            own_work.insert(key.clone());
+        }
         let mut line = stretch(key, start, length, None);
+        line.kept = kept;
         line.running = inputs.working;
         built.push((line, counts));
         trailing = Some(built.len() - 1);
@@ -1681,6 +1781,8 @@ fn stretches<'a>(
         let joined = joined.unwrap_or_else(|| {
             let mut line = stretch(format!("quiet-cards:{}", card.anchor), after, after, None);
             line.after = Some(row);
+            // "2 items updated" under a reply says nothing the bubbles don't.
+            line.hidden = inputs.bubbles;
             built.push((line, Counts::default()));
             built.len() - 1
         });
@@ -1708,9 +1810,13 @@ fn stretches<'a>(
         .into_iter()
         .enumerate()
         .map(|(at, (mut line, counts))| {
+            let own_work = own_work.contains(&line.key);
             if crate::transcript::quiet_contents::is_empty(&line, &all_items) {
                 line.empty = true;
                 words(&mut line, counts, inputs, context);
+                // "Worked for 2s" with nothing in it, and nobody had written.
+                line.hidden |= own_work && !line.running;
+                bubble_words(&mut line, own_work, inputs);
                 return line;
             }
             line.open = inputs.all_open || Some(at) == newest;
@@ -1728,6 +1834,7 @@ fn stretches<'a>(
                 inner_ctx,
             );
             words(&mut line, counts, inputs, context);
+            bubble_words(&mut line, own_work, inputs);
             if line.running {
                 running_words(&mut line, &all_items);
             }
@@ -1817,6 +1924,10 @@ pub fn keep_rows_from(document: &mut Value, first: usize) -> usize {
         if let Some(tail) = line.get_mut("tail") {
             shift(tail, "row");
         }
+        let kept = line.get_mut("kept").and_then(Value::as_array_mut);
+        for kept in kept.into_iter().flatten() {
+            shift(kept, "row");
+        }
         let turns = line.get_mut("turns").and_then(Value::as_array_mut);
         for turn in turns.into_iter().flatten() {
             shift(turn, "row");
@@ -1848,6 +1959,24 @@ fn stretch(key: String, start: usize, end: usize, tail: Option<QuietTail>) -> Qu
 fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
+
+/// The words of a line between bubbles, without the counts ("1 report \u{b7} 4 tool calls"), which
+/// say nothing to the user: how long the work on their message took, or whose work it was when
+/// nobody had written. What it holds shows once it is open.
+fn bubble_words(line: &mut QuietStretch, own_work: bool, inputs: &Inputs) {
+    if !inputs.bubbles || line.running || line.open_text.starts_with("Compacted") {
+        return;
+    }
+    if own_work {
+        line.open_text = OWN_WORK.to_string();
+        line.time.clear();
+    } else if line.open_text == "Reports" {
+        line.open_text = "Worked".to_string();
+    }
+    line.text = line.open_text.clone();
+}
+
+const OWN_WORK: &str = "Coordinator\u{2019}s own work";
 
 /// The line's words and time.
 fn words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs, context: &ChatContext) {
@@ -1908,12 +2037,8 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
     line.open_text = if line.running {
         "Working".to_string()
     } else if counts.reports == 0 && counts.worked.is_some() {
-        if let Some(heading) = counts.previous_turn {
-            heading.to_string()
-        } else {
-            let (started, ended) = counts.worked.unwrap_or_default();
-            crate::transcript::turns::worked_duration_label(started, ended)
-        }
+        let (started, ended) = counts.worked.unwrap_or_default();
+        crate::transcript::turns::worked_duration_label(started, ended)
     } else if counts.reports > 0 {
         if inputs.coordinator {
             "Reports".to_string()
@@ -1930,12 +2055,8 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
             format!("Working \u{b7} {joined}")
         }
     } else if counts.reports == 0 && counts.worked.is_some() {
-        let lead = if let Some(heading) = counts.previous_turn {
-            heading.to_string()
-        } else {
-            let (started, ended) = counts.worked.unwrap_or_default();
-            crate::transcript::turns::worked_duration_label(started, ended)
-        };
+        let (started, ended) = counts.worked.unwrap_or_default();
+        let lead = crate::transcript::turns::worked_duration_label(started, ended);
         if joined.is_empty() {
             lead
         } else {
@@ -2003,7 +2124,11 @@ fn time_range(first: Option<i64>, last: Option<i64>, context: &ChatContext) -> S
     if from == to || from.is_empty() {
         return to;
     }
-    for suffix in [" AM", " PM"] {
+    for afternoon in [false, true] {
+        let (_, suffix) = context.clock_format.meridiem.around(afternoon);
+        if suffix.is_empty() {
+            continue;
+        }
         if let (Some(from), true) = (from.strip_suffix(suffix), to.ends_with(suffix)) {
             if !from.contains(' ') {
                 return format!("{from} to {to}");
@@ -2057,6 +2182,7 @@ mod v2_quiet_tests {
             working: false,
             waits: false,
             expand_last: false,
+            bubbles: false,
             all_open: false,
             quiet_style: false,
             approvals: BTreeSet::new(),

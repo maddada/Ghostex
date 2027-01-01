@@ -182,8 +182,10 @@ impl GpuiVisualPageModalWindow {
         self._glass_watch = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(GLASS_CHECK_EVERY).await;
-                if this
-                    .update_in(cx, |this, window, cx| {
+                // `cx.update` is the page's own window. `this.update_in` would be whichever window read
+                // the page last while drawing (see `sync_catch_up_look`).
+                let watched = cx.update(|window, cx| {
+                    this.update(cx, |this, cx| {
                         // A hidden page is only ordered out: stop polling until `refresh_page_glass`
                         // restarts it when the window is shown again.
                         if this.hidden {
@@ -192,8 +194,8 @@ impl GpuiVisualPageModalWindow {
                         }
                         this.sync_page_glass(true, window, cx);
                     })
-                    .is_err()
-                {
+                });
+                if !matches!(watched, Ok(Ok(()))) {
                     return;
                 }
             }
@@ -370,10 +372,12 @@ impl GpuiVisualPageModalWindow {
     fn look_at_page_glass_soon(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.glass.again = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(GLASS_LOOK_AGAIN).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if !this.hidden {
-                    this.sync_page_glass(keep, window, cx);
-                }
+            let _ = cx.update(|window, cx| {
+                this.update(cx, |this, cx| {
+                    if !this.hidden {
+                        this.sync_page_glass(keep, window, cx);
+                    }
+                })
             });
         }));
     }

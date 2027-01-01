@@ -117,9 +117,71 @@ fn default_workspace_window_bounds(cx: &App) -> WindowBounds {
     WindowBounds::centered(size(px(1280.0 / cx.zoom()), px(820.0 / cx.zoom())), cx)
 }
 
+/// How long Ghostex waits before each new try to open its first window.
+const FIRST_WINDOW_RETRIES: [std::time::Duration; 4] = [
+    std::time::Duration::from_millis(300),
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(4),
+];
+
+/// The first window could not be opened: waits and starts over, or gives up after the last try. The
+/// wait runs in the app's own loop, because Windows hands a new graphics device over as a message.
+fn try_first_window_again(tried: usize, error: &anyhow::Error, cx: &mut App) {
+    let Some(wait) = FIRST_WINDOW_RETRIES.get(tried) else {
+        no_first_window(error)
+    };
+    eprintln!("Ghostex: the first window could not be opened, trying again: {error:#}");
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(*wait).await;
+        cx.update(|cx| open_saved_windows(tried + 1, cx));
+    })
+    .detach();
+}
+
+/// Ghostex can't go on without a first window: says so in plain words and quits.
+///
+/// CDXC:PlatformSupport 2027-01-01 DECISION:
+/// The user picked "Retry, then show a plain message" for GitHub #3626: right after Windows woke or its graphics driver restarted, the graphics card refused the first window for a moment, and Ghostex closed without a word.
+fn no_first_window(error: &anyhow::Error) -> ! {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        eprintln!("Ghostex: the first window could not be opened: {error:#}");
+        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+        let title = wide("Ghostex");
+        let body = wide(&ghostex_i18n::tr(
+            "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.",
+        ));
+        // On a thread of its own: the message's own loop would otherwise run the app's events while
+        // the app is in the middle of this one.
+        let shown = std::thread::spawn(move || {
+            // SAFETY: both texts end with a zero and outlive the call, which returns when it is closed.
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    body.as_ptr(),
+                    title.as_ptr(),
+                    MB_OK | MB_ICONERROR,
+                )
+            };
+        });
+        let _ = shown.join();
+        std::process::exit(1)
+    }
+    // Elsewhere the crash report says what happened.
+    #[cfg(not(target_os = "windows"))]
+    panic!("failed to open GPUI window: {error:#}")
+}
+
 /// Launch: every window open when the app last quit comes back where it was, the first one as the
 /// lead and the key window; the others open behind it without taking focus.
 pub(crate) fn open_saved_workspace_windows(cx: &mut App) {
+    open_saved_windows(0, cx);
+}
+
+/// `tried`: how often the first window could not be opened before.
+fn open_saved_windows(tried: usize, cx: &mut App) {
     let mut lead_window = None;
     for (index, slot) in saved_workspace_window_slots().into_iter().enumerate() {
         let lead = index == 0;
@@ -147,7 +209,10 @@ pub(crate) fn open_saved_workspace_windows(cx: &mut App) {
             });
         }
         if lead {
-            lead_window = Some(opened.expect("failed to open GPUI window"));
+            match opened {
+                Ok(window) => lead_window = Some(window),
+                Err(error) => return try_first_window_again(tried, &error, cx),
+            }
         }
     }
     write_workspace_windows_manifest();

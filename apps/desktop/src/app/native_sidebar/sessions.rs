@@ -177,6 +177,7 @@ impl GhostexGpuiApp {
             || machine_fold_lead
                 .as_ref()
                 .is_some_and(|(_, _, _, contains_active)| *contains_active);
+        let open_behind = !highlighted && self.sidebar_row_open(session);
         let stale = out_of_reach && !session.is_browser();
         // A coordinator's thread drawn here from another computer (`computerName`, threads.rs).
         let borrowed_thread = session.details.get("computerName").is_some();
@@ -517,6 +518,20 @@ impl GhostexGpuiApp {
                 scale,
             ));
         }
+        let news = session.has_unseen_news
+            && !matches!(session.activity.as_str(), "working" | "attention")
+            && !session.has_background_work
+            && !hides_status
+            && !question
+            && !approval
+            && !failed
+            && !quota_waiting
+            && timer.is_none()
+            && folded_dots.is_none()
+            && elsewhere_dot.is_none();
+        if news && !buttons_shown {
+            trailing.push(super::status::news_indicator(scale));
+        }
         if worker_working_dot && !buttons_shown {
             trailing.extend(super::status::activity_indicator(
                 "working", false, false, scale,
@@ -532,6 +547,7 @@ impl GhostexGpuiApp {
             && !failed
             && !quota_waiting
             && !worker_working_dot
+            && !news
             && elsewhere_dot.is_none()
             && (timer.is_some()
                 || (show_time
@@ -578,6 +594,11 @@ impl GhostexGpuiApp {
             },
             if approval { "waiting for approval" } else { "" },
             if question { "needs an answer" } else { "" },
+            if self.row_waiting_for_its_computer() == Some(session_id.as_str()) {
+                "opens once its computer is connected"
+            } else {
+                ""
+            },
             elsewhere_dot.map_or("", super::status::elsewhere_words),
             time.as_str(),
         ]
@@ -608,6 +629,7 @@ impl GhostexGpuiApp {
                 .when(cx.has_active_drag(), |row| row.child(self.native_sidebar.drop_lines.note(LineRow::Session(session_id.clone()), scale, 0.0, 0.0)))
                 .when(!highlighted && question_fill.is_none(), |row| row.hover(|row| row.bg(appearance.session_hover)))
                 .when(highlighted, |row| row.child(super::decorations::session_outline(appearance)))
+                .when(open_behind, |row| row.child(super::open_in_flow::open_dot(appearance)))
                 .when_some(question_fill, |row, fill| row.bg(fill).hover(move |row| row.bg(fill)))
                 .children(super::threads::thread_tree_lines(session, card_height, anchor, appearance))
                 .children(self.render_native_session_decorations(session, appearance, cx))
@@ -665,11 +687,12 @@ impl GhostexGpuiApp {
                         app.dispatch_native_sidebar_ui(json!({"type": "sessionAction", "sessionId": session_id, "action": "rename"}), cx);
                         return;
                     }
-                    if stale { return; }
                     let modifiers = event.modifiers();
                     // Shift and Cmd/Ctrl select along the Project list's order, which a Unified thread is not drawn in; a Unified card ignores them too.
                     if unified && (modifiers.shift || modifiers.platform || modifiers.control) { return; }
                     let mode = if modifiers.shift { "range" } else if modifiers.platform || modifiers.control { "additive" } else { "focus" };
+                    // A chat opens with its saved messages, a terminal once its computer is there (app/row_wait.rs).
+                    if stale && !(mode == "focus" && app.row_opens_while_away(&session_id)) { return; }
                     // A coordinator's thread nested from another computer this app has not connected to yet: connect, then open it.
                     if mode == "focus" { app.note_row_click(&session_id, modifiers.alt); }
                     if mode == "focus" && borrowed_thread && app.open_borrowed_thread_row_when_connected(&session_id, cx) { return; }
@@ -688,7 +711,7 @@ impl GhostexGpuiApp {
                         }
                         if pending.is_none() {
                             let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
-                            app.reveal_floating_sessions(cx);
+                            app.reveal_opened_session(&session_id, cx);
                         }
                     }
                 }))

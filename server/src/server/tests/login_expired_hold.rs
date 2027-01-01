@@ -1075,6 +1075,111 @@ async fn unbound_default_claude_chat_gets_own_login_card_and_never_marks_saved_a
     );
 }
 
+/// What each kind of caller reads on the sign-in card of a chat on a saved account: a Collab guest
+/// no account and no computer; the user's agents and connected computers the card as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_guest_reads_a_sign_in_card_without_its_account() {
+    use crate::security::{Principal, SessionRole};
+    use crate::session_chat_notice::{
+        SessionChatTerminalNotice, SessionChatTerminalNoticeSeverity,
+        SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+    };
+    let chat = Chat::new("claude", json!({}));
+    let card = || {
+        let mut notice = SessionChatTerminalNotice::new(
+            SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+            SessionChatTerminalNoticeSeverity::Error,
+            SessionChatTerminalNoticeSource::Watchdog,
+            "Work is signed out",
+        )
+        .with_input_blocking(false);
+        notice.detail = Some("Login for account 3 (work@example.com) on studio expired.".into());
+        notice.details = Some("work@example.com: login expired".into());
+        notice
+    };
+    let read = |caller: Principal| {
+        // A fresh reading each time, so none is taken from the made-up screen.
+        chat.state.session_chat_option_cache.lock().unwrap().insert(
+            crate::server::session_observer_key(&chat.project, &chat.session),
+            crate::session_chat_options::SessionChatOptionCacheEntry {
+                fetched_at: std::time::Instant::now(),
+                projected_compacting: None,
+                projected_fleet: None,
+                projected_monitor: None,
+                projected_screen_approval: None,
+                unpublished_screen_approval: None,
+                model_grace_started: None,
+                retired_notice: None,
+                value: crate::session_chat_options::SessionChatTerminalDetection {
+                    notice: Some(card()),
+                    captured: true,
+                    attempted: true,
+                    ..Default::default()
+                },
+            },
+        );
+        let body = json!({ "params": {
+            "projectId": chat.project, "sessionId": chat.session,
+        } });
+        let state = chat.state.clone();
+        async move {
+            let routed = crate::server::route_http::chat_answer_for_test(
+                &state,
+                caller,
+                "/api/readSessionChat",
+                body,
+            )
+            .await;
+            let bytes = axum::body::to_bytes(routed.response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let answer: Value = serde_json::from_slice(&bytes).unwrap();
+            let notice = answer["result"]["terminalNotice"].clone();
+            assert!(notice.is_object(), "{answer}");
+            notice
+        }
+    };
+
+    let guest = read(Principal::Guest {
+        share_id: "share".into(),
+    })
+    .await;
+    assert_eq!(guest["title"], "The agent is signed out");
+    assert_eq!(
+        guest["detail"],
+        "The owner of this chat has to sign in again."
+    );
+    let text = guest.to_string();
+    for secret in ["Work", "@", "account 3", "studio"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+
+    for caller in [
+        Principal::Session {
+            project_id: chat.project.clone(),
+            session_id: chat.session.clone(),
+            role: SessionRole::Coordinator,
+        },
+        Principal::Peer {
+            server_id: "S5x".into(),
+            name: "Laptop".into(),
+            user_acted: None,
+        },
+    ] {
+        let kind = caller.kind();
+        let notice = read(caller).await;
+        assert_eq!(notice["title"], "Work is signed out", "{kind}");
+        assert_eq!(
+            notice["detail"], "Login for account 3 (work@example.com) on studio expired.",
+            "{kind}"
+        );
+        assert_eq!(
+            notice["details"], "work@example.com: login expired",
+            "{kind}"
+        );
+    }
+}
+
 /// A stand-in Native host on the computer's own login. It takes every message, signed in or not.
 struct OwnLoginHost {
     /// The sign-in error it reports with its state, `None` once the sign-in works.

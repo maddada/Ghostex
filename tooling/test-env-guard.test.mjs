@@ -80,9 +80,13 @@ describe('test environment isolation contract', () => {
         const probeBody =
           '#!/bin/sh\nprintf "HOME=%s\\nXDG=%s\\nTOKEN=%s\\n" "$HOME" "${XDG_DATA_HOME:-}" "${GHOSTEX_SESSION_TOKEN:-}"\n';
         const nonTest = path.join(scratch, 'deps/ghostex/target/debug/xtask');
-        const unitTest = path.join(scratch, 'target/debug/deps/gxserver_core-0123456789abcdef');
+        const unitTest = path.join(
+          scratch,
+          'target/debug/build/gxserver-core/0123456789abcdef/out/gxserver_core-0123456789abcdef'
+        );
+        const oldLayoutUnitTest = path.join(scratch, 'target/debug/deps/gxserver_core-0123456789abcdef');
         const docTest = path.join(scratch, 'rustdoctestAbCdEf/rust_out');
-        for (const bin of [nonTest, unitTest, docTest]) {
+        for (const bin of [nonTest, unitTest, oldLayoutUnitTest, docTest]) {
           mkdirSync(path.dirname(bin), { recursive: true });
           writeFileSync(bin, probeBody);
           chmodSync(bin, 0o755);
@@ -105,7 +109,7 @@ describe('test environment isolation contract', () => {
         expect(nonTestRun.stdout).toContain(`HOME=${callerHome}\n`);
         expect(nonTestRun.stdout).toContain(`XDG=${poisonedEnv.XDG_DATA_HOME}\n`);
 
-        for (const testBin of [unitTest, docTest]) {
+        for (const testBin of [unitTest, oldLayoutUnitTest, docTest]) {
           const run = spawnSync('sh', ['-c', script, 'ghostex-cargo-runner', testBin], {
             encoding: 'utf8',
             env: poisonedEnv,

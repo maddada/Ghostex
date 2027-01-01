@@ -276,6 +276,17 @@ pub(crate) fn create_agent_session_params_for_project(
     if lead_worker {
         runtime_settings.insert(super::codex_lean::LEAD_WORKER_KEY.to_string(), json!(true));
     }
+    // The models a coordinator's thread may go on with (coordinators/thread_models.rs), the same way.
+    runtime_settings.remove(crate::coordinators::THREAD_MODELS_KEY);
+    if let Some(models) = params
+        .get(crate::coordinators::THREAD_MODELS_KEY)
+        .filter(|models| models.is_object())
+    {
+        runtime_settings.insert(
+            crate::coordinators::THREAD_MODELS_KEY.to_string(),
+            models.clone(),
+        );
+    }
     let thread_marked_handovers =
         params.get("markedHandovers").and_then(Value::as_bool) == Some(true);
     if thread_marked_handovers {

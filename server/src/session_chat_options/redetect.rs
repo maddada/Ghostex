@@ -160,7 +160,7 @@ pub(crate) fn schedule_session_chat_option_redetect(
 }
 
 /// Screen-derived fields that survive when a session is not running (sleeping/stopped):
-/// memory-guard / stopped-threads / night-cover / removed-account notices, and on-disk Claude/Antigravity workflow
+/// memory-guard / stopped-threads / night-cover / removed-account / sleeping-at-its-limit notices, and on-disk Claude/Antigravity workflow
 /// cards. Kept identical to the non-running branch in `session_chat_read.rs` so state frames and
 /// one-shot sleeping snapshots never blank cards the initial HTTP read shows.
 pub(crate) struct NonRunningScreenState {
@@ -182,7 +182,8 @@ pub(crate) fn read_non_running_screen_state(
             .or_else(|| crate::coordinators::stopped_threads_card(project_id, session_id));
     let notice = stopped_card
         .or_else(|| crate::accounts::long_token::night_cover::card(project_id, session_id))
-        .or_else(|| crate::accounts::removed_account::card(project_id, session_id));
+        .or_else(|| crate::accounts::removed_account::card(project_id, session_id))
+        .or_else(|| crate::accounts::next_model::asleep_card(project_id, session_id));
     let workflows = if agent.as_deref() == Some("claude") {
         crate::session_chat_claude_workflow_cards::read_session_chat_workflows(
             agent_session_path.as_deref(),

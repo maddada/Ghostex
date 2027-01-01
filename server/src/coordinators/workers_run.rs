@@ -16,7 +16,8 @@ use super::idle_wait::IdleWaitReason;
 use super::live::{classify_thread_live, thread_live, waits_for_users_approval};
 use super::playbook::{read_metadata, write_metadata};
 use super::records::{list_threads_for, SessionKey, ThreadRecord};
-use super::remote_threads::list_remote_threads_for;
+use super::remote_stall::remote_stuck_since;
+use super::remote_threads::{list_remote_threads_for, RemoteThreadRecord};
 use super::stall::session_stuck_since;
 use super::state::{ThreadProgress, ThreadState};
 use super::work::{list_work_items, WorkThread};
@@ -47,6 +48,7 @@ pub(super) fn workers_run(repository: &DomainRepository<'_>, key: &SessionKey) -
             threads.iter().any(|thread| {
                 thread.resolved_at.is_none()
                     && thread.last_state.as_deref() == Some(ThreadState::Working.as_str())
+                    && remote_stuck_since(&thread.key()).is_none()
             })
         })
 }
@@ -77,11 +79,19 @@ fn thread_runs(thread: &ThreadRecord, session: Option<&Value>, now: &str) -> boo
     }
 }
 
+/// Since when a worker on another computer is stuck. One that computer reads as waiting, or that
+/// cannot be reached now, is not known to be.
+pub(super) fn remote_thread_stuck_since(thread: &RemoteThreadRecord) -> Option<i64> {
+    remote_stuck_since(&thread.key())
+        .filter(|_| thread.last_state.as_deref() == Some(ThreadState::Working.as_str()))
+}
+
 /// Whether a worker is held up: it is stuck, or waits for the user's approval, or for the answer to
 /// a question it put on the coordinator's board before it ended its turn, or waits on another
-/// computer. It has not ended, so all is not done. Approvals and questions have rung; a stuck worker
-/// is its coordinator's to heal, and rings for the user only as Settings > Notifications > Workers
-/// says (worker_alerts.rs). A question the user put off counts as nothing until it is back.
+/// computer, or worked on one that cannot be reached now. It has not ended, so all is not done.
+/// Approvals and questions have rung; a stuck worker is its coordinator's to heal, and rings for the
+/// user once when that did not help (stuck_told.rs), or as Settings > Notifications > Workers says
+/// (worker_alerts.rs). A question the user put off counts as nothing until it is back.
 pub(super) fn a_worker_is_held_up(repository: &DomainRepository<'_>, key: &SessionKey) -> bool {
     let db = repository.connection();
     let open: Vec<ThreadRecord> = list_threads_for(db, &key.0, &key.1)
@@ -104,11 +114,12 @@ pub(super) fn a_worker_is_held_up(repository: &DomainRepository<'_>, key: &Sessi
                     waits_for_users_approval(&session, ThreadProgress::of(thread))
                 })
     });
-    let waiting = Some(ThreadState::Waiting.as_str());
     if held_up
-        || remote
-            .iter()
-            .any(|thread| thread.last_state.as_deref() == waiting)
+        || remote.iter().any(|thread| {
+            thread.last_state.as_deref() == Some(ThreadState::Waiting.as_str())
+                || (thread.last_state.as_deref() == Some("unreachable") && thread.observed_working)
+                || remote_thread_stuck_since(thread).is_some()
+        })
     {
         return true;
     }
