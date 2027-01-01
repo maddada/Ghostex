@@ -59,9 +59,9 @@ pub(crate) fn terminal_open_failure_words(
             title: "This terminal's folder is missing",
             message: match folder {
                 Some(folder) => format!(
-                    "{folder} no longer exists, so the terminal can't start there. Put the folder back, then try again."
+                    "{folder} can't be reached, so the terminal can't start there. Put the folder back or connect its drive, then try again."
                 ),
-                None => "Its folder no longer exists, so the terminal can't start there. Put the folder back, then try again.".to_string(),
+                None => "Its folder can't be reached, so the terminal can't start there. Put the folder back or connect its drive, then try again.".to_string(),
             },
         };
     }

@@ -6,8 +6,18 @@ use crate::app::core::*;
 use crate::app::extensions::*;
 use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::model::titlebar_mode::*;
+use crate::app::window::settings_modal::tabs::extensions::ViewOrder;
 use crate::shared_settings;
 use anyhow::Result;
+
+/// The order the user gave the views.
+pub(crate) fn saved_view_order() -> ViewOrder {
+    let settings = shared_settings::shared_sidebar_settings_snapshot();
+    ViewOrder::of(
+        settings.object(),
+        crate::app::canvas::canvas_extension_installed(),
+    )
+}
 
 impl GhostexGpuiApp {
     pub(crate) fn hide_code_view_tab(&mut self, cx: &mut gpui::Context<Self>) {
@@ -217,20 +227,11 @@ impl GhostexGpuiApp {
                 }),
         );
         // CDXC:Titlebar 2026-09-20 DECISION:
-        // User: Option+1..9 follows the tabs in the view panel (screen 07), falling through to this order for a number past the last tab. The order itself: CDXC:Titlebar 2026-12-31 on `titlebar_view_order_rank`.
+        // User: Option+1..9 follows the tabs in the view panel (screen 07), falling through to this order for a number past the last tab. The order itself: CDXC:Titlebar 2026-12-31 on `ViewOrder`.
         // This supersedes the 2026-09-09 wording that the numbers followed the titlebar's displayed list, which no longer exists. Since 2026-09-24 a newly opened tab goes at the end of the tabs bar instead of taking its place from this order (app/view_panel.rs).
         // SEE-ALSO: packages/shared/ghostex-settings/titlebar-view-order.ts (deleted 2026-10-01) uses the same mode slugs for Settings.
-        let snapshot = shared_settings::shared_sidebar_settings_snapshot();
-        let order = snapshot.object().get("titlebarViewOrder");
-        let order = order.and_then(serde_json::Value::as_array);
-        let order = order.into_iter().flatten();
-        let order: Vec<&str> = order.filter_map(serde_json::Value::as_str).collect();
-        items.sort_by_cached_key(|item| {
-            crate::app::window::settings_modal::tabs::extensions::titlebar_view_order_rank(
-                &order,
-                &item.mode.element_slug(),
-            )
-        });
+        let order = saved_view_order();
+        items.sort_by_cached_key(|item| order.rank(&item.mode.element_slug()));
         // An extension leaves as it is turned off here, before gxserver has answered.
         let installed = &self.extensions_snapshot.installed;
         items.retain(|item| match item.mode {

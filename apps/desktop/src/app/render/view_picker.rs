@@ -11,6 +11,7 @@ use gpui::IntoElement;
 use gpui::MouseButton;
 use gpui::MouseDownEvent;
 use gpui::ParentElement as _;
+use gpui::StatefulInteractiveElement as _;
 use gpui::Styled as _;
 use gpui::Window;
 use gpui::div;
@@ -24,6 +25,8 @@ use gpui_component::v_flex;
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
+#[cfg(not(ghostex_web))]
+use crate::app::workarea::view_visibility::saved_view_order;
 use crate::*;
 
 /// Where one picker's cards are, and what the keyboard and an x marked among them
@@ -36,6 +39,8 @@ pub(crate) struct ViewPickerCards {
     pub(crate) reveal: Cell<bool>,
     /// The card whose x is red, and since when.
     pub(crate) armed: Cell<Option<(TitlebarMode, web_time::Instant)>>,
+    /// The card in the hand, and the place in its group it would get.
+    pub(crate) dragged: Cell<Option<(TitlebarMode, usize)>>,
     /// How high the list was drawn last, and the least it stays, so that the cards don't move down
     /// by half a row each time one of them is turned off.
     pub(crate) height: Cell<gpui::Pixels>,
@@ -45,14 +50,14 @@ pub(crate) struct ViewPickerCards {
 /// Which of the picker's two groups a view belongs to. Ruling 13: the picker lists everything, so
 /// the groups are only how it is read, never what it leaves out.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ViewPickerGroup {
+pub(super) enum ViewPickerGroup {
     BuiltIn,
     /// Websites, custom views and those of extensions.
     Added,
 }
 
 impl ViewPickerGroup {
-    fn of(mode: TitlebarMode) -> Self {
+    pub(super) fn of(mode: TitlebarMode) -> Self {
         match mode {
             mode if mode.is_added_view() => Self::Added,
             _ => Self::BuiltIn,
@@ -169,7 +174,18 @@ impl GhostexGpuiApp {
         cards: &Rc<ViewPickerCards>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let groups = self.view_picker_groups(island_content.is_some());
+        #[cfg_attr(ghostex_web, allow(unused_mut))]
+        let mut groups = self.view_picker_groups(island_content.is_some());
+        // Dropped beside the list, a card goes back.
+        if !cx.has_active_drag() {
+            cards.dragged.set(None);
+        }
+        #[cfg(not(ghostex_web))]
+        if let Some(dragged) = cards.dragged.get() {
+            for (_, items) in &mut groups {
+                super::view_card_drag::with_dragged_card(items, dragged);
+            }
+        }
         let subtitle = if island_content.is_some() {
             "Pick what to open in this pane."
         } else if groups.is_empty() {
@@ -215,16 +231,23 @@ impl GhostexGpuiApp {
                         .child(label),
                 );
             }
-            for pair in items.chunks(2) {
+            for (at, pair) in items.chunks(2).enumerate() {
                 let mut row = h_flex()
                     .w_full()
                     .mb(px(VIEW_PICKER_CARD_GAP))
                     .items_stretch()
                     .gap(px(VIEW_PICKER_CARD_GAP));
-                for item in pair {
+                for (column, item) in pair.iter().enumerate() {
                     let key = keys.iter().find(|(_, of)| of.mode == item.mode);
                     let key = key.map(|(key, _)| *key);
-                    let card = self.render_view_picker_card(*item, key, island_content, cards, cx);
+                    let place = at * 2 + column;
+                    let card = self.render_view_picker_card(
+                        *item,
+                        (key, place),
+                        island_content,
+                        cards,
+                        cx,
+                    );
                     row = row.child(card);
                 }
                 if pair.len() == 1 {
@@ -263,6 +286,8 @@ impl GhostexGpuiApp {
             .overflow_y_scroll()
             .track_scroll(&cards.scroll)
             .child(body);
+        #[cfg(not(ghostex_web))]
+        let list = self.view_card_list(list, island_content, cards, cx);
         v_flex()
             .id(picker_id)
             .size_full()
@@ -332,8 +357,8 @@ impl GhostexGpuiApp {
     /// User: "i dont get why some are shown under more views and some aren't". More views held what was on without anyone having turned it on (Terminal and Issues, Canvas and Storybook where an install had them); with an x on every view it is gone, here, in New pane's menu and in the `+` menu of Classic's panel, and everything that is on is in one list. Supersedes More views in the 2026-12-27 decision on `titlebar_mode_hidden_by_default`.
     ///
     /// What a new pane of Ghostex Flow can be: a chat (`Agents`), a terminal and a web page, which
-    /// are a new one each time, then Ghostex's other views in their fixed order, and last the views
-    /// they added, in their order (Settings > Extensions > Views > Arrange views).
+    /// are a new one each time, then Ghostex's other views, and last the views they added,
+    /// each in the order the user dragged them to (view_card_drag.rs).
     ///
     /// CDXC:Islands 2026-12-27 DECISION:
     /// User, of the menu of New pane: "why is browser and stuff missing from this but shown in empty view?" An empty pane and that menu (islands/new_pane_menu.rs) both take this list, so they always offer the same: chat, terminal, Browser and all views. Supersedes the menu of 2026-12-26, which left Browser and Terminal to New session's menu.
@@ -346,13 +371,15 @@ impl GhostexGpuiApp {
         };
         let mut choices = self.view_picker_entries();
         choices.insert(0, chat);
+        let order = saved_view_order();
+        choices.sort_by_cached_key(|choice| order.rank(&choice.mode.element_slug()));
         choices
     }
 
     fn render_view_picker_card(
         &self,
         item: TitlebarModeSwitcherItem,
-        key: Option<char>,
+        (key, place): (Option<char>, usize),
         island_content: Option<u64>,
         cards: &Rc<ViewPickerCards>,
         cx: &mut gpui::Context<Self>,
@@ -406,11 +433,21 @@ impl GhostexGpuiApp {
         let off = self.view_card_x(&card_id, mode, island_content.is_some(), cards, cx);
         #[cfg(ghostex_web)]
         let off: Option<AnyElement> = None;
+        // Only a pane of Ghostex Flow has the bar it pins to.
+        #[cfg(not(ghostex_web))]
+        let pin = island_content.map(|_| self.view_card_pin(&card_id, mode, cards, cx));
+        #[cfg(ghostex_web)]
+        let pin: Option<AnyElement> = None;
+        #[cfg(not(ghostex_web))]
+        let image = extension.map(|extension| extension.icon_image.clone());
+        #[cfg(ghostex_web)]
+        let _ = place;
         let group = card_id.clone();
         let look = PickerCard {
             scale: 1.0,
             dashed,
             dim,
+            corner: if pin.is_some() { 44.0 } else { 20.0 },
         };
         picker_card(card_id, icon, pane_choice_label(mode), description, look)
             .role(gpui::Role::Button)
@@ -438,14 +475,17 @@ impl GhostexGpuiApp {
                 this.tooltip(move |window, cx| titlebar_tooltip(description.clone(), window, cx))
             })
             .when(available, |this| {
-                this.hover(move |this| this.bg(hover)).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
-                        window.prevent_default();
+                this.hover(move |this| this.bg(hover)).on_click(cx.listener(
+                    move |this, _: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
                         this.open_view_card(island_content, mode, window, cx);
-                    }),
-                )
+                    },
+                ))
+            })
+            // It opens as it is let go, for a press can also begin a drag.
+            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
             })
             // Its key does nothing while the view can't open.
             .when_some(key.filter(|_| available), |this, key| {
@@ -465,11 +505,20 @@ impl GhostexGpuiApp {
                         .child(crate::hotkey_label::key_cap_label(&key.to_string())),
                 )
             })
+            .children(pin)
             .children(off)
             .map(|card| {
                 #[cfg(not(ghostex_web))]
                 let card = {
-                    use gpui::StatefulInteractiveElement as _;
+                    let card = self.draggable_view_card(
+                        card,
+                        mode,
+                        place,
+                        island_content,
+                        image,
+                        cards,
+                        cx,
+                    );
                     let cards = cards.clone();
                     // Its red x stands down as the pointer leaves.
                     card.on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
@@ -595,6 +644,8 @@ pub(crate) struct PickerCard {
     pub(crate) dashed: bool,
     /// How strong its icon, name and fill are.
     pub(crate) dim: f32,
+    /// The room its name leaves at the top right.
+    pub(crate) corner: f32,
 }
 
 /// The card of the picker, and of a project with nothing open in Ghostex Flow
@@ -605,7 +656,12 @@ pub(crate) fn picker_card(
     icon: AnyElement,
     name: gpui::SharedString,
     line: gpui::SharedString,
-    PickerCard { scale, dashed, dim }: PickerCard,
+    PickerCard {
+        scale,
+        dashed,
+        dim,
+        corner,
+    }: PickerCard,
 ) -> gpui::Stateful<gpui::Div> {
     let (fill, border, _) = view_picker_card_colors();
     let one_line = || {
@@ -636,6 +692,7 @@ pub(crate) fn picker_card(
                 .w_full()
                 .min_w_0()
                 .items_center()
+                .pr(px(corner * scale))
                 .gap(px(8.0 * scale))
                 .opacity(dim)
                 .child(icon)

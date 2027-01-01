@@ -17,7 +17,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 /// The fold row of page `tab`'s Power User Flags (`ghostex_settings_catalog::power_user_flags`): its
-/// title, and the small line under it on Terminal, whose fold is Customize the terminal.
+/// title, and the small line under it on Terminal.
 ///
 /// CDXC:Settings 2026-12-07 DECISION:
 /// User: "also i want power user flags to be just plain text with a chevron next to it to not entice people to click it. it's basically there to hide features i don't think most people would use". So the row is muted text with a small chevron after it: no card, border, fill or hover wash. Supersedes the 2026-11-27 card look (the fold itself, CDXC:Settings 2026-11-27 in search.rs, is unchanged).
@@ -28,9 +28,7 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
     on_toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let label = ghostex_i18n::tr(ghostex_settings_catalog::power_user_flags::fold_title(
-        tab.id(),
-    ));
+    let label = ghostex_i18n::tr(ghostex_settings_catalog::power_user_flags::SECTION_TITLE);
     let note =
         ghostex_settings_catalog::power_user_flags::fold_note(tab.id()).map(ghostex_i18n::tr);
     let id = "settings-power-user-flags-fold";

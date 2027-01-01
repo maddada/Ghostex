@@ -29,6 +29,7 @@ mod event_streams;
 mod executor_phone_approval;
 mod failure_episodes;
 mod file_link_routes;
+mod folder_back;
 mod freefall_remote_routes;
 mod gbots_for_the_user;
 mod headless_settings_routes;

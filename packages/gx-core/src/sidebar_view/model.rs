@@ -6,11 +6,11 @@
 
 mod updates;
 
-pub(super) use updates::storage_id;
 use updates::{
-    changed_timer_keys, focus_key, full_change_summary, machine_collections, machine_id,
-    machine_summaries, min_deadline, parse_sidebar_session_key,
+    changed_timer_keys, focus_key, full_change_summary, machine_id, machine_summaries,
+    min_deadline, parse_sidebar_session_key,
 };
+pub(super) use updates::{machine_collections, storage_id};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

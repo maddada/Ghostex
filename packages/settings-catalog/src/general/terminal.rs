@@ -8,11 +8,11 @@ use crate::rows::{row, section, Section};
 use crate::Platform;
 
 /// Settings > Terminal's rows in front: what a terminal is on Windows, then the font, its size and
-/// the cursor. Every section below folds into Customize the terminal.
+/// the cursor. Every section below folds into the page's Power User Flags.
 ///
 /// CDXC:Settings 2026-12-27 DECISION:
-/// User: "the big support we have for customizing the terminal can be a bit more hidden", then picked "one fold, for everyone": everything that shapes only the terminal is on this page, from Themes (Terminal colours), Text & Fonts (the Monospace font and Terminal text), Size & Zoom (the font size and the Commands pane's height), Window & Layout (the Commands pane's side) and Extensions (Terminal shaders). The Monospace font, the font size and the cursor style stay in front; the rest are one closed fold at the bottom, "Customize the terminal" (power_user_flags.rs). Keys, defaults and saved values did not change. A row about something else as well stayed where it is: the app-wide Scrollbars, the active pane outline, the work area's colours.
-/// SEE-ALSO: power_user_flags.rs (`TERMINAL_FOLD_TITLE`), terminal_look.rs (the moved keys a theme, `ghostex theme` and Sync still carry), general/theme.rs (the pages they left).
+/// User: "the big support we have for customizing the terminal can be a bit more hidden", then picked "one fold, for everyone": everything that shapes only the terminal is on this page, from Themes (Terminal colours), Text & Fonts (the Monospace font and Terminal text), Size & Zoom (the font size and the Commands pane's height), Window & Layout (the Commands pane's side) and Extensions (Terminal shaders). The Monospace font, the font size and the cursor style stay in front; the rest are one closed fold at the bottom, the page's Power User Flags (power_user_flags.rs). Keys, defaults and saved values did not change. A row about something else as well stayed where it is: the app-wide Scrollbars, the active pane outline, the work area's colours.
+/// SEE-ALSO: power_user_flags.rs (`TERMINAL_FOLD_NOTE`), terminal_look.rs (the moved keys a theme, `ghostex theme` and Sync still carry), general/theme.rs (the pages they left).
 pub(crate) fn terminal(platform: Platform) -> Section {
     let mut settings = Vec::new();
     if platform == Platform::Windows {

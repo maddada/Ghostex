@@ -183,7 +183,12 @@ pub(crate) fn searched_menu_rows(rows: &[Value], query: &str) -> Vec<Value> {
     }
     let mut left: Vec<Value> = Vec::new();
     let mut heading: Option<&Value> = None;
-    for row in rows {
+    // The rows a folded one holds are found too.
+    let folded = |row: &'_ Value| row["folded"].as_array().cloned().unwrap_or_default();
+    let listed: Vec<Value> = (rows.iter())
+        .flat_map(|row| std::iter::once(row.clone()).chain(folded(row)))
+        .collect();
+    for row in &listed {
         if row["separator"] == true || row["foot"] == true {
             heading = None;
         } else if row["heading"] == true {
@@ -271,6 +276,9 @@ fn row_confirm_id(item: &Value) -> Option<String> {
 /// A text's width in the menu's font at a size, both before the zoom.
 pub(crate) type MenuTextWidth = std::rc::Rc<dyn Fn(&str, f32) -> f32>;
 
+/// The tallest a page with a filter field gets (a project list), before the zoom: about eight rows,
+/// the last one cut so it shows there are more.
+pub(crate) const MENU_SEARCH_PAGE_HEIGHT: f32 = 344.0;
 /// The narrowest a menu gets, so one with short rows doesn't look thin.
 pub(crate) const MENU_MIN_WIDTH: f32 = 178.0;
 /// The widest rows make a menu; a longer text ends in "…".
@@ -463,21 +471,69 @@ impl SidebarMenuPanel {
     /// Makes the panel searchable when its first row asks for it, with the first row picked as
     /// Quick Access's pickers start.
     pub(crate) fn with_requested_search(mut self) -> Self {
-        let Some(placeholder) = self
+        self.search_if_requested();
+        self
+    }
+
+    fn search_if_requested(&mut self) -> bool {
+        self.search = self
             .items
             .first()
             .and_then(|item| item["search"]["placeholder"].as_str())
-            .map(str::to_owned)
-        else {
-            return self;
+            .map(|placeholder| SidebarMenuSearch {
+                placeholder: super::menus::menu_text(placeholder),
+                query: String::new(),
+                rows: self.items.clone(),
+            });
+        if self.search.is_some() {
+            self.select_first_row();
+        }
+        self.search.is_some()
+    }
+
+    /// Puts a row's page in the menu's place, with a way back: a Back row, or, on a page with a
+    /// filter field (a project list), the arrow before the field.
+    pub(crate) fn open_page(&mut self, children: Vec<Value>) {
+        let menu = match self.search.take() {
+            Some(search) => search.rows,
+            None => self.items.clone(),
         };
-        self.search = Some(SidebarMenuSearch {
-            placeholder,
-            query: String::new(),
-            rows: self.items.clone(),
-        });
-        self.select_first_row();
-        self
+        self.pages.push(menu);
+        self.scroll.set_offset(Point::default());
+        self.replace_items(children);
+        if !self.search_if_requested() {
+            let children = std::mem::take(&mut self.items);
+            self.replace_items(
+                [
+                    serde_json::json!({"label": "Back", "icon": "chevron-left", "back": true}),
+                    serde_json::json!({"separator": true}),
+                ]
+                .into_iter()
+                .chain(children)
+                .collect(),
+            );
+        }
+    }
+
+    /// Goes back to the menu a page stands in. `false` when no page is open.
+    pub(crate) fn close_page(&mut self) -> bool {
+        let Some(menu) = self.pages.pop() else {
+            return false;
+        };
+        self.scroll.set_offset(Point::default());
+        self.replace_items(menu);
+        self.search_if_requested();
+        true
+    }
+
+    /// Whether what is shown is a page with a filter field.
+    pub(crate) fn is_search_page(&self) -> bool {
+        self.search.is_some() && !self.pages.is_empty()
+    }
+
+    /// Every row, also the ones the typed text leaves out.
+    pub(crate) fn all_items(&self) -> &[Value] {
+        (self.search.as_ref()).map_or(&self.items, |search| &search.rows)
     }
 
     pub(crate) fn select_first_row(&mut self) {
@@ -497,13 +553,9 @@ impl SidebarMenuPanel {
 
     /// What stands above the rows and doesn't scroll with them, before the zoom.
     pub(crate) fn head_height(&self) -> f32 {
-        if self.search.is_some() {
-            SIDEBAR_MENU_SEARCH_HEIGHT
-        } else if self.tools().is_some() {
-            SIDEBAR_MENU_TOOLS_HEIGHT
-        } else {
-            0.0
-        }
+        let field = self.search.as_ref().map(|_| SIDEBAR_MENU_SEARCH_HEIGHT);
+        let tools = self.tools().map(|_| SIDEBAR_MENU_TOOLS_HEIGHT);
+        field.unwrap_or(0.0) + tools.unwrap_or(0.0)
     }
 
     /// Moves the keyboard to the next icon button that works, `forward` or back; the first one
@@ -529,6 +581,13 @@ impl SidebarMenuPanel {
             .map(|item| item["id"].clone())
             .filter(Value::is_string);
         let selected = self.selected;
+        let items = match &mut self.search {
+            Some(search) => {
+                search.rows = items;
+                searched_menu_rows(&search.rows, &search.query)
+            }
+            None => items,
+        };
         self.replace_items(items);
         self.selected = id
             .and_then(|id| self.items.iter().position(|item| item["id"] == id))
@@ -830,9 +889,6 @@ impl SidebarMenuPanel {
     /// CDXC:ContextMenus 2026-11-07 WHY:
     /// A row that opens a page (Sort & Filter in the sidebar's ☰ menu) swaps the rows in place, and the panel used to refit to the page's labels, so the page opened wider and further left than the menu it replaced and the menu jumped sideways. The panel now fits the longest row of its first page and every page it can open, so each page keeps the same width and edges.
     fn width_pages(&self) -> Vec<&[Value]> {
-        if let Some(search) = self.search.as_ref() {
-            return vec![&search.rows];
-        }
         fn with_pages<'a>(rows: &'a [Value], out: &mut Vec<&'a [Value]>) {
             out.push(rows);
             for row in rows {
@@ -849,9 +905,7 @@ impl SidebarMenuPanel {
         }
         let mut pages = Vec::new();
         with_pages(
-            self.pages
-                .first()
-                .map_or(self.items.as_slice(), Vec::as_slice),
+            self.pages.first().map_or(self.all_items(), Vec::as_slice),
             &mut pages,
         );
         pages
@@ -920,7 +974,7 @@ impl SidebarMenuPanel {
                 button
             };
         }
-        let min = if self.search.is_some() {
+        let min = if self.search.is_some() && self.pages.is_empty() {
             // The field's placeholder has to fit.
             260.0
         } else {
@@ -964,7 +1018,9 @@ impl SidebarMenuPanel {
         let mut widest: f32 = 0.0;
         let mut lit: f32 = 0.0;
         for page in self.width_pages() {
-            let letters = if self.search.is_some() || no_letters(page) {
+            // A search page keeps the width of the menu it stands in, letters and all.
+            let typed_in = self.search.is_some() && self.pages.is_empty();
+            let letters = if typed_in || no_letters(page) {
                 MenuRowLetters::default()
             } else {
                 MenuRowLetters::new(page, super::menus::menu_text)
@@ -1127,6 +1183,15 @@ impl SidebarMenuPanel {
     /// How tall the panel is with every row in sight: as measured, or an estimate before the first
     /// layout.
     pub(crate) fn wanted_height(&self, width: Pixels, scale: f32) -> Pixels {
+        // A search page keeps its height while the typed text leaves fewer rows.
+        if self.is_search_page() {
+            let rows: f32 = (self.all_items().iter())
+                .map(|item| self.item_height(item))
+                .sum();
+            return gpui::px(
+                (14.0 + self.head_height() + rows).min(MENU_SEARCH_PAGE_HEIGHT) * scale,
+            );
+        }
         if let Some(height) = self.measured_height {
             return height;
         }
