@@ -167,6 +167,7 @@ export class Lab {
       join(this.setup.folder, `phone-${++this.count}`)
     );
     this.tailscale(true);
+    await this.tailscaleOnWifi();
     await phone.prepare(this.warmUp());
     this.tailscale(false);
     phone.tell('network', { ...WIFI, up: true });
