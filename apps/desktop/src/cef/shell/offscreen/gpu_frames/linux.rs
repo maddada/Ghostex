@@ -14,6 +14,8 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use super::PageInPicture;
+
 const UNTESTED: u8 = 0;
 /// GBM made a linear buffer before CEF started, and Chromium got the ANGLE EGL switches.
 const BUFFER_OK: u8 = 1;
@@ -689,12 +691,18 @@ impl Target {
         if let (Some(t0), Some(t1), Some(t2), Some(t3)) = (t0, t1, t2, t3) {
             let t4 = std::time::Instant::now();
             eprintln!(
-                "[gpu-frames] frame hit={cache_hit} ino={} coded={}x{} visible={}x{} fmt={:?} modifier={:#x} stride={} offset={} wait_us={} import_us={} copy_us={} drop_us={} total_us={} adapter={:?}",
+                "[gpu-frames] frame hit={cache_hit} ino={} coded={}x{} visible={}x{} content={}x{}+{}+{} source={}x{} fmt={:?} modifier={:#x} stride={} offset={} wait_us={} import_us={} copy_us={} drop_us={} total_us={} adapter={:?}",
                 cache_key.map_or(0, |k| k.ino),
                 coded.width,
                 coded.height,
                 width,
                 height,
+                info.extra.content_rect.width,
+                info.extra.content_rect.height,
+                info.extra.content_rect.x,
+                info.extra.content_rect.y,
+                info.extra.source_size.width,
+                info.extra.source_size.height,
                 format,
                 info.modifier,
                 plane.stride,
@@ -759,6 +767,8 @@ impl Target {
 #[derive(Default)]
 pub(super) struct Frames {
     view: Target,
+    /// Set when the page does not fill the view's picture at its own size.
+    squeezed: Option<PageInPicture>,
     popup: Target,
 }
 
@@ -779,8 +789,10 @@ impl Frames {
                     .context("a popup before the page's first frame")
             })
         } else {
+            self.squeezed = PageInPicture::of(info);
             self.view.accept(info, check_visible, &mut retired)
         };
+        let result = result.map(|size| self.squeezed.map_or(size, |squeezed| squeezed.page));
         (result, retired)
     }
 
@@ -798,10 +810,17 @@ impl Frames {
         corner_radii: Corners<Pixels>,
         popup_bounds: Option<Bounds<Pixels>>,
     ) -> Result<()> {
-        anyhow::ensure!(
-            self.view.paint(window, bounds, corner_radii)?,
-            "no frame to draw"
-        );
+        let (view_bounds, view_corners) = match self.squeezed.zip(self.view.size()) {
+            Some((squeezed, picture)) => {
+                (squeezed.picture_bounds(bounds, picture), Corners::default())
+            }
+            None => (bounds, corner_radii),
+        };
+        // The bars around a squeezed page stay outside.
+        let painted = window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            self.view.paint(window, view_bounds, view_corners)
+        })?;
+        anyhow::ensure!(painted, "no frame to draw");
         if let Some(popup_bounds) = popup_bounds {
             self.popup.paint(window, popup_bounds, Corners::default())?;
         }

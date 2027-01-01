@@ -200,6 +200,8 @@ pub(crate) struct PageFrame {
     matched: bool,
     /// See `keep_in_middle`.
     in_middle: bool,
+    /// See `follow_width`.
+    follows_width: bool,
     /// Where a touchpad's scroll on the page is, on platforms without the native phases of macOS.
     scroll: PageScroll,
     /// Last non-drag `MouseMove` forwarded to CEF as `(x, y, modifiers, leave)`, used to drop
@@ -293,6 +295,13 @@ impl PageFrame {
     /// The pictures of a page come a few steps after its size. Drawn from the left edge while a Live page's window grew to fill the screen, its text ran 80 points to the left and back.
     pub(crate) fn keep_in_middle(&mut self) {
         self.in_middle = true;
+    }
+
+    /// Until a picture of the element's own size comes, those for a slightly older one are drawn as
+    /// wide as the element is: with an island that goes to another width, a page's pictures come a
+    /// step or two late, and a dark strip ran along its edge.
+    pub(crate) fn follow_width(&mut self) {
+        self.follows_width = true;
     }
 
     /// The page this element draws; a new page starts from a blank picture.
@@ -881,6 +890,9 @@ fn page_refresh_interval(window: &Window, cx: &App) -> Option<std::time::Duratio
     interval
 }
 
+/// The widest a late picture is drawn (`PageFrame::follow_width`), as a share of its own width.
+const MOST_STRETCHED: f32 = 1.25;
+
 fn paint_picture(
     frame: &SharedPageFrame,
     bounds: Bounds<Pixels>,
@@ -902,10 +914,15 @@ fn paint_picture(
         && (frame_size.height - bounds.size.height).abs() < px(1.0);
     if close {
         state.matched = true;
+        state.follows_width = false;
     } else if !state.matched {
         return;
     }
-    let (draw_bounds, corners) = if close {
+    let late = state.follows_width
+        && (frame_size.height - bounds.size.height).abs() < px(1.0)
+        && (1.0 / MOST_STRETCHED..=MOST_STRETCHED)
+            .contains(&(bounds.size.width / frame_size.width));
+    let (draw_bounds, corners) = if close || late {
         (bounds, corner_radii)
     } else {
         let mut origin = bounds.origin;

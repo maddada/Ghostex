@@ -17,6 +17,8 @@ use objc2_io_surface::IOSurfaceRef;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::PageInPicture;
+
 static DISABLED: AtomicBool = AtomicBool::new(false);
 
 /// How long a new frame is drawn again on every display frame after it came.
@@ -60,50 +62,6 @@ fn wrap(info: &AcceleratedPaintInfo) -> Result<Frame> {
         bail!("unsupported IOSurface format {format:#x}");
     }
     Ok(Frame(buffer))
-}
-
-/// Where the page is in a view's picture, in pixels.
-#[derive(Clone, Copy)]
-struct PageInPicture {
-    /// The rectangle of the picture the page fills; the rest is black.
-    origin: (f32, f32),
-    size: (f32, f32),
-    /// The page's own size.
-    page: (u32, u32),
-}
-
-impl PageInPicture {
-    /// CDXC:Browser 2026-12-28 WHY:
-    /// While a page changes its size, Chromium hands over pictures still as large as the page was, with the page at its new size squeezed or widened into them between black bars. Drawn as they came, the text of a Live page changed its size for single frames while its window grew. Each is drawn so that the page in it has its own size again.
-    fn of(info: &AcceleratedPaintInfo) -> Option<Self> {
-        let (content, page) = (&info.extra.content_rect, &info.extra.source_size);
-        (info.extra.has_source_size != 0
-            && content.width > 0
-            && content.height > 0
-            && page.width > 0
-            && page.height > 0
-            && (content.width, content.height) != (page.width, page.height))
-            .then_some(Self {
-                origin: (content.x as f32, content.y as f32),
-                size: (content.width as f32, content.height as f32),
-                page: (page.width as u32, page.height as u32),
-            })
-    }
-
-    /// Where a picture of `picture` pixels goes for the page in it to fill `bounds`.
-    fn picture_bounds(&self, bounds: Bounds<Pixels>, picture: (f32, f32)) -> Bounds<Pixels> {
-        let (x, y) = (
-            bounds.size.width / self.size.0,
-            bounds.size.height / self.size.1,
-        );
-        Bounds::new(
-            gpui::point(
-                bounds.origin.x - x * self.origin.0,
-                bounds.origin.y - y * self.origin.1,
-            ),
-            gpui::size(x * picture.0, y * picture.1),
-        )
-    }
 }
 
 /// Buffers removed under `PageTextures::frames`, dropped after releasing the lock.
@@ -177,8 +135,8 @@ impl Frames {
         let view = self.view.as_ref().context("no frame to draw")?;
         let picture_bounds = self.squeezed.map_or(bounds, |squeezed| {
             let picture = (
-                CVPixelBufferGetWidth(&view.0) as f32,
-                CVPixelBufferGetHeight(&view.0) as f32,
+                CVPixelBufferGetWidth(&view.0) as u32,
+                CVPixelBufferGetHeight(&view.0) as u32,
             );
             squeezed.picture_bounds(bounds, picture)
         });

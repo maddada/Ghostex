@@ -144,6 +144,9 @@ impl Body {
         if let Self::Terminal(pane) = self {
             pane.read(cx).may_resize(may);
         }
+        if let Some(page) = self.page(cx).filter(|_| may) {
+            page.read(cx).follow_width();
+        }
     }
 
     /// For who had it painted into a picture, which takes no input.

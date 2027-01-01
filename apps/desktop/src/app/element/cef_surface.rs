@@ -1365,6 +1365,11 @@ impl CefSurface {
         }
     }
 
+    /// See `PageFrame::follow_width`.
+    pub(crate) fn follow_width(&self) {
+        self.frame.borrow_mut().follow_width();
+    }
+
     /// See `PageFrame::keep_in_middle`; a windowed page is its own view and places itself.
     pub(crate) fn keep_page_in_middle(&self) {
         self.frame.borrow_mut().keep_in_middle();

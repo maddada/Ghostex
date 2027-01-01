@@ -15,6 +15,8 @@ use gpui_windows::DirectXDynamicTexture;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use super::PageInPicture;
+
 const UNTESTED: u8 = 0;
 const ENABLED: u8 = 1;
 const DISABLED: u8 = 2;
@@ -94,6 +96,11 @@ struct Target {
 }
 
 impl Target {
+    fn size(&self) -> Option<(u32, u32)> {
+        let size = self.texture.as_ref()?.size();
+        Some((size.width.0 as u32, size.height.0 as u32))
+    }
+
     /// Copies the frame in; returns its size in pixels.
     fn accept(
         &mut self,
@@ -180,6 +187,8 @@ impl Target {
 #[derive(Default)]
 pub(super) struct Frames {
     view: Target,
+    /// Set when the page does not fill the view's picture at its own size.
+    squeezed: Option<PageInPicture>,
     popup: Target,
 }
 
@@ -196,17 +205,14 @@ impl Frames {
         let result = if popup {
             self.popup.accept(info, false, &mut retired).and_then(|_| {
                 self.view
-                    .texture
-                    .as_ref()
-                    .map(|texture| {
-                        let size = texture.size();
-                        (size.width.0 as u32, size.height.0 as u32)
-                    })
+                    .size()
                     .context("a popup before the page's first frame")
             })
         } else {
+            self.squeezed = PageInPicture::of(info);
             self.view.accept(info, check_visible, &mut retired)
         };
+        let result = result.map(|size| self.squeezed.map_or(size, |squeezed| squeezed.page));
         (result, retired)
     }
 
@@ -227,10 +233,17 @@ impl Frames {
         corner_radii: Corners<Pixels>,
         popup_bounds: Option<Bounds<Pixels>>,
     ) -> Result<()> {
-        anyhow::ensure!(
-            self.view.paint(window, bounds, corner_radii)?,
-            "no frame to draw"
-        );
+        let (view_bounds, view_corners) = match self.squeezed.zip(self.view.size()) {
+            Some((squeezed, picture)) => {
+                (squeezed.picture_bounds(bounds, picture), Corners::default())
+            }
+            None => (bounds, corner_radii),
+        };
+        // The bars around a squeezed page stay outside.
+        let painted = window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            self.view.paint(window, view_bounds, view_corners)
+        })?;
+        anyhow::ensure!(painted, "no frame to draw");
         if let Some(popup_bounds) = popup_bounds {
             self.popup.paint(window, popup_bounds, Corners::default())?;
         }
