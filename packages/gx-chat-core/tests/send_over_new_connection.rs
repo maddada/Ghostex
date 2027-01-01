@@ -311,6 +311,19 @@ impl Phone {
         again
     }
 
+    /// The chat box has the words that came back, and its draft is stored.
+    fn takes_back(&mut self, text: &str) {
+        for action in [
+            json!({ "type": "restoreSubmission", "text": text, "current": "" }),
+            json!({ "type": "editDraft", "text": text,
+                "draftVersion": { "draftId": "draft-9", "revision": 2 } }),
+        ] {
+            let action: UserAction = serde_json::from_value(action).expect("the action parses");
+            self.drive(Event::Action(Box::new(action)));
+        }
+        self.wait(1_000.0);
+    }
+
     /// No call that is out gets through.
     fn lose_all(&mut self) {
         for (request_id, method, _) in std::mem::take(&mut self.out) {
@@ -2012,6 +2025,7 @@ fn cancel_gives_a_kept_message_back_and_it_never_goes() {
     phone.offline(false);
     phone.wait(120_000.0);
     assert_eq!(phone.called(Send), 0);
+    phone.takes_back("hello");
     assert!(phone.record.is_none());
 }
 
@@ -2471,15 +2485,7 @@ fn words_on_their_way_to_the_chat_box_survive_closing_the_app() {
     assert_eq!(again.boxed, ["hello"]);
     assert!(again.kept().is_empty());
     for phone in [&mut phone, &mut again] {
-        for action in [
-            json!({ "type": "restoreSubmission", "text": "hello", "current": "" }),
-            json!({ "type": "editDraft", "text": "hello",
-                "draftVersion": { "draftId": "draft-9", "revision": 2 } }),
-        ] {
-            let action: UserAction = serde_json::from_value(action).expect("the action parses");
-            phone.drive(Event::Action(Box::new(action)));
-        }
-        phone.wait(1_000.0);
+        phone.takes_back("hello");
         assert!(phone.record.is_none(), "{:?}", phone.record);
     }
 }

@@ -185,8 +185,18 @@ struct Message {
     read: bool,
 }
 
+/// Something that must not be so, for a look at whether the stories notice it.
+#[derive(Clone, Copy, PartialEq)]
+enum Fault {
+    /// The computer types a message again that comes under the same id.
+    TypesAgain,
+    /// The phone's record of its messages never reaches the disk.
+    NoRecord,
+}
+
 struct World {
     rng: Rng,
+    fault: Option<Fault>,
     now: f64,
     agenda: Vec<(f64, u64, What)>,
     counter: u64,
@@ -235,11 +245,12 @@ fn action(value: Value) -> Event {
 }
 
 impl World {
-    fn new(seed: u64) -> Self {
+    fn new(seed: u64, fault: Option<Fault>) -> Self {
         let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x5EED);
         let holder = rng.chance(30).then(Vec::new);
         let unsend = rng.chance(40);
         Self {
+            fault,
             now: T0,
             agenda: Vec::new(),
             counter: 0,
@@ -648,6 +659,9 @@ impl World {
         };
         for (key, value) in writes {
             if key.store == "unsend" {
+                if self.fault == Some(Fault::NoRecord) {
+                    continue;
+                }
                 let ids: Vec<String> = (value.as_deref())
                     .and_then(|value| serde_json::from_str::<Vec<Value>>(value).ok())
                     .unwrap_or_default()
@@ -1119,6 +1133,9 @@ impl World {
     fn take_in(&mut self, id: &str, body: Value, waiter: Waiter) {
         self.forget_old();
         let now = self.now;
+        if self.fault == Some(Fault::TypesAgain) {
+            self.computer.ledger.remove(id);
+        }
         if let Some((Entry::Sending { waiters, .. }, _)) = self.computer.ledger.get_mut(id) {
             waiters.push(waiter);
             return;
@@ -1596,8 +1613,8 @@ fn named(params: &Value) -> String {
 }
 
 /// What went wrong in the story of `seed`, and the story.
-fn tell(seed: u64) -> Result<usize, (String, Vec<String>)> {
-    let world = Mutex::new(World::new(seed));
+fn tell(seed: u64, fault: Option<Fault>) -> Result<usize, (String, Vec<String>)> {
+    let world = Mutex::new(World::new(seed, fault));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         world.lock().unwrap().run();
     }));
@@ -1624,7 +1641,7 @@ fn every_message_reaches_the_agent_once_and_in_its_order_whatever_breaks_off() {
             .and_then(|value| value.parse::<u64>().ok())
     };
     if let Some(seed) = number("KEPT_SEED") {
-        let (words, story) = match tell(seed) {
+        let (words, story) = match tell(seed, None) {
             Ok(messages) => (format!("all {messages} messages are right"), Vec::new()),
             Err(wrong) => wrong,
         };
@@ -1646,7 +1663,7 @@ fn every_message_reaches_the_agent_once_and_in_its_order_whatever_breaks_off() {
                 if seed >= seeds {
                     return;
                 }
-                match tell(seed) {
+                match tell(seed, None) {
                     Ok(count) => {
                         messages.fetch_add(count as u64, Ordering::Relaxed);
                     }
@@ -1677,4 +1694,15 @@ fn every_message_reaches_the_agent_once_and_in_its_order_whatever_breaks_off() {
         }
     }
     assert!(wrong.is_empty(), "see the stories above");
+}
+
+/// The stories would notice: with a computer that types an id twice a message comes twice, and with
+/// a phone that writes nothing down one is lost.
+#[test]
+fn the_stories_notice_a_doubled_and_a_lost_message() {
+    for (fault, kind) in [(Fault::TypesAgain, "TWICE"), (Fault::NoRecord, "LOST")] {
+        let noticed = (0..200)
+            .any(|seed| tell(seed, Some(fault)).is_err_and(|(words, _)| words.starts_with(kind)));
+        assert!(noticed, "no story says {kind}");
+    }
 }

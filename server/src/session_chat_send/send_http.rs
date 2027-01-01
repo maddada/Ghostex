@@ -1704,6 +1704,12 @@ mod redirect_tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
         let state = crate::server::tests::helpers::test_app_state(paths.clone());
+        let key = SendRequestKey::new("P1", "G1", "id-1");
+        let Ok(Begin::Send(attempt)) = begin(&paths, &key, "/api/sendSessionChatMessage", &[])
+        else {
+            panic!("the first attempt goes");
+        };
+        attempt.settle(Outcome::Sent(json!({ "queued": true })));
         let db = open_gxserver_database(&paths).expect("database");
         db.execute(
             "INSERT INTO role_handoffs (handoffId, roleKind, sourceServerId, sourceProjectId, \
@@ -1717,20 +1723,12 @@ mod redirect_tests {
             "text": "hello", "sendRequestId": id } })
         };
         let redirected = |id: &str| resolve_handoff_send_body(&state, &message(id), true);
-        assert_eq!(
-            redirected("id-1").map(|_| ()).unwrap_err().code,
-            "targetRetired"
-        );
-
-        let key = SendRequestKey::new("P1", "G1", "id-1");
-        let Ok(Begin::Send(attempt)) = begin(&paths, &key, "/api/sendSessionChatMessage", &[])
-        else {
-            panic!("the first attempt goes");
-        };
-        attempt.settle(Outcome::Sent(json!({ "queued": true })));
         let (body, route) = redirected("id-1").expect("answered where it was taken");
         assert_eq!(body["params"]["sessionId"], "G1");
         assert!(route.is_none());
-        assert!(redirected("id-2").is_err());
+        assert_eq!(
+            redirected("id-2").map(|_| ()).unwrap_err().code,
+            "targetRetired"
+        );
     }
 }
