@@ -41,6 +41,15 @@ const LINKED_FOLDERS: [&str; 7] = [
 /// The MCP sign-ins Codex keeps in a file when the computer has no keychain for them.
 const MCP_SIGN_INS: &str = ".credentials.json";
 
+/// What Codex's Windows sandbox knows about its two Windows users: their passwords, and that they are
+/// set up. The passwords first: with only them shared, the sandbox still works.
+const SANDBOX_FOLDERS: [&str; 2] = [".sandbox-secrets", ".sandbox"];
+/// What each of them holds once a Codex folder's sandbox is set up.
+const SANDBOX_READY: [&str; 2] = [
+    ".sandbox/setup_marker.json",
+    ".sandbox-secrets/sandbox_users.json",
+];
+
 /// Codex's own working files, which never come along when a setting names one.
 const KEPT_APART: [&str; 10] = [
     MCP_SIGN_INS,
@@ -136,6 +145,9 @@ pub(super) fn prepare(dirs: &CodexWorkerDirs, base: &Path) -> io::Result<WorkerH
         }
     }
     share_mcp_sign_ins(base, &home);
+    if cfg!(windows) {
+        share_sandbox(base, &home);
+    }
 
     Ok(WorkerHome {
         hook_trust: hook_trust(base, &home),
@@ -263,6 +275,51 @@ fn share_mcp_sign_ins(base: &Path, home: &Path) {
     }
 }
 
+/// Lets the worker use the sandbox the normal folder has set up, instead of setting up its own.
+///
+/// CDXC:Coordinators 2027-01-01 WHY:
+/// GitHub #3609: Codex's sandbox on Windows runs commands as two Windows users that belong to the whole computer, but keeps their passwords in each `CODEX_HOME`, and setting one folder up gives both users new passwords (openai/codex#40627). So a worker's home with a sandbox of its own broke the normal folder's, and Codex there asked for administrator approval again and again.
+/// Only once the normal folder's sandbox is ready: the service that Codex's desktop app installs refuses to set up a sandbox through a link, and then doesn't fall back to asking (codex-rs/windows-sandbox-rs `open_directory_no_reparse`, 0.179.0), so until then the worker sets up its own. Two Codex accounts' folders still take the sandbox from each other; only Codex can change that.
+fn share_sandbox(base: &Path, home: &Path) {
+    let ready = SANDBOX_READY.iter().all(|file| base.join(file).is_file());
+    for folder in SANDBOX_FOLDERS {
+        let (theirs, ours) = (base.join(folder), home.join(folder));
+        let shared = if ready {
+            link_in_place_of(&theirs, &ours)
+        } else if is_link(&ours) {
+            remove_link(&ours)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = shared {
+            // The worker's Codex then goes on with what its home has.
+            eprintln!(
+                "ghostex: the Codex sandbox of {} is not shared: {error}",
+                base.display()
+            );
+            return;
+        }
+    }
+}
+
+/// `link`, but a folder that is in use or can't be linked stays whole.
+fn link_in_place_of(target: &Path, at: &Path) -> io::Result<()> {
+    if is_link(at) || fs::symlink_metadata(at).is_err() {
+        return link(target, at, Kind::Folder);
+    }
+    let mut aside = at.as_os_str().to_owned();
+    aside.push(".before");
+    let aside = PathBuf::from(aside);
+    let _ = fs::remove_dir_all(&aside);
+    fs::rename(at, &aside)?;
+    if let Err(error) = link(target, at, Kind::Folder) {
+        let _ = fs::rename(&aside, at);
+        return Err(error);
+    }
+    let _ = fs::remove_dir_all(&aside);
+    Ok(())
+}
+
 #[cfg(unix)]
 fn same_file(left: &Path, right: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -385,4 +442,66 @@ fn hook_trust(base: &Path, home: &Path) -> Option<String> {
         }
     }
     (!trusted.is_empty()).then(|| Value::InlineTable(trusted).to_string().trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set_up(home: &Path, password: &str) {
+        for (file, text) in SANDBOX_READY.iter().zip(["{}", password]) {
+            fs::create_dir_all(home.join(file).parent().unwrap()).unwrap();
+            fs::write(home.join(file), text).unwrap();
+        }
+    }
+
+    fn password(home: &Path) -> String {
+        fs::read_to_string(home.join(SANDBOX_READY[1])).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_worker_uses_the_normal_folders_sandbox_once_that_one_is_set_up() {
+        let root = tempfile::tempdir().unwrap();
+        let (base, home) = (root.path().join("base"), root.path().join("home"));
+        fs::create_dir_all(&base).unwrap();
+        set_up(&home, "the worker's own");
+
+        share_sandbox(&base, &home);
+        assert_eq!(password(&home), "the worker's own");
+
+        set_up(&base, "the normal folder's");
+        share_sandbox(&base, &home);
+        share_sandbox(&base, &home);
+        assert_eq!(password(&home), "the normal folder's");
+        assert!(!home.join(".sandbox-secrets.before").exists());
+
+        // What the worker's Codex saves there reaches the normal folder.
+        fs::write(home.join(SANDBOX_READY[1]), "new").unwrap();
+        assert_eq!(password(&base), "new");
+    }
+
+    #[test]
+    fn a_sandbox_that_is_no_longer_set_up_is_let_go_and_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let (base, home) = (root.path().join("base"), root.path().join("home"));
+        fs::create_dir_all(&home).unwrap();
+        set_up(&base, "the normal folder's");
+        share_sandbox(&base, &home);
+        fs::remove_file(base.join(SANDBOX_READY[0])).unwrap();
+
+        share_sandbox(&base, &home);
+        assert!(!home.join(".sandbox").exists() && !home.join(".sandbox-secrets").exists());
+        assert_eq!(password(&base), "the normal folder's");
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_linked_stays_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let at = root.path().join("own");
+        fs::create_dir_all(at.join("in")).unwrap();
+        fs::write(root.path().join("own.before"), "in the way").unwrap();
+
+        assert!(link_in_place_of(&root.path().join("target"), &at).is_err());
+        assert!(at.join("in").is_dir());
+    }
 }
