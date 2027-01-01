@@ -226,7 +226,7 @@ pub(crate) fn live_page_art_tint(workspace: Rgba, work_alpha: f32, dim: f32, lig
     }
 }
 
-/// The darkest and the brightest a softened picture gets, from 0 to 1, but for the last hundredth of
+/// The darkest and the brightest a softened picture gets, from 0 to 1, but for the last twentieth of
 /// it at either end: what text on it has to stand out from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PictureRange {
@@ -249,7 +249,7 @@ impl PictureRange {
             let mut seen = 0;
             levels.find(|level| {
                 seen += counts[*level];
-                seen * 100 > all
+                seen * 20 > all
             })
         };
         Some(Self {
@@ -280,12 +280,12 @@ impl PictureRange {
 ///
 /// CDXC:LivePages 2027-01-01 DECISION:
 /// User: "the live page bg in the app itself is sort of ok now but needs a bit more to show the image behind the app". From drawn steps they picked "A bit more" (Q4175; a third of the picture in dark, half in light) with the note "issue is i think it's dimmed too much now vs the original?". So a page shows a little more than that step: about 42% of an art theme's picture in dark and 60% in light, where the chat's own tint leaves 13% and 28%. The chat itself keeps its tint. A theme that covers its picture more keeps a page darker too, and one that covers it fully still does.
-/// Small grey text must stay readable (4.5 to 1) over the brightest part of the picture in dark and the darkest in light, so a picture that is very bright or very dark there is covered more, up to `tint`.
+/// Small grey text must stay readable (about 4.5 to 1) over the brightest part of the picture in dark and the darkest in light, so a picture that is very bright or very dark there is covered more, up to `tint`.
 /// SEE-ALSO: `--gx-muted` under `data-gx-glass` in server/src/visual_pages/theme.rs, pageArtBackdrop.ts in the phone app.
 pub(crate) fn live_page_tint(tint: Rgba, light: bool, picture: Option<PictureRange>) -> Rgba {
     /// The brightest a dark page may get under its small grey text, and the darkest a light one.
     const DARK_MOST: f32 = 0.253;
-    const LIGHT_LEAST: f32 = 0.797;
+    const LIGHT_LEAST: f32 = 0.737;
     // Nothing says how bright the picture is, or the theme shows none of it.
     let Some(picture) = picture.filter(|_| tint.a < 0.995) else {
         return tint;
