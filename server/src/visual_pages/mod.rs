@@ -96,6 +96,7 @@ pub(crate) use cards::{
     handle_report_http as handle_report_visual_page_card_http, is_card_route,
     submit_http as submit_card_http,
 };
+pub(crate) use change_send::is_newer_version;
 pub(crate) use claude_copy::handle_send_page_to_claude_http;
 pub use claude_copy::SEND_PAGE_TO_CLAUDE_ENDPOINT;
 pub(crate) use claude_folder::{write_claude_folder, ClaudeFolder, INDEX as CLAUDE_INDEX};

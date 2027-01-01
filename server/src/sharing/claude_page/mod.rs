@@ -3,6 +3,9 @@
 //! while the window looks how far it is. The page's link, its account and its files are kept in
 //! `sharing/claude/<page id>.json`, so Update keeps the link.
 //!
+//! CDXC:Sharing 2027-01-02 WHY:
+//! An agent publishes every change of a page as a new page that replaces the older one, so the link is looked up along those versions too: without that, the newer version had no link and could only get a second one, against "Yes, keep the same link". The window says while the link still shows the older version; Update, a press of the user, moves it over.
+//!
 //! CDXC:Sharing 2027-01-01 DECISION:
 //! User, of Send to Claude, which opened a chat: "i dont like that it asks a new session to do artifact also, maybe we need the concept of "utility sessions" like are sessions that are just for a utility then go away", and its name "doesn't make sense". Then picked "In the Share link window" (Q4143), an account picker ("also let him pick which account"), "Yes, keep the same link" when it is pressed again, and to build "The window with every way in it, and the claude.ai link made by a hidden helper" (Q4163). The chat of claude_copy.rs stays for when the helper can't do it (Open as a chat) and for older phones.
 //!
@@ -35,7 +38,7 @@ use crate::{
     },
     domain::DomainStateError,
     server::AppState,
-    visual_pages::write_claude_folder,
+    visual_pages::{is_newer_version, write_claude_folder},
 };
 
 use self::helper::{Access, Earlier, Failure, Published};
@@ -81,6 +84,7 @@ enum Job {
 
 pub(super) struct ClaudePages {
     dir: PathBuf,
+    state_dir: PathBuf,
     jobs: Mutex<HashMap<String, Job>>,
     looking: Mutex<HashSet<String>>,
 }
@@ -93,6 +97,7 @@ impl ClaudePages {
     pub(super) fn new(state_dir: &Path) -> Self {
         Self {
             dir: sharing_dir(state_dir).join("claude"),
+            state_dir: state_dir.to_path_buf(),
             jobs: Mutex::default(),
             looking: Mutex::default(),
         }
@@ -101,6 +106,27 @@ impl ClaudePages {
     fn copy(&self, page_id: &str) -> Option<ClaudeCopy> {
         let bytes = fs::read(self.dir.join(format!("{page_id}.json"))).ok()?;
         serde_json::from_slice(&bytes).ok()
+    }
+
+    /// The page's link and the id it is kept under: its own, or that of an older version of it.
+    fn link_of(&self, page_id: &str) -> Option<(String, ClaudeCopy)> {
+        if let Some(copy) = self.copy(page_id) {
+            return Some((page_id.to_string(), copy));
+        }
+        fs::read_dir(&self.dir)
+            .ok()?
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let id = name.strip_suffix(".json")?;
+                is_newer_version(&self.state_dir, id, page_id)
+                    .then(|| Some((id.to_string(), self.copy(id)?)))?
+            })
+            .max_by_key(|(_, copy)| copy.updated_at_ms)
+    }
+
+    fn forget(&self, page_id: &str) {
+        let _ = fs::remove_file(self.dir.join(format!("{page_id}.json")));
     }
 
     fn keep(&self, page_id: &str, copy: &ClaudeCopy) -> Result<(), String> {
@@ -115,13 +141,14 @@ impl ClaudePages {
         let names: HashMap<&str, &str> = (accounts.list.iter())
             .filter_map(|account| Some((account["id"].as_str()?, account["name"].as_str()?)))
             .collect();
-        let copy = self.copy(page_id).map(|copy| {
+        let copy = self.link_of(page_id).map(|(kept_as, copy)| {
             json!({
                 "url": copy.url,
                 "accountId": copy.account_id,
                 "accountName": names.get(copy.account_id.as_str()),
                 "updatedAtMs": copy.updated_at_ms,
                 "access": copy.access,
+                "older": kept_as != page_id,
             })
         });
         let (job, last) = match locked(&self.jobs).get(page_id) {
@@ -222,8 +249,8 @@ impl ClaudePages {
         let page = write_claude_folder(state, params, &folder.0)
             .map_err(|error| Failure::plain(error.message))?;
         // A page on another account is that account's: this one gets a page of its own.
-        let before = (self.copy(page_id)).filter(|copy| copy.account_id == account_id);
-        let earlier = before.as_ref().map(|copy| Earlier {
+        let before = (self.link_of(page_id)).filter(|(_, copy)| copy.account_id == account_id);
+        let earlier = before.as_ref().map(|(_, copy)| Earlier {
             url: copy.url.clone(),
             files: copy.files.clone(),
         });
@@ -238,7 +265,7 @@ impl ClaudePages {
         )?;
         if let Published::At(url) = &published {
             let now = chrono::Utc::now().timestamp_millis();
-            let same = before.filter(|copy| &copy.url == url);
+            let (kept_as, same) = before.filter(|(_, copy)| &copy.url == url).unzip();
             let copy = ClaudeCopy {
                 url: url.clone(),
                 title: page.title.clone(),
@@ -253,6 +280,10 @@ impl ClaudePages {
                     "The page is at {url}, but Ghostex could not save that: {error}"
                 ))
             })?;
+            // One link, one page: the newest version has it now.
+            if let Some(older) = kept_as.filter(|id| id != page_id) {
+                self.forget(&older);
+            }
         }
         Ok(published)
     }
@@ -271,7 +302,7 @@ impl ClaudePages {
 
     /// Asks claude.ai in the background who may open the page, and forgets one that is gone there.
     pub(super) fn look(self: &Arc<Self>, state: &AppState, page_id: &str) {
-        let Some(copy) = self.copy(page_id) else {
+        let Some((kept_as, copy)) = self.link_of(page_id) else {
             return;
         };
         let busy = matches!(locked(&self.jobs).get(page_id), Some(Job::Making { .. }));
@@ -284,14 +315,14 @@ impl ClaudePages {
                 .and_then(|program| Ok((program, WorkFolder::new(&pages.dir)?)))
                 .and_then(|(program, folder)| helper::access(&program, &folder.0, &copy.url));
             // Updated meanwhile: the answer is still about the same link.
-            if let Some(mut now) = pages.copy(&page_id).filter(|now| now.url == copy.url) {
+            if let Some(mut now) = pages.copy(&kept_as).filter(|now| now.url == copy.url) {
                 match access {
                     Ok(Access::Read(access)) => {
                         now.access = access;
-                        let _ = pages.keep(&page_id, &now);
+                        let _ = pages.keep(&kept_as, &now);
                     }
                     Ok(Access::Gone) => {
-                        let _ = fs::remove_file(pages.dir.join(format!("{page_id}.json")));
+                        pages.forget(&kept_as);
                     }
                     // Not known now: what was known before stays on screen.
                     Err(_) => {}
@@ -439,4 +470,46 @@ fn claude_program(state: &AppState, account_id: &str) -> Result<Vec<String>, Fai
     accounts::launch::home()
         .and_then(|home| accounts::launch::claude_argv(&home, account))
         .map_err(|error| Failure::plain(error.message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_newer_version_of_a_page_has_the_link_of_the_older_one() {
+        let state = tempfile::tempdir().unwrap();
+        let [first, second, third, other] = ["a", "b", "c", "d"].map(|letter| letter.repeat(32));
+        let records = state.path().join("visual-pages");
+        fs::create_dir_all(&records).unwrap();
+        let record = |id: &str, next: Option<&str>| {
+            let next = next.map(|id| json!({ "id": id }));
+            let text = json!({ "title": "Prices", "replacedBy": next }).to_string();
+            fs::write(records.join(format!("{id}.json")), text).unwrap();
+        };
+        record(&first, Some(&second));
+        record(&second, Some(&third));
+        record(&third, None);
+        record(&other, None);
+        let pages = ClaudePages::new(state.path());
+        let copy = ClaudeCopy {
+            url: "https://claude.ai/artifact/made-up".to_string(),
+            title: "Prices".to_string(),
+            account_id: THIS_LOGIN.to_string(),
+            made_at_ms: 1,
+            updated_at_ms: 1,
+            access: "owner".to_string(),
+            files: Vec::new(),
+        };
+        pages.keep(&first, &copy).unwrap();
+        let kept_as = |id: &str| pages.link_of(id).map(|(kept_as, _)| kept_as);
+        assert_eq!(kept_as(&first), Some(first.clone()));
+        assert_eq!(kept_as(&third), Some(first.clone()));
+        assert_eq!(kept_as(&other), None);
+        // Its own link goes before an older version's.
+        pages.keep(&third, &copy).unwrap();
+        assert_eq!(kept_as(&third), Some(third.clone()));
+        pages.forget(&first);
+        assert_eq!(kept_as(&first), None);
+    }
 }

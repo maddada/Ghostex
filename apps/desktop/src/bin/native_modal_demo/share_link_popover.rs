@@ -126,7 +126,13 @@ fn models() -> Vec<ShareModel> {
         model(Place::Claude, ShareBody::ClaudeNew(pick(false))),
         model(Place::Claude, ShareBody::ClaudeNew(pick(true))),
         model(Place::Claude, ShareBody::ClaudeMaking),
-        model(Place::Claude, ShareBody::ClaudeOnlyYou { looking: false }),
+        model(
+            Place::Claude,
+            ShareBody::ClaudeOnlyYou {
+                looking: false,
+                older: false,
+            },
+        ),
         ShareModel {
             copied: Some("link"),
             ..model(
@@ -134,6 +140,7 @@ fn models() -> Vec<ShareModel> {
                 ShareBody::ClaudeLink {
                     link: link(claude_link, "", None),
                     account: Some("Mara".to_string()),
+                    older: true,
                 },
             )
         },

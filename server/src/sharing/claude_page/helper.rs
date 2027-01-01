@@ -3,7 +3,7 @@
 //! starts no chat and is not kept.
 //!
 //! CDXC:Sharing 2027-01-01 WHY:
-//! Claude Code gives a `-p` run its Artifact tool only when `CLAUDE_CODE_ENTRYPOINT` names a host app, so the helper runs under the name Native Claude chats have (acp/spec.rs `GHOSTEX_CLAUDE_ENTRYPOINT`). `--setting-sources=` and `--strict-mcp-config` keep the user's hooks, plugins and MCP servers out of it: a page takes about 4 seconds and a fifth of a cent that way, tried with Claude Code 2.1.358 on 2027-01-01. Who may open a page is asked through the claude.ai artifacts connector, which is there only without `--strict-mcp-config`.
+//! Claude Code gives a `-p` run its Artifact tool only when `CLAUDE_CODE_ENTRYPOINT` names a host app, so the helper runs under the name Native Claude chats have (acp/spec.rs `GHOSTEX_CLAUDE_ENTRYPOINT`). `--setting-sources=` and `--strict-mcp-config` keep the user's hooks, plugins and MCP servers out of it: a page with three pictures takes 11 to 14 seconds and about a cent that way, tried with Claude Code 2.1.358 on 2027-01-02. Who may open a page is asked through the claude.ai artifacts connector, which is there only without `--strict-mcp-config`.
 //! Claude refuses to replace a page whose live version it has not read, so the helper reads that one first.
 
 use std::{

@@ -146,10 +146,12 @@ impl ClaudeState {
             _ => {
                 return ShareBody::ClaudeOnlyYou {
                     looking: state["looking"] == true,
+                    older: copy["older"] == true,
                 };
             }
         };
         ShareBody::ClaudeLink {
+            older: copy["older"] == true,
             link: LinkShown {
                 url: crate::app::window::share_popover_view::broadcast_link(url),
                 who: who.to_string(),

@@ -160,10 +160,13 @@ pub(crate) enum ShareBody {
     ClaudeOnlyYou {
         /// claude.ai is being asked whether that is still so.
         looking: bool,
+        /// The link shows the page this one is a newer version of.
+        older: bool,
     },
     ClaudeLink {
         link: LinkShown,
         account: Option<String>,
+        older: bool,
     },
 }
 
@@ -656,7 +659,8 @@ fn body<V: ShareView>(
                 .child(modal_spinner(p.foreground))
                 .child(ghostex_i18n::tr("Putting the page on claude.ai…"))
                 .into_any_element(),
-            modal_hint(p, "Usually a few seconds. You can close this window.").into_any_element(),
+            modal_hint(p, "Usually 10 to 20 seconds. You can close this window.")
+                .into_any_element(),
             row(vec![button(
                 p,
                 "share-claude-cancel",
@@ -751,12 +755,15 @@ fn body<V: ShareView>(
                 row(buttons),
             ]
         }
-        ShareBody::ClaudeOnlyYou { looking } => vec![
+        ShareBody::ClaudeOnlyYou { looking, older } => vec![
             titled_notice(
                 p,
                 "Only you can open it so far",
-                "On claude.ai, press Share and let anyone with the link in. Only you can do that."
-                    .to_string(),
+                format!(
+                    "On claude.ai, press Share and let anyone with the link in. Only you can do that.{}{}",
+                    if *older { " " } else { "" },
+                    if *older { EARLIER_STAYS } else { "" },
+                ),
             ),
             h_flex()
                 .w_full()
@@ -805,8 +812,15 @@ fn body<V: ShareView>(
                 ),
             ]),
         ],
-        ShareBody::ClaudeLink { link, account } => {
+        ShareBody::ClaudeLink {
+            link,
+            account,
+            older,
+        } => {
             let mut parts = link_parts(p, link, model.copied, cx);
+            if *older {
+                parts.push(modal_hint(p, EARLIER_STAYS.to_string()).into_any_element());
+            }
             parts.push(row(vec![
                 button(
                     p,
