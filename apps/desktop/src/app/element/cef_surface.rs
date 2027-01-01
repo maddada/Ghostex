@@ -350,6 +350,7 @@ impl CefSurface {
             focus_handle: cx.focus_handle().tab_stop(false),
             id,
             visible,
+            keep_awake: false,
             hidden_since: (!visible).then(std::time::Instant::now),
             workarea_theme: None,
             site_prompts: site_prompt::SitePromptQueue::new(cx),
