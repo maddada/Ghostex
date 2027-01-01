@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ghostex_gx_cloud::run_files::{holds_a_key, kept_here};
 
+use super::published::GitHub;
 use super::store::Answer;
 use crate::platform::git_program::own_git_command;
 
@@ -41,6 +42,8 @@ pub(super) struct Source {
     /// Files that stay on this computer, in words.
     pub(super) left_out: Vec<String>,
     with_keys: Vec<String>,
+    /// Files with a key that their submodule already has, and why nothing proves they are public.
+    unproven: Vec<String>,
 }
 
 struct Git<'a> {
@@ -70,9 +73,9 @@ impl Git<'_> {
         command
     }
 
-    /// The names of the `files` (id and name) that hold what looks like a key. It reads what is sent, not
+    /// Those of the `files` (id and path) that hold what looks like a key. It reads what is sent, not
     /// the folder: a file there may have changed since it was collected.
-    fn with_keys(&self, files: Vec<(String, String)>) -> Answer<Vec<String>> {
+    fn with_keys(&self, files: Vec<(String, String)>) -> Answer<Vec<(String, String)>> {
         let unread = || "git couldn't read the collected files.".to_string();
         if files.is_empty() {
             return Ok(Vec::new());
@@ -88,7 +91,7 @@ impl Git<'_> {
         let mut out = BufReader::new(child.stdout.take().ok_or("git has no output.")?);
         let mut found = Vec::new();
         let read = (|| {
-            for (_, name) in files {
+            for (id, path) in files {
                 // `<id> <type> <size>`, the file, a line end.
                 let mut head = String::new();
                 out.read_line(&mut head).ok()?;
@@ -99,7 +102,7 @@ impl Git<'_> {
                     return None;
                 }
                 if holds_a_key(&bytes) {
-                    found.push(name);
+                    found.push((id, path));
                 }
             }
             Some(())
@@ -141,12 +144,7 @@ impl Git<'_> {
     }
 
     fn list(&self, args: &[&str]) -> Answer<Vec<String>> {
-        Ok(self
-            .run(args, b"")?
-            .split(|byte| *byte == 0)
-            .filter(|part| !part.is_empty())
-            .map(|part| String::from_utf8_lossy(part).into_owned())
-            .collect())
+        Ok(zero_ended(&self.run(args, b"")?))
     }
 }
 
@@ -157,26 +155,55 @@ impl Drop for Git<'_> {
 }
 
 /// Collects the files of `worktree`. `store` is a private folder that stays between runs.
-pub(super) fn collect(worktree: &Path, store: &Path, confirm_public: bool) -> Answer<Source> {
+pub(super) fn collect(
+    worktree: &Path,
+    store: &Path,
+    confirm_public: bool,
+    github: &GitHub,
+) -> Answer<Source> {
     let mut source = Source::default();
-    collect_repo(worktree, "", store, confirm_public, &mut source)?;
-    if source.with_keys.is_empty() {
+    collect_repo(
+        worktree,
+        "",
+        None,
+        store,
+        confirm_public,
+        github,
+        &mut source,
+    )?;
+    let mut why = Vec::new();
+    if !source.with_keys.is_empty() {
+        why.push(new_keys(&source.with_keys));
+    }
+    why.append(&mut source.unproven);
+    if why.is_empty() {
         return Ok(source);
     }
-    Err(format!(
-        "Nothing was sent: {} what looks like a real key. Take it out, or add the file to .gitignore, then run it again. (A made-up key in a test can be pushed first: files the project already shares aren't checked.)",
-        match source.with_keys.as_slice() {
-            [one] => format!("{one} holds"),
-            many => format!("{} hold", many.join(", ")),
-        }
-    ))
+    Err(format!("Nothing was sent: {}", why.join("\n")))
 }
 
+fn new_keys(names: &[String]) -> String {
+    format!(
+        "{} what looks like a real key. Take it out, or add the file to .gitignore, then run it again. (A made-up key in a test can be pushed first: files the project already shares aren't checked.)",
+        holding(names)
+    )
+}
+
+fn holding(names: &[String]) -> String {
+    match names {
+        [one] => format!("{one} holds"),
+        many => format!("{} hold", many.join(", ")),
+    }
+}
+
+/// `around` is the repository a submodule belongs to, and the submodule's path in it.
 fn collect_repo(
     dir: &Path,
     folder: &str,
+    around: Option<(&Path, &str)>,
     store: &Path,
     confirm_public: bool,
+    github: &GitHub,
     source: &mut Source,
 ) -> Answer<()> {
     let ask = |args: &[&str]| super::project::git(dir, args);
@@ -276,10 +303,25 @@ fn collect_repo(
             stay.extend_from_slice(path.as_bytes());
             stay.push(0);
         } else if at_base != Some(&id) && mode != "120000" {
-            new.push((id, shown(&path)));
+            new.push((id, path));
         }
     }
-    source.with_keys.extend(git.with_keys(new)?);
+    let mut with_keys = git.with_keys(new)?;
+    if let Some((around, path)) = around.filter(|_| !with_keys.is_empty()) {
+        let (unchanged, commit) = unchanged_files(&git, &mut with_keys)?;
+        if !unchanged.is_empty() {
+            let names: Vec<String> = unchanged.iter().map(|path| shown(path)).collect();
+            if let Err(why) = published(github, around, path, &commit) {
+                source.unproven.push(format!(
+                    "{} what looks like a real key. If it is real, take it out of the submodule's commits and don't push it. Submodule \"{folder}\" already has it, but Ghostex couldn't make sure that it is public: {why}",
+                    holding(&names)
+                ));
+            }
+        }
+    }
+    source
+        .with_keys
+        .extend(with_keys.iter().map(|(_, path)| shown(path)));
     if !stay.is_empty() {
         git.run(&["update-index", "-z", "--force-remove", "--stdin"], &stay)?;
     }
@@ -297,19 +339,87 @@ fn collect_repo(
         collect_repo(
             &dir.join(&path),
             &shown(&path),
+            Some((dir, &path)),
             store,
             confirm_public,
+            github,
             source,
         )?;
     }
     Ok(())
 }
 
+/// Takes the files that the checked out commit holds with exactly this content out of `files`: their
+/// paths, and the commit.
+fn unchanged_files(git: &Git, files: &mut Vec<(String, String)>) -> Answer<(Vec<String>, String)> {
+    let Ok(commit) = git.text(&["rev-parse", "-q", "--verify", "HEAD^{commit}"]) else {
+        return Ok((Vec::new(), String::new()));
+    };
+    let output = git
+        .command(&["ls-tree", "-r", "-z", &commit])
+        // The files must be the ones GitHub has under this number.
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("git didn't start: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("git can't read {}.", git.dir.display()));
+    }
+    let held: HashMap<String, String> = from_lines(&zero_ended(&output.stdout), true)
+        .into_iter()
+        .map(|(_, id, path)| (path, id))
+        .collect();
+    let mut unchanged = Vec::new();
+    files.retain(|(id, path)| {
+        let same = held.get(path) == Some(id);
+        if same {
+            unchanged.push(path.clone());
+        }
+        !same
+    });
+    Ok((unchanged, commit))
+}
+
+/// Asks GitHub about the commit of the submodule at `path` in `around`, at the address its project gives.
+fn published(github: &GitHub, around: &Path, path: &str, commit: &str) -> Answer<()> {
+    let settings = super::project::git(
+        around,
+        &[
+            "config",
+            "-z",
+            "-f",
+            ".gitmodules",
+            "--get-regexp",
+            r"^submodule\.",
+        ],
+    )
+    .unwrap_or_default();
+    let settings: Vec<(&str, &str)> = settings
+        .split('\0')
+        .filter_map(|line| line.split_once('\n'))
+        .collect();
+    let name = settings
+        .iter()
+        .find(|(key, value)| key.ends_with(".path") && *value == path)
+        .and_then(|(key, _)| key.strip_suffix(".path"));
+    let setting = |what: &str| {
+        let key = format!("{}.{what}", name?);
+        let found = settings.iter().rev().find(|(known, _)| *known == key)?;
+        Some(found.1)
+    };
+    let address = setting("url").ok_or(
+        ".gitmodules doesn't say where it comes from. Add its address there, then run it again.",
+    )?;
+    github.published(address, setting("branch"), commit)
+}
+
 /// `<mode> [<type>] <id>[ <stage>]\t<path>` lines of `ls-tree` and `ls-files -s`.
 fn entries(git: &Git, args: &[&str]) -> Answer<Vec<(String, String, String)>> {
-    let from_tree = args[0] == "ls-tree";
-    Ok(git
-        .list(args)?
+    Ok(from_lines(&git.list(args)?, args[0] == "ls-tree"))
+}
+
+fn from_lines(lines: &[String], from_tree: bool) -> Vec<(String, String, String)> {
+    lines
         .iter()
         .filter_map(|line| {
             let (words, path) = line.split_once('\t')?;
@@ -318,7 +428,15 @@ fn entries(git: &Git, args: &[&str]) -> Answer<Vec<(String, String, String)>> {
             let id = words.nth(usize::from(from_tree))?.to_string();
             Some((mode, id, path.to_string()))
         })
-        .collect())
+        .collect()
+}
+
+fn zero_ended(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect()
 }
 
 /// The newest commit of this branch that `origin` has.
@@ -353,7 +471,7 @@ fn pushed_commit(git: &Git) -> Answer<Option<String>> {
 }
 
 /// `origin` as an address that needs no sign-in, when the host is one that has them.
-fn public_address(origin: &str) -> Option<String> {
+pub(super) fn public_address(origin: &str) -> Option<String> {
     let clean = super::super::without_credentials(origin.trim());
     if clean.starts_with("https://") {
         return Some(clean);
@@ -410,3 +528,7 @@ impl Repo {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "source_tests.rs"]
+mod tests;

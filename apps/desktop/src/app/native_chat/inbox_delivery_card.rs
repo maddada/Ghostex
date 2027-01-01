@@ -6,10 +6,7 @@
 //! (the user's decisions, the words and the icons) and
 //! apps/mobile/app/src/chat/native/transcript/InboxDelivery.tsx (the phone's card).
 
-use super::{
-    appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView, thread_bubble,
-    transcript::text,
-};
+use super::{appearance::ChatAppearance, state::NativeChatView, thread_bubble, transcript::text};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
