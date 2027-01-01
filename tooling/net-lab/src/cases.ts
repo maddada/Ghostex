@@ -596,17 +596,34 @@ const listAfter = (ms: number, route: keyof typeof OVER): Case => ({
   },
 });
 
+const ALSO = {
+  writes: ', and a message sent as soon as its newest one is there',
+  openedBefore: ', which another phone had open a few seconds ago, with nothing new in it since',
+  openedLongBefore: ', which another phone had open more than a minute ago, with nothing new in it since',
+};
+/** All of the chat tapped at `tap` is there when no more rows have come for 4 s; its rows, each time they grew. */
+async function allRows(phone: Phone, tap: number, fresh: number | null): Promise<{ at: number; count: number }[]> {
+  const rows = () =>
+    phone.reports.filter(({ event, at }) => event === 'chat.rows' && at >= tap) as unknown as {
+      at: number;
+      count: number;
+    }[];
+  for (const until = Date.now() + LIMIT * 1000; Date.now() < until; await Bun.sleep(200))
+    if (Date.now() - Math.max(rows().at(-1)?.at ?? Infinity, tap + (fresh ?? 0)) > 4000) break;
+  return rows();
+}
+
 /**
  * A long chat that this phone never had anything of is tapped: until its newest message is there, and until the last of its
  * rows are. `away` 0: the first chat after a start, 1 s after the list; otherwise 3 s after coming back from so long away,
  * with the connection kept. Wants chats as large as the longest people have: --text pages.
  */
-const newLongChat = (away: number, route: keyof typeof OVER | 'tailscale', writesAtOnce = false): Case => ({
+const newLongChat = (away: number, route: keyof typeof OVER | 'tailscale', also?: keyof typeof ALSO): Case => ({
   title: `${GOOD_MOBILE}: a long chat this phone never had, tapped ${
     away === 0
       ? 'as the first one 1 s after the list of a cold start'
       : `3 s after coming back from ${lasted(away)} away, connection kept`
-  }${writesAtOnce ? ', and a message sent as soon as its newest one is there' : ''}; ${route === 'tailscale' ? 'over Tailscale' : OVER[route]}`,
+  }${also === undefined ? '' : ALSO[also]}; ${route === 'tailscale' ? 'over Tailscale' : OVER[route]}`,
   route,
   async run(lab, phone, sent) {
     goodMobileData(lab);
@@ -617,6 +634,19 @@ const newLongChat = (away: number, route: keyof typeof OVER | 'tailscale', write
       return { chat, answer };
     };
     let made = away === 0 ? await make() : undefined;
+    if (also === 'openedBefore' || also === 'openedLongBefore') {
+      // The first time a chat is open anywhere, the server numbers its messages and then sends all of it again.
+      phone.tell('start');
+      await phone.event('list.fresh', LIMIT);
+      phone.tell('open', { chat: made!.chat, marker: made!.answer });
+      const { at } = await phone.event('chat.open', 10);
+      await allRows(phone, at, await after(phone, 'chat.live', at));
+      await phone.stop();
+      // The server follows a chat for 60 s more (FOLLOWER_LINGER_MS, server/src/session_chat_follower/registry.rs).
+      if (also === 'openedLongBefore') await Bun.sleep(65_000);
+      phone = phone.next = await lab.phone(route);
+      goodMobileData(lab);
+    }
     phone.tell('watch', { title: lab.change().title });
     phone.tell('start');
     let { at: from } = await phone.event('app.start', 30);
@@ -641,13 +671,11 @@ const newLongChat = (away: number, route: keyof typeof OVER | 'tailscale', write
     if (phone.reports.some(({ event, at, by }) => event === 'chat.painted' && at >= tap && by === 'saved rows'))
       phone.faults.push('the phone had rows of this chat before the tap');
     // While the rest of it may still be on its way.
-    const early = writesAtOnce ? await send(lab, phone, sent) : undefined;
-    // All of it is there when no more rows have come for 4 s. The message sent meanwhile and its answer are up to three more.
-    const rows = () => phone.reports.filter(({ event, at }) => event === 'chat.rows' && at >= tap);
-    for (const until = Date.now() + LIMIT * 1000; Date.now() < until; await Bun.sleep(200))
-      if (Date.now() - Math.max(rows().at(-1)?.at ?? Infinity, tap + (chatFresh ?? 0)) > 4000) break;
-    const all = rows().at(-1)?.count ?? Infinity;
-    const chatWhole = (rows().find(({ count }) => count >= all - 3)?.at ?? NaN) - tap || null;
+    const early = also === 'writes' ? await send(lab, phone, sent) : undefined;
+    // The message sent meanwhile and its answer are up to three more.
+    const rows = await allRows(phone, tap, chatFresh);
+    const all = rows.at(-1)?.count ?? Infinity;
+    const chatWhole = (rows.find(({ count }) => count >= all - 3)?.at ?? NaN) - tap || null;
     if (away > 0) listFresh = await after(phone, 'list.fresh', from);
     const sendAccepted = early === undefined ? await send(lab, phone, sent) : early;
     return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, chatWhole, sendAccepted };
@@ -1555,7 +1583,9 @@ const cases: Record<string, Case> = {
   '25b': listAfter(1_200_000, 'easyConnectOnly'),
   '25c': newLongChat(0, 'easyConnectOnly'),
   '25d': newLongChat(3_600_000, 'easyConnectOnly'),
-  '25e': newLongChat(0, 'easyConnectOnly', true),
+  '25e': newLongChat(0, 'easyConnectOnly', 'writes'),
+  '25f': newLongChat(0, 'easyConnectOnly', 'openedBefore'),
+  '25g': newLongChat(0, 'easyConnectOnly', 'openedLongBefore'),
   '25at': listAfter(75_000, 'threeComputers'),
   '25bt': listAfter(1_200_000, 'threeComputers'),
   '25ct': newLongChat(0, 'tailscale'),
