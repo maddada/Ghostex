@@ -57,7 +57,22 @@ pub(crate) fn emit_id_list_changed(
     crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
     if let Ok(Some(session)) = repository.get_session(project_id, session_id) {
-        crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &session);
+        send_lists(state, &session);
+    }
+}
+
+/// Sends an open chat its current lists.
+///
+/// CDXC:Snooze 2027-01-01 WHY: the prompt's frame needs a live follower, which a sleeping chat has
+/// not: a form snoozed or brought back there stayed as it was on every other client, and on this one
+/// once it was opened again.
+pub(super) fn send_lists(state: &AppState, session: &Value) {
+    if crate::session_chat_follower::is_session_chat_followable_session(session) {
+        crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, session);
+    } else if let (Some(project_id), Some(session_id)) =
+        (session["projectId"].as_str(), session["sessionId"].as_str())
+    {
+        crate::server::republish_session_chat(state, project_id, session_id);
     }
 }
 

@@ -25,6 +25,9 @@ pub struct LaterState {
     /// Optimistic snooze end timestamps (epoch ms) for forms/pages snoozed via `snooze_at`, so
     /// snoozed rows move straight into the Inbox's Snoozed list in the same frame.
     pub pending_until: BTreeMap<String, i64>,
+    /// The end gxserver's list had for it at that press, when it had one: a frame that still says
+    /// so is from before the press and settles nothing ([`confirms`]).
+    pub end_before: BTreeMap<String, i64>,
     /// The removals set here that the wire has not confirmed yet, by id, and the call that set them.
     pub removing: BTreeMap<String, u64>,
     /// The restores set here (Undo Seen / Recent Mark as unread) that the wire has not confirmed
@@ -448,11 +451,13 @@ pub fn snooze_at(state: &mut ChatState, id: &str, length: SnoozeFor, now_ms: i64
         .later
         .pending
         .insert(id.to_string(), (true, request_id));
-    state
-        .questions
-        .later
-        .pending_until
-        .insert(id.to_string(), until);
+    let before = state.session.later_question_until.get(id).copied();
+    let later = &mut *state.questions.later;
+    later.pending_until.insert(id.to_string(), until);
+    match before {
+        Some(before) => later.end_before.insert(id.to_string(), before),
+        None => later.end_before.remove(id),
+    };
     state.core.request_publish();
     let mut params = Map::from_iter([
         ("kind".to_string(), json!("questionForLater")),
@@ -981,6 +986,7 @@ pub fn rpc_settled(
     } else if let Some(id) = marked {
         state.questions.later.pending.remove(&id);
         state.questions.later.pending_until.remove(&id);
+        state.questions.later.end_before.remove(&id);
         "Snooze not changed"
     } else if let Some(id) = restored {
         state.questions.later.restoring.remove(&id);
@@ -1091,8 +1097,7 @@ pub fn settle(state: &mut ChatState) {
     // stamp (`state::Stamped`) stays put otherwise.
     let later = &state.questions.later;
     let settle_pending = later.pending.iter().any(|(id, (is_later, _))| {
-        wire.contains(id) == *is_later
-            && (!*is_later || !later.pending_until.contains_key(id) || wire_until.contains_key(id))
+        wire.contains(id) == *is_later && (!*is_later || confirms(later, wire_until, id))
     });
     let settle_removing = later.removing.keys().any(|id| removed.contains(id));
     let settle_restoring = later
@@ -1103,18 +1108,18 @@ pub fn settle(state: &mut ChatState) {
         return;
     }
     let later = &mut *state.questions.later;
-    let mut cleared_pending = Vec::new();
-    let pending_until = &mut later.pending_until;
-    later.pending.retain(|id, (is_later, _)| {
-        let done = wire.contains(id) == *is_later
-            && (!*is_later || !pending_until.contains_key(id) || wire_until.contains_key(id));
-        if done {
-            cleared_pending.push(id.clone());
-        }
-        !done
-    });
-    for id in cleared_pending {
-        pending_until.remove(&id);
+    let settled: Vec<String> = later
+        .pending
+        .iter()
+        .filter(|(id, (is_later, _))| {
+            wire.contains(*id) == *is_later && (!*is_later || confirms(later, wire_until, id))
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in settled {
+        later.pending.remove(&id);
+        later.pending_until.remove(&id);
+        later.end_before.remove(&id);
     }
     later.removing.retain(|id, _| !removed.contains(id));
     later
@@ -1122,9 +1127,39 @@ pub fn settle(state: &mut ChatState) {
         .retain(|id, _| removed.iter().any(|known| known.eq_ignore_ascii_case(id)));
 }
 
+/// Whether gxserver's list shows the snooze pressed here: it has an end for `id`, and not just the
+/// one it had before the press (the same end picked again is the press's own).
+fn confirms(later: &LaterState, wire_until: &BTreeMap<String, i64>, id: &str) -> bool {
+    let Some(pressed) = later.pending_until.get(id) else {
+        return true;
+    };
+    wire_until
+        .get(id)
+        .is_some_and(|end| end == pressed || later.end_before.get(id) != Some(end))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A snooze picked while gxserver's list still has an older end for the same page shows its own
+    /// end until a frame carries the new one.
+    #[test]
+    fn a_new_snooze_is_not_settled_by_the_end_before_it() {
+        let mut state = ChatState::default();
+        *state.session.later_question_ids = vec!["page".to_string()];
+        state.session.later_question_until = [("page".to_string(), snooze::INDEFINITE_MS)].into();
+        set(&mut state, "page", false);
+        snooze_at(&mut state, "page", SnoozeFor::Hours(1), 1_000);
+        settle(&mut state);
+        let hour = 1_000 + snooze::HOUR_MS;
+        assert_eq!(later_until(&state, "page"), Some(hour));
+        // gxserver counts the hour from its own clock.
+        state.session.later_question_until = [("page".to_string(), hour + 70)].into();
+        settle(&mut state);
+        assert!(state.questions.later.pending.is_empty());
+        assert_eq!(later_until(&state, "page"), Some(hour + 70));
+    }
 
     /// What was put off For later before 2027 has no end on the wire: it reads as an Indefinite
     /// snooze, so the Inbox lists it under Snoozed and nothing put aside is lost.

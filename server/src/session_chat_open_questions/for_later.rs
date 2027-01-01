@@ -244,9 +244,7 @@ pub(crate) fn set_later(
             if let Ok(db) = open_gxserver_database(&state.paths) {
                 let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
                 if let Ok(Some(session)) = repository.get_session(&project_id, &session_id) {
-                    crate::session_chat_interactive::emit_session_chat_prompt_state_frame(
-                        &state, &session,
-                    );
+                    send_lists(&state, &session);
                 }
                 let _ = crate::server::schedule_presentation_session_delta(
                     &state,
