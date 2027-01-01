@@ -94,9 +94,17 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // After the transcript's own rows: the messages just sent that the core has not drawn
-        // yet (send_watch.rs).
+        // yet (send_watch.rs), then the agent's status (status_row.rs).
         if index >= self.items.len() {
-            let row = self.sent_row(index, index - self.items.len(), window, cx);
+            let after = index - self.items.len();
+            let row = if after < self.sent_rows_listed {
+                self.sent_row(index, after, window, cx)
+            } else {
+                self.row_motion.start_row(index);
+                let row = self.status_row_content(index, cx);
+                self.row_motion.end_row();
+                row
+            };
             return self.glide.row(index, row);
         }
         let items = self.items.clone();

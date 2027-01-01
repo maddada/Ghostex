@@ -559,6 +559,14 @@ impl NativeChatView {
                 || self.held_quiet_lines.contains(line.key.as_str()))
     }
 
+    /// The running line's key while it is shut and nothing in the chat follows it.
+    pub(super) fn running_line_at_end(&self) -> Option<String> {
+        let lines = self.quiet_lines();
+        let line = &lines.lines[*lines.rows.get(&self.items.len().checked_sub(1)?)?];
+        let last = line.running && !line.hidden && line.tail.is_none();
+        (last && !self.quiet_open(line)).then(|| line.key.clone())
+    }
+
     /// The gap row `index` keeps below it when a line changes it (transcript.rs): none on an opened
     /// line's rail, which runs on to the next row; a shut line's own small gap above the reply that
     /// ends it.
@@ -895,7 +903,13 @@ impl NativeChatView {
             "titlebar/clock.svg"
         };
         let icons = if line.running {
-            vec![self.quiet_loader(&line.key, p, cx.reduce_motion())]
+            // The chat's one sign of life: on this line while it is the chat's last, else on the
+            // status row under it (status_row.rs).
+            if !open && self.running_line_carries_status(&line.key) {
+                vec![self.status_mark(&format!("{}:mark", line.key), p, cx.reduce_motion())]
+            } else {
+                vec![line_icon("titlebar/clock.svg", 13.0, p)]
+            }
         } else {
             vec![line_icon(lead, 13.0, p)]
         };

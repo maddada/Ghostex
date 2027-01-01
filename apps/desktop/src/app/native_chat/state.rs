@@ -242,8 +242,6 @@ pub(crate) struct NativeChatView {
     /// Each one-line card's title width as last painted, the time stepped aside (unscaled), by
     /// card, which its name and time fit in (cards.rs `title_fit`).
     pub(super) title_room: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
-    /// What the working card measured at its last paint (`working_card.rs`).
-    pub(super) working_card: super::working_card::WorkingCardCells,
     /// The running tool calls' shimmer and spinner, drawn over the rows (row_motion.rs).
     pub(super) row_motion: super::row_motion::RowMotion,
     /// The repeating indicators the pane draws over the chat (indicator_overlay.rs).
@@ -275,6 +273,12 @@ pub(crate) struct NativeChatView {
     /// How many rows the transcript list holds after the transcript's own for messages just
     /// sent that the core has not drawn yet (send_watch.rs).
     pub(super) sent_rows_listed: usize,
+    /// The transcript list ends with the agent's status row (status_row.rs).
+    pub(super) status_row: bool,
+    /// The end of the chat, where the agent's status is, is scrolled out of sight.
+    pub(super) status_out_of_sight: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The ring round the ↓ button, where the pane draws it (scroll_bottom.rs).
+    pub(super) jump_ring: super::indicator_overlay::LiftedPlace,
     /// The chat box's pill strip (pills_strip.rs).
     pub(super) pills_strip: super::pills_strip::PillsStripCells,
     pub(super) save_markdown_window: super::save_markdown::SaveMarkdownWindowState,
@@ -1073,7 +1077,6 @@ impl NativeChatView {
             pill_bounds: Default::default(),
             stat_room: Default::default(),
             title_room: Default::default(),
-            working_card: Default::default(),
             row_motion: Default::default(),
             indicator_overlay,
             _indicator_overlay_host: indicator_overlay_host,
@@ -1085,6 +1088,9 @@ impl NativeChatView {
             link_presentations_cache: Default::default(),
             transcript_appearance: None,
             sent_rows_listed: 0,
+            status_row: false,
+            status_out_of_sight: Default::default(),
+            jump_ring: Default::default(),
             pills_strip: Default::default(),
             context_editor_window: Default::default(),
             save_markdown_window: Default::default(),

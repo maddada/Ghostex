@@ -176,6 +176,7 @@ pub(crate) mod sounds;
 mod staged;
 pub(crate) mod start_failure_card;
 mod startup_delivery;
+mod status_row;
 mod status_rows;
 mod sticky_section;
 mod strip_overflow;
