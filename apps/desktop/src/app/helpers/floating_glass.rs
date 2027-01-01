@@ -226,6 +226,84 @@ pub(crate) fn live_page_art_tint(workspace: Rgba, work_alpha: f32, dim: f32, lig
     }
 }
 
+/// The darkest and the brightest a softened picture gets, from 0 to 1, but for the last hundredth of
+/// it at either end: what text on it has to stand out from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PictureRange {
+    darkest: f32,
+    brightest: f32,
+}
+
+impl PictureRange {
+    /// Of `pixels`, four bytes each in the order GPUI paints them (blue first).
+    pub(crate) fn of(pixels: &[u8]) -> Option<Self> {
+        let mut counts = [0_u32; 256];
+        let mut all = 0_u32;
+        for pixel in pixels.chunks_exact(4) {
+            let level =
+                u32::from(pixel[0]) * 29 + u32::from(pixel[1]) * 150 + u32::from(pixel[2]) * 77;
+            counts[(level >> 8) as usize] += 1;
+            all += 1;
+        }
+        let end = |mut levels: Box<dyn Iterator<Item = usize>>| {
+            let mut seen = 0;
+            levels.find(|level| {
+                seen += counts[*level];
+                seen * 100 > all
+            })
+        };
+        Some(Self {
+            darkest: end(Box::new(0..256))? as f32 / 255.0,
+            brightest: end(Box::new((0..256).rev()))? as f32 / 255.0,
+        })
+    }
+
+    /// Of a picture drawn again and again, looked through once.
+    fn of_image(image: &Arc<RenderImage>) -> Option<Self> {
+        static LAST: std::sync::Mutex<Vec<(gpui::ImageId, Option<PictureRange>)>> =
+            std::sync::Mutex::new(Vec::new());
+        let mut last = LAST.lock().ok()?;
+        if let Some((_, range)) = last.iter().find(|(id, _)| *id == image.id) {
+            return *range;
+        }
+        let range = image.as_bytes(0).and_then(Self::of);
+        if last.len() >= 4 {
+            last.remove(0);
+        }
+        last.push((image.id, range));
+        range
+    }
+}
+
+/// The tint over the softened picture behind a Live page, from `tint`, the one that covers the
+/// picture behind the chat as well.
+///
+/// CDXC:LivePages 2027-01-01 DECISION:
+/// User: "the live page bg in the app itself is sort of ok now but needs a bit more to show the image behind the app". From drawn steps they picked "A bit more" (Q4175; a third of the picture in dark, half in light) with the note "issue is i think it's dimmed too much now vs the original?". So a page shows a little more than that step: about 42% of an art theme's picture in dark and 60% in light, where the chat's own tint leaves 13% and 28%. The chat itself keeps its tint. A theme that covers its picture more keeps a page darker too, and one that covers it fully still does.
+/// Small grey text must stay readable (4.5 to 1) over the brightest part of the picture in dark and the darkest in light, so a picture that is very bright or very dark there is covered more, up to `tint`.
+/// SEE-ALSO: `--gx-muted` under `data-gx-glass` in server/src/visual_pages/theme.rs, pageArtBackdrop.ts in the phone app.
+pub(crate) fn live_page_tint(tint: Rgba, light: bool, picture: Option<PictureRange>) -> Rgba {
+    /// The brightest a dark page may get under its small grey text, and the darkest a light one.
+    const DARK_MOST: f32 = 0.253;
+    const LIGHT_LEAST: f32 = 0.797;
+    // Nothing says how bright the picture is, or the theme shows none of it.
+    let Some(picture) = picture.filter(|_| tint.a < 0.995) else {
+        return tint;
+    };
+    let own = tint.r * 0.299 + tint.g * 0.587 + tint.b * 0.114;
+    let (wanted, readable) = if light {
+        let over = (LIGHT_LEAST - picture.darkest) / (own - picture.darkest).max(f32::EPSILON);
+        ((tint.a * 0.56).max(0.40), over)
+    } else {
+        let over = (picture.brightest - DARK_MOST) / (picture.brightest - own).max(f32::EPSILON);
+        ((tint.a * 0.67).max(0.58), over)
+    };
+    Rgba {
+        a: wanted.max(readable).min(tint.a),
+        ..tint
+    }
+}
+
 /// CDXC:SessionChat 2026-11-30 DECISION:
 /// User, of the window that shows an Antigravity helper's work (a flat grey panel over the artwork): "I don't like the background here looking like this. Please fix it. It should be like a blurred background, like we have for the live pages exactly. Also, the settings have a better background than this. This one is a very bad-contrast background." A panel inside the main window that should read like a Live page window takes this: the blurred artwork, lined up with the artwork around it, under the tint a Live page window lays over it ([`live_page_art_tint`]: the artwork's dimming and the work area's own tint). `None` without an artwork or before it loads; the panel then keeps its own fill.
 /// WHY: the Live page window softens the artwork itself for its own window (a CPU blur of a JPEG, desktop only); a piece inside the window uses the frosted copy every floating piece already draws ([`floating_glass_backdrop`]), which the web build has too, so the two differ only in how soft the picture is.
@@ -233,6 +311,7 @@ pub(crate) fn live_page_glass_backdrop(radii: Corners<Pixels>, light: bool) -> O
     let (frost, _) = super::window_art_floating_frost()?;
     let column = super::workspace_column_background();
     let tint = live_page_art_tint(Rgba::from(column.opacity(1.0)), column.a, frost.dim, light);
+    let tint = live_page_tint(tint, light, PictureRange::of_image(&frost.image));
     Some(frost_under(
         radii,
         frost.image,

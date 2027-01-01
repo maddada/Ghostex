@@ -119,8 +119,12 @@ pub(crate) async fn serve(
         // Stamped before it is read, so a page rewritten meanwhile is read again next time.
         let stamp = serve_lane::FileStamp::of(&pages_dir.join(format!("{id}.html")))?;
         let record_bytes = std::fs::read(pages_dir.join(format!("{id}.json"))).ok();
+        // The app hands the page its own picture (CDXC:LivePages in cover.rs).
+        let cover =
+            (!in_app).then(|| super::cover::cover(&settings_paths, std::time::Duration::ZERO));
         let key = serve_lane::ServedKey {
             id: id.clone(),
+            cover,
             page: stamp,
             record: record_bytes,
             page_script,
@@ -171,6 +175,17 @@ pub(crate) async fn serve(
                 broadcast,
             },
         ));
+        let body = match cover {
+            Some(cover) => match String::from_utf8(body.to_vec()) {
+                Ok(html) => Bytes::from(super::cover::with_cover(
+                    html,
+                    cover,
+                    super::cover::Reader::Browser,
+                )),
+                Err(_) => body,
+            },
+            None => body,
+        };
         serve_lane::keep(key, body.clone());
         Some(body)
     })
