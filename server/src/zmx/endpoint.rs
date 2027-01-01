@@ -512,6 +512,21 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 );
                 update.insert("lifecycleState".to_string(), json!("running"));
                 update.insert("providerState".to_string(), provider_state);
+                // CDXC:SessionSleep 2027-01-01 WHY: `keepActivity` is for a start nobody asked for
+                // (agents/idle_compaction.rs). The idle release stops only a chat that is idle or
+                // finished, so nothing is stale there, and resetting it marked an unread reply read.
+                // Any other wake ends the sleep the release made, so its mark goes: after a crash
+                // the chat would otherwise still read as stopped by Ghostex.
+                let keeps_activity = params.get("keepActivity") == Some(&Value::Bool(true));
+                if !keeps_activity {
+                    let lifecycle = read_lifecycle_params(params)?;
+                    crate::agents::idle_compaction::note_stop(
+                        repository.connection(),
+                        &lifecycle.project_id,
+                        &lifecycle.session_id,
+                        false,
+                    );
+                }
                 let lifecycle_session = repository.update_session_for_lifecycle(&update)?;
                 crate::accounts::quota_wait::clear_on_lifecycle_change(
                     repository,
@@ -520,11 +535,6 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 // CDXC:SessionSleep 2026-12-12 WHY: A wake can reattach to a live agent.
                 // Resetting its activity erases its approval card until the host reports
                 // the same pending request again. Only a fresh start has stale activity.
-                //
-                // CDXC:SessionSleep 2027-01-01 WHY: `keepActivity` is for a start nobody asked for
-                // (agents/idle_compaction.rs). The idle release stops only a chat that is idle or
-                // finished, so nothing is stale there, and resetting it marked an unread reply read.
-                let keeps_activity = params.get("keepActivity") == Some(&Value::Bool(true));
                 let session = if provider_started && !keeps_activity {
                     apply_wake_session_activity_suppression(repository, &lifecycle_session)?
                 } else {

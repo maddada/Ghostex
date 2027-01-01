@@ -451,7 +451,8 @@ pub(crate) fn released_by_ghostex(session: &Value) -> bool {
         .is_some_and(|at| !at.trim().is_empty())
 }
 
-/// Notes who stopped the chat. `by_release`: Ghostex's own idle release of a Native chat.
+/// Notes who stopped the chat. `by_release`: Ghostex's own idle release of a Native chat. A wake for
+/// anything but the compaction takes the note off.
 pub(crate) fn note_stop(
     db: &rusqlite::Connection,
     project_id: &str,

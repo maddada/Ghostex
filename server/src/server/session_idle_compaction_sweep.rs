@@ -167,14 +167,17 @@ async fn start_agent(state: &Arc<AppState>, key: &(String, String)) -> bool {
     let Ok(sends_wait) = lock.try_lock_owned() else {
         return false;
     };
+    // One limit for the checks and the start: a send waits only a little longer for the lock.
+    let let_go_at = tokio::time::Instant::now() + crate::session_draft_start::HOLD_SENDS;
     let (reader, asked) = (state.clone(), key.clone());
-    let still_asleep = tokio::task::spawn_blocking(move || {
+    let checks = tokio::task::spawn_blocking(move || {
         crate::session_draft_start::sleeping_native_chat(&reader, &asked)
             && !read_chats(&reader, Some(&asked)).asleep.is_empty()
-    })
-    .await
-    .unwrap_or(false);
-    if !still_asleep {
+    });
+    if !matches!(
+        tokio::time::timeout_at(let_go_at, checks).await,
+        Ok(Ok(true))
+    ) {
         return false;
     }
     let (state, key) = (state.clone(), key.clone());
@@ -188,7 +191,7 @@ async fn start_agent(state: &Arc<AppState>, key: &(String, String)) -> bool {
         };
         log_start(&state, &key, error);
     });
-    let _ = tokio::time::timeout(crate::session_draft_start::HOLD_SENDS, wake).await;
+    let _ = tokio::time::timeout_at(let_go_at, wake).await;
     drop(sends_wait);
     true
 }
