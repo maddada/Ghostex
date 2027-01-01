@@ -129,10 +129,15 @@ impl NativeChatView {
         let pane = self.pane_width();
         let natural = self.transcript_text_width(pane, p);
         self.frame_text_width = natural;
-        // In a card that moves, the chat has the width it comes to rest at, whatever is docked.
-        let inside = (self.session_details.motion.frame().animating
-            || self.board.motion.frame().animating)
-            && self.glide.card_move().is_none();
+        // A card that moves has the chat at the width it comes to rest at from the start, whatever is
+        // docked. Said here, since the list its rows lie in is wider on the way (`Run::reach`).
+        if self.glide.card_move().is_some() {
+            self.settled_text_width = Some(natural);
+            self.held_text_width = Some(natural);
+            return;
+        }
+        let inside =
+            self.session_details.motion.frame().animating || self.board.motion.frame().animating;
         let beside = crate::terminal_element::grid_resize_held();
         if let Some(to_come) = self.width_to_come.filter(|_| beside && !inside) {
             let rest = self.transcript_text_width((pane + to_come).max(0.0), p);
@@ -328,7 +333,7 @@ impl Render for NativeChatView {
             .then(|| self.held_text_width.unwrap_or(self.frame_text_width));
         self.note_pane_width();
         self.hold_text_width_while_sliding(&p);
-        self.sync_glide(before, window);
+        self.sync_glide(before, &p, window);
         self.sync_search_scroll();
         self.sync_files_links_jump();
         self.sync_sent_history_jump();
@@ -431,9 +436,9 @@ impl Render for NativeChatView {
             };
             let row_motion = in_place(indicator_overlay::ROW_MOTION, self.row_motion_layer());
             if can_overlay {
-                // Beside Classic's sidebar a chat box with a width of its own goes along with the pane,
-                // which Flow gives its last size at once.
-                let glides = p.composer_matches_transcript || self.config.in_flow;
+                // A chat box with a width of its own goes along with the pane, and in Flow every one
+                // goes with its card (`Glide::box_width`).
+                let glides = p.composer_matches_transcript && !self.config.in_flow;
                 let glide = glides.then(|| self.glide.clone());
                 // The notice with Undo stands over the end of the messages (window/toast), so while
                 // it is up the last one ends above it. The room is the rows' alone.
@@ -580,8 +585,10 @@ impl Render for NativeChatView {
             .min_h_0()
             .flex()
             .flex_col()
-            // Rows on their way may reach over the pane in Flow, whose card ends them (glide.rs).
-            .when(self.glide.reach().is_none(), |chat| chat.overflow_hidden())
+            // What is on its way may reach over the pane in Flow, whose card ends it (glide.rs).
+            .when(!self.glide.reaches_over(self.pane_width()), |chat| {
+                chat.overflow_hidden()
+            })
             .on_action(cx.listener(Self::handle_action))
             .font_family(p.font.clone())
             .text_size(px(14.0 * s))

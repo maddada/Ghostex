@@ -1267,7 +1267,7 @@ impl NativeChatView {
     /// (app/page_change_box.rs), so their edges line up at every window width.
     pub(crate) fn composer_column(&self, p: &ChatAppearance, maximized: bool) -> gpui::Div {
         let s = p.scale;
-        div()
+        let column = div()
             .w_full()
             .px(px(16.0 * s))
             .max_w(px(768.0 * s))
@@ -1275,7 +1275,27 @@ impl NativeChatView {
             // Chat box matches transcript width (`chatComposerMatchesTranscriptWidth`, desktop only). User: "the input bar itself... is very narrow, it does not get wider with the rest". On, the chat box, its pill strip and the status line under it take the transcript column's width, the Transcript width percentage and the width the rows hold while a panel slides (render.rs), so they shrink on a narrow pane exactly as the rows do. Off keeps the fixed 768px chat box: "all of these things need to be advanced mode and if we don't enable anything then it should remain to look like it does now".
             .when(p.composer_matches_transcript && !maximized, |this| {
                 self.with_transcript_width(this, p)
-            })
+            });
+        match maximized {
+            true => column,
+            false => self.on_its_way_with_the_card(column),
+        }
+    }
+
+    /// How wide that column gets in a pane this wide.
+    pub(super) fn chat_box_column_width(&self, pane: f32, p: &ChatAppearance) -> f32 {
+        match p.composer_matches_transcript {
+            true => self.transcript_text_width(pane, p),
+            false => pane.min(768.0 * p.scale),
+        }
+    }
+
+    /// The chat box's column while the chat's card goes to another width in Flow (glide.rs). Wider
+    /// than the pane already is, it stays centred and reaches over both its sides.
+    pub(super) fn on_its_way_with_the_card(&self, column: gpui::Div) -> gpui::Div {
+        column.when_some(self.glide.box_width(), |column, width| {
+            column.flex_shrink_0().w(px(width)).max_w(px(width)).ml_0()
+        })
     }
 
     /// The row the chat box is centred in: as tall as what it holds, or as its pane lets it be.

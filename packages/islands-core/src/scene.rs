@@ -32,9 +32,9 @@ use std::collections::HashMap;
 
 /// The strip never gets narrower than this.
 const VIEW_MIN: f32 = 420.0;
-/// How far ahead of a growing island its web page is laid out, in seconds: about what the page takes
-/// to draw itself, so its edge is never seen coming after the island's.
-const PAGE_AHEAD: f32 = 1.0 / 30.0;
+/// A terminal and a web page in an island that gets smaller take their last size with this much of its
+/// way left: about what they need to draw themselves anew by the time it is there.
+const LAST_BIT: f32 = 0.12;
 
 /// How islands get to their new places.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -179,39 +179,29 @@ impl TileAnim {
         moving | self.opacity.step(dt) | self.focus.step(dt)
     }
 
-    /// Chats are centred text and always take the final size.
+    /// Chats are centred text and always take the final size. The app's own views have the size of
+    /// their island in each frame.
     ///
-    /// On the way to a place the island stays in (`for_good`), a terminal takes it at once as well,
-    /// and a web page has the size the island has in each frame, as while a gap is dragged.
-    /// Otherwise, while something is held and the next step may send it elsewhere, growing content
-    /// gets its final size at once and shrinking content keeps its size until the island has settled.
+    /// Terminals and web pages take a new size once, for they need a moment to draw themselves for it:
+    /// growing content at once, and shrinking content for the last bit of the way, so nothing is
+    /// missing at its edge before. While something is held and the next step may send the island
+    /// elsewhere (not `for_good`), they wait until it has settled.
     ///
     /// CDXC:Islands 2027-01-01 WHY:
-    /// All of them used to go that second way. A terminal and a page then took their size when Fill the window was long over, and everything in them shifted once more.
+    /// They always waited until the island had settled, and so everything in them shifted once more when Share the window was long over. A page that gets a new size in every frame is no way out: for some of them Chromium sends the old picture, made smaller and with black around it.
     fn hold(&mut self, kind: ContentKind, for_good: bool) {
         let there = self.w.settled() && self.h.settled();
         self.new &= !there;
         self.resizes = for_good && !there && !self.new;
-        let (page, holds) = match kind {
-            ContentKind::Page => (true, true),
-            ContentKind::View => (true, false),
-            ContentKind::Terminal => (false, true),
-            ContentKind::Chat => (false, false),
-        };
         let resizes = self.resizes;
         let one = |s: &Spring, held: f32| {
-            if s.settled() {
-                s.target
-            } else if resizes && page {
-                let mut soon = *s;
-                if s.target > s.value {
-                    soon.step(PAGE_AHEAD);
-                }
-                soon.value.round()
-            } else if resizes || !holds || s.target >= held {
-                s.target
-            } else {
-                held
+            let arrives = || (s.value - s.target).abs() <= (held - s.target) * LAST_BIT;
+            match kind {
+                _ if s.settled() => s.target,
+                ContentKind::View if resizes => s.value.round(),
+                ContentKind::Chat | ContentKind::View => s.target,
+                _ if s.target >= held || resizes && arrives() => s.target,
+                _ => held,
             }
         };
         self.held = Size {

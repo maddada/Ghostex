@@ -578,8 +578,8 @@ impl NativeChatView {
             .px(px(16.0 * s))
             .when(p.composer_matches_transcript, |column| {
                 self.with_transcript_width(column, p)
-            })
-            .flex();
+            });
+        let column = self.on_its_way_with_the_card(column).flex();
         div()
             .absolute()
             .bottom(px(SPEC.bottom * s))

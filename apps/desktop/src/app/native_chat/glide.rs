@@ -17,6 +17,7 @@ use gpui::{
     LayoutId, Pixels, Window, point, px,
 };
 
+use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
 use crate::app::panel_motion::{SidebarSlide, sidebar_slide};
 
@@ -138,8 +139,19 @@ pub(crate) struct Glide {
     /// frame.
     grown: Rc<Cell<(Bounds<Pixels>, f32)>>,
     whole_grown: Rc<Cell<(Bounds<Pixels>, f32)>>,
+    /// The chat box on the card's way.
+    chat_box: Rc<Cell<Option<ChatBox>>>,
     /// The row being made stands at the column's right edge, as the reader's own messages do.
     at_right: Rc<Cell<bool>>,
+}
+
+/// The chat box's width on one way of its card (`CardMove::nth`).
+#[derive(Clone, Copy)]
+struct ChatBox {
+    nth: u32,
+    from: f32,
+    shown: f32,
+    to: f32,
 }
 
 /// The row being placed.
@@ -325,7 +337,24 @@ impl Glide {
         px(card.map_or(0.0, |card| ((card.width - card.pane) * 0.5).max(0.0)))
     }
 
-    /// A chat box as wide as the transcript glides with the rows, as far as it has room beside it.
+    /// The chat box's column in this frame, in a card of Flow that goes to another width. It is laid
+    /// out for each frame's width, so the box grows and narrows with the card and stays in its middle.
+    pub(super) fn box_width(&self) -> Option<f32> {
+        self.chat_box.get().map(|chat_box| chat_box.shown)
+    }
+
+    fn box_moves(&self) -> bool {
+        let chat_box = self.chat_box.get();
+        chat_box.is_some_and(|chat_box| (chat_box.shown - chat_box.to).abs() > AT_REST)
+    }
+
+    /// Whether anything is drawn over the pane's sides, whose card ends it.
+    pub(super) fn reaches_over(&self, pane: f32) -> bool {
+        self.reach().is_some() || self.box_width().is_some_and(|width| width > pane)
+    }
+
+    /// Beside Classic's sidebar, a chat box as wide as the transcript glides with the rows, as far as
+    /// it has room beside it.
     pub(super) fn chat_box(&self, child: AnyElement) -> AnyElement {
         moved(What::ChatBox(self.clone()), child)
     }
@@ -528,12 +557,41 @@ impl NativeChatView {
         let docks = self.docked_columns_width() > 0.0
             || self.work_panel_open()
             || self.session_details_wanted();
-        self.glide.running() || docks && self.glide.card_move().is_some()
+        self.glide.running() || self.glide.box_moves() || docks && self.glide.card_move().is_some()
+    }
+
+    /// The chat box's width in this frame, going by the card and not by the rows' glide, which ends
+    /// when the reader scrolls or types and never begins in an empty chat.
+    fn sync_chat_box(&self, p: &ChatAppearance) {
+        let glide = &self.glide;
+        let chat_box = glide.card_move().zip(glide.card.get()).map(|(way, card)| {
+            let to = self.chat_box_column_width(card.pane, p);
+            let last = glide.chat_box.get();
+            let from = match (last, glide.card_before.get()) {
+                (Some(last), _) if last.nth == way.nth => last.from,
+                (Some(last), _) => last.shown,
+                (None, Some(before)) => self.chat_box_column_width(before.pane, p),
+                (None, None) => to,
+            };
+            ChatBox {
+                nth: way.nth,
+                from,
+                shown: from + (to - from) * way.done,
+                to,
+            }
+        });
+        glide.chat_box.set(chat_box);
     }
 
     /// Takes the glide on to this frame, after `hold_text_width_while_sliding` has said which width
     /// the rows have in it. `before` is the width they had in the last one.
-    pub(super) fn sync_glide(&mut self, before: Option<f32>, window: &mut Window) {
+    pub(super) fn sync_glide(
+        &mut self,
+        before: Option<f32>,
+        p: &ChatAppearance,
+        window: &mut Window,
+    ) {
+        self.sync_chat_box(p);
         let glide = self.glide.clone();
         // Flow's cards say themselves how far along they are, also beside the sidebar.
         let slide = match self.config.in_flow {
@@ -556,7 +614,7 @@ impl NativeChatView {
         glide.ended.set(ends || glide.stop_seen.take());
         glide.card_before.set(glide.card.get());
         glide.whole_before.set(glide.whole.get());
-        if run.is_some() {
+        if run.is_some() || glide.box_moves() {
             window.request_animation_frame();
         }
     }
@@ -745,10 +803,7 @@ impl Moved {
                     (x, y, 1.0)
                 }),
             What::ChatBox(glide) => glide.run.borrow().as_ref().map_or((0.0, 0.0, 1.0), |run| {
-                let beside = ((bounds.size.width.as_f32() - run.width) * 0.5).max(0.0) + run.reach;
-                // In Flow the pane may already be wider than the card, and reach out on both sides.
-                let hidden = glide.card.get().map_or(0.0, |card| card.pane - card.width);
-                let room = beside + hidden.max(0.0) * 0.5;
+                let room = ((bounds.size.width.as_f32() - run.width) * 0.5).max(0.0);
                 (run.shown_x.clamp(-room, room), 0.0, 1.0)
             }),
             What::Block { .. } | What::Named(_) => PLACING.with_borrow(|placing| {

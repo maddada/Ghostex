@@ -49,7 +49,7 @@ impl Render for ComposerHost {
                     self.drawn_art_active = art_active;
                     self.drawn_maximized = maximized;
                     self.drawn_scale = p.scale;
-                    self.drawn_text_width = chat.held_text_width.unwrap_or(chat.frame_text_width);
+                    self.drawn_text_width = chat.chat_box_drawn_for();
 
                     let content = chat.render_composer(&p, window, cx);
                     if maximized {
@@ -179,13 +179,19 @@ impl NativeChatView {
         let maximized = self.maximized_window.is_some();
         let overlay = self.composer_overlay_active && !maximized;
         let state = host.read(cx);
-        let text_width = self.held_text_width.unwrap_or(self.frame_text_width);
+        let text_width = self.chat_box_drawn_for();
         state.drawn_overlay != overlay
             || state.drawn_glass != glass
             || state.drawn_art_active != crate::app::helpers::window_art_active()
             || state.drawn_maximized != maximized
             || (state.drawn_scale - p.scale).abs() >= 0.001
             || (state.drawn_text_width - text_width).abs() >= 0.5
+    }
+
+    /// The width the chat box is laid out for in this frame.
+    fn chat_box_drawn_for(&self) -> f32 {
+        let text_width = self.held_text_width.unwrap_or(self.frame_text_width);
+        self.glide.box_width().unwrap_or(text_width)
     }
 
     /// The composer's view: cached as a full-stage overlay when overlaid over a fixed-height
