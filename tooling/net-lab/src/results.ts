@@ -29,6 +29,7 @@ const WORDS: Record<string, string> = {
   nativeAnswer: 'longest wait for a native answer',
   forwardStopped: 'forward given up',
   newDial: 'first new dial',
+  newInUse: 'new connection in use',
   messageBack: 'message back in the box',
   pausedThere: 'paused on the computer',
   listGap: 'longest gap in the list',

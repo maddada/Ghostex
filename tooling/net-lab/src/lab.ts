@@ -323,12 +323,13 @@ export class Lab {
     spawnSync('ip', ['netns', 'exec', 'phone', 'ping', '-c', '1', '-W', '1', '100.64.0.1']);
   }
 
-  /** This round trip to the computer, over the Wi-Fi at home and over mobile data. */
-  slowLine(roundTrip: number): void {
+  /** This round trip to the computer and, with `mbit`, no more than this speed, over the Wi-Fi at home and over mobile data. */
+  slowLine(roundTrip: number, mbit?: number): void {
     // What is left for the slow cable after the Wi-Fi's 2 ms and the office's 7.5 ms each way.
-    this.network.cable('home', { delay: roundTrip / 2 - 9.5, mbit: 100 });
-    this.network.cable('cellular', { delay: roundTrip / 2 - 7.5, mbit: 20 });
-    this.stillUnderWayMs = roundTrip;
+    this.network.cable('home', { delay: roundTrip / 2 - 9.5, mbit: mbit ?? 100 });
+    this.network.cable('cellular', { delay: roundTrip / 2 - 7.5, mbit: mbit ?? 20 });
+    // A slow cable also has up to 20 packets of 12,000 bits waiting.
+    this.stillUnderWayMs = roundTrip + (mbit === undefined ? 0 : (20 * 12) / mbit);
   }
 
   /** Back on Wi-Fi for the next phone; a path that stayed on mobile data would make every slow Wi-Fi look fast. */
@@ -459,9 +460,9 @@ export class Lab {
     return ends.filter((to) => (ports as number[]).some((port) => to.endsWith(`:${port}`))).length;
   }
 
-  /** Every connection the phone has now goes silent: no answer and no error, as after a router forgot it. `needed`: having none is a fault of the lab. */
-  killConnections(needed = true): string[] {
-    const ports = this.outsidePorts();
+  /** Every connection the phone has now goes silent: no answer and no error, as after a router forgot it. `needed`: having none is a fault of the lab. `but`: these go on. */
+  killConnections(needed = true, but: string[] = []): string[] {
+    const ports = this.outsidePorts().filter((port) => !but.includes(port));
     if (ports.length === 0 && !needed) return ports;
     if (ports.length === 0) throw new Error('net-lab: the phone has no connection to silence.');
     // Never on the phone itself: the app reaches the server through ports of its own.
@@ -499,7 +500,7 @@ export class Lab {
   }
 
   /** The phone's own ports of its connections to the outside. */
-  private outsidePorts(): string[] {
+  outsidePorts(): string[] {
     const outside = this.network
       .in('phone', ['ss', '-Htn', 'state', 'established'])
       .split('\n')

@@ -570,6 +570,59 @@ const tapAfterReturn = (dead: boolean): Case => ({
   },
 });
 
+/**
+ * A long chat is on its way over a slow line when the phone changes from Wi-Fi to mobile data, which is as slow. Its
+ * connection goes on there once Tailscale follows, so the app's new one shares the line with it. `dies`: the new one goes
+ * silent the moment the app uses it, and the one before still brings the chat.
+ */
+const changeWhileLoading = (mbit: number, afterTap: number, { dies = false, follows = 1000 } = {}): Case => ({
+  title: `${mbit * 1000} kbit/s and 300 ms: Wi-Fi to mobile data while a long chat loads, over Tailscale, which follows after ${follows / 1000} s${dies ? '; the new connection goes silent as soon as it is in use; without Easy Connect' : ''}`,
+  route: dies ? 'addressOnly' : 'tailscale',
+  async run(lab, phone, sent) {
+    lab.slowLine(300, mbit);
+    const other = lab.computer.sessions[1]!;
+    const answer = lab.marker('answer');
+    lab.computer.appendAnswer(other, `Something new: ${answer}`);
+    phone.tell('watch', { title: lab.change().title });
+    phone.tell('start');
+    phone.tell('ahead', { chats: lab.computer.sessions });
+    const { at: start } = await phone.event('app.start', 30);
+    const first = await after(phone, 'list.fresh', start);
+    if (first === null) return { listFresh: first };
+    await Bun.sleep(Math.max(0, start + first + 7500 - Date.now()));
+    phone.tell('open', { chat: other, marker: answer });
+    const { at: tap } = await phone.event('chat.open', 10, start);
+    await Bun.sleep(Math.max(0, tap + afterTap - Date.now()));
+    if (phone.reports.some(({ event, at }) => event === 'chat.live' && at >= tap))
+      throw new Error(`The chat was there before the phone could change its network ${afterTap} ms after the tap.`);
+    const before = lab.outsidePorts();
+    const from = Date.now();
+    lab.toCellular(phone, follows);
+    phone.tell('watch', { title: lab.change().title });
+    let inUse: number | undefined;
+    for (const until = from + 30_000; inUse === undefined && Date.now() < until; await Bun.sleep(20))
+      inUse = phone.links(from).find(({ state }) => state === 'connected')?.at;
+    if (dies && inUse !== undefined) lab.killConnections(true, before);
+    const silentAt = Date.now();
+    const [listFresh, chatFresh] = await Promise.all([
+      after(phone, 'list.fresh', from),
+      after(phone, 'chat.live', tap),
+    ]);
+    if (inUse !== undefined && chatFresh !== null && tap + chatFresh < inUse)
+      phone.faults.push(`the chat was there ${Math.round(inUse - tap - chatFresh)} ms before the new connection`);
+    const sendAccepted = await send(lab, phone, sent);
+    // Whatever the app dials once more comes by then.
+    await Bun.sleep(Math.max(0, tap + 30_000 - Date.now()));
+    return {
+      ...noticed(phone, dies ? silentAt : from),
+      newInUse: inUse === undefined ? null : inUse - from,
+      listFresh,
+      chatFresh,
+      sendAccepted,
+    };
+  },
+});
+
 /** Three tabs over a slow line, and a tap on one of the two beside while the last rows of the other are read. */
 const tapWhileBesideReads: Case = {
   title: '400 kbit/s and 300 ms: a tab tapped while the last rows of another are read',
@@ -1165,6 +1218,10 @@ const cases: Record<string, Case> = {
   },
   '5r3': onSlowLine(followsAfter(1000), 300),
   '5r6': onSlowLine(followsAfter(1000), 600),
+  '5g4': changeWhileLoading(0.4, 1500),
+  '5g2': changeWhileLoading(0.2, 2000),
+  '5x4': changeWhileLoading(0.4, 1500, { dies: true, follows: 600 }),
+  '5x2': changeWhileLoading(0.2, 2000, { dies: true, follows: 600 }),
   '5f600': followsAfter(600),
   '5f700': followsAfter(700),
   '5f800': followsAfter(800),
