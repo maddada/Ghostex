@@ -92,7 +92,7 @@ skipped, with a log line explaining why, unless all of these hold:
   tracks stable releases only;
 - the published release actually contains both `ghostex-${version}-linux-x64.tar.zst`
   and `ghostex-${version}-linux-arm64.tar.zst`;
-- that release is the repository's latest (a recovery of an older release
+- no newer release is the repository's latest (a recovery of an older release
   must not downgrade Arch users);
 - the `AUR_SSH_PRIVATE_KEY` secret is set.
 

@@ -34,7 +34,9 @@ marked **(unverified)** were inferred and not confirmed from that evidence.
    Android + iOS TestFlight) between `<!-- ghostex-downloads:start/end -->`
    markers, then the CHANGELOG section. Later stages amend the release and
    regenerate that block from the live assets. A failed platform does not hold
-   back the others.
+   back the others. GitHub's **Latest** mark comes last: the stage that completes
+   the desktop (macOS, Windows and Linux, both architectures) sets it. Until then
+   `releases/latest` stays on the previous version.
 4. The macOS stage pushes `chore: release X.Y.Z` (author `github-actions[bot]`,
    changes `appcast.xml` only) to `main`. Releases do not touch Homebrew:
    Homebrew's autobump bot (BrewTestBot) opens the official
@@ -444,9 +446,10 @@ While one platform is still missing (15.1.0: Windows followed hours after the ot
   `linux-appimage-x64`, `linux-appimage-arm64`, `linux-deb-x64`, `linux-rpm-x64`, `linux-tar-x64`)
   and follow each to its file. A missing file falls back to `LAST_COMPLETE_VERSION` in
   `src/routes/download/$platform.tsx` of `maddada/maddada-com`; raise it once a release is complete.
-- **Linux isn't offered the version until Windows x64 is out,** because it reads the version from
-  `releases.win-x64-stable.json`. "Check for Updates" there says it could not check. Don't add that
-  file by hand: Windows computers read it too.
+- **Windows and Linux aren't offered the version yet,** because they ask `releases/latest`, which is
+  marked only once every desktop platform is out. macOS is: it has its own feed. If a platform is given
+  up for this version, mark it by hand with `gh release edit vX.Y.Z --repo maddada/Ghostex --latest`,
+  but never without Windows x64: Linux reads the version from its `releases.win-x64-stable.json` too.
 - **The publish command stops at the second stage** when `build/release-gpui/source-run-<run>/release-plan.json`
   is still there from the first. Delete that one file before each stage. A `--dry-run` of every stage
   before the first real one finds such things.
@@ -674,7 +677,7 @@ while any other exit `0` means only that a job changed state.
 - **AUR (`ghostex-bin`)**: automatic (user decision Q2160, 10 Nov 2026). The
   Linux x64 stage's publish job pushes the package as a co-maintainer a minute
   or two after it uploads the Linux assets (stable releases only, and only
-  when this release is the latest). It never fails or holds the release: the
+  when no newer release is out). It never fails or holds the release: the
   AUR steps continue on error and stop after 5 minutes. Don't push the AUR by
   hand during a release. After the release, check it:
   - `curl -s "https://aur.archlinux.org/rpc/v5/info?arg[]=ghostex-bin" | jq -r '.results[0].Version'`
