@@ -19,7 +19,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readPublishPlan } from './publish-provenance.mjs';
-import { LOST_CREATION_RACE_EXIT_CODE, resolvePublishStage } from './publish-stage.mjs';
+import { compareVersions } from './publish-aur.mjs';
+import { LOST_CREATION_RACE_EXIT_CODE, missingDesktopAssets, resolvePublishStage } from './publish-stage.mjs';
 const REPO = 'maddada/Ghostex';
 
 const [version, artifactsRoot] = process.argv.slice(2);
@@ -94,6 +95,46 @@ function waitForReleaseAfterTag() {
   return false;
 }
 
+/*
+ * Every stage looks after its own upload, so the one that completes the
+ * release marks it, also when two finish together. A failure stops the stage:
+ * running it again uploads nothing twice and comes back here.
+ */
+function markLatestOnceComplete() {
+  if (process.env.GHOSTEX_RELEASE_PRERELEASE === '1') return;
+  let problem = '';
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    if (attempt > 1) spawnSync('sleep', ['5']);
+    const release = capture('gh', ['api', `repos/${REPO}/releases/tags/${tag}`]);
+    const latest = capture('gh', ['api', `repos/${REPO}/releases/latest`]);
+    if (release.status !== 0 || latest.status !== 0) {
+      problem = (release.stderr || latest.stderr || '').trim();
+      continue;
+    }
+    const assetNames = JSON.parse(release.stdout)
+      .assets.filter((asset) => asset.state === 'uploaded')
+      .map((asset) => asset.name);
+    const missing = missingDesktopAssets({ assetNames, version });
+    if (missing.length > 0) {
+      console.log(`${tag} is not marked Latest yet; still missing: ${missing.join(', ')}`);
+      return;
+    }
+    const latestVersion = JSON.parse(latest.stdout).tag_name.replace(/^v/u, '');
+    if (compareVersions(latestVersion, version) >= 0) {
+      console.log(`Every desktop platform is on ${tag}; Latest is v${latestVersion}.`);
+      return;
+    }
+    const edit = capture('gh', ['release', 'edit', tag, '--repo', REPO, '--latest']);
+    problem = edit.status === 0 ? `Latest is still v${latestVersion}` : (edit.stderr || '').trim();
+  }
+  throw new Error(`Could not mark ${tag} as Latest: ${problem}`);
+}
+
+function finish(status) {
+  if (status === 0) markLatestOnceComplete();
+  process.exit(status);
+}
+
 let mode;
 const state = liveReleaseState();
 if (state.known && state.exists) {
@@ -109,8 +150,7 @@ if (state.known && state.exists) {
 if (mode === 'create') {
   console.log(`No ${tag} release yet; this stage creates it.`);
   const status = runPublisher('assemble.mjs');
-  if (status === 0) process.exit(0);
-  if (status !== LOST_CREATION_RACE_EXIT_CODE) process.exit(status);
+  if (status !== LOST_CREATION_RACE_EXIT_CODE) finish(status);
   console.log(`Another stage created ${tag} first; amending it instead.`);
   if (!waitForReleaseAfterTag()) throw new Error(`${tag} was created by another stage but never became public`);
   mode = 'amend';
@@ -118,4 +158,4 @@ if (mode === 'create') {
 
 console.log(`${tag} exists; this stage amends it.`);
 fetchRemoteTag();
-process.exit(runPublisher('amend-existing.mjs'));
+finish(runPublisher('amend-existing.mjs'));
