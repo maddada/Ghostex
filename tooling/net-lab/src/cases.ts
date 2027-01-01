@@ -878,7 +878,7 @@ const cases: Record<string, Case> = {
     },
   },
   '4u': {
-    title: '400 kbit/s and 300 ms: back in front after 5 min on a new connection, a chat tapped 2.8 s later',
+    title: '400 kbit/s and 300 ms: back in front after 5 min on a new connection, a chat tapped about 3.3 s later',
     route: 'tailscale',
     async run(lab, phone, sent) {
       slowWay(lab);
@@ -894,7 +894,9 @@ const cases: Record<string, Case> = {
       const told = Date.now();
       phone.tell('active');
       const { at: from } = await phone.event('app.resume', 10, told);
-      await Bun.sleep(Math.max(0, from + 2800 - Date.now()));
+      // 0.1 s behind the first messages that try the line; an app that doesn't try it yet is tapped when the others do.
+      const asked = await phone.maybe('ahead.asks', Math.max(0, from + 3300 - Date.now()) / 1000, from);
+      await Bun.sleep(Math.max(0, (asked === null ? from + 3300 : asked.at + 100) - Date.now()));
       phone.tell('open', { chat: other, marker: answer });
       const { at: tap } = await phone.event('chat.open', 10, from);
       const [listFresh, chatSaved, chatFresh] = await Promise.all([
