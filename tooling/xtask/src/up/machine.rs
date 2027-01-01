@@ -8,8 +8,8 @@ use crate::bail;
 use crate::util::{root, Res};
 
 const GB: u64 = 1_000_000_000;
-/// Free memory below this can't hold the largest single compile (the desktop app itself, about 9 GB with a full build around it).
-const LEAST_MEMORY: u64 = 6;
+/// The largest single compile (gxserver's own code) took 8.3 GB on 1 January 2027, with one job or many.
+const LEAST_MEMORY: u64 = 10;
 /// What stays free for the user's own programs.
 const SPARE_MEMORY: u64 = 8;
 /// Two builds run side by side (the app and its server), each with this many jobs of about 4 GB.
