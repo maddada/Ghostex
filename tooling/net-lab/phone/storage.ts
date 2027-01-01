@@ -4,7 +4,20 @@
  * but answer in a later turn, as there.
  */
 import {
-  closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync,
+  closeSync,
+  copyFileSync,
+  existsSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 
@@ -132,7 +145,7 @@ export class Directory extends Entry {
   }
   list(): (File | Directory)[] {
     return readdirSync(this.path, { withFileTypes: true }).map((entry) =>
-      entry.isDirectory() ? new Directory(this.path, entry.name) : new File(this.path, entry.name),
+      entry.isDirectory() ? new Directory(this.path, entry.name) : new File(this.path, entry.name)
     );
   }
   createFile(name: string): File {
@@ -149,7 +162,10 @@ export class Directory extends Entry {
 
 class Handle {
   offset = 0;
-  constructor(private readonly descriptor: number, private readonly file: string) {}
+  constructor(
+    private readonly descriptor: number,
+    private readonly file: string
+  ) {}
   get size(): number {
     return statSync(this.file).size;
   }
@@ -195,7 +211,8 @@ export class File extends Entry {
   }
   base64 = (): Promise<string> => answered(() => this.base64Sync());
   writeSync(content: string | Uint8Array, options: { append?: boolean; encoding?: string } = {}): void {
-    const bytes = typeof content === 'string' && options.encoding === 'base64' ? Buffer.from(content, 'base64') : content;
+    const bytes =
+      typeof content === 'string' && options.encoding === 'base64' ? Buffer.from(content, 'base64') : content;
     writeFileSync(this.path, bytes, { flag: options.append === true ? 'a' : 'w' });
   }
   write = this.writeSync;
@@ -238,7 +255,10 @@ export const Paths = {
   dirname,
   extname,
   join: (...places: Place[]) => joined(places),
-  info: (uri: string) => ({ exists: existsSync(path(uri)), isDirectory: existsSync(path(uri)) ? statSync(path(uri)).isDirectory() : null }),
+  info: (uri: string) => ({
+    exists: existsSync(path(uri)),
+    isDirectory: existsSync(path(uri)) ? statSync(path(uri)).isDirectory() : null,
+  }),
 };
 
 export const FileMode = { ReadWrite: 'rw', ReadOnly: 'r', WriteOnly: 'w', Append: 'wa', Truncate: 'wt' };
@@ -246,4 +266,8 @@ export const EncodingType = { UTF8: 'utf8', Base64: 'base64' };
 export const UploadType = { BINARY_CONTENT: 0, MULTIPART: 1 };
 
 /** The native half, which src/remote/earlyConnect.ts calls before the package loads. */
-export const nativeFileSystem = { documentDirectory: `${Paths.document.uri}/`, cacheDirectory: `${Paths.cache.uri}/`, FileSystemFile: File };
+export const nativeFileSystem = {
+  documentDirectory: `${Paths.document.uri}/`,
+  cacheDirectory: `${Paths.cache.uri}/`,
+  FileSystemFile: File,
+};

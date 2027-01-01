@@ -15,7 +15,8 @@ const RealDate = Date;
 const clock = () => performance.timeOrigin + performance.now();
 /** gxserver's port on the computer, which the phone forwards. */
 const SERVER_PORT = 58744;
-const say = (event: string, more: object = {}) => process.stdout.write(`${JSON.stringify({ event, at: clock(), ...more })}\n`);
+const say = (event: string, more: object = {}) =>
+  process.stdout.write(`${JSON.stringify({ event, at: clock(), ...more })}\n`);
 
 /** The app's clock runs ahead by the time the phone was "away": its own code decides by the time of day. */
 let ahead = 0;
@@ -58,7 +59,8 @@ function lookAtList(): void {
   const list = inventory();
   if (list?.summary == null || !navigation.isReady()) return;
   once('list.painted', { fromCache: list.fromCache });
-  if (!list.fromCache && (freshTitle === null || JSON.stringify(list.summary.sessions).includes(freshTitle))) once('list.fresh');
+  if (!list.fromCache && (freshTitle === null || JSON.stringify(list.summary.sessions).includes(freshTitle)))
+    once('list.fresh');
 }
 
 let open: { chat: Chat; host: any; marker: string | null } | null = null;
@@ -78,7 +80,9 @@ function lookAtChat(): void {
   notice = title;
   if (open.marker !== null && items.some((item) => String(item.text ?? '').includes(open!.marker!))) once('chat.live');
   for (const [text, before] of rows) {
-    const now = items.filter((item) => String(item.text ?? '').includes(text)).map(({ startupDelivery: waits }) => (waits ? `${waits.state} ${waits.promptId}` : 'in the transcript'));
+    const now = items
+      .filter((item) => String(item.text ?? '').includes(text))
+      .map(({ startupDelivery: waits }) => (waits ? `${waits.state} ${waits.promptId}` : 'in the transcript'));
     if (now.join() === before) continue;
     rows.set(text, now.join());
     say('row', { text, rows: now });
@@ -87,7 +91,8 @@ function lookAtChat(): void {
     const row = items.findLast((item) => String(item.text ?? '').includes(text));
     if (row === undefined) continue;
     once(`shown:${text}`);
-    const waiting = row.source === 'client' && ['queued', 'sending', 'reconnecting', 'failed'].includes(row.startupDelivery?.state);
+    const waiting =
+      row.source === 'client' && ['queued', 'sending', 'reconnecting', 'failed'].includes(row.startupDelivery?.state);
     if (row.source !== 'client') once(`inChat:${text}`);
     if (!waiting && row.source !== 'client') sending.delete(text);
   }
@@ -102,9 +107,13 @@ const rowsOf = (text: string): any[] =>
 function lookAtQueue(): void {
   for (const [text, before] of queued) {
     const mine = rowsOf(text);
-    if (mine[0]?.canPause === true && pausing.delete(text)) bun.setTimeout(() => commands.pause!({ text, paused: true }), 0);
+    if (mine[0]?.canPause === true && pausing.delete(text))
+      bun.setTimeout(() => commands.pause!({ text, paused: true }), 0);
     // Until the computer has answered for it, a row has a name of the phone's own.
-    const now = mine.map(({ id, paused, state }) => `${paused === true ? 'paused' : state} ${String(id).startsWith('queueing:') ? 'on the phone' : 'on the computer'}`);
+    const now = mine.map(
+      ({ id, paused, state }) =>
+        `${paused === true ? 'paused' : state} ${String(id).startsWith('queueing:') ? 'on the phone' : 'on the computer'}`
+    );
     if (now.join() === before) continue;
     queued.set(text, now.join());
     say('queue.rows', { text, rows: now });
@@ -120,7 +129,11 @@ const commands: Record<string, (args: any) => unknown> = {
     app.useMachinesStore.subscribe(lookAtList);
     say('app.loaded');
     // As the app hears it, and only for the first computer: not a dial beside the connection in use, a check, or a dead neighbour.
-    app.native.addListener('onConnectionState', ({ machineId: id, state }: { machineId: string; state: string }) => id !== machineId() || state.startsWith('connect') || once('drop.noticed'));
+    app.native.addListener(
+      'onConnectionState',
+      ({ machineId: id, state }: { machineId: string; state: string }) =>
+        id !== machineId() || state.startsWith('connect') || once('drop.noticed')
+    );
     // The saved list is there before the screen that shows it, and no store changes when that comes.
     const looking = bun.setInterval(() => {
       lookAtList();
@@ -144,9 +157,10 @@ const commands: Record<string, (args: any) => unknown> = {
     if (!saved.ok) throw new Error(JSON.stringify(saved.errors));
     await app.credentials.setSshKey(saved.machine.id, key);
     const own = await GhostexNative.generateSshKey('ed25519', 'Lab phone');
-    const tailcatClientKey = GhostexNative.tailcatMachineClientKey === undefined
-      ? await GhostexNative.tailcatClientPublicKey()
-      : await GhostexNative.tailcatMachineClientKey(saved.machine.id);
+    const tailcatClientKey =
+      GhostexNative.tailcatMachineClientKey === undefined
+        ? await GhostexNative.tailcatClientPublicKey()
+        : await GhostexNative.tailcatMachineClientKey(saved.machine.id);
     pairing = { ...own, tailcatClientKey };
     say('keys', { sshPublicKey: own.publicKey, tailcatClientKey, deviceKey: await app.deviceKeyPublic() });
   },
@@ -173,8 +187,18 @@ const commands: Record<string, (args: any) => unknown> = {
   /** What the phone keeps of that pairing; the app then registers a key of its own for this computer by itself. */
   async pairedOnly({ deviceId, token, expiresAtMs, addresses }: any) {
     const saved = await app.useMachinesStore.getState().addMachine({
-      name: 'Bakery', computerName: 'Bakery', host: '', username: 'lab', port: 22, savePassword: false, transport: 'tailcat',
-      tailcatToken: addresses[0].address, deviceId, pairedAt: new Date().toISOString(), gxserverPort: SERVER_PORT, syncsSettings: false,
+      name: 'Bakery',
+      computerName: 'Bakery',
+      host: '',
+      username: 'lab',
+      port: 22,
+      savePassword: false,
+      transport: 'tailcat',
+      tailcatToken: addresses[0].address,
+      deviceId,
+      pairedAt: new Date().toISOString(),
+      gxserverPort: SERVER_PORT,
+      syncsSettings: false,
     });
     if (!saved.ok) throw new Error(JSON.stringify(saved.errors));
     const { id } = saved.machine;
@@ -192,7 +216,11 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   /** The phone's own ends of its forwards. */
   async forwards() {
-    say('forwards', { ports: (await GhostexNative.listPortForwards(machineId())).map(({ localPort }: { localPort: number }) => localPort) });
+    say('forwards', {
+      ports: (await GhostexNative.listPortForwards(machineId())).map(
+        ({ localPort }: { localPort: number }) => localPort
+      ),
+    });
   },
   /** Asks the native side something small again and again, about a computer it does not know: it answers at once unless its one thread for such questions is held up. */
   askNative({ forMs }: { forMs: number }) {
@@ -228,7 +256,11 @@ const commands: Record<string, (args: any) => unknown> = {
     if (painted !== null) once('chat.painted', { by: 'saved rows' });
     // A tap on a chat's row (screens/sessions-screen/use-sessions-screen-actions.ts).
     app.useTerminalStore.getState().openChatTab(machine, chat);
-    navigation.navigate('Terminal', { sessionKey: app.attachSessionKey(machine.id, chat.sessionId), machineId: machine.id, title: chat.title });
+    navigation.navigate('Terminal', {
+      sessionKey: app.attachSessionKey(machine.id, chat.sessionId),
+      machineId: machine.id,
+      title: chat.title,
+    });
     const { host } = app.acquireRustChatHost({ machine, projectId: chat.projectId, sessionId: chat.sessionId });
     if (open?.host !== host) traceChatBox(host, (text) => say('returned', { text }));
     open = { chat, host, marker: marker ?? null };
@@ -277,7 +309,13 @@ const commands: Record<string, (args: any) => unknown> = {
   terminal({ chat }: { chat: Chat }) {
     say('terminal.tap');
     const machine = app.useMachinesStore.getState().machines[0];
-    app.useTerminalStore.getState().attachSession(machine, chat).then(() => say('terminal.open'), (error: Error) => say('terminal.failed', { error: error.message }));
+    app.useTerminalStore
+      .getState()
+      .attachSession(machine, chat)
+      .then(
+        () => say('terminal.open'),
+        (error: Error) => say('terminal.failed', { error: error.message })
+      );
   },
   /** The list pulled down: read again now. */
   refresh() {
@@ -300,8 +338,19 @@ const commands: Record<string, (args: any) => unknown> = {
   upload({ file }: { file: string }) {
     say('upload.tap');
     const machine = app.useMachinesStore.getState().machines[0];
-    app.uploadSessionChatLocalFile(machine, `file://${file}`, 'photo.png', 'image', { origin: 'chat' }, app.pairingEpoch(machine.id))
-      .then((path: string) => say('upload', { path }), (error: Error) => say('upload.failed', { error: error.message }));
+    app
+      .uploadSessionChatLocalFile(
+        machine,
+        `file://${file}`,
+        'photo.png',
+        'image',
+        { origin: 'chat' },
+        app.pairingEpoch(machine.id)
+      )
+      .then(
+        (path: string) => say('upload', { path }),
+        (error: Error) => say('upload.failed', { error: error.message })
+      );
   },
   /** Retry under a message that says "Not sent", as a tap on it. */
   retry({ promptId }: { promptId: string }) {
@@ -327,9 +376,22 @@ const commands: Record<string, (args: any) => unknown> = {
     const machine = app.useMachinesStore.getState().machines[0];
     const chat = open?.host.getState();
     say('state', {
-      machine, routes: navigation.getState().routes.map((route: any) => route.name), failures,
-      list: { fromCache: inventory()?.fromCache, error: inventory()?.lastError, sessions: inventory()?.summary?.sessions?.length },
-      chat: chat && { status: chat.status, box: open!.host.composer?.state?.text,  items: chat.items.length, error: chat.error, last: chat.items.slice(-3).map((item: any) => item.message ?? item), core: app.wasmCoreBridge.phase },
+      machine,
+      routes: navigation.getState().routes.map((route: any) => route.name),
+      failures,
+      list: {
+        fromCache: inventory()?.fromCache,
+        error: inventory()?.lastError,
+        sessions: inventory()?.summary?.sessions?.length,
+      },
+      chat: chat && {
+        status: chat.status,
+        box: open!.host.composer?.state?.text,
+        items: chat.items.length,
+        error: chat.error,
+        last: chat.items.slice(-3).map((item: any) => item.message ?? item),
+        core: app.wasmCoreBridge.phase,
+      },
     });
   },
 };
@@ -338,7 +400,11 @@ leaving.add((method) => method === 'sendSessionChatMessage' && say('message.leav
 await loadApp();
 const pids = await prepareNative();
 await startNative();
-GhostexNative.addListener('onConnectionState', ({ state }: { state: string }) => state.startsWith('connect') && once(state === 'connected' ? 'connected' : 'dialling'));
+GhostexNative.addListener(
+  'onConnectionState',
+  ({ state }: { state: string }) =>
+    state.startsWith('connect') && once(state === 'connected' ? 'connected' : 'dialling')
+);
 say('ready', { pids: [process.pid, ...pids] });
 
 const decoder = new TextDecoder();

@@ -48,7 +48,8 @@ const asHermesRunsIt: BunPlugin = {
     const asyncFunctions = ({ types }: any) => ({
       visitor: {
         Function(path: any) {
-          if (path.node.async && !path.node.generator) remap(path, { wrapAsync: types.identifier('__hermesAsync') }, true, true);
+          if (path.node.async && !path.node.generator)
+            remap(path, { wrapAsync: types.identifier('__hermesAsync') }, true, true);
         },
       },
     });
@@ -61,10 +62,30 @@ const asHermesRunsIt: BunPlugin = {
       const isReactNative = /\/node_modules\/react-native\/.*\.js$/u.test(path);
       if (!isReactNative && !/\basync\b/u.test(source)) return { contents: source, loader };
       const { code } = babel.transformSync(source, {
-        filename: path, babelrc: false, configFile: false, compact: false,
+        filename: path,
+        babelrc: false,
+        configFile: false,
+        compact: false,
         ...(isReactNative
-          ? { presets: [[load('@react-native/babel-preset'), { unstable_transformProfile: 'hermes-stable', disableImportExportTransform: true, enableBabelRuntime: false }]] }
-          : { plugins, parserOpts: { allowAwaitOutsideFunction: true, plugins: loader === 'jsx' ? ['jsx'] : loader === 'tsx' ? ['typescript', 'jsx'] : ['typescript'] } }),
+          ? {
+              presets: [
+                [
+                  load('@react-native/babel-preset'),
+                  {
+                    unstable_transformProfile: 'hermes-stable',
+                    disableImportExportTransform: true,
+                    enableBabelRuntime: false,
+                  },
+                ],
+              ],
+            }
+          : {
+              plugins,
+              parserOpts: {
+                allowAwaitOutsideFunction: true,
+                plugins: loader === 'jsx' ? ['jsx'] : loader === 'tsx' ? ['typescript', 'jsx'] : ['typescript'],
+              },
+            }),
       });
       return { contents: code, loader };
     });
@@ -73,7 +94,12 @@ const asHermesRunsIt: BunPlugin = {
 
 async function script(name: string, entry: string, more: Partial<Bun.BuildConfig> = {}): Promise<void> {
   const result = await Bun.build({
-    entrypoints: [entry], outdir: out, naming: name, target: 'bun', format: 'esm', sourcemap: 'linked',
+    entrypoints: [entry],
+    outdir: out,
+    naming: name,
+    target: 'bun',
+    format: 'esm',
+    sourcemap: 'linked',
     define: { __DEV__: 'false', 'process.env.EXPO_OS': '"android"', 'process.env.NODE_ENV': '"production"' },
     ...more,
     plugins: [...(more.plugins ?? []), asHermesRunsIt],
@@ -88,7 +114,9 @@ await loadApp();
     files: {
       [entry]: [
         `export * as start from './index';`,
-        ...Object.entries(HANDLES).map(([names, file]) => `export ${names.startsWith('*') ? names : `{ ${names} }`} from './${file}';`),
+        ...Object.entries(HANDLES).map(
+          ([names, file]) => `export ${names.startsWith('*') ? names : `{ ${names} }`} from './${file}';`
+        ),
       ].join('\n'),
     },
     external: ['react', 'react/jsx-runtime', 'react/compiler-runtime', ...packages()],
@@ -97,7 +125,10 @@ await loadApp();
         name: 'pictures, fonts and sounds are numbers in Metro',
         setup(build) {
           // By name only: one of them is not in the repository, and the chat page is built.
-          build.onResolve({ filter: /\.(webp|png|jpe?g|gif|ttf|otf|mp3|m4a|wav|md|html)$/ }, ({ path }) => ({ path, namespace: 'asset' }));
+          build.onResolve({ filter: /\.(webp|png|jpe?g|gif|ttf|otf|mp3|m4a|wav|md|html)$/ }, ({ path }) => ({
+            path,
+            namespace: 'asset',
+          }));
           build.onLoad({ filter: /.*/, namespace: 'asset' }, () => ({ contents: 'export default 1', loader: 'js' }));
         },
       },
@@ -124,9 +155,16 @@ await loadApp();
       {
         name: 'the native half of Expo’s fetch',
         setup(build) {
-          build.onLoad({ filter: /\/winter\/fetch\/ExpoFetchModule\.ts$/ }, () => ({ contents: 'export const ExpoFetchModule = globalThis.__netlabFetch;', loader: 'js' }));
+          build.onLoad({ filter: /\/winter\/fetch\/ExpoFetchModule\.ts$/ }, () => ({
+            contents: 'export const ExpoFetchModule = globalThis.__netlabFetch;',
+            loader: 'js',
+          }));
           // `blob()` of an answer; the app asks for text and bytes only.
-          build.onLoad({ filter: /\/winter\/fetch\/createBlob\.ts$/ }, () => ({ contents: 'export const isReactNativeBlobGlobal = () => false; export const createReactNativeBlobAsync = undefined;', loader: 'js' }));
+          build.onLoad({ filter: /\/winter\/fetch\/createBlob\.ts$/ }, () => ({
+            contents:
+              'export const isReactNativeBlobGlobal = () => false; export const createReactNativeBlobAsync = undefined;',
+            loader: 'js',
+          }));
         },
       },
     ],

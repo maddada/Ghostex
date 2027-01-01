@@ -6,8 +6,13 @@ import { join } from 'node:path';
 import { LAB, type Built } from './build';
 
 export function run(command: string[], input?: string): string {
-  const { status, stdout, stderr, error } = spawnSync(command[0]!, command.slice(1), { input, encoding: 'utf8', maxBuffer: 1 << 28 });
-  if (status !== 0) throw new Error(`${command.join(' ').slice(0, 300)} … ended with ${status ?? error}\n${stderr}${stdout}`);
+  const { status, stdout, stderr, error } = spawnSync(command[0]!, command.slice(1), {
+    input,
+    encoding: 'utf8',
+    maxBuffer: 1 << 28,
+  });
+  if (status !== 0)
+    throw new Error(`${command.join(' ').slice(0, 300)} … ended with ${status ?? error}\n${stderr}${stdout}`);
   return stdout;
 }
 
@@ -42,7 +47,10 @@ const USUAL: Record<CableName, Quality> = {
 export class Network {
   private readonly processes: Bun.Subprocess[] = [];
 
-  constructor(private readonly built: Built, private readonly folder: string) {
+  constructor(
+    private readonly built: Built,
+    private readonly folder: string
+  ) {
     mkdirSync(folder, { recursive: true });
     run(['sh', join(LAB, 'src/network.sh'), folder, join(built.tools, 'labnet')]);
     for (const [name, quality] of Object.entries(USUAL)) this.cable(name as CableName, quality);
@@ -54,7 +62,12 @@ export class Network {
 
   spawn(space: string, command: string[], options: { env?: Record<string, string>; log: string }): Bun.Subprocess {
     const log = Bun.file(join(this.folder, `${options.log}.log`));
-    const started = Bun.spawn(['ip', 'netns', 'exec', space, ...command], { env: { ...process.env, ...options.env }, stdin: 'ignore', stdout: log, stderr: log });
+    const started = Bun.spawn(['ip', 'netns', 'exec', space, ...command], {
+      env: { ...process.env, ...options.env },
+      stdin: 'ignore',
+      stdout: log,
+      stderr: log,
+    });
     this.processes.push(started);
     return started;
   }
@@ -69,7 +82,10 @@ export class Network {
 
   /** Both ends of the Tailscale stand-in only this fast, whatever the cables carry; undefined: no limit of its own. */
   tailscaleSpeed(mbit?: number): void {
-    for (const [space, device] of [['phone', 'tun0'], ['pc', 'tailscale0']] as const) {
+    for (const [space, device] of [
+      ['phone', 'tun0'],
+      ['pc', 'tailscale0'],
+    ] as const) {
       run(['ip', '-n', space, 'link', 'set', 'dev', device, 'gso_max_segs', mbit === undefined ? '65535' : '1']);
       if (mbit === undefined) run(['tc', '-n', space, 'qdisc', 'delete', 'dev', device, 'root']);
       else this.oneWay(space, device, { delay: 0, mbit });
@@ -78,9 +94,22 @@ export class Network {
 
   private oneWay(space: string, device: string, { delay, jitter, loss, mbit }: Quality): void {
     // A queue of about a quarter of a second, as in a router: a slow link then also answers late while it is busy.
-    const limit = mbit === undefined ? 10_000 : Math.max(20, Math.round((mbit * 1e6 * (0.25 + delay / 1000)) / 8 / 1500));
+    const limit =
+      mbit === undefined ? 10_000 : Math.max(20, Math.round((mbit * 1e6 * (0.25 + delay / 1000)) / 8 / 1500));
     run([
-      'tc', '-n', space, 'qdisc', 'replace', 'dev', device, 'root', 'netem', 'limit', String(limit), 'delay', `${delay}ms`,
+      'tc',
+      '-n',
+      space,
+      'qdisc',
+      'replace',
+      'dev',
+      device,
+      'root',
+      'netem',
+      'limit',
+      String(limit),
+      'delay',
+      `${delay}ms`,
       ...(jitter === undefined ? [] : [`${jitter}ms`]),
       ...(loss === undefined ? [] : ['loss', `${loss}%`]),
       ...(mbit === undefined ? [] : ['rate', `${mbit * 1000}kbit`]),
@@ -89,7 +118,10 @@ export class Network {
 
   /** Bytes and packets that left and reached the phone over both of its networks. */
   counters(): { sent: number; received: number; packets: number } {
-    const devices = JSON.parse(run(['ip', '-n', 'phone', '-s', '-j', 'link'])) as { ifname: string; stats64: { tx: { bytes: number; packets: number }; rx: { bytes: number; packets: number } } }[];
+    const devices = JSON.parse(run(['ip', '-n', 'phone', '-s', '-j', 'link'])) as {
+      ifname: string;
+      stats64: { tx: { bytes: number; packets: number }; rx: { bytes: number; packets: number } };
+    }[];
     const total = { sent: 0, received: 0, packets: 0 };
     for (const { ifname, stats64 } of devices) {
       if (ifname !== 'wlan0' && ifname !== 'cell0') continue;
@@ -110,29 +142,129 @@ export class Network {
     const certificates = join(this.folder, 'certificates');
     mkdirSync(certificates, { recursive: true });
     const at = (name: string) => join(certificates, name);
-    run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '30', '-subj', '/CN=net lab', '-keyout', at('ca.key'), '-out', at('ca.pem')]);
+    run([
+      'openssl',
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:P-256',
+      '-nodes',
+      '-days',
+      '30',
+      '-subj',
+      '/CN=net lab',
+      '-keyout',
+      at('ca.key'),
+      '-out',
+      at('ca.pem'),
+    ]);
     for (const [relay, host] of Object.entries(RELAYS)) {
       writeFileSync(at(`${host}.ext`), `subjectAltName=DNS:${host}\n`);
-      run(['openssl', 'req', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-subj', `/CN=${host}`, '-keyout', at(`${host}.key`), '-out', at(`${host}.csr`)]);
-      run(['openssl', 'x509', '-req', '-in', at(`${host}.csr`), '-CA', at('ca.pem'), '-CAkey', at('ca.key'), '-CAcreateserial', '-days', '30', '-extfile', at(`${host}.ext`), '-out', at(`${host}.crt`)]);
+      run([
+        'openssl',
+        'req',
+        '-newkey',
+        'ec',
+        '-pkeyopt',
+        'ec_paramgen_curve:P-256',
+        '-nodes',
+        '-subj',
+        `/CN=${host}`,
+        '-keyout',
+        at(`${host}.key`),
+        '-out',
+        at(`${host}.csr`),
+      ]);
+      run([
+        'openssl',
+        'x509',
+        '-req',
+        '-in',
+        at(`${host}.csr`),
+        '-CA',
+        at('ca.pem'),
+        '-CAkey',
+        at('ca.key'),
+        '-CAcreateserial',
+        '-days',
+        '30',
+        '-extfile',
+        at(`${host}.ext`),
+        '-out',
+        at(`${host}.crt`),
+      ]);
       this.relay(relay as keyof typeof RELAYS);
     }
     const map = {
-      Regions: { 900: { RegionID: 900, RegionCode: 'lab', RegionName: 'net lab', Nodes: [{ Name: '900a', RegionID: 900, HostName: RELAYS.relay2, IPv4: '20.0.5.2' }] } },
+      Regions: {
+        900: {
+          RegionID: 900,
+          RegionCode: 'lab',
+          RegionName: 'net lab',
+          Nodes: [{ Name: '900a', RegionID: 900, HostName: RELAYS.relay2, IPv4: '20.0.5.2' }],
+        },
+      },
     };
     mkdirSync(join(this.folder, 'web'), { recursive: true });
     writeFileSync(join(this.folder, 'web/derpmap.json'), JSON.stringify(map));
-    this.spawn('core', ['python3', '-m', 'http.server', '--directory', join(this.folder, 'web'), '--bind', '20.0.0.53', '80'], { log: 'derpmap' });
-    this.spawn('core', [join(this.built.tools, 'labnet'), 'dns', '20.0.0.53:53', `${RELAYS.relay1}=20.0.4.2`, `${RELAYS.relay2}=20.0.5.2`], { log: 'dns' });
-    await this.until(() => this.in('phone', ['curl', '-sf', '--cacert', at('ca.pem'), `https://${RELAYS.relay1}/generate_204`, `https://${RELAYS.relay2}/generate_204`, DERP_MAP]) !== undefined, 'the relays');
-    for (const computer of ['100.64.0.1', '100.64.0.3']) await this.until(() => this.in('phone', ['ping', '-c', '1', '-W', '1', computer]) !== '', 'the link that stands for Tailscale');
+    this.spawn(
+      'core',
+      ['python3', '-m', 'http.server', '--directory', join(this.folder, 'web'), '--bind', '20.0.0.53', '80'],
+      { log: 'derpmap' }
+    );
+    this.spawn(
+      'core',
+      [
+        join(this.built.tools, 'labnet'),
+        'dns',
+        '20.0.0.53:53',
+        `${RELAYS.relay1}=20.0.4.2`,
+        `${RELAYS.relay2}=20.0.5.2`,
+      ],
+      { log: 'dns' }
+    );
+    await this.until(
+      () =>
+        this.in('phone', [
+          'curl',
+          '-sf',
+          '--cacert',
+          at('ca.pem'),
+          `https://${RELAYS.relay1}/generate_204`,
+          `https://${RELAYS.relay2}/generate_204`,
+          DERP_MAP,
+        ]) !== undefined,
+      'the relays'
+    );
+    for (const computer of ['100.64.0.1', '100.64.0.3'])
+      await this.until(
+        () => this.in('phone', ['ping', '-c', '1', '-W', '1', computer]) !== '',
+        'the link that stands for Tailscale'
+      );
   }
 
   relay(name: keyof typeof RELAYS): Bun.Subprocess {
-    return this.spawn(name, [
-      join(this.built.tools, 'derper'), '-a', ':443', '-http-port', '-1', '-certmode', 'manual', '-certdir', join(this.folder, 'certificates'),
-      '-hostname', RELAYS[name], '-c', join(this.folder, `${name}.json`),
-    ], { log: name });
+    return this.spawn(
+      name,
+      [
+        join(this.built.tools, 'derper'),
+        '-a',
+        ':443',
+        '-http-port',
+        '-1',
+        '-certmode',
+        'manual',
+        '-certdir',
+        join(this.folder, 'certificates'),
+        '-hostname',
+        RELAYS[name],
+        '-c',
+        join(this.folder, `${name}.json`),
+      ],
+      { log: name }
+    );
   }
 
   async until(ready: () => boolean, what: string, seconds = 30): Promise<void> {

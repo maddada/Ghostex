@@ -12,7 +12,17 @@ import { makeNavigation } from './navigation';
 import { GhostexNative, setNativeFunction } from './native';
 import { makeRenderer } from './renderer';
 import { trace } from './requests';
-import { AsyncStorage, Directory, EncodingType, File, FileMode, nativeFileSystem, Paths, SecureStore, UploadType } from './storage';
+import {
+  AsyncStorage,
+  Directory,
+  EncodingType,
+  File,
+  FileMode,
+  nativeFileSystem,
+  Paths,
+  SecureStore,
+  UploadType,
+} from './storage';
 
 const APP = process.env.NETLAB_APP!;
 const PAGE = process.env.NETLAB_CHAT_CORE!;
@@ -97,13 +107,16 @@ function webView(React: any) {
     React.useEffect(() => {
       if (uri === undefined || !uri.endsWith('.html')) return undefined;
       const tag = nextTag++;
-      const worker = new Worker(join(process.env.NETLAB_RENDERER!, 'phone/page.ts'), { env: { ...process.env, NETLAB_PAGE: uri } } as WorkerOptions);
+      const worker = new Worker(join(process.env.NETLAB_RENDERER!, 'phone/page.ts'), {
+        env: { ...process.env, NETLAB_PAGE: uri },
+      } as WorkerOptions);
       pages.set(tag, worker);
       worker.onmessage = ({ data }) => {
         if (data === 'loaded') latest.current.onLoadEnd?.({ nativeEvent: { target: tag } });
         else latest.current.onMessage?.({ nativeEvent: { data } });
       };
-      worker.onerror = (error) => latest.current.onError?.({ nativeEvent: { description: String(error.message), code: -1 } });
+      worker.onerror = (error) =>
+        latest.current.onError?.({ nativeEvent: { description: String(error.message), code: -1 } });
       return () => {
         pages.delete(tag);
         worker.terminate();
@@ -126,7 +139,10 @@ function nameModules({ reactNative: drawn, stub }: { reactNative: Exports; stub:
   };
   /** Whatever else the app takes from a package does nothing here. */
   const names = importedNames();
-  const open = (own: Exports, name: string): Exports => ({ ...Object.fromEntries([...(names.get(name) ?? [])].map((one) => [one, stub])), ...own });
+  const open = (own: Exports, name: string): Exports => ({
+    ...Object.fromEntries([...(names.get(name) ?? [])].map((one) => [one, stub])),
+    ...own,
+  });
   const afterDrawing = (run?: any) => {
     const timer = setTimeout(() => (typeof run === 'function' ? run() : run?.gen?.()), 0);
     return { cancel: () => clearTimeout(timer), done: noop, then: (next: any) => Promise.resolve().then(next) };
@@ -134,41 +150,126 @@ function nameModules({ reactNative: drawn, stub }: { reactNative: Exports; stub:
   const reactNative: Exports = {
     ...drawn,
     AppState,
-    Animated: makeAnimated({ ...(drawn.Animated as object), Image: drawn.Image, ScrollView: drawn.ScrollView, FlatList: drawn.FlatList }),
+    Animated: makeAnimated({
+      ...(drawn.Animated as object),
+      Image: drawn.Image,
+      ScrollView: drawn.ScrollView,
+      FlatList: drawn.FlatList,
+    }),
     AppRegistry: { registerComponent: noop, registerHeadlessTask: noop },
     InteractionManager: { runAfterInteractions: afterDrawing },
-    Linking: { openURL: async () => true, getInitialURL: async () => null, addEventListener: subscription, canOpenURL: async () => true, openSettings: async () => undefined },
-    NativeModules: { NativeUnimoduleProxy: { modulesConstants: {} }, I18nManager: { localeIdentifier: 'en_US' }, SourceCode: { scriptURL: '' } },
-    TurboModuleRegistry: { get: (name: string) => turbo[name] ?? null, getEnforcing: (name: string) => turbo[name] ?? stub },
+    Linking: {
+      openURL: async () => true,
+      getInitialURL: async () => null,
+      addEventListener: subscription,
+      canOpenURL: async () => true,
+      openSettings: async () => undefined,
+    },
+    NativeModules: {
+      NativeUnimoduleProxy: { modulesConstants: {} },
+      I18nManager: { localeIdentifier: 'en_US' },
+      SourceCode: { scriptURL: '' },
+    },
+    TurboModuleRegistry: {
+      get: (name: string) => turbo[name] ?? null,
+      getEnforcing: (name: string) => turbo[name] ?? stub,
+    },
     BackHandler: { addEventListener: subscription, exitApp: noop },
-    PixelRatio: { get: () => 3, getFontScale: () => 1, roundToNearestPixel: (value: number) => value, getPixelSizeForLayoutSize: (value: number) => value * 3 },
-    NativeEventEmitter: class { addListener = subscription; removeAllListeners = noop; },
+    PixelRatio: {
+      get: () => 3,
+      getFontScale: () => 1,
+      roundToNearestPixel: (value: number) => value,
+      getPixelSizeForLayoutSize: (value: number) => value * 3,
+    },
+    NativeEventEmitter: class {
+      addListener = subscription;
+      removeAllListeners = noop;
+    },
     DeviceEventEmitter: { addListener: subscription, emit: noop, removeAllListeners: noop },
-    I18nManager: { isRTL: false, allowRTL: noop, forceRTL: noop, getConstants: () => ({ isRTL: false, localeIdentifier: 'en_US' }) },
-    Platform: { ...(drawn.Platform as object), constants: { reactNativeVersion: { major: 0, minor: 88, patch: 2 }, Release: '17', Model: 'net lab' }, isPad: false, isTV: false },
-    TextInput: Object.assign((props: object) => React.createElement('TextInput', props), { State: { currentlyFocusedInput: () => null, currentlyFocusedField: () => null, focusTextInput: noop, blurTextInput: noop } }),
-    Keyboard: { addListener: subscription, dismiss: noop, isVisible: () => false, metrics: () => undefined, scheduleLayoutAnimation: noop, removeAllListeners: noop },
+    I18nManager: {
+      isRTL: false,
+      allowRTL: noop,
+      forceRTL: noop,
+      getConstants: () => ({ isRTL: false, localeIdentifier: 'en_US' }),
+    },
+    Platform: {
+      ...(drawn.Platform as object),
+      constants: { reactNativeVersion: { major: 0, minor: 88, patch: 2 }, Release: '17', Model: 'net lab' },
+      isPad: false,
+      isTV: false,
+    },
+    TextInput: Object.assign((props: object) => React.createElement('TextInput', props), {
+      State: {
+        currentlyFocusedInput: () => null,
+        currentlyFocusedField: () => null,
+        focusTextInput: noop,
+        blurTextInput: noop,
+      },
+    }),
+    Keyboard: {
+      addListener: subscription,
+      dismiss: noop,
+      isVisible: () => false,
+      metrics: () => undefined,
+      scheduleLayoutAnimation: noop,
+      removeAllListeners: noop,
+    },
     AccessibilityInfo: {
-      addEventListener: subscription, announceForAccessibility: noop, announceForAccessibilityWithOptions: noop, setAccessibilityFocus: noop, sendAccessibilityEvent: noop,
-      ...Object.fromEntries(['isReduceMotionEnabled', 'isReduceTransparencyEnabled', 'isScreenReaderEnabled', 'isBoldTextEnabled', 'isGrayscaleEnabled', 'isInvertColorsEnabled', 'prefersCrossFadeTransitions'].map((name) => [name, async () => false])),
+      addEventListener: subscription,
+      announceForAccessibility: noop,
+      announceForAccessibilityWithOptions: noop,
+      setAccessibilityFocus: noop,
+      sendAccessibilityEvent: noop,
+      ...Object.fromEntries(
+        [
+          'isReduceMotionEnabled',
+          'isReduceTransparencyEnabled',
+          'isScreenReaderEnabled',
+          'isBoldTextEnabled',
+          'isGrayscaleEnabled',
+          'isInvertColorsEnabled',
+          'prefersCrossFadeTransitions',
+        ].map((name) => [name, async () => false])
+      ),
       getRecommendedTimeoutMillis: async (ms: number) => ms,
     },
     Share: { share: async () => ({ action: 'dismissedAction' }) },
-    PermissionsAndroid: { PERMISSIONS: {}, RESULTS: {}, check: async () => false, request: async () => 'denied', requestMultiple: async () => ({}) },
+    PermissionsAndroid: {
+      PERMISSIONS: {},
+      RESULTS: {},
+      check: async () => false,
+      request: async () => 'denied',
+      requestMultiple: async () => ({}),
+    },
     PanResponder: { create: () => ({ panHandlers: {} }) },
     findNodeHandle: () => null,
     processColor: (color: unknown) => color,
     unstable_batchedUpdates: (run: () => void) => run(),
   };
   const nativeModule = (name: string) => (name === 'GhostexNative' ? GhostexNative : null);
-  class NativeModule { addListener = subscription; removeAllListeners = noop; }
+  class NativeModule {
+    addListener = subscription;
+    removeAllListeners = noop;
+  }
   g.expo = {
     modules: { GhostexNative, ExpoSecureStore: SecureStore, FileSystem: nativeFileSystem },
-    NativeModule, EventEmitter: NativeModule, SharedObject: class {}, SharedRef: class {},
+    NativeModule,
+    EventEmitter: NativeModule,
+    SharedObject: class {},
+    SharedRef: class {},
   };
-  const page = { name: 'chat-core', type: 'html', hash: 'netlab', uri: `file://${PAGE}`, localUri: `file://${PAGE}`, downloaded: true };
+  const page = {
+    name: 'chat-core',
+    type: 'html',
+    hash: 'netlab',
+    uri: `file://${PAGE}`,
+    localUri: `file://${PAGE}`,
+    downloaded: true,
+  };
   class Asset {
-    constructor(own: object = page) { Object.assign(this, page, own); }
+    constructor(own: object = page) {
+      Object.assign(this, page, own);
+    }
     static fromModule = () => new Asset();
     static loadAsync = async () => [new Asset()];
     downloadAsync = async () => this;
@@ -181,36 +282,83 @@ function nameModules({ reactNative: drawn, stub }: { reactNative: Exports; stub:
     '@react-native-async-storage/async-storage': { default: AsyncStorage },
     '@react-navigation/native': native,
     '@react-navigation/native-stack': stack,
-    '@react-navigation/elements': { useHeaderHeight: () => 56, HeaderButton: () => null, HeaderBackButton: () => null, HeaderTitle: () => null },
+    '@react-navigation/elements': {
+      useHeaderHeight: () => 56,
+      HeaderButton: () => null,
+      HeaderBackButton: () => null,
+      HeaderTitle: () => null,
+    },
     'expo-secure-store': SecureStore,
-    'expo-file-system': ({ Directory, File, FileMode, Paths, UploadType, EncodingType }),
+    'expo-file-system': { Directory, File, FileMode, Paths, UploadType, EncodingType },
     'expo-asset': { Asset },
-    expo: ({
+    expo: {
       NativeModule,
       requireNativeModule: (name: string) => nativeModule(name) ?? stub,
       requireOptionalNativeModule: nativeModule,
       requireNativeView: () => () => null,
       registerRootComponent: (App: unknown) => makeRenderer(g.require, failures)(React.createElement(App)),
-    }),
+    },
     'expo-constants': {
-      default: { expoConfig: { version: '15.1.0', extra: {} }, manifest: null, executionEnvironment: 'standalone', deviceName: 'net lab', nativeAppVersion: '15.1.0' },
+      default: {
+        expoConfig: { version: '15.1.0', extra: {} },
+        manifest: null,
+        executionEnvironment: 'standalone',
+        deviceName: 'net lab',
+        nativeAppVersion: '15.1.0',
+      },
       ExecutionEnvironment: { StoreClient: 'storeClient', Standalone: 'standalone', Bare: 'bare' },
     },
-    'expo-application': ({ nativeApplicationVersion: '15.1.0', nativeBuildVersion: '1', applicationId: 'dev.ghostex.lab', getInstallationTimeAsync: async () => new Date(0) }),
-    'expo-updates': ({
-      manifest: {}, localAssets: {}, isEnabled: false, isEmbeddedLaunch: true, channel: null, updateId: null, runtimeVersion: null, createdAt: null,
-      useUpdates: () => ({ isUpdateAvailable: false, isUpdatePending: false, isChecking: false, isDownloading: false, currentlyRunning: {} }),
-      checkForUpdateAsync: async () => ({ isAvailable: false }), readLogEntriesAsync: async () => [],
-    }),
-    'expo-notifications': ({
+    'expo-application': {
+      nativeApplicationVersion: '15.1.0',
+      nativeBuildVersion: '1',
+      applicationId: 'dev.ghostex.lab',
+      getInstallationTimeAsync: async () => new Date(0),
+    },
+    'expo-updates': {
+      manifest: {},
+      localAssets: {},
+      isEnabled: false,
+      isEmbeddedLaunch: true,
+      channel: null,
+      updateId: null,
+      runtimeVersion: null,
+      createdAt: null,
+      useUpdates: () => ({
+        isUpdateAvailable: false,
+        isUpdatePending: false,
+        isChecking: false,
+        isDownloading: false,
+        currentlyRunning: {},
+      }),
+      checkForUpdateAsync: async () => ({ isAvailable: false }),
+      readLogEntriesAsync: async () => [],
+    },
+    'expo-notifications': {
       getPermissionsAsync: async () => ({ granted: false, status: 'undetermined', canAskAgain: false }),
-      addNotificationResponseReceivedListener: subscription, addNotificationReceivedListener: subscription,
-      getLastNotificationResponse: () => null, getLastNotificationResponseAsync: async () => null, setNotificationHandler: noop,
-    }),
-    'expo-task-manager': { defineTask: noop, isTaskRegisteredAsync: async () => false, unregisterTaskAsync: async () => undefined, isTaskDefined: () => false },
-    'expo-clipboard': ({ getStringAsync: async () => '', setStringAsync: async () => true, hasStringAsync: async () => false, addClipboardListener: subscription }),
-    'expo-font': ({ isLoaded: () => true, loadAsync: async () => undefined, useFonts: () => [true, null] }),
-    'expo-haptics': ({ impactAsync: async () => undefined, selectionAsync: async () => undefined, notificationAsync: async () => undefined }),
+      addNotificationResponseReceivedListener: subscription,
+      addNotificationReceivedListener: subscription,
+      getLastNotificationResponse: () => null,
+      getLastNotificationResponseAsync: async () => null,
+      setNotificationHandler: noop,
+    },
+    'expo-task-manager': {
+      defineTask: noop,
+      isTaskRegisteredAsync: async () => false,
+      unregisterTaskAsync: async () => undefined,
+      isTaskDefined: () => false,
+    },
+    'expo-clipboard': {
+      getStringAsync: async () => '',
+      setStringAsync: async () => true,
+      hasStringAsync: async () => false,
+      addClipboardListener: subscription,
+    },
+    'expo-font': { isLoaded: () => true, loadAsync: async () => undefined, useFonts: () => [true, null] },
+    'expo-haptics': {
+      impactAsync: async () => undefined,
+      selectionAsync: async () => undefined,
+      notificationAsync: async () => undefined,
+    },
     'expo-status-bar': { StatusBar: Object.assign(() => null, { setVerticalBarBehaviorIOS: noop, setStyle: noop }) },
   };
   const drawing = new Map([...modules].map(([name, make]) => [name, make()]));
@@ -226,13 +374,18 @@ function importedNames(): Map<string, Set<string>> {
   const names = new Map<string, Set<string>>();
   const folders = ['src', 'modules'].flatMap((folder) =>
     readdirSync(join(APP, folder), { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile() && /(?<!\.test)\.tsx?$/u.test(entry.name) && !entry.parentPath.includes('node_modules'))
-      .map((entry) => join(entry.parentPath, entry.name)),
+      .filter(
+        (entry) =>
+          entry.isFile() && /(?<!\.test)\.tsx?$/u.test(entry.name) && !entry.parentPath.includes('node_modules')
+      )
+      .map((entry) => join(entry.parentPath, entry.name))
   );
   for (const file of [join(APP, 'App.tsx'), join(APP, 'index.ts'), ...folders]) {
     const source = readFileSync(file, 'utf8');
     const add = (name: string, one: string) => names.set(name, (names.get(name) ?? new Set()).add(one));
-    for (const [, list, name] of source.matchAll(/(?:import|export)\s+(?:\w+\s*,\s*)?\{([^}]*)\}\s*from\s*'([^'.][^']*)'/gu)) {
+    for (const [, list, name] of source.matchAll(
+      /(?:import|export)\s+(?:\w+\s*,\s*)?\{([^}]*)\}\s*from\s*'([^'.][^']*)'/gu
+    )) {
       for (const one of list!.split(',')) {
         const imported = /^\s*(?!type\s)(\w+)/u.exec(one.replace(/\/\/.*$/gmu, ''))?.[1];
         if (imported !== undefined) add(name!, imported);
@@ -260,15 +413,23 @@ export async function loadApp(): Promise<void> {
     setup(build) {
       build.onLoad({ filter: /\/test\/setup\.ts$/ }, ({ path }) => ({
         // Its Promise is Hermes' too, but phone/environment.ts has put one there already, and a second would be a stranger to it.
-        contents: readFileSync(path, 'utf8').replace(/^import '\.\/appPromise';$/m, '').replace("require('bun:test')", 'globalThis.__netlabTest').replace('Bun.plugin(', '(() => undefined)('),
+        contents: readFileSync(path, 'utf8')
+          .replace(/^import '\.\/appPromise';$/m, '')
+          .replace("require('bun:test')", 'globalThis.__netlabTest')
+          .replace('Bun.plugin(', '(() => undefined)('),
         loader: 'ts',
       }));
       // Metro gives pictures, fonts, sounds and the chat page to the app as numbers.
-      build.onLoad({ filter: /\.(webp|png|jpe?g|gif|ttf|otf|mp3|m4a|wav|md|html)$/ }, () => ({ exports: { default: 1 }, loader: 'object' }));
+      build.onLoad({ filter: /\.(webp|png|jpe?g|gif|ttf|otf|mp3|m4a|wav|md|html)$/ }, () => ({
+        exports: { default: 1 },
+        loader: 'object',
+      }));
       build.onResolve({ filter: /chat-core\.html$/ }, () => ({ path: PAGE }));
       // One React for the app and for the renderer.
       build.onResolve({ filter: /^react$/ }, () => ({ path: join(react, 'index.js') }));
-      build.onResolve({ filter: /^react\/(jsx-runtime|jsx-dev-runtime|compiler-runtime)$/ }, ({ path }) => ({ path: join(react, `${path.slice(6)}.js`) }));
+      build.onResolve({ filter: /^react\/(jsx-runtime|jsx-dev-runtime|compiler-runtime)$/ }, ({ path }) => ({
+        path: join(react, `${path.slice(6)}.js`),
+      }));
     },
   });
   nameModules((await import(join(APP, 'test/setup.ts'))) as { reactNative: Exports; stub: any });

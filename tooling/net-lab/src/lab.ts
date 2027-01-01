@@ -9,11 +9,26 @@ import { Computer, type Session } from './computer';
 import { Network, run } from './network';
 import { Phone, type AppBuild } from './phone';
 
-export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number; sessions: number; keep: boolean; capture?: boolean };
+export type Setup = {
+  built: Built;
+  app: AppBuild;
+  programs: string;
+  folder: string;
+  turns: number;
+  sessions: number;
+  keep: boolean;
+  capture?: boolean;
+};
 /** Which way the phone reached the computer last, so what its next start tries first. */
 /** `easyConnectNew` is `easyConnect` on a phone that has not been connected long enough to register a second key. */
 /** `addressOnly`: a computer the phone knows by its address (Tailscale's here), approved, but without Easy Connect. */
-export type Route = 'tailscale' | 'addressOnly' | 'easyConnect' | 'easyConnectNew' | 'easyConnectOnly' | 'fourComputers';
+export type Route =
+  | 'tailscale'
+  | 'addressOnly'
+  | 'easyConnect'
+  | 'easyConnectNew'
+  | 'easyConnectOnly'
+  | 'fourComputers';
 
 const WIFI = { name: 'wlan0', address: '192.168.1.50', transport: 'wifi' };
 const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' };
@@ -61,7 +76,17 @@ export class Lab {
   }
 
   private warmUp(): object {
-    return { config: { host: '100.64.0.1', port: 22, username: 'lab', privateKey: this.key, keepAliveEnabled: true, keepAliveIntervalSec: 15 }, rounds: 5 };
+    return {
+      config: {
+        host: '100.64.0.1',
+        port: 22,
+        username: 'lab',
+        privateKey: this.key,
+        keepAliveEnabled: true,
+        keepAliveIntervalSec: 15,
+      },
+      rounds: 5,
+    };
   }
 
   /**
@@ -73,7 +98,17 @@ export class Lab {
     await first.prepare(this.warmUp());
     first.tell('network', { ...WIFI, up: true });
     first.tell('start');
-    first.tell('addComputer', { machine: { name: 'Bakery', host: '100.64.0.1', username: 'lab', port: 22, savePassword: false, syncsSettings: false }, key: this.key });
+    first.tell('addComputer', {
+      machine: {
+        name: 'Bakery',
+        host: '100.64.0.1',
+        username: 'lab',
+        port: 22,
+        savePassword: false,
+        syncsSettings: false,
+      },
+      key: this.key,
+    });
     const paired = await this.pair(first);
     const told = Date.now();
     first.tell('paired', { ...paired, addressOnly });
@@ -103,20 +138,34 @@ export class Lab {
   private async pair(phone: Phone): Promise<object> {
     const { sshPublicKey, tailcatClientKey, deviceKey } = await phone.event('keys', 30);
     await this.computer.stopServer();
-    const paired = JSON.parse(this.computer.do(['python3', '-c', readFileSync(join(import.meta.dir, '../computer/pair.py'), 'utf8')], JSON.stringify({ sshPublicKey, tailcatClientKey, deviceKey })));
+    const paired = JSON.parse(
+      this.computer.do(
+        ['python3', '-c', readFileSync(join(import.meta.dir, '../computer/pair.py'), 'utf8')],
+        JSON.stringify({ sshPublicKey, tailcatClientKey, deviceKey })
+      )
+    );
     await this.computer.startServer();
     let addresses: unknown[] = [];
-    await this.network.until(() => {
-      addresses = this.computer.api('easyConnectAddresses', {}).addresses ?? [];
-      return addresses.length >= 2;
-    }, 'Easy Connect', 60);
+    await this.network.until(
+      () => {
+        addresses = this.computer.api('easyConnectAddresses', {}).addresses ?? [];
+        return addresses.length >= 2;
+      },
+      'Easy Connect',
+      60
+    );
     return { ...paired, addresses };
   }
 
   /** A phone that knows the computer through Easy Connect alone, paired and used once. */
   private async pairedOnly(): Promise<Phone> {
     this.restore();
-    const phone = new Phone(this.network, this.setup.built, this.setup.app, join(this.setup.folder, `phone-${++this.count}`));
+    const phone = new Phone(
+      this.network,
+      this.setup.built,
+      this.setup.app,
+      join(this.setup.folder, `phone-${++this.count}`)
+    );
     this.tailscale(true);
     await phone.prepare(this.warmUp());
     this.tailscale(false);
@@ -180,7 +229,17 @@ export class Lab {
   private async useOnce(phone: Phone, more: string[], leaves = true): Promise<void> {
     await phone.event('list.fresh', 60);
     for (const [index, name] of more.entries()) {
-      phone.tell('addComputer', { machine: { name, host: `100.64.0.${3 + index}`, username: 'lab', port: 22, savePassword: false, syncsSettings: false }, key: this.key });
+      phone.tell('addComputer', {
+        machine: {
+          name,
+          host: `100.64.0.${3 + index}`,
+          username: 'lab',
+          port: 22,
+          savePassword: false,
+          syncsSettings: false,
+        },
+        key: this.key,
+      });
       await phone.event(`list.live:${index + 1}`, 60);
     }
     // Saved rows show at once; a message can go only when the chat itself is there.
@@ -206,19 +265,28 @@ export class Lab {
 
   /** Back on Wi-Fi for the next phone; a path that stayed on mobile data would make every slow Wi-Fi look fast. */
   private async tailscaleOnWifi(): Promise<void> {
-    await this.network.until(() => {
-      this.tailscaleMoves();
-      const before = this.network.sentOver('cell0');
-      this.network.in('phone', ['ping', '-c', '1', '-W', '1', '100.64.0.1']);
-      return this.network.sentOver('cell0') === before;
-    }, 'Tailscale over Wi-Fi', 15);
+    await this.network.until(
+      () => {
+        this.tailscaleMoves();
+        const before = this.network.sentOver('cell0');
+        this.network.in('phone', ['ping', '-c', '1', '-W', '1', '100.64.0.1']);
+        return this.network.sentOver('cell0') === before;
+      },
+      'Tailscale over Wi-Fi',
+      15
+    );
   }
 
   /** A phone just before the app's first line, as it was left after its last use over `route`. */
   async phone(route: Route, data?: string): Promise<Phone> {
     data ??= await this.keptFor(route);
     this.restore();
-    const phone = new Phone(this.network, this.setup.built, this.setup.app, join(this.setup.folder, `phone-${++this.count}`));
+    const phone = new Phone(
+      this.network,
+      this.setup.built,
+      this.setup.app,
+      join(this.setup.folder, `phone-${++this.count}`)
+    );
     this.tailscale(true);
     await this.tailscaleOnWifi();
     await phone.prepare(this.warmUp(), data);
@@ -230,8 +298,18 @@ export class Lab {
   /** With `--capture`: the time and length of every packet of this run, beside the phone's logs; Wi-Fi, mobile data, Tailscale and the computer's own ports. */
   async capture(phone: Phone): Promise<Bun.Subprocess[]> {
     if (this.setup.capture !== true) return [];
-    const devices = [['phone', 'wlan0'], ['phone', 'cell0'], ['phone', 'tun0'], ['pc', 'tailscale0'], ['pc', 'lo', '22', '58744']] as const;
-    const started = devices.map(([space, ...what]) => this.network.spawn(space, ['python3', '-I', join(LAB, 'computer/capture.py'), ...what], { log: `../${basename(phone.folder)}/packets-${space}-${what[0]}` }));
+    const devices = [
+      ['phone', 'wlan0'],
+      ['phone', 'cell0'],
+      ['phone', 'tun0'],
+      ['pc', 'tailscale0'],
+      ['pc', 'lo', '22', '58744'],
+    ] as const;
+    const started = devices.map(([space, ...what]) =>
+      this.network.spawn(space, ['python3', '-I', join(LAB, 'computer/capture.py'), ...what], {
+        log: `../${basename(phone.folder)}/packets-${space}-${what[0]}`,
+      })
+    );
     await Bun.sleep(700);
     return started;
   }
@@ -245,17 +323,28 @@ export class Lab {
 
   /** The phone's open connections to the relays carry nothing more and nobody says so; new ones work. */
   relayLinksDie(): void {
-    const open = this.network.in('phone', ['ss', '-Htn', 'state', 'established']).split('\n').map((line) => line.trim().split(/\s+/));
-    const ports = open.filter(([, , , peer]) => /^20\.0\.[45]\.2:/.test(peer ?? '')).map(([, , own]) => own!.split(':').at(-1)!);
+    const open = this.network
+      .in('phone', ['ss', '-Htn', 'state', 'established'])
+      .split('\n')
+      .map((line) => line.trim().split(/\s+/));
+    const ports = open
+      .filter(([, , , peer]) => /^20\.0\.[45]\.2:/.test(peer ?? ''))
+      .map(([, , own]) => own!.split(':').at(-1)!);
     if (ports.length === 0) throw new Error('the phone has no open connection to a relay');
     for (const port of ports) {
-      for (const end of ['sport', 'dport']) this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'tcp', end, port, 'drop']);
+      for (const end of ['sport', 'dport'])
+        this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'tcp', end, port, 'drop']);
     }
   }
 
   /** What the phone sends still arrives, but nothing comes back any more. */
   answersLost(lost: boolean): void {
-    this.network.in('home', ['nft', ...(lost ? ['add', 'rule', 'inet', 'lab', 'forward', 'oifname', 'lan', 'drop'] : ['flush', 'chain', 'inet', 'lab', 'forward'])]);
+    this.network.in('home', [
+      'nft',
+      ...(lost
+        ? ['add', 'rule', 'inet', 'lab', 'forward', 'oifname', 'lan', 'drop']
+        : ['flush', 'chain', 'inet', 'lab', 'forward']),
+    ]);
   }
 
   /** Tailscale works but is slow, as over a busy relay of its own; Easy Connect has the whole network. */
@@ -280,7 +369,8 @@ export class Lab {
     this.tailscaleIsSlow = false;
     for (const cable of ['wifi', 'cellular', 'home', 'office', 'relay1', 'relay2'] as const) this.network.usual(cable);
     for (const chain of ['in', 'out']) this.network.in('phone', ['nft', 'flush', 'chain', 'inet', 'lab', chain]);
-    for (const space of ['home', 'carrier', 'office']) this.network.in(space, ['nft', 'flush', 'chain', 'inet', 'lab', 'forward']);
+    for (const space of ['home', 'carrier', 'office'])
+      this.network.in(space, ['nft', 'flush', 'chain', 'inet', 'lab', 'forward']);
     this.network.in('pc2', ['nft', 'flush', 'chain', 'inet', 'lab', 'in']);
     run(['ip', '-n', 'phone', 'route', 'replace', 'default', 'via', '192.168.1.1', 'dev', 'wlan0', 'metric', '100']);
     run(['ip', '-n', 'phone', 'route', 'replace', ...MOBILE_ROUTE]);
@@ -291,7 +381,10 @@ export class Lab {
     const asked = Date.now();
     phone.tell('forwards');
     const { ports } = await phone.event('forwards', 10, asked);
-    const ends = this.network.in('phone', ['ss', '-Htn', 'state', 'established']).split('\n').map((line) => line.trim().split(/\s+/)[3] ?? '');
+    const ends = this.network
+      .in('phone', ['ss', '-Htn', 'state', 'established'])
+      .split('\n')
+      .map((line) => line.trim().split(/\s+/)[3] ?? '');
     return ends.filter((to) => (ports as number[]).some((port) => to.endsWith(`:${port}`))).length;
   }
 
@@ -301,20 +394,53 @@ export class Lab {
     if (ports.length === 0 && !needed) return ports;
     if (ports.length === 0) throw new Error('net-lab: the phone has no connection to silence.');
     // Never on the phone itself: the app reaches the server through ports of its own.
-    this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'out', 'oifname', '!=', 'lo', 'tcp', 'sport', `{ ${ports.join(', ')} }`, 'drop']);
-    this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'in', 'iifname', '!=', 'lo', 'tcp', 'dport', `{ ${ports.join(', ')} }`, 'drop']);
+    this.network.in('phone', [
+      'nft',
+      'add',
+      'rule',
+      'inet',
+      'lab',
+      'out',
+      'oifname',
+      '!=',
+      'lo',
+      'tcp',
+      'sport',
+      `{ ${ports.join(', ')} }`,
+      'drop',
+    ]);
+    this.network.in('phone', [
+      'nft',
+      'add',
+      'rule',
+      'inet',
+      'lab',
+      'in',
+      'iifname',
+      '!=',
+      'lo',
+      'tcp',
+      'dport',
+      `{ ${ports.join(', ')} }`,
+      'drop',
+    ]);
     return ports;
   }
 
   /** The phone's own ports of its connections to the outside. */
   private outsidePorts(): string[] {
-    const outside = this.network.in('phone', ['ss', '-Htn', 'state', 'established']).split('\n').map((line) => line.trim().split(/\s+/)[2] ?? '').filter((local) => local !== '' && !/127\.0\.0\.1|\[::1\]/.test(local));
+    const outside = this.network
+      .in('phone', ['ss', '-Htn', 'state', 'established'])
+      .split('\n')
+      .map((line) => line.trim().split(/\s+/)[2] ?? '')
+      .filter((local) => local !== '' && !/127\.0\.0\.1|\[::1\]/.test(local));
     return [...new Set(outside.map((local) => local.slice(local.lastIndexOf(':') + 1)))];
   }
 
   /** The phone's connections at these ports end so that the app sees it at once, as after a reset. */
   breakOff(ports: string[]): void {
-    for (const port of ports) this.network.in('phone', ['ss', '-K', '-Htn', 'state', 'established', 'sport', '=', `:${port}`]);
+    for (const port of ports)
+      this.network.in('phone', ['ss', '-K', '-Htn', 'state', 'established', 'sport', '=', `:${port}`]);
   }
 
   /** Tailscale runs on the phone, and nothing it sends reaches the computer. */
@@ -324,12 +450,39 @@ export class Lab {
 
   /** Two of the four computers are off: nothing comes back from them. */
   silenceTwo(): void {
-    this.network.in('pc2', ['nft', 'add', 'rule', 'inet', 'lab', 'in', 'ip', 'daddr', '{ 100.64.0.3, 100.64.0.4 }', 'drop']);
+    this.network.in('pc2', [
+      'nft',
+      'add',
+      'rule',
+      'inet',
+      'lab',
+      'in',
+      'ip',
+      'daddr',
+      '{ 100.64.0.3, 100.64.0.4 }',
+      'drop',
+    ]);
   }
 
   /** Names still work, their answers too; everything else over UDP is dropped, as in some offices and hotels. */
   blockUdp(): void {
-    this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'udp', 'dport', '!=', '53', 'udp', 'sport', '!=', '53', 'drop']);
+    this.network.in('home', [
+      'nft',
+      'add',
+      'rule',
+      'inet',
+      'lab',
+      'forward',
+      'udp',
+      'dport',
+      '!=',
+      '53',
+      'udp',
+      'sport',
+      '!=',
+      '53',
+      'drop',
+    ]);
   }
 
   /**
@@ -337,17 +490,48 @@ export class Lab {
    * large UDP packets are lost; without that hardly any website loads there either.
    */
   dropAbove(bytes: number): void {
-    this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'meta', 'length', '>', String(bytes), 'counter', 'drop']);
+    this.network.in('home', [
+      'nft',
+      'add',
+      'rule',
+      'inet',
+      'lab',
+      'forward',
+      'meta',
+      'length',
+      '>',
+      String(bytes),
+      'counter',
+      'drop',
+    ]);
   }
 
   /** TCP connections that start from now on use segments that fit into packets of this size. */
   fitTcp(bytes: number): void {
-    this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'tcp', 'flags', 'syn', 'tcp', 'option', 'maxseg', 'size', 'set', String(bytes - 40)]);
+    this.network.in('home', [
+      'nft',
+      'add',
+      'rule',
+      'inet',
+      'lab',
+      'forward',
+      'tcp',
+      'flags',
+      'syn',
+      'tcp',
+      'option',
+      'maxseg',
+      'size',
+      'set',
+      String(bytes - 40),
+    ]);
   }
 
   /** How many packets were too large so far in this run; undefined where there is no such limit. */
   tooLarge(): number | undefined {
-    const counted = /counter packets (\d+)/.exec(this.network.in('home', ['nft', 'list', 'chain', 'inet', 'lab', 'forward']));
+    const counted = /counter packets (\d+)/.exec(
+      this.network.in('home', ['nft', 'list', 'chain', 'inet', 'lab', 'forward'])
+    );
     return counted === null ? undefined : Number(counted[1]);
   }
 
@@ -373,7 +557,8 @@ export class Lab {
   private unreachable(gone: boolean, tailscaleStays = false): void {
     for (const order of ['10', '11']) spawnSync('ip', ['-n', 'phone', 'rule', 'delete', 'pref', order]);
     if (!gone) return;
-    if (tailscaleStays) run(['ip', '-n', 'phone', 'rule', 'add', 'pref', '10', 'to', '100.64.0.0/10', 'lookup', 'main']);
+    if (tailscaleStays)
+      run(['ip', '-n', 'phone', 'rule', 'add', 'pref', '10', 'to', '100.64.0.0/10', 'lookup', 'main']);
     run(['ip', '-n', 'phone', 'rule', 'add', 'pref', '11', 'unreachable']);
   }
 

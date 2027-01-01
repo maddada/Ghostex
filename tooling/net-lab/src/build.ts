@@ -3,7 +3,17 @@
  * phone's Go bridge as a process, and the lab's own network helpers. Results are kept in ~/.cache/ghostex-net-lab.
  */
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -51,11 +61,22 @@ const ANDROID_LIBRARIES = [
 ];
 
 async function sh(command: string[], options: { cwd?: string; env?: Record<string, string> } = {}): Promise<string> {
-  const run = Bun.spawn(command, { cwd: options.cwd, env: { ...process.env, ...options.env }, stdout: 'pipe', stderr: 'pipe' });
-  const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+  const run = Bun.spawn(command, {
+    cwd: options.cwd,
+    env: { ...process.env, ...options.env },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(run.stdout).text(),
+    new Response(run.stderr).text(),
+    run.exited,
+  ]);
   if (code !== 0) {
     writeFileSync(join(MEMORY, 'last-error.log'), err + out);
-    throw new Error(`${command.slice(0, 3).join(' ').slice(0, 200)} … ended with ${code}; all of it is in ${MEMORY}/last-error.log\n${(err + out).slice(-3000)}`);
+    throw new Error(
+      `${command.slice(0, 3).join(' ').slice(0, 200)} … ended with ${code}; all of it is in ${MEMORY}/last-error.log\n${(err + out).slice(-3000)}`
+    );
   }
   return out;
 }
@@ -98,12 +119,14 @@ async function once(name: string, make: (folder: string) => Promise<void>): Prom
 async function library(coordinate: string, kind: 'jar' | 'aar'): Promise<string> {
   const [group, name, wanted] = coordinate.split(':') as [string, string, string?];
   const cached = join(homedir(), '.gradle/caches/modules-2/files-2.1', group, name);
-  const versions = wanted === undefined ? (existsSync(cached) ? readdirSync(cached).sort(Bun.semver.order).reverse() : []) : [wanted];
+  const versions =
+    wanted === undefined ? (existsSync(cached) ? readdirSync(cached).sort(Bun.semver.order).reverse() : []) : [wanted];
   for (const version of versions) {
     const found = files(join(cached, version), new RegExp(`^${name}(-jvm)?-${version}(-release)?\\.${kind}$`))[0];
     if (found !== undefined) return found;
   }
-  if (wanted === undefined) throw new Error(`net-lab: ${coordinate} is not in Gradle's cache; build the phone app once.`);
+  if (wanted === undefined)
+    throw new Error(`net-lab: ${coordinate} is not in Gradle's cache; build the phone app once.`);
   const file = `${name}-${wanted}.${kind}`;
   // React Native's own library has no plain name there.
   const names = [file, `${name}-${wanted}-release.${kind}`];
@@ -126,7 +149,9 @@ export async function javaHome(): Promise<string> {
   if (kept !== undefined && existsSync(join(kept, 'bin/javac'))) return kept;
   const mise = join(homedir(), '.local/share/mise/installs/java');
   const own = existsSync(mise) ? readdirSync(mise).map((name) => join(mise, name)) : [];
-  const found = [...own, '/usr/lib/jvm/default', '/usr/lib/jvm/default-java'].find((home) => existsSync(join(home, 'bin/javac')));
+  const found = [...own, '/usr/lib/jvm/default', '/usr/lib/jvm/default-java'].find((home) =>
+    existsSync(join(home, 'bin/javac'))
+  );
   if (found === undefined) throw new Error('net-lab: needs a JDK 17 or later; set JAVA_HOME.');
   return found;
 }
@@ -140,7 +165,14 @@ async function quietAndroid(java: string): Promise<string> {
   const folder = await once(`${platform}-${digest([source])}`, async (work) => {
     const compiler = (await jars(COMPILER)).join(':');
     await sh([join(java, 'bin/javac'), '-cp', compiler, '-d', join(work, 'tools'), source]);
-    await sh([join(java, 'bin/java'), '-cp', `${join(work, 'tools')}:${compiler}`, 'netlab.MockAndroid', join(sdk, 'platforms', platform, 'android.jar'), join(work, 'android.jar')]);
+    await sh([
+      join(java, 'bin/java'),
+      '-cp',
+      `${join(work, 'tools')}:${compiler}`,
+      'netlab.MockAndroid',
+      join(sdk, 'platforms', platform, 'android.jar'),
+      join(work, 'android.jar'),
+    ]);
   });
   return join(folder, 'android.jar');
 }
@@ -151,8 +183,14 @@ async function androidClasses(): Promise<string[]> {
     found.map(async (file) => {
       if (file.endsWith('.jar')) return file;
       const name = file.slice(file.lastIndexOf('/') + 1);
-      return join(await once(`classes-${name}`, async (work) => void (await sh(['unzip', '-q', file, 'classes.jar', '-d', work]))), 'classes.jar');
-    }),
+      return join(
+        await once(
+          `classes-${name}`,
+          async (work) => void (await sh(['unzip', '-q', file, 'classes.jar', '-d', work]))
+        ),
+        'classes.jar'
+      );
+    })
   );
 }
 
@@ -160,22 +198,33 @@ async function androidClasses(): Promise<string[]> {
 function resourceClass(sources: string[]): string {
   const kinds = new Map<string, Set<string>>();
   for (const source of sources) {
-    for (const [, kind, name] of readFileSync(source, 'utf8').matchAll(/(?<!android\.)\bR\.([a-z]+)\.([a-zA-Z_][a-zA-Z0-9_]*)/g)) {
+    for (const [, kind, name] of readFileSync(source, 'utf8').matchAll(
+      /(?<!android\.)\bR\.([a-z]+)\.([a-zA-Z_][a-zA-Z0-9_]*)/g
+    )) {
       kinds.set(kind!, (kinds.get(kind!) ?? new Set()).add(name!));
     }
   }
-  const inner = [...kinds].map(([kind, names]) => `  public static final class ${kind} { public static int ${[...names].join(', ')}; }`);
+  const inner = [...kinds].map(
+    ([kind, names]) => `  public static final class ${kind} { public static int ${[...names].join(', ')}; }`
+  );
   return `package expo.modules.ghostexnative;\n\npublic final class R {\n${inner.join('\n')}\n}\n`;
 }
 
 async function buildBridge(checkout: string): Promise<string> {
   const bridge = join(checkout, 'apps/mobile/tailcat-bridge');
-  const inputs = [...files(bridge, /^(?!.*_test\.go$).*\.go$|^go\.(mod|sum)$/), join(LAB, 'bridge/gen/main.go'), join(LAB, 'bridge/host/main.go')];
+  const inputs = [
+    ...files(bridge, /^(?!.*_test\.go$).*\.go$|^go\.(mod|sum)$/),
+    join(LAB, 'bridge/gen/main.go'),
+    join(LAB, 'bridge/host/main.go'),
+  ];
   return once(`bridge-${digest(inputs)}`, async (work) => {
     const env = { GOTMPDIR: work, GOFLAGS: '-mod=mod' };
     await sh(['go', 'run', join(LAB, 'bridge/gen/main.go'), bridge, work], { env });
     cpSync(join(LAB, 'bridge/host/main.go'), join(work, 'go/main.go'));
-    await sh(['go', 'build', '-trimpath', '-ldflags=-s -w', '-o', join(work, 'bridge'), '.'], { cwd: join(work, 'go'), env });
+    await sh(['go', 'build', '-trimpath', '-ldflags=-s -w', '-o', join(work, 'bridge'), '.'], {
+      cwd: join(work, 'go'),
+      env,
+    });
     rmSync(join(work, 'go'), { recursive: true });
   });
 }
@@ -184,7 +233,8 @@ async function buildNative(app: string, java: string, bridge: string): Promise<s
   const module = join(app, 'modules/ghostex-native/android/src/main/java');
   // The Android Keystore key has a stand-in (android/host/DeviceKey.kt).
   const own = files(module, /\.(kt|java)$/).filter((file) => !file.endsWith('/GhostexDeviceKey.kt'));
-  if (own.length === 0) throw new Error(`net-lab: no phone app in ${app}; run: cargo xtask setup-worktree --with apps/mobile/app`);
+  if (own.length === 0)
+    throw new Error(`net-lab: no phone app in ${app}; run: cargo xtask setup-worktree --with apps/mobile/app`);
   const lab = [...files(join(LAB, 'android/kotlin'), /\.kt$/), ...files(join(LAB, 'android/host'), /\.kt$/)];
   const runtime = files(join(LAB, 'android/runtime'), /\.java$/);
   const stubs = files(join(bridge, 'java'), /\.java$/);
@@ -197,19 +247,51 @@ async function buildNative(app: string, java: string, bridge: string): Promise<s
     mkdirSync(join(work, 'runtime'));
     writeFileSync(generated, resourceClass(own));
     // The lab's own android.* classes come first everywhere, in place of the quiet ones.
-    await sh([join(java, 'bin/javac'), '-nowarn', '-cp', [android, ...libraries].join(':'), '-d', join(work, 'runtime'), ...runtime, ...stubs]);
+    await sh([
+      join(java, 'bin/javac'),
+      '-nowarn',
+      '-cp',
+      [android, ...libraries].join(':'),
+      '-d',
+      join(work, 'runtime'),
+      ...runtime,
+      ...stubs,
+    ]);
     const path = [join(work, 'runtime'), ...libraries, android].join(':');
     const compiler = (await jars(COMPILER)).join(':');
     const javaSources = [...own.filter((file) => file.endsWith('.java')), generated];
     await sh([
-      join(java, 'bin/java'), '-Xmx1500m', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
-      '-no-stdlib', '-no-reflect', '-nowarn', '-jvm-target', '17', '-cp', path, '-d', classes,
-      ...own, ...lab, generated,
+      join(java, 'bin/java'),
+      '-Xmx1500m',
+      '-cp',
+      compiler,
+      'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+      '-no-stdlib',
+      '-no-reflect',
+      '-nowarn',
+      '-jvm-target',
+      '17',
+      '-cp',
+      path,
+      '-d',
+      classes,
+      ...own,
+      ...lab,
+      generated,
     ]);
     await sh([join(java, 'bin/javac'), '-nowarn', '-cp', `${classes}:${path}`, '-d', classes, ...javaSources]);
     // Two files instead of some three thousand: kind to the disk, and quicker to start from.
     for (const folder of ['classes', 'runtime']) {
-      await sh([join(java, 'bin/jar'), '--create', '--no-compress', '--file', join(work, `${folder}.jar`), '-C', join(work, folder), '.']);
+      await sh([
+        join(java, 'bin/jar'),
+        '--create',
+        '--no-compress',
+        '--file',
+        join(work, `${folder}.jar`),
+        '-C',
+        join(work, folder),
+        '.',
+      ]);
       rmSync(join(work, folder), { recursive: true });
     }
     writeFileSync(join(work, 'libraries'), [...libraries, android].join(':'));
@@ -218,13 +300,18 @@ async function buildNative(app: string, java: string, bridge: string): Promise<s
 
 /** The relay (Tailscale's own derper, as Easy Connect uses it) and the lab's small network helpers. */
 async function buildTools(checkout: string): Promise<string> {
-  const version = /tailscale\.com (v\S+)/.exec(readFileSync(join(checkout, 'apps/mobile/tailcat-bridge/go.mod'), 'utf8'))![1]!;
+  const version = /tailscale\.com (v\S+)/.exec(
+    readFileSync(join(checkout, 'apps/mobile/tailcat-bridge/go.mod'), 'utf8')
+  )![1]!;
   const sources = files(join(LAB, 'tools'), /\.go$|^go\.(mod|sum)$/);
   return once(`tools-${digest(sources, version)}`, async (work) => {
     const env = { GOTMPDIR: work, GOBIN: work };
     await Promise.all([
       sh(['go', 'install', '-trimpath', '-ldflags=-s -w', `tailscale.com/cmd/derper@${version}`], { env }),
-      sh(['go', 'build', '-trimpath', '-ldflags=-s -w', '-o', join(work, 'labnet'), '.'], { cwd: join(LAB, 'tools'), env }),
+      sh(['go', 'build', '-trimpath', '-ldflags=-s -w', '-o', join(work, 'labnet'), '.'], {
+        cwd: join(LAB, 'tools'),
+        env,
+      }),
     ]);
   });
 }
@@ -237,7 +324,11 @@ export async function build(checkout: string, app = join(checkout, 'apps/mobile/
   const java = await javaHome();
   const [bridge, tools] = [await buildBridge(checkout), await buildTools(checkout)];
   const native = await buildNative(app, java, bridge);
-  const classPath = [join(native, 'classes.jar'), join(native, 'runtime.jar'), readFileSync(join(native, 'libraries'), 'utf8')].join(':');
+  const classPath = [
+    join(native, 'classes.jar'),
+    join(native, 'runtime.jar'),
+    readFileSync(join(native, 'libraries'), 'utf8'),
+  ].join(':');
   return { java, bridge: join(bridge, 'bridge'), native, classPath, tools };
 }
 

@@ -44,7 +44,12 @@ export class Phone {
   /** What went wrong for the person in this case, in words. */
   readonly faults: string[] = [];
 
-  constructor(private readonly network: Network, private readonly built: Built, private readonly app: AppBuild, readonly folder: string) {}
+  constructor(
+    private readonly network: Network,
+    private readonly built: Built,
+    private readonly app: AppBuild,
+    readonly folder: string
+  ) {}
 
   /** Up to the moment before the app's first line; `data` is what the phone kept from earlier. */
   async prepare(warmUp: object | undefined, data?: string): Promise<void> {
@@ -56,12 +61,24 @@ export class Phone {
     this.process = Bun.spawn(['ip', 'netns', 'exec', 'phone', process.execPath, join(this.app.scripts, 'phone.js')], {
       cwd: this.folder,
       env: {
-        PATH: process.env.PATH!, HOME: this.folder, LANG: 'C.UTF-8', TZ: 'UTC', ...this.network.trust,
-        NETLAB_NATIVE: JSON.stringify({ java, bridge, classPath, warmUp }), NETLAB_DATA: own, NETLAB_LOG: join(this.folder, 'phone'),
-        NETLAB_APP: this.app.app, NETLAB_BUNDLE: join(this.app.scripts, 'app.js'), NETLAB_SYSTEM: join(this.app.scripts, 'system.js'), NETLAB_CHAT_CORE: this.app.chatCore, NETLAB_RENDERER: this.app.renderer,
+        PATH: process.env.PATH!,
+        HOME: this.folder,
+        LANG: 'C.UTF-8',
+        TZ: 'UTC',
+        ...this.network.trust,
+        NETLAB_NATIVE: JSON.stringify({ java, bridge, classPath, warmUp }),
+        NETLAB_DATA: own,
+        NETLAB_LOG: join(this.folder, 'phone'),
+        NETLAB_APP: this.app.app,
+        NETLAB_BUNDLE: join(this.app.scripts, 'app.js'),
+        NETLAB_SYSTEM: join(this.app.scripts, 'system.js'),
+        NETLAB_CHAT_CORE: this.app.chatCore,
+        NETLAB_RENDERER: this.app.renderer,
         ...(process.env.NETLAB_START === undefined ? {} : { NETLAB_START: process.env.NETLAB_START }),
       },
-      stdin: 'pipe', stdout: 'pipe', stderr: Bun.file(join(this.folder, 'phone.log')),
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: Bun.file(join(this.folder, 'phone.log')),
     });
     void this.read();
     this.pids = (await this.event('ready', 60)).pids;
@@ -134,13 +151,17 @@ export class Phone {
     const from = this.reports.find(({ event }) => event === 'app.start')?.at;
     const saved = JSON.parse(readFileSync(join(this.folder, 'data/async-storage.json'), 'utf8'))['app.log.v1'];
     if (from === undefined || saved === undefined) return undefined;
-    return (JSON.parse(saved) as { at: number; message: string }[]).filter(({ at, message }) => at >= from && /(?:replaced|ended) by the phone \(/.test(message)).length;
+    return (JSON.parse(saved) as { at: number; message: string }[]).filter(
+      ({ at, message }) => at >= from && /(?:replaced|ended) by the phone \(/.test(message)
+    ).length;
   }
 
   /** Whether the computer has accepted a second Easy Connect key of this phone (src/machines/easyConnectLinkKeyState.ts in the app). */
   hasSecondKey(): boolean {
     try {
-      const saved = JSON.parse(readFileSync(join(this.folder, 'data/async-storage.json'), 'utf8'))['easyConnect.linkKeys.v1'];
+      const saved = JSON.parse(readFileSync(join(this.folder, 'data/async-storage.json'), 'utf8'))[
+        'easyConnect.linkKeys.v1'
+      ];
       return Object.keys(JSON.parse(saved ?? '{}')).some((id) => id.endsWith('#2'));
     } catch {
       return false; // The app writes it just now.
@@ -170,7 +191,9 @@ export class Phone {
   /** When the native side's own log first says `text` after `since`; null when it doesn't within `seconds`. */
   async nativeSays(text: string, since: number, seconds: number): Promise<number | null> {
     for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(3)) {
-      const line = readFileSync(join(this.folder, 'phone.native'), 'utf8').split('\n').find((one) => Number(one.slice(0, 13)) >= since && one.includes(text));
+      const line = readFileSync(join(this.folder, 'phone.native'), 'utf8')
+        .split('\n')
+        .find((one) => Number(one.slice(0, 13)) >= since && one.includes(text));
       if (line !== undefined) return Number(line.slice(0, 13));
     }
     return null;
@@ -188,7 +211,10 @@ export class Phone {
     // Beside Java there are the phone's script and what the native side started.
     const jvm = this.pids.find((pid) => nameOf(pid) === 'java');
     if (jvm === undefined) return '';
-    const { stdout, stderr } = spawnSync(join(this.built.java, 'bin/jstack'), ['-l', String(jvm)], { encoding: 'utf8', timeout: 10_000 });
+    const { stdout, stderr } = spawnSync(join(this.built.java, 'bin/jstack'), ['-l', String(jvm)], {
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
     writeFileSync(join(this.folder, file), `${stdout ?? ''}${stderr ?? ''}`);
     return stdout ?? '';
   }

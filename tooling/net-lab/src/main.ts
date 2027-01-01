@@ -29,8 +29,17 @@ no real network, home folder, server or Tailscale is touched. Needs Linux, bun, 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    checkout: { type: 'string' }, server: { type: 'string' }, app: { type: 'string' }, case: { type: 'string' }, runs: { type: 'string', default: '20' },
-    out: { type: 'string' }, turns: { type: 'string', default: '200' }, sessions: { type: 'string', default: '0' }, keep: { type: 'boolean', default: false }, capture: { type: 'boolean', default: false }, 'chat-core': { type: 'string' },
+    checkout: { type: 'string' },
+    server: { type: 'string' },
+    app: { type: 'string' },
+    case: { type: 'string' },
+    runs: { type: 'string', default: '20' },
+    out: { type: 'string' },
+    turns: { type: 'string', default: '200' },
+    sessions: { type: 'string', default: '0' },
+    keep: { type: 'boolean', default: false },
+    capture: { type: 'boolean', default: false },
+    'chat-core': { type: 'string' },
   },
 });
 
@@ -38,16 +47,28 @@ function fail(message: string): never {
   console.error(`net-lab: ${message}`);
   process.exit(1);
 }
-const commit = (folder: string) => spawnSync('git', ['-C', folder, 'describe', '--always', '--dirty', '--exclude', '*'], { encoding: 'utf8' }).stdout.trim();
+const commit = (folder: string) =>
+  spawnSync('git', ['-C', folder, 'describe', '--always', '--dirty', '--exclude', '*'], {
+    encoding: 'utf8',
+  }).stdout.trim();
 
 function serverOf(checkout: string, given?: string): string {
-  const folders = given === undefined ? ['server/target/release', 'server/target/debug'].map((one) => join(checkout, one)) : [resolve(given)];
-  const found = folders.find((folder) => ['gxserver', 'zmx', 'tailcat'].every((program) => existsSync(join(folder, program))));
+  const folders =
+    given === undefined
+      ? ['server/target/release', 'server/target/debug'].map((one) => join(checkout, one))
+      : [resolve(given)];
+  const found = folders.find((folder) =>
+    ['gxserver', 'zmx', 'tailcat'].every((program) => existsSync(join(folder, program)))
+  );
   return found ?? fail(`no gxserver, zmx and tailcat in ${folders.join(' or ')}; give their folder with --server.`);
 }
 
 /** Which gxserver ran, as it need not come from the same checkout. */
-const serverName = (programs: string): string => `${basename(programs)} ${createHash('sha256').update(readFileSync(join(programs, 'gxserver'))).digest('hex').slice(0, 8)}`;
+const serverName = (programs: string): string =>
+  `${basename(programs)} ${createHash('sha256')
+    .update(readFileSync(join(programs, 'gxserver')))
+    .digest('hex')
+    .slice(0, 8)}`;
 
 const wanted = (): string[] => {
   const names = values.case?.split(',') ?? NAMES;
@@ -60,21 +81,65 @@ type Side = { checkout: string; server?: string; app?: string };
 async function measure({ checkout, server, app: ownApp }: Side, runs: number, out?: string): Promise<Results> {
   const programs = serverOf(checkout, server);
   const app = ownApp ?? join(checkout, 'apps/mobile/app');
-  if (!existsSync(join(app, 'node_modules'))) fail(`${app} has no packages; run \`bun install --frozen-lockfile\` there.`);
-  const chatCore = resolve(values['chat-core'] ?? [join(programs, 'chat-core.html'), join(app, 'assets/chat-core/chat-core.html')].find(existsSync) ?? fail(`no chat-core.html; build it with \`cargo xtask build-mobile-chat-wasm\` or give --chat-core.`));
+  if (!existsSync(join(app, 'node_modules')))
+    fail(`${app} has no packages; run \`bun install --frozen-lockfile\` there.`);
+  const chatCore = resolve(
+    values['chat-core'] ??
+      [join(programs, 'chat-core.html'), join(app, 'assets/chat-core/chat-core.html')].find(existsSync) ??
+      fail(`no chat-core.html; build it with \`cargo xtask build-mobile-chat-wasm\` or give --chat-core.`)
+  );
   const built = await build(checkout, app);
   mkdirSync(MEMORY, { recursive: true, mode: 0o700 });
   const folder = mkdtempSync(join(MEMORY, 'run-'));
-  const env = { NETLAB_APP: app, NETLAB_CHAT_CORE: chatCore, NETLAB_RENDERER: LAB, NETLAB_DATA: folder, NETLAB_LOG: join(folder, 'bundle'), NETLAB_NATIVE: '{}' };
-  const bundled = spawnSync(process.execPath, [join(LAB, 'phone/bundle.ts'), join(folder, 'bundle')], { env: { ...process.env, ...env }, encoding: 'utf8' });
-  if (bundled.status !== 0) fail(`the phone app did not bundle:\n${bundled.stderr.slice(-3000)}`);
-  const setup: Setup = { built, app: { app, scripts: join(folder, 'bundle'), chatCore, renderer: LAB }, programs, folder: join(folder, 'lab'), turns: Number(values.turns), sessions: Number(values.sessions), keep: values.keep || values.capture, capture: values.capture };
-  const results: Results = {
-    checkout: { name: basename(checkout), commit: commit(checkout), app: commit(app), server: serverName(programs) }, startedAt: new Date().toISOString(), load: loadavg()[0]!, runs: [],
+  const env = {
+    NETLAB_APP: app,
+    NETLAB_CHAT_CORE: chatCore,
+    NETLAB_RENDERER: LAB,
+    NETLAB_DATA: folder,
+    NETLAB_LOG: join(folder, 'bundle'),
+    NETLAB_NATIVE: '{}',
   };
-  const inside = Bun.spawn(['unshare', '-Urnm', '--propagation', 'private', '--kill-child', '--fork', '--pid', '--mount-proc', process.execPath, join(LAB, 'src/inside.ts'), JSON.stringify({ setup, cases: wanted(), runs })], {
-    stdin: 'ignore', stdout: 'pipe', stderr: 'inherit',
+  const bundled = spawnSync(process.execPath, [join(LAB, 'phone/bundle.ts'), join(folder, 'bundle')], {
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
   });
+  if (bundled.status !== 0) fail(`the phone app did not bundle:\n${bundled.stderr.slice(-3000)}`);
+  const setup: Setup = {
+    built,
+    app: { app, scripts: join(folder, 'bundle'), chatCore, renderer: LAB },
+    programs,
+    folder: join(folder, 'lab'),
+    turns: Number(values.turns),
+    sessions: Number(values.sessions),
+    keep: values.keep || values.capture,
+    capture: values.capture,
+  };
+  const results: Results = {
+    checkout: { name: basename(checkout), commit: commit(checkout), app: commit(app), server: serverName(programs) },
+    startedAt: new Date().toISOString(),
+    load: loadavg()[0]!,
+    runs: [],
+  };
+  const inside = Bun.spawn(
+    [
+      'unshare',
+      '-Urnm',
+      '--propagation',
+      'private',
+      '--kill-child',
+      '--fork',
+      '--pid',
+      '--mount-proc',
+      process.execPath,
+      join(LAB, 'src/inside.ts'),
+      JSON.stringify({ setup, cases: wanted(), runs }),
+    ],
+    {
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'inherit',
+    }
+  );
   // Whoever stops this stops the lab with it.
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
     process.once(signal, () => {
@@ -88,13 +153,19 @@ async function measure({ checkout, server, app: ownApp }: Side, runs: number, ou
     const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n');
     rest = lines.pop()!;
     for (const line of lines) {
-      if (line.startsWith('{"started"')) console.error(`net-lab: up after ${(JSON.parse(line).started / 1000).toFixed(1)} s`);
+      if (line.startsWith('{"started"'))
+        console.error(`net-lab: up after ${(JSON.parse(line).started / 1000).toFixed(1)} s`);
       if (!line.startsWith('{"case"')) continue;
       const run = JSON.parse(line) as Run;
       results.runs.push(run);
       // After each run, so a stopped lab keeps what it has.
       if (out !== undefined) writeFileSync(out, JSON.stringify(results, null, 1));
-      const said = 'error' in run ? run.error.split('\n')[0] : Object.entries(run.times).map(([name, ms]) => `${name} ${ms === null ? 'never' : Math.round(ms)}`).join('  ');
+      const said =
+        'error' in run
+          ? run.error.split('\n')[0]
+          : Object.entries(run.times)
+              .map(([name, ms]) => `${name} ${ms === null ? 'never' : Math.round(ms)}`)
+              .join('  ');
       console.error(`${run.case} #${run.run}  ${said}`);
     }
   }
@@ -104,14 +175,25 @@ async function measure({ checkout, server, app: ownApp }: Side, runs: number, ou
   return results;
 }
 
-const merged = (parts: Results[]): Results => ({ ...parts[0]!, runs: parts.flatMap((part) => part.runs).map((run, index) => ({ ...run, run: index + 1 })) });
+const merged = (parts: Results[]): Results => ({
+  ...parts[0]!,
+  runs: parts.flatMap((part) => part.runs).map((run, index) => ({ ...run, run: index + 1 })),
+});
 
 switch (positionals[0]) {
   case 'cases':
     for (const name of NAMES) console.log(`${name.padEnd(4)} ${CASES[name]!.title}`);
     break;
   case 'run': {
-    const results = await measure({ checkout: resolve(values.checkout ?? join(LAB, '../..')), server: values.server, app: values.app && resolve(values.app) }, Number(values.runs), values.out);
+    const results = await measure(
+      {
+        checkout: resolve(values.checkout ?? join(LAB, '../..')),
+        server: values.server,
+        app: values.app && resolve(values.app),
+      },
+      Number(values.runs),
+      values.out
+    );
     console.log(table(results));
     break;
   }

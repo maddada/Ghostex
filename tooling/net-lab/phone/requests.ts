@@ -9,7 +9,8 @@ type State = 'initialized' | 'started' | 'received' | 'streaming' | 'streaming c
 type Listener = (...args: unknown[]) => void;
 
 /** For whoever reads phone.log: every request to a gxserver, when it left and how it ended. */
-export const trace = (words: string) => console.error(`${Math.round(performance.timeOrigin + performance.now())} ${words}`);
+export const trace = (words: string) =>
+  console.error(`${Math.round(performance.timeOrigin + performance.now())} ${words}`);
 /** Hears the name of each request in the moment it leaves the phone. */
 export const leaving = new Set<(method: string) => void>();
 
@@ -21,7 +22,7 @@ const PER_HOST = 5;
 const running = new Map<string, number>();
 const queue: { host: string; go: () => void }[] = [];
 function nextRequests(): void {
-  for (let at = 0; at < queue.length; ) {
+  for (let at = 0; at < queue.length;) {
     const { host, go } = queue[at]!;
     const now = running.get(host) ?? 0;
     if (now >= PER_HOST) at++;
@@ -38,7 +39,13 @@ class NativeResponse {
   private waiting: { states: State[]; go: (state: State) => void }[] = [];
   private parts: Uint8Array[] = [];
   private now: State = 'initialized';
-  private answer: { status: number; statusText: string; url: string; redirected: boolean; headers: [string, string][] } | null = null;
+  private answer: {
+    status: number;
+    statusText: string;
+    url: string;
+    redirected: boolean;
+    headers: [string, string][];
+  } | null = null;
   error: Error | null = null;
 
   addListener(name: string, listener: Listener) {
@@ -95,7 +102,9 @@ class NativeResponse {
     return new Uint8Array(all.buffer, all.byteOffset, all.byteLength);
   }
   text(): Promise<string> {
-    return new Promise((resolve) => this.whenever(['completed'], () => resolve(new TextDecoder().decode(this.taken()))));
+    return new Promise((resolve) =>
+      this.whenever(['completed'], () => resolve(new TextDecoder().decode(this.taken())))
+    );
   }
   arrayBuffer(): Promise<ArrayBuffer> {
     return new Promise((resolve) => this.whenever(['completed'], () => resolve(new Uint8Array(this.taken()).buffer)));
@@ -124,7 +133,13 @@ class NativeResponse {
     this.state = 'error';
   }
   received(answer: Response): void {
-    this.answer = { status: answer.status, statusText: answer.statusText, url: answer.url, redirected: false, headers: [...answer.headers] };
+    this.answer = {
+      status: answer.status,
+      statusText: answer.statusText,
+      url: answer.url,
+      redirected: false,
+      headers: [...answer.headers],
+    };
     this.state = 'received';
     const done = () => {
       if (this.now === 'streaming') this.tell('didComplete');
@@ -146,7 +161,7 @@ class NativeResponse {
           if (this.now === 'streaming') this.tell('didFailWithError', error.message);
           this.state = 'error';
           done();
-        },
+        }
       );
     };
     if (body === undefined) done();
@@ -160,7 +175,11 @@ class NativeRequest {
 
   constructor(private readonly response: NativeResponse) {}
 
-  start(url: string, init: { headers: [string, string][]; method: string; redirect: string }, body: Uint8Array | null): Promise<void> {
+  start(
+    url: string,
+    init: { headers: [string, string][]; method: string; redirect: string },
+    body: Uint8Array | null
+  ): Promise<void> {
     const { response } = this;
     const method = /\/api\/(\w+)/.exec(url)?.[1];
     const { hostname: host, port } = new own.URL(url);
@@ -177,28 +196,46 @@ class NativeRequest {
       said('leaves');
       if (method !== undefined) for (const heard of leaving) heard(method);
       // bun takes the packing off again, as TransparentCompressionInterceptor.kt does.
-      const headers: [string, string][] = init.headers.some(([name]) => name.toLowerCase() === 'accept-encoding') ? init.headers : [...init.headers, ['Accept-Encoding', 'zstd, br, gzip']];
-      own.fetch(url, { method: init.method, headers, body: body as BodyInit | null, redirect: init.redirect === 'follow' ? 'follow' : 'manual', signal: this.stop.signal }).then(
-        (answer) => {
-          free();
-          if (this.isCancelled) return;
-          said(`answered ${answer.status} after ${Math.round(performance.now() - from)} ms`);
-          response.received(answer);
-        },
-        (error: Error & { code?: string }) => {
-          free();
-          said(`failed after ${Math.round(performance.now() - from)} ms: ${this.isCancelled ? 'called off' : error.message.slice(0, 80)}`);
-          if (this.isCancelled) return;
-          // In OkHttp's words, should anything read them.
-          response.failed(new Error(/refused/iu.test(`${error.code} ${error.message}`) ? `java.net.ConnectException: Failed to connect to /${host}:${port}` : `java.io.IOException: unexpected end of stream on ${url} (${error.message})`));
-        },
-      );
+      const headers: [string, string][] = init.headers.some(([name]) => name.toLowerCase() === 'accept-encoding')
+        ? init.headers
+        : [...init.headers, ['Accept-Encoding', 'zstd, br, gzip']];
+      own
+        .fetch(url, {
+          method: init.method,
+          headers,
+          body: body as BodyInit | null,
+          redirect: init.redirect === 'follow' ? 'follow' : 'manual',
+          signal: this.stop.signal,
+        })
+        .then(
+          (answer) => {
+            free();
+            if (this.isCancelled) return;
+            said(`answered ${answer.status} after ${Math.round(performance.now() - from)} ms`);
+            response.received(answer);
+          },
+          (error: Error & { code?: string }) => {
+            free();
+            said(
+              `failed after ${Math.round(performance.now() - from)} ms: ${this.isCancelled ? 'called off' : error.message.slice(0, 80)}`
+            );
+            if (this.isCancelled) return;
+            // In OkHttp's words, should anything read them.
+            response.failed(
+              new Error(
+                /refused/iu.test(`${error.code} ${error.message}`)
+                  ? `java.net.ConnectException: Failed to connect to /${host}:${port}`
+                  : `java.io.IOException: unexpected end of stream on ${url} (${error.message})`
+              )
+            );
+          }
+        );
     };
     response.state = 'started';
     queue.push({ host, go });
     nextRequests();
     return new Promise((resolve, reject) =>
-      response.whenever(['received', 'error'], (state) => (state === 'received' ? resolve() : reject(response.error))),
+      response.whenever(['received', 'error'], (state) => (state === 'received' ? resolve() : reject(response.error)))
     );
   }
 

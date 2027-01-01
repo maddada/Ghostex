@@ -1,5 +1,15 @@
 /** The lab's computer: a real sshd and a real gxserver with a real Easy Connect, in a file system of their own. */
-import { chmodSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +30,9 @@ export type Session = { projectId: string; sessionId: string; title: string };
 function family(pid: number): number[] {
   try {
     // Each thread has a list of its own: a program can start another one from any of them.
-    const children = readdirSync(`/proc/${pid}/task`).flatMap((thread) => readFileSync(`/proc/${pid}/task/${thread}/children`, 'utf8').split(' ').filter(Boolean).map(Number));
+    const children = readdirSync(`/proc/${pid}/task`).flatMap((thread) =>
+      readFileSync(`/proc/${pid}/task/${thread}/children`, 'utf8').split(' ').filter(Boolean).map(Number)
+    );
     return [...children.flatMap(family), pid];
   } catch {
     return []; // It ended meanwhile.
@@ -34,13 +46,39 @@ export class Computer {
   readonly folder: string;
   sessions: Session[] = [];
 
-  constructor(private readonly network: Network, folder: string, private readonly programs: string, private readonly space = 'pc') {
+  constructor(
+    private readonly network: Network,
+    folder: string,
+    private readonly programs: string,
+    private readonly space = 'pc'
+  ) {
     this.folder = folder;
   }
 
   private enter(command: string[], env: Record<string, string> = {}): string[] {
-    const own = { HOME: '/home/lab', USER: 'lab', LOGNAME: 'lab', SHELL: '/bin/bash', LANG: 'C.UTF-8', PATH: '/home/lab/.local/bin:/usr/local/bin:/usr/bin:/bin', ...env };
-    return ['nsenter', '-t', String(this.init.pid), '-U', '-m', '-n', '--preserve-credentials', '--wdns=/home/lab', 'env', '-i', ...Object.entries(own).map(([key, value]) => `${key}=${value}`), ...command];
+    const own = {
+      HOME: '/home/lab',
+      USER: 'lab',
+      LOGNAME: 'lab',
+      SHELL: '/bin/bash',
+      LANG: 'C.UTF-8',
+      PATH: '/home/lab/.local/bin:/usr/local/bin:/usr/bin:/bin',
+      ...env,
+    };
+    return [
+      'nsenter',
+      '-t',
+      String(this.init.pid),
+      '-U',
+      '-m',
+      '-n',
+      '--preserve-credentials',
+      '--wdns=/home/lab',
+      'env',
+      '-i',
+      ...Object.entries(own).map(([key, value]) => `${key}=${value}`),
+      ...command,
+    ];
   }
 
   /** Runs a command as the computer's person would, and answers what it prints. */
@@ -59,21 +97,57 @@ export class Computer {
 
   async start(): Promise<void> {
     mkdirSync(this.folder, { recursive: true });
-    this.init = Bun.spawn(['ip', 'netns', 'exec', this.space, 'unshare', '-m', '--propagation', 'private', 'sh', join(LAB, 'computer/sealed.sh'), this.folder, this.programs, String(UID)], {
-      stdin: 'ignore', stdout: 'inherit', stderr: 'inherit',
-    });
-    await this.network.until(() => readFileSync(`/proc/${this.init.pid}/comm`, 'utf8').trim() === 'sleep', 'the computer');
-    if (readlinkSync(`/proc/${this.init.pid}/ns/mnt`) === readlinkSync('/proc/self/ns/mnt')) throw new Error('net-lab: the computer is not sealed off.');
-    for (const file of ['agent.py', 'append.py']) writeFileSync(join(this.folder, file), readFileSync(join(LAB, 'computer', file)), { mode: 0o755 });
+    this.init = Bun.spawn(
+      [
+        'ip',
+        'netns',
+        'exec',
+        this.space,
+        'unshare',
+        '-m',
+        '--propagation',
+        'private',
+        'sh',
+        join(LAB, 'computer/sealed.sh'),
+        this.folder,
+        this.programs,
+        String(UID),
+      ],
+      {
+        stdin: 'ignore',
+        stdout: 'inherit',
+        stderr: 'inherit',
+      }
+    );
+    await this.network.until(
+      () => readFileSync(`/proc/${this.init.pid}/comm`, 'utf8').trim() === 'sleep',
+      'the computer'
+    );
+    if (readlinkSync(`/proc/${this.init.pid}/ns/mnt`) === readlinkSync('/proc/self/ns/mnt'))
+      throw new Error('net-lab: the computer is not sealed off.');
+    for (const file of ['agent.py', 'append.py'])
+      writeFileSync(join(this.folder, file), readFileSync(join(LAB, 'computer', file)), { mode: 0o755 });
     symlinkSync('/mnt/bin/ghostex', join(this.folder, 'home/.local/bin/ghostex'));
     writeFileSync(join(this.folder, 'home/.local/bin/git'), readFileSync(join(LAB, 'computer/git')), { mode: 0o755 });
     writeFileSync(join(this.folder, 'network-status'), 'online\n');
     run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', join(this.folder, 'host_key')]);
     writeFileSync(join(this.folder, 'home/.ssh/authorized_keys'), '', { mode: 0o600 });
-    writeFileSync(join(this.folder, 'sshd_config'), [
-      'Port 22', 'HostKey /mnt/lab/host_key', 'PidFile none', 'AuthorizedKeysFile .ssh/authorized_keys', 'StrictModes no', 'UsePAM no',
-      'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'AllowTcpForwarding yes', 'Subsystem sftp internal-sftp', '',
-    ].join('\n'));
+    writeFileSync(
+      join(this.folder, 'sshd_config'),
+      [
+        'Port 22',
+        'HostKey /mnt/lab/host_key',
+        'PidFile none',
+        'AuthorizedKeysFile .ssh/authorized_keys',
+        'StrictModes no',
+        'UsePAM no',
+        'PasswordAuthentication no',
+        'KbdInteractiveAuthentication no',
+        'AllowTcpForwarding yes',
+        'Subsystem sftp internal-sftp',
+        '',
+      ].join('\n')
+    );
     this.startSshd();
     await this.startServer();
   }
@@ -130,14 +204,35 @@ export class Computer {
     // NETLAB_HELPER_PORTS=22: Easy Connect's helper serves only these ports. The server itself always asks for its own port
     // too, so they are changed where it starts the helper.
     const ports = process.env.NETLAB_HELPER_PORTS;
-    const helper = ports === undefined ? '/mnt/bin/tailcat' : this.leave('tailcat', Buffer.from(`#!/bin/bash\n[[ " $* " == *" serve "* ]] && set -- "\${@:1:$#-1}" ${ports}\nexec /mnt/bin/tailcat "$@"\n`));
+    const helper =
+      ports === undefined
+        ? '/mnt/bin/tailcat'
+        : this.leave(
+            'tailcat',
+            Buffer.from(
+              `#!/bin/bash\n[[ " $* " == *" serve "* ]] && set -- "\${@:1:$#-1}" ${ports}\nexec /mnt/bin/tailcat "$@"\n`
+            )
+          );
     if (ports !== undefined) chmodSync(join(this.folder, 'tailcat'), 0o755);
     // As `cargo xtask test-server` starts one; its own home folder comes from the sealed file system instead.
-    this.server = this.spawn(['/mnt/bin/gxserver', '--foreground', '--network-status-file', '/mnt/lab/network-status'], 'gxserver', {
-      GHOSTEX_TAILCAT_BIN: helper, GHOSTEX_TELEMETRY_DISABLED: '1', GHOSTEX_AGENT_SKILLS_REMOTE: 'off', GHOSTEX_OWNER_KEYS_STORE: 'file',
-      ...this.network.trust, SSL_CERT_FILE: '/mnt/lab/ca.pem', ...env,
-    });
-    await this.network.until(() => this.do(['curl', '-sf', 'http://127.0.0.1:58744/api/health']) !== '', 'gxserver', 45);
+    this.server = this.spawn(
+      ['/mnt/bin/gxserver', '--foreground', '--network-status-file', '/mnt/lab/network-status'],
+      'gxserver',
+      {
+        GHOSTEX_TAILCAT_BIN: helper,
+        GHOSTEX_TELEMETRY_DISABLED: '1',
+        GHOSTEX_AGENT_SKILLS_REMOTE: 'off',
+        GHOSTEX_OWNER_KEYS_STORE: 'file',
+        ...this.network.trust,
+        SSL_CERT_FILE: '/mnt/lab/ca.pem',
+        ...env,
+      }
+    );
+    await this.network.until(
+      () => this.do(['curl', '-sf', 'http://127.0.0.1:58744/api/health']) !== '',
+      'gxserver',
+      45
+    );
   }
 
   async stopServer(signal: NodeJS.Signals = 'SIGTERM'): Promise<void> {
@@ -153,9 +248,27 @@ export class Computer {
   /** Chats the lab's agent answers in, with `turns` earlier messages each. */
   startChats(titles: string[], turns: number): void {
     const { project } = this.ghostex('add-project', '/mnt/lab/projects/bakery', '--json');
-    this.ghostex('acp-agents', 'add', '--id', 'lab', '--name', 'Lab', '--json', '--command', `LAB_OUT=/mnt/lab/out LAB_TURNS=${turns} /usr/bin/python3 /mnt/lab/agent.py`);
+    this.ghostex(
+      'acp-agents',
+      'add',
+      '--id',
+      'lab',
+      '--name',
+      'Lab',
+      '--json',
+      '--command',
+      `LAB_OUT=/mnt/lab/out LAB_TURNS=${turns} /usr/bin/python3 /mnt/lab/agent.py`
+    );
     for (const title of titles) {
-      const { session } = this.ghostex('create-agent', 'acp-lab', '--project-id', project.projectId, '--title', title, '--json');
+      const { session } = this.ghostex(
+        'create-agent',
+        'acp-lab',
+        '--project-id',
+        project.projectId,
+        '--title',
+        title,
+        '--json'
+      );
       this.sessions.push({ projectId: project.projectId, sessionId: session.sessionId, title });
     }
   }
@@ -163,7 +276,13 @@ export class Computer {
   /** So many more sessions in the list, all asleep like the third one. */
   async addSleeping(count: number): Promise<void> {
     await this.stopServer();
-    this.do(['python3', '-c', readFileSync(join(LAB, 'computer/more.py'), 'utf8'), this.sessions[2]!.sessionId, String(count)]);
+    this.do([
+      'python3',
+      '-c',
+      readFileSync(join(LAB, 'computer/more.py'), 'utf8'),
+      this.sessions[2]!.sessionId,
+      String(count),
+    ]);
     await this.startServer();
   }
 
@@ -178,7 +297,9 @@ export class Computer {
   /** A request as the computer's own programs send it. */
   api(method: string, params: object): any {
     const script = `curl -s "http://127.0.0.1:58744/api/$1" -H "Authorization: Bearer $(cat ${TOKEN})" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$2"`;
-    const answer = JSON.parse(this.do(['sh', '-c', script, 'sh', method, JSON.stringify({ protocolVersion: 1, params })]));
+    const answer = JSON.parse(
+      this.do(['sh', '-c', script, 'sh', method, JSON.stringify({ protocolVersion: 1, params })])
+    );
     return answer.result ?? answer;
   }
 
@@ -197,7 +318,10 @@ export class Computer {
 
   received(): { at: number; session: string; text: string }[] {
     try {
-      return readFileSync(join(this.folder, 'out/received.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      return readFileSync(join(this.folder, 'out/received.jsonl'), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
     } catch {
       return [];
     }
@@ -205,7 +329,9 @@ export class Computer {
 
   /** Easy Connect's helper dies on the computer; gxserver starts it again. Only programs that this gxserver started. */
   killHelper(): void {
-    const helpers = family(this.server!.pid).filter((pid) => /tailcat\0(?:.*\0)?serve\0/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8')));
+    const helpers = family(this.server!.pid).filter((pid) =>
+      /tailcat\0(?:.*\0)?serve\0/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8'))
+    );
     if (helpers.length === 0) throw new Error('gxserver has no running Easy Connect helper');
     for (const pid of helpers) process.kill(pid, 'SIGKILL');
   }
@@ -226,11 +352,13 @@ export class Computer {
     }
     const core = String(availableParallelism() - 1);
     this.pin(core);
-    for (let i = 0; i < 8; i++) this.load.push(this.spawn(['taskset', '-c', core, 'sh', '-c', 'while :; do :; done'], 'load'));
+    for (let i = 0; i < 8; i++)
+      this.load.push(this.spawn(['taskset', '-c', core, 'sh', '-c', 'while :; do :; done'], 'load'));
   }
 
   private pin(cores: string): void {
-    for (const pid of [this.server?.pid, this.sshd?.pid]) if (pid !== undefined && this.pinned !== cores) spawnSync('taskset', ['-a', '-c', '-p', cores, String(pid)]);
+    for (const pid of [this.server?.pid, this.sshd?.pid])
+      if (pid !== undefined && this.pinned !== cores) spawnSync('taskset', ['-a', '-c', '-p', cores, String(pid)]);
     this.pinned = cores;
   }
   private pinned = '0-255';
@@ -239,10 +367,18 @@ export class Computer {
   private addSlowProject(): string {
     const folder = '/mnt/lab/projects/deliveries';
     const record = {
-      kind: 'ghostexMultiRepoWorktree', version: 1, projectPath: folder, projectRel: '', branch: 'main',
-      repos: [{ name: 'van', rel: 'van', source: `${folder}/van`, kind: 'folder' }], createdAt: new Date().toISOString(),
+      kind: 'ghostexMultiRepoWorktree',
+      version: 1,
+      projectPath: folder,
+      projectRel: '',
+      branch: 'main',
+      repos: [{ name: 'van', rel: 'van', source: `${folder}/van`, kind: 'folder' }],
+      createdAt: new Date().toISOString(),
     };
-    this.do(['sh', '-c', 'mkdir -p "$1/van" && cd "$1/van" && git init -q && cat > ../.ghostex-worktree.json', 'sh', folder], JSON.stringify(record));
+    this.do(
+      ['sh', '-c', 'mkdir -p "$1/van" && cd "$1/van" && git init -q && cat > ../.ghostex-worktree.json', 'sh', folder],
+      JSON.stringify(record)
+    );
     return this.ghostex('add-project', folder, '--json').project.projectId;
   }
 

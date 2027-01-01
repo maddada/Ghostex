@@ -57,9 +57,14 @@ export function makeNavigation(React: any): { native: Record<string, unknown>; s
   const Place = React.createContext(null);
   const Screen = () => null;
   const useStack = (): Route[] =>
-    React.useSyncExternalStore((changed: () => void) => (watching.add(changed), () => watching.delete(changed)), () => stack);
+    React.useSyncExternalStore(
+      (changed: () => void) => (watching.add(changed), () => watching.delete(changed)),
+      () => stack
+    );
   const screensOf = (children: any): any[] =>
-    React.Children.toArray(children).flatMap((child: any) => (child.type === Screen ? [child.props] : screensOf(child.props?.children ?? [])));
+    React.Children.toArray(children).flatMap((child: any) =>
+      child.type === Screen ? [child.props] : screensOf(child.props?.children ?? [])
+    );
   const Navigator = ({ children }: any) => {
     const screens = screensOf(children);
     const shown = useStack();
@@ -70,19 +75,41 @@ export function makeNavigation(React: any): { native: Record<string, unknown>; s
       const screen = screens.find((one) => one.name === route.name);
       if (screen === undefined) return null;
       const props = { navigation, route };
-      const content = screen.component !== undefined ? React.createElement(screen.component, props)
-        : typeof screen.children === 'function' ? screen.children(props) : screen.children;
-      return React.createElement(Place.Provider, { key: route.key, value: { route, focused: index === shown.length - 1 } }, content);
+      const content =
+        screen.component !== undefined
+          ? React.createElement(screen.component, props)
+          : typeof screen.children === 'function'
+            ? screen.children(props)
+            : screen.children;
+      return React.createElement(
+        Place.Provider,
+        { key: route.key, value: { route, focused: index === shown.length - 1 } },
+        content
+      );
     });
   };
   const useIsFocused = () => React.useContext(Place)?.focused ?? true;
-  const action = (type: string) => (name: any, params: any) => ({ type, payload: typeof name === 'object' ? name : { name, params } });
+  const action = (type: string) => (name: any, params: any) => ({
+    type,
+    payload: typeof name === 'object' ? name : { name, params },
+  });
   const bare = (type: string) => () => ({ type });
   return {
     stack: { createNativeStackNavigator: () => ({ Navigator, Screen, Group: ({ children }: any) => children }) },
     native: {
-      CommonActions: { navigate: action('NAVIGATE'), reset: action('RESET'), goBack: bare('GO_BACK'), setParams: (params: any) => ({ type: 'SET_PARAMS', payload: { params } }) },
-      StackActions: { push: action('PUSH'), replace: action('REPLACE'), popTo: action('POP_TO'), pop: bare('POP'), popToTop: bare('POP_TO_TOP') },
+      CommonActions: {
+        navigate: action('NAVIGATE'),
+        reset: action('RESET'),
+        goBack: bare('GO_BACK'),
+        setParams: (params: any) => ({ type: 'SET_PARAMS', payload: { params } }),
+      },
+      StackActions: {
+        push: action('PUSH'),
+        replace: action('REPLACE'),
+        popTo: action('POP_TO'),
+        pop: bare('POP'),
+        popToTop: bare('POP_TO_TOP'),
+      },
       DarkTheme: { dark: true, colors: {}, fonts: {} },
       DefaultTheme: { dark: false, colors: {}, fonts: {} },
       NavigationContext: Place,

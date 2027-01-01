@@ -57,7 +57,10 @@ function animation(ms: number, end: () => void = () => undefined): Animation {
     reset: () => finish(false),
   };
 }
-const to = (usual: number) => (value: Value, { toValue, duration = usual, delay = 0 }: any) => animation(duration + delay, () => value.setValue(toValue));
+const to =
+  (usual: number) =>
+  (value: Value, { toValue, duration = usual, delay = 0 }: any) =>
+    animation(duration + delay, () => value.setValue(toValue));
 
 export const makeAnimated = (views: object) => ({
   ...views,

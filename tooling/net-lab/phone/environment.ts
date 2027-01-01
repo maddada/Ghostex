@@ -36,7 +36,7 @@ export const answered = <T>(run: () => T): Promise<T> =>
       } catch (error) {
         reject(error);
       }
-    }),
+    })
   );
 
 // ---------------------------------------------------------------- Hermes
@@ -51,7 +51,9 @@ function installHermes(): void {
     useEngineQueue: () => true,
     enqueueJob: queueMicrotask,
     hasPromise: () => true,
-    setPromiseRejectionTrackingHook: (enable: typeof track) => { track = enable; },
+    setPromiseRejectionTrackingHook: (enable: typeof track) => {
+      track = enable;
+    },
   };
   g.internalBytecodeResult = {};
   for (const file of ['Promise.js', 'AsyncFn.js']) (0, eval)(readFileSync(join(LAB, 'phone/hermes', file), 'utf8'));
@@ -62,7 +64,11 @@ function installHermes(): void {
       return spawn(run, this, args);
     };
   // A released app says nothing about these; phone.log does.
-  track?.({ allRejections: true, onUnhandled: (_id: number, error: unknown) => console.error('Unhandled:', error), onHandled: () => undefined });
+  track?.({
+    allRejections: true,
+    onUnhandled: (_id: number, error: unknown) => console.error('Unhandled:', error),
+    onHandled: () => undefined,
+  });
 }
 
 // ---------------------------------------------------------------- timers (JavaTimerManager.kt, TimerManager.cpp)
@@ -97,7 +103,9 @@ function drawFrame(at: number): void {
   nextFrame = undefined;
   if (!inFront) return;
   const now = Math.floor(at);
-  const due = [...timers].filter(([, timer]) => timer.due < now).sort(([a, one], [b, other]) => one.due - other.due || a - b);
+  const due = [...timers]
+    .filter(([, timer]) => timer.due < now)
+    .sort(([a, one], [b, other]) => one.due - other.due || a - b);
   for (const [id, timer] of due) {
     if (timer.every === undefined) timers.delete(id);
     else timer.due = now + timer.every;
@@ -136,10 +144,13 @@ export function timersRun(run: boolean): void {
 }
 
 function installTimers(): void {
-  g.setTimeout = (run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => addTimer(() => run(...args), ms, false);
-  g.setInterval = (run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => addTimer(() => run(...args), ms, true);
+  g.setTimeout = (run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
+    addTimer(() => run(...args), ms, false);
+  g.setInterval = (run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
+    addTimer(() => run(...args), ms, true);
   g.requestAnimationFrame = (run: (now: number) => void) => addTimer(() => run(performance.now()), 0, false);
-  g.requestIdleCallback = (run: (left: object) => void) => addTimer(() => run({ didTimeout: false, timeRemaining: () => 10 }), 0, false);
+  g.requestIdleCallback = (run: (left: object) => void) =>
+    addTimer(() => run({ didTimeout: false, timeRemaining: () => 10 }), 0, false);
   g.clearTimeout = g.clearInterval = g.cancelAnimationFrame = g.cancelIdleCallback = clearTimer;
 }
 

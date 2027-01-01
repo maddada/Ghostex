@@ -3,10 +3,23 @@ import { constants, existsSync, openSync, readSync, writeSync } from 'node:fs';
 
 import { task } from './environment';
 
-type Line = { id?: number; ok?: unknown; error?: string; code?: string; event?: string; body?: unknown; functions?: { name: string; async: boolean }[] };
+type Line = {
+  id?: number;
+  ok?: unknown;
+  error?: string;
+  code?: string;
+  event?: string;
+  body?: unknown;
+  functions?: { name: string; async: boolean }[];
+};
 type Listener = (body: any) => void;
 
-const settings = JSON.parse(process.env.NETLAB_NATIVE!) as { bridge: string; java: string; classPath: string; warmUp?: { config: object; rounds: number } };
+const settings = JSON.parse(process.env.NETLAB_NATIVE!) as {
+  bridge: string;
+  java: string;
+  classPath: string;
+  warmUp?: { config: object; rounds: number };
+};
 const DATA = process.env.NETLAB_DATA!;
 const LOG = process.env.NETLAB_LOG!;
 
@@ -68,8 +81,19 @@ export async function prepareNative(): Promise<number[]> {
   [asks, answers] = pipes.map((path) => openSync(path, constants.O_RDWR)) as [number, number];
   const ready = event('ready');
   jvm = Bun.spawn(
-    [`${settings.java}/bin/java`, '-Xmx384m', '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-Xshare:auto', '-cp', settings.classPath, 'netlab.HostKt', `${DATA}/android`, ...pipes],
-    { stdin: 'pipe', stdout: 'pipe', stderr: Bun.file(`${LOG}.native`) },
+    [
+      `${settings.java}/bin/java`,
+      '-Xmx384m',
+      '-XX:+UseSerialGC',
+      '-XX:TieredStopAtLevel=1',
+      '-Xshare:auto',
+      '-cp',
+      settings.classPath,
+      'netlab.HostKt',
+      `${DATA}/android`,
+      ...pipes,
+    ],
+    { stdin: 'pipe', stdout: 'pipe', stderr: Bun.file(`${LOG}.native`) }
   );
   // Android hands each answer and each event to the script on its own.
   void readLines(jvm.stdout, (line) => task(() => received(line)));
@@ -94,7 +118,8 @@ export async function startNative(): Promise<void> {
 }
 
 export const lab = {
-  network: (change: { name: string; address: string; transport: string; up: boolean }) => write({ lab: 'network', ...change }),
+  network: (change: { name: string; address: string; transport: string; up: boolean }) =>
+    write({ lab: 'network', ...change }),
   slept: (ms: number) => write({ lab: 'slept', ms }),
   /** The app's screen opened or went out of sight; apps before 15.2 do not ask. */
   front: (open: boolean) => write({ lab: 'front', open }),
@@ -104,7 +129,10 @@ export const lab = {
 const DIALS = new Set(['connect', 'startTailcatForward']);
 
 function call(name: string, args: unknown[]): Promise<unknown> {
-  if (DIALS.has(name)) process.stdout.write(`${JSON.stringify({ event: 'dial', at: performance.timeOrigin + performance.now(), call: name })}\n`);
+  if (DIALS.has(name))
+    process.stdout.write(
+      `${JSON.stringify({ event: 'dial', at: performance.timeOrigin + performance.now(), call: name })}\n`
+    );
   const id = nextId++;
   const answer = new Promise((resolve, reject) => waiting.set(id, { resolve, reject }));
   write({ id, call: name, args: args.map((arg) => arg ?? null) });

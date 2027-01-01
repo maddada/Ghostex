@@ -4,7 +4,10 @@ import { loadavg } from 'node:os';
 import { CASES, runCase } from './cases';
 import { Lab, type Setup } from './lab';
 
-if (process.pid !== 1) throw new Error('net-lab: inside.ts stops processes and changes networks; only main.ts starts it, in namespaces of its own.');
+if (process.pid !== 1)
+  throw new Error(
+    'net-lab: inside.ts stops processes and changes networks; only main.ts starts it, in namespaces of its own.'
+  );
 const { setup, cases, runs } = JSON.parse(process.argv[2]!) as { setup: Setup; cases: string[]; runs: number };
 const lab = new Lab(setup);
 const say = (line: object) => process.stdout.write(`${JSON.stringify(line)}\n`);
@@ -21,7 +24,12 @@ try {
         const outcome = await runCase(lab, name);
         say({ case: name, title: CASES[name]!.title, run, took: Date.now() - from, load: loadavg()[0]!, ...outcome });
       } catch (error) {
-        say({ case: name, title: CASES[name]!.title, run, error: error instanceof Error ? error.message : String(error) });
+        say({
+          case: name,
+          title: CASES[name]!.title,
+          run,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
   }

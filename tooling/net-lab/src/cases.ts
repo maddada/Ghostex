@@ -7,7 +7,29 @@ import { SECOND_KEY_DUE, TAILSCALE_FOLLOWS_MS, type Lab, type Route } from './la
 import type { Phone } from './phone';
 
 export type Measures = Record<string, number | null>;
-export type Outcome = { times: Measures; phone: string; roundTrips?: number; tooLarge?: number; replaced?: number; faults?: string[]; notices?: string[]; secondKey?: boolean; sentBytes: number; receivedBytes: number; packets: number; messages: { sent: number; arrived: number; inOrder: boolean; twice: number; returned?: number; both?: number; notSent?: number; notSentArrived?: number } };
+export type Outcome = {
+  times: Measures;
+  phone: string;
+  roundTrips?: number;
+  tooLarge?: number;
+  replaced?: number;
+  faults?: string[];
+  notices?: string[];
+  secondKey?: boolean;
+  sentBytes: number;
+  receivedBytes: number;
+  packets: number;
+  messages: {
+    sent: number;
+    arrived: number;
+    inOrder: boolean;
+    twice: number;
+    returned?: number;
+    both?: number;
+    notSent?: number;
+    notSentArrived?: number;
+  };
+};
 type Case = {
   title: string;
   route: Route;
@@ -26,7 +48,8 @@ async function after(phone: Phone, event: string, from: number, seconds = LIMIT)
 }
 
 /** The app put this text back into the chat box. */
-const wasReturned = (phone: Phone, text: string): boolean => phone.reports.some((one) => one.event === 'returned' && String(one.text).includes(text));
+const wasReturned = (phone: Phone, text: string): boolean =>
+  phone.reports.some((one) => one.event === 'returned' && String(one.text).includes(text));
 
 /** The id Retry goes by while this message says "Not sent" in the chat (gx-chat-core, composer/delivery.rs). */
 function notSent(phone: Phone, text: string): string | undefined {
@@ -62,7 +85,11 @@ async function coldStart(lab: Lab, phone: Phone, sent: string[], { title, answer
   const listSaved = await after(phone, 'list.painted', from);
   phone.tell('open', { chat: lab.chat, marker: answer });
   const { at: tap } = await phone.event('chat.open', 10, from);
-  const [listFresh, chatSaved, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.painted', tap), after(phone, 'chat.live', from)]);
+  const [listFresh, chatSaved, chatFresh] = await Promise.all([
+    after(phone, 'list.fresh', from),
+    after(phone, 'chat.painted', tap),
+    after(phone, 'chat.live', from),
+  ]);
   const sendAccepted = await send(lab, phone, sent);
   return { ...noticed(phone, from), listSaved, listFresh, chatSaved, chatFresh, sendAccepted };
 }
@@ -82,7 +109,8 @@ async function chatOpen(lab: Lab, phone: Phone): Promise<void> {
 /** The Easy Connect tunnel has left the relay for a direct path, some seconds after its start, and the chat's data takes it. */
 async function goneDirect(phone: Phone): Promise<void> {
   for (let tries = 0; !phone.tunnelIsDirect(); tries++) {
-    if (tries === 60) throw new Error(`Easy Connect found no direct path within 30 s; see ${phone.folder}/phone.bridge`);
+    if (tries === 60)
+      throw new Error(`Easy Connect found no direct path within 30 s; see ${phone.folder}/phone.bridge`);
     await Bun.sleep(500);
   }
   await Bun.sleep(1500);
@@ -113,13 +141,21 @@ const away = (ms: number, dead: boolean, route: Route): Case => ({
     const told = Date.now();
     phone.tell('active');
     const { at: from } = await phone.event('app.resume', 10, told);
-    const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
+    const [listFresh, chatFresh] = await Promise.all([
+      after(phone, 'list.fresh', from),
+      after(phone, 'chat.live', from),
+    ]);
     return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await send(lab, phone, sent) };
   },
 });
 
 /** A computer that is there and must not be used: the person learns why, and from then on the app leaves it alone. */
-const turnedAway = (title: string, route: Route, reason: string, change: (lab: Lab) => Promise<() => Promise<void>>): Case => ({
+const turnedAway = (
+  title: string,
+  route: Route,
+  reason: string,
+  change: (lab: Lab) => Promise<() => Promise<void>>
+): Case => ({
   title,
   route,
   async run(lab, phone) {
@@ -131,10 +167,19 @@ const turnedAway = (title: string, route: Route, reason: string, change: (lab: L
       const whyShown = await after(phone, `problem:${reason}`, from, 30);
       const known = Date.now();
       await Bun.sleep(20_000);
-      const [dials, connected] = ['dial', 'connected'].map((name) => phone.reports.filter(({ event, at }) => event === name && at > known).length);
-      if (dials! > 0) phone.faults.push(`called the computer ${dials} more times within 20 s ${whyShown === null ? 'without ever saying why it fails' : 'after it had said why'}`);
+      const [dials, connected] = ['dial', 'connected'].map(
+        (name) => phone.reports.filter(({ event, at }) => event === name && at > known).length
+      );
+      if (dials! > 0)
+        phone.faults.push(
+          `called the computer ${dials} more times within 20 s ${whyShown === null ? 'without ever saying why it fails' : 'after it had said why'}`
+        );
       if (connected! > 0) phone.faults.push('connected all the same');
-      const said = [...new Set(phone.reports.filter(({ event }) => event.startsWith('problem:')).map(({ event }) => event.slice(8)))];
+      const said = [
+        ...new Set(
+          phone.reports.filter(({ event }) => event.startsWith('problem:')).map(({ event }) => event.slice(8))
+        ),
+      ];
       if (said.join() !== reason) phone.faults.push(`gave as reason: ${said.join(', ') || 'nothing'}`);
       return { listSaved, whyShown };
     } finally {
@@ -144,7 +189,12 @@ const turnedAway = (title: string, route: Route, reason: string, change: (lab: L
 });
 
 /** Connected with one chat open; then a tap on the other, which this phone never showed before. */
-const otherChat = (title: string, spoil: (lab: Lab, phone: Phone) => unknown, route: Route = 'tailscale', first: (lab: Lab) => void = () => undefined): Case => ({
+const otherChat = (
+  title: string,
+  spoil: (lab: Lab, phone: Phone) => unknown,
+  route: Route = 'tailscale',
+  first: (lab: Lab) => void = () => undefined
+): Case => ({
   title,
   route,
   async run(lab, phone, sent) {
@@ -158,7 +208,10 @@ const otherChat = (title: string, spoil: (lab: Lab, phone: Phone) => unknown, ro
     const told = Date.now();
     phone.tell('open', { chat: other, marker: answer });
     const { at: tap } = await phone.event('chat.open', 10, told);
-    const [chatSaved, chatFresh] = await Promise.all([after(phone, 'chat.painted', tap), after(phone, 'chat.live', tap)]);
+    const [chatSaved, chatFresh] = await Promise.all([
+      after(phone, 'chat.painted', tap),
+      after(phone, 'chat.live', tap),
+    ]);
     const sendAccepted = await send(lab, phone, sent);
     return { ...noticed(phone, tap), chatSaved, chatFresh, sendAccepted };
   },
@@ -184,7 +237,12 @@ const startWith = (title: string, route: Route, spoil: (lab: Lab, phone: Phone) 
 });
 
 /** A chat is open, something breaks and comes back; `spoil` answers with the moment it was all right again. */
-const breakWith = (title: string, route: Route, spoil: (lab: Lab, phone: Phone, sent: string[]) => Promise<number>, openForMs = 0): Case => ({
+const breakWith = (
+  title: string,
+  route: Route,
+  spoil: (lab: Lab, phone: Phone, sent: string[]) => Promise<number>,
+  openForMs = 0
+): Case => ({
   title,
   route,
   async run(lab, phone, sent) {
@@ -195,7 +253,10 @@ const breakWith = (title: string, route: Route, spoil: (lab: Lab, phone: Phone, 
     const from = await spoil(lab, phone, sent);
     const drop = noticed(phone, broken);
     phone.tell('watch', lab.change());
-    const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
+    const [listFresh, chatFresh] = await Promise.all([
+      after(phone, 'list.fresh', from),
+      after(phone, 'chat.live', from),
+    ]);
     return { ...drop, listFresh, chatFresh, sendAccepted: await send(lab, phone, sent) };
   },
 });
@@ -207,17 +268,24 @@ const breakWith = (title: string, route: Route, spoil: (lab: Lab, phone: Phone, 
  */
 const airplane = (lengths: number[], route: Route, newAddress: boolean): Case => {
   const seconds = lengths.map((ms) => ms / 1000);
-  const long = lengths.length === 1 ? `${seconds[0]} s` : `${seconds[0]} to ${seconds.at(-1)} s (another length each run)`;
-  const connection = newAddress ? 'the phone comes back with another address, so the old connection stays dead' : 'the old connection carries again';
+  const long =
+    lengths.length === 1 ? `${seconds[0]} s` : `${seconds[0]} to ${seconds.at(-1)} s (another length each run)`;
+  const connection = newAddress
+    ? 'the phone comes back with another address, so the old connection stays dead'
+    : 'the old connection carries again';
   const taken = new WeakMap<Lab, number>();
-  return breakWith(`Airplane mode for ${long} with a chat open, ${connection}${route === 'addressOnly' ? '; without Easy Connect' : ''}`, route, async (lab, phone) => {
-    const run = taken.get(lab) ?? 0;
-    taken.set(lab, run + 1);
-    if (newAddress) lab.killConnections();
-    lab.noNetwork(phone, true, route === 'tailscale');
-    await Bun.sleep(lengths[run % lengths.length]!);
-    return lab.noNetwork(phone, false, false);
-  });
+  return breakWith(
+    `Airplane mode for ${long} with a chat open, ${connection}${route === 'addressOnly' ? '; without Easy Connect' : ''}`,
+    route,
+    async (lab, phone) => {
+      const run = taken.get(lab) ?? 0;
+      taken.set(lab, run + 1);
+      if (newAddress) lab.killConnections();
+      lab.noNetwork(phone, true, route === 'tailscale');
+      await Bun.sleep(lengths[run % lengths.length]!);
+      return lab.noNetwork(phone, false, false);
+    }
+  );
 };
 // Not whole seconds: the app's own checks come in whole and half ones, and would always be met at the same point.
 const SHORT = [3000, 4100, 5200, 6300, 7400];
@@ -305,7 +373,8 @@ function sendBlind(lab: Lab, phone: Phone, sent: string[]): void {
 
 /** The rows of a queued message, as the phone shows them now. */
 const queueRows = (phone: Phone, text: string): string[] =>
-  (phone.reports.findLast((one) => one.event === 'queue.rows' && one.text === text)?.rows as string[] | undefined) ?? [];
+  (phone.reports.findLast((one) => one.event === 'queue.rows' && one.text === text)?.rows as string[] | undefined) ??
+  [];
 
 const SAFE = 'paused on the computer';
 
@@ -313,7 +382,10 @@ const SAFE = 'paused on the computer';
  * A message is queued behind the agent's turn and paused, and the network goes away around that; `during` answers when it was
  * back. The agent then ends its turn: it must not get the message before Resume, and exactly once after it.
  */
-const pausedMessage = (title: string, during: (lab: Lab, phone: Phone, text: string) => Promise<number | { back: number; phone: Phone }>): Case => ({
+const pausedMessage = (
+  title: string,
+  during: (lab: Lab, phone: Phone, text: string) => Promise<number | { back: number; phone: Phone }>
+): Case => ({
   title,
   route: 'tailscale',
   async run(lab, first, sent) {
@@ -331,19 +403,26 @@ const pausedMessage = (title: string, during: (lab: Lab, phone: Phone, text: str
       if (id !== undefined && id !== retried) phone.tell('retry', { promptId: (retried = id) });
       await Bun.sleep(100);
     }
-    const pausedThere = safe() ? phone.reports.findLast((one) => one.event === 'queue.rows' && one.text === text)!.at - back : null;
+    const pausedThere = safe()
+      ? phone.reports.findLast((one) => one.event === 'queue.rows' && one.text === text)!.at - back
+      : null;
     lab.computer.agentWorks(false);
     // With its turn over, the computer sends the agent what waits in the queue.
     await Bun.sleep(8000);
     sent.push(text);
-    if (!first.reports.some((one) => one.event === 'pause.tap')) throw new Error('the row never had a Pause button to tap');
+    if (!first.reports.some((one) => one.event === 'pause.tap'))
+      throw new Error('the row never had a Pause button to tap');
     if (came()) phone.faults.push('the agent got the message although it was paused');
     const rows = queueRows(phone, text);
-    if (!came() && rows.join() !== SAFE) phone.faults.push(`in the queue it stands as: ${rows.join(', ') || 'nothing'}`);
+    if (!came() && rows.join() !== SAFE)
+      phone.faults.push(`in the queue it stands as: ${rows.join(', ') || 'nothing'}`);
     if (came() || rows.length === 0) return { pausedThere, sendAccepted: null };
     const tap = Date.now();
     phone.tell('pause', { text, paused: false });
-    return { pausedThere: pausedThere === null ? null : Math.max(0, pausedThere), sendAccepted: await after(phone, `inChat:${text}`, tap) };
+    return {
+      pausedThere: pausedThere === null ? null : Math.max(0, pausedThere),
+      sendAccepted: await after(phone, `inChat:${text}`, tap),
+    };
   },
 });
 
@@ -417,7 +496,8 @@ const slowFile = (title: string, move: (lab: Lab, phone: Phone) => Promise<Measu
 const FILE_LIMIT = 300;
 
 /** So many bytes that don't get smaller on the way, with the head of a PNG. */
-const photo = (bytes: number): Buffer => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), randomBytes(bytes - 8)]);
+const photo = (bytes: number): Buffer =>
+  Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), randomBytes(bytes - 8)]);
 
 const pictureDown = async (lab: Lab, phone: Phone): Promise<Measures> => {
   const bytes = 3_000_000;
@@ -440,7 +520,8 @@ const pictureUp = async (lab: Lab, phone: Phone): Promise<Measures> => {
   if (uploadDone !== null) {
     const { path } = phone.reports.findLast(({ event }) => event === 'upload') as unknown as { path: string };
     const there = lab.computer.do(['sha256sum', path]).split(' ')[0];
-    if (there !== createHash('sha256').update(bytes).digest('hex')) throw new Error(`The file that arrived in ${path} is not the one that was sent`);
+    if (there !== createHash('sha256').update(bytes).digest('hex'))
+      throw new Error(`The file that arrived in ${path} is not the one that was sent`);
   }
   return { uploadDone };
 };
@@ -452,15 +533,19 @@ const slowWay = (lab: Lab) => lab.network.cable('wifi', { delay: 137, mbit: 0.4 
  * 18r and 18q wait for what the app says, so two versions start again at different moments there; here both start at the same one.
  */
 const silentFor = (seconds: number): Case =>
-  breakWith(`No answer gets through for ${seconds} s with a chat open and a message on its way, and the phone hears nothing of it`, 'tailscale', async (lab, phone, sent) => {
-    const from = Date.now();
-    sendBlind(lab, phone, sent);
-    await phone.event('message.leaves', 30, from);
-    lab.answersLost(true);
-    await Bun.sleep(seconds * 1000);
-    lab.answersLost(false);
-    return Date.now();
-  });
+  breakWith(
+    `No answer gets through for ${seconds} s with a chat open and a message on its way, and the phone hears nothing of it`,
+    'tailscale',
+    async (lab, phone, sent) => {
+      const from = Date.now();
+      sendBlind(lab, phone, sent);
+      await phone.event('message.leaves', 30, from);
+      lab.answersLost(true);
+      await Bun.sleep(seconds * 1000);
+      lab.answersLost(false);
+      return Date.now();
+    }
+  );
 
 /**
  * The message reaches the agent and only its answer is lost. `then` is what the person does once the network is back.
@@ -476,7 +561,8 @@ const lostAnswer = (title: string, then: (phone: Phone, text: string) => Promise
     await phone.event('message.leaves', 30, from);
     lab.answersLost(true);
     const text = sent[0]!;
-    for (let waited = 0; waited < 90 && notSent(phone, text) === undefined && !wasReturned(phone, text); waited++) await Bun.sleep(1000);
+    for (let waited = 0; waited < 90 && notSent(phone, text) === undefined && !wasReturned(phone, text); waited++)
+      await Bun.sleep(1000);
     const back = Date.now();
     lab.answersLost(false);
     await then(phone, text);
@@ -496,23 +582,51 @@ function udpLimit(lab: Lab): void {
 
 const cases: Record<string, Case> = {
   '1': { title: 'Cold start, good Wi-Fi, over Tailscale', route: 'tailscale', run: coldStart },
-  '1h': { title: 'Cold start, good Wi-Fi, a computer known by its address only, without Easy Connect', route: 'addressOnly', run: coldStart },
+  '1h': {
+    title: 'Cold start, good Wi-Fi, a computer known by its address only, without Easy Connect',
+    route: 'addressOnly',
+    run: coldStart,
+  },
   '1w': andStays({ title: 'Cold start, good Wi-Fi, over Tailscale', route: 'tailscale', run: coldStart }),
   '2': { title: 'Cold start over Easy Connect', route: 'easyConnect', run: coldStart },
   '2o': { title: 'Cold start, a computer paired through Easy Connect only', route: 'easyConnectOnly', run: coldStart },
-  '2k': { title: 'Cold start, a computer paired through Easy Connect only, without a key of its own, after the keep-alive was changed', route: 'easyConnectOnly', kept: sharedKeyAndOtherKeepAlive, run: coldStart },
-  '23a': turnedAway('Cold start, the computer shows another host key than before, without Easy Connect', 'addressOnly', 'hostKeyChanged', (lab) => lab.computer.changeHostKey()),
-  '23b': turnedAway('Cold start, the computer shows another host key than before, on both ways to it', 'tailscale', 'hostKeyChanged', (lab) => lab.computer.changeHostKey()),
-  '23c': turnedAway('Cold start, the computer no longer takes the phone’s SSH key, without Easy Connect', 'addressOnly', 'authFailed', (lab) => lab.computer.refuseKeys()),
-  '22a': pausedMessage('A message queued and paused at once, both on their way when the network goes for 20 s', async (lab, phone, text) => {
-    // The computer gets both, and the phone does not hear of it.
-    lab.answersLost(true);
-    const from = Date.now();
-    phone.tell('queue', { text, pause: true });
-    await phone.event('queue', 15, from);
-    await Bun.sleep(1000);
-    return noNetworkFor(lab, phone, 20_000);
-  }),
+  '2k': {
+    title:
+      'Cold start, a computer paired through Easy Connect only, without a key of its own, after the keep-alive was changed',
+    route: 'easyConnectOnly',
+    kept: sharedKeyAndOtherKeepAlive,
+    run: coldStart,
+  },
+  '23a': turnedAway(
+    'Cold start, the computer shows another host key than before, without Easy Connect',
+    'addressOnly',
+    'hostKeyChanged',
+    (lab) => lab.computer.changeHostKey()
+  ),
+  '23b': turnedAway(
+    'Cold start, the computer shows another host key than before, on both ways to it',
+    'tailscale',
+    'hostKeyChanged',
+    (lab) => lab.computer.changeHostKey()
+  ),
+  '23c': turnedAway(
+    'Cold start, the computer no longer takes the phone’s SSH key, without Easy Connect',
+    'addressOnly',
+    'authFailed',
+    (lab) => lab.computer.refuseKeys()
+  ),
+  '22a': pausedMessage(
+    'A message queued and paused at once, both on their way when the network goes for 20 s',
+    async (lab, phone, text) => {
+      // The computer gets both, and the phone does not hear of it.
+      lab.answersLost(true);
+      const from = Date.now();
+      phone.tell('queue', { text, pause: true });
+      await phone.event('queue', 15, from);
+      await Bun.sleep(1000);
+      return noNetworkFor(lab, phone, 20_000);
+    }
+  ),
   '22b': pausedMessage('A message queued, then no network for 20 s, and paused meanwhile', async (lab, phone, text) => {
     lab.answersLost(true);
     const from = Date.now();
@@ -524,24 +638,35 @@ const cases: Record<string, Case> = {
     phone.tell('pause', { text, paused: true });
     return back;
   }),
-  '22c': pausedMessage('A message queued and paused without a network, until it says "Not sent"; then Retry', async (lab, phone, text) => {
-    await queuedWithoutNetwork(lab, phone, text);
-    return lab.wifi(phone, true);
-  }),
-  '22d': pausedMessage('The same, but the app is closed at "Not sent" and opened again, with the network back, before Retry', async (lab, phone, text) => {
-    await queuedWithoutNetwork(lab, phone, text);
-    const next = await lab.reopened(phone, 'tailscale');
-    next.tell('start');
-    await next.event('list.painted', 30);
-    next.tell('open', { chat: lab.chat });
-    const { at: back } = await next.event('connected', 60);
-    next.tell('follow', { text });
-    return { back, phone: next };
-  }),
-  '3': startWith('Cold start, Tailscale on but the computer silent there, Easy Connect works', 'tailscale', (lab) => lab.tailscaleSilent()),
+  '22c': pausedMessage(
+    'A message queued and paused without a network, until it says "Not sent"; then Retry',
+    async (lab, phone, text) => {
+      await queuedWithoutNetwork(lab, phone, text);
+      return lab.wifi(phone, true);
+    }
+  ),
+  '22d': pausedMessage(
+    'The same, but the app is closed at "Not sent" and opened again, with the network back, before Retry',
+    async (lab, phone, text) => {
+      await queuedWithoutNetwork(lab, phone, text);
+      const next = await lab.reopened(phone, 'tailscale');
+      next.tell('start');
+      await next.event('list.painted', 30);
+      next.tell('open', { chat: lab.chat });
+      const { at: back } = await next.event('connected', 60);
+      next.tell('follow', { text });
+      return { back, phone: next };
+    }
+  ),
+  '3': startWith('Cold start, Tailscale on but the computer silent there, Easy Connect works', 'tailscale', (lab) =>
+    lab.tailscaleSilent()
+  ),
   '4a': away(10_000, true, 'tailscale'),
   '4b': away(10_000, false, 'tailscale'),
-  '4h': { ...away(10_000, true, 'addressOnly'), title: 'Back in front after 10 s, old connection silently dead, without Easy Connect' },
+  '4h': {
+    ...away(10_000, true, 'addressOnly'),
+    title: 'Back in front after 10 s, old connection silently dead, without Easy Connect',
+  },
   '4c': away(300_000, true, 'tailscale'),
   '4d': away(300_000, false, 'tailscale'),
   '4e': away(3_600_000, true, 'tailscale'),
@@ -560,7 +685,11 @@ const cases: Record<string, Case> = {
       phone.tell('active');
       phone.tell('open', { chat: lab.chat, marker: answer });
       const { at: from } = await phone.event('chat.open', 10, told);
-      const [listFresh, chatSaved, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.painted', from), after(phone, 'chat.live', from)]);
+      const [listFresh, chatSaved, chatFresh] = await Promise.all([
+        after(phone, 'list.fresh', from),
+        after(phone, 'chat.painted', from),
+        after(phone, 'chat.live', from),
+      ]);
       return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, sendAccepted: await send(lab, phone, sent) };
     },
   },
@@ -570,7 +699,8 @@ const cases: Record<string, Case> = {
     run: moveToCellular,
   },
   '5y': {
-    title: 'Wi-Fi to mobile data with a chat open; the old connection ends for good to see at the moment the new one takes its place',
+    title:
+      'Wi-Fi to mobile data with a chat open; the old connection ends for good to see at the moment the new one takes its place',
     route: 'tailscale',
     async run(lab, phone, sent) {
       await chatOpen(lab, phone);
@@ -586,14 +716,24 @@ const cases: Record<string, Case> = {
       if ((await phone.nativeSays('transport up for', from, 30)) === null) throw new Error('no new connection came up');
       lab.breakOff(old);
       const sendAccepted = send(lab, phone, sent);
-      const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
+      const [listFresh, chatFresh] = await Promise.all([
+        after(phone, 'list.fresh', from),
+        after(phone, 'chat.live', from),
+      ]);
       const asked = await phone.maybe('native.asked', 60, from);
       if (asked === null) phone.faults.push('the native side never answered again');
-      return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await sendAccepted, nativeAnswer: asked?.slowest ?? null };
+      return {
+        ...noticed(phone, from),
+        listFresh,
+        chatFresh,
+        sendAccepted: await sendAccepted,
+        nativeAnswer: asked?.slowest ?? null,
+      };
     },
   },
   '5z': {
-    title: 'The chat\'s connection silently dead, the app gives up its forward, 1 s later Wi-Fi to mobile data; the native side must go on answering; without Easy Connect',
+    title:
+      "The chat's connection silently dead, the app gives up its forward, 1 s later Wi-Fi to mobile data; the native side must go on answering; without Easy Connect",
     // The only way in: over a tunnel the chat would not go through the forward, and no second way can win.
     route: 'addressOnly',
     async run(lab, phone, sent) {
@@ -612,17 +752,37 @@ const cases: Record<string, Case> = {
       await Bun.sleep(1000);
       lab.toCellular(phone);
       const sendAccepted = send(lab, phone, sent);
-      const [listFresh, chatFresh, forwardStopped] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from), after(phone, 'forward.stopped', from)]);
+      const [listFresh, chatFresh, forwardStopped] = await Promise.all([
+        after(phone, 'list.fresh', from),
+        after(phone, 'chat.live', from),
+        after(phone, 'forward.stopped', from),
+      ]);
       // Up to 30 s for each open channel.
       const { slowest } = await phone.event('native.asked', 240, from);
       if (slowest > 1000) phone.faults.push(`the native side answered nothing for ${(slowest / 1000).toFixed(1)} s`);
-      return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await sendAccepted, nativeAnswer: slowest, forwardStopped };
+      return {
+        ...noticed(phone, from),
+        listFresh,
+        chatFresh,
+        sendAccepted: await sendAccepted,
+        nativeAnswer: slowest,
+        forwardStopped,
+      };
     },
   },
-  '5e': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect, still on the relay', route: 'easyConnect', run: moveToCellular },
-  '5d': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect with a direct path', route: 'easyConnect', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, true) },
+  '5e': {
+    title: 'Wi-Fi to mobile data with a chat open, over Easy Connect, still on the relay',
+    route: 'easyConnect',
+    run: moveToCellular,
+  },
+  '5d': {
+    title: 'Wi-Fi to mobile data with a chat open, over Easy Connect with a direct path',
+    route: 'easyConnect',
+    run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, true),
+  },
   '5en': {
-    title: 'Wi-Fi to mobile data with a chat open over Easy Connect, still on the relay; the first time after the update, without a second key',
+    title:
+      'Wi-Fi to mobile data with a chat open over Easy Connect, still on the relay; the first time after the update, without a second key',
     route: 'easyConnectNew',
     async run(lab, phone, sent) {
       const times = phone.hasSecondKey() ? null : await moveToCellular(lab, phone, sent);
@@ -631,12 +791,14 @@ const cases: Record<string, Case> = {
     },
   },
   '5el': {
-    title: 'Wi-Fi to mobile data with a chat open over Easy Connect, still on the relay; mobile data was off and is up 1.5 s after Wi-Fi is lost',
+    title:
+      'Wi-Fi to mobile data with a chat open over Easy Connect, still on the relay; mobile data was off and is up 1.5 s after Wi-Fi is lost',
     route: 'easyConnect',
     run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, false, 1500),
   },
   '5k': {
-    title: 'A chat in use over Easy Connect for its first 30 s after the update, when the second key is due; the slowest of its messages',
+    title:
+      'A chat in use over Easy Connect for its first 30 s after the update, when the second key is due; the slowest of its messages',
     route: 'easyConnectNew',
     async run(lab, phone, sent) {
       await chatOpen(lab, phone);
@@ -644,7 +806,8 @@ const cases: Record<string, Case> = {
     },
   },
   '5kb': {
-    title: 'Back in front after 10 s over Easy Connect, the first time after the update; the second key is registered meanwhile',
+    title:
+      'Back in front after 10 s over Easy Connect, the first time after the update; the second key is registered meanwhile',
     route: 'easyConnectNew',
     async run(lab, phone, sent) {
       await chatOpen(lab, phone);
@@ -660,12 +823,16 @@ const cases: Record<string, Case> = {
       const told = Date.now();
       phone.tell('active');
       const { at: from } = await phone.event('app.resume', 10, told);
-      const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
+      const [listFresh, chatFresh] = await Promise.all([
+        after(phone, 'list.fresh', from),
+        after(phone, 'chat.live', from),
+      ]);
       return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await send(lab, phone, sent) };
     },
   },
   '5km': {
-    title: 'A message sent over Easy Connect just before the person leaves the app, when the second key is due; back after 10 s',
+    title:
+      'A message sent over Easy Connect just before the person leaves the app, when the second key is due; back after 10 s',
     route: 'easyConnectNew',
     async run(lab, phone, sent) {
       await chatOpen(lab, phone);
@@ -683,7 +850,8 @@ const cases: Record<string, Case> = {
     },
   },
   '5kx': {
-    title: 'The computer no longer takes the second key: Wi-Fi to mobile data, the app left for 10 s, and a minute later back to Wi-Fi with a chat open, over Easy Connect',
+    title:
+      'The computer no longer takes the second key: Wi-Fi to mobile data, the app left for 10 s, and a minute later back to Wi-Fi with a chat open, over Easy Connect',
     route: 'easyConnect',
     async run(lab, phone, sent) {
       if (!phone.hasSecondKey()) throw new Error('this phone has no second key to lose');
@@ -693,7 +861,8 @@ const cases: Record<string, Case> = {
       lab.toCellular(phone);
       const change = lab.change();
       phone.tell('watch', change);
-      if ((await after(phone, 'chat.live', first)) === null) throw new Error('no chat after the first change of network');
+      if ((await after(phone, 'chat.live', first)) === null)
+        throw new Error('no chat after the first change of network');
       await Bun.sleep(Math.max(0, first + 35_000 - Date.now()));
       await sleep(lab, phone, 10_000, false);
       phone.tell('active');
@@ -702,9 +871,18 @@ const cases: Record<string, Case> = {
       const { title, answer } = lab.change();
       phone.tell('watch', { title, answer });
       const sendAccepted = send(lab, phone, sent);
-      const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
+      const [listFresh, chatFresh] = await Promise.all([
+        after(phone, 'list.fresh', from),
+        after(phone, 'chat.live', from),
+      ]);
       const at = phone.logged("no longer takes this phone's second key", first);
-      return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await sendAccepted, keyRefused: at === null ? null : at - first };
+      return {
+        ...noticed(phone, from),
+        listFresh,
+        chatFresh,
+        sendAccepted: await sendAccepted,
+        keyRefused: at === null ? null : at - first,
+      };
     },
   },
   '5k2': {
@@ -731,18 +909,39 @@ const cases: Record<string, Case> = {
     },
   },
   '5em': {
-    title: 'Wi-Fi to mobile data with a chat open over Easy Connect, still on the relay; three more computers over Tailscale',
+    title:
+      'Wi-Fi to mobile data with a chat open over Easy Connect, still on the relay; three more computers over Tailscale',
     route: 'fourComputers',
     run(lab, phone, sent) {
       lab.tailscaleSilent();
       return moveToCellular(lab, phone, sent);
     },
   },
-  '5m': { title: 'Wi-Fi to mobile data with a chat open, four computers on the phone', route: 'fourComputers', run: moveToCellular },
-  '5o': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only, still on the relay', route: 'easyConnectOnly', run: moveToCellular },
-  '5od': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only, with a direct path', route: 'easyConnectOnly', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, true) },
-  '5h': { title: 'Wi-Fi to mobile data with a chat open, over Tailscale, without Easy Connect', route: 'addressOnly', run: moveToCellular },
-  '5s': { title: 'Wi-Fi to mobile data with a chat open, over Tailscale, which follows after 2 s', route: 'tailscale', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, 2 * TAILSCALE_FOLLOWS_MS) },
+  '5m': {
+    title: 'Wi-Fi to mobile data with a chat open, four computers on the phone',
+    route: 'fourComputers',
+    run: moveToCellular,
+  },
+  '5o': {
+    title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only, still on the relay',
+    route: 'easyConnectOnly',
+    run: moveToCellular,
+  },
+  '5od': {
+    title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only, with a direct path',
+    route: 'easyConnectOnly',
+    run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, true),
+  },
+  '5h': {
+    title: 'Wi-Fi to mobile data with a chat open, over Tailscale, without Easy Connect',
+    route: 'addressOnly',
+    run: moveToCellular,
+  },
+  '5s': {
+    title: 'Wi-Fi to mobile data with a chat open, over Tailscale, which follows after 2 s',
+    route: 'tailscale',
+    run: (lab, phone, sent) => moveToCellular(lab, phone, sent, 2 * TAILSCALE_FOLLOWS_MS),
+  },
   '5f800': followsAfter(800),
   '5f1200': followsAfter(1200),
   '5f1500': followsAfter(1500),
@@ -776,18 +975,47 @@ const cases: Record<string, Case> = {
     await Bun.sleep(15_000);
     return lab.wifi(phone, true);
   }),
-  '7': startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) => lab.network.cable('home', { delay: 140.5, mbit: 100 })),
-  '7w': andStays(startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) => lab.network.cable('home', { delay: 140.5, mbit: 100 }))),
-  '7e': startWith('Cold start, 300 ms round trip, over Easy Connect', 'easyConnect', (lab) => lab.network.cable('home', { delay: 140.5, mbit: 100 })),
-  '7o': startWith('Cold start, 300 ms round trip, paired through Easy Connect only', 'easyConnectOnly', (lab) => lab.network.cable('home', { delay: 140.5, mbit: 100 })),
-  '8a': startWith('Cold start, 3% loss each way, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 3 })),
-  '8b': startWith('Cold start, 10% loss each way, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })),
-  '8w': andStays(startWith('Cold start, 10% loss each way, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 }))),
-  '8e': startWith('Cold start, 10% loss each way, over Easy Connect', 'easyConnect', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })),
-  '9': startWith('Cold start, 400 kbit/s, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 25, mbit: 0.4 })),
-  '9o': otherChat('Another long chat opened at 400 kbit/s; the connection must hold', (lab) => lab.network.cable('wifi', { delay: 25, mbit: 0.4 })),
-  '9t': startWith('Cold start, Tailscale alone at 100 kbit/s, Easy Connect fast', 'tailscale', (lab) => lab.slowTailscale(0.1)),
-  '9p': slowFile('A 3 MB picture loads in the open chat at 400 kbit/s and 300 ms, the list read beside it', pictureDown),
+  '7': startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) =>
+    lab.network.cable('home', { delay: 140.5, mbit: 100 })
+  ),
+  '7w': andStays(
+    startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) =>
+      lab.network.cable('home', { delay: 140.5, mbit: 100 })
+    )
+  ),
+  '7e': startWith('Cold start, 300 ms round trip, over Easy Connect', 'easyConnect', (lab) =>
+    lab.network.cable('home', { delay: 140.5, mbit: 100 })
+  ),
+  '7o': startWith('Cold start, 300 ms round trip, paired through Easy Connect only', 'easyConnectOnly', (lab) =>
+    lab.network.cable('home', { delay: 140.5, mbit: 100 })
+  ),
+  '8a': startWith('Cold start, 3% loss each way, over Tailscale', 'tailscale', (lab) =>
+    lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 3 })
+  ),
+  '8b': startWith('Cold start, 10% loss each way, over Tailscale', 'tailscale', (lab) =>
+    lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })
+  ),
+  '8w': andStays(
+    startWith('Cold start, 10% loss each way, over Tailscale', 'tailscale', (lab) =>
+      lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })
+    )
+  ),
+  '8e': startWith('Cold start, 10% loss each way, over Easy Connect', 'easyConnect', (lab) =>
+    lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })
+  ),
+  '9': startWith('Cold start, 400 kbit/s, over Tailscale', 'tailscale', (lab) =>
+    lab.network.cable('wifi', { delay: 25, mbit: 0.4 })
+  ),
+  '9o': otherChat('Another long chat opened at 400 kbit/s; the connection must hold', (lab) =>
+    lab.network.cable('wifi', { delay: 25, mbit: 0.4 })
+  ),
+  '9t': startWith('Cold start, Tailscale alone at 100 kbit/s, Easy Connect fast', 'tailscale', (lab) =>
+    lab.slowTailscale(0.1)
+  ),
+  '9p': slowFile(
+    'A 3 MB picture loads in the open chat at 400 kbit/s and 300 ms, the list read beside it',
+    pictureDown
+  ),
   '9pm': {
     title: 'A message sent while a 3 MB picture loads in the open chat, at 400 kbit/s and 300 ms',
     route: 'tailscale',
@@ -801,15 +1029,25 @@ const cases: Record<string, Case> = {
       return { sendAccepted, ...(await picture), ...noticed(phone, from) };
     },
   },
-  '9u': slowFile('A 1 MB picture goes up at 400 kbit/s and 300 ms, in pieces to a Linux computer, the list read beside it', pictureUp),
-  '9um': slowFile('A 1 MB picture goes up at 400 kbit/s and 300 ms, in one go as to a Mac, the list read beside it', async (lab, phone) => {
-    lab.computer.saysMac(true);
-    return pictureUp(lab, phone);
-  }),
+  '9u': slowFile(
+    'A 1 MB picture goes up at 400 kbit/s and 300 ms, in pieces to a Linux computer, the list read beside it',
+    pictureUp
+  ),
+  '9um': slowFile(
+    'A 1 MB picture goes up at 400 kbit/s and 300 ms, in one go as to a Mac, the list read beside it',
+    async (lab, phone) => {
+      lab.computer.saysMac(true);
+      return pictureUp(lab, phone);
+    }
+  ),
   '9l': slowList('The list alone, Tailscale at 100 kbit/s, Easy Connect fast', false, (lab) => lab.slowTailscale(0.1)),
-  '9lt': slowList('A terminal opened while the list loads, Tailscale at 100 kbit/s, Easy Connect fast', true, (lab) => lab.slowTailscale(0.1)),
+  '9lt': slowList('A terminal opened while the list loads, Tailscale at 100 kbit/s, Easy Connect fast', true, (lab) =>
+    lab.slowTailscale(0.1)
+  ),
   '9s': slowList('The list alone, Tailscale at 30 kbit/s, Easy Connect fast', false, (lab) => lab.slowTailscale(0.03)),
-  '9st': slowList('A terminal opened while the list loads, Tailscale at 30 kbit/s, Easy Connect fast', true, (lab) => lab.slowTailscale(0.03)),
+  '9st': slowList('A terminal opened while the list loads, Tailscale at 30 kbit/s, Easy Connect fast', true, (lab) =>
+    lab.slowTailscale(0.03)
+  ),
   '9h': slowList('The list alone, everything at 400 kbit/s and 300 ms', false, slowWay),
   '9ht': slowList('A terminal opened while the list loads, everything at 400 kbit/s and 300 ms', true, slowWay),
   '10': breakWith('Computer off for 15 s, then on again', 'tailscale', async (lab) => {
@@ -828,11 +1066,20 @@ const cases: Record<string, Case> = {
     lab.computer.killHelper();
     return Date.now();
   }),
-  '12': startWith('Cold start over Easy Connect, the preferred relay is down', 'easyConnect', (lab) => lab.network.cable('relay1', { delay: 3, loss: 100 })),
-  '12d': on((lab) => lab.blockUdp(), breakWith("The phone's link to the relay dies silently with a chat open; UDP blocked, so there is no other way", 'easyConnect', async (lab) => {
-    lab.relayLinksDie();
-    return Date.now();
-  })),
+  '12': startWith('Cold start over Easy Connect, the preferred relay is down', 'easyConnect', (lab) =>
+    lab.network.cable('relay1', { delay: 3, loss: 100 })
+  ),
+  '12d': on(
+    (lab) => lab.blockUdp(),
+    breakWith(
+      "The phone's link to the relay dies silently with a chat open; UDP blocked, so there is no other way",
+      'easyConnect',
+      async (lab) => {
+        lab.relayLinksDie();
+        return Date.now();
+      }
+    )
+  ),
   '13': startWith('Cold start over Easy Connect, UDP blocked', 'easyConnect', (lab) => lab.blockUdp()),
   '14': {
     title: 'Cold start with four computers, two of them silent',
@@ -846,10 +1093,15 @@ const cases: Record<string, Case> = {
     },
   },
   '15': startWith('Cold start over Easy Connect, UDP packets above 1280 bytes vanish', 'easyConnect', udpLimit),
-  '15d': otherChat('Another chat opened over Easy Connect with a direct path, where from then on UDP packets above 1280 bytes vanish', async (lab, phone) => {
-    await goneDirect(phone);
-    lab.dropAbove(1280);
-  }, 'easyConnect', (lab) => lab.fitTcp(1280)),
+  '15d': otherChat(
+    'Another chat opened over Easy Connect with a direct path, where from then on UDP packets above 1280 bytes vanish',
+    async (lab, phone) => {
+      await goneDirect(phone);
+      lab.dropAbove(1280);
+    },
+    'easyConnect',
+    (lab) => lab.fitTcp(1280)
+  ),
   '15s': {
     title: 'Cold start over Tailscale, which signs in and from then on loses UDP packets above 1280 bytes',
     route: 'tailscale',
@@ -862,7 +1114,9 @@ const cases: Record<string, Case> = {
     },
   },
   '15t': startWith('Cold start over Tailscale, UDP packets above 1280 bytes vanish', 'tailscale', udpLimit),
-  '15x': startWith('Cold start over Easy Connect, all packets above 1280 bytes vanish, TCP too', 'easyConnect', (lab) => lab.dropAbove(1280)),
+  '15x': startWith('Cold start over Easy Connect, all packets above 1280 bytes vanish, TCP too', 'easyConnect', (lab) =>
+    lab.dropAbove(1280)
+  ),
   '16': otherChat('Another chat opened while connected', () => undefined),
   '17': startWith('Cold start, the computer very busy', 'tailscale', (lab) => lab.computer.busy(true)),
   '18': breakWith('Wi-Fi carries nothing for 5 s, then again, three times', 'tailscale', async (lab, phone, sent) => {
@@ -876,36 +1130,45 @@ const cases: Record<string, Case> = {
     }
     return back;
   }),
-  '18d': breakWith('No network at all for 5 s, then back, three times, each time with another address, so what was connected stays dead', 'tailscale', async (lab, phone, sent) => {
-    let back = 0;
-    for (let round = 0; round < 3; round++) {
-      lab.killConnections(false);
-      lab.noNetwork(phone, true, true);
-      sendBlind(lab, phone, sent);
-      await Bun.sleep(5000);
-      back = lab.noNetwork(phone, false, false);
-      await Bun.sleep(round === 2 ? 0 : 5000);
+  '18d': breakWith(
+    'No network at all for 5 s, then back, three times, each time with another address, so what was connected stays dead',
+    'tailscale',
+    async (lab, phone, sent) => {
+      let back = 0;
+      for (let round = 0; round < 3; round++) {
+        lab.killConnections(false);
+        lab.noNetwork(phone, true, true);
+        sendBlind(lab, phone, sent);
+        await Bun.sleep(5000);
+        back = lab.noNetwork(phone, false, false);
+        await Bun.sleep(round === 2 ? 0 : 5000);
+      }
+      return back;
     }
-    return back;
-  }),
+  ),
   '24a': airplane([3000], 'tailscale', false),
   '24b': airplane([8000], 'tailscale', false),
   '24c': airplane(SHORT, 'tailscale', true),
   '24d': airplane(LONG, 'tailscale', true),
   '24e': airplane(SHORT, 'addressOnly', true),
   '24f': airplane(LONG, 'addressOnly', true),
-  '18r': lostAnswer('The answer to a sent message is lost; Retry where the phone then says "Not sent"', async (phone, text) => {
-    // The person looks, and taps Retry if it still says so.
-    await Bun.sleep(3000);
-    const promptId = notSent(phone, text);
-    if (promptId !== undefined) phone.tell('retry', { promptId });
-  }),
+  '18r': lostAnswer(
+    'The answer to a sent message is lost; Retry where the phone then says "Not sent"',
+    async (phone, text) => {
+      // The person looks, and taps Retry if it still says so.
+      await Bun.sleep(3000);
+      const promptId = notSent(phone, text);
+      if (promptId !== undefined) phone.tell('retry', { promptId });
+    }
+  ),
   '18q': lostAnswer('The answer to a sent message is lost, and nobody touches it afterwards', async () => undefined),
   '18f25': silentFor(25),
   '18f60': silentFor(60),
   '18f100': silentFor(100),
   '19': startWith('Cold start, server alive but its slow work stuck', 'tailscale', (lab) => lab.computer.stuck(true)),
-  '20': startWith("Cold start, the server's database locked by another program", 'tailscale', (lab) => lab.computer.databaseLocked(true)),
+  '20': startWith("Cold start, the server's database locked by another program", 'tailscale', (lab) =>
+    lab.computer.databaseLocked(true)
+  ),
   '21': {
     title: 'The agent writes a line into the open chat, over Tailscale; the median of nine lines',
     route: 'tailscale',
@@ -928,7 +1191,14 @@ const cases: Record<string, Case> = {
   },
 };
 
-async function moveToCellular(lab: Lab, phone: Phone, sent: string[], tailscaleFollowsMs = TAILSCALE_FOLLOWS_MS, direct = false, mobileLaterMs = 0): Promise<Measures> {
+async function moveToCellular(
+  lab: Lab,
+  phone: Phone,
+  sent: string[],
+  tailscaleFollowsMs = TAILSCALE_FOLLOWS_MS,
+  direct = false,
+  mobileLaterMs = 0
+): Promise<Measures> {
   await chatOpen(lab, phone);
   if (direct) await goneDirect(phone);
   const from = Date.now();
@@ -964,12 +1234,16 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
     const tap = phone.reports.findLast(({ event, text }) => event === 'send' && text === sent.at(-1))?.at;
     const there = received.find(({ text }) => text.includes(sent.at(-1)!))?.at;
     if (tap !== undefined) times.messageThere = there === undefined ? null : there - tap;
-    const back = phone.reports.find(({ event, at, text }) => event === 'returned' && tap !== undefined && at >= tap && String(text).includes(sent.at(-1)!))?.at;
+    const back = phone.reports.find(
+      ({ event, at, text }) =>
+        event === 'returned' && tap !== undefined && at >= tap && String(text).includes(sent.at(-1)!)
+    )?.at;
     if (back !== undefined) times.messageBack = back - tap!;
     // The old connection may go on beside the new one, so its end ("drop noticed") does not say when the app began to help itself.
     const broken = phone.brokenAt ?? Infinity;
     const dial = phone.reports.find(({ event, at }) => event === 'dial' && at >= broken)?.at;
-    if (dial !== undefined && phone.reports.some(({ event, at }) => event === 'connected' && at < broken)) times.newDial = dial - broken;
+    if (dial !== undefined && phone.reports.some(({ event, at }) => event === 'connected' && at < broken))
+      times.newDial = dial - broken;
     phone.tell('state');
     const { failures } = await phone.event('state', 10);
     if (failures.length > 0) throw new Error(`The app's screens failed: ${failures[0]}`);
@@ -987,11 +1261,25 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
       faults: phone.faults,
       secondKey: phone.hasSecondKey(),
       notices: phone.reports.filter(({ event }) => event === 'notice').map(({ title }) => String(title)),
-      sentBytes: up - before.sent, receivedBytes: down - before.received, packets: packets - before.packets,
-      messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size, returned: returned.length, both: came(returned), notSent: unsent.length, notSentArrived: came(unsent) },
+      sentBytes: up - before.sent,
+      receivedBytes: down - before.received,
+      packets: packets - before.packets,
+      messages: {
+        sent: sent.length,
+        arrived: new Set(arrived).size,
+        inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!),
+        twice: arrived.length - new Set(arrived).size,
+        returned: returned.length,
+        both: came(returned),
+        notSent: unsent.length,
+        notSentArrived: came(unsent),
+      },
     };
   } catch (error) {
-    if ([phone, phone.next].some((one) => one?.locked())) throw new Error(`the phone's native threads wait for each other for good; ${error instanceof Error ? error.message : String(error)}`);
+    if ([phone, phone.next].some((one) => one?.locked()))
+      throw new Error(
+        `the phone's native threads wait for each other for good; ${error instanceof Error ? error.message : String(error)}`
+      );
     throw error;
   } finally {
     for (const one of captures) one.kill();
