@@ -781,6 +781,9 @@ impl Render for GhostexGpuiApp {
             // A dropdown (menu or popover panel) drawn in the window with Windowless web views on
             // (titlebar/in_window_popup.rs).
             .children(self.render_in_window_titlebar_popup(window, cx))
+            // An extension that opens as a popup. Here and not in the work area header, which Flow
+            // does not have.
+            .children(self.render_titlebar_extension_popup_panel(window, cx))
             // Under the button that opens a page of another computer outside.
             .children(self.render_outside_notice(window, cx))
             // Toasts beside a sidebar row or above the chat's controls (window/toast/placement.rs).
