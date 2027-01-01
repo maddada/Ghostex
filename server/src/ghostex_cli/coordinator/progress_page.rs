@@ -126,7 +126,7 @@ fn progress_page(coordinator: &str, items: &[&Value], now: DateTime<Utc>) -> Opt
             json!({ "checklist": finished.iter().take(FINISHED_SHOWN).map(|(at, item)| json!({
             "text": words(text(item, "title")),
             "is": "done",
-            "note": at.with_timezone(&Local).format("%-I:%M %p").to_string(),
+            "note": crate::clock_text::moment(&at.with_timezone(&Local), "{time}"),
         })).collect::<Vec<_>>() }),
         );
         parts.extend(more(finished.len(), FINISHED_SHOWN));
@@ -157,7 +157,7 @@ fn progress_page(coordinator: &str, items: &[&Value], now: DateTime<Utc>) -> Opt
         "title": format!("{name}: where it stands"),
         "area": "Progress",
         "summary": if summary.is_empty() { "Nothing is being worked on right now.".to_string() } else { format!("{summary}.") },
-        "chips": [now.with_timezone(&Local).format("%-d %B, %-I:%M %p").to_string()],
+        "chips": [crate::clock_text::moment(&now.with_timezone(&Local), "%-d %B, {time}")],
         "parts": parts,
     }))
 }
