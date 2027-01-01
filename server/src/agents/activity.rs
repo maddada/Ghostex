@@ -253,7 +253,8 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             "session": current,
         }));
     }
-    let hook_activity = normalize_agent_hook_event_activity(params);
+    let hook_activity = normalize_agent_hook_event_activity(params)
+        .filter(|_| !super::idle_compaction::start_keeps_unread(&current, params));
     // The agent's own hook, or the hook-free observer posting the same event for it.
     let _identity_source = crate::session_identity_log::identity_write_source(format!(
         "{}:{}",
