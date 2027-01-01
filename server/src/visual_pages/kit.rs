@@ -711,7 +711,7 @@ var OTHER="Other",LEGACY_OTHER="Other / none of these",SKIPPED="skipped",NOTES="
 function isOther(v){return v===OTHER||v===LEGACY_OTHER;}
 var IMAGE_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 8h.01"/><path d="M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"/><path d="m3 16 5-5c.928-.893 2.072-.893 3 0l5 5"/><path d="m14 14 1-1c.928-.893 2.072-.893 3 0l3 3"/></svg>';
 var CLIP_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5"/></svg>';
-var AGENT_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4M9 13v2M15 13v2"/></svg>';
+var AGENT_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h10a3 3 0 0 1 3 3v6a3 3 0 0 1 -3 3h-10a3 3 0 0 1 -3 -3v-6a3 3 0 0 1 3 -3M12 8v-4M2 13v2M22 13v2M9 13v2M15 13v2"/></svg>';
 var REF_VISUAL=(function(){try{return JSON.parse(document.getElementById("gx-ref-visual").textContent);}catch(x){return{boostIcon:""};}})();
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
 /* CDXC:SessionChat 2026-11-04 DECISION: a question's title links what it asks about: a Markdown link to a web address ([#407](https://github.com/o/r/pull/407)) or a bare http(s) address is a link (opened in a new window, PAGE_BOOTSTRAP), drawn in the text's colour with a dotted underline (.gx-q-title a); the rest stays text. The chat's form does the same (packages/gx-chat-core/src/questions/form_links.rs). */
@@ -940,6 +940,12 @@ if(window.__gxReadOnly)addEventListener("pointerdown",function(e){
 /* Tooltips: any element with `data-gx-tip` (and optional `data-gx-tip-keys`, key caps split by spaces; `data-gx-tip-more` and `data-gx-tip-more-keys` add a second action on a row of its own) gets the app's tooltip bubble on hover or keyboard focus, never the browser's own `title` box. One bubble in the top layer, placed above its control (below when there is no room) and kept inside the window; found through shadow roots too, so the floating window's picture viewer uses it. */
 var tip=null,tipFor=null,tipNext=null,tipTimer=0;
 function tipTarget(e){var path=e.composedPath?e.composedPath():[e.target];for(var i=0;i<path.length;i++){var n=path[i];if(n&&n.nodeType===1&&n.hasAttribute("data-gx-tip"))return n;}return null;}
+/* `data-gx-tip-chat` is the chat the label names; it gets its chip there. */
+function tipLabel(text,chat){
+  var at=chat&&window.ghostex&&ghostex.__chatChip?text.indexOf(chat):-1,label=el("span","gx-tip-label",at<0?text:text.slice(0,at));
+  if(at>=0)label.append(ghostex.__chatChip(chat),text.slice(at+chat.length));
+  return label;
+}
 function showTip(target){
   var label=target.getAttribute("data-gx-tip"),keys=(target.getAttribute("data-gx-tip-keys")||"").trim();if(!label&&!keys||target.disabled||!document.body)return;
   /* The window draws the bar and its tooltips itself (kit/send_bar.js). */
@@ -955,7 +961,7 @@ function showTip(target){
   if(!tip){tip=document.createElement("div");tip.id="gx-tip";tip.setAttribute("role","tooltip");if(tip.showPopover)tip.setAttribute("popover","manual");}
   if(!tip.isConnected)document.body.append(tip);
   tip.textContent="";tip.classList.toggle("gx-tip-rows",rows.length>1);
-  rows.forEach(function(row){var line=rows.length>1?el("div","gx-tip-row"):tip;if(row[0])line.append(el("span","gx-tip-label",row[0]));
+  rows.forEach(function(row){var line=rows.length>1?el("div","gx-tip-row"):tip;if(row[0])line.append(tipLabel(row[0],target.getAttribute("data-gx-tip-chat")));
     if(row[1]){var caps=el("span","gx-tip-keys");row[1].split(/\s+/).forEach(function(k){caps.append(el("kbd",null,k));});line.append(caps);}
     if(line!==tip)tip.append(line);});
   if(tip.showPopover&&!tip.matches(":popover-open"))try{tip.showPopover();}catch(x){}
