@@ -3098,7 +3098,7 @@ impl Phone {
 
     /// Every question about a message is answered: the computer doesn't know it.
     fn knows_nothing(&mut self) {
-        while !self.out.is_empty() {
+        while (self.out.first()).is_some_and(|(_, method, _)| *method == Ask) {
             self.says_of_it(json!({ "waiting": false, "sent": false }));
         }
     }
@@ -3224,8 +3224,9 @@ fn a_retry_takes_nothing_along_that_was_written_under_another_pairing() {
     assert_eq!(phone.not_sent(), ["hello", "second"]);
     phone.offline(false);
     phone.lose_all();
+    let before = phone.called(Send);
     phone.press("retryQueue", "second");
-    assert_eq!(phone.ids(Send), ["id-2"]);
+    assert_eq!(phone.ids(Send)[before..], ["id-2"]);
     assert_eq!(phone.not_sent(), ["hello"]);
 }
 
@@ -3251,26 +3252,50 @@ fn what_waits_survives_a_try_at_another_address() {
     assert_eq!(phone.not_sent(), ["second"]);
 }
 
-/// What nothing can hold goes no further either: its words are the chat box's again.
+/// What nothing can hold goes no further either: its words are the chat box's again, and pictures
+/// alone stay as "Not sent".
 #[test]
-fn a_compact_or_a_side_question_does_not_go_on_under_another_pairing() {
-    for action in [
-        json!({ "type": "compact", "text": "hello", "sendRequestId": "id-1" }),
-        json!({ "type": "send", "text": "/btw hello", "sendRequestId": "id-1" }),
+fn a_compact_a_side_question_or_pictures_do_not_go_on_under_another_pairing() {
+    for (kind, text, pictures) in [
+        ("compact", "hello", json!([])),
+        ("send", "/btw hello", json!([])),
+        ("send", "", json!(["/tmp/picture.png"])),
     ] {
-        let mut phone = Phone::keeping();
-        phone.act(action);
-        assert_eq!(phone.out.len(), 1, "{:?}", phone.calls);
-        let (_, method, _) = phone.out[0].clone();
-        phone.lost(method);
-        let before = phone.calls.len();
-        phone.paired_anew();
-        for _ in 0..20 {
-            phone.wait(5_000.0);
+        // Paired anew before its words are saved, or after that.
+        for saved in [false, true] {
+            let what = format!("{kind} {text:?}, saved: {saved}");
+            let mut phone = Phone::keeping();
+            *phone.core.state_mut().session.queue_prompts = Some(Vec::new());
+            phone.act(json!({ "type": kind, "text": text, "imagePaths": pictures,
+                "sendRequestId": "id-1", "draftVersion": { "draftId": "draft-1", "revision": 1 } }));
+            if saved {
+                phone.ok(Save);
+            }
+            assert_eq!(phone.out.len(), 1, "{what}: {:?}", phone.calls);
+            let (_, method, _) = phone.out[0].clone();
+            assert_eq!(method == Save, !saved, "{what}");
+            phone.lost(method);
+            let before = phone.calls.len();
+            phone.paired_anew();
+            for _ in 0..20 {
+                phone.wait(5_000.0);
+            }
+            assert_eq!(phone.calls.len(), before, "{what}: {:?}", phone.calls);
+            let unsent = &phone.core.state().composer.unsent;
+            if text.is_empty() {
+                assert!(phone.boxed.is_empty(), "{what}: {:?}", phone.boxed);
+                assert_eq!(unsent.len(), 1, "{what}");
+                assert!(!unsent[0].waits, "{what}");
+            } else {
+                assert!(unsent.is_empty(), "{what}");
+                assert_eq!(phone.boxed.len(), 1, "{what}: {:?}", phone.boxed);
+                assert!(
+                    phone.boxed[0].contains("hello"),
+                    "{what}: {:?}",
+                    phone.boxed
+                );
+            }
         }
-        assert_eq!(phone.calls.len(), before, "{:?}", phone.calls);
-        assert_eq!(phone.boxed.len(), 1);
-        assert!(phone.boxed[0].contains("hello"), "{:?}", phone.boxed);
     }
 }
 
