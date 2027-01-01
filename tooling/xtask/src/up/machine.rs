@@ -13,6 +13,8 @@ const LEAST_MEMORY: u64 = 10;
 /// Jobs for each of the two builds: 3 for every 2 GB, as measured there.
 const JOBS: u64 = 3;
 const JOBS_MEMORY: u64 = 2;
+/// One compile takes about 0.3 GB, so fewer than this save next to nothing and a whole build would crawl for one short moment of little memory.
+const LEAST_JOBS: u64 = 4;
 /// GB a first build writes, and a later one at most.
 const FIRST_BUILD: u64 = 25;
 const NEXT_BUILD: u64 = 8;
@@ -44,20 +46,22 @@ pub fn check_room(built_before: bool) -> Res<u64> {
     {
         return Ok(set);
     }
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get() as u64);
     let Some(free) = free_memory().map(|bytes| bytes / GB) else {
-        return Ok(1);
+        return Ok(jobs(0, cores));
     };
     // A computer whose heavy work takes turns waits for room by itself (in_turn).
     if free < LEAST_MEMORY && !takes_turns() {
         bail!("Only {free} GB of memory is free, and the build needs {LEAST_MEMORY} GB. Close something large, then run cargo up again.");
     }
-    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get() as u64);
     Ok(jobs(free, cores))
 }
 
 /// CDXC:Build 2027-01-01 DECISION: the user wants a strong computer to use all its cores ("can we do more?", after 1 job on a Mac with 18 cores), so this is cargo's own default, and only memory that is really short lowers it.
 fn jobs(free: u64, cores: u64) -> u64 {
-    (free * JOBS / JOBS_MEMORY).clamp(1, cores.max(1))
+    (free * JOBS / JOBS_MEMORY)
+        .max(LEAST_JOBS)
+        .min(cores.max(1))
 }
 
 /// Whether this Linux computer lets heavy work take turns (tooling/test-slot).
@@ -74,8 +78,18 @@ fn takes_turns() -> bool {
         .is_some_and(|path| !path.trim().is_empty())
 }
 
-/// Bytes left inside the limit heavy work shares there; no number where it has none.
-const SHARED_MEMORY: &str = "systemctl --user show -P MemoryAvailable ghostex-agent-work.slice";
+/// Lowers CARGO_BUILD_JOBS when memory got short: on the computer, or inside the limit heavy work shares. Counted there like in tooling/test-slot: file caches are free, because Linux takes them back by itself.
+fn fewer_jobs() -> String {
+    format!(
+        r#"group=/sys/fs/cgroup$(systemctl --user show -P ControlGroup ghostex-agent-work.slice); now=$(awk '
+FILENAME ~ /memory.high$/ && $1 != "max" {{ limit = $1 }}
+FILENAME ~ /swap.current$/ {{ used += $1 }}
+$1 == "anon" || $1 == "shmem" {{ used += $2 }}
+$1 == "MemAvailable:" {{ free = $2 * 1024 }}
+END {{ if (limit && limit - used < free) free = limit - used; jobs = int(int(free / {GB}) * {JOBS} / {JOBS_MEMORY}); print jobs < {LEAST_JOBS} ? {LEAST_JOBS} : jobs }}
+' "$group"/memory.high "$group"/memory.swap.current "$group"/memory.stat /proc/meminfo) && [ "$now" -lt "${{CARGO_BUILD_JOBS:-1}}" ] && export CARGO_BUILD_JOBS="$now"; "#
+    )
+}
 
 /// The build, at low priority, and as the next in line where heavy work takes turns: the user is waiting for this one.
 pub fn in_turn(program: &Path, args: &[&str]) -> Command {
@@ -90,7 +104,7 @@ pub fn in_turn(program: &Path, args: &[&str]) -> Command {
     let fewer = if std::env::var_os("CARGO_BUILD_JOBS").is_some() {
         String::new()
     } else {
-        format!("now=$(awk -v shared=\"$({SHARED_MEMORY})\" '/^MemAvailable:/ {{ free = $2 * 1024; if (shared ~ /^[0-9]+$/ && shared + 0 < free) free = shared + 0; jobs = int(int(free / {GB}) * {JOBS} / {JOBS_MEMORY}); print jobs < 1 ? 1 : jobs }}' /proc/meminfo) && [ \"$now\" -lt \"${{CARGO_BUILD_JOBS:-1}}\" ] && export CARGO_BUILD_JOBS=\"$now\"; ")
+        fewer_jobs()
     };
     if takes_turns() {
         command
@@ -176,7 +190,8 @@ fn free_disk(folder: &Path) -> Option<u64> {
 mod tests {
     #[test]
     fn jobs_follow_the_free_memory() {
-        assert_eq!(super::jobs(0, 32), 1);
+        assert_eq!(super::jobs(0, 32), 4);
+        assert_eq!(super::jobs(0, 2), 2);
         assert_eq!(super::jobs(10, 10), 10);
         assert_eq!(super::jobs(10, 32), 15);
         assert_eq!(super::jobs(20, 18), 18);
