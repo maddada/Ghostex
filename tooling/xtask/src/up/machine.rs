@@ -8,10 +8,11 @@ use crate::bail;
 use crate::util::{root, Res};
 
 const GB: u64 = 1_000_000_000;
-/// The largest single compile (gxserver's own code) took 8.3 GB on 1 January 2027, with one job or many.
+/// A cold build of the app and its server side by side on 1 January 2027: 10 GB with 16 jobs for each, 14 GB for a moment when one of the two largest parts compiles, which it takes with few jobs too.
 const LEAST_MEMORY: u64 = 10;
-/// Jobs each of the two builds (the app and its server run side by side) may run for every GB beyond that.
-const JOBS_PER_GB: u64 = 2;
+/// Jobs for each of the two builds: 3 for every 2 GB, as measured there.
+const JOBS: u64 = 3;
+const JOBS_MEMORY: u64 = 2;
 /// GB a first build writes, and a later one at most.
 const FIRST_BUILD: u64 = 25;
 const NEXT_BUILD: u64 = 8;
@@ -56,7 +57,7 @@ pub fn check_room(built_before: bool) -> Res<u64> {
 
 /// CDXC:Build 2027-01-01 DECISION: the user wants a strong computer to use all its cores ("can we do more?", after 1 job on a Mac with 18 cores), so this is cargo's own default, and only memory that is really short lowers it.
 fn jobs(free: u64, cores: u64) -> u64 {
-    (free.saturating_sub(LEAST_MEMORY) * JOBS_PER_GB).clamp(1, cores.max(1))
+    (free * JOBS / JOBS_MEMORY).clamp(1, cores.max(1))
 }
 
 /// Whether this Linux computer lets heavy work take turns (tooling/test-slot).
@@ -89,7 +90,7 @@ pub fn in_turn(program: &Path, args: &[&str]) -> Command {
     let fewer = if std::env::var_os("CARGO_BUILD_JOBS").is_some() {
         String::new()
     } else {
-        format!("now=$(awk -v shared=\"$({SHARED_MEMORY})\" '/^MemAvailable:/ {{ free = $2 * 1024; if (shared ~ /^[0-9]+$/ && shared + 0 < free) free = shared + 0; jobs = (int(free / {GB}) - {LEAST_MEMORY}) * {JOBS_PER_GB}; print jobs < 1 ? 1 : jobs }}' /proc/meminfo) && [ \"$now\" -lt \"${{CARGO_BUILD_JOBS:-1}}\" ] && export CARGO_BUILD_JOBS=\"$now\"; ")
+        format!("now=$(awk -v shared=\"$({SHARED_MEMORY})\" '/^MemAvailable:/ {{ free = $2 * 1024; if (shared ~ /^[0-9]+$/ && shared + 0 < free) free = shared + 0; jobs = int(int(free / {GB}) * {JOBS} / {JOBS_MEMORY}); print jobs < 1 ? 1 : jobs }}' /proc/meminfo) && [ \"$now\" -lt \"${{CARGO_BUILD_JOBS:-1}}\" ] && export CARGO_BUILD_JOBS=\"$now\"; ")
     };
     if takes_turns() {
         command
@@ -175,9 +176,9 @@ fn free_disk(folder: &Path) -> Option<u64> {
 mod tests {
     #[test]
     fn jobs_follow_the_free_memory() {
-        assert_eq!(super::jobs(7, 32), 1);
-        assert_eq!(super::jobs(10, 10), 1);
-        assert_eq!(super::jobs(13, 18), 6);
+        assert_eq!(super::jobs(0, 32), 1);
+        assert_eq!(super::jobs(10, 10), 10);
+        assert_eq!(super::jobs(10, 32), 15);
         assert_eq!(super::jobs(20, 18), 18);
         assert_eq!(super::jobs(200, 32), 32);
     }
