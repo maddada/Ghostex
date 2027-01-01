@@ -369,6 +369,7 @@ pub(crate) mod session_chat_send_requests;
 pub(crate) mod session_chat_send_submit;
 pub(crate) mod session_chat_send_wake;
 pub(crate) mod session_chat_sent;
+pub(crate) mod session_chat_sign_in_words;
 pub(crate) mod session_chat_skill_invocation;
 pub(crate) mod session_chat_skill_variants;
 pub mod session_chat_skills;

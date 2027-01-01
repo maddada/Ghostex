@@ -182,6 +182,10 @@ impl AccountsTab {
         match state["state"].as_str() {
             Some("waiting" | "checking") => {
                 // A newer sign-in (Try again in the chat) is the one to follow.
+                let newer = flow.sign_in_id.is_some() && flow.sign_in_id != id;
+                // Kept for when it fails: a failed one no longer says it was a switch, and one
+                // started elsewhere wasn't pressed here.
+                flow.switch = state["switching"] == true || (flow.switch && !newer);
                 flow.sign_in_id = id;
                 flow.failed = None;
                 let url = state["url"]
@@ -346,6 +350,13 @@ impl AccountsTab {
             })
     }
 
+    /// Whether the entry's sign-in, running or just failed, is Switch Google account.
+    pub(crate) fn antigravity_switch(&self, id: &str) -> bool {
+        self.antigravity_sign_in
+            .as_ref()
+            .is_some_and(|flow| flow.account_id == id && (flow.switch || flow.switching()))
+    }
+
     /// Whether the entry's pane shows a sign-in (running, starting or just failed) instead of
     /// its signed-out card.
     pub(crate) fn antigravity_sign_in_shown(&self, id: &str) -> bool {
@@ -472,10 +483,19 @@ impl AccountsTab {
                         "Open the sign-in page, sign in with Google, then paste the code its last page shows."
                     }
                 };
-                (
-                    "Waiting for the code\u{2026}".to_string(),
-                    detail.to_string(),
-                )
+                // Antigravity keeps whichever Google account is picked, so the one it had is named.
+                let detail = if email.is_empty() {
+                    detail.to_string()
+                } else {
+                    format!(
+                        "{detail} {}",
+                        ghostex_i18n::tr_args(
+                            "Pick {account} there: another Google account would replace it.",
+                            &[("account", &account_text(email, hide))],
+                        )
+                    )
+                };
+                ("Waiting for the code\u{2026}".to_string(), detail)
             };
             CodeBoxPhase::Waiting {
                 title: Some(title),
