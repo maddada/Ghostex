@@ -831,6 +831,14 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        // Open in Slack on a link's menu: the click again, which may ask for the workspace.
+        if action == "openInSlack" {
+            if let Some(url) = message.get("url").and_then(serde_json::Value::as_str) {
+                crate::app::slack_links::ask_again(url);
+                self.open_session_chat_link(url, Some(session_id), false, false, window, cx);
+            }
+            return;
+        }
         // A "GBot added" card's Open settings (native_chat/gbot_card.rs): the bot's GBot Settings
         // window, on the chat's own computer.
         if action == "openGbotSettings" {

@@ -437,6 +437,10 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:SessionChat 2026-11-11 DECISION: a link that opens in the app's browser puts the shown page aside (app/visual_page_hidden.rs), so the link's page is not under it; one that leaves for the system browser leaves the page as it is.
     fn open_visual_page_web_link(&mut self, url: String, cx: &mut gpui::Context<Self>) {
+        // The page stays as it is: nothing opens over it.
+        if crate::app::slack_links::open_clicked(&url, None, cx) {
+            return;
+        }
         // The thread that works on a card the reader sent on its own (server/src/visual_pages/
         // cards.rs): its chat opens here, with the page put aside, not through the website.
         if let Some(link) = ghostex_gx_protocol::session_link_of_page(&url) {

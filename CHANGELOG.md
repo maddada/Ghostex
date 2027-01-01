@@ -38,6 +38,7 @@
 - **Fewer interruptions for a coordinator.** Workers that finish around the same time reach it in one message. Questions and blocked workers still come through on their own.
 - **A lighter model for routine work.** When you allow it, a coordinator can start a routine worker on a lighter model or effort. Your saved default stays.
 - **No suggested next message in worker chats,** where nobody reads it. Your own chats and coordinators keep it when **Suggested prompts** is on.
+- **Slack links open in the Slack app.** Click a link to a message, thread or channel, in a chat, a terminal or a Live page, and the Slack app shows it when you have it. The first time Ghostex may ask for that workspace's address. Right-click a link to open it in a browser instead. On the computer.
 
 ## 15.1.0 - 2026-12-31
 

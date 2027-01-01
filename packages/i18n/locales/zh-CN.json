@@ -13518,5 +13518,12 @@
   "{name} is connected": "{name} 已连接",
   "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "已连接 {count} 个应用，这是上限。请移除一个不用的，然后在这里继续。",
   "Apps come in by your own address. Change that one instead.": "应用通过你自己的地址进入。请改为更改那个地址。",
-  "Something went wrong. Try again.": "出了点问题。请重试。"
+  "Something went wrong. Try again.": "出了点问题。请重试。",
+  "Address saved": "地址已保存",
+  "Ghostex needs this workspace's address once. Open Slack in your browser, copy the address that starts with app.slack.com/client, then press Paste address.": "Ghostex 只需要一次这个工作区的地址。在浏览器中打开 Slack，复制以 app.slack.com/client 开头的地址，然后点击“粘贴地址”。",
+  "Links to {workspace} open in the Slack app from now on.": "从现在起，{workspace} 的链接会在 Slack 应用中打开。",
+  "Open in Slack": "在 Slack 中打开",
+  "Open {workspace} in the Slack app": "在 Slack 应用中打开 {workspace}",
+  "Paste address": "粘贴地址",
+  "That's not the workspace's address": "这不是该工作区的地址"
 }

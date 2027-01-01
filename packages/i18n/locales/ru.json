@@ -13515,5 +13515,12 @@
   "{name} is connected": "Подключено: {name}",
   "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "Подключено приложений: {count}, это максимум. Удалите ненужное и продолжите здесь.",
   "Apps come in by your own address. Change that one instead.": "Приложения подключаются через ваш собственный адрес. Измените его.",
-  "Something went wrong. Try again.": "Что-то пошло не так. Попробуйте ещё раз."
+  "Something went wrong. Try again.": "Что-то пошло не так. Попробуйте ещё раз.",
+  "Address saved": "Адрес сохранён",
+  "Ghostex needs this workspace's address once. Open Slack in your browser, copy the address that starts with app.slack.com/client, then press Paste address.": "Ghostex нужен адрес этого рабочего пространства, только один раз. Откройте Slack в браузере, скопируйте адрес, который начинается с app.slack.com/client, и нажмите «Вставить адрес».",
+  "Links to {workspace} open in the Slack app from now on.": "Теперь ссылки на {workspace} открываются в приложении Slack.",
+  "Open in Slack": "Открыть в Slack",
+  "Open {workspace} in the Slack app": "Открыть {workspace} в приложении Slack",
+  "Paste address": "Вставить адрес",
+  "That's not the workspace's address": "Это не адрес рабочего пространства"
 }

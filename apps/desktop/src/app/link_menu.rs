@@ -25,9 +25,18 @@ pub(crate) fn open_link_in_default_browser(url: &str) -> bool {
         && crate::app::helpers::gpui_spawn_os_open(std::ffi::OsStr::new(url)).is_ok()
 }
 
-/// Opens a link outside Ghostex. `computer` is the other computer (its machine id) whose project
-/// or session it was written on: its own localhost is not this one's (open_link_outside.rs).
+/// A click on a link that leaves Ghostex: a Slack link goes to the Slack app when it can
+/// (slack_links.rs), any other opens as [`open_link_in_browser`] says.
 pub(crate) fn open_link(url: &str, computer: Option<String>, cx: &mut App) {
+    if !crate::app::slack_links::open_clicked(url, None, cx) {
+        open_link_in_browser(url, computer, cx);
+    }
+}
+
+/// Opens a link outside Ghostex, in the browser. `computer` is the other computer (its machine id)
+/// whose project or session it was written on: its own localhost is not this one's
+/// (open_link_outside.rs).
+fn open_link_in_browser(url: &str, computer: Option<String>, cx: &mut App) {
     let on_computer = computer
         .filter(|_| crate::app::helpers::remote::browser_sites::gpui_remote_link_is_loopback(url));
     let Some(computer) = on_computer else {
@@ -47,8 +56,9 @@ pub(crate) fn open_link(url: &str, computer: Option<String>, cx: &mut App) {
     });
 }
 
-/// `menu` with the link's rows added: Open link in default browser and Copy link address. A link
-/// that is not web or email adds nothing. `computer` as in [`open_link`].
+/// `menu` with the link's rows added: Open in Slack for a Slack link the app can take, Open link in
+/// default browser and Copy link address. A link that is not web or email adds nothing. `computer`
+/// as in [`open_link_in_browser`].
 pub(crate) fn with_link_rows(
     menu: GpuiContextMenu,
     url: &str,
@@ -58,9 +68,19 @@ pub(crate) fn with_link_rows(
     if !link_opens_in_default_browser(&url) {
         return menu;
     }
+    let menu = if crate::app::slack_links::offers(&url) {
+        let (open, computer) = (url.clone(), computer.clone());
+        let label = crate::app::slack_links::open_in_slack_row();
+        menu.menu_with_callback(label, false, move |_, cx| {
+            crate::app::slack_links::ask_again(&open);
+            open_link(&open, computer.clone(), cx);
+        })
+    } else {
+        menu
+    };
     let open = url.clone();
     menu.menu_with_callback(OPEN_LINK_IN_DEFAULT_BROWSER, false, move |_, cx| {
-        open_link(&open, computer.clone(), cx);
+        open_link_in_browser(&open, computer.clone(), cx);
     })
     .menu_with_callback(COPY_LINK_ADDRESS, false, move |_, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));

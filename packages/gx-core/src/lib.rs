@@ -79,6 +79,7 @@ pub mod sidebar_rail;
 pub mod sidebar_rail_off;
 mod sidebar_ui;
 mod sidebar_view;
+pub mod slack_links;
 mod start_failure;
 pub mod test_files;
 pub mod text_search;

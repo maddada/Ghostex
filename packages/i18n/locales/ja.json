@@ -13516,5 +13516,12 @@
   "{name} is connected": "{name} を接続しました",
   "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "アプリが {count} 個接続されていて、これが上限です。使わないものを削除してから、ここで続けてください。",
   "Apps come in by your own address. Change that one instead.": "アプリはあなた自身のアドレスから入ってきます。代わりにそのアドレスを変更してください。",
-  "Something went wrong. Try again.": "問題が発生しました。もう一度お試しください。"
+  "Something went wrong. Try again.": "問題が発生しました。もう一度お試しください。",
+  "Address saved": "アドレスを保存しました",
+  "Ghostex needs this workspace's address once. Open Slack in your browser, copy the address that starts with app.slack.com/client, then press Paste address.": "このワークスペースのアドレスが一度だけ必要です。ブラウザで Slack を開き、app.slack.com/client で始まるアドレスをコピーしてから「アドレスを貼り付け」を押してください。",
+  "Links to {workspace} open in the Slack app from now on.": "今後、{workspace} へのリンクは Slack アプリで開きます。",
+  "Open in Slack": "Slack で開く",
+  "Open {workspace} in the Slack app": "{workspace} を Slack アプリで開く",
+  "Paste address": "アドレスを貼り付け",
+  "That's not the workspace's address": "ワークスペースのアドレスではありません"
 }
