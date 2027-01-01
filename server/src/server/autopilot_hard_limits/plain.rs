@@ -875,7 +875,10 @@ pub(in crate::server) fn plain_step(request: &Request) -> Option<PlainStep> {
     if request.never {
         parts.push((None, persons(request, &commands)));
     }
-    for limit in &request.limits {
+    // What can't be undone is said first.
+    let mut limits: Vec<&Limit> = request.limits.iter().collect();
+    limits.sort_by_key(|limit| !matches!(limit, Limit::DeleteOutside));
+    for limit in limits {
         let found = match limit {
             Limit::DeleteOutside if files && deletes_files(&tool) => vec![Part {
                 does: "delete a file outside the project".to_string(),
