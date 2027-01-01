@@ -284,6 +284,8 @@ pub struct SidebarCollapseState {
     /// The computers whose sessions a merged project hides, keyed by [`project_machine_key`]
     /// (CDXC:RemoteMachines 2026-11-15 in `merged.rs`).
     pub hidden_project_machines: BTreeSet<String>,
+    /// The computers left out of the whole sidebar, by machine id (`computers.rs`).
+    pub hidden_machines: BTreeSet<String>,
     pub section_collapse: BTreeMap<String, SectionCollapse>,
     /// Keyed by section key (`local`, `remote:<machine>`).
     pub selected_space_by_section: BTreeMap<String, String>,

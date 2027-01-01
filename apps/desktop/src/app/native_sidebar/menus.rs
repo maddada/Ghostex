@@ -1003,7 +1003,12 @@ impl GhostexGpuiApp {
                         children.clone(),
                         Point::new(row_bounds.left(), row_bounds.bottom() + px(4.0 * scale)),
                     )
+                    .with_requested_search()
                 };
+                if child.search.is_some() {
+                    child.max_height =
+                        Some(px(super::computers_line::COMPUTERS_MENU_HEIGHT * scale));
+                }
                 // Opened with the keyboard (Right, Enter or Space), the cursor moves into it, on
                 // its first row; Left comes back out.
                 if !toggle {

@@ -291,14 +291,14 @@ fn rows(
         rows.push(("sidebarSessionLinks", row));
     }
     // CDXC:RemoteMachines 2026-11-22 DECISION in native_sidebar/computer_mark.rs: on by default,
-    // beside Mark the computer you're on; applies to project headers, session rows, coordinators
+    // beside Mark the computer you're on; applies to session rows, coordinators
     // and Unified cards.
     if let Some(row) = page.toggle(
         g,
         s,
         "hideComputerIconUntilHover",
         "Show computer icons only on hover",
-        "Hide each computer's icon on sidebar project and session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.",
+        "Hide each computer's icon on the sidebar's session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.",
         false,
         cx,
     ) {
@@ -311,7 +311,7 @@ fn rows(
         s,
         "markComputerYouAreOn",
         "Mark the computer you're on",
-        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
+        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and lists of computers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
         false,
         cx,
     ) {

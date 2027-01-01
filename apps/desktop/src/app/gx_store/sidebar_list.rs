@@ -783,6 +783,7 @@ impl GhostexGpuiApp {
                 "copy": Value::Null,
             }),
             machine_notice: None,
+            computers_left_out: None,
             show_all_projects_row: None,
             hud: std::sync::Arc::new(Value::Null),
             groups: Vec::new(),

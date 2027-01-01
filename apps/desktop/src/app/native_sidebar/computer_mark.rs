@@ -10,7 +10,7 @@
 //! User, on the offline-notice page (Q1837): "just show WN with redish color in sidebar to indicate, that's enough". The computer's mark takes the soft red the computer's tile icon turns when it fails (machines.rs) while that computer is offline (gx_chat/computers.rs); nothing else on the row changes. Since 2026-11-12 the mark is the icon, not the short name.
 
 //! CDXC:RemoteMachines 2026-11-22 DECISION:
-//! User: "By default let's not show the machine icons in the sidebar unless the user hovers on that row. Add a toggle in Settings to reverse this." On by default (`hideComputerIconUntilHover`, "Show computer icons only on hover" in Settings > Sidebar, Power User Flags): project headers, session/coordinator/lead rows and Unified cards omit hidden computer icons from layout at rest so they reserve no width beside titles and diff stats, and show them on hover (updated 2026-11-24; zero-opacity placeholders had truncated project names like "Ghostex" to "Gho..." beside diff stats). When hover buttons replace a session row's trailing badges while this setting is on, the computer icon still shows before the hover strip so hovering reveals it. Turning the setting off restores always-shown computer icons.
+//! User: "By default let's not show the machine icons in the sidebar unless the user hovers on that row. Add a toggle in Settings to reverse this." On by default (`hideComputerIconUntilHover`, "Show computer icons only on hover" in Settings > Sidebar, Power User Flags): session/coordinator/lead rows and Unified cards omit hidden computer icons from layout at rest so they reserve no width beside titles and diff stats, and show them on hover (updated 2026-11-24; zero-opacity placeholders had truncated project names like "Ghostex" to "Gho..." beside diff stats). When hover buttons replace a session row's trailing badges while this setting is on, the computer icon still shows before the hover strip so hovering reveals it. Turning the setting off restores always-shown computer icons.
 
 use gpui::{AnyElement, Hsla, IntoElement, ParentElement, Styled, div, px};
 use serde_json::Value;
@@ -34,7 +34,7 @@ const DOT_OPACITY: f32 = 0.55;
 /// dock on macOS has". A 3px round dot centred 2px under the icon of the computer you're on, in the
 /// row's muted text colour at 55%, wherever a computer's icon shows on the desktop and in the web
 /// build: the sidebar's computer tiles and the folded computers button, session rows and Unified
-/// cards, a project header's computer icons, the chat's where pill and its card, Session details
+/// cards, the lists of computers, the chat's where pill and its card, Session details
 /// and Settings > Devices's row for this computer. With one computer nothing is marked, and the
 /// phone marks nothing (it is not one of the computers, so none is the one you're on). A tile's
 /// status dot sits in its top-right corner (status.rs `tile_status_dot`), clear of this mark, so

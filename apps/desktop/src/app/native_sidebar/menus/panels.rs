@@ -506,6 +506,20 @@ impl GhostexGpuiApp {
                                     .flex_shrink_0(),
                             )
                         })
+                        // A computer in a list of computers, by its id.
+                        .when_some(item["computerIcon"].as_str(), |row, machine| {
+                            let icon = crate::app::gx_chat::session_directory::machine_icon(machine);
+                            let here = machine == ghostex_gx_core::LOCAL_MACHINE_ID
+                                && crate::app::gx_chat::session_directory::mark_this_computer();
+                            row.child(super::super::computer_mark::computer_icon(
+                                icon,
+                                16.0 * scale,
+                                scale,
+                                icon_color.into(),
+                                here,
+                                icon_color.into(),
+                            ))
+                        })
                         .when_some(image, |row, image| {
                             row.child(
                                 gpui::img(image)
@@ -965,6 +979,10 @@ impl GhostexGpuiApp {
                                 }))
                             },
                         )
+                        // A chat this row hides waits for the user.
+                        .when_some(item["wait"].as_str(), |row, wait| {
+                            row.child(super::super::computers_line::wait_dot(wait, scale))
+                        })
                         .when_some(item.get("only"), |row, only| {
                             let button = self.native_sidebar_menu_only_button(
                                 (panel_index, item_index),

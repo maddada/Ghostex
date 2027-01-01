@@ -121,6 +121,14 @@ pub fn collapse_into_storage(state: &SidebarCollapseState, existing: Option<&str
             flag_map(&state.hidden_project_machines),
         );
     }
+    if state.hidden_machines.is_empty() {
+        object.remove(HIDDEN_MACHINES_KEY);
+    } else {
+        object.insert(
+            HIDDEN_MACHINES_KEY.to_string(),
+            flag_map(&state.hidden_machines),
+        );
+    }
     object.insert(
         "collapsedProjectSessionSectionsById".to_string(),
         persisted_section_collapse(&state.section_collapse),
@@ -235,6 +243,7 @@ fn normalize_collapse_state(state: Option<&Value>) -> SidebarCollapseState {
         // Main Hub per-computer folds start folded on every launch; nothing is read back.
         expanded_machine_folds: Default::default(),
         hidden_project_machines: flag_set(state.get(HIDDEN_PROJECT_MACHINES_KEY)),
+        hidden_machines: flag_set(state.get(HIDDEN_MACHINES_KEY)),
         section_collapse: normalize_section_collapse(
             state.get("collapsedProjectSessionSectionsById"),
         ),
@@ -317,6 +326,10 @@ pub(super) fn write_extension_dock(object: &mut Map<String, Value>, dock: &Exten
 /// Where the collapse envelope keeps the computers a project hides
 /// (`SidebarCollapseState::hidden_project_machines`).
 pub(super) const HIDDEN_PROJECT_MACHINES_KEY: &str = "hiddenProjectMachinesByKey";
+
+/// Where the collapse envelope keeps the computers the whole sidebar leaves out
+/// (`SidebarCollapseState::hidden_machines`).
+pub(super) const HIDDEN_MACHINES_KEY: &str = "hiddenMachinesById";
 
 /// Where the collapse envelope keeps the sidebar mode, beside `selectedSpaceIdBySectionKey`.
 const SIDEBAR_MODE_KEY: &str = "sidebarMode";

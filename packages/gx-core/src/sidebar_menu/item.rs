@@ -111,6 +111,9 @@ pub struct MenuItem {
     pub starts_session: bool,
     /// On a panel's first row: the panel has a filter field, with this placeholder.
     pub search: Option<&'static str>,
+    /// More keys for the renderer, written as they are: what only a list of ticked rows has
+    /// (computers.rs).
+    pub extra: Map<String, Value>,
 }
 
 impl MenuItem {
@@ -337,6 +340,7 @@ impl MenuItem {
                 Value::Array(quick.iter().map(MenuItem::to_json).collect()),
             );
         }
+        object.extend(self.extra.clone());
         Value::Object(object)
     }
 }

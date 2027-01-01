@@ -37,6 +37,8 @@ pub struct ProjectMenuInput<'a> {
     pub remote_workspace: Option<RemoteProjectWorkspace<'a>>,
     /// Clone on… (`clone_on.rs`), when some known machine lacks the project.
     pub clone_on: Option<MenuItem>,
+    /// Computers (`computers.rs`), while more than one is in the sidebar.
+    pub computers: Option<MenuItem>,
     /// The header buttons the menu carries (header.rs), empty for a bot or a sessions group.
     pub header: ProjectHeaderRows,
     /// The worktrees whose sessions this project lists (`sidebar_view/worktree_fold.rs`), as
@@ -384,6 +386,7 @@ impl ProjectPlaces<'_, '_> {
                         .collect(),
                 )]
             }
+            "computers" => input.computers.iter().cloned().collect(),
             "cloneOn" if !bot => input.clone_on.iter().cloned().collect(),
             // Project Group, then Spaces for a project in no group (a group owns its projects'
             // Space membership).

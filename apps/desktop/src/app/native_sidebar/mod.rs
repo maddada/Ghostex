@@ -18,6 +18,7 @@ mod cloud_box;
 mod collections;
 pub(crate) mod commit_lines;
 pub(crate) mod computer_mark;
+pub(crate) mod computers_line;
 mod decorations;
 mod delete_chat;
 pub(crate) mod device_checks;

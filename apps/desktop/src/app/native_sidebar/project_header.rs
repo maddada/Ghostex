@@ -161,9 +161,7 @@ impl GhostexGpuiApp {
             panes_only: false,
             selection: Default::default(),
         };
-        // The chips draw each computer's icon (CDXC:RemoteMachines 2026-11-12 in gx-core
-        // computer_icons.rs); the title's tooltip names the computers on its "On" row, each with
-        // that icon (CDXC:Projects 2026-12-06 in gx-core sidebar_view/project_tooltip.rs).
+        // The title's tooltip names the computers on its "On" row, each with its icon (CDXC:Projects 2026-12-06 in gx-core sidebar_view/project_tooltip.rs).
         let computers: Vec<super::project_tooltip::TooltipComputer> = group
             .machine_names
             .iter()
@@ -252,19 +250,7 @@ impl GhostexGpuiApp {
                         )
                     },
                 )
-                .children(group.machine_names.iter().filter_map(|chip| {
-                    let visible =
-                        !super::computer_mark::hide_computer_icon_until_hover(hud) || hovered;
-                    self.project_machine_toggle(
-                        &id,
-                        chip,
-                        group.machine_names.len() > 1,
-                        visible,
-                        tooltip_span,
-                        appearance,
-                        cx,
-                    )
-                }))
+                .children(self.render_project_computers_left_out(group, appearance))
                 // The slashed computer of a project whose folder is missing (folder_mark.rs).
                 .children(self.render_project_folder_mark(group, tooltip_span, appearance, cx))
                 // The folder count chip of a project with extra folders (project_folders.rs).
@@ -842,141 +828,4 @@ fn letter_tile(
                 .unwrap_or_else(|| "?".to_owned()),
         )
         .into_any_element()
-}
-
-/// A computer's icon after a project's name, as large as the row's other buttons draw theirs.
-const COMPUTER_ICON_SIZE: f32 = 14.0;
-
-impl GhostexGpuiApp {
-    /// One computer's icon after a project's name, as a button that hides or shows that
-    /// computer's sessions in this project (CDXC:RemoteMachines 2026-11-15 in gx-core
-    /// `sidebar_view/merged.rs`). A hidden computer's icon draws dimmed; while a row it hides
-    /// waits on the user, the icon carries that row's status dot at its top right.
-    ///
-    /// With one computer (`toggles` false) the icon is only a label: no hover, pointer or click,
-    /// and its tooltip just names the computer (CDXC:RemoteMachines 2026-11-18 in gx-core
-    /// `sidebar_view/merged.rs`).
-    fn project_machine_toggle(
-        &self,
-        group_id: &str,
-        chip: &super::model::SidebarMachineChip,
-        toggles: bool,
-        visible: bool,
-        tooltip_span: super::tooltips::SidebarTooltipSpan,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> Option<AnyElement> {
-        let scale = appearance.scale;
-        let icon = self
-            .sidebar_machine_icon_asset(&chip.machine_id)
-            .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
-        let dot = chip
-            .hidden_needs_you
-            .as_deref()
-            .filter(|_| chip.hidden)
-            .map(|wait| match wait {
-                "approval" => rgb(super::status::APPROVAL_COLOR),
-                "question" => rgb(super::status::QUESTION_COLOR),
-                _ => rgb(0x95d7f6),
-            });
-        // CDXC:RemoteMachines 2026-11-24: hidden hover-only machine icons are omitted from layout
-        // at rest so they reserve no width beside the project name and diff stats; only a hidden
-        // machine carrying a needs-you dot stays visible at rest.
-        if !visible && dot.is_none() {
-            return None;
-        }
-        let tooltip = match (chip.hidden, dot.is_some()) {
-            _ if !toggles => format!("On {}", chip.name),
-            (true, true) => format!(
-                "{}: sessions hidden, one needs you. Click to show",
-                chip.name
-            ),
-            (true, false) => format!("{}: sessions hidden, click to show", chip.name),
-            (false, _) => format!("{}: click to hide its sessions here", chip.name),
-        };
-        let command = json!({
-            "type": "toggleProjectMachine",
-            "groupId": group_id,
-            "machineId": chip.machine_id,
-        });
-        let hover = appearance.session_hover;
-        Some(
-            div()
-                .id(format!(
-                    "native-project-machine-{group_id}-{}",
-                    chip.machine_id
-                ))
-                .relative()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(px(16.0 * scale))
-                .w(px(
-                    icon.width(COMPUTER_ICON_SIZE * scale, scale) + 4.0 * scale
-                ))
-                .rounded(px(3.0 * scale))
-                .aria_label(tooltip.clone())
-                .when(toggles, |icon| {
-                    icon.cursor_pointer()
-                        .role(gpui::Role::Button)
-                        .hover(move |chip| chip.bg(hover))
-                })
-                .child(
-                    div()
-                        .when(chip.hidden, |icon| icon.opacity(0.35))
-                        // The computer you're on has its dot (computer_mark.rs `with_here_dot`).
-                        .child(super::computer_mark::computer_icon(
-                            icon,
-                            COMPUTER_ICON_SIZE * scale,
-                            scale,
-                            appearance.muted,
-                            chip.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID
-                                && crate::app::gx_chat::session_directory::mark_this_computer(),
-                            appearance.muted,
-                        )),
-                )
-                .when_some(dot, |chip, color| {
-                    chip.child(
-                        div()
-                            .absolute()
-                            .top(px(0.0))
-                            .right(px(0.0))
-                            .size(px(5.0 * scale))
-                            .rounded_full()
-                            .bg(color),
-                    )
-                })
-                // The header's own press starts a drag and its click folds the project; a click on
-                // the icon does neither. A label icon lets both through, like the title.
-                .when(toggles, |icon| {
-                    icon.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            cx.stop_propagation();
-                            app.dispatch_native_sidebar_ui(command.clone(), cx);
-                        }))
-                })
-                .when(
-                    self.native_sidebar.pointer_inside
-                        && self.native_sidebar.menu.is_none()
-                        && !cx.has_active_drag(),
-                    |row| {
-                        row.managed_discrete_tooltip_with_placement(
-                            tooltip_span.placement(),
-                            appearance.tooltip_delay,
-                            move |window, cx| {
-                                super::tooltips::sidebar_tooltip(
-                                    tooltip.clone(),
-                                    tooltip_span,
-                                    scale,
-                                    window,
-                                    cx,
-                                )
-                            },
-                        )
-                    },
-                )
-                .into_any_element(),
-        )
-    }
 }

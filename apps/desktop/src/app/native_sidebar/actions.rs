@@ -33,6 +33,8 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "inboxMenu" {
             // A row of an Inbox menu (native_inbox/menus.rs) shown with this menu.
             self.run_inbox_menu_command(&action.command, cx);
+        } else if action.command["type"] == ghostex_gx_core::FOLD_MENU_ROWS {
+            self.fold_native_sidebar_menu_rows(cx);
         } else if action.command["type"] == "storageMenu" {
             // A row of the Storage page's right click menu (native_storage/menu.rs).
             self.run_storage_menu_command(&action.command, cx);

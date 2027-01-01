@@ -203,12 +203,14 @@ fn computers_row(
     scale: f32,
     ink: Ink,
 ) -> gpui::Div {
+    // They share one line: with more than three, two and how many others.
+    let named = if computers.len() > 3 { 2 } else { 3 };
     let value = h_flex()
         .flex_1()
         .min_w_0()
         .overflow_hidden()
         .gap(px(10.0 * scale))
-        .children(computers.iter().map(|computer| {
+        .children(computers.iter().take(named).map(|computer| {
             h_flex()
                 .flex_none()
                 .items_center()
@@ -225,6 +227,10 @@ fn computers_row(
                 .when(computer.hidden, |chip| {
                     chip.child(div().text_color(ink.quiet).child("hidden"))
                 })
-        }));
+        }))
+        .when(computers.len() > named, |row| {
+            let more = format!("+{}", computers.len() - named);
+            row.child(div().flex_none().text_color(ink.quiet).child(more))
+        });
     label_row("On", value, label_width, scale, ink)
 }

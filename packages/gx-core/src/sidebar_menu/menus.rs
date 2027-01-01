@@ -362,6 +362,16 @@ impl<'a> SidebarMenus<'a> {
         self.label_catalog.hash(&mut hasher);
         self.filter_catalog.hash(&mut hasher);
         self.has_cloud_boxes.hash(&mut hasher);
+        for computer in &self.view.computers {
+            computer.machine_id.hash(&mut hasher);
+            computer.label.hash(&mut hasher);
+            computer.connected.hash(&mut hasher);
+            computer.hidden.hash(&mut hasher);
+            computer
+                .hidden_needs_you
+                .map(|wait| wait.as_str())
+                .hash(&mut hasher);
+        }
         hasher.finish()
     }
 
@@ -771,6 +781,11 @@ impl<'a> SidebarMenus<'a> {
             mutes: self.project_can_be_muted(&group.core.group_id),
             open_targets: &self.host.open_targets,
             clone_on: super::clone_on::clone_on_menu(group, self.inputs),
+            computers: super::computers::project_computers_menu(
+                &group.core.group_id,
+                &group.core.machine_names,
+                &self.view.computers,
+            ),
             workspace: self.workspaces.as_ref().and_then(|workspaces| {
                 let project_id = group.core.project_context.as_ref()?.project_id.as_str();
                 Some((
@@ -902,6 +917,7 @@ impl<'a> SidebarMenus<'a> {
             drawn_project_group_ids: &drawn,
             // Asked of the registry, not the drawn rows: another ticked filter may be hiding them.
             cloud_box_rows: self.has_cloud_boxes,
+            computers: &self.view.computers,
             lanes,
         })
     }

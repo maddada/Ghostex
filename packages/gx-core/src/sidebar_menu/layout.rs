@@ -295,6 +295,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("openFolder", "Open Folder", "folder-open"),
     row("openIn", "Open in", "external-link"),
     row("cloneOn", "Clone on…", "copy-plus"),
+    row("computers", "Computers", "device-desktop"),
     toggle(
         "sleepInactive",
         "Sleep Inactive",
@@ -609,6 +610,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
     match spot {
         ProjectMenuSpot::Sidebar => vec![
             Tiles(vec!["renameProject", "addWorktree", "newTerminal"]),
+            Row("computers"),
             Submenu("copy", nodes(&["copyPath", "copyRemoteUrl"])),
             Row("projectFolders"),
             Submenu(
@@ -636,6 +638,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
         ],
         ProjectMenuSpot::Phone => vec![
             Row("projectActions"),
+            Row("computers"),
             Row("renameProject"),
             Submenu("copy", nodes(&["copyPath"])),
             Row("projectFolders"),

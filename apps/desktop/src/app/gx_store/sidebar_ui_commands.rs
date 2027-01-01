@@ -16,7 +16,9 @@
 //! clears the multi-selection the way the hotkey does. The full list, with the reveal and the Space
 //! differences, is in docs/2026-09-19/rust-core/PROGRESS.md.
 
-use ghostex_gx_core::{SectionId, SidebarMode, SidebarUiIntent, ToggleAllProjectsInput};
+use ghostex_gx_core::{
+    MachinePick, SectionId, SidebarMode, SidebarUiIntent, ToggleAllProjectsInput,
+};
 use serde_json::Value;
 
 use crate::GhostexGpuiApp;
@@ -94,10 +96,28 @@ impl GhostexGpuiApp {
             "toggleCoordinator" => Some(SidebarUiIntent::ToggleCoordinatorCollapsed {
                 sidebar_session_id: text("sessionId")?,
             }),
-            "toggleProjectMachine" => Some(SidebarUiIntent::ToggleProjectMachineHidden {
-                group_id: text("groupId")?,
-                machine_id: text("machineId")?,
-            }),
+            ghostex_gx_core::PICK_COMPUTERS => {
+                let machines = || {
+                    let machines = command["machines"].as_array().into_iter().flatten();
+                    machines
+                        .filter_map(|id| id.as_str().map(str::to_owned))
+                        .collect()
+                };
+                Some(SidebarUiIntent::PickMachines {
+                    group_id: text("groupId"),
+                    pick: match command["pick"].as_str()? {
+                        "toggle" => MachinePick::Toggle(text("machineId")?),
+                        "only" => MachinePick::Only {
+                            machine_id: text("machineId")?,
+                            machines: machines(),
+                        },
+                        "all" => MachinePick::All(machines()),
+                        "none" => MachinePick::None(machines()),
+                        "invert" => MachinePick::Invert(machines()),
+                        _ => return None,
+                    },
+                })
+            }
             "toggleCoordinatorOlder" => Some(SidebarUiIntent::ToggleCoordinatorOlderThreads {
                 sidebar_session_id: text("sessionId")?,
             }),
