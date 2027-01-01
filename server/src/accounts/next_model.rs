@@ -419,10 +419,11 @@ fn most_left_first(state: &AppState, others: &mut Vec<ListModel>) {
         .enumerate()
         .map(|(at, next)| json!({ "agent": next.agent, "model": next.model, "at": at }))
         .collect();
-    let sorted: Vec<ListModel> = crate::ghostex_cli::most_left_of_roster(&picks, &roster)
-        .iter()
-        .filter_map(|pick| others.get(pick["at"].as_u64()? as usize).cloned())
-        .collect();
+    let sorted: Vec<ListModel> =
+        crate::coordinators::agent_room::most_left_of_roster(&picks, &roster, Utc::now())
+            .iter()
+            .filter_map(|pick| others.get(pick["at"].as_u64()? as usize).cloned())
+            .collect();
     *others = sorted;
 }
 

@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use super::command::flag_text;
 use super::{setup, usage_room};
+use crate::coordinators::agent_room::{model_room, most_left_first, provider_of};
 use crate::ghostex_cli::{
     agents,
     args::{Flags, ParsedArgs},
@@ -35,59 +36,12 @@ pub(super) struct WorkPick {
 /// Why nothing new should start on `pick` now (`low` or `out`), when its agent's accounts are read.
 /// `own` counts the model's own limit as well (Fable's), which the next model of a list gets around.
 fn room_flag(room: &Value, pick: &Value, own: bool) -> Option<String> {
-    Some(room_state(room, pick, own)?.0)
-}
-
-/// [`room_flag`] with what the summary knows of when there is room again: `{ until, signedOut }`.
-fn room_state(room: &Value, pick: &Value, own: bool) -> Option<(String, Value)> {
-    let provider = usage_room::provider_of(agents::text(pick, "agent"))?;
+    let provider = provider_of(agents::text(pick, "agent"))?;
     let row = room["agents"]
         .as_array()?
         .iter()
         .find(|row| row["agent"] == provider)?;
-    let model = agents::text(pick, "model").to_lowercase();
-    let shared = usage_room::shares_a_limit(provider, &model);
-    row["flag"]
-        .as_str()
-        .filter(|flag| !shared && matches!(*flag, "low" | "out"))
-        .map(|flag| {
-            let why = json!({ "until": row["roomAt"], "signedOut": row["signedOut"] });
-            (flag.to_string(), why)
-        })
-        .or_else(|| {
-            row["modelFlags"]
-                .as_object()
-                .filter(|_| own || shared)?
-                .iter()
-                .find(|(name, _)| usage_room::names_model(name, &model))
-                .and_then(|(name, flag)| {
-                    let why = json!({ "until": row["modelRoomAt"][name], "signedOut": false });
-                    Some((flag.as_str()?.to_string(), why))
-                })
-        })
-}
-
-/// The models of a setup (`allKinds`, kinds.rs) that new threads skip now, for Settings > Coordinators' Thread
-/// models: `[{ agent, model, until, signedOut }]`, from the accounts as Ghostex keeps them
-/// (`roster` with `cachedOnly`). The same rule as `start-thread --work`, so a row never says
-/// "No room" for a model that would get the thread.
-pub(crate) fn models_without_room(setup: &Value, roster: &Value) -> Vec<Value> {
-    let room = usage_room::summarize(&Value::Null, roster, chrono::Utc::now());
-    let mut found: Vec<Value> = Vec::new();
-    for kind in setup["allKinds"].as_array().into_iter().flatten() {
-        for pick in kind["models"].as_array().into_iter().flatten() {
-            let same = |row: &Value| row["agent"] == pick["agent"] && row["model"] == pick["model"];
-            if found.iter().any(same) {
-                continue;
-            }
-            if let Some((_, mut row)) = room_state(&room, pick, true) {
-                row["agent"] = pick["agent"].clone();
-                row["model"] = pick["model"].clone();
-                found.push(row);
-            }
-        }
-    }
-    found
+    Some(model_room(row, provider, agents::text(pick, "model"), own)?.0)
 }
 
 fn state_words(flag: &str) -> &'static str {
@@ -216,7 +170,7 @@ fn work_done_by(launch: &Value, flags: &Flags) -> Work {
 }
 
 fn maker_of(agent: &str, model: &str) -> String {
-    let family = usage_room::provider_of(agent).unwrap_or(agent);
+    let family = provider_of(agent).unwrap_or(agent);
     crate::coordinators::kinds::maker(family, model)
 }
 
@@ -288,7 +242,10 @@ pub(super) fn resolve(
     }
     let room = usage_room::read(view, flags);
     let ordered = if kind["mostLeft"] == true {
-        usage_room::most_left_first(&models, &room)
+        most_left_first(
+            &models,
+            room["agents"].as_array().map_or(&[], Vec::as_slice),
+        )
     } else {
         models.clone()
     };
