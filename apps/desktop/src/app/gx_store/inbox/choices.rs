@@ -242,8 +242,13 @@ impl GhostexGpuiApp {
             .chain(copies.filter(|copy| listed(copy).is_some_and(|copy| copy.muted)))
             .collect();
         self.gx_store_mute_project(project.clone(), false, cx);
-        if left_out {
-            self.gx_store_leave_out(&project, false, cx);
+        // Each computer keeps its own ticks, and the line it was picked in stands for all of them.
+        let left_out: Vec<ProjectKey> = (muted.iter())
+            .filter(|copy| listed(copy).is_some_and(|copy| copy.left_out))
+            .cloned()
+            .collect();
+        for copy in &left_out {
+            self.gx_store_leave_out(copy, false, cx);
         }
         let unmuted = project.clone();
         let app = cx.weak_entity();
@@ -254,8 +259,8 @@ impl GhostexGpuiApp {
                         json!({ "op": "mute", "projectId": copy.project_id, "muted": true });
                     app.gx_store_choose_inbox_project(copy.machine.clone(), params, cx);
                 }
-                if left_out {
-                    app.gx_store_leave_out(&project, true, cx);
+                for copy in &left_out {
+                    app.gx_store_leave_out(copy, true, cx);
                 }
             });
         });

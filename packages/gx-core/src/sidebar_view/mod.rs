@@ -158,7 +158,7 @@ pub use projects::{
 pub use reveal::{
     reveal_plan, sidebar_mode_of_row, space_for_focused_row, FocusedRowSpace, SidebarRevealPlan,
 };
-pub use same_project::copies_on_other_computers;
+pub use same_project::{copies_on_other_computers, same_project_keys};
 pub use session_slot::{rendered_session_ids, session_slot_plan, SessionSlotPlan};
 pub use slot_hotkey::{project_slot_plan, ProjectSlotPlan};
 pub use space_groups::{SpaceGroups, SpacePlace};

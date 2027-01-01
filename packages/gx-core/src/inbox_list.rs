@@ -10,10 +10,12 @@
 //! SEE-ALSO: apps/desktop/src/app/gx_store/inbox/ (reads each computer),
 //! apps/mobile/app/src/inbox/list.ts (the phone's copy of these rules).
 
+use std::collections::BTreeMap;
+
 use ghostex_i18n::{tr, tr_args};
 use serde_json::Value;
 
-use crate::keys::MachineId;
+use crate::keys::{MachineId, ProjectKey};
 
 pub const INBOX_READ_ENDPOINT: &str = "/api/readInbox";
 pub const INBOX_UPDATE_ENDPOINT: &str = "/api/updateInbox";
@@ -31,6 +33,8 @@ pub struct MachineInbox<'a> {
     pub order: &'a [String],
     /// The ids of all of its projects, also those the sidebar doesn't show.
     pub every: &'a [String],
+    /// What each project has in common with its copies on other computers (`same_project_keys`).
+    pub same: &'a BTreeMap<ProjectKey, String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +43,8 @@ pub struct InboxProject {
     /// The computer's name, for a project of another computer.
     pub computer: Option<String>,
     pub project_id: String,
+    /// The same text for the same project on several computers; `None` for one that is only itself.
+    pub same: Option<String>,
     pub name: String,
     pub muted: bool,
     /// Muted with its Space, not by itself.
@@ -209,6 +215,25 @@ impl InboxList {
         self.projects.iter().filter(|project| !project.muted)
     }
 
+    /// The lines of the Projects menu for `projects`: the copies of one project on several computers
+    /// are one line, where its first copy stands.
+    ///
+    /// CDXC:Inbox 2027-01-01 DECISION:
+    /// User: "in the filters if the same project is there mutliple times please group them like i see 5 "madda" home projects at least we should show the machine icon of each one next to its name but i prefer if we just merge them into 1 where makes sense more than showing each with machine icon". The same project is the same repository and folder, or every computer's Ghostex AI or Chats, never only the same name: those stay apart with their computer's icon. A line acts on all of its copies, and what each computer keeps changes only by a click.
+    pub fn lines<'a>(projects: Vec<&'a InboxProject>) -> Vec<Vec<&'a InboxProject>> {
+        let mut lines: Vec<Vec<&InboxProject>> = Vec::new();
+        for project in projects {
+            let line = project.same.as_ref().and_then(|same| {
+                (lines.iter_mut()).find(|line| line[0].same.as_ref() == Some(same))
+            });
+            match line {
+                Some(line) => line.push(project),
+                None => lines.push(vec![project]),
+            }
+        }
+        lines
+    }
+
     pub fn muted(&self) -> impl Iterator<Item = &InboxProject> {
         (self.projects.iter()).filter(|project| project.muted && !project.muted_by_space)
     }
@@ -247,8 +272,11 @@ impl InboxList {
     /// The Projects button: "All projects", "3 of 4 projects" while some are left out, or "No
     /// projects" when there is none that is ticked.
     pub fn projects_label(&self) -> String {
-        let all = self.choices().count();
-        let on = self.choices().filter(|project| !project.left_out).count();
+        let lines = Self::lines(self.choices().collect());
+        let all = lines.len();
+        let on = (lines.iter())
+            .filter(|line| line.iter().all(|project| !project.left_out))
+            .count();
         if self.nothing_picked() {
             tr("No projects").to_string()
         } else if on == all {
@@ -312,14 +340,19 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
                 let (review, finished) = rows(project, "finished")
                     .into_iter()
                     .partition(|row| row["review"].is_object());
-                InboxProject {
+                let key = ProjectKey {
                     machine: computer.machine.clone(),
-                    computer: (!computer.machine.is_local())
-                        .then(|| computer.machine_name.to_string()),
                     project_id: project["projectId"]
                         .as_str()
                         .unwrap_or_default()
                         .to_string(),
+                };
+                InboxProject {
+                    same: computer.same.get(&key).cloned(),
+                    machine: key.machine,
+                    computer: (!computer.machine.is_local())
+                        .then(|| computer.machine_name.to_string()),
+                    project_id: key.project_id,
                     name: project["name"].as_str().unwrap_or_default().to_string(),
                     muted: project["muted"] == true,
                     muted_by_space: project["mutedBySpace"] == true,
@@ -388,6 +421,7 @@ mod tests {
             list: Some(&list),
             order: &[],
             every: &every,
+            same: &BTreeMap::new(),
         }])
     }
 

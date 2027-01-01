@@ -321,7 +321,6 @@ pub use crate::sidebar_ui::{
     COLLAPSE_STORAGE_VERSION, HIDDEN_ITEMS_STORAGE_KEY, MACHINE_TAB_STORAGE_KEY,
     PROJECT_COLLECTIONS_STORAGE_KEY, SIDEBAR_WINDOW_SCOPE_ID,
 };
-pub use crate::sidebar_view::copies_on_other_computers;
 pub use crate::sidebar_view::extension_panel;
 pub use crate::sidebar_view::MergedProjectRow;
 pub use crate::sidebar_view::{
@@ -366,6 +365,7 @@ pub use crate::sidebar_view::{
     project_workspace_id, remote_window_workspace, toggle_all_project_ids, window_machine_tabs,
     window_spaces, window_workspace, ColumnEntry, WindowWorkspace, MACHINE_SESSION_MEMORY_SPACE_ID,
 };
+pub use crate::sidebar_view::{copies_on_other_computers, same_project_keys};
 pub use crate::sidebar_view::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
