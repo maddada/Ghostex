@@ -52,9 +52,7 @@ fn native_view(window: WindowHandle<Root>, cx: &mut gpui::App) -> Option<usize> 
 
 impl GhostexGpuiApp {
     /// The shown page window, when the open app modal is one.
-    fn shown_visual_page(
-        &self,
-    ) -> Option<(WindowHandle<Root>, Entity<GpuiVisualPageModalWindow>)> {
+    fn shown_visual_page(&self) -> Option<(WindowHandle<Root>, Entity<GpuiVisualPageModalWindow>)> {
         let modal = self.native_app_modal.as_ref()?;
         let view = modal.view.clone().downcast().ok()?;
         Some((modal.window, view))
