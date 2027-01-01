@@ -160,6 +160,8 @@ impl GhostexGpuiApp {
         if plan.live {
             self.gx_store_acknowledge_attention(plan.session.clone(), cx);
             self.gx_store.sidebar_remote_focus.counters.acknowledgements += 1;
+        } else {
+            self.gx_store_acknowledge_once_live(plan.session.clone(), cx);
         }
         let tab_selections = self.gx_store.sidebar_remote_focus.counters.tab_selections;
         {
@@ -184,6 +186,38 @@ impl GhostexGpuiApp {
             counters.marks_missed += 1;
         }
         self.gx_store_record_remote_focus(plan);
+    }
+
+    /// The click on a row of a computer that is still connecting saw the session, too: its done dot
+    /// goes once that computer's rows are there, if the user has the session before them then.
+    fn gx_store_acknowledge_once_live(
+        &mut self,
+        session: SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            // A click is kept for 30 seconds at most (app/row_wait.rs).
+            for _ in 0..80 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                let seen = this.update(cx, |this, cx| {
+                    let live = this.gx_store.core.presentation();
+                    let seen = live.loaded_live(&session.machine).is_some()
+                        && super::client_presence::is_session_viewed_in_focused_window(
+                            &session, cx,
+                        );
+                    if seen {
+                        this.gx_store_acknowledge_attention(session.clone(), cx);
+                    }
+                    seen
+                });
+                if seen.unwrap_or(true) {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     /// A remote tab was selected (the store's own open, or an attach that completes later).
