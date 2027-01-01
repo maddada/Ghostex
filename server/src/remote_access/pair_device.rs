@@ -164,6 +164,10 @@ pub struct PairDeviceParams {
     pub kind: PairingDeviceKind,
     #[serde(default)]
     pub tailcat_client_key: Option<String>,
+    /// The key of its own the phone will dial this computer with, beside the one above
+    /// (CDXC:RemotePairing 2027-01-01 in `finish_pairing`). Older phones send none.
+    #[serde(default)]
+    pub tailcat_link_key: Option<String>,
     /// Pairing v2: the phone's device key. A phone without one is too old to pair.
     #[serde(default)]
     pub device_key: Option<DeviceKey>,
@@ -297,6 +301,25 @@ pub fn parse_pair_device_params(body: &Value) -> Result<PairDeviceParams, PairDe
             "tailcatClientKey must be a nodekey: public key.".to_string(),
         ));
     }
+    // Only a phone's, and only beside the key it pairs with.
+    let tailcat_link_key = params
+        .tailcat_link_key
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty())
+        .filter(|key| {
+            params.kind == PairingDeviceKind::Phone
+                && tailcat_client_key
+                    .as_deref()
+                    .is_some_and(|client_key| client_key != key)
+        });
+    if tailcat_link_key
+        .as_deref()
+        .is_some_and(|key| !is_tailcat_client_public_key(key))
+    {
+        return Err(PairDeviceError::BadRequest(
+            "tailcatLinkKey must be a nodekey: public key.".to_string(),
+        ));
+    }
     if params.kind == PairingDeviceKind::Computer && tailcat_client_key.is_none() {
         return Err(PairDeviceError::BadRequest(
             "A computer must send its tailcatClientKey: that key is what pairing lets in."
@@ -344,6 +367,7 @@ pub fn parse_pair_device_params(body: &Value) -> Result<PairDeviceParams, PairDe
         server_link,
         kind: params.kind,
         tailcat_client_key,
+        tailcat_link_key,
         device_key: Some(device_key),
         // Approver keys are phones' (Face ID / fingerprint); a computer's desktop enrolls its own.
         approver_key: match params.kind {
@@ -542,6 +566,10 @@ fn approval_action(
             // (CDXC:ServerLinks 2026-12-05 in server_links.rs), so a plain pairing can't become one.
             "serverLink": params.server_link.as_ref().map(|link| link.server_id.clone()),
         }));
+    // What the owner approves names this key too; an older phone's request stays as it was.
+    if let (Some(link_key), Some(params)) = (&params.tailcat_link_key, req.params.as_object_mut()) {
+        params.insert("tailcatLinkKey".to_string(), json!(link_key));
+    }
     if use_pin {
         req = req.pin(pin);
     }
@@ -669,10 +697,13 @@ pub fn begin_pairing(
 
     // Checked once the code is spent, so it tells nobody without a code which keys are paired
     // (CDXC:RemotePairing 2026-11-11 SECURITY in paired_devices.rs).
-    if let Some(client_key) = params.tailcat_client_key.as_deref() {
+    for key in [&params.tailcat_client_key, &params.tailcat_link_key]
+        .into_iter()
+        .flatten()
+    {
         if let Some(holder) = super::paired_devices::tailcat_key_held_by_another_device(
             db,
-            client_key,
+            key,
             &device_key.public_key,
         )? {
             return Err(key_held_by(&holder));
@@ -777,6 +808,7 @@ pub fn begin_pairing(
             auto_approved: None,
             nonce: String::new(),
             tailcat_client_key: params.tailcat_client_key.clone(),
+            tailcat_link_key: params.tailcat_link_key.clone(),
             device_key: StoredDeviceKey {
                 algorithm: device_key.algorithm.clone(),
                 public_key: device_key.public_key.clone(),
@@ -858,6 +890,8 @@ pub fn parse_ssh_pairing_params(body: &Value) -> Result<PairDeviceParams, PairDe
             object.remove("sshPublicKey");
             object.remove("tailcatClientKey");
         }
+        // Such a phone pairs with its own key for this computer already (sshPairing.ts).
+        object.remove("tailcatLinkKey");
         object.insert("kind".to_string(), json!("phone"));
     }
     let params = parse_pair_device_params(&body)?;
@@ -1028,6 +1062,7 @@ pub fn begin_ssh_pairing(
             auto_approved: Some(node),
             nonce: nonce.clone(),
             tailcat_client_key: params.tailcat_client_key.clone(),
+            tailcat_link_key: params.tailcat_link_key.clone(),
             device_key: StoredDeviceKey {
                 algorithm: device_key.algorithm.clone(),
                 public_key: device_key.public_key.clone(),
@@ -1084,6 +1119,7 @@ pub fn begin_ssh_pairing(
             auto_approved: None,
             nonce: nonce.clone(),
             tailcat_client_key: params.tailcat_client_key.clone(),
+            tailcat_link_key: params.tailcat_link_key.clone(),
             device_key: StoredDeviceKey {
                 algorithm: device_key.algorithm.clone(),
                 public_key: device_key.public_key.clone(),
@@ -1514,6 +1550,9 @@ fn failure_error(failure: &FinishFailure) -> PairDeviceError {
     }
 }
 
+/// The earlier entries a pairing retires, and the phone's own key if it was saved with the new one.
+type SavedEntry = (Vec<RemotePairedDeviceRecord>, Option<String>);
+
 /// Writes what an approved pairing grants: the restricted SSH key line, the device row with its
 /// device key, a device token bound to that key, the tailcat allow-list entry, and the phone's
 /// approver key.
@@ -1585,42 +1624,68 @@ fn finish_pairing(
     retired after it (their key lines, the push store, the allow-list).
     */
     // The holder check, the new entry and the entries it retires, read in one IMMEDIATE transaction.
-    let save_entry =
-        || -> Result<Result<Vec<RemotePairedDeviceRecord>, PairDeviceError>, anyhow::Error> {
-            // Checked again here: a device may have paired with that key while this one waited.
-            if let Some(client_key) = pending.tailcat_client_key.as_deref() {
-                if let Some(holder) = super::paired_devices::tailcat_key_held_by_another_device(
-                    context.db,
-                    client_key,
-                    &pending.device_key.public_key,
-                )? {
-                    return Ok(Err(key_held_by(&holder)));
-                }
+    let save_entry = || -> Result<Result<SavedEntry, PairDeviceError>, anyhow::Error> {
+        // Checked again here: a device may have paired with that key while this one waited.
+        for key in [&pending.tailcat_client_key, &pending.tailcat_link_key]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(holder) = super::paired_devices::tailcat_key_held_by_another_device(
+                context.db,
+                key,
+                &pending.device_key.public_key,
+            )? {
+                return Ok(Err(key_held_by(&holder)));
             }
-            repository.insert_device(&record)?;
-            let mut earlier = super::paired_devices::earlier_pairings_of_same_device(
+        }
+        repository.insert_device(&record)?;
+        let mut earlier = super::paired_devices::earlier_pairings_of_same_device(
+            context.db,
+            &device_id,
+            pending.tailcat_client_key.as_deref(),
+            // Proven: `pairing_status` checked this key's signature before finishing the pairing.
+            &pending.device_key.public_key,
+        )?;
+        // A phone trusted over SSH earlier and now pairing for Easy Connect too: this entry replaces
+        // its SSH-only one, so Settings › Devices lists the phone once.
+        if pending.over_ssh && pending.tailcat_client_key.is_some() {
+            for device in super::paired_devices::earlier_ssh_trusts_of_same_device(
                 context.db,
                 &device_id,
-                pending.tailcat_client_key.as_deref(),
-                // Proven: `pairing_status` checked this key's signature before finishing the pairing.
                 &pending.device_key.public_key,
-            )?;
-            // A phone trusted over SSH earlier and now pairing for Easy Connect too: this entry replaces
-            // its SSH-only one, so Settings › Devices lists the phone once.
-            if pending.over_ssh && pending.tailcat_client_key.is_some() {
-                for device in super::paired_devices::earlier_ssh_trusts_of_same_device(
-                    context.db,
-                    &device_id,
-                    &pending.device_key.public_key,
-                )? {
-                    if !earlier.iter().any(|known| known.id == device.id) {
-                        earlier.push(device);
-                    }
+            )? {
+                if !earlier.iter().any(|known| known.id == device.id) {
+                    earlier.push(device);
                 }
             }
-            Ok(Ok(earlier))
-        };
-    let earlier = match pending.tailcat_client_key.as_deref() {
+        }
+        /*
+        CDXC:RemotePairing 2027-01-01 WHY:
+        A phone registered its own key for this computer (`register_device_link_key`) right after it
+        had paired, and each new key starts the Easy Connect helpers again: the connection a phone
+        had just opened ended about a second later (2.5 s without one on the user's phone, 5 s on a
+        slow line in the lab). The key now comes with the pairing. It waits with the request, counts
+        for nothing until the owner approved it, and is saved with the entry and its allow-list line
+        or not at all, so the helpers start again once, before the phone dials. It leaves with the
+        entry like a registered one, and the answer names it. An earlier entry of this phone with
+        another key keeps that one for the new entry (`retire_earlier_pairings`): a phone that finds
+        out only from the answer which saved computer this is goes on dialing with it. Not told that
+        its key was taken, a phone registers it as before.
+        SEE-ALSO: apps/mobile/app/src/machines/pairing.ts.
+        */
+        let mut link_key = pending.tailcat_link_key.clone();
+        for device in &earlier {
+            let known = repository.device_link_key(&device.id)?;
+            if known.is_some() && known != link_key {
+                link_key = None;
+            }
+        }
+        if let Some(link_key) = link_key.as_deref() {
+            repository.set_device_link_key(&device_id, link_key)?;
+        }
+        Ok(Ok((earlier, link_key)))
+    };
+    let (earlier, link_key) = match pending.tailcat_client_key.as_deref() {
         // With an Easy Connect key, the entry and its allow-list line are one write under the
         // tailcat lock, refused whole while Easy Connect is off (CDXC:RemotePairing 2026-11-13 in
         // tailcat/status.rs), so a pairing refused there leaves no entry behind.
@@ -1634,14 +1699,19 @@ fn finish_pairing(
                         crate::tailcat::EASY_CONNECT_OFF_REFUSAL.to_string(),
                     )));
                 }
-                let earlier = save_entry()?;
-                if earlier.is_ok() {
-                    state.allowed_client_keys = super::paired_devices::allow_list_adding(
-                        &state.allowed_client_keys,
-                        client_key,
-                    );
+                let saved = save_entry()?;
+                if let Ok((_, link_key)) = &saved {
+                    for key in [Some(client_key), link_key.as_deref()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        state.allowed_client_keys = super::paired_devices::allow_list_adding(
+                            &state.allowed_client_keys,
+                            key,
+                        );
+                    }
                 }
-                Ok(earlier)
+                Ok(saved)
             },
         )??,
         None => {
@@ -1650,9 +1720,9 @@ fn finish_pairing(
                 rusqlite::TransactionBehavior::Immediate,
             )
             .map_err(anyhow::Error::from)?;
-            let earlier = save_entry()??;
+            let saved = save_entry()??;
             transaction.commit().map_err(anyhow::Error::from)?;
-            earlier
+            saved
         }
     };
     if let Some(key) = &key {
@@ -1670,12 +1740,16 @@ fn finish_pairing(
         if let Err(error) = appended {
             // No key line, no entry, and no allow-list line for it.
             let _ = repository.remove_device(&device_id);
-            if let Some(client_key) = pending.tailcat_client_key.as_deref() {
+            let _ = repository.remove_device_link_key(&device_id);
+            for key in [&link_key, &pending.tailcat_client_key]
+                .into_iter()
+                .flatten()
+            {
                 let _ = super::paired_devices::remove_tailcat_client_key(
                     context.paths,
                     context.db,
                     context.tailcat_runtime,
-                    client_key,
+                    key,
                     Some(&pending.device_key.public_key),
                 );
             }
@@ -1795,6 +1869,9 @@ fn finish_pairing(
     if let Some(token) = device_api_token {
         answer["deviceApiToken"] = json!(token);
         answer["deviceTokenExpiresAtMs"] = json!(token_expires_at.timestamp_millis());
+    }
+    if let Some(link_key) = &link_key {
+        answer["tailcatLinkKey"] = json!(link_key);
     }
     // The connecting computer signs in with its key from now on; an older one never asks.
     if computer_key {

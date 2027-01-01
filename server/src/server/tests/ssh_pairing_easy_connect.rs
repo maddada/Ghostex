@@ -18,14 +18,14 @@ use ghostex_gx_protocol::pairing::{pairing_status_payload, PairingStatus, DEVICE
 const TAILCAT_KEY: &str =
     "nodekey:1111111111111111111111111111111111111111111111111111111111111111";
 
-struct Phone {
+pub(super) struct Phone {
     key: EcdsaKeyPair,
-    public_key: String,
+    pub(super) public_key: String,
     last_ask_ms: Mutex<u64>,
 }
 
 impl Phone {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let rng = ring::rand::SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
         let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
@@ -54,28 +54,30 @@ impl Phone {
         body
     }
 
+    /// `payload` signed with the phone's device key.
+    pub(super) fn sign(&self, payload: &[u8]) -> String {
+        let signature = self
+            .key
+            .sign(&ring::rand::SystemRandom::new(), payload)
+            .unwrap();
+        base64::engine::general_purpose::STANDARD.encode(signature.as_ref())
+    }
+
     /// A `/api/pairingStatus` ask signed with the phone's device key.
-    fn ask(&self, pending_id: &str) -> Value {
+    pub(super) fn ask(&self, pending_id: &str) -> Value {
         let mut last = self.last_ask_ms.lock().unwrap();
         let timestamp_ms = (crate::security::now_ms()).max(*last + 1);
         *last = timestamp_ms;
-        let signature = self
-            .key
-            .sign(
-                &ring::rand::SystemRandom::new(),
-                &pairing_status_payload(pending_id, timestamp_ms),
-            )
-            .unwrap();
         json!({
             "pendingId": pending_id,
             "timestampMs": timestamp_ms,
-            "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+            "signature": self.sign(&pairing_status_payload(pending_id, timestamp_ms)),
         })
     }
 }
 
 /// A well-formed `ssh-ed25519` public key line.
-fn ed25519_line() -> String {
+pub(super) fn ed25519_line() -> String {
     let mut blob = Vec::new();
     for part in [b"ssh-ed25519".as_slice(), &[7_u8; 32]] {
         blob.extend_from_slice(&(part.len() as u32).to_be_bytes());
@@ -103,11 +105,11 @@ fn asks() -> TailnetOwnerCheck {
 /// These tests share the process-wide pairing rate limit, so they run one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-struct Computer {
+pub(super) struct Computer {
     _temp: tempfile::TempDir,
-    state: Arc<AppState>,
+    pub(super) state: Arc<AppState>,
     /// The SSH key lines the pairing wrote (device id), in place of `~/.ssh/authorized_keys`.
-    key_lines: Mutex<Vec<String>>,
+    pub(super) key_lines: Mutex<Vec<String>>,
 }
 
 /// A pairing that lets a key in with Easy Connect on starts `serve` helpers (the tests' pretend one,
@@ -120,7 +122,7 @@ impl Drop for Computer {
 }
 
 impl Computer {
-    fn new() -> (std::sync::MutexGuard<'static, ()>, Self) {
+    pub(super) fn new() -> (std::sync::MutexGuard<'static, ()>, Self) {
         let guard = ONE_AT_A_TIME
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -167,8 +169,24 @@ impl Computer {
     }
 
     fn status(&self, phone: &Phone, pending_id: &str) -> crate::remote_access::PairingStatusAnswer {
+        self.try_status(phone, pending_id, true).expect("status")
+    }
+
+    /// The phone's ask; with `key_line_written` false its SSH key line can't be written.
+    pub(super) fn try_status(
+        &self,
+        phone: &Phone,
+        pending_id: &str,
+        key_line_written: bool,
+    ) -> Result<
+        crate::remote_access::PairingStatusAnswer,
+        crate::remote_access::pair_device::PairDeviceError,
+    > {
         let db = crate::storage::open_gxserver_database(&self.state.paths).unwrap();
         let append = |_key: &crate::remote_access::ParsedSshPublicKey, id: &str, _name: &str| {
+            if !key_line_written {
+                anyhow::bail!("the key line could not be written");
+            }
             self.key_lines.lock().unwrap().push(id.to_string());
             Ok(())
         };
@@ -190,10 +208,10 @@ impl Computer {
             remove_key: &remove,
             finish_in_background: None,
         };
-        pairing_status(&context, parse_signed_ask(&phone.ask(pending_id)).unwrap()).expect("status")
+        pairing_status(&context, parse_signed_ask(&phone.ask(pending_id)).unwrap())
     }
 
-    fn devices(&self) -> Vec<crate::remote_access::RemotePairedDeviceRecord> {
+    pub(super) fn devices(&self) -> Vec<crate::remote_access::RemotePairedDeviceRecord> {
         let db = crate::storage::open_gxserver_database(&self.state.paths).unwrap();
         RemotePairingRepository::new(&db).list_devices().unwrap()
     }

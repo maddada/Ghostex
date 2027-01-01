@@ -340,6 +340,8 @@ pub struct PendingPairing {
     /// from the code), so the same phone asking again gets the same request back.
     pub nonce: String,
     pub tailcat_client_key: Option<String>,
+    /// A phone's own key for this computer; it lets nothing in before the pairing is approved.
+    pub tailcat_link_key: Option<String>,
     pub device_key: StoredDeviceKey,
     pub approver_key: Option<ApproverKey>,
     /// The match PIN as the device shows it; `None` only for legacy pre-PIN phones.
@@ -406,6 +408,7 @@ impl PendingPairing {
             "overSsh": self.over_ssh,
             "nonce": self.nonce,
             "tailcatClientKey": self.tailcat_client_key,
+            "tailcatLinkKey": self.tailcat_link_key,
             "deviceKey": {
                 "algorithm": self.device_key.algorithm,
                 "publicKey": self.device_key.public_key,
@@ -458,6 +461,7 @@ impl PendingPairing {
             auto_approved: None,
             nonce: text(&saved["nonce"]).unwrap_or_default(),
             tailcat_client_key: text(&saved["tailcatClientKey"]),
+            tailcat_link_key: text(&saved["tailcatLinkKey"]),
             device_key: StoredDeviceKey {
                 algorithm: text(&saved["deviceKey"]["algorithm"])?,
                 public_key: text(&saved["deviceKey"]["publicKey"])?,
