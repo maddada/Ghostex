@@ -315,9 +315,11 @@ impl ModelPickerField {
         self.actions = actions;
     }
 
-    /// Opens the card as a press on the button does.
-    pub(crate) fn open_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the card as a press on the button does. `params` is what [`Self::sync`] gives it:
+    /// a control opened before it was ever drawn has none yet.
+    pub(crate) fn open_now(&mut self, params: Value, window: &mut Window, cx: &mut Context<Self>) {
         if self.open.is_none() {
+            self.params = params;
             self.open_picker(window, cx);
         }
     }

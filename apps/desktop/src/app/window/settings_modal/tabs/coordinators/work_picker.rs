@@ -141,7 +141,8 @@ impl CoordinatorsTab {
             .as_ref()
             .map_or(1, |view| models_of(&view["setup"], KINDS[index].0).len());
         if let Some(picker) = self.work_pickers[index].get(count).cloned() {
-            picker.update(cx, |picker, cx| picker.open_now(window, cx));
+            let params = json!({ "kind": KINDS[index].1, "at": count });
+            picker.update(cx, |picker, cx| picker.open_now(params, window, cx));
         }
     }
 
