@@ -39,6 +39,9 @@ pub struct ProjectMenuInput<'a> {
     pub clone_on: Option<MenuItem>,
     /// Computers (`computers.rs`), while more than one is in the sidebar.
     pub computers: Option<MenuItem>,
+    /// The copy Close Project closes: the group's own, or while its computer is hidden the shown
+    /// copy a new chat starts in, so what closes is what the user sees.
+    pub close_group_id: &'a str,
     /// The header buttons the menu carries (header.rs), empty for a bot or a sessions group.
     pub header: ProjectHeaderRows,
     /// The worktrees whose sessions this project lists (`sidebar_view/worktree_fold.rs`), as
@@ -465,7 +468,7 @@ impl ProjectPlaces<'_, '_> {
             "closeProject" => vec![entry_row(
                 "closeProject",
                 false,
-                command(message::close_project(group_id)),
+                command(message::close_project(input.close_group_id)),
             )
             .with_disabled(!group.can_remove_project && !group.is_remote)],
             "deleteWorktree" => unified_delete_worktree_menu(input.folded_worktrees),

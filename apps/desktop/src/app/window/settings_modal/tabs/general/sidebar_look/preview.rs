@@ -750,7 +750,6 @@ impl Project {
                 tile: Tile::Letter("A", 0x3b6fd6),
                 open: true,
                 stats: true,
-                computers: true,
                 folder: false,
             },
             Project::Experiments => Header {
@@ -758,7 +757,6 @@ impl Project {
                 tile: Tile::Folder,
                 open: true,
                 stats: false,
-                computers: false,
                 folder: true,
             },
             Project::AtlasCopy => Header {
@@ -766,7 +764,6 @@ impl Project {
                 tile: Tile::Letter("A", 0x3b6fd6),
                 open: true,
                 stats: false,
-                computers: false,
                 folder: false,
             },
             Project::Website => Header {
@@ -774,7 +771,6 @@ impl Project {
                 tile: Tile::Letter("W", 0x2f8f6a),
                 open: false,
                 stats: true,
-                computers: false,
                 folder: false,
             },
         }
@@ -797,8 +793,6 @@ struct Header {
     open: bool,
     /// Draws git stats (a project; a session group has none).
     stats: bool,
-    /// Draws this computer's and another computer's icons.
-    computers: bool,
     /// A session group: its new-session button is one "+".
     folder: bool,
 }
@@ -817,7 +811,7 @@ fn computer_icon(
     let content = v_flex()
         .items_center()
         .gap(z(1.5))
-        // As large as the sidebar draws it, in a 12px line (project_header.rs).
+        // As large as the sidebar draws it, in a 12px line (computer_mark.rs).
         .child(div().my(z(-1.0)).child(icon(path, 14.0, ink.dim)))
         .child(
             div()
@@ -928,10 +922,6 @@ fn project_header(
                 .overflow_hidden()
                 .text_ellipsis(),
         )
-        .when(header.computers, |this| {
-            this.child(computer_icon(APPLE, true, &group, ink, state))
-                .child(computer_icon(WINDOWS, false, &group, ink, state))
-        })
         .child(div().flex_1())
         .when(header.stats, |this| {
             this.child(inline_part(
@@ -1063,8 +1053,14 @@ fn session_row(
         .child(title)
         .child(div().flex_1())
         .children(
-            row.computer
-                .map(|path| computer_icon(path, false, &group, ink, state)),
+            // Every row names its computer, this one's too (native_sidebar/computer_mark.rs).
+            Some(computer_icon(
+                row.computer.unwrap_or(APPLE),
+                row.computer.is_none(),
+                &group,
+                ink,
+                state,
+            )),
         )
         .when(coordinator, |this| {
             this.child(inline_part(

@@ -781,6 +781,7 @@ impl<'a> SidebarMenus<'a> {
             mutes: self.project_can_be_muted(&group.core.group_id),
             open_targets: &self.host.open_targets,
             clone_on: super::clone_on::clone_on_menu(group, self.inputs),
+            close_group_id: shown_copy_group_id(group),
             computers: super::computers::project_computers_menu(
                 &group.core.group_id,
                 &group.core.machine_names,
@@ -1114,4 +1115,16 @@ impl<'a> SidebarMenus<'a> {
 /// and can still take a session into a new group.
 fn is_user_made_group(group_id: &str) -> bool {
     group_id.starts_with("gpui-wsg:")
+}
+
+/// A project's own group id, or its shown copy's while the computer it is drawn as is hidden.
+fn shown_copy_group_id(group: &GroupView) -> &str {
+    let core = &group.core;
+    let own = (core.remote_machine.as_ref())
+        .map_or(crate::LOCAL_MACHINE_ID, |remote| remote.machine_id.as_str());
+    let hidden = (core.machine_names.iter())
+        .any(|chip| chip.machine_id == own && (chip.hidden || chip.left_out));
+    (core.action_target.as_ref())
+        .filter(|_| hidden)
+        .map_or(core.group_id.as_str(), |target| target.group_id.as_str())
 }

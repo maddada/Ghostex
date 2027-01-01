@@ -4502,7 +4502,7 @@
   "Hide default": "隐藏默认内容",
   "Hide details": "隐藏详情",
   "Hide detected servers on specific ports or inclusive port ranges.": "隐藏特定端口或包含端点的端口范围上检测到的服务器。",
-  "Hide each computer's icon on sidebar project and session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.": "在指向侧边栏项目和会话行之前，隐藏每台电脑的图标。关闭后，连接多台电脑时始终在行上显示电脑图标。",
+  "Hide each computer's icon on the sidebar's session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.": "在指向侧边栏会话行之前，隐藏每台电脑的图标。关闭后，连接多台电脑时始终在行上显示电脑图标。",
   "Hide emails": "隐藏邮箱",
   "Hide emails, keys, IPs, hosts, account names and web pages on screen while you stream or record, or show them again.": "在直播或录屏时，隐藏屏幕上的邮箱、密钥、IP、主机、账户名称和网页，或重新显示它们。",
   "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.": "在你直播、录屏或截图时，隐藏屏幕上的邮箱、密钥、IP、主机、配对码、账户名称和主文件夹，并遮盖网页和代码标签页，直到你允许显示。智能体仍会收到真实文本，复制时复制的也是真实文本。开启时会显示 Broadcasting 标识。会同步到你的其他电脑和手机。它无法识别所有内容：图片、其他应用以及看起来像普通单词的密码仍会显示。",
@@ -9159,7 +9159,7 @@
   "Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off.": "在新聊天标题下显示 Ghostex 小提示卡片。点击提示上的“知道了”会永久隐藏该提示；点击卡片上的“隐藏提示”会关闭此功能。",
   "Show a confirmation card in chat before running a paid generation estimated above this amount (default $0.25). Plan-included workers never trip this limit.": "付费生成的预估费用超过此金额时，运行前在聊天中显示确认卡片（默认 $0.25）。包含在套餐中的工作智能体绝不会触发此限制。",
   "Show a model button in the terminal bar and open the model picker with its shortcut. Turn off to let the terminal handle that shortcut.": "在终端栏显示模型按钮，并用其快捷键打开模型选择器。关闭后由终端处理该快捷键。",
-  "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.": "在你当前所用电脑的图标下显示一个浅色小圆点，类似 macOS Dock，仅在已连接其他电脑时，出现在所有显示电脑图标的位置（侧边栏的电脑图块、会话行和项目标题、聊天的所在位置标签、会话详情和 设置 > 设备）。关闭则不显示。",
+  "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and lists of computers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.": "在你当前所用电脑的图标下显示一个浅色小圆点，类似 macOS Dock，仅在已连接其他电脑时，出现在所有显示电脑图标的位置（侧边栏的电脑图块、会话行和电脑列表、聊天的所在位置标签、会话详情和 设置 > 设备）。关闭则不显示。",
   "Show a system notification when a banked Claude or Codex usage reset expires within 3 days and again within 24 hours. The red notification in the bell stays either way.": "当储备的 Claude 或 Codex 用量重置将在 3 天内及 24 小时内到期时，显示系统通知。铃铛中的红色通知始终保留。",
   "Show a system notification when a session needs attention.": "会话需要关注时显示系统通知。",
   "Show a tooltip with the full session name when you hover a session in the sidebar, after this delay. Off shows none; the other sidebar tooltips stay and wait the same delay.": "悬停侧边栏中的会话并经过此延迟后，显示完整会话名称的提示。关闭则不显示；其他侧边栏提示保留，并等待相同的延迟。",
@@ -13592,5 +13592,8 @@
   "What a coordinator starts a thread on for each kind of work. The first model with room gets it. A coordinator uses another only when you ask it to.": "协调器为每种工作启动线程时使用的模型。由第一个有余量的模型接手。只有在你要求时，协调器才会使用其他模型。",
   "When a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card.": "线程的模型在工作中用完额度时，线程会用列表中的下一个模型继续。关闭后，线程会等待，由你在它的卡片上选择。",
   "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.": "一种工作有多个模型时：线程的模型在工作中用完额度时，线程会用列表中的下一个模型继续。关闭后，线程会等待，由你在它的卡片上选择。也可使用 ghostex coordinator setup carry-on on|off。",
-  "then": "然后"
+  "then": "然后",
+  "A hidden chat needs you": "有一个隐藏的聊天需要你",
+  "Show every computer": "显示所有电脑",
+  "{shown} of {all} computers": "{all} 台电脑中的 {shown} 台"
 }

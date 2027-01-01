@@ -161,7 +161,8 @@ impl GhostexGpuiApp {
             panes_only: false,
             selection: Default::default(),
         };
-        // The title's tooltip names the computers on its "On" row, each with its icon (CDXC:Projects 2026-12-06 in gx-core sidebar_view/project_tooltip.rs).
+        // The title's tooltip names the computers on its "On" row, each with its icon
+        // (CDXC:Projects 2026-12-06 in gx-core sidebar_view/project_tooltip.rs).
         let computers: Vec<super::project_tooltip::TooltipComputer> = group
             .machine_names
             .iter()
