@@ -25,7 +25,7 @@ pub(super) fn write_requests(
     mut write: impl FnMut(&[u8]),
 ) {
     let mut gate = client_reads.map(|reads| (reads, Instant::now() + CLIENT_READS_WITHIN));
-    let mut held = Vec::new();
+    let mut held: Vec<Vec<u8>> = Vec::new();
     loop {
         if gate
             .as_ref()

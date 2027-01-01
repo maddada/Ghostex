@@ -12,8 +12,8 @@ use gpui::{Context, Entity, KeyDownEvent, Window};
 
 use super::chats::{content_id, shell_id};
 use crate::app::core::*;
+use crate::app::model::TerminalSessionId;
 use crate::app::model::focus_and_keyboard::*;
-use crate::prelude::*;
 use crate::shared_settings;
 use crate::terminal_element::{TerminalView, may_be_typed_later};
 
