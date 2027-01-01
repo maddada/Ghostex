@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::page::InboxPage;
 use super::parts::{icon_button, small_button};
+use super::projects_menu::copies_of;
 use super::rows::text;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{
@@ -28,6 +29,8 @@ use crate::app::native_sidebar::menus::{
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_inset};
 
 pub(super) const PROJECTS_MENU: &str = "inbox-projects";
+/// Its tallest: the filter field, the icon buttons and about nine projects.
+const PROJECTS_MENU_HEIGHT: f32 = 400.0;
 
 /// Makes a menu's rows when it opens: they are far more work than the button that opens them.
 pub(super) type MenuItems = std::rc::Rc<dyn Fn() -> Vec<Value>>;
@@ -597,34 +600,6 @@ pub(super) fn section_of(project: &InboxProject) -> SnoozeSection {
     SnoozeSection::Project(project.machine.clone(), project.project_id.clone())
 }
 
-/// The projects the Inbox can show, ticked when it does; the muted ones say so.
-pub(super) fn projects_menu(list: &InboxList) -> Vec<Value> {
-    list.projects
-        .iter()
-        .map(|project| {
-            let mut item = json!({
-                "label": project.name,
-                "checked": !project.left_out && !project.muted,
-                "keepOpen": true,
-                "disabled": project.muted,
-                "command": {
-                    "type": "inboxMenu",
-                    "op": "project",
-                    "machineId": project.machine.remote_id(),
-                    "projectId": project.project_id,
-                    "leftOut": !project.left_out,
-                },
-            });
-            if project.muted {
-                item["suffix"] = json!("Muted");
-            } else if let Some(computer) = &project.computer {
-                item["suffix"] = json!(computer);
-            }
-            item
-        })
-        .collect()
-}
-
 impl InboxPage {
     pub(super) fn show_menu(
         &self,
@@ -639,7 +614,12 @@ impl InboxPage {
             .page_bounds
             .get()
             .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()));
+        let changes = name == PROJECTS_MENU;
         let mut opener = SidebarMenuOpener::below(owner).toggled_by(name, press);
+        if changes {
+            // It grows and shrinks while it is open: always under its button, its rows scrolling.
+            opener = opener.capped(PROJECTS_MENU_HEIGHT);
+        }
         opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(
             &Value::Array(items),
@@ -917,28 +897,19 @@ impl GhostexGpuiApp {
                 };
                 self.gx_store_mute_project(project, true, cx)
             }
-            "project" => self.gx_store_choose_inbox_project(
-                machine,
-                json!({ "op": "projects", "leftOut": { project_id: command["leftOut"] } }),
-                cx,
-            ),
+            "project" => {
+                let left_out = &command["leftOut"];
+                self.leave_out_inbox_projects(&copies_of(command), left_out == true, cx)
+            }
+            "projectOnly" => self.show_only_inbox_project(&copies_of(command), cx),
+            "pickProjects" => self.pick_inbox_projects(text(command, "pick"), cx),
+            "mutedProjects" => self.toggle_muted_inbox_projects(),
+            "unmuteProject" => {
+                if let Some(picked) = copies_of(command).into_iter().next() {
+                    self.gx_store_unmute_picked(picked, cx);
+                }
+            }
             _ => {}
-        }
-    }
-
-    /// The Projects menu stays open while its rows are ticked: its ticks follow the list.
-    pub(crate) fn refresh_open_inbox_projects_menu(&mut self) {
-        let list = self.gx_store.inbox.list();
-        let Some(menu) = self
-            .native_sidebar
-            .menu
-            .as_mut()
-            .filter(|menu| menu.trigger.as_deref() == Some(PROJECTS_MENU))
-        else {
-            return;
-        };
-        if let Some(panel) = menu.panels.first_mut() {
-            panel.items = projects_menu(&list);
         }
     }
 }

@@ -291,7 +291,8 @@ pub(crate) fn authorize_screen_caller(
             ));
         }
     }
-    if super::watch::locked() {
+    // CDXC:RemoteScreen 2026-12-31 WHY: a lock keeps no agent's session from the window list (the DECISION on `lock_refuses` in endpoint/access.rs). The token file stays refused here: a phone connected over SSH without a key of its own signs with it too, and phones do ask for windows.
+    if !matches!(caller, Principal::Session { .. }) && super::watch::locked() {
         return Err((
             StatusCode::LOCKED,
             "remoteScreenLocked",

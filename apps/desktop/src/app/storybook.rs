@@ -33,6 +33,11 @@ impl TitlebarMode {
         matches!(self, Self::Extension(id) if id.as_str() == "storybook")
     }
 
+    /// Not one of Ghostex's own: a website, a custom view or one of an extension.
+    pub(crate) fn is_added_view(self) -> bool {
+        matches!(self, Self::Extension(_)) && !self.is_storybook() && !self.is_canvas()
+    }
+
     pub(crate) fn is_addon_view(self) -> bool {
         matches!(self, Self::Extension(_))
             && !self.is_storybook()

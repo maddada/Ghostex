@@ -115,8 +115,22 @@ fn stop_agent_of_dead_host(paths: &crate::paths::GxserverPaths) -> Result<(), St
     super::child_lifetime::ensure_dead_host_child_stopped(paths, &project_id, &session_id)
 }
 
+/// Keeps the host alive when it writes to an agent that has closed; the agent itself starts with
+/// the usual rule again (`std::process::Command` resets it).
+///
+/// CDXC:AgentProviders 2026-12-31 WHY:
+/// The CLI lets a closed pipe end it (`reset_sigpipe`). An agent that closed while it opened a saved conversation took the host with it at the host's next request, before the host could say why: the chat stayed on Starting for a minute and then blamed the shell's startup files.
+fn outlive_closed_pipes() {
+    #[cfg(unix)]
+    // SAFETY: only the disposition of one signal, before any thread starts.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+}
+
 /// Entry point for `ghostex acp-host`.
 pub fn run(args: &[String]) -> i32 {
+    outlive_closed_pipes();
     let mut parsed = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(message) => {

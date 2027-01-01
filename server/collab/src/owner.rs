@@ -241,10 +241,17 @@ async fn handle_op(run: &mut Run<'_>, params: &Map<String, Value>) -> Result<Val
                         Some(at) => format!(
                             "Whoever gets them can join the shared chat until {}.",
                             chrono::DateTime::from_timestamp_millis(at)
-                                .map(|at| at
-                                    .with_timezone(&chrono::Local)
-                                    .format("%H:%M")
-                                    .to_string())
+                                .map(|at| {
+                                    use chrono::Timelike as _;
+                                    let at = at.with_timezone(&chrono::Local);
+                                    ghostex_i18n::clock::write(
+                                        run.call.hour24,
+                                        Default::default(),
+                                        at.hour(),
+                                        at.minute(),
+                                        None,
+                                    )
+                                })
                                 .unwrap_or_else(|| "it ends".to_string())
                         ),
                         None => {

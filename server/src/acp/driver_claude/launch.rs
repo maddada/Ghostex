@@ -133,7 +133,8 @@ pub(super) fn claude_launch(
     {
         argv.push(flag.to_string());
     }
-    let suggestions_on = crate::agents::claude_prompt_suggestions::enabled();
+    let suggestions_on = !crate::coordinators::launched_as_worker()
+        && crate::agents::claude_prompt_suggestions::enabled();
     let prompt_suggestions =
         suggestions_on && super::claude_chrome::claude_cli_supports_prompt_suggestions(Some(&prog));
     if prompt_suggestions {

@@ -283,6 +283,7 @@ pub(crate) async fn forward_owner(
     let mut call = OwnerCall {
         params: forwarded,
         grant: None,
+        hour24: crate::clock_text::hour24(),
     };
     let mut grant: Option<PresenceGrant> = None;
     // At most one approval per call: a component asking twice is refused.

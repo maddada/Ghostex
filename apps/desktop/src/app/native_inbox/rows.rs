@@ -28,8 +28,8 @@ use super::parts::{COMMAND_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_
 use crate::app::gx_store::{InboxWrite, done_words};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::{
-    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rating_mark, rating_of,
-    repeat_mark, rest_mark,
+    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, PAUSE_ICON, QUEUE_ICON, mark_text, rating_mark,
+    rating_of, repeat_mark, rest_mark,
 };
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
@@ -628,12 +628,23 @@ impl InboxPage {
             let dismiss = super::run::run_dismiss(row).unwrap_or_default();
             let queued = crate::app::gx_store::queued_in(row);
             let row_comment = row["comment"].clone();
+            let comment_after = match row["pause"]["command"].is_object() {
+                true => "pause",
+                false => "queue",
+            };
             for (name, icon, label, command, words) in [
                 (
                     "queue",
                     QUEUE_ICON,
                     suggestion_types::HANDLE_IT,
                     &queue_it["command"],
+                    done_words(&queued, &title),
+                ),
+                (
+                    "pause",
+                    PAUSE_ICON,
+                    suggestion_types::QUEUE_PAUSED,
+                    &row["pause"]["command"],
                     done_words(&queued, &title),
                 ),
                 (
@@ -661,8 +672,8 @@ impl InboxPage {
                         }))
                         .into_any_element(),
                 );
-                // Between the two: its card opens with the box to write in.
-                if name == "queue" && row_comment["command"].is_object() {
+                // Before Discard: its card opens with the box to write in.
+                if name == comment_after && row_comment["command"].is_object() {
                     let open_key = key.to_string();
                     buttons.push(
                         icon_button(id("comment"), COMMENT_ICON, suggestion_types::REPLY, p)

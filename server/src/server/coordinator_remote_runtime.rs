@@ -1016,7 +1016,9 @@ pub(super) fn tick(
     tick_at(state, memory, now_ms())
 }
 
-fn open_remote_threads_by_computer(state: &AppState) -> BTreeMap<String, Vec<RemoteThreadRecord>> {
+pub(super) fn open_remote_threads_by_computer(
+    state: &AppState,
+) -> BTreeMap<String, Vec<RemoteThreadRecord>> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return BTreeMap::new();
     };
@@ -1027,6 +1029,8 @@ fn open_remote_threads_by_computer(state: &AppState) -> BTreeMap<String, Vec<Rem
     // said before comes with it (coordinator_move/crew.rs).
     let following = crate::coordinator_move::followers_on_their_way(&db);
     let mut by_computer: BTreeMap<String, Vec<RemoteThreadRecord>> = BTreeMap::new();
+    let known: std::collections::HashSet<RemoteThreadKey> =
+        threads.iter().map(RemoteThreadRecord::key).collect();
     for thread in threads {
         let its = (
             thread.server_id.clone(),
@@ -1043,6 +1047,17 @@ fn open_remote_threads_by_computer(state: &AppState) -> BTreeMap<String, Vec<Rem
             .entry(thread.server_id.clone())
             .or_default()
             .push(thread);
+    }
+    for key in crate::coordinators::forget_unwatched_remote_stuck(|key| {
+        // Tests of several servers share one process: a thread of another one is not unlinked.
+        if cfg!(test) && !known.contains(key) {
+            return true;
+        }
+        by_computer
+            .get(&key.0)
+            .is_some_and(|threads| threads.iter().any(|thread| thread.key() == *key))
+    }) {
+        crate::notification_feed::stuck_worker_moves(state, &db, &key);
     }
     by_computer
 }
@@ -1281,6 +1296,9 @@ fn tick_computer(
                 .remove(&key)
                 .unwrap_or_else(|| RemoteStallWatch::new(now));
             check_remote_stall(&computer, &thread, &mut watch, now);
+            if crate::coordinators::note_remote_stuck(&key, watch.stuck_since(now)) {
+                crate::notification_feed::stuck_worker_moves(state, &db, &key);
+            }
             if watch.finished() {
                 observation = RemoteObservation::Idle;
             }
@@ -1290,6 +1308,9 @@ fn tick_computer(
                 .stalls
                 .insert(key.clone(), watch);
         } else if !delivering {
+            if crate::coordinators::note_remote_stuck(&key, None) {
+                crate::notification_feed::stuck_worker_moves(state, &db, &key);
+            }
             memory
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())

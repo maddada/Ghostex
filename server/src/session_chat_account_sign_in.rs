@@ -19,6 +19,7 @@ use crate::session_chat_notice::{
     SessionChatTerminalNoticeActionKind, SessionChatTerminalNoticeSeverity,
     SESSION_CHAT_NOTICE_ACTION_RECONNECT,
 };
+use crate::session_chat_sign_in_words::{sign_in_words, Hidden, Step, Which};
 use crate::storage::open_gxserver_database;
 
 const LABEL: &str = "Sign in again";
@@ -231,7 +232,15 @@ pub(crate) fn enrich_notice_in(
         Provider::Codex => "Codex",
         Provider::Grok => "Grok Build",
     };
-    let name = card_name(&account);
+    let email = account_email(&account);
+    let computer = crate::connected_computers::this_computer_name();
+    let which = Which {
+        agent,
+        selector: &account.selector,
+        name: &account.name,
+        email: email.as_deref(),
+        computer: &computer,
+    };
     let running = SIGN_INS.lock().ok().and_then(|sign_ins| {
         sign_ins.get(&key(project_id, session_id)).map(|sign_in| {
             (
@@ -242,26 +251,15 @@ pub(crate) fn enrich_notice_in(
         })
     });
     // CDXC:AgentProviders 2026-11-03 DECISION: User picked the simpler card text (Q1102 to Q1104): "<account> is signed out" with what happened and what to do; while the browser sign-in is open the card is a wait ("Finish signing in") without its sign-in button; after a failed one it says "Sign-in didn't finish" and offers Try again. The account is named as Settings > Accounts names it (`card_account_name`).
-    let (title, detail, button) = match running {
+    let (step, button) = match &running {
         Some((true, _, _)) => {
             notice.severity = SessionChatTerminalNoticeSeverity::Warning;
-            (
-                "Finish signing in".to_string(),
-                format!("Finish signing in to {name} in your browser. The chat continues as soon as you're done."),
-                None,
-            )
+            (Step::InBrowser, None)
         }
-        Some((false, _, Some(error))) => (
-            "Sign-in didn't finish".to_string(),
-            format!("{name} is still signed out. {error} Try again, or switch to another account."),
-            Some("Try again"),
-        ),
-        _ => (
-            format!("{name} is signed out"),
-            format!("{agent}'s login for this account expired. Sign in again, or switch this chat to another account. Queued messages wait until then."),
-            Some(LABEL),
-        ),
+        Some((false, _, Some(error))) => (Step::Failed(error), Some("Try again")),
+        _ => (Step::SignedOut, Some(LABEL)),
     };
+    let (title, detail) = sign_in_words(&which, step, Hidden::now());
     notice.title = title;
     notice.detail = Some(detail);
     if let Some(button) = button {

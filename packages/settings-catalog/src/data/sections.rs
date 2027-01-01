@@ -362,7 +362,10 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
 ]);
 
 pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
-    ("experience", &["language", "agentsInTerminal"]),
+    (
+        "experience",
+        &["language", "timeFormat", "agentsInTerminal"],
+    ),
     ("agents", &["agentAcceptAllEnabled"]),
     (
         "appearance",
@@ -430,6 +433,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatAnswersWaitForIdle",
             "chatUnsend",
             "chatUnsendSeconds",
+            "chatSkipUnsendKey",
             "chatQueueWhileWorking",
             "chatPageOpenTarget",
             "chatInboxReplyArrow",
@@ -450,6 +454,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatEnterSends",
             "sessionChatConfirmEscapeInterrupt",
             "chatTabIndents",
+            "chatTabIndentsTwoSpaces",
             "chatTabQueues",
             "chatAutoList",
             "chatBranchChangedCard",
@@ -973,6 +978,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
         "experience",
         &[
             "language",
+            "timeFormat",
             "agentsInTerminal",
             "sessionChatFontFamily",
             "interfaceScalePercent",
@@ -1054,6 +1060,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatAnswersWaitForIdle",
             "chatUnsend",
             "chatUnsendSeconds",
+            "chatSkipUnsendKey",
             "chatQueueWhileWorking",
             "chatPageOpenTarget",
             "chatInboxReplyArrow",
@@ -1074,6 +1081,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatEnterSends",
             "sessionChatConfirmEscapeInterrupt",
             "chatTabIndents",
+            "chatTabIndentsTwoSpaces",
             "chatTabQueues",
             "chatAutoList",
             "chatBranchChangedCard",

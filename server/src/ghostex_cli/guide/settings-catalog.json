@@ -61,6 +61,28 @@
       "agentWritable": true
     },
     {
+      "key": "timeFormat",
+      "title": "Time format",
+      "subtitle": "How Ghostex and your agents write the time of day, on all your computers and your phone.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "experience",
+      "sectionTitle": "General",
+      "type": "enum",
+      "default": "12h",
+      "options": [
+        {
+          "label": "1:30 PM",
+          "value": "12h"
+        },
+        {
+          "label": "13:30",
+          "value": "24h"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "agentsInTerminal",
       "title": "How often do you use agents in the terminal?",
       "subtitle": "Daily shows everything about agents that run in a terminal: Copilot, Amp and others that only run there, Switch to Terminal-based, and their settings. Rarely and Sometimes hide it, and idle chats that run in a terminal become native chats. Terminals themselves always stay.",
@@ -561,6 +583,18 @@
       "agentWritable": true
     },
     {
+      "key": "chatSkipUnsendKey",
+      "title": "Send right away with a shortcut",
+      "subtitle": "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "chatQueueWhileWorking",
       "title": "Queue while working",
       "subtitle": "While the agent works, Send and your usual send shortcut save your message for its next turn. Choose Send now from the Send menu to send it right away.",
@@ -896,7 +930,20 @@
     {
       "key": "chatTabIndents",
       "title": "Tab indents",
-      "subtitle": "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.",
+      "subtitle": "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.",
+      "tab": "chatBox",
+      "tabTitle": "Chat Box",
+      "section": "chatBox",
+      "sectionTitle": "Chat Box",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "chatTabIndentsTwoSpaces",
+      "title": "Tab indents by",
+      "subtitle": "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.",
       "tab": "chatBox",
       "tabTitle": "Chat Box",
       "section": "chatBox",
@@ -11559,6 +11606,18 @@
       "agentWritable": false
     },
     {
+      "key": "builtInViewOrder",
+      "title": "builtInViewOrder",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "json",
+      "default": [],
+      "agentWritable": false
+    },
+    {
       "key": "customWorkspaceOpenTargets",
       "title": "customWorkspaceOpenTargets",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -12022,7 +12081,7 @@
     {
       "key": "coordinatorWork-large",
       "title": "Large and complex work",
-      "subtitle": "The agent, model and effort a coordinator starts a thread on for large work. Also ghostex coordinator start-thread --work large.",
+      "subtitle": "The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "models",
@@ -12033,7 +12092,7 @@
     {
       "key": "coordinatorWork-focused",
       "title": "Hard, focused work",
-      "subtitle": "The agent, model and effort for hard, focused work, the usual kind. Also ghostex coordinator start-thread --work focused.",
+      "subtitle": "The agent, model and effort for hard, focused work, the usual kind. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work focused.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "models",
@@ -12044,11 +12103,22 @@
     {
       "key": "coordinatorWork-simple",
       "title": "Simple work",
-      "subtitle": "The agent, model and effort for simple work. Also ghostex coordinator start-thread --work simple.",
+      "subtitle": "The agent, model and effort for simple work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work simple.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "models",
       "sectionTitle": "Thread models",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorCarryOn",
+      "title": "Go on with the next model",
+      "subtitle": "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "lowUsage",
+      "sectionTitle": "When usage runs low",
       "type": "ui",
       "agentWritable": false
     },
@@ -13131,7 +13201,7 @@
     {
       "key": "claudeIdleCompactAbove",
       "title": "Compact chats above",
-      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait.",
+      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for idle compaction. Coordinators, leads and chats with a standing role can compact at a quiet moment. For Claude Code in those roles, the default is 250K unless you saved a size.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -14455,7 +14525,7 @@
     {
       "key": "titlebarViewOrder",
       "title": "Arrange views",
-      "subtitle": "Reorder built-in, extension, and custom views. New tabs open in this order, and Option+1 through Option+9 follow the tabs in the view panel.",
+      "subtitle": "Reorder the views you added: websites, extensions, and custom views. In an empty pane, the keys 1 to 9 open them in this order. Option+1 through Option+9 follow the tabs in the view panel.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -17050,7 +17120,7 @@
     {
       "key": "outsideAppsWay",
       "title": "Address",
-      "subtitle": "How the apps reach this computer: Ghostex's tunnel or your own address.",
+      "subtitle": "How the apps reach this computer: Ghostex's tunnel, Tailscale Funnel or your own address. Connect an app walks you through each.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "outsideApps",

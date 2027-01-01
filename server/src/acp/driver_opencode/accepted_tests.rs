@@ -191,3 +191,37 @@ fn a_prompt_opencode_says_nothing_about_stays_followed() {
     assert_eq!(state.lock().unwrap().accepted.count(), 1);
     assert_eq!(stand.lock().unwrap().posted.len(), 1);
 }
+
+/// GitHub #3633: a picked model jumped back to the one the last reply ran on.
+#[test]
+fn a_picked_model_stays_until_a_newer_reply_names_another() {
+    let reply = |id: &str, model: &str| serde_json::json!({"id": id, "type": "assistant", "model": {"providerID": "one", "id": model}});
+    let mut state = OpenCodeState::new(
+        AcpApprovalLevel::default(),
+        false,
+        None,
+        PathBuf::from("/"),
+        Vec::new(),
+        None,
+        None,
+    );
+    state.messages = vec![reply("msg_1", "old")];
+    state.follow_reported_model(0);
+    assert_eq!(state.current_model.as_deref(), Some("one/old"));
+
+    state.note_model_pick("one/new".into(), None);
+    // An answer read before the pick, and one after it with no newer reply.
+    state.follow_reported_model(0);
+    state.follow_reported_model(1);
+    assert_eq!(state.current_model.as_deref(), Some("one/new"));
+
+    state.messages.push(reply("msg_2", "third"));
+    state.follow_reported_model(1);
+    assert_eq!(state.current_model.as_deref(), Some("one/third"));
+
+    // What the session itself names always counts.
+    state.note_model_pick("one/new".into(), None);
+    state.session_info = serde_json::json!({"model": {"providerID": "one", "id": "fourth"}});
+    state.follow_reported_model(2);
+    assert_eq!(state.current_model.as_deref(), Some("one/fourth"));
+}

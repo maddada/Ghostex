@@ -119,11 +119,10 @@ impl GhostexGpuiApp {
             } else {
                 surface
             };
-            let search_height = panel
-                .search
-                .as_ref()
-                .map_or(0.0, |_| SIDEBAR_MENU_SEARCH_HEIGHT);
+            let head_height = panel.head_height();
             let searchable = panel.search.is_some();
+            // Under a field or icon buttons, whose wrapper draws the panel's edge and fill.
+            let under_head = head_height > 0.0;
             // Rows marked `foot` (New Space) stand below the scrolling ones.
             let mut foot = v_flex()
                 .flex_shrink_0()
@@ -139,12 +138,11 @@ impl GhostexGpuiApp {
                 .on_children_prepainted(measure_menu_panel(
                     view.clone(),
                     panel_index,
-                    px((12.0 + search_height + foot_height + panel.foot_padding()) * scale + 2.0),
+                    px((12.0 + head_height + foot_height + panel.foot_padding()) * scale + 2.0),
                 ))
                 .id(format!("native-sidebar-menu-panel-{panel_index}"))
                 .map(|content| {
-                    if searchable {
-                        // Under the field, whose wrapper draws the panel's edge and fill.
+                    if under_head {
                         content.w_full().flex_1().min_h_0()
                     } else if fill_window {
                         content.w(bounds.size.width).h_full()
@@ -156,7 +154,7 @@ impl GhostexGpuiApp {
                 .track_scroll(&panel.scroll)
                 .occlude()
                 .p(px(6.0 * scale))
-                .when(!searchable, |content| {
+                .when(!under_head, |content| {
                     content
                         .rounded(px(
                             crate::app::window::native_modal_kit::UI_RADIUS_PANEL * scale
@@ -170,7 +168,7 @@ impl GhostexGpuiApp {
                 .text_size(px(13.0 * scale))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
-            let mut offset = 6.0 + search_height;
+            let mut offset = 6.0 + head_height;
             content = content.children(panel.picker.clone());
             let rows = if panel.picker.is_some() {
                 &[]
@@ -182,6 +180,11 @@ impl GhostexGpuiApp {
             // without one they end at the row's right edge.
             let end_column = rows.iter().any(row_keeps_end_column);
             for (item_index, item) in rows.iter().enumerate() {
+                if item["tools"].is_array() {
+                    // Drawn above the rows (tools.rs); its place keeps the rows' numbers.
+                    content = content.child(div().flex_shrink_0());
+                    continue;
+                }
                 if item["separator"] == true {
                     let line = div()
                         .h(px(13.0 * scale))
@@ -392,6 +395,7 @@ impl GhostexGpuiApp {
                     key => (key, None, None),
                 };
                 let ticked = item["checked"] == true && item["secondary"]["confirm"] != true;
+                let first_click_only = item["firstClickOnly"] == true;
                 let tick_before_key = ticked && has_key && !end_column && !key_waits;
                 let tick = || titlebar_svg_icon("titlebar/check.svg", 14.0 * scale, foreground);
                 let lines = item["lines"].as_array().map(|lines| {
@@ -449,6 +453,11 @@ impl GhostexGpuiApp {
                         })
                         .when(!disabled && !heading && !primary, |row| row.hover(move |row| row.bg(active_fill)))
                         .when(disabled && !says_why, |row| row.opacity(0.42))
+                        .when(item["dim"] == true, |row| {
+                            row.opacity(crate::app::native_sidebar::muted::MUTED_OPACITY)
+                        })
+                        .when_some(item["fold"].as_bool(), |row, open| row.aria_expanded(open))
+                        .when(item["picks"] == true, |row| row.aria_selected(ticked))
                         .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
                         .when(primary, |row| {
                             let fill = foreground;
@@ -568,6 +577,11 @@ impl GhostexGpuiApp {
                                                     .text_size(px(11.0 * scale))
                                                     .child(ghostex_i18n::tr(tag).to_owned()),
                                             )
+                                        })
+                                        // The computer of a project its name alone doesn't tell apart.
+                                        .when_some(item["computer"].as_str(), |row, machine| {
+                                            let icon = crate::app::gx_chat::session_directory::machine_icon(machine);
+                                            row.child(icon.element(13.0 * scale, scale, icon_color.into()))
                                         })
                                         .when_some(item["suffix"].as_str(), |row, suffix| {
                                             row.child(
@@ -951,7 +965,31 @@ impl GhostexGpuiApp {
                                 }))
                             },
                         )
+                        .when_some(item.get("only"), |row, only| {
+                            let button = self.native_sidebar_menu_only_button(
+                                (panel_index, item_index),
+                                only,
+                                selected,
+                                MENU_ROW_GROUP,
+                                hover,
+                                scale,
+                                cx,
+                            );
+                            row.group(MENU_ROW_GROUP).children(button)
+                        })
                         .when(ticked && !tick_before_key, |row| row.child(tick()))
+                        // The room its tick takes, so its Only stands where every row's does.
+                        .when(item["picks"] == true && !ticked, |row| {
+                            row.child(div().flex_none().w(px(14.0 * scale)))
+                        })
+                        .when_some(item["fold"].as_bool(), |row, open| {
+                            let chevron = if open {
+                                "titlebar/chevron-down.svg"
+                            } else {
+                                "titlebar/chevron-right.svg"
+                            };
+                            row.child(titlebar_svg_icon(chevron, 14.0 * scale, foreground))
+                        })
                         .when(row_has_arrow(item), |row| {
                             row.child(titlebar_svg_icon(
                                 "titlebar/chevron-right.svg",
@@ -969,8 +1007,17 @@ impl GhostexGpuiApp {
                                 && (hover_pin || item.get("secondary").is_none()),
                             |row| row.child(div().flex_none().w(px(14.0 * scale))),
                         )
-                        .on_click(cx.listener(move |app, _, window, cx| {
+                        .on_click(cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
                             cx.stop_propagation();
+                            // Its first click puts another row under the pointer.
+                            if first_click_only && event.click_count() > 1 {
+                                return;
+                            }
+                            if first_click_only {
+                                // Its hint goes with it.
+                                let at = (panel_index, item_index);
+                                app.leave_native_sidebar_menu_row_hint(at, window, cx);
+                            }
                             app.activate_native_sidebar_menu_item(
                                 panel_index,
                                 item_index,
@@ -997,6 +1044,8 @@ impl GhostexGpuiApp {
             if searchable {
                 content = self.native_space_menu_list(content, panel_index, scale, cx);
             }
+            let tools =
+                self.native_sidebar_menu_tools(panel_index, panel, foreground, hover, scale, cx);
             let scrollbar = Scrollbar::vertical(&panel.scroll)
                 .mode(panel.scrollbar_mode(bounds.size, scale))
                 .thickness(px(crate::app::consts::TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH));
@@ -1006,8 +1055,8 @@ impl GhostexGpuiApp {
                     .left(relative.x)
                     .top(relative.y)
                     .when(fill_window, |panel| panel.size_full())
-                    .map(|layer| match &panel.search {
-                        Some(search) => layer.child(
+                    .map(|layer| match under_head {
+                        true => layer.child(
                             v_flex()
                                 .id(format!("native-sidebar-menu-search-{panel_index}"))
                                 .w(bounds.size.width)
@@ -1030,13 +1079,23 @@ impl GhostexGpuiApp {
                                 .children(backdrop)
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                                .child(
-                                    div()
+                                .children(panel.search.as_ref().map(|search| {
+                                    h_flex()
                                         .h(px(SIDEBAR_MENU_SEARCH_HEIGHT * scale))
                                         .flex_shrink_0()
+                                        .gap(px(4.0 * scale))
                                         .px(px(6.0 * scale))
                                         .pt(px(6.0 * scale))
                                         .pb(px(2.0 * scale))
+                                        .children(panel.is_search_page().then(|| {
+                                            self.native_sidebar_menu_page_back(
+                                                panel_index,
+                                                foreground,
+                                                hover,
+                                                scale,
+                                                cx,
+                                            )
+                                        }))
                                         .child(
                                             modal_typed_filter_field(
                                                 light,
@@ -1048,10 +1107,13 @@ impl GhostexGpuiApp {
                                                 14.0 * scale,
                                                 16.0 * scale,
                                             )
+                                            .flex_1()
+                                            .min_w_0()
                                             .h(px(32.0 * scale))
                                             .text_size(px(13.0 * scale)),
-                                        ),
-                                )
+                                        )
+                                }))
+                                .children(tools)
                                 .child(
                                     div()
                                         .relative()
@@ -1064,7 +1126,7 @@ impl GhostexGpuiApp {
                                 )
                                 .when(foot_height > 0.0, |column| column.child(foot)),
                         ),
-                        None => layer.children(backdrop).child(content).child(scrollbar),
+                        false => layer.children(backdrop).child(content).child(scrollbar),
                     }),
             );
         }

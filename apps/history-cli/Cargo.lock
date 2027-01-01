@@ -486,11 +486,19 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "crossterm",
+ "ghostex-i18n",
  "ghostex-paths",
  "ratatui",
  "serde_json",
  "textwrap",
  "unicode-width",
+]
+
+[[package]]
+name = "ghostex-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

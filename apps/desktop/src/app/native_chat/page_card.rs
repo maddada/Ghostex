@@ -620,6 +620,11 @@ impl NativeChatView {
                 }
                 .to_string(),
                 title: page.title.clone(),
+                time: self.delivered_time.clone(),
+                picture: page_id
+                    .as_deref()
+                    .and_then(|id| self.page_thumbnail(id, &page.url, answered, p.light, cx))
+                    .map(|(image, _)| (image, v.thumbnail_width / v.thumbnail_height)),
                 happened: if answered {
                     "You answered"
                 } else {

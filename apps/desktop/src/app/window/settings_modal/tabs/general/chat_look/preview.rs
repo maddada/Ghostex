@@ -378,6 +378,13 @@ fn composer(ink: &Ink, state: &PreviewState, min_lines: usize) -> AnyElement {
         .child(chip("main", "titlebar/git-branch.svg"))
         .child(div().flex_1())
         .child(inline_part(
+            state.look(Part::MaximizeButton),
+            22.0,
+            4.0,
+            ink,
+            icon("titlebar/maximize.svg", 15.0, ink.muted),
+        ))
+        .child(inline_part(
             state.look(Part::TerminalButton),
             22.0,
             4.0,
@@ -405,18 +412,7 @@ fn composer(ink: &Ink, state: &PreviewState, min_lines: usize) -> AnyElement {
             .bg(hsla(ink.card))
             .p(z(10.0))
             .gap(z(10.0))
-            .child(
-                h_flex()
-                    .items_start()
-                    .child(div().flex_1().min_w_0().child(typing))
-                    .child(inline_part(
-                        state.look(Part::MaximizeButton),
-                        22.0,
-                        4.0,
-                        ink,
-                        icon("titlebar/maximize.svg", 14.0, ink.muted),
-                    )),
-            )
+            .child(typing)
             .child(tools),
     )
     .rounded(z(14.0))

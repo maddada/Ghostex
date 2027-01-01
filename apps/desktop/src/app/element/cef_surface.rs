@@ -12,6 +12,8 @@ pub(crate) use site_prompt::{SitePromptContent, SitePromptIcon, cef_surface_for_
 #[path = "blank_page.rs"]
 mod blank_page;
 pub(crate) use blank_page::PageStaysBlank;
+#[path = "first_load.rs"]
+mod first_load;
 #[path = "gpu_pause_guard.rs"]
 mod gpu_pause_guard;
 #[path = "live_video.rs"]
@@ -111,7 +113,8 @@ pub(crate) struct CefSurface {
     visible: bool,
     /// When the page last went off screen, for the idle sweep (`app/web_page_sleep.rs`).
     hidden_since: Option<std::time::Instant>,
-    workarea_theme: Option<(bool, u32, u32, bool)>,
+    /// Light, chrome, content, glass and 24-hour times, as the page last heard them.
+    workarea_theme: Option<(bool, u32, u32, bool, bool)>,
     /// What the page asked of the computer, waiting for an answer (`site_prompt`).
     site_prompts: site_prompt::SitePromptQueue,
     /// The id the DevTools endpoint lists this page under, once asked (`learn_devtools_target_id`).
@@ -147,6 +150,7 @@ pub(crate) struct CefSurface {
     /// (or after the single post-show repaint retry fires).
     evicted_while_hidden: bool,
     blank_check: blank_page::BlankCheck,
+    first_load: first_load::FirstLoad,
     /// Keeps a windowless surface with unsaved typed text open while it still draws after repeated
     /// GPU losses, and pauses it once clean, silent, or the helper crashes again.
     _gpu_pause_guard: Option<gpui::Task<()>>,
@@ -362,6 +366,7 @@ impl CefSurface {
             frame_wake_tx: None,
             evicted_while_hidden: false,
             blank_check: Default::default(),
+            first_load: Default::default(),
             _gpu_pause_guard: None,
         }
     }
@@ -756,6 +761,7 @@ impl CefSurface {
             frame_wake_tx,
             evicted_while_hidden: false,
             blank_check: Default::default(),
+            first_load: Default::default(),
             _gpu_pause_guard: None,
         }
     }
@@ -827,10 +833,11 @@ impl CefSurface {
             light,
         );
         let glass = crate::app::helpers::window_glass_active();
-        if self.workarea_theme != Some((light, chrome, content, glass))
+        let look = Some((light, chrome, content, glass, ghostex_i18n::clock::hour24()));
+        if self.workarea_theme != look
             && self.execute_app_owned_script(&workarea_theme_script(light, chrome, content, glass))
         {
-            self.workarea_theme = Some((light, chrome, content, glass));
+            self.workarea_theme = look;
             self.background = gpui::rgb(content).into();
         }
     }
@@ -1443,6 +1450,16 @@ impl CefSurface {
                 .browser
                 .as_ref()
                 .is_some_and(|browser| browser.has_retained_offscreen_frames())
+    }
+
+    /// As it was last drawn there was nothing of the page to see: it runs, but has not drawn yet, or
+    /// what it drew was let go while it was hidden.
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn lacks_its_picture(&self) -> bool {
+        self.browser.as_ref().is_some_and(|browser| {
+            let drew = browser.offscreen_view().frames().drew_page();
+            browser.is_windowless() && !(drew && self.frame.borrow().has_picture())
+        })
     }
 
     /// Releases retained CPU/GPU frame buffers when this windowless surface has remained hidden

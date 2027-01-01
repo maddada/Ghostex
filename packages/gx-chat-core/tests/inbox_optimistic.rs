@@ -2736,7 +2736,7 @@ fn host_with_suggestions() -> TestHost {
         json!({
             "inboxVersion": 1, "queue": [], "queueVersion": 1,
             "needsYou": {
-                "items": [], "queuesSuggestions": true,
+                "items": [], "queuesSuggestions": true, "queuesPaused": true,
                 "statuses": [suggestion("S1", "One"), suggestion("S2", "Two")],
             },
         }),
@@ -2873,6 +2873,46 @@ fn a_queued_suggestion_needs_no_frame() {
         json!({ "queueVersion": 3, "queue": [], "prompt": queued_row("Q1", "S1", "One") }),
     );
     assert!(queue_rows(&host).is_empty());
+}
+
+/// Queue & Pause says so to gxserver, and its row is never drawn as one that goes out by itself.
+#[test]
+fn a_suggestion_can_be_queued_paused() {
+    let mut host = host_with_suggestions();
+    let dock = host.work_dock();
+    let pause = dock["statuses"]["rows"][0]["suggestion"]["pause"].clone();
+    assert_eq!(pause["label"], "Queue & Pause");
+    let id = pause["command"]["id"].as_str().unwrap().to_string();
+    let other = if id == "S1" { "S2" } else { "S1" };
+    host.action(pause["command"].clone());
+    host.action(json!({ "type": "inboxStatuses", "op": "answer", "id": other, "answer": "do" }));
+    assert_eq!(host.pending_rpcs[0].2["paused"], true);
+    let shown: Vec<_> = (queue_prompts(&host).iter())
+        .map(|row| (row["id"].clone(), row["paused"] == true))
+        .collect();
+    let row = |id: &str| json!(format!("queueing:{}", id.to_ascii_lowercase()));
+    assert_eq!(shown, [(row(other), false), (row(&id), true)]);
+    let request = host.pending_rpcs[0].0;
+    host.settle_rpc_err(request, Some("unreachable"), "No answer");
+    let waits = queue_prompts(&host).pop().unwrap();
+    assert_eq!((&waits["id"], &waits["paused"]), (&row(&id), &json!(true)));
+}
+
+/// Handle it goes to gxserver without a word about a pause.
+#[test]
+fn handle_it_after_a_paused_one_is_not_paused() {
+    let mut host = host_with_suggestions();
+    host.action(json!({
+        "type": "inboxStatuses", "op": "answer", "id": "S1", "answer": "do", "paused": true,
+    }));
+    host.action(json!({ "type": "inboxStatuses", "op": "answer", "id": "S2", "answer": "do" }));
+    let request = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(request, json!({ "item": "S1", "seen": true }));
+    let handled = &host.pending_rpcs.last().unwrap().2;
+    assert_eq!(
+        (&handled["item"], &handled["paused"]),
+        (&json!("S2"), &Value::Null)
+    );
 }
 
 /// A refused Queue it takes its row and the presses on it away again.

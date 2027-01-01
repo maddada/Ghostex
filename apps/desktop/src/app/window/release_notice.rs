@@ -12,14 +12,29 @@ use crate::whats_new::{Picture, ReleaseNews};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, FontWeight, HighlightStyle, Image,
-    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, StyledText, Window, div, img,
-    px,
+    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, ScrollDelta,
+    ScrollEvent, ScrollHandle, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    StyledText, TouchPhase, Window, div, img, px,
 };
 use gpui_component::{h_flex, v_flex};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use web_time::Instant;
+
+/// How far two fingers travel sideways before the picture changes, and how much more sideways than
+/// up or down they must go: the same as a swipe between Spaces (native_sidebar/space_gesture.rs).
+const SWIPE_DISTANCE: f32 = 44.0;
+const SIDEWAYS_RATIO: f32 = 1.25;
+
+/// One swipe's progress: it changes the picture once, however long it rolls on.
+#[derive(Default)]
+struct PictureSwipe {
+    delta: f32,
+    locked: bool,
+    native_phases: bool,
+    last_event: Option<Instant>,
+}
 
 const BLOCK_GAP: f32 = 14.0;
 /// The pictures are taken at this shape (whats-new/README.md).
@@ -63,6 +78,7 @@ pub(crate) struct ReleaseNotice {
     around: Rc<Cell<f32>>,
     show_big: ShowBig,
     scroll: ScrollHandle,
+    swipe: PictureSwipe,
 }
 
 impl ReleaseNotice {
@@ -109,7 +125,49 @@ impl ReleaseNotice {
             around,
             show_big,
             scroll: ScrollHandle::new(),
+            swipe: PictureSwipe::default(),
         }
+    }
+
+    /// Two fingers (or a sideways wheel) over the picture: one picture on or back per swipe, as
+    /// space_gesture.rs does for Spaces. Returns whether the event went sideways; a mostly
+    /// up-or-down one is left to scroll the page.
+    fn swipe_picture(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) -> bool {
+        let swipe = &mut self.swipe;
+        let now = Instant::now();
+        if event.touch_phase == TouchPhase::Started {
+            swipe.native_phases = true;
+            swipe.delta = 0.0;
+            swipe.locked = false;
+        } else if !swipe.native_phases
+            && swipe
+                .last_event
+                .is_none_or(|last| now.duration_since(last).as_millis() >= 64)
+        {
+            swipe.delta = 0.0;
+            swipe.locked = false;
+        }
+        swipe.last_event = Some(now);
+        let (x, y) = match event.delta {
+            ScrollDelta::Pixels(delta) => (-f32::from(delta.x), -f32::from(delta.y)),
+            ScrollDelta::Lines(delta) => (-delta.x * 16.0, -delta.y * 16.0),
+        };
+        if x.abs() < 2.0 || x.abs() <= y.abs() * SIDEWAYS_RATIO {
+            return false;
+        }
+        if x.abs() < 6.0 || swipe.locked {
+            return true;
+        }
+        if x.signum() != swipe.delta.signum() {
+            swipe.delta = 0.0;
+        }
+        swipe.delta += x;
+        if swipe.delta.abs() >= SWIPE_DISTANCE {
+            swipe.locked = true;
+            let by = swipe.delta.signum() as isize;
+            self.step(by, cx);
+        }
+        true
     }
 
     /// The pictures that are here or still coming.
@@ -248,6 +306,14 @@ impl ReleaseNotice {
             .border_color(hsla(p.hairline))
             .bg(hsla(p.panel))
             .overflow_hidden()
+            .when(many, |this| {
+                this.on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                    if this.swipe_picture(event, cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }))
+            })
             .child(shot)
             .when(many, |this| {
                 this.child(self.arrow(-1, cx)).child(self.arrow(1, cx))

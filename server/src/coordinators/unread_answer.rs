@@ -82,6 +82,7 @@ pub(crate) fn note_send(
     let id = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let path = format!("$.{UNREAD_ANSWER_KEY}");
     if users {
+        super::news_seen(db, id("projectId"), id("sessionId"));
         let event = mark(session)?.get("eventId")?.as_str()?.to_string();
         let _ = db.execute(
             "UPDATE sessions SET runtimeSettingsJson = json_remove(runtimeSettingsJson, ?3) WHERE projectId = ?1 AND sessionId = ?2",

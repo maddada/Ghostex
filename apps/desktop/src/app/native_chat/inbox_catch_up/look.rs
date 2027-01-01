@@ -183,6 +183,8 @@ pub(crate) struct CatchUpLook {
     /// When the picture was last looked at, and the window's size then.
     checked: Option<(Instant, gpui::Size<Pixels>)>,
     watch: Option<gpui::Task<()>>,
+    /// The window `watch` and `again` look at.
+    watched: Option<gpui::AnyWindowHandle>,
     /// Looks again soon, while a new picture is being made.
     #[cfg(not(ghostex_web))]
     again: Option<gpui::Task<()>>,
@@ -585,6 +587,18 @@ pub(crate) trait CardDeck: Sized + 'static {
             }
             return;
         }
+        // A chat can move to a window of its own with Catch up open: the looks follow it there.
+        let here = window.window_handle();
+        if self.look().watched != Some(here) {
+            let look = self.look_mut();
+            look.watched = Some(here);
+            look.watch = None;
+            look.checked = None;
+            #[cfg(not(ghostex_web))]
+            {
+                look.again = None;
+            }
+        }
         let size = window.viewport_size();
         // A theme that went light or dark is looked at at once, and its own colour stands in until
         // its picture is there: its text can't be read on the other one's.
@@ -605,16 +619,20 @@ pub(crate) trait CardDeck: Sized + 'static {
             self.look_mut().watch = Some(cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(GLASS_CHECK_EVERY).await;
-                    let open = this.update_in(cx, |this, window, cx| {
-                        let open = this.deck_is_open(cx);
-                        if open {
-                            this.look_at_catch_up_glass(window, cx);
-                        } else {
-                            this.look_mut().watch = None;
-                        }
-                        open
+                    // CDXC:SessionChat 2026-12-31 WHY:
+                    // User: "when i wasa typing in the reply box here the bg behind the catch up kept going away and coming back". `this.update_in` takes the window that drew the chat last, and while someone types that is the reply box: the picture was cut to that small window until the next draw of the chat. `cx.update` takes the window Catch up is in.
+                    let open = cx.update(|window, cx| {
+                        this.update(cx, |this, cx| {
+                            let open = this.deck_is_open(cx);
+                            if open {
+                                this.look_at_catch_up_glass(window, cx);
+                            } else {
+                                this.look_mut().watch = None;
+                            }
+                            open
+                        })
                     });
-                    if !matches!(open, Ok(true)) {
+                    if !matches!(open, Ok(Ok(true))) {
                         return;
                     }
                 }
@@ -656,8 +674,9 @@ pub(crate) trait CardDeck: Sized + 'static {
             InWindowGlass::Later { soon: true } => {
                 self.look_mut().again = Some(cx.spawn_in(window, async move |this, cx| {
                     cx.background_executor().timer(GLASS_LOOK_AGAIN).await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.look_at_catch_up_glass(window, cx);
+                    // The window Catch up is in, as in `sync_catch_up_look`.
+                    let _ = cx.update(|window, cx| {
+                        this.update(cx, |this, cx| this.look_at_catch_up_glass(window, cx))
                     });
                 }));
             }

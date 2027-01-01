@@ -71,10 +71,12 @@ pub(crate) fn append_line(folder: &Path, chat_title: &str, summary: &str) -> std
     let (summary, _) = super::redact::redact(summary);
     let title = chat_title.trim();
     let title = if title.is_empty() { "A chat" } else { title };
+    // machine-time: `day` reads it back and writes it as Settings says.
+    let time = now.format("%H:%M");
     let line = if summary.is_empty() {
-        format!("- {} · {title}\n", now.format("%H:%M"))
+        format!("- {time} · {title}\n")
     } else {
-        format!("- {} · {title} · {summary}\n", now.format("%H:%M"))
+        format!("- {time} · {title} · {summary}\n")
     };
     text.push_str(&line);
     crate::gbots::folder::write_atomic(&path, &text)
@@ -100,6 +102,20 @@ pub(crate) fn recent(folder: &Path, days: usize) -> Vec<Value> {
         .collect()
 }
 
+/// A line of the log file with its `HH:MM` written as Settings says (clock_text.rs). The file keeps
+/// one form, so a changed Time format changes the days before it too.
+fn with_time_shown(line: &str) -> String {
+    match line.split_once(" · ") {
+        Some((time, rest)) => match ghostex_i18n::clock::parse(time) {
+            Some((hour, minute)) => {
+                format!("{} · {rest}", crate::clock_text::time(hour, minute))
+            }
+            None => line.to_string(),
+        },
+        None => line.to_string(),
+    }
+}
+
 /// One day's log: `{date, lines}` (empty when the bot did nothing that day).
 pub(crate) fn day(folder: &Path, date: NaiveDate) -> Value {
     let date_text = date.format("%Y-%m-%d").to_string();
@@ -107,7 +123,7 @@ pub(crate) fn day(folder: &Path, date: NaiveDate) -> Value {
         std::fs::read_to_string(log_dir(folder).join(format!("{date_text}.md")))
             .unwrap_or_default()
             .lines()
-            .filter_map(|line| line.strip_prefix("- ").map(str::to_string))
+            .filter_map(|line| line.strip_prefix("- ").map(with_time_shown))
             .collect();
     json!({ "date": date_text, "lines": lines })
 }

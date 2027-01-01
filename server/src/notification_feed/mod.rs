@@ -14,10 +14,12 @@ pub(crate) mod screen_target;
 pub(crate) mod security_actions;
 pub(crate) mod standing_still;
 pub(crate) mod store;
+pub(crate) mod stuck_worker;
 pub(crate) mod thread_read;
 pub(crate) mod worker_ask;
 
 pub(crate) use api::*;
 pub(crate) use failure::*;
 pub(crate) use producer::*;
+pub(crate) use stuck_worker::*;
 pub(crate) use worker_ask::*;

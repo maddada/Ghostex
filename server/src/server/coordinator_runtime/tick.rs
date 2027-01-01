@@ -211,7 +211,11 @@ pub(in crate::server) fn tick(
         sessions.invalidate_all();
     }
     // The one-line updates that are due go into the coordinators' chats with the panels below.
-    coordinators::write_due_lines(&db);
+    coordinators::write_due_lines(&db, |(project_id, session_id)| {
+        state
+            .client_presence
+            .is_session_viewed(project_id, session_id)
+    });
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
     // state reaches the board on the tick it changed, from the same reading its reports use.

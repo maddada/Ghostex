@@ -367,6 +367,7 @@ pub(crate) fn js_date_parse_ms(value: &str) -> Option<i64> {
             .and_hms_opt(0, 0, 0)
             .map(|midnight| midnight.and_utc().timestamp_millis());
     }
+    // machine-time: read from the file.
     for format in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M"] {
         if let Ok(naive) = NaiveDateTime::parse_from_str(value, format) {
             return Local

@@ -72,8 +72,15 @@ fn encode(effect: Effect) -> Value {
         Effect::SwapComposerText { expected, content } => {
             json!({ "type": "swapComposerText", "expected": expected, "content": content })
         }
-        Effect::Open(OpenTarget::Url { url, external }) => {
+        Effect::Open(OpenTarget::Url {
+            url,
+            external,
+            step,
+        }) => {
             let mut target = json!({ "kind": "url", "url": url });
+            if let Some(step) = step {
+                target["step"] = json!(step);
+            }
             if external {
                 target["external"] = Value::Bool(true);
             }

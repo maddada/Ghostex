@@ -428,7 +428,7 @@ say them in the report. `$ref` is a step's `globalRef` (`$S show`).
 | 3.1, 3.2 | Warn |
 | 4.1, 4.2 | Stop if keys don't land; otherwise Warn |
 | 5.1 to 5.4 | Stop |
-| 5.5 Settings pages an extension hides | Warn; its Collab half is an expected NOT RUN when Install asks for approval (not a Stop) |
+| 5.5 Settings pages an extension hides | Warn; Collab installs with one click |
 | 6.1, 6.2 | Stop if stray text is left in the input box; otherwise Warn |
 | 7.1 Phone launch | Stop on a crash |
 | 7.2 Phone connect and chat | Warn; NOT RUN only if the pairing itself fails |
@@ -651,14 +651,10 @@ must not list either page among the ones Settings shows.
    page list and opens.
 4. **Shared Chats appears** (a fresh home only: never install or uninstall
    Collab in the user's real app, where Uninstall ends every share). Press
-   the Collab card's `Install` by its token. Install waits for the owner's
-   approval ("Approve on this computer or your phone to install Collab"),
-   and the smoke agent never answers an approval (the one exception is
-   7.2's pairing): leave it unanswered (it lapses, and the test server's
-   removal deletes it) and report this half `NOT RUN: Collab's install needs
-   the owner's approval`. That NOT RUN is expected and counts as neither a
-   Stop nor a Warn. If Collab installs without asking, `$S add collab`, and
-   **Pass:** Shared Chats is in the page list and opens.
+   the Collab card's `Install` by its token. One click installs it, without an
+   approval (user decision Q2140). Then `$S add collab`, and **Pass:** Shared
+   Chats is in the page list and opens. If an approval does come up, leave it
+   unanswered (the smoke agent never answers one) and report it as a Warn.
 5. **The search row** (from the first release that ships
    `apps/desktop/src/app/window/settings_modal/search_hits.rs`: `git log
    --oneline <release point> -- <that file>` prints a commit; skip it

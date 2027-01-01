@@ -122,6 +122,7 @@ impl GhostexGpuiApp {
             && (group.is_active || group.holds_active_session_group);
         let highlighted = lane.as_ref().is_some_and(|lane| lane.highlighted);
         let shown_beside = lane.as_ref().is_some_and(|lane| lane.visible) && !highlighted;
+        let hides_open = !collapsed_active && self.sidebar_project_hides_open(group);
         let is_hidden = lane.as_ref().is_some_and(|lane| lane.view.plan.hidden);
         // CDXC:Sidebar 2026-11-10 DECISION: Discord request (a user with many experimental projects): Advanced > Dim inactive projects fades the header of a project whose sessions are all asleep or closed, none working or waiting on the user, or that has none. Like a dimmed sleeping session, hovering the header brings it back to full strength so its buttons stay readable. The rule is gx-core `GroupSummary::inactive`; a session group, Main Hub and the project holding the focused session never dim.
         let dim_inactive = !hovered
@@ -251,7 +252,6 @@ impl GhostexGpuiApp {
                         )
                     },
                 )
-                .children(self.only_coordinator_crown(group, tooltip_span, appearance, cx))
                 .children(group.machine_names.iter().filter_map(|chip| {
                     let visible =
                         !super::computer_mark::hide_computer_icon_until_hover(hud) || hovered;
@@ -379,7 +379,7 @@ impl GhostexGpuiApp {
                     .map(|(_, start)| *start),
                 |row, start| row.child(super::scroll::reveal_flash(start, scale)),
             )
-            .when(stands_for.is_some() && !pinned, |row| {
+            .when(!pinned, |row| {
                 row.on_prepaint(self.lane_header_probe(&id, stands_for.clone(), scale, cx))
             })
             .on_prepaint({
@@ -471,6 +471,9 @@ impl GhostexGpuiApp {
             .when(collapsed_active, |row| {
                 row.bg(appearance.selected)
                     .child(super::decorations::selected_outline(appearance))
+            })
+            .when(hides_open, |row| {
+                row.child(super::open_in_flow::open_dot(appearance))
             })
             .when(cx.has_active_drag(), |row| {
                 let header = LineRow::Header {
@@ -733,59 +736,6 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
-    /// The crown of a project whose click opens its coordinator, its only chat (CDXC:Projects
-    /// 2026-12-29 in gx-core sidebar_view/assemble.rs `mark_only_coordinators`). A click on it is
-    /// the row's; a right-click opens the coordinator's own menu, which has no row while the
-    /// project is folded.
-    fn only_coordinator_crown(
-        &self,
-        group: &NativeSidebarGroup,
-        tooltip_span: super::tooltips::SidebarTooltipSpan,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> Option<AnyElement> {
-        // Unfolded, the coordinator's own row below has it.
-        let only = group
-            .only_coordinator
-            .as_ref()
-            .filter(|_| group.collapsed)?;
-        let session = group.sessions.iter().find(|row| &row.session_id == only)?;
-        let scale = appearance.scale;
-        let main = super::threads::is_main_coordinator(session);
-        let says = match main {
-            true => "Showing main coordinator",
-            false => "Showing coordinator",
-        };
-        let row = session.clone();
-        let crown = div()
-            .id(format!("native-project-crown-{}", group.group_id))
-            .size(px(16.0 * scale))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .aria_label(says)
-            .child(super::threads::coordinator_icon(appearance, false, main))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    // The selection's menu would open instead, as on a chat's own row.
-                    let clear = json!({
-                        "type": "selectSession", "mode": "clear", "sessionId": row.session_id,
-                    });
-                    app.dispatch_native_sidebar_ui(clear, cx);
-                    let menu = row.details.get("menu").unwrap_or(&Value::Null);
-                    let at = event.position;
-                    Self::show_native_sidebar_context_menu(menu, None, at, scale, window, cx);
-                }),
-            );
-        Some(
-            self.header_hint(crown, says, tooltip_span, appearance, cx)
-                .into_any_element(),
-        )
-    }
-
     /// The chevron of a project with nothing to unfold: no button, a click on it is the row's.
     fn dimmed_chevron(
         &self,
@@ -831,7 +781,7 @@ impl GhostexGpuiApp {
 
     /// A lane's header is the row of its `lead`: a notice about that session sits beside it, and
     /// bringing the session on screen brings the header there. So does going to a chat that is
-    /// folded away in the lane, which is asked for by the lane's group.
+    /// folded away in the lane or project, which is asked for by its group.
     fn lane_header_probe(
         &self,
         group_id: &str,

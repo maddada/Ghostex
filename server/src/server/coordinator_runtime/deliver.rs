@@ -218,7 +218,7 @@ pub(super) async fn deliver(
     // GitHub #554 ("One failed report blocks every later report"): the round stopped at the first report that failed to send, so a report that keeps failing on its own held back every other thread's report to that coordinator for good. A failure now skips only that report; the round tries the next one, and stops at a second failure in a row, which says the coordinator itself is not taking messages (no point paying for every report's send then). The failed one is tried again on the next round, as before.
     let mut failed_in_a_row = 0usize;
     let mut pending_batch: Vec<BatchedPostCompactionItem> = Vec::new();
-    let batch_enabled = delivery.batch_post_compaction && items.len() >= 2;
+    let batch_enabled = delivery.batch_updates && items.len() >= 2;
     let mut item_iter = items.into_iter();
     while let Some(item) = item_iter.next() {
         let (report_seq, report) = match item {
@@ -302,12 +302,13 @@ pub(super) async fn deliver(
             }
             DeliveryItem::Report { seq, report } => (seq, report),
         };
-        // Preserve arrival order whenever a non-Finished report follows buffered post-compaction
-        // updates by flushing the batch before preparing or sending the non-batchable report.
-        if batch_enabled
-            && !pending_batch.is_empty()
-            && !matches!(report.kind, ReportKind::Finished { .. })
-        {
+        let can_batch_report = batch_enabled
+            && matches!(report.kind, ReportKind::Finished { cut_off: false })
+            && memory
+                .lock()
+                .is_ok_and(|memory| !super::supervise::is_urgent_report(&report, &memory.turns));
+        // Flush ready updates in order before sending an urgent report or a different kind of update.
+        if !pending_batch.is_empty() && !can_batch_report {
             let (batch_delivered, batch_failed) = flush_post_compaction_batch(
                 &state,
                 &memory,
@@ -1587,7 +1588,7 @@ pub(super) async fn deliver(
         } else {
             message
         };
-        if batch_enabled && !suppress_wake && matches!(report.kind, ReportKind::Finished { .. }) {
+        if can_batch_report && stuck.is_none() && !suppress_wake && send_target == coordinator {
             let gbots_finished = match &report.kind {
                 ReportKind::Finished { cut_off: false } => Some(true),
                 _ => None,
@@ -1784,57 +1785,8 @@ pub(super) async fn deliver(
                             closed,
                         ),
                     }
-                    if auto_resolve_thread {
-                        if let Ok(db) = open_gxserver_database(&settle_state.paths) {
-                            let repo = DomainRepository::new(
-                                &db,
-                                settle_state.metadata.server_id.as_str(),
-                            );
-                            let session = repo
-                                .get_session(&thread.project_id, &thread.session_id)
-                                .ok()
-                                .flatten();
-                            let title = session
-                                .as_ref()
-                                .map(coordinators::session_title_of)
-                                .unwrap_or_default();
-                            let runtime = session.as_ref().and_then(|s| s.get("runtimeSettings"));
-                            let finished_count =
-                                coordinators::list_work_items(&db, &thread.coordinator_key())
-                                    .ok()
-                                    .map(|items| {
-                                        items
-                                            .iter()
-                                            .filter(|item| {
-                                                item.dropped_at.is_none()
-                                                    && (item.finished_at.is_some()
-                                                        || item.status == "finished")
-                                                    && item.threads.iter().any(|wt| {
-                                                        wt.server_id.is_empty()
-                                                            && wt.project_id == thread.project_id
-                                                            && wt.session_id == thread.session_id
-                                                    })
-                                            })
-                                            .count()
-                                    })
-                                    .unwrap_or(0);
-                            if !is_reusable_thread(&title, &thread.task, finished_count, runtime) {
-                                let _ = set_thread_resolved(
-                                    &db,
-                                    &thread.project_id,
-                                    &thread.session_id,
-                                    true,
-                                );
-                                coordinators::clear_read_grants(
-                                    &db,
-                                    &thread.project_id,
-                                    &thread.session_id,
-                                );
-                            }
-                            for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
-                                republish_session_chat(&settle_state, &pid, &sid);
-                            }
-                        }
+                    if auto_resolve_thread && resolve_finished_thread(&settle_state, &thread) {
+                        republish_coordinator_panels(&settle_state);
                     }
                     if let Some(finished) = gbots_finished {
                         crate::gbots::settle_assignment_report(

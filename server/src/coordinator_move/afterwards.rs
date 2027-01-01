@@ -452,7 +452,7 @@ fn named(
     let (since, until) = (time(&left.since)?, time(&left.until)?);
     let shown = |time: chrono::DateTime<chrono::FixedOffset>| {
         let time = time.with_timezone(&chrono::Local);
-        time.format("%b %-d %H:%M").to_string()
+        crate::clock_text::moment(&time, "%b %-d {time}")
     };
     let computer = crate::connected_computers::this_computer_name();
     let own = crate::ids::create_global_session_ref(&state.metadata.server_id, &key.0, &key.1);

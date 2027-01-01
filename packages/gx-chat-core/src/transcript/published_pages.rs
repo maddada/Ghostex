@@ -44,14 +44,25 @@ const ANSWERED_ROW_PREFIX: &str = "published-page:answered:";
 /// keeps asking where it asked.
 const ASKED_ROW_PREFIX: &str = "published-page:asked:";
 
+/// The `id` prefix of the hidden row of a page that still waits for the user. It asks from where it
+/// was published, but only the Inbox shows it (CDXC:Coordinators 2027-01-01 in
+/// `inbox_deliveries.rs`).
+const WAITING_ROW_PREFIX: &str = "published-page:waiting:";
+
+/// Whether the row `id` is a page the chat doesn't draw yet, so nothing can jump to it.
+pub(crate) fn waits_in_the_inbox(id: &str) -> bool {
+    id.starts_with(WAITING_ROW_PREFIX)
+}
+
 /// The page an answered worker page's row draws.
 pub(crate) fn answered_row_page_id(message: &ChatMessage) -> Option<&str> {
     message.id.strip_prefix(ANSWERED_ROW_PREFIX)
 }
 
-/// Whether `message` only holds an answered page's publish place and is never drawn.
+/// Whether `message` only holds an answered or waiting page's publish place and is never drawn.
 pub(crate) fn is_asked_place(message: &ChatMessage) -> bool {
-    message.role == ChatRole::Assistant && message.id.starts_with(ASKED_ROW_PREFIX)
+    message.role == ChatRole::Assistant
+        && (message.id.starts_with(ASKED_ROW_PREFIX) || waits_in_the_inbox(&message.id))
 }
 
 /// The row that draws what `message_id` asks: the answered row for a hidden publish place, so
@@ -77,6 +88,8 @@ pub struct PublishedPageMark {
     pub source: Option<String>,
     pub tags: Vec<String>,
     pub awaits_seen: bool,
+    /// The user has not dealt with it yet.
+    pub waits: bool,
     pub thread_title: String,
     /// The thread's `<project>:<session>`.
     pub thread_ref: String,
@@ -138,6 +151,11 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
         .iter()
         .map(|id| id.to_ascii_lowercase())
         .collect();
+    // Marked Seen or dismissed in the Inbox, which its record doesn't say.
+    let dealt_with: HashSet<String> = crate::questions::later::removed_ids(state)
+        .into_iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
     let mut candidates: Vec<(usize, PublishedPageMark)> = Vec::new();
     let mut seen_ids: HashMap<String, usize> = HashMap::new();
     for &idx in indices {
@@ -173,6 +191,7 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
                 entry.tags.clone()
             },
             awaits_seen,
+            waits: entry.status == "waiting" && !dealt_with.contains(&lower_id),
             thread_title: from_thread.title.trim().to_string(),
             thread_ref: thread_ref(from_thread),
             at_ms: entry.at_ms.unwrap_or(0),
@@ -421,6 +440,8 @@ fn published_page_row(mark: &PublishedPageMark, effective_at: i64, moved: bool) 
     }
     let prefix = if moved {
         ASKED_ROW_PREFIX
+    } else if mark.waits {
+        WAITING_ROW_PREFIX
     } else {
         PUBLISHED_PAGE_ID_PREFIX
     };

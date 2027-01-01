@@ -44,6 +44,7 @@ pub(crate) fn rebuild_launch(
         "launchSettings": settings,
         "markedHandovers": marked("markedHandovers"),
         agents::codex_lean::COORDINATOR_THREAD_KEY: marked(agents::codex_lean::COORDINATOR_THREAD_KEY),
+        crate::coordinators::THREAD_MODELS_KEY: saved_flag(crate::coordinators::THREAD_MODELS_KEY),
     });
     let fresh = agents::create_agent_session_params_for_project(
         repository.db,

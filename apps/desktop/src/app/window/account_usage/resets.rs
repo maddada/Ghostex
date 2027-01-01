@@ -1,6 +1,7 @@
 use super::super::resources_style::{RESOURCE_CARD_RADIUS, RESOURCE_CONTROL_RADIUS};
 use super::{data::*, panel::AccountUsagePanel, style::*};
 use crate::*;
+use ghostex_gx_protocol::limit_resets::only_resets_line;
 use serde_json::Value;
 
 impl AccountUsagePanel {
@@ -125,6 +126,10 @@ impl AccountUsagePanel {
                 format!("Use this {scope} reset?"),
                 format!("Immediately resets your {scope} limit. This can't be undone."),
             )
+        };
+        let body = match only_resets_line(&self.account, credit) {
+            Some(only) => format!("{only} This can't be undone."),
+            None => body,
         };
         v_flex()
             .w_full()

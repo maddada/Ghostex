@@ -102,13 +102,16 @@ mod inbox_search;
 mod inbox_statuses;
 pub(crate) mod item_sender;
 pub(crate) mod steady_list;
+mod thread_bubble;
 pub(crate) use inbox_statuses::{review_blue, review_icon, suggestion_icon, suggestion_word};
 pub(crate) use notice_card::{answers_explained, short_label};
 pub(crate) use row_rest::{
     AGE_WIDTH, mark_text, pointer_can_hover, rating_mark, rating_of, repeat_mark, rest_mark,
     without_rating,
 };
-pub(crate) use suggestion_queue::{COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, queue_answer_icon};
+pub(crate) use suggestion_queue::{
+    COMMENT_ICON, DISMISS_ICON, PAUSE_ICON, QUEUE_ICON, queue_answer_icon,
+};
 pub(crate) use tone_card::secret_lock_color;
 pub(crate) use work_cards::dock_row_mark;
 pub(crate) mod indicator_overlay;
@@ -176,6 +179,7 @@ pub(crate) mod sounds;
 mod staged;
 pub(crate) mod start_failure_card;
 mod startup_delivery;
+mod status_row;
 mod status_rows;
 mod sticky_section;
 mod strip_overflow;

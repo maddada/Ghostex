@@ -45,9 +45,12 @@ pub(super) const DOCK_LEAD: f32 = 23.0;
 /// of the inbox. make chevron same size if it's different size now".
 pub(in crate::app::native_chat) const DOCK_CHEVRON: f32 = 14.0;
 pub(in crate::app::native_chat) const DOCK_CHEVRON_BOX: f32 = 24.0;
-/// A group header's right padding: the bar's (`STRIP_PAD_X` less the chevron box's own inset).
+/// What the Inbox bar's last glyph or label keeps to its right edge (unscaled).
+pub(super) const DOCK_BAR_PAD_R: f32 =
+    super::pills_strip::STRIP_PAD + (DOCK_CHEVRON_BOX - DOCK_CHEVRON) / 2.0;
+/// A group header's right padding: the bar's (`DOCK_BAR_PAD_R` less the chevron box's own inset).
 pub(in crate::app::native_chat) const DOCK_HEADER_PAD_R: f32 =
-    super::pills_strip::STRIP_PAD_X - (DOCK_CHEVRON_BOX - DOCK_CHEVRON) / 2.0;
+    DOCK_BAR_PAD_R - (DOCK_CHEVRON_BOX - DOCK_CHEVRON) / 2.0;
 /// A row's trailing button (a ping's ⋯, a status's Seen check), which takes the age's place under
 /// the pointer: a square the size of the row's other buttons (`tone_square_icon_button`), its
 /// icon on the group chevrons' centre line (`dock_trail_out`).

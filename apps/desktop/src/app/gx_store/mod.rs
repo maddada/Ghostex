@@ -196,6 +196,7 @@ pub(crate) mod unified_new_session;
 pub(crate) mod unified_sidebar;
 mod work_links;
 mod work_mode;
+mod worker_resort;
 mod workspace_groups;
 mod workspace_return;
 mod workspaces;

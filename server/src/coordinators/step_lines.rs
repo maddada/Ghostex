@@ -4,14 +4,15 @@
 //!
 //! CDXC:Coordinators 2026-12-30 DECISION:
 //! User, on the page about how much a coordinator should say, picked "It keeps you posted" (Q4005: a line for each step on the way, day and night) over a line only for what the user asked for: "i think i love the 1 line updates because user will be able to see what's going on sort of unlike now". Before, a coordinator said that work had started and only the Inbox heard how it ended. The agent itself still answers a thread's report with `ok` (Q1125, 2026-12-18), so the chatter about reports, merges and checks stays out; what replaces the silence is this one line. It supersedes "chat should just reply confirming that something was started" (2026-12-18) for these lines.
-//! The page promised about 60 lines a day in the busiest chat and 20 to 56 in the others, so results of ten minutes share a line, a chat gets one progress line in half an hour, and an item one in an hour. A step in an agent's own shorthand (a commit, a file, a session) is left out, never shown. A result with a Live page gets no line, and neither does one whose row in the chat says what came out of it, because its worker gave it a headline (`inbox_deliveries.rs`).
-//! SEE-ALSO: packages/gx-chat-core/src/transcript/step_lines.rs (draws them, placed by time), panel.rs (rides as `work.stepLines`), control_direct.rs (the switch that turns them off).
+//! A chat gets one progress line in half an hour, and an item one in an hour. A step in an agent's own shorthand (a commit, a file, a session) is left out, never shown, and so is one that only says what the thread waits for.
+//!
+//! CDXC:Coordinators 2027-01-01 DECISION:
+//! User, of the Inbox and the chat saying the same thing twice, picked "One place at a time" (Q4070): small news is a line in the chat and goes straight into the Inbox's Recent; what they should look at or answer stands only in the Inbox, and comes into the chat once they dealt with it. Then, of the chat's rows in many looks, picked "Bubbles with pictures" (Q4118) with "the name of the chat should only show on hover of the agent icon": every piece of news is a bubble of its own beside its thread's agent icon, so results no longer share a "Done: A · B · C" line. An item that finishes again says so in the newer line alone.
+//! SEE-ALSO: server/src/session_needs_you/news.rs (what goes into Recent by itself), packages/gx-chat-core/src/transcript/step_lines.rs (draws them, placed by time), panel.rs (rides as `work.stepLines`), control_direct.rs (the switch that turns them off).
 
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use chrono::DateTime;
-use ghostex_gx_protocol::InboxDelivery;
 use regex::Regex;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -21,17 +22,23 @@ use super::playbook::{in_write_transaction, read_metadata, write_metadata};
 use super::records::{read_coordinator, sql_error, SessionKey};
 use super::work::WorkItem;
 use crate::domain::DomainStateError;
+use crate::session_needs_you::{Stands, AUTO_CLOSED};
 
 const PENDING_PREFIX: &str = "coordinatorStepLines/pending/v1/";
 /// The first key after every [`PENDING_PREFIX`] one.
 const PENDING_END: &str = "coordinatorStepLines/pending/v10";
 const SHOWN_PREFIX: &str = "coordinatorStepLines/shown/v1/";
 /// How many lines a chat keeps: a few days of the busiest one.
-const SHOWN_KEEP: usize = 150;
-/// How long the first of several results waits for others.
-const GATHER_MS: i64 = 60_000;
-/// How long after a line the next result comes at the earliest.
-const RESULT_EVERY_MS: i64 = 10 * 60_000;
+const SHOWN_KEEP: usize = 300;
+/// How long something waits before it is said: until then its card in the Inbox, its Live page or a
+/// newer step can take its place.
+const SETTLE_MS: i64 = 60_000;
+/// How long a result waits for its pull request to be read, which says whether it needs the user.
+const UNREAD_PULL_REQUEST_MS: i64 = 60 * 60_000;
+/// A card's time and its finish's are written by two clocks' readings of the same moment.
+const CARD_SLACK_MS: i64 = 2_000;
+/// An item that finishes again this soon after its last result takes that line's place.
+const FINISHED_AGAIN_MS: i64 = 24 * 60 * 60_000;
 /// How long after a line the next progress line comes at the earliest.
 const STEP_EVERY_MS: i64 = 30 * 60_000;
 /// How often one item says where it stands.
@@ -42,7 +49,6 @@ const STEP_FRESH_MS: i64 = 60 * 60_000;
 const EVENT_FRESH_MS: i64 = 2 * 60_000;
 const TEXT_MAX_CHARS: usize = 160;
 const TITLE_MAX_CHARS: usize = 70;
-const TITLES_IN_A_LINE: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,9 +70,19 @@ struct Pending {
     /// In plain words, or empty.
     text: String,
     at: i64,
-    /// The sessions of the item's threads.
-    #[serde(default)]
-    threads: Vec<String>,
+    #[serde(default, flatten)]
+    from: Sender,
+}
+
+/// The thread something came from; empty for what the coordinator said itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Sender {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) thread: String,
+    /// `<project>:<session>`, with its computer before it when it runs on another one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) thread_ref: String,
 }
 
 /// A line in the chat.
@@ -74,9 +90,17 @@ struct Pending {
 #[serde(rename_all = "camelCase")]
 struct Shown {
     at: i64,
+    /// With the title before it, for an app that draws no bubbles.
     text: String,
     /// What it tells of, each with when that happened.
     of: Vec<(String, i64)>,
+    /// The words of its bubble. Empty in lines written before there were bubbles.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    say: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    result: bool,
+    #[serde(default, flatten)]
+    from: Sender,
 }
 
 fn pending_key(key: &SessionKey) -> String {
@@ -199,12 +223,11 @@ pub(super) fn note_item(db: &Connection, key: &SessionKey, item: &WorkItem) {
     };
     let of = item.reference();
     let row = match event.kind.as_str() {
-        "done" => {
-            let page = item.link.contains("/visual/")
-                || item.links.iter().any(|link| link.contains("/visual/"));
-            (!page).then(|| (Kind::Result, plain_words(&event.text)))
-        }
-        "now" => Some((Kind::Step, plain_words(&event.text))).filter(|(_, text)| !text.is_empty()),
+        // Also with a Live page among its links, which may be one the user read long ago: where a
+        // page really says it, `forget` takes this back.
+        "done" => Some((Kind::Result, plain_words(&event.text))),
+        "now" => Some((Kind::Step, plain_words(&event.text)))
+            .filter(|(_, text)| !text.is_empty() && !only_waits(text)),
         "drop" | "restore" => None,
         _ => return,
     };
@@ -214,33 +237,76 @@ pub(super) fn note_item(db: &Connection, key: &SessionKey, item: &WorkItem) {
         title: clip(&clean(&item.title), TITLE_MAX_CHARS),
         text,
         at,
-        threads: item
-            .threads
-            .iter()
-            .map(|it| it.session_id.clone())
-            .collect(),
+        from: sender_of(db, item),
     });
     note(db, key, &of, row);
 }
 
-/// Keeps an answer the coordinator posted to the Inbox ("<subject>: <short answer>").
-pub(crate) fn note_answer(db: &Connection, key: &SessionKey, id: &str, title: &str) {
+/// Whether a step only says what the thread waits for, which is no news.
+fn only_waits(text: &str) -> bool {
+    let first = text.split(|c: char| !c.is_alphabetic()).next();
+    first.is_some_and(|word| word.eq_ignore_ascii_case("waiting"))
+}
+
+/// The newest of the item's threads.
+fn sender_of(db: &Connection, item: &WorkItem) -> Sender {
+    let Some(thread) = item.threads.last() else {
+        return Sender::default();
+    };
+    let (thread, thread_ref) = crate::inbox_deliveries::sender(db, thread).unwrap_or_default();
+    Sender { thread, thread_ref }
+}
+
+/// Keeps an answer posted to the Inbox ("<subject>: <short answer>"), by the coordinator or by the
+/// thread `from`.
+pub(crate) fn note_answer(db: &Connection, key: &SessionKey, id: &str, title: &str, from: Sender) {
     let title = clean(title);
-    let (subject, answer) = title.split_once(": ").unwrap_or((title.as_str(), ""));
+    // Without a subject its words are the whole title ("The build server is down").
+    let (subject, answer) = title.split_once(": ").unwrap_or(("", title.as_str()));
     let row = Pending {
         kind: Kind::Result,
         of: id.to_string(),
         title: clip(subject, TITLE_MAX_CHARS),
         text: clip(answer, TEXT_MAX_CHARS),
         at: now_ms(),
-        threads: Vec::new(),
+        from,
     };
     note(db, key, id, Some(row));
 }
 
+/// Keeps that `thread` went on with another model of its list (accounts/next_model.rs).
+pub(crate) fn note_next_model(db: &Connection, thread: &Value, text: &str) {
+    let id = |key: &str| thread[key].as_str().unwrap_or_default();
+    let Ok(Some(link)) = super::records::read_thread(db, id("projectId"), id("sessionId")) else {
+        return;
+    };
+    let key = (
+        link.coordinator_project_id.clone(),
+        link.coordinator_session_id.clone(),
+    );
+    let of = format!("model:{}", link.session_id);
+    let row = Pending {
+        kind: Kind::Step,
+        of: of.clone(),
+        title: clip(&clean(&super::thread_title_of(thread)), TITLE_MAX_CHARS),
+        text: clip(text, TEXT_MAX_CHARS),
+        at: now_ms(),
+        from: Sender {
+            thread: super::thread_title_of(thread),
+            thread_ref: format!("{}:{}", id("projectId"), id("sessionId")),
+        },
+    };
+    note(db, &key, &of, Some(row));
+}
+
+/// Takes back what waits to be said about `of`: a Live page about it says it already.
+pub(crate) fn forget(db: &Connection, key: &SessionKey, of: &str) {
+    note(db, key, of, None);
+}
+
 /// Puts `row` in the place of what waits for the same item, or takes that away.
 fn note(db: &Connection, key: &SessionKey, of: &str, row: Option<Pending>) {
-    if !matches!(read_coordinator(db, &key.0, &key.1), Ok(Some(_))) || !is_on(db, key) {
+    if !updates_on(db, key) {
         return;
     }
     let _ = in_write_transaction(db, |db| {
@@ -260,26 +326,32 @@ fn note(db: &Connection, key: &SessionKey, of: &str, row: Option<Pending>) {
     });
 }
 
-fn is_on(db: &Connection, key: &SessionKey) -> bool {
-    super::control::config(db, key)
-        .ok()
-        .and_then(|config| config.step_lines)
-        .unwrap_or(true)
+/// Whether `key` is a coordinator whose chat gets these lines.
+pub(crate) fn updates_on(db: &Connection, key: &SessionKey) -> bool {
+    matches!(read_coordinator(db, &key.0, &key.1), Ok(Some(_)))
+        && super::control::config(db, key)
+            .ok()
+            .and_then(|config| config.step_lines)
+            .unwrap_or(true)
 }
 
-/// The next line of a chat, when one is due, and what it leaves waiting.
-fn next_line(rows: &[Pending], shown: &[Shown], now: i64) -> Option<(Shown, Vec<Pending>)> {
+/// The words of `row`'s bubble, which names the work only when nothing else is known.
+fn said(row: &Pending) -> String {
+    if row.text.is_empty() {
+        format!("{} is done.", row.title)
+    } else {
+        row.text.clone()
+    }
+}
+
+/// The lines that are due, one for each thing that happened, and what they leave waiting.
+fn due_lines(rows: &[Pending], shown: &[Shown], now: i64) -> Option<(Vec<Shown>, Vec<Pending>)> {
     let last = shown.last().map_or(i64::MIN, |line| line.at);
-    let since_last = now.saturating_sub(last);
-    let results: Vec<&Pending> = rows.iter().filter(|row| row.kind == Kind::Result).collect();
-    let gathered = results
-        .iter()
-        .map(|row| row.at)
-        .min()
-        .is_some_and(|first| now - first >= GATHER_MS);
-    let told: Vec<&Pending> = if gathered && since_last >= RESULT_EVERY_MS {
-        results
-    } else if results.is_empty() && since_last >= STEP_EVERY_MS {
+    let results = || rows.iter().filter(|row| row.kind == Kind::Result);
+    let settled: Vec<&Pending> = results().filter(|row| now - row.at >= SETTLE_MS).collect();
+    let told = if !settled.is_empty() {
+        settled
+    } else if results().next().is_none() && now.saturating_sub(last) >= STEP_EVERY_MS {
         // The item nobody heard of for the longest time, then the newest step.
         let last_told = |row: &Pending| {
             shown
@@ -290,7 +362,7 @@ fn next_line(rows: &[Pending], shown: &[Shown], now: i64) -> Option<(Shown, Vec<
         };
         rows.iter()
             .filter(|row| {
-                (GATHER_MS..=STEP_FRESH_MS).contains(&(now - row.at))
+                (SETTLE_MS..=STEP_FRESH_MS).contains(&(now - row.at))
                     && now.saturating_sub(last_told(row)) >= STEP_PER_ITEM_MS
             })
             .min_by_key(|row| (last_told(row), -row.at))
@@ -299,39 +371,56 @@ fn next_line(rows: &[Pending], shown: &[Shown], now: i64) -> Option<(Shown, Vec<
     } else {
         Vec::new()
     };
-    let first = told.first()?;
-    let text = if told.len() == 1 {
-        match first.text.as_str() {
-            "" => format!("**{}:** done.", first.title),
-            text => format!("**{}:** {text}", first.title),
-        }
-    } else {
-        let titles: Vec<&str> = told
-            .iter()
-            .take(TITLES_IN_A_LINE)
-            .map(|row| row.title.as_str())
-            .collect();
-        let more = told.len().saturating_sub(TITLES_IN_A_LINE);
-        let more = if more > 0 {
-            format!(" and {more} more")
-        } else {
-            String::new()
-        };
-        format!("**Done:** {}{more}", titles.join(" \u{b7} "))
-    };
-    let of: Vec<(String, i64)> = told.iter().map(|row| (row.of.clone(), row.at)).collect();
+    if told.is_empty() {
+        return None;
+    }
+    // A line's time is also its name, so no two have the same.
+    let first_at = now.max(last.saturating_add(1));
+    let lines = (first_at..)
+        .zip(&told)
+        .map(|(at, row)| Shown {
+            at,
+            text: match (row.title.as_str(), row.text.as_str()) {
+                ("", text) => text.to_string(),
+                (title, "") => format!("**{title}:** done."),
+                (title, text) => format!("**{title}:** {text}"),
+            },
+            of: vec![(row.of.clone(), row.at)],
+            say: said(row),
+            result: row.kind == Kind::Result,
+            from: row.from.clone(),
+        })
+        .collect();
     let left = rows
         .iter()
-        .filter(|row| !of.iter().any(|(id, _)| *id == row.of))
+        .filter(|row| !told.iter().any(|told| told.of == row.of))
         .filter(|row| row.kind == Kind::Result || now - row.at <= STEP_FRESH_MS)
         .cloned()
         .collect();
-    Some((Shown { at: now, text, of }, left))
+    Some((lines, left))
+}
+
+/// Puts `lines` after what a chat shows. An item that finished again within a day has only its
+/// newest result there.
+fn show(shown: &mut Vec<Shown>, lines: Vec<Shown>) {
+    for line in lines.iter().filter(|line| line.result) {
+        shown.retain(|old| {
+            !(old.result
+                && old
+                    .of
+                    .iter()
+                    .any(|(id, _)| line.of.iter().any(|(new, _)| new == id)))
+                || line.at - old.at > FINISHED_AGAIN_MS
+        });
+    }
+    shown.extend(lines);
+    let extra = shown.len().saturating_sub(SHOWN_KEEP);
+    shown.drain(..extra);
 }
 
 /// Writes every line that is due. Runs on the coordinators' tick; with nothing waiting it is one
 /// look at an empty stretch of an index.
-pub(crate) fn write_due_lines(db: &Connection) {
+pub(crate) fn write_due_lines(db: &Connection, viewed: impl Fn(&SessionKey) -> bool) {
     let Ok(waiting) = waiting(db) else {
         return;
     };
@@ -345,27 +434,30 @@ pub(crate) fn write_due_lines(db: &Connection) {
         if on_their_way.contains(&key) {
             continue;
         }
-        if next_line(&rows, &read_shown(db, &key), now).is_none() {
+        if due_lines(&rows, &read_shown(db, &key), now).is_none() {
             continue;
         }
         let written = in_write_transaction(db, |db| {
             // Read again under the lock: an item may have moved on since.
             let rows: Vec<Pending> = list(&read_metadata(db, &pending_key(&key))?, "rows");
-            if !is_on(db, &key) || !matches!(read_coordinator(db, &key.0, &key.1), Ok(Some(_))) {
+            if !updates_on(db, &key) {
                 write_pending(db, &key, &[])?;
                 return Ok(false);
             }
-            let rows = without_delivered(db, &key, rows);
+            let (rows, wait) = without_the_inbox(db, &key, rows, now);
             let mut shown = read_shown(db, &key);
-            let Some((line, left)) = next_line(&rows, &shown, now) else {
-                write_pending(db, &key, &rows)?;
+            let Some((lines, mut left)) = due_lines(&rows, &shown, now) else {
+                write_pending(db, &key, &[rows, wait].concat())?;
                 return Ok(false);
             };
-            shown.push(line);
-            let extra = shown.len().saturating_sub(SHOWN_KEEP);
-            shown.drain(..extra);
+            let news = lines.iter().any(|line| line.result);
+            show(&mut shown, lines);
+            left.extend(wait);
             write_metadata(db, &shown_key(&key), &json!({ "lines": shown }))?;
             write_pending(db, &key, &left)?;
+            if news && !viewed(&key) {
+                super::unseen_news::note(db, &key);
+            }
             Ok(true)
         });
         if let Ok(true) = written {
@@ -374,53 +466,60 @@ pub(crate) fn write_due_lines(db: &Connection) {
     }
 }
 
-/// `rows` without the finished work whose row in the chat already says what came out of it
-/// (inbox_deliveries.rs).
-fn without_delivered(db: &Connection, key: &SessionKey, mut rows: Vec<Pending>) -> Vec<Pending> {
-    let sent = crate::inbox_deliveries::read_stored(db, &key.0, &key.1).unwrap_or_default();
-    if sent.is_empty() {
-        return rows;
+/// `rows` without the results that stand in the Inbox for the user to look at or answer, and apart
+/// from them those nobody knows that of yet.
+fn without_the_inbox(
+    db: &Connection,
+    key: &SessionKey,
+    rows: Vec<Pending>,
+    now: i64,
+) -> (Vec<Pending>, Vec<Pending>) {
+    if rows.iter().all(|row| row.kind == Kind::Step) {
+        return (rows, Vec::new());
     }
-    // A card of `item done` names its work item and no thread; one a thread sent itself names the
-    // thread.
-    let items: HashMap<String, String> = crate::domain::DomainRepository::new(db, "")
+    let record = crate::domain::DomainRepository::new(db, "")
         .get_session(&key.0, &key.1)
         .ok()
         .flatten()
-        .map(|session| {
-            crate::session_needs_you::NeedsYouRecord::of(&session)
-                .statuses
-                .into_iter()
-                .map(|note| (note.id, note.item))
-                .collect()
-        })
+        .map(|session| crate::session_needs_you::NeedsYouRecord::of(&session))
         .unwrap_or_default();
-    rows.retain(|row| {
-        row.kind != Kind::Result
-            || !sent
-                .iter()
-                .any(|it| is_told_by(row, it, items.get(&it.id).map_or("", String::as_str)))
-    });
-    rows
+    let (mut say, mut wait) = (Vec::new(), Vec::new());
+    for mut row in rows {
+        if row.kind == Kind::Step {
+            say.push(row);
+            continue;
+        }
+        let card = card_of(&record, &row);
+        match card.map(|note| note.stands(&record)) {
+            Some(Stands::WithUser) => {}
+            Some(Stands::Unknown) if now - row.at < UNREAD_PULL_REQUEST_MS => wait.push(row),
+            _ => {
+                // Its card's headline, when the work's own summary was an agent's shorthand.
+                if let Some(note) = card.filter(|_| row.text.is_empty()) {
+                    let headline = clean(&super::done_guard::clean_done_headline(&note.title));
+                    if !headline.eq_ignore_ascii_case(&row.title) && !is_shorthand(&headline) {
+                        row.text = clip(&headline, TEXT_MAX_CHARS);
+                    }
+                }
+                say.push(row);
+            }
+        }
+    }
+    (say, wait)
 }
 
-/// Whether the chat's row of `sent`, a card about work item `item`, says what came out of `row`. A
-/// worker that finishes without a headline leaves a row with only the item's title, so the line
-/// is the one place in the chat that says more.
-fn is_told_by(row: &Pending, sent: &InboxDelivery, item: &str) -> bool {
-    let from_its_thread = sent
-        .thread_ref
-        .rsplit(':')
-        .next()
-        .is_some_and(|session| row.threads.iter().any(|it| it == session));
-    let title = clip(
-        &clean(&super::done_guard::clean_done_headline(&sent.title)),
-        TITLE_MAX_CHARS,
-    );
-    matches!(sent.place.as_str(), "finished" | "review")
-        && (sent.at_ms - row.at).abs() <= GATHER_MS
-        && (from_its_thread || item.eq_ignore_ascii_case(&row.of))
-        && (row.text.is_empty() || !title.eq_ignore_ascii_case(&row.title))
+/// The Inbox card sent for what `row` tells: an answer's own, or the newest one of the item since it
+/// finished. An earlier finish's card says nothing of this one.
+fn card_of<'a>(
+    record: &'a crate::session_needs_you::NeedsYouRecord,
+    row: &Pending,
+) -> Option<&'a crate::session_needs_you::StatusNote> {
+    (record.statuses.iter().rev()).find(|note| {
+        note.id == row.of
+            || (note.item.eq_ignore_ascii_case(&row.of)
+                && !note.title.starts_with(AUTO_CLOSED)
+                && at_ms(&note.sent_at).is_some_and(|sent| sent >= row.at - CARD_SLACK_MS))
+    })
 }
 
 fn waiting(db: &Connection) -> Result<Vec<(SessionKey, Vec<Pending>)>, DomainStateError> {
@@ -456,11 +555,23 @@ pub(super) fn written_at(db: &Connection, key: &SessionKey) -> Option<String> {
         .ok()
 }
 
-/// The lines of a coordinator's chat, oldest first: `[{ at, text }]`.
+/// The lines of a coordinator's chat, oldest first: `[{ at, text, since?, say?, thread?, threadRef? }]`.
 pub(super) fn lines_value(db: &Connection, key: &SessionKey) -> Value {
     read_shown(db, key)
         .iter()
-        .map(|line| json!({ "at": line.at, "text": line.text }))
+        .map(|line| {
+            let mut value = json!({ "at": line.at, "text": line.text });
+            // When it happened: a reply of the coordinator since then may say it already.
+            if let Some((_, since)) = line.of.first() {
+                value["since"] = json!(since);
+            }
+            if !line.from.thread_ref.is_empty() && !line.say.is_empty() {
+                value["say"] = json!(line.say);
+                value["thread"] = json!(line.from.thread);
+                value["threadRef"] = json!(line.from.thread_ref);
+            }
+            value
+        })
         .collect()
 }
 
@@ -496,7 +607,7 @@ mod tests {
             title: format!("Item {of}"),
             text: text.to_string(),
             at,
-            threads: Vec::new(),
+            from: Sender::default(),
         }
     }
 
@@ -510,8 +621,8 @@ mod tests {
                 waiting.retain(|row| row.of != event.of);
                 waiting.push(event.clone());
             }
-            if let Some((line, left)) = next_line(&waiting, &shown, now) {
-                shown.push(line);
+            if let Some((lines, left)) = due_lines(&waiting, &shown, now) {
+                show(&mut shown, lines);
                 waiting = left;
             }
         }
@@ -522,20 +633,94 @@ mod tests {
     }
 
     #[test]
-    fn results_come_soon_and_share_a_line_when_there_are_many() {
-        let mut events = vec![row(Kind::Result, "W1", "The map loads again.", 0)];
-        events.extend((2..9).map(|n| row(Kind::Result, &format!("W{n}"), "", n * MINUTE)));
+    fn every_result_has_a_line_of_its_own_and_a_time_of_its_own() {
+        let rows = [
+            row(Kind::Result, "W1", "The map loads again.", 0),
+            row(Kind::Result, "W2", "", 0),
+        ];
+        assert!(due_lines(&rows, &[], MINUTE - 1).is_none());
+        let (lines, left) = due_lines(&rows, &[], MINUTE).expect("lines");
+        assert!(left.is_empty());
+        let said: Vec<(i64, &str)> = lines.iter().map(|it| (it.at, it.say.as_str())).collect();
         assert_eq!(
-            hears(&events, 40),
-            vec![
-                (1, "**Item W1:** The map loads again.".to_string()),
-                (
-                    11,
-                    "**Done:** Item W2 \u{b7} Item W3 \u{b7} Item W4 \u{b7} Item W5 and 3 more"
-                        .to_string()
-                ),
+            said,
+            [
+                (MINUTE, "The map loads again."),
+                (MINUTE + 1, "Item W2 is done.")
             ]
         );
+        // Never the time of a line that is there already.
+        let (more, _) = due_lines(&rows[..1], &lines, MINUTE).expect("line");
+        assert_eq!(more[0].at, MINUTE + 2);
+    }
+
+    #[test]
+    fn an_item_that_finishes_again_says_so_once() {
+        let events = [
+            row(Kind::Result, "W1", "The map loads again.", 0),
+            row(Kind::Result, "W2", "The lake is blue.", MINUTE),
+            row(
+                Kind::Result,
+                "W1",
+                "The map loads twice as fast.",
+                5 * MINUTE,
+            ),
+        ];
+        assert_eq!(
+            hears(&events, 40),
+            [
+                (2, "**Item W2:** The lake is blue.".to_string()),
+                (6, "**Item W1:** The map loads twice as fast.".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn only_the_card_of_this_finish_says_where_it_stands() {
+        use crate::session_needs_you::{NeedsYouRecord, StatusNote};
+        let card = |id: &str, title: &str, sent_at: &str| StatusNote {
+            id: id.to_string(),
+            title: title.to_string(),
+            item: "W1".to_string(),
+            sent_at: sent_at.to_string(),
+            ..Default::default()
+        };
+        let mut record = NeedsYouRecord {
+            statuses: vec![card("S1", "The map loads", "2027-01-01T10:00:00.000Z")],
+            ..Default::default()
+        };
+        let again = at_ms("2027-01-01T12:00:00.000Z").unwrap();
+        let finish = row(Kind::Result, "W1", "The map loads fast.", again);
+        assert!(card_of(&record, &finish).is_none());
+        record.statuses.extend([
+            card("S2", "The map loads fast", "2027-01-01T12:00:00.100Z"),
+            card(
+                "S3",
+                "Auto-closed from Later: Faster map",
+                "2027-01-01T12:00:00.200Z",
+            ),
+        ]);
+        assert_eq!(card_of(&record, &finish).unwrap().id, "S2");
+        let answer = row(Kind::Result, "S1", "Yes.", again);
+        assert_eq!(card_of(&record, &answer).unwrap().id, "S1");
+    }
+
+    #[test]
+    fn a_status_without_a_subject_keeps_its_own_words() {
+        let down = Pending {
+            title: String::new(),
+            ..row(Kind::Result, "S1", "The build server is down", 0)
+        };
+        let (lines, _) = due_lines(&[down], &[], MINUTE).expect("line");
+        assert_eq!(lines[0].say, "The build server is down");
+        assert_eq!(lines[0].text, "The build server is down");
+    }
+
+    #[test]
+    fn a_step_that_only_waits_is_no_news() {
+        assert!(only_waits("Waiting: the answer to Merge it?"));
+        assert!(only_waits("Waiting for the browser version."));
+        assert!(!only_waits("The waiting list is written."));
     }
 
     #[test]
@@ -577,33 +762,6 @@ mod tests {
         ] {
             assert_eq!(plain_words(shorthand), "", "{shorthand}");
         }
-    }
-
-    #[test]
-    fn a_result_is_said_once_and_never_left_at_its_title() {
-        let result = row(Kind::Result, "W1", "The water is in.", 9 * MINUTE);
-        let card = |title: &str| InboxDelivery {
-            id: "S1".to_string(),
-            place: "finished".to_string(),
-            title: title.to_string(),
-            at_ms: result.at,
-            ..Default::default()
-        };
-        assert!(is_told_by(&result, &card("The lake has water"), "W1"));
-        assert!(!is_told_by(&result, &card("The lake has water"), "W2"));
-        // Only the item's title: the line still says what came out of it.
-        assert!(!is_told_by(&result, &card("Item W1"), "W1"));
-        let wordless = row(Kind::Result, "W1", "", result.at);
-        assert!(is_told_by(&wordless, &card("Item W1"), "W1"));
-        // A card its thread sent itself names the thread instead.
-        let mut by_hand = card("The lake has water");
-        by_hand.thread_ref = "P1:G2".to_string();
-        assert!(!is_told_by(&result, &by_hand, ""));
-        let mut with_thread = result.clone();
-        with_thread.threads = vec!["G2".to_string()];
-        assert!(is_told_by(&with_thread, &by_hand, ""));
-        by_hand.at_ms += 5 * MINUTE;
-        assert!(!is_told_by(&with_thread, &by_hand, ""));
     }
 
     #[test]

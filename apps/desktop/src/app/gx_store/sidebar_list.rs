@@ -637,6 +637,7 @@ impl GhostexGpuiApp {
                 list.counters.view_changes += 1;
             }
             list.last_inputs = inputs;
+            list.last_inputs.ui.worker_order = list.model.worker_order();
             list.last_built_at_ms = now_ms;
             list.built = true;
         }
@@ -688,12 +689,15 @@ impl GhostexGpuiApp {
             if !prune_retired.is_empty() {
                 super::defer_background_drop(prune_retired, cx);
             }
-            self.gx_store.sidebar_list.last_inputs = inputs;
-            self.gx_store.sidebar_list.dirty = false;
+            let list = &mut self.gx_store.sidebar_list;
+            list.last_inputs = inputs;
+            list.last_inputs.ui.worker_order = list.model.worker_order();
+            list.dirty = false;
             cx.notify();
         }
         self.refresh_move_coordinator(cx);
         self.gx_store_book_sidebar_deadline(cx);
+        self.gx_store_book_worker_resort(cx);
         // Everything the session changed while this app was not the writer is still owed, so a
         // state restored mid-run writes it rather than waiting for the next click.
         self.gx_store_write_owed_sidebar_ui_state(cx);
