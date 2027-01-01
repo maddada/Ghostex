@@ -130,6 +130,9 @@ impl GhostexGpuiApp {
                         .or(over_link),
                     machine_id: Some(machine_id.clone()),
                     answered_at_ms: check.answered_at_ms,
+                    send_wait_ms: None,
+                    keeps_sends: false,
+                    pairing: None,
                 },
             );
         }

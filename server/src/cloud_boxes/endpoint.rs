@@ -20,6 +20,7 @@ use super::{
 };
 use crate::domain::DomainStateError;
 use crate::server::AppState;
+use crate::server::{reading, ReadingLane};
 
 /// `starter`: who starts the box a `create` or `resume` is about.
 #[crate::one_copy]
@@ -102,7 +103,8 @@ pub(crate) async fn dispatch(
         CloudBoxesAction::List => {
             let request: ListParams = typed(params)?;
             let task_state = state.clone();
-            let boxes = blocking(move || -> Result<Vec<CloudBox>, DomainStateError> {
+            let refresh = request.refresh == Some(true);
+            let list = move || -> Result<Vec<CloudBox>, DomainStateError> {
                 if request.refresh == Some(true) {
                     reconcile::reconcile_all(&task_state);
                 }
@@ -121,8 +123,16 @@ pub(crate) async fn dispatch(
                     }
                 }
                 Ok(boxes)
-            })
-            .await??;
+            };
+            // A refresh asks the providers. Without it this only reads this computer's own rows,
+            // and the phone's sessions list waits for it.
+            let boxes = if refresh {
+                blocking(list).await??
+            } else {
+                reading(ReadingLane::Lists, list).await.ok_or_else(|| {
+                    DomainStateError::corrupt_state("Cloud Boxes could not be read.")
+                })??
+            };
             let machines = boxes
                 .iter()
                 .filter(|row| row.state.is_reachable())

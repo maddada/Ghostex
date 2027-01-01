@@ -149,6 +149,13 @@ pub(crate) fn draw(state: &ChatState, row: &mut QueuedPrompt) -> bool {
     true
 }
 
+/// Whether a message is to be paused in the queue: by the newest press on it, or as it was queued.
+pub(crate) fn is_paused(state: &ChatState, message: &Submission) -> bool {
+    (message.send_request_id.as_deref())
+        .and_then(|name| press_on(state, name))
+        .map_or(message.start_paused, |press| press == Press::Paused(true))
+}
+
 fn remember(state: &mut ChatState, name: &str, press: Press) {
     let presses = &mut state.composer.queue_early.presses;
     match presses.iter_mut().find(|early| early.name == name) {
@@ -160,6 +167,15 @@ fn remember(state: &mut ChatState, name: &str, press: Press) {
         }),
     }
     state.core.request_publish();
+}
+
+/// The message `name` goes under the id `to` from now on, and what was pressed on it with it.
+pub(crate) fn rename(state: &mut ChatState, name: &str, to: &str) {
+    let presses = &mut state.composer.queue_early.presses;
+    if let Some(early) = presses.iter_mut().find(|early| early.name == name) {
+        early.name = to.to_string();
+        early.told = false;
+    }
 }
 
 /// Pause on a message that still waits out its Unsend (`unsend.rs`), which leaves for the queue.
@@ -328,6 +344,10 @@ pub(crate) fn keep_from_agent(state: &mut ChatState, context: &ChatContext) -> O
         .clone()?;
     let press = press_on(state, &name).filter(|press| press.holds())?;
     if press == Press::Paused(true) {
+        // This device keeps it, still paused (`session/computer.rs`, `hold`).
+        if crate::session::computer::keeps_here(state) {
+            return None;
+        }
         let reason = format!(
             "{} is offline. It stays here until you press Retry, and is paused there then.",
             crate::session::computer::name(state)
@@ -336,12 +356,23 @@ pub(crate) fn keep_from_agent(state: &mut ChatState, context: &ChatContext) -> O
             .then(Vec::new);
     }
     let submission = state.composer.submitting.take()?;
+    // A call with it may have arrived: as a row, its Remove or Edit asks the computer to take it
+    // back ([`advance`]).
+    if submission.tried && crate::session::computer::remote(state).is_some() {
+        let reason =
+            crate::composer::delivery_words::cant_reach(&crate::session::computer::name(state));
+        return Some(crate::composer::send::keep_as_row(
+            state, context, submission, &reason,
+        ));
+    }
     crate::composer::attaching::release(state, submission.attaching.as_ref());
     let mut effects: Vec<Effect> =
         (crate::composer::unsend::drop_copy(state, submission.unsend.clone()))
             .into_iter()
             .collect();
     if press == Press::Edit {
+        let id = submission.send_request_id.as_deref().unwrap_or_default();
+        crate::composer::unsend::hand_to_box(state, id, submission.typed_text());
         effects.push(crate::composer::send::submission_failed(
             submission.mode,
             submission.typed_text(),
@@ -384,10 +415,12 @@ pub(crate) fn advance(state: &mut ChatState, context: &ChatContext) -> Vec<Effec
             // Its Retry queues it paused.
             (Press::Paused(true), Some(_)) => continue,
             (Press::Delete, Some(row)) => {
-                effects.extend(crate::composer::delivery::remove_unsent(state, &row));
+                effects.extend(crate::composer::delivery::remove_unsent(
+                    state, context, &row,
+                ));
             }
             (Press::Edit, Some(row)) => {
-                effects.extend(crate::composer::delivery::edit_unsent(state, &row));
+                effects.extend(crate::composer::delivery::edit_unsent(state, context, &row));
             }
             _ => {}
         }

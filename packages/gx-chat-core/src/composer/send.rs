@@ -294,7 +294,10 @@ pub fn begin_with_pause(
     } else {
         mode
     };
+    let failed = state.composer.failed_send.clone();
     let send_request_id = submission_send_request_id(state, context, mode, text, named);
+    // The same message as before, whose first copy may have arrived.
+    let tried = failed.is_some_and(|failed| Some(failed.send_request_id) == send_request_id);
     if start_paused {
         if let Some(id) = send_request_id.as_deref() {
             crate::composer::queue_early::pause_waiting(state, id);
@@ -324,6 +327,8 @@ pub fn begin_with_pause(
     let attaching = (!waited)
         .then(|| crate::composer::attaching::claim(state, context, text, caret))
         .flatten();
+    // One that waited out its Unsend was written at its Enter.
+    let pairing = written_under(state);
     let unsend = crate::composer::unsend::take_ticket(state);
     let mut phases = vec![SendPhase::WriteDraft, SendPhase::FlushDraft];
     // Already saved while it waited: pushing it again would put it over what was typed since.
@@ -380,18 +385,32 @@ pub fn begin_with_pause(
         attaching,
         retry: None,
         slow: false,
+        unanswered_since: None,
+        sent_at_ms: context.now_millis(),
+        tried,
+        past_held: false,
         resend: false,
         unsend,
         start_paused,
+        pairing,
     };
+    let mut effects = crate::session::computer::kept_go_first(state, context);
     draw_at_enter(state, context, &mut submission);
-    let mut effects = start_or_wait(state, context, submission);
+    effects.extend(start_or_wait(state, context, submission));
     for (form, more) in answers {
         effects.extend(crate::questions::forms::dispatch_answers(
             state, context, &form, more,
         ));
     }
     effects
+}
+
+/// The pairing the message being sent now was written under.
+pub(super) fn written_under(state: &ChatState) -> Option<String> {
+    match &state.composer.unsend.leaving {
+        Some(leaving) => leaving.pairing.clone(),
+        None => crate::session::computer::pairing(state),
+    }
 }
 
 /// Whether an interrupt and send stops a turn: only a plain send to a working agent does. An idle
@@ -498,6 +517,10 @@ fn start_next(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             state.composer.submitting = Some(next);
             break;
         }
+        if may_have_arrived(&next) && crate::session::computer::remote(state).is_some() {
+            effects.extend(keep_as_row(state, context, next, STOPPED));
+            continue;
+        }
         undo_drawn(state, next.pending_id.as_deref(), next.marker.as_ref());
         crate::composer::attaching::release(state, next.attaching.as_ref());
         effects.extend(crate::composer::unsend::drop_copy(
@@ -536,12 +559,15 @@ fn submission_send_request_id(
     text: &str,
     named: Option<String>,
 ) -> Option<String> {
-    let retried = state
-        .composer
-        .failed_send
-        .take()
-        .filter(|failed| failed.mode == mode && failed.text == text)
-        .map(|failed| failed.send_request_id);
+    // One that waited out its Unsend got its id at Enter (`unsend.rs`, `name_as_before`), and so did
+    // gxserver's own copy of it: under two ids it would be two messages. What came back to the chat
+    // box since is for the next Enter.
+    let waited = crate::composer::unsend::waited(state);
+    let retried = id_from_before(state, mode, text).filter(|_| !waited);
+    let failed = state.composer.failed_send.as_ref();
+    if !waited || failed.map(|failed| &failed.send_request_id) == named.as_ref() {
+        state.composer.failed_send = None;
+    }
     // The id the chat box chose at Enter comes before one made here: the box sends its action
     // again under it when it cannot see the action taken (`composer/delivery.rs`).
     retried
@@ -549,16 +575,40 @@ fn submission_send_request_id(
         .or_else(|| (context.random_ids[0] != 0).then(|| context.random_id(0)))
 }
 
+/// The id these words went under before, when that call failed or they came back to the chat box. A
+/// message that waits out its Unsend may have taken it already.
+pub(super) fn id_from_before(
+    state: &ChatState,
+    mode: SubmissionMode,
+    text: &str,
+) -> Option<String> {
+    let failed = state.composer.failed_send.as_ref()?;
+    // Sent or queued: gxserver knows the id from either. The first copy may be what the agent works
+    // on by now, which makes the same Enter a queued one.
+    let plain = |mode| matches!(mode, SubmissionMode::Send | SubmissionMode::Queue);
+    let same = failed.mode == mode || (plain(failed.mode) && plain(mode));
+    let mut waiting = state.composer.unsend.waiting.iter();
+    (same && failed.text == text && !waiting.any(|waiting| waiting.id == failed.send_request_id))
+        .then(|| failed.send_request_id.clone())
+}
+
 /// Remembers a submission whose send or queue call failed, for [`submission_send_request_id`].
 fn remember_failed_send(state: &mut ChatState, code: Option<&str>) {
     let Some(submission) = state.composer.submitting.as_ref() else {
         return;
     };
+    state.composer.failed_send = failed_send_of(submission, code);
+}
+
+fn failed_send_of(
+    submission: &crate::state::Submission,
+    code: Option<&str>,
+) -> Option<crate::state::FailedSend> {
     let delivering = matches!(
         submission.phases.first(),
         Some(SendPhase::SendCompact | SendPhase::SendText | SendPhase::QueueText)
     );
-    state.composer.failed_send = submission
+    submission
         .send_request_id
         .clone()
         .filter(|_| delivering && code != Some("sendOutcomeUnknown"))
@@ -566,7 +616,7 @@ fn remember_failed_send(state: &mut ChatState, code: Option<&str>) {
             text: submission.text.clone(),
             mode: submission.mode,
             send_request_id,
-        });
+        })
 }
 
 /// Whether gxserver's receipts say this revision (or a later one of the same draft) was already sent.
@@ -644,11 +694,31 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
                 | SendPhase::QueueText
         )
     {
-        undo_optimistic(state);
-        return fail(state, "The session chat send was cancelled.", None);
+        return stop_head(state, context);
     }
-    if holds_head(state, phase) && crate::session::computer::holds_sends(state) {
+    // Behind the messages still held for the computer, also once it is back: they go first. So do
+    // the ones this device keeps, and one that failed again just now and is about to be kept.
+    let waits_its_turn = crate::session::computer::keeps_earlier(state)
+        || crate::session::computer::hands_over_earlier(state, submission.sent_at_ms)
+        || crate::session::computer::held_ahead(state, context)
+            && state
+                .composer
+                .submitting
+                .as_ref()
+                .is_some_and(|submission| !submission.past_held);
+    let away = crate::session::computer::holds_sends(state)
+        && !crate::session::computer::may_try(state, context);
+    let written_for = (state.composer.submitting.as_ref()).and_then(|head| head.pairing.as_deref());
+    let goes = crate::session::computer::is_its_computer(state, written_for);
+    if holds_head(state, phase) && (away || waits_its_turn || !goes || too_old(state, context)) {
         return hold_head(state, context);
+    }
+    let leaves = matches!(
+        phase,
+        SendPhase::PushDraft | SendPhase::SendCompact | SendPhase::SendText | SendPhase::QueueText
+    );
+    if leaves && !goes {
+        return leave_head(state, context);
     }
     if matches!(
         phase,
@@ -727,6 +797,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         SendPhase::PushDraft => {
             let request_id = state.core.allocate_request_id();
             wait_request(state, request_id);
+            owe_answer(state, context, phase);
             vec![Effect::SendRpc {
                 request_id,
                 method: ChatRpcMethod::SetSessionChatDraft,
@@ -784,6 +855,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             }
             let request_id = state.core.allocate_request_id();
             wait_request(state, request_id);
+            owe_answer(state, context, phase);
             crate::composer::delivery::call_left(state, context);
             let mut effect = agent_send_rpc(
                 request_id,
@@ -818,6 +890,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             }
             let request_id = state.core.allocate_request_id();
             wait_request(state, request_id);
+            owe_answer(state, context, phase);
             crate::composer::delivery::call_left(state, context);
             if let Some(id) = send_request_id {
                 params["sendRequestId"] = json!(id);
@@ -882,24 +955,144 @@ fn hold_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         state.core.publish_after(&effects);
         return effects;
     }
-    let Some(submission) = state.composer.submitting.as_ref() else {
+    let Some(submission) = state.composer.submitting.clone() else {
         return Vec::new();
     };
-    let text = submission.text.clone();
-    let images = submission.image_paths.clone();
-    let send_request_id = submission.send_request_id.clone();
+    if submission.cancelled {
+        return stop_head(state, context);
+    }
+    let unsent = crate::composer::delivery::unsent_of(state, context, &submission);
+    crate::composer::arrived::given_up(state, &submission);
     undo_optimistic(state);
     if let Some(submission) = state.composer.submitting.as_mut() {
         submission.request = None;
         submission.storage = None;
     }
     state.core.clear_error();
-    let mut effects =
-        crate::session::computer::hold(state, context, &text, &images, send_request_id.as_deref());
+    let mut effects = crate::session::computer::hold(state, context, unsent, submission.past_held);
     effects.extend(finish(state));
     effects.extend(start_next(state, context));
     state.core.publish_after(&effects);
     effects
+}
+
+/// The head was written under another pairing of its computer's entry, and nothing can hold it (a
+/// compact, a Side chat's question, pictures alone): it goes no further. Pictures stay in the chat
+/// as "Not sent", and words are the chat box's again.
+fn leave_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let reason =
+        crate::composer::delivery_words::set_up_again(&crate::session::computer::name(state));
+    let pictures = |submission: &mut Submission| {
+        matches!(
+            submission.mode,
+            SubmissionMode::Send | SubmissionMode::Queue
+        ) && !submission.handoff
+            && submission.typed_text().trim().is_empty()
+            && !submission.image_paths.is_empty()
+    };
+    let mut effects = Vec::new();
+    if let Some(submission) = state.composer.submitting.take_if(pictures) {
+        effects.extend(keep_as_row(state, context, submission, &reason));
+        effects.extend(start_next(state, context));
+    } else {
+        remember_failed_send(state, None);
+        undo_optimistic(state);
+        effects.extend(fail(state, context, &reason, None));
+    }
+    state.core.publish_after(&effects);
+    effects
+}
+
+/// Stop reached a message that was not delivered yet: it goes nowhere else, and its words are the
+/// chat box's again. Sent again unchanged it keeps its id, since this copy may have arrived.
+fn stop_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let mut effects = keep_those_that_left(state, context);
+    remember_failed_send(state, None);
+    undo_optimistic(state);
+    effects.extend(fail(
+        state,
+        context,
+        "The session chat send was cancelled.",
+        None,
+    ));
+    state.core.publish_after(&effects);
+    effects
+}
+
+/// CDXC:SessionChat 2026-12-31 WHY:
+/// Stop gives all that waits back to the chat box as one text, which can only go out under an id
+/// of its own. A message to another computer whose call had left already, and did arrive, would
+/// then reach the agent twice. With others beside it, it stays in the chat as "Not sent" under its
+/// own id, where `composer/arrived.rs` finds out; the ones that never left go to the box.
+fn keep_those_that_left(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    let all = || {
+        state
+            .composer
+            .submitting
+            .iter()
+            .chain(&state.composer.waiting)
+    };
+    let texts = all()
+        .filter(|submission| !submission.handoff && !submission.typed_text().trim().is_empty())
+        .count();
+    if texts < 2
+        || !all().any(may_have_arrived)
+        || crate::session::computer::remote(state).is_none()
+    {
+        return effects;
+    }
+    let mut back = Vec::new();
+    let waiting = std::mem::take(&mut state.composer.waiting);
+    for submission in state.composer.submitting.take().into_iter().chain(waiting) {
+        if !may_have_arrived(&submission) {
+            back.push(submission);
+            continue;
+        }
+        effects.extend(keep_as_row(state, context, submission, STOPPED));
+    }
+    // A handoff's text never left the box, so a text to give back leads (`fail`).
+    back.sort_by_key(|submission| submission.handoff);
+    let mut back = back.into_iter();
+    state.composer.submitting = back.next();
+    state.composer.waiting = back.collect();
+    effects
+}
+
+const STOPPED: &str = "You stopped it.";
+
+/// A message that does not go on now, and that its computer may have already: it stays in the chat
+/// as "Not sent" under its own id.
+pub(crate) fn keep_as_row(
+    state: &mut ChatState,
+    context: &ChatContext,
+    submission: Submission,
+    reason: &str,
+) -> Vec<Effect> {
+    let unsent = crate::composer::delivery::unsent_of(state, context, &submission);
+    crate::composer::arrived::given_up(state, &submission);
+    undo_drawn(
+        state,
+        submission.pending_id.as_deref(),
+        submission.marker.as_ref(),
+    );
+    crate::composer::attaching::release(state, submission.attaching.as_ref());
+    let effects = crate::composer::unsend::drop_copy(state, submission.unsend.clone());
+    crate::composer::delivery::keep_away(state, unsent, reason);
+    effects.into_iter().collect()
+}
+
+/// Whether a call with the message left without an answer, and its computer can be asked by its id.
+fn may_have_arrived(submission: &Submission) -> bool {
+    submission.tried
+        && !submission.handoff
+        && submission.send_request_id.is_some()
+        && matches!(
+            submission.mode,
+            SubmissionMode::Send | SubmissionMode::Queue
+        )
+        && !submission.typed_text().trim().is_empty()
+        && crate::composer::side_chat::side_chat_question(&submission.text).is_none()
 }
 
 /// The computer turned out to be offline while a message to it was still waiting for an answer
@@ -920,6 +1113,57 @@ pub fn hold_in_flight(state: &mut ChatState, context: &ChatContext) -> Vec<Effec
         return Vec::new();
     }
     hold_head(state, context)
+}
+
+/// The time a message kept going to its computer is over (`session/computer.rs`, `may_try`), its
+/// call still out or waiting to go again: it is held now.
+pub fn end_wait(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let waits = state
+        .composer
+        .submitting
+        .as_ref()
+        .is_some_and(|submission| {
+            (submission.request.is_some() || submission.retry.is_some())
+                && !submission.awaiting_gate
+                && submission
+                    .phases
+                    .first()
+                    .is_some_and(|phase| holds_head(state, *phase))
+        });
+    if !waits {
+        return Vec::new();
+    }
+    state
+        .core
+        .timers
+        .cancel(crate::composer::delivery::SEND_RETRY_TIMER);
+    hold_head(state, context)
+}
+
+/// The computer is back: a message waiting to go again goes now, not when its timer fires. Should
+/// this try fail as well, the steps begin anew.
+pub fn go_again(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let waits = state
+        .composer
+        .submitting
+        .as_ref()
+        .is_some_and(|submission| {
+            submission.retry.is_some() && submission.request.is_none() && !submission.awaiting_gate
+        });
+    if !waits {
+        return Vec::new();
+    }
+    let submission = state.composer.submitting.as_mut();
+    if let Some(retry) = submission.and_then(|submission| submission.retry.as_mut()) {
+        retry.attempts = 0;
+    }
+    state
+        .core
+        .timers
+        .cancel(crate::composer::delivery::SEND_RETRY_TIMER);
+    let effects = run_head(state, context);
+    state.core.publish_after(&effects);
+    effects
 }
 
 /// A message to the agent is waiting for its call to answer.
@@ -1150,9 +1394,25 @@ pub fn release_held(
     if !again && (!parked || crate::composer::document::send_blocked(state, context).is_some()) {
         return Vec::new();
     }
-    let effects = run_head(state, context);
+    let effects = if again && too_old(state, context) {
+        hold_head(state, context)
+    } else {
+        run_head(state, context)
+    };
     state.core.publish_after(&effects);
     effects
+}
+
+/// Whether the head message is from so long ago that its computer may have forgotten its id: an app
+/// that slept for a day with the call out must not send it a second time. What becomes of it then
+/// is what becomes of a message kept for a day (`session/computer.rs`, `settle_kept`).
+fn too_old(state: &ChatState, context: &ChatContext) -> bool {
+    let head = state.composer.submitting.as_ref();
+    crate::session::computer::keeps_here(state)
+        && head.is_some_and(|head| {
+            let sent_at_ms = head.sent_at_ms;
+            head.tried && !crate::session::computer::still_keeps(sent_at_ms, context.now_millis())
+        })
 }
 
 /// Undoes one [`AgentSend`] whose call never reached the agent.
@@ -1267,12 +1527,21 @@ pub fn settle_request(
                     sends::drop_send(state, &pending_id);
                 }
             }
+            // It is there: a copy another computer may hold for it is not needed.
+            let there = (state.composer.submitting.as_ref())
+                .filter(|submission| {
+                    let phase = submission.phases.first();
+                    matches!(phase, Some(SendPhase::SendText | SendPhase::QueueText))
+                })
+                .and_then(|submission| submission.send_request_id.clone());
+            crate::session::computer::unwanted(state, there.as_deref());
             if let Some(submission) = state.composer.submitting.as_mut() {
                 let sent = submission.phases.first().copied();
                 submission.request = None;
                 // It went: whatever its row said about waiting or still sending is over.
                 submission.retry = None;
                 submission.slow = false;
+                submission.unanswered_since = None;
                 // The echo was drawn at Enter, so it stays undoable until its own delivery
                 // answered; the draft push ahead of it can still be followed by a refused send.
                 if matches!(sent, Some(SendPhase::SendCompact | SendPhase::SendText)) {
@@ -1312,6 +1581,25 @@ pub fn settle_request(
             }
             effects.extend(run_head(state, context));
         }
+        // Its first copy was taken back (`composer/arrived.rs`), and that answer never came: no copy
+        // under this id arrived or will, so the same words go as a new message.
+        crate::wire::RpcOutcome::Err { code, .. } if code.as_deref() == Some("sendTakenBack") => {
+            state.core.refusal_claimed = true;
+            // A copy another computer still holds under the old id comes back refused as well.
+            let old = (state.composer.submitting.as_ref())
+                .and_then(|submission| submission.send_request_id.clone());
+            crate::session::computer::unwanted(state, old.as_deref());
+            let id = (context.random_ids[0] != 0).then(|| context.random_id(0));
+            if let (Some(old), Some(id)) = (old.as_deref(), id.as_deref()) {
+                crate::composer::queue_early::rename(state, old, id);
+            }
+            if let Some(submission) = state.composer.submitting.as_mut() {
+                submission.request = None;
+                submission.send_request_id = id;
+                submission.tried = false;
+            }
+            effects.extend(run_head(state, context));
+        }
         // A session on another computer that did not answer: the message is held on this
         // computer until it is back (`session/computer.rs`).
         crate::wire::RpcOutcome::Err { code, .. }
@@ -1323,7 +1611,18 @@ pub fn settle_request(
                     .and_then(|submission| submission.phases.first().copied())
                     .is_some_and(|phase| holds_head(state, phase)) =>
         {
-            effects.extend(hold_head(state, context));
+            // A phone changing networks is back in a moment: the same send goes again until the
+            // host's time for it is over.
+            if too_old(state, context)
+                || !crate::session::computer::may_try(state, context)
+                || !crate::composer::delivery::retry_later(state, context, code.as_deref())
+            {
+                // Answered now, so nothing is listened for any more.
+                if let Some(submission) = state.composer.submitting.as_mut() {
+                    submission.request = None;
+                }
+                effects.extend(hold_head(state, context));
+            }
         }
         crate::wire::RpcOutcome::Err { message, code, .. } => {
             // A failure time can fix goes again by itself, and one it cannot fix leaves the
@@ -1344,7 +1643,7 @@ pub fn settle_request(
                 // Only `unreachable` rides along (it draws Retry); every other refusal keeps the
                 // plain line it always had.
                 let code = code.clone().filter(|code| code == "unreachable");
-                effects.extend(fail(state, message, code));
+                effects.extend(fail(state, context, message, code));
             }
         }
     }
@@ -1463,7 +1762,7 @@ pub fn settle_storage(
         }
         Some(message) => {
             undo_optimistic(state);
-            effects.extend(fail(state, message, None));
+            effects.extend(fail(state, context, message, None));
         }
     }
     state.core.publish_after(&effects);
@@ -1517,7 +1816,12 @@ fn finish(state: &mut ChatState) -> Vec<Effect> {
 /// for a draft that is never coming (`native-host.ts:1642`, the `catch` around the whole arm).
 /// Without it the terminal composer sits on a transfer that silently died.
 /// `code` is set for an unreachable gxserver alone, which keeps the error line's Retry.
-fn fail(state: &mut ChatState, message: &str, code: Option<String>) -> Vec<Effect> {
+fn fail(
+    state: &mut ChatState,
+    context: &ChatContext,
+    message: &str,
+    code: Option<String>,
+) -> Vec<Effect> {
     let Some(submission) = state.composer.submitting.take() else {
         return Vec::new();
     };
@@ -1534,6 +1838,11 @@ fn fail(state: &mut ChatState, message: &str, code: Option<String>) -> Vec<Effec
     let mut text = submission.typed_text().to_string();
     let mut handoffs = usize::from(submission.handoff);
     for waiting in std::mem::take(&mut state.composer.waiting) {
+        if may_have_arrived(&waiting) && crate::session::computer::remote(state).is_some() {
+            let reason = "The message before it couldn’t be sent.";
+            effects.extend(keep_as_row(state, context, waiting, reason));
+            continue;
+        }
         undo_drawn(
             state,
             waiting.pending_id.as_deref(),
@@ -1606,7 +1915,7 @@ pub(crate) fn fail_attaching(
     };
     if state.composer.submitting.as_ref().is_some_and(holds) {
         undo_optimistic(state);
-        let mut effects = fail(state, message, None);
+        let mut effects = fail(state, context, message, None);
         effects.extend(start_next(state, context));
         return effects;
     }
@@ -1676,7 +1985,20 @@ fn wait_storage(state: &mut ChatState, key: StorageKey) {
     }
 }
 
+/// A delivery call left for the session's computer.
+fn owe_answer(state: &mut ChatState, context: &ChatContext, phase: SendPhase) {
+    if let (SendPhase::SendText | SendPhase::QueueText, Some(submission)) =
+        (phase, state.composer.submitting.as_mut())
+    {
+        submission.tried = true;
+    }
+    if holds_head(state, phase) {
+        crate::session::computer::call_left(state, context);
+    }
+}
+
 fn wait_request(state: &mut ChatState, request_id: u64) {
+    crate::session::computer::new_call(state);
     if let Some(submission) = state.composer.submitting.as_mut() {
         submission.request = Some(request_id);
         submission.storage = None;

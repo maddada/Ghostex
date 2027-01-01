@@ -51,6 +51,7 @@ pub fn dispatch(state: &mut ChatState, event: &Event, context: &ChatContext) -> 
     for settle in SETTLE {
         effects.extend(settle(state, event, context));
     }
+    crate::composer::unsend::record_first(&mut effects);
     // Dismiss all left a row alone because the user's answer to it is on its way from another
     // device: the row is back, and there is nothing to report (extras/inbox_dismiss_all.rs).
     if matches!(event, Event::RpcSettled { outcome, .. } if answered_elsewhere(outcome)) {

@@ -151,6 +151,14 @@ pub const GXSERVER_ENDPOINT_CAPABILITY_TERMINAL_PAUSE: &str = "terminalPause";
 /// position of the follower's current generation gets `sessionChatResumed` and the frames after it
 /// instead of a snapshot (server/src/session_chat_stream.rs).
 pub const GXSERVER_ENDPOINT_CAPABILITY_CHAT_RESUME: &str = "chatResume";
+/// The `ghostex server endpoint` capability that promises `first=` on `/api/events`: a JSON array of
+/// the messages a client would send once the socket is open, taken with the request itself, so a
+/// chat's snapshot comes one round trip sooner (server/src/server/ws.rs `first_messages`).
+pub const GXSERVER_ENDPOINT_CAPABILITY_FIRST_MESSAGES: &str = "firstMessages";
+/// The `ghostex server endpoint` capability that promises `position` on the frames of
+/// [`GXSERVER_EVENTS_STREAM_SESSIONS_LIST`], and `sessionsListResumed` with only what changed on a
+/// socket opened with `listPosition=<epoch>.<version>` (server/src/server/sessions_list_history.rs).
+pub const GXSERVER_ENDPOINT_CAPABILITY_SESSIONS_LIST_RESUME: &str = "sessionsListResume";
 /// The `ghostex server endpoint` capability that promises `cloudBoxesList` frames (the answer of
 /// `POST /api/cloudBoxes {action: list}`, sent when it changes) on the
 /// [`GXSERVER_EVENTS_STREAM_SESSIONS_LIST`] stream.
