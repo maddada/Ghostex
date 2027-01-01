@@ -1,1 +1,10 @@
-[]
+[
+  { "registry": "crates.io", "package": "zbus", "version": "5.19.2", "reason": "Fixes RUSTSEC-2026-0740 and RUSTSEC-2026-0741 (D-Bus, Linux); the user agreed on 2027-01-01 to take it before it is 10 days old", "until": "2027-01-08" },
+  { "registry": "crates.io", "package": "zbus", "version": "6.10.0", "reason": "Fixes RUSTSEC-2026-0740 and RUSTSEC-2026-0741 (D-Bus, Linux); the user agreed on 2027-01-01 to take it before it is 10 days old", "until": "2027-01-08" },
+  { "registry": "crates.io", "package": "zbus_macros", "version": "5.19.2", "reason": "Fixes RUSTSEC-2026-0740 and RUSTSEC-2026-0741 (D-Bus, Linux); the user agreed on 2027-01-01 to take it before it is 10 days old", "until": "2027-01-08" },
+  { "registry": "crates.io", "package": "zbus_macros", "version": "6.10.0", "reason": "Fixes RUSTSEC-2026-0740 and RUSTSEC-2026-0741 (D-Bus, Linux); the user agreed on 2027-01-01 to take it before it is 10 days old", "until": "2027-01-08" },
+  { "registry": "crates.io", "package": "zbus_utils", "version": "6.2.1", "reason": "Fixes RUSTSEC-2026-0740 and RUSTSEC-2026-0741 (D-Bus, Linux); the user agreed on 2027-01-01 to take it before it is 10 days old", "until": "2027-01-08" },
+  { "registry": "crates.io", "package": "zvariant", "version": "5.15.2", "reason": "Fixes RUSTSEC-2026-0740 and RUSTSEC-2026-0741 (D-Bus, Linux); the user agreed on 2027-01-01 to take it before it is 10 days old", "until": "2027-01-08" },
+  { "registry": "crates.io", "package": "zvariant_utils", "version": "4.2.1", "reason": "Fixes RUSTSEC-2026-0740 and RUSTSEC-2026-0741 (D-Bus, Linux); the user agreed on 2027-01-01 to take it before it is 10 days old", "until": "2027-01-08" },
+  { "registry": "crates.io", "package": "zruntime", "version": "0.3.0", "reason": "Needed by zbus 6.10.0, which fixes RUSTSEC-2026-0740; the user agreed on 2027-01-01 to take it before it is 10 days old", "until": "2027-01-06" }
+]
