@@ -48,6 +48,8 @@ export class Lab {
   private readonly kept = new Map<Route, string>();
   /** What a phone keeps that was paired, and later used over Easy Connect until it had all its keys. */
   private used!: string;
+  /** The token of the first phone this computer paired with. */
+  private pairedToken?: string;
   private count = 0;
 
   private tailscaleIsSlow = false;
@@ -145,15 +147,8 @@ export class Lab {
       )
     );
     await this.computer.startServer();
-    let addresses: unknown[] = [];
-    await this.network.until(
-      () => {
-        addresses = this.computer.api('easyConnectAddresses', {}).addresses ?? [];
-        return addresses.length >= 2;
-      },
-      'Easy Connect',
-      60
-    );
+    this.pairedToken ??= paired.token;
+    const addresses = await this.easyConnectUp();
     return { ...paired, addresses };
   }
 
@@ -183,6 +178,43 @@ export class Lab {
     const from = Date.now();
     phone.tell('pairedOnly', paired);
     return from;
+  }
+
+  /**
+   * The phone scans the computer's code and the app pairs itself, all of it real; the phone that was paired before gives the
+   * Approve. Answers when that was given.
+   */
+  async scanAndApprove(phone: Phone): Promise<number> {
+    // A computer lets only a few phones ask in a quarter of an hour, and here each run is the first one to ask.
+    await this.computer.stopServer();
+    await this.computer.startServer();
+    await this.easyConnectUp();
+    const { easyConnect } = this.computer.api('remotePairingCode', { openTunnel: true }, this.pairedToken);
+    if (easyConnect?.payload === undefined) throw new Error('net-lab: the computer shows no pairing code');
+    phone.tell('scan', { payload: easyConnect.payload });
+    const { pin } = await phone.event('pairing.pending', 60);
+    const waiting = this.computer.api('pairedDevices', {}, this.pairedToken).pending ?? [];
+    const asked = waiting.find((one: { pin?: string }) => one.pin === pin);
+    if (asked === undefined) throw new Error(`net-lab: nobody with the PIN ${pin} waits: ${JSON.stringify(waiting)}`);
+    const from = Date.now();
+    const answer = this.computer.api('approveApprovalRequest', { id: asked.approvalId }, this.pairedToken);
+    if (answer.request?.status !== 'approved')
+      throw new Error(`net-lab: the computer did not take the Approve: ${JSON.stringify(answer)}`);
+    return from;
+  }
+
+  /** The computer's Easy Connect addresses, once it has them all. */
+  private async easyConnectUp(): Promise<unknown[]> {
+    let addresses: unknown[] = [];
+    await this.network.until(
+      () => {
+        addresses = this.computer.api('easyConnectAddresses', {}).addresses ?? [];
+        return addresses.length >= 2;
+      },
+      'Easy Connect',
+      60
+    );
+    return addresses;
   }
 
   /** A phone that knows the computer through Easy Connect alone, paired and used once. */

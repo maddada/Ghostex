@@ -452,15 +452,16 @@ async function noNetworkFor(lab: Lab, phone: Phone, ms: number): Promise<number>
   return lab.wifi(phone, true);
 }
 
-/** The phone is paired through Easy Connect alone and gets a key of its own, for which the computer starts its helper again. */
+/** The phone is paired through Easy Connect alone, by scanning the computer's code; from the Approve on. */
 const afterPairing = (what: string, { oneWay, tap }: { oneWay?: number; tap?: true } = {}): Case => ({
-  title: `The first 15 s after pairing through Easy Connect only, ${what}`,
+  title: `The first 25 s after a pairing through Easy Connect only was approved, ${what}`,
   route: 'easyConnectOnly',
   unpaired: true,
   async run(lab, phone) {
     if (oneWay !== undefined) lab.network.cable('home', { delay: oneWay, mbit: 100 });
     const { answer } = lab.change();
-    const from = await lab.pairNow(phone);
+    const from = await lab.scanAndApprove(phone);
+    const pairingSaved = await after(phone, 'pairing.done', from);
     const listFresh = await after(phone, 'list.fresh', from);
     let chat: Measures = {};
     if (tap && listFresh !== null) {
@@ -469,14 +470,15 @@ const afterPairing = (what: string, { oneWay, tap }: { oneWay?: number; tap?: tr
       const { at } = await phone.event('chat.open', 10, from);
       chat = { chatAfterTap: await after(phone, 'chat.live', at) };
     }
-    await Bun.sleep(Math.max(0, from + 15_000 - Date.now()));
+    await Bun.sleep(Math.max(0, from + 25_000 - Date.now()));
     const links = phone.links(from);
     const first = links.find(({ state }) => state === 'connected');
     const ended = first && links.find(({ at, state }) => at > first.at && state === 'disconnected');
     const again = ended && links.find(({ at, state }) => at > ended.at && state === 'connected');
     if (links.findLast(({ state }) => !state.startsWith('connecting'))?.state !== 'connected')
-      phone.faults.push('not connected after 15 s');
+      phone.faults.push('not connected after 25 s');
     return {
+      pairingSaved,
       listFresh,
       linkUp: first === undefined ? null : first.at - from,
       // Left out when the first connection holds all the time.

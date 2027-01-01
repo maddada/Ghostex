@@ -28,6 +28,8 @@ const HANDLES: Record<string, string> = {
   setUnsendOn: 'src/settingsSync/unsend',
   uploadSessionChatLocalFile: 'src/chat/session-chat-helpers',
   pairingEpoch: 'src/machines/pairingEpoch',
+  pairEasyConnect: 'src/machines/pairing',
+  readPairingCode: 'src/machines/pairingCodes',
   'GhostexNative as native': 'modules/ghostex-native/src',
 };
 

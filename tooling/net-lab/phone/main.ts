@@ -189,6 +189,19 @@ const commands: Record<string, (args: any) => unknown> = {
     pairing = { ...own, tailcatClientKey };
     say('keys', { sshPublicKey: own.publicKey, tailcatClientKey, deviceKey: await app.deviceKeyPublic() });
   },
+  /** The person scans the computer's code. The app's own pairing does the rest, and waits until the computer approves it. */
+  scan({ payload }: { payload: string }) {
+    app.setUnsendOn(false);
+    const read = app.readPairingCode(payload);
+    if (read?.kind !== 'easyConnect') throw new Error(`The app can't read this code: ${payload}`);
+    const onPending = ({ pin }: { pin?: string }) => say('pairing.pending', { pin });
+    // The next commands don't wait for it.
+    void app
+      .pairEasyConnect(read.code, { syncsSettings: false, onPending })
+      .then((result: { ok: boolean; reason?: string; message?: string }) =>
+        result.ok ? say('pairing.done') : say('error', { name: 'scan', error: `${result.reason}: ${result.message}` })
+      );
+  },
   /** What the phone keeps of that pairing; the app then registers a key of its own for this computer by itself. */
   async pairedOnly({ deviceId, token, expiresAtMs, addresses }: any) {
     const saved = await app.useMachinesStore.getState().addMachine({

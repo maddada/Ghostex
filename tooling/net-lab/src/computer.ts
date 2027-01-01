@@ -294,11 +294,11 @@ export class Computer {
     await this.startServer();
   }
 
-  /** A request as the computer's own programs send it. */
-  api(method: string, params: object): any {
-    const script = `curl -s "http://127.0.0.1:58744/api/$1" -H "Authorization: Bearer $(cat ${TOKEN})" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$2"`;
+  /** A request as the computer's own programs send it, or as the phone that `token` belongs to. */
+  api(method: string, params: object, token = ''): any {
+    const script = `curl -s "http://127.0.0.1:58744/api/$1" -H "Authorization: Bearer \${3:-$(cat ${TOKEN})}" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$2"`;
     const answer = JSON.parse(
-      this.do(['sh', '-c', script, 'sh', method, JSON.stringify({ protocolVersion: 1, params })])
+      this.do(['sh', '-c', script, 'sh', method, JSON.stringify({ protocolVersion: 1, params }), token])
     );
     return answer.result ?? answer;
   }

@@ -41,6 +41,7 @@ const WORDS: Record<string, string> = {
   uploadDone: 'upload there',
   messageThere: 'message with the agent',
   secondKey: 'second key registered',
+  pairingSaved: 'pairing saved on the phone',
   linkUp: 'connected',
   linkEnded: 'first connection ended',
   linkAgain: 'connected again',
