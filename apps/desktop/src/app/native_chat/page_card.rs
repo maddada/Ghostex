@@ -547,8 +547,8 @@ impl NativeChatView {
                     )
                 }
             });
-        // Where the page sits in the ? pill's list: a page still waiting offers For later, one put
-        // off says so on the button that takes it back (gx-chat-core questions/later.rs).
+        // Where the page sits in the ? pill's list: a page still waiting offers Snooze, a
+        // snoozed one says so on the button that brings it back (gx-chat-core questions/later.rs).
         let waiting = page_id
             .as_deref()
             .filter(|_| !answered)
@@ -607,6 +607,7 @@ impl NativeChatView {
                 &page.url,
                 &crate::app::screenshot_mode::real_piece(&page.title, real_title.as_deref()),
                 &page.title,
+                false,
                 false,
                 seen,
             );
@@ -719,6 +720,8 @@ impl NativeChatView {
             &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
             &title,
             waiting.is_some(),
+            // Its button on the card has the lengths until it is snoozed; from then on they are here.
+            later,
             canceled && !replaced && !is_user_withdrawn,
         );
         let card_menu_rows = menu_rows.clone();
@@ -1004,7 +1007,8 @@ impl NativeChatView {
                 )
             })
             .when_some(waiting.zip(page_id.clone()), |this, (_, page_id)| {
-                this.child(later_button(key, &page_id, later, p, cx))
+                let snoozed = later.then(|| self.snoozed_word(&page_id));
+                this.child(snooze_button(key, &page_id, snoozed, p, cx))
             })
             .children(
                 answered_at
@@ -1146,6 +1150,7 @@ impl NativeChatView {
             &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
             &title,
             waiting,
+            true,
             false,
         );
         let opened_page = page_id.clone();
@@ -1330,34 +1335,40 @@ fn collapse_button(
         .into_any_element()
 }
 
-/// What takes a page or form put off For later back, on its card, its form and its Chat Resources
-/// row: true for a page that asks nothing too.
-pub(super) const NOT_FOR_LATER: &str = "Not for later";
+/// What ends a snooze, on a page's card, a form and a Chat Resources row, as in the Inbox
+/// (CDXC:Snooze 2027-01-01 in gx-chat-core questions/later.rs).
+pub(super) const BRING_BACK: &str = "Bring back";
 
 /// The star yellow of a starred page (the settings' favourite star,
 /// window/settings_modal/fields/tag_list.rs).
 pub(super) const STAR_YELLOW: u32 = 0xf3cd5f;
 
 /// The filled button the card opens its page with (also the hover label over the picture).
-/// "For later" on a page still waiting: the question form's quiet button (`ask_soft_button`), which
-/// keeps its press from opening the page behind it. On one put off the same button is the mark, with
-/// a clock and an x, and takes it back ("Not for later"): a mark and a second button beside it left
-/// the title no room.
-fn later_button(
+/// "Snooze" with its lengths on a page still waiting: the question form's quiet button
+/// (`ask_soft_menu_button`), which keeps its press from opening the page behind it. On a snoozed one
+/// (`snoozed`: its words) the same button is the mark, with a clock and an x, and brings it back: a
+/// mark and a second button beside it left the title no room.
+fn snooze_button(
     key: &str,
     page_id: &str,
-    later: bool,
+    snoozed: Option<String>,
     p: &ChatAppearance,
     cx: &Context<NativeChatView>,
 ) -> AnyElement {
     let s = p.scale;
     let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
     let hover_fill = p.foreground.opacity(hover);
-    let label = if later { NOT_FOR_LATER } else { "For later" };
+    let later = snoozed.is_some();
+    let words = snoozed.unwrap_or_else(|| "Snooze".to_string());
+    let label = if later {
+        format!("{BRING_BACK}: {words}")
+    } else {
+        words.clone()
+    };
     let glyph = |path: &'static str| svg().path(path).size(px(12.0 * s)).text_color(p.muted);
-    let action = json!({"type": "questionForLater", "id": page_id, "later": !later});
+    let page_id = page_id.to_string();
     div()
-        .id(SharedString::from(format!("visual-page-later:{key}")))
+        .id(SharedString::from(format!("visual-page-snooze:{key}")))
         .role(gpui::Role::Button)
         .aria_label(label)
         .flex_shrink_0()
@@ -1376,15 +1387,29 @@ fn later_button(
         .when(later, |this| {
             this.child(glyph("titlebar/clock.svg"))
                 .tooltip(|window, cx| {
-                    crate::app::screenshot_mode::tooltip(NOT_FOR_LATER).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(BRING_BACK).build(window, cx)
                 })
         })
-        .child("For later")
-        .when(later, |this| this.child(glyph("titlebar/x.svg")))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.invoke(action.clone(), cx)
+        .child(words)
+        .child(glyph(if later {
+            "titlebar/x.svg"
+        } else {
+            "titlebar/chevron-down.svg"
         }))
+        .on_click(
+            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                if later {
+                    cx.stop_propagation();
+                    this.invoke(
+                        json!({"type": "questionForLater", "id": page_id, "later": false}),
+                        cx,
+                    );
+                } else {
+                    let rows = super::option_menu::question_snooze_rows(&page_id);
+                    this.open_button_menu(rows, event, window, cx);
+                }
+            }),
+        )
         .into_any_element()
 }
 
@@ -1405,8 +1430,8 @@ const PAGE_MENU_TRIGGER: &str = "chat-page-card-more";
 
 impl NativeChatView {
     /// A Live page card's ⋯ and right-click menu, in the page window's groups
-    /// (window/visual_page_modal/more_menu_panel.rs): Your answer (Take back answer), Off my list (Snooze and Dismiss while it
-    /// waits, Mark as unread once dismissed), Use elsewhere, then More with Star, Export page and
+    /// (window/visual_page_modal/more_menu_panel.rs): Your answer (Take back answer), Off my list (Dismiss while it
+    /// waits, and with `snooze` Snooze, which the card's own button offers otherwise; Mark as unread once dismissed), Use elsewhere, then More with Star, Export page and
     /// Import answers. `reference_title` names the page in a copied reference; `title` is the one
     /// drawn. The page's theme stays in its window, which it acts on.
     /// SEE-ALSO: the phone's `pageMenuRows` (apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx).
@@ -1417,6 +1442,7 @@ impl NativeChatView {
         reference_title: &str,
         title: &str,
         waiting: bool,
+        snooze: bool,
         dismissed: bool,
     ) -> Vec<Value> {
         let Some(page_id) = page_id else {
@@ -1446,16 +1472,13 @@ impl NativeChatView {
         }
         if waiting {
             rows.push(json!({"heading": true, "label": "Off my list"}));
-            rows.push(json!({
-                "label": "Snooze",
-                "iconPath": "modals/settings/moon.svg",
-                "children": super::option_menu::snooze_rows(
-                    &ghostex_gx_protocol::snooze::menu_rows(
-                        &json!({"type": "snoozeQuestion", "id": page_id}),
-                    ),
-                    None,
-                ),
-            }));
+            if snooze {
+                rows.push(json!({
+                    "label": "Snooze",
+                    "iconPath": "modals/settings/moon.svg",
+                    "children": super::option_menu::question_snooze_rows(page_id),
+                }));
+            }
             rows.push(json!({
                 "label": "Discard",
                 "iconPath": "titlebar/x.svg",

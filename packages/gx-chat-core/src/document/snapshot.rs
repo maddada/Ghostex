@@ -130,10 +130,14 @@ pub struct Document {
     /// Summary view (`questions::open_questions::page_open_question_counts`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub page_open_questions: BTreeMap<String, usize>,
-    /// The question pages and forms put off "For later" that still wait for answers, so their
-    /// cards say so and offer "Not for later" (`questions::later`).
+    /// The snoozed question pages and forms that still wait for answers, so their cards say so and
+    /// offer Bring back (`questions::later`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub later_questions: Vec<String>,
+    /// What each of them says, by id: "Snoozed", with the time left when it comes back by itself
+    /// (`questions::later::snoozed_words`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub snoozed_words: BTreeMap<String, String>,
     /// The pages the reader starred, by page id, each star on the newest version of its file
     /// (`questions::later::starred_page_ids`), so their cards show the star.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

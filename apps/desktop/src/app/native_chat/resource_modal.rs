@@ -3,7 +3,7 @@
 //! answer read, without scrolling to it. The core says when it is open (`resourceModal` on the
 //! document, gx-chat-core questions/resource_modal.rs); closing the card tells it. The questions,
 //! notes and buttons are the chat card's own (`question_form.rs` `form_parts`), so picking, Other,
-//! Send, For later and Snooze are the card's actions on the card's draft: closing it half-filled
+//! Send and Snooze are the card's actions on the card's draft: closing it half-filled
 //! loses nothing.
 //!
 //! The user's words are on gx-chat-core's questions/resource_modal.rs. The phone shows the same in a
@@ -206,7 +206,7 @@ impl NativeChatView {
             .font_weight(CARD_TITLE_WEIGHT)
             .text_color(p.strengthened(p.prose))
             .child(title.clone());
-        // For later, Snooze and Send take most of a small card's width.
+        // Snooze and Send take most of a small card's width.
         let narrow = f32::from(window.bounds().size.width) / s < 440.0;
         let frame = CardFrame::new("resource-card", title, band, head)
             .body(body)

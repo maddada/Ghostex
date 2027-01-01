@@ -91,7 +91,7 @@ pub(super) fn settled_by_index(
     (view.settled_forms(), view.settled_pages())
 }
 
-/// The forms and pages put off For later that still wait: their cards say For later
+/// The forms and pages put off For later that still wait: their cards say Snoozed
 /// (the document's `laterQuestions`).
 pub fn later_waiting(state: &ChatState) -> Vec<String> {
     later_waiting_at(state, 0)

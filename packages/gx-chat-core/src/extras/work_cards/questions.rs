@@ -173,8 +173,8 @@ pub(super) fn question_rows(
     )
 }
 
-/// The forms and pages snoozed until a set time (not those put off For later with no end), as
-/// the dock's Snoozed rows: each with when it comes back and its Unsnooze ("Not for later" on its card).
+/// The snoozed forms and pages, those with no end too, as the dock's Snoozed rows: each with when
+/// it comes back and its Bring back.
 pub(super) fn snoozed_question_rows(state: &ChatState, now_ms: i64) -> Vec<(i64, Value)> {
     if !crate::questions::later::has_any_later_until(state) {
         return Vec::new();

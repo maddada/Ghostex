@@ -88,7 +88,7 @@ fn rows_of(row: &Value) -> Vec<Value> {
     }
     let mut off = Vec::new();
     if has("unsnooze") {
-        off.push(entry("unsnooze", "Unsnooze"));
+        off.push(entry("unsnooze", "Bring back"));
     } else if row["snooze"].is_array() {
         off.push(entry("snooze", "Snooze"));
     }

@@ -77,7 +77,7 @@ fn past(state: &ChatState, context: &ChatContext, list: &[QuestionListSection]) 
                 "answered" => "Answered",
                 SEEN_STATUS | "opened" => "Seen",
                 "canceled" => "Discarded",
-                "later" => "For later",
+                "later" => crate::questions::later::SNOOZED,
                 "waiting" => "Not answered",
                 // One its agent replaced by a newer version would only stand beside that one.
                 "withdrawn"

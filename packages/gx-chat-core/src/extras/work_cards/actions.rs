@@ -560,17 +560,25 @@ pub(crate) fn question_reminded(state: &ChatState, id: &str, now_ms: i64) -> boo
 /// When a snoozed ask, to-do, form or page comes back, as its dock row says it: "back in 40m",
 /// "back in 5h", "back in 2d", or "Indefinitely" for one with no end.
 pub(crate) fn back_in(until: i64, now_ms: i64) -> String {
+    match time_left(until, now_ms) {
+        Some(left) => format!("back in {left}"),
+        None => snooze::INDEFINITE_ROW_LABEL.to_string(),
+    }
+}
+
+/// How long a snooze still runs ("40m", "5h", "2d"); `None` for one with no end.
+pub(crate) fn time_left(until: i64, now_ms: i64) -> Option<String> {
     if snooze::is_indefinite(until) {
-        return snooze::INDEFINITE_ROW_LABEL.to_string();
+        return None;
     }
     let minutes = ((until - now_ms).max(0) + 59_999) / 60_000;
-    if minutes < 60 {
-        format!("back in {}m", minutes.max(1))
+    Some(if minutes < 60 {
+        format!("{}m", minutes.max(1))
     } else if minutes < 48 * 60 {
-        format!("back in {}h", (minutes + 30) / 60)
+        format!("{}h", (minutes + 30) / 60)
     } else {
-        format!("back in {}d", (minutes + 720) / 1440)
-    }
+        format!("{}d", (minutes + 720) / 1440)
+    })
 }
 
 /// When a snoozed work ask or to-do comes back: a snooze sent from here, else gxserver's `snoozedUntil`.

@@ -842,7 +842,7 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// The quiet button beside the primary one (the question form's For later): a faint fill of
+    /// The quiet button beside the primary one (the question form's Bring back): a faint fill of
     /// the foreground and the normal text colour, no border, the primary button's size, with its
     /// shortcut in a quick tooltip (`tooltip`: the title and the chord).
     ///
@@ -897,6 +897,36 @@ impl NativeChatView {
             .into_any_element()
     }
 
+    /// Opens the chat's dropdown with `rows` at a button's press, in whichever window the button is
+    /// drawn: the chat's, or one of its floating cards.
+    pub(super) fn open_button_menu(
+        &mut self,
+        rows: Vec<Value>,
+        event: &gpui::ClickEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        let at = event.position();
+        let in_main = self
+            .open_main_window(cx)
+            .is_none_or(|main| main == window.window_handle());
+        if in_main {
+            self.show_chat_menu_at(rows, at, 160.0, window, cx);
+        } else {
+            self.show_chat_menu_in_window_at(rows, at, 160.0, window, cx);
+        }
+    }
+
+    /// What the snoozed form or page `id` says: "Snoozed", with the time left when it has an end
+    /// (gx-chat-core questions/later.rs `snoozed_words`).
+    pub(super) fn snoozed_word(&self, id: &str) -> String {
+        self.snapshot["snoozedWords"][id]
+            .as_str()
+            .unwrap_or(ghostex_gx_chat_core::questions::later::SNOOZED)
+            .to_string()
+    }
+
     /// A soft-fill button (`ask_soft_button`'s look) that opens the chat's dropdown at the press
     /// with `rows` (`{label, command}`), in whichever window the button is drawn: the chat's, or a
     /// form's floating card (resource_modal.rs). The dock's Snooze opens its lengths the same way
@@ -945,16 +975,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    let at = event.position();
-                    let in_main = this
-                        .open_main_window(cx)
-                        .is_none_or(|main| main == window.window_handle());
-                    if in_main {
-                        this.show_chat_menu_at(rows.clone(), at, 160.0, window, cx);
-                    } else {
-                        this.show_chat_menu_in_window_at(rows.clone(), at, 160.0, window, cx);
-                    }
+                    this.open_button_menu(rows.clone(), event, window, cx)
                 }),
             )
             .into_any_element()

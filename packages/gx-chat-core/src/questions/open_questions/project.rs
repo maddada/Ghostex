@@ -249,7 +249,7 @@ pub fn project_with(
     let later = summary_data.later_count;
     let summary = [
         Some(format!("{count} unanswered")),
-        (later > 0).then(|| format!("{later} for later")),
+        (later > 0).then(|| format!("{later} snoozed")),
     ]
     .into_iter()
     .flatten()
@@ -598,7 +598,7 @@ mod tests {
         assert_eq!(
             clicked(&mut state),
             None,
-            "For later ones are reached from Resources"
+            "Snoozed ones are reached from Resources"
         );
     }
 
@@ -650,12 +650,12 @@ mod tests {
         // The row's button sends `questionForLater {id, later: true}`: it shows at once.
         crate::questions::later::set(&mut state, "a", true);
         let pill = list(&state);
-        // It stays in the Unanswered group, now marked For later.
+        // It stays in the Unanswered group, now marked Snoozed.
         assert_eq!(section(&pill, "unanswered"), vec!["a"]);
         assert_eq!(with_status(&pill, "later"), vec!["a"]);
         assert!(with_status(&pill, "waiting").is_empty());
         assert_eq!(pill.count, 0, "a put-off question leaves the count");
-        // "Not for later": `later: false`.
+        // Bring back: `later: false`.
         crate::questions::later::set(&mut state, "a", false);
         let pill = list(&state);
         assert_eq!(section(&pill, "unanswered"), vec!["a"]);
@@ -702,7 +702,7 @@ mod tests {
         let pill = project(&state, &ChatContext::default());
         assert_eq!(pill.count, 1, "only b waits");
         assert_eq!(pill.newest.as_deref(), Some("b"));
-        assert_eq!(pill.summary, "1 unanswered \u{b7} 1 for later");
+        assert_eq!(pill.summary, "1 unanswered \u{b7} 1 snoozed");
         // Waiting first, then the put-off ones, in one Unanswered group.
         assert_eq!(section(&pill, "unanswered"), vec!["b", "a"]);
         assert_eq!(with_status(&pill, "later"), vec!["a"]);
@@ -731,7 +731,7 @@ mod tests {
         assert!(section(&pill, "unanswered").is_empty());
         assert!(
             later_waiting(&state).is_empty(),
-            "its card no longer says For later"
+            "its card no longer says Snoozed"
         );
     }
 
@@ -773,7 +773,7 @@ mod tests {
         ]);
         *state.session.later_question_ids = vec!["a".to_string(), "b".to_string()];
         let pill = project(&state, &ChatContext::default());
-        assert_eq!(pill.summary, "1 unanswered \u{b7} 2 for later");
+        assert_eq!(pill.summary, "1 unanswered \u{b7} 2 snoozed");
         assert_eq!(section(&pill, "unanswered"), vec!["c", "b", "a"]);
 
         let effects = crate::questions::later::remove(&mut state, "a");
@@ -783,7 +783,7 @@ mod tests {
             "already removed"
         );
         let pill = project(&state, &ChatContext::default());
-        assert_eq!(pill.summary, "1 unanswered \u{b7} 1 for later");
+        assert_eq!(pill.summary, "1 unanswered \u{b7} 1 snoozed");
         assert_eq!(pill.count, 1);
         assert_eq!(section(&pill, "unanswered"), vec!["c", "b"]);
         assert_eq!(section(&pill, "earlier"), vec!["a"]);
@@ -803,7 +803,7 @@ mod tests {
         crate::questions::later::set(&mut state, "b", true);
         let pill = project(&state, &ChatContext::default());
         assert_eq!((pill.count, pill.newest), (0, None));
-        assert_eq!(pill.summary, "0 unanswered \u{b7} 1 for later");
+        assert_eq!(pill.summary, "0 unanswered \u{b7} 1 snoozed");
     }
 
     /// The ? pill never steps to a removed question, even one that was the newest.
@@ -1184,7 +1184,7 @@ mod tests {
         let pill = project(&state, &ChatContext::default());
         assert_eq!(
             (pill.count, pill.summary.as_str()),
-            (0, "0 unanswered · 1 for later")
+            (0, "0 unanswered · 1 snoozed")
         );
         assert_eq!(with_status(&pill, "later"), vec!["old-open"]);
         *state.session.removed_question_ids = vec!["old-open".to_string()];
@@ -1299,7 +1299,7 @@ mod tests {
             "767 pages took {:?}",
             started.elapsed()
         );
-        assert_eq!(pill.summary, "17 unanswered \u{b7} 1 for later");
+        assert_eq!(pill.summary, "17 unanswered \u{b7} 1 snoozed");
         assert_eq!(pill.total, 767);
         let open = section(&pill, "unanswered");
         assert_eq!(open.len(), 18);

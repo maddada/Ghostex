@@ -43,7 +43,7 @@ fn change_later(
 }
 
 /// When each snoozed form or page comes back (epoch ms), by id; one put off For later with no end
-/// is not in it.
+/// is not in it, and reads as an Indefinite snooze (`ends_of`).
 ///
 /// CDXC:SessionChat 2026-11-10 DECISION:
 /// User: "for any ask i should be able to click 'Snooze' and snooze it for 1h 6h 24h or cancel it".
@@ -134,18 +134,20 @@ pub(crate) fn read_later_until(
     project_id: &str,
     session_id: &str,
 ) -> Value {
-    let later: HashSet<String> = read_later_ids(db, project_id, session_id)
-        .into_iter()
-        .collect();
-    let now = now_ms();
-    let until = read_until(db, project_id, session_id);
+    let later = read_later_ids(db, project_id, session_id);
+    ends_of(&later, &read_until(db, project_id, session_id))
+}
+
+/// The ends the clients get for the forms and pages in `later`, none of them past: one put off with
+/// no end (For later until 2027, or from an older app) is snoozed indefinitely.
+pub(super) fn ends_of(later: &[String], until: &Value) -> Value {
     Value::Object(
-        until
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(id, at)| later.contains(*id) && at.as_i64().is_some_and(|at| at > now))
-            .map(|(id, at)| (id.clone(), at.clone()))
+        later
+            .iter()
+            .map(|id| {
+                let at = until[id].as_i64().unwrap_or(snooze::INDEFINITE_MS);
+                (id.clone(), json!(at))
+            })
             .collect(),
     )
 }

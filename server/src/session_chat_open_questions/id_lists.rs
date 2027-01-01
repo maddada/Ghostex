@@ -25,16 +25,7 @@ pub(crate) fn frame_lists(runtime: &Value) -> FrameLists {
     let mut later = list(LATER_KEY);
     let expired = expired(Some(&runtime[LATER_UNTIL_KEY]));
     later.retain(|id| !expired.contains(id));
-    let now = now_ms();
-    let until = Value::Object(
-        runtime[LATER_UNTIL_KEY]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(id, at)| later.contains(id) && at.as_i64().is_some_and(|at| at > now))
-            .map(|(id, at)| (id.clone(), at.clone()))
-            .collect(),
-    );
+    let until = ends_of(&later, &runtime[LATER_UNTIL_KEY]);
     FrameLists {
         later,
         until,

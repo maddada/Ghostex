@@ -1,16 +1,16 @@
-//! "For later": a question form or question page the reader put off. It stays answerable, but it
+//! A snoozed question form or question page ("later" in the code, its name until 2027). It stays answerable, but it
 //! no longer counts as waiting: no pink dot on the session row, no count or ping on the ? pill, no
 //! notification. gxserver keeps the list (`laterQuestionIds`, server/src/session_chat_open_questions/)
 //! so every client agrees and it survives restarts; this side shows a change at once and keeps it
 //! shown until the wire agrees.
 //!
-//! CDXC:SessionStatus 2026-10-27 DECISION:
-//! User: "i wish i could just mark an inline html as "For later" so it isn't bothering me with pink dot or saying "unanswered" but then i can go back to it any time to answer it". A page card and a question form offer "For later" while they wait, and "Not for later" once put off (2026-12-27, for "Back to unanswered": a page that asks nothing was never unanswered; on the page card the For later mark itself is that button). A For-later question leaves the session's question count (the sidebar's pink dot, `answer requested (n)`), the ? pill's count, ping and the turn-end notification, and is listed under For later in the ? pill's list. Answering it moves it to Answered; gxserver then forgets the mark.
+//! CDXC:Snooze 2027-01-01 DECISION:
+//! User, of the For later button: "maybe we could move it to be part of snoozed indefinitely instead of having 2 different thing that do the same thing??", then picked "Your idea: only Snooze" and "Indefinite" on the page "For later and Snooze". A page card, a question form and a Resources row offer Snooze with its lengths (1 hour, 1 day, Indefinite, Custom…), and a snoozed one says "Snoozed" with the time left and is brought back with "Bring back", the one name for it everywhere. What was put off For later with no end is an Indefinite snooze (`later_until`), so it is listed under Snoozed in the Inbox too. Supersedes the For later and Not for later buttons of 2026-10-27 ("i wish i could just mark an inline html as "For later" so it isn't bothering me with pink dot or saying "unanswered" but then i can go back to it any time to answer it"), whose rule stays: a snoozed question leaves the session's question count (the sidebar's pink dot, `answer requested (n)`), the ? pill's count, ping and the turn-end notification, and can be answered any time. Answering it moves it to Answered; gxserver then forgets the mark.
 //! SEE-ALSO: server/src/session_chat_open_questions/ (the stored list and the count), server/src/session_chat_send/answer_http.rs (`questionForLater`), questions/open_questions/ (the pill and its list), apps/desktop/src/app/native_chat/page_card.rs and question_form.rs, apps/mobile/app/src/chat/native/transcript/PageCard.tsx and QuestionForm.tsx.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ghostex_gx_protocol::snooze::SnoozeFor;
+use ghostex_gx_protocol::snooze::{self, SnoozeFor};
 use serde_json::{json, Map, Value};
 
 use crate::effect::Effect;
@@ -90,8 +90,9 @@ pub fn later_ids_at(state: &ChatState, now_ms: i64) -> BTreeSet<String> {
     ids
 }
 
-/// When form or page `id` comes back from a timed snooze (epoch ms), combining optimistic
-/// `pending_until` with gxserver's `later_question_until`.
+/// When form or page `id` comes back from its snooze (epoch ms), combining optimistic
+/// `pending_until` with gxserver's `later_question_until`. One put off with no end (For later until
+/// 2027, or by an older app) is snoozed indefinitely.
 pub fn later_until(state: &ChatState, id: &str) -> Option<i64> {
     if let Some((later, _)) = state.questions.later.pending.get(id) {
         if !*later {
@@ -101,12 +102,41 @@ pub fn later_until(state: &ChatState, id: &str) -> Option<i64> {
             return Some(*until);
         }
     }
-    state.session.later_question_until.get(id).copied()
+    let until = state.session.later_question_until.get(id).copied();
+    until.or_else(|| {
+        let put_off = state.questions.later.pending.contains_key(id)
+            || state
+                .session
+                .later_question_ids
+                .iter()
+                .any(|known| known == id);
+        put_off.then_some(snooze::INDEFINITE_MS)
+    })
 }
 
-/// All active snooze end timestamps across wire and optimistic snoozes.
+/// What each of `ids` says on its card and its Resources row: "Snoozed", with the time left when
+/// it has an end ("Snoozed \u{b7} 40m").
+pub fn snoozed_words(state: &ChatState, ids: &[String], now_ms: i64) -> BTreeMap<String, String> {
+    ids.iter()
+        .map(|id| {
+            let left = later_until(state, id)
+                .and_then(|until| crate::extras::work_cards::time_left(until, now_ms));
+            let words = match left {
+                Some(left) => format!("{SNOOZED} \u{b7} {left}"),
+                None => SNOOZED.to_string(),
+            };
+            (id.clone(), words)
+        })
+        .collect()
+}
+
+/// The word for a put-off form or page.
+pub const SNOOZED: &str = "Snoozed";
+
+/// Whether any form or page is snoozed, on the wire or optimistically.
 pub fn has_any_later_until(state: &ChatState) -> bool {
-    !state.session.later_question_until.is_empty()
+    !state.session.later_question_ids.is_empty()
+        || !state.session.later_question_until.is_empty()
         || !state.questions.later.pending_until.is_empty()
 }
 
@@ -369,15 +399,16 @@ pub fn set(state: &mut ChatState, id: &str, later: bool) -> Vec<Effect> {
     if id.is_empty() || later_ids(state).contains(id) == later {
         return Vec::new();
     }
+    if later {
+        return snooze_at(state, id, SnoozeFor::Indefinite, 0);
+    }
     let request_id = state.core.allocate_request_id();
     state
         .questions
         .later
         .pending
         .insert(id.to_string(), (later, request_id));
-    if !later {
-        state.questions.later.pending_until.remove(id);
-    }
+    state.questions.later.pending_until.remove(id);
     state.core.request_publish();
     vec![Effect::SendRpc {
         request_id,
@@ -950,7 +981,7 @@ pub fn rpc_settled(
     } else if let Some(id) = marked {
         state.questions.later.pending.remove(&id);
         state.questions.later.pending_until.remove(&id);
-        "For later not changed"
+        "Snooze not changed"
     } else if let Some(id) = restored {
         state.questions.later.restoring.remove(&id);
         "Question not restored"
@@ -1095,6 +1126,21 @@ pub fn settle(state: &mut ChatState) {
 mod tests {
     use super::*;
 
+    /// What was put off For later before 2027 has no end on the wire: it reads as an Indefinite
+    /// snooze, so the Inbox lists it under Snoozed and nothing put aside is lost.
+    #[test]
+    fn what_was_put_off_for_later_is_snoozed_indefinitely() {
+        let mut state = ChatState::default();
+        *state.session.later_question_ids = vec!["old".to_string(), "timed".to_string()];
+        state.session.later_question_until = [("timed".to_string(), 2 * snooze::HOUR_MS)].into();
+        assert!(has_any_later_until(&state));
+        assert_eq!(later_until(&state, "old"), Some(snooze::INDEFINITE_MS));
+        assert_eq!(later_until(&state, "other"), None);
+        let words = snoozed_words(&state, &["old".to_string(), "timed".to_string()], 0);
+        assert_eq!(words["old"], "Snoozed");
+        assert_eq!(words["timed"], "Snoozed \u{b7} 2h");
+    }
+
     #[test]
     fn a_mark_shows_at_once_and_holds_until_the_wire_agrees() {
         let mut state = ChatState::default();
@@ -1105,10 +1151,11 @@ mod tests {
         settle(&mut state);
         assert!(later_ids(&state).contains("page-a"));
         *state.session.later_question_ids = vec!["page-a".to_string()];
+        state.session.later_question_until = [("page-a".to_string(), snooze::INDEFINITE_MS)].into();
         settle(&mut state);
         assert!(state.questions.later.pending.is_empty());
         assert!(later_ids(&state).contains("page-a"));
-        // Not for later.
+        // Bring back.
         set(&mut state, "page-a", false);
         assert!(!later_ids(&state).contains("page-a"));
         assert!(

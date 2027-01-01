@@ -24,6 +24,12 @@ pub(in crate::app::native_chat) fn snooze_rows(choices: &Value, icon: Option<&st
         .collect()
 }
 
+/// The Snooze lengths for the question form or Live page `id`.
+pub(in crate::app::native_chat) fn question_snooze_rows(id: &str) -> Vec<Value> {
+    let command = json!({"type": "snoozeQuestion", "id": id});
+    snooze_rows(&ghostex_gx_protocol::snooze::menu_rows(&command), None)
+}
+
 /// The picker in the chat menus' colours.
 pub(in crate::app::native_chat) fn snooze_picker(
     appearance: &ChatAppearance,

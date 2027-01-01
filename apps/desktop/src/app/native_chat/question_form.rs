@@ -488,7 +488,7 @@ impl NativeChatView {
                 cx,
             );
         }
-        let (title, detail, state) = self.form_head(form, p);
+        let (title, detail, state) = self.form_head(id, form, p);
         // In the chat a form waiting on the reader is a card that opens it floating above the chat
         // (gx-chat-core `asCard`, the SessionChat 2026-12-10 DECISION in questions/forms.rs).
         let shown = text(form, "error").is_empty();
@@ -561,7 +561,12 @@ impl NativeChatView {
     }
 
     /// A form's title, how many questions it has, and the pill of where it stands.
-    fn form_head(&self, form: &Value, p: &ChatAppearance) -> (String, String, AnyElement) {
+    fn form_head(
+        &self,
+        id: &str,
+        form: &Value,
+        p: &ChatAppearance,
+    ) -> (String, String, AnyElement) {
         let mut title = text(form, "title");
         if title.is_empty() {
             title = "Ghostex form".to_string();
@@ -581,11 +586,12 @@ impl NativeChatView {
             1 => "1 question".to_string(),
             count => format!("{count} questions"),
         };
-        // Put off For later (gx-chat-core questions/later.rs): it says so in grey instead of the
+        // Snoozed (gx-chat-core questions/later.rs): it says so in grey instead of the
         // pink Waiting, and stays answerable.
         let later = form["later"] == true;
         let phase = text(form, "state");
         let waiting_for = format!("Waiting for {}", text(form, "heldFor"));
+        let snoozed = self.snoozed_word(id);
         let (glyph, state) = match phase.as_str() {
             "sending" => (None, "Sending…"),
             // A Ghostex Collab guest's answers the chat's owner has not approved yet.
@@ -595,7 +601,7 @@ impl NativeChatView {
             // The agent withdrew it (shown on the floating card): it takes no answer.
             "withdrawn" => (Some("titlebar/x.svg"), "Withdrawn"),
             "answered" => (Some("titlebar/check.svg"), "Answered"),
-            _ if later => (Some("titlebar/clock.svg"), "For later"),
+            _ if later => (Some("titlebar/clock.svg"), snoozed.as_str()),
             _ => (Some("titlebar/clock.svg"), "Waiting"),
         };
         let color = match phase.as_str() {
@@ -623,7 +629,7 @@ impl NativeChatView {
             return None;
         }
         let s = p.scale;
-        let (title, detail, state) = self.form_head(form, p);
+        let (title, detail, state) = self.form_head(id, form, p);
         let phase = text(form, "state");
         let enabled = phase == "open";
         let error = text(form, "error");
@@ -732,32 +738,28 @@ impl NativeChatView {
         let buttons = if canceled {
             Vec::new()
         } else {
-            vec![
-                self.later_button(id, enabled, later, p, cx),
-                self.snooze_button(id, enabled, p, cx),
-                {
-                    let send = self.ask_primary_button(
-                        SharedString::from(format!("question-form-send:{id}")),
-                        send_label,
-                        None,
-                        enabled.then(|| (send_tip.clone(), send_chord())),
-                        json!({"type":"formSend","form":id}),
-                        !can_send || self.form_images_pending(id),
+            vec![self.snooze_button(id, enabled, later, p, cx), {
+                let send = self.ask_primary_button(
+                    SharedString::from(format!("question-form-send:{id}")),
+                    send_label,
+                    None,
+                    enabled.then(|| (send_tip.clone(), send_chord())),
+                    json!({"type":"formSend","form":id}),
+                    !can_send || self.form_images_pending(id),
+                    p,
+                    cx,
+                );
+                if matches!(self.stepped_form_slot(id), Some((FormSlot::Send, _))) {
+                    step_outline(
+                        div().relative().flex_shrink_0().child(send),
+                        -4.0,
+                        self.step_scroll(),
                         p,
-                        cx,
-                    );
-                    if matches!(self.stepped_form_slot(id), Some((FormSlot::Send, _))) {
-                        step_outline(
-                            div().relative().flex_shrink_0().child(send),
-                            -4.0,
-                            self.step_scroll(),
-                            p,
-                        )
-                    } else {
-                        send
-                    }
-                },
-            ]
+                    )
+                } else {
+                    send
+                }
+            }]
         };
         Some(FormParts {
             title,
@@ -1135,39 +1137,14 @@ impl NativeChatView {
         )
     }
 
-    /// "Snooze", beside For later while the form is open: the app's Snooze lengths
-    /// (gx-protocol snooze.rs) in the chat's dropdown; picking one puts the form off For later until then, when
+    /// "Snooze" beside Send while the form is open: the app's Snooze lengths (gx-protocol
+    /// snooze.rs) in the chat's dropdown; picking one takes the form off the lists until then, when
     /// gxserver brings it back by itself (gx-chat-core questions/later.rs `snooze_at`). The agent is
-    /// told nothing.
+    /// told nothing. Once snoozed the button is Bring back.
     ///
     /// CDXC:SessionChat 2026-11-13 DECISION:
     /// User: "add snooze to the inline page under the 3 dots menu (top). Also same, we need a snooze button for inline questions (Ghostex Forms)." The form card and its popup get Snooze next to Send, with the dock's snooze model and lengths, so a snoozed form leaves the dock and the unanswered counts until it comes back; the page window's ⋯ menu gets the same (apps/desktop/src/app/window/visual_page_modal/more_menu.rs).
     fn snooze_button(
-        &self,
-        id: &str,
-        enabled: bool,
-        p: &ChatAppearance,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        if !enabled {
-            return div().into_any_element();
-        }
-        let rows = super::option_menu::snooze_rows(
-            &ghostex_gx_protocol::snooze::menu_rows(&json!({"type": "snoozeQuestion", "id": id})),
-            None,
-        );
-        self.ask_soft_menu_button(
-            SharedString::from(format!("question-form-snooze:{id}")),
-            "Snooze".to_string(),
-            rows,
-            p,
-            cx,
-        )
-    }
-
-    /// "For later" while the form waits, "Not for later" once it is put off
-    /// (gx-chat-core questions/later.rs, where the user's decision lives).
-    fn later_button(
         &self,
         id: &str,
         enabled: bool,
@@ -1178,16 +1155,21 @@ impl NativeChatView {
         if !enabled {
             return div().into_any_element();
         }
-        self.ask_soft_button(
-            SharedString::from(format!("question-form-later:{id}")),
-            if later {
-                super::page_card::NOT_FOR_LATER
-            } else {
-                "For later"
-            }
-            .to_string(),
-            None,
-            json!({"type": "questionForLater", "id": id, "later": !later}),
+        if later {
+            return self.ask_soft_button(
+                SharedString::from(format!("question-form-bring-back:{id}")),
+                super::page_card::BRING_BACK.to_string(),
+                None,
+                json!({"type": "questionForLater", "id": id, "later": false}),
+                p,
+                cx,
+            );
+        }
+        let rows = super::option_menu::question_snooze_rows(id);
+        self.ask_soft_menu_button(
+            SharedString::from(format!("question-form-snooze:{id}")),
+            "Snooze".to_string(),
+            rows,
             p,
             cx,
         )

@@ -67,41 +67,37 @@ fn row_age(row: &Value, now_ms: i64) -> String {
     }
 }
 
-/// The button a row offers: "For later" on a form or page still waiting, "Not for later" on one
-/// put off. It sends the action the question cards' own button sends (`questionForLater`), so
+/// What a row's snooze button does: opens the Snooze lengths on a form or page still waiting
+/// (`None`), and brings a snoozed one back. It sends what the question cards' own button sends, so
 /// the cards and the list agree. `status` is the row's (gx-chat-core `QuestionListRow::status`);
 /// other rows (answered, withdrawn, pages and charts that ask nothing) offer none.
-fn later_action(status: &str, kind: &str, id: &str) -> Option<(&'static str, Value)> {
+fn later_action(status: &str, kind: &str, id: &str) -> Option<(&'static str, Option<Value>)> {
     if kind == "chart" {
         return None;
     }
     match status {
-        "waiting" | "unread" | "opened" => Some((
-            "For later",
-            json!({"type": "questionForLater", "id": id, "later": true}),
-        )),
+        "waiting" | "unread" | "opened" => Some(("Snooze", None)),
         "later" => Some((
-            super::page_card::NOT_FOR_LATER,
-            json!({"type": "questionForLater", "id": id, "later": false}),
+            super::page_card::BRING_BACK,
+            Some(json!({"type": "questionForLater", "id": id, "later": false})),
         )),
         _ => None,
     }
 }
 
-/// The word a row carries before its age: "For later" on a put-off form or page, "Canceled" on
+/// The word a row carries before its age (a snoozed form or page says `snoozed_word`): "Canceled" on
 /// one the reader removed without answering, "Seen" on a page that only waited to be seen and is
 /// done with (gx-chat-core `SEEN_STATUS`).
 fn status_label(status: &str) -> Option<&'static str> {
     match status {
-        "later" => Some("For later"),
         "seen" => Some("Seen"),
         "canceled" => Some("Canceled"),
         _ => None,
     }
 }
 
-/// The second button of a For later row: removes the question without answering it
-/// (`questionRemove`, gx-chat-core questions/later.rs). Only a put-off form or page gets it.
+/// The second button of a snoozed row: removes the question without answering it
+/// (`questionRemove`, gx-chat-core questions/later.rs). Only a snoozed form or page gets it.
 fn remove_action(status: &str, kind: &str, id: &str) -> Option<(&'static str, Value)> {
     (status == "later" && kind != "chart").then(|| {
         (
@@ -233,7 +229,7 @@ pub(super) fn questions_menu_height(open: &Value, list: &QuestionList) -> Option
     )
 }
 
-/// The glyph of a row's For later button: a clock to put it off, the way back once it is.
+/// The glyph of a row's snooze button: a clock to snooze it, the way back once it is.
 fn later_icon(status: &str) -> &'static str {
     if status == "later" {
         "titlebar/arrow-back-up.svg"
@@ -463,7 +459,7 @@ impl NativeChatView {
     }
 
     /// Where a form or page stands in the list (`unanswered`, `later`, or its group's id): the
-    /// question cards read it to offer For later or Not for later.
+    /// question cards read it to offer Snooze or Bring back.
     pub(super) fn question_section_of(&self, id: &str) -> Option<String> {
         self.snapshot["openQuestions"]["sections"]
             .as_array()?
@@ -477,7 +473,7 @@ impl NativeChatView {
             })
             .find(|(_, row)| row["id"] == id)
             .map(|(section, row)| match text(row, "status").as_str() {
-                // A page that asks nothing is put off For later from its card too.
+                // A page that asks nothing is snoozed from its card too.
                 "waiting" | "unread" | "opened" => "unanswered".to_string(),
                 "later" => "later".to_string(),
                 "canceled" => "canceled".to_string(),
@@ -979,20 +975,21 @@ impl NativeChatView {
 
     /// One form or page: what it is, its title and when it was asked (its tags are only in the
     /// hover tooltip). A click scrolls the transcript to its card and flashes it.
-    /// A row's small icon button (shown while the pointer is on the row) that puts it off For later
-    /// or back to open. Its press stops here, so it never also jumps to the question.
+    /// A row's small icon button (shown while the pointer is on the row) that opens the
+    /// Snooze lengths (no `action`), or runs `action`. Its press stops here, so it never also jumps to the question.
     #[allow(clippy::too_many_arguments)]
     fn later_row_button(
         &self,
         id: &str,
         label: &'static str,
-        action: Value,
+        action: Option<Value>,
         group: SharedString,
         icon: &'static str,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        let row = id.to_string();
         div()
             .id(SharedString::from(format!(
                 "chat-questions-later:{id}:{label}"
@@ -1013,14 +1010,22 @@ impl NativeChatView {
                 crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(svg().path(icon).size(px(13.0 * s)).text_color(p.card_muted))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.invoke(action.clone(), cx);
-            }))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    match &action {
+                        Some(action) => this.invoke(action.clone(), cx),
+                        None => {
+                            let rows = super::option_menu::question_snooze_rows(&row);
+                            this.open_button_menu(rows, event, window, cx);
+                        }
+                    }
+                }),
+            )
             .into_any_element()
     }
 
-    /// A row's right end: "For later" (a put-off row) and its age, right-aligned like every row's.
+    /// A row's right end: "Snoozed" (a snoozed row) and its age, right-aligned like every row's.
     /// While the pointer is on the row its buttons take that spot instead, so nothing is reserved
     /// for them at rest.
     #[allow(clippy::too_many_arguments)]
@@ -1031,7 +1036,7 @@ impl NativeChatView {
         starred: bool,
         last_opened: bool,
         age: &str,
-        buttons: Vec<(&'static str, Value, &'static str)>,
+        buttons: Vec<(&'static str, Option<Value>, &'static str)>,
         group: SharedString,
         p: &ChatAppearance,
         cx: &Context<Self>,
@@ -1044,6 +1049,11 @@ impl NativeChatView {
             n as f32 * BUTTON_SIZE + (n - 1) as f32 * BUTTON_GAP
         };
         let hide_for_buttons = n > 0;
+        let word = if status == "later" {
+            Some(self.snoozed_word(id))
+        } else {
+            status_label(status).map(str::to_string)
+        };
         div()
             .relative()
             .flex_shrink_0()
@@ -1065,7 +1075,7 @@ impl NativeChatView {
                         .child("Last opened"),
                 )
             })
-            .when_some(status_label(status), |this, label| {
+            .when_some(word, |this, label| {
                 this.child(
                     div()
                         .flex_shrink_0()
@@ -1137,7 +1147,7 @@ impl NativeChatView {
         let status = text(row, "status");
         let starred = row["starred"] == true;
         let last_opened = self.snapshot["openQuestions"]["lastOpened"] == row["id"];
-        let mut buttons: Vec<(&'static str, Value, &'static str)> = Vec::new();
+        let mut buttons: Vec<(&'static str, Option<Value>, &'static str)> = Vec::new();
         // A page stars from its row (gx-chat-core questions/later.rs `starred_page_ids`).
         if kind == "page" {
             let (label, icon) = if starred {
@@ -1147,7 +1157,7 @@ impl NativeChatView {
             };
             buttons.push((
                 label,
-                json!({"type": "pageStar", "id": id, "starred": !starred}),
+                Some(json!({"type": "pageStar", "id": id, "starred": !starred})),
                 icon,
             ));
         }
@@ -1155,7 +1165,7 @@ impl NativeChatView {
             buttons.push((label, action, later_icon(&status)));
         }
         if let Some((label, action)) = remove_action(&status, &kind, &id) {
-            buttons.push((label, action, "titlebar/x.svg"));
+            buttons.push((label, Some(action), "titlebar/x.svg"));
         }
         let icon = kind_icon(&kind);
         let group = SharedString::from(format!("chat-questions-row-group:{id}"));
@@ -1291,18 +1301,14 @@ mod tests {
     }
 
     #[test]
-    fn the_for_later_button_toggles_by_section() {
+    fn the_snooze_button_toggles_by_section() {
         let (label, action) = later_action("waiting", "form", "f1").unwrap();
-        assert_eq!(label, "For later");
-        assert_eq!(
-            action,
-            json!({"type": "questionForLater", "id": "f1", "later": true})
-        );
+        assert_eq!((label, action), ("Snooze", None));
         let (label, action) = later_action("later", "page", "p1").unwrap();
-        assert_eq!(label, "Not for later");
+        assert_eq!(label, "Bring back");
         assert_eq!(
             action,
-            json!({"type": "questionForLater", "id": "p1", "later": false})
+            Some(json!({"type": "questionForLater", "id": "p1", "later": false}))
         );
         for status in ["answered", "withdrawn", "other"] {
             assert!(later_action(status, "form", "x").is_none(), "{status}");
@@ -1313,8 +1319,7 @@ mod tests {
     }
 
     #[test]
-    fn put_off_and_canceled_rows_are_labelled_and_a_canceled_row_has_no_buttons() {
-        assert_eq!(status_label("later"), Some("For later"));
+    fn canceled_rows_are_labelled_and_a_canceled_row_has_no_buttons() {
         assert_eq!(status_label("canceled"), Some("Canceled"));
         for status in ["waiting", "answered", "withdrawn", "other"] {
             assert_eq!(status_label(status), None, "{status}");
@@ -1324,7 +1329,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_for_later_row_offers_remove() {
+    fn only_a_snoozed_row_offers_remove() {
         let (label, action) = remove_action("later", "form", "f1").unwrap();
         assert_eq!(label, "Remove without answering");
         assert_eq!(action, json!({"type": "questionRemove", "id": "f1"}));

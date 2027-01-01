@@ -26,7 +26,7 @@ pub struct OpenQuestions {
     /// Every form, page and chart in the list; the Resources pill shows while this is above zero.
     #[serde(default)]
     pub total: u32,
-    /// The list's header detail: "2 unanswered · 1 for later".
+    /// The list's header detail: "2 unanswered · 1 snoozed".
     #[serde(default)]
     pub summary: String,
     /// The list's sections in order for the picked filter, each only when it has rows.
