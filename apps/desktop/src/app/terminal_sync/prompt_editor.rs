@@ -591,7 +591,7 @@ impl GhostexGpuiApp {
         };
         #[cfg(target_os = "windows")]
         let machine_editor = gpui_prompt_editor_opens_machine_editor()
-            .then(machine_editor_front::MachineEditorWatch::before_key);
+            .then(machine_editor_front::MachineEditorWatch::at_key);
         view.update(cx, |view, cx| view.send_text_input("\u{7}", cx));
         #[cfg(target_os = "windows")]
         if let Some(machine_editor) = machine_editor {
@@ -616,7 +616,7 @@ impl GhostexGpuiApp {
         };
         #[cfg(target_os = "windows")]
         let machine_editor = gpui_prompt_editor_opens_machine_editor()
-            .then(machine_editor_front::MachineEditorWatch::before_key);
+            .then(machine_editor_front::MachineEditorWatch::at_key);
         view.update(cx, |view, cx| view.send_text_input("\u{10}editor\r", cx));
         #[cfg(target_os = "windows")]
         if let Some(machine_editor) = machine_editor {

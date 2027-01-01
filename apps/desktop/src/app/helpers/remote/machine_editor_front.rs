@@ -38,8 +38,9 @@ pub(crate) struct MachineEditorWatch {
 }
 
 impl MachineEditorWatch {
-    /// Call before the key goes to the terminal: every window open now is not the editor's.
-    pub(crate) fn before_key() -> Self {
+    /// Call as the key goes to the terminal, before a program can have started: every window open
+    /// now is not the editor's.
+    pub(crate) fn at_key() -> Self {
         Self {
             known: open_windows().into_iter().collect(),
             pressed_at: SystemTime::now()
@@ -66,11 +67,19 @@ impl MachineEditorWatch {
 
     /// How it ended, and how often Windows was asked to put the editor in front.
     fn watch(&mut self) -> (&'static str, u32) {
-        let mut deadline = Instant::now() + LONGEST_START;
+        let start_deadline = Instant::now() + LONGEST_START;
+        let mut deadline = start_deadline;
         let mut editor: Option<isize> = None;
         let (mut asked, mut editor_looks, mut away_looks) = (0, 0, 0);
         while Instant::now() < deadline {
             std::thread::sleep(LOOK_EVERY);
+            // A program can show a short-lived window before its real one.
+            // SAFETY: only reads; a window that is gone answers 0.
+            if editor.is_some_and(|handle| unsafe { IsWindowVisible(handle as HWND) } == 0) {
+                editor = None;
+                editor_looks = 0;
+                deadline = start_deadline;
+            }
             let front = window_in_front();
             if editor.is_some() && front.map(|(handle, _)| handle) == editor {
                 away_looks = 0;

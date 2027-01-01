@@ -1073,6 +1073,16 @@ impl GhostexGpuiApp {
                 }
             }
             TerminalViewEvent::PromptEditorShortcutRequested => {}
+            TerminalViewEvent::PromptEditorKeySent => {
+                // The editor of a session on another computer opens there.
+                #[cfg(target_os = "windows")]
+                if self.remote_project_for_terminal_target(target).is_none()
+                    && crate::app::helpers::remote::editor_daemon::gpui_prompt_editor_opens_machine_editor()
+                {
+                    crate::app::helpers::remote::machine_editor_front::MachineEditorWatch::at_key()
+                        .bring_forward_when_open();
+                }
+            }
             TerminalViewEvent::FocusChanged { focused } => {
                 // Focus Last Terminal returns here (focus/terminal_focus_hotkeys.rs).
                 if *focused {
