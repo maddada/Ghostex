@@ -14,7 +14,7 @@ use ghostex_gx_core::flow_lanes::{
     FLOW_UNGROUPED, FlowChat, FlowCopies, FlowEdit, FlowEditContext, FlowEditor, FlowHolds,
     FlowList, FlowNewChats, FlowScope, FlowSpaceRef, flow_list, flow_scope,
 };
-use ghostex_gx_core::{ChangeSummary, SessionKey};
+use ghostex_gx_core::{ChangeSummary, SessionKey, SidebarView};
 use gpui::App;
 use serde_json::json;
 
@@ -45,8 +45,17 @@ pub(crate) struct FlowLanesHost {
     held_update: bool,
     /// What the Space row has picked of them.
     pub(super) scope: FlowScope,
+    /// Which of the strips of Home the sidebar lists, while its Active projects are picked.
+    pub(super) home_listed: HomeListed,
     /// When a new chat was asked for that is not there yet.
     pub(super) asked: Option<Instant>,
+}
+
+/// Whether the sidebar lists Ghostex AI and the chats without a project.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct HomeListed {
+    pub(crate) ghostex_ai: bool,
+    pub(crate) no_project: bool,
 }
 
 /// A chat's id in the list and the strip it is in.
@@ -243,6 +252,7 @@ impl GhostexGpuiApp {
         let deadline = list.deadline_ms;
         store.flow_lanes.places = places(&list);
         store.flow_lanes.scope = flow_scope(presentation, list_inputs, &list);
+        store.flow_lanes.home_listed = home_listed(store.sidebar_list.view());
         let first = store.flow_lanes.list.replace(Arc::new(list)).is_none();
         self.gx_store_book_flow_deadline(deadline, cx);
         self.islands_follow_lanes(cx);
@@ -279,6 +289,21 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+}
+
+pub(super) fn home_listed(view: &SidebarView) -> HomeListed {
+    let is_listed = |id: &str| view.order.iter().any(|item| item.id == id);
+    let no_project = view.groups.iter().any(|group| {
+        let project = group.core.project_context.as_ref();
+        project.is_some_and(|project| project.is_no_project) && is_listed(&group.core.group_id)
+    });
+    HomeListed {
+        // A computer without a home project has its own row for it, under every Space.
+        ghostex_ai: !view.home_headers.is_empty()
+            || (view.chiefs.iter())
+                .any(|chief| !view.machines_with_home.contains(&chief.machine_id)),
+        no_project,
     }
 }
 
