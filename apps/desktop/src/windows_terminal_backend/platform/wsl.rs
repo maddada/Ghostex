@@ -18,16 +18,19 @@ const WSL_START_TIMEOUT: Duration = Duration::from_secs(90);
 const WSL_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const WSL_MAX_OUTPUT: usize = 8 * 1024 * 1024;
 
-fn probe(command: &mut Command, timeout: Duration) -> Result<Output, String> {
-    crate::bounded_command::timed(command, None, timeout, WSL_MAX_OUTPUT).map_err(|error| {
-        match error.kind() {
-            std::io::ErrorKind::TimedOut => {
-                "WSL took too long to respond. Open your Linux distribution and try again."
-                    .to_string()
-            }
-            _ => format!("Could not run wsl.exe: {error}"),
+fn probe_error(error: std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::TimedOut => {
+            "WSL took too long to respond. Open your Linux distribution and try again.".to_string()
         }
-    })
+        _ => format!("Could not run wsl.exe: {error}"),
+    }
+}
+
+fn probe(command: &mut Command) -> Result<Output, String> {
+    // Even a cached distribution can be asleep on the next call.
+    crate::bounded_command::timed(command, None, WSL_START_TIMEOUT, WSL_MAX_OUTPUT)
+        .map_err(probe_error)
 }
 
 /// Sets `ghostex_data_dir` and `ghostex_state_dir` the way Linux gxserver resolves them, for scripts
@@ -79,7 +82,7 @@ pub(in crate::windows_terminal_backend) fn wsl_path_for_windows_path(
     };
     let mut command = wsl_exec_command(&distribution)?;
     command.args(["wslpath", "-a", "-u", "--"]).arg(path);
-    let output = probe(&mut command, WSL_START_TIMEOUT)?;
+    let output = probe(&mut command)?;
     if !output.status.success() {
         return Err("Could not translate the selected Windows folder into WSL.".to_string());
     }
@@ -121,7 +124,7 @@ pub(in crate::windows_terminal_backend) fn windows_path_for_wsl_path(
     };
     let mut command = wsl_exec_command(&distribution)?;
     command.args(["wslpath", "-a", "-w", "--"]).arg(path);
-    let output = probe(&mut command, WSL_COMMAND_TIMEOUT)?;
+    let output = probe(&mut command)?;
     if !output.status.success() {
         return Err("Could not translate the WSL project path into Windows.".to_string());
     }
@@ -236,11 +239,10 @@ struct Wsl2Distribution {
     is_default: bool,
 }
 
-fn initialized_wsl2_distributions() -> Result<Vec<Wsl2Distribution>, String> {
-    let output = probe(
-        hidden_command("wsl.exe").args(["--list", "--verbose"]),
-        WSL_START_TIMEOUT,
-    )?;
+fn initialized_wsl2_distributions(
+    requested: Option<&str>,
+) -> Result<Vec<Wsl2Distribution>, String> {
+    let output = probe(hidden_command("wsl.exe").args(["--list", "--verbose"]))?;
     if !output.status.success() {
         return Err("Could not list WSL distributions. Open WSL and try again.".into());
     }
@@ -266,6 +268,8 @@ fn initialized_wsl2_distributions() -> Result<Vec<Wsl2Distribution>, String> {
         if name.is_empty()
             || normalized_name == "docker-desktop"
             || normalized_name == "docker-desktop-data"
+            // Testing initialization starts the distribution. Never wake an unrelated one.
+            || requested.is_some_and(|selected| !name.eq_ignore_ascii_case(selected))
             || !wsl_distribution_is_initialized(&name)?
         {
             continue;
@@ -278,24 +282,26 @@ fn initialized_wsl2_distributions() -> Result<Vec<Wsl2Distribution>, String> {
 pub(in crate::windows_terminal_backend) fn readiness() -> WindowsWslReadiness {
     let mut check = hidden_command("wsl.exe");
     check.args(["--list", "--quiet"]);
-    if !probe(&mut check, WSL_START_TIMEOUT).is_ok_and(|output| output.status.success()) {
-        return WindowsWslReadiness::MissingWsl;
+    match crate::bounded_command::timed(&mut check, None, WSL_START_TIMEOUT, WSL_MAX_OUTPUT) {
+        Ok(output) if output.status.success() => {}
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return WindowsWslReadiness::Failed(probe_error(error));
+        }
+        _ => return WindowsWslReadiness::MissingWsl,
     }
     let requested_distribution = match configured_wsl_distribution() {
         Ok(distribution) => distribution,
-        Err(_) => return WindowsWslReadiness::MissingDistribution,
+        Err(message) => return WindowsWslReadiness::Failed(message),
     };
-    let Ok(distributions) = initialized_wsl2_distributions() else {
-        return WindowsWslReadiness::MissingDistribution;
+    let distributions = match initialized_wsl2_distributions(requested_distribution.as_deref()) {
+        Ok(distributions) => distributions,
+        Err(message) => return WindowsWslReadiness::Failed(message),
     };
     if let Some(requested) = requested_distribution {
-        return if distributions
-            .iter()
-            .any(|distribution| distribution.name.eq_ignore_ascii_case(&requested))
-        {
-            WindowsWslReadiness::Ready
-        } else {
+        return if distributions.is_empty() {
             WindowsWslReadiness::ConfiguredDistributionUnavailable(requested)
+        } else {
+            WindowsWslReadiness::Ready
         };
     }
     match distributions.as_slice() {
@@ -311,7 +317,7 @@ pub(in crate::windows_terminal_backend) fn readiness() -> WindowsWslReadiness {
 }
 
 pub(super) fn detect_initialized_wsl2_distribution() -> Result<Option<String>, String> {
-    let candidates = initialized_wsl2_distributions()?;
+    let candidates = initialized_wsl2_distributions(None)?;
     Ok(candidates
         .iter()
         .find(|candidate| candidate.is_default)
@@ -322,9 +328,9 @@ pub(super) fn detect_initialized_wsl2_distribution() -> Result<Option<String>, S
 pub(super) fn resolve_initialized_wsl2_distribution(
     requested: &str,
 ) -> Result<Option<String>, String> {
-    Ok(initialized_wsl2_distributions()?
+    Ok(initialized_wsl2_distributions(Some(requested))?
         .into_iter()
-        .find(|candidate| candidate.name.eq_ignore_ascii_case(requested))
+        .next()
         .map(|candidate| candidate.name))
 }
 
@@ -336,12 +342,11 @@ fn wsl_distribution_is_initialized(distribution: &str) -> Result<bool, String> {
 }
 
 pub(super) fn run_wsl_status(distribution: &str, script: &str) -> Result<bool, String> {
-    Ok(probe(
-        wsl_exec_command(distribution)?.args(["sh", "-lc", script]),
-        WSL_START_TIMEOUT,
-    )?
-    .status
-    .success())
+    Ok(
+        probe(wsl_exec_command(distribution)?.args(["sh", "-lc", script]))?
+            .status
+            .success(),
+    )
 }
 
 pub(super) fn run_wsl_capture(distribution: &str, script: &str) -> Option<String> {
@@ -349,10 +354,7 @@ pub(super) fn run_wsl_capture(distribution: &str, script: &str) -> Option<String
 }
 
 pub(super) fn run_wsl_capture_checked(distribution: &str, script: &str) -> Result<String, String> {
-    let output = probe(
-        wsl_exec_command(distribution)?.args(["sh", "-lc", script]),
-        WSL_COMMAND_TIMEOUT,
-    )?;
+    let output = probe(wsl_exec_command(distribution)?.args(["sh", "-lc", script]))?;
     if output.status.success() {
         return Ok(decode_windows_command_output(&output.stdout));
     }
