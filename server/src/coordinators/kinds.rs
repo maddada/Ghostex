@@ -19,8 +19,10 @@ use crate::domain::DomainStateError;
 
 type Result<T> = std::result::Result<T, DomainStateError>;
 
-/// How many kinds of their own Settings or one Control panel can hold.
+/// How many own kinds Settings can hold.
 pub(crate) const KINDS_MAX: usize = 30;
+/// The rows of one Control panel: the cases from before could be a hundred.
+const PANEL_KINDS_MAX: usize = 140;
 const NAME_MAX: usize = 80;
 const WHEN_MAX: usize = 2000;
 /// The words of a Control panel case that fit on its row's title.
@@ -117,9 +119,16 @@ impl Kind {
     /// A Control panel's case from before kinds of work.
     pub(crate) fn from_case(when: &str, models: Vec<Pick>, computer: &str) -> Kind {
         let when = when.trim();
+        let id = format!("case-{}", digest(&when.to_lowercase()));
+        // "Large" alone is the word for a fixed kind.
+        let own = match fixed_word(when) {
+            Some(_) => format!("{when} work"),
+            None => when.to_string(),
+        };
+        let when = own.as_str();
         let name = case_name(when);
         Kind {
-            id: format!("case-{}", digest(&when.to_lowercase())),
+            id,
             when: if name == when {
                 String::new()
             } else {
@@ -243,9 +252,10 @@ pub(crate) fn fixed_word(word: &str) -> Option<usize> {
 /// Checks a list of own kinds: each by itself, and no two with one name. In a Control panel
 /// (`panel`) a changed row of Settings has the name it has there.
 pub(crate) fn validate_list(kinds: &[Kind], panel: bool) -> Result<()> {
-    if kinds.len() > KINDS_MAX {
+    let most = if panel { PANEL_KINDS_MAX } else { KINDS_MAX };
+    if kinds.len() > most {
         return bad(format!(
-            "There is room for {KINDS_MAX} kinds of work. Remove one first."
+            "There is room for {most} kinds of work. Remove one first."
         ));
     }
     for (at, kind) in kinds.iter().enumerate() {

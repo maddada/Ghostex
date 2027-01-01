@@ -339,7 +339,7 @@ fn find_switch(name: &str) -> Result<&'static Switch> {
         | "model" | "effort" | "computer" | "threadmodels" | "models" | "kinds" | "kind"
         | "work" => where_to(
             "the thread models",
-            "Control panel > Threads (`ghostex coordinator setup kind` asks them for a tap)",
+            "Control panel > Thread models (`ghostex coordinator setup kind` asks them for a tap)",
         ),
         "mode" | "coordinatormode" | "sections" | "playbook" | "playbooksections" | "extrarules"
         | "additionalrules" | "customprompt" => {
@@ -360,7 +360,7 @@ fn find_switch(name: &str) -> Result<&'static Switch> {
             "Not changed. This safety guard is always on and can't be turned off.",
         )),
         "computerrules" | "wherethreadsrun" | "never" | "onlywhenimaway" => Err(bad(
-            "Not changed. Only the user can set where threads may run, in Settings > Coordinators > Where threads run.",
+            "Not changed. Only the user can set where threads may run, in Settings > Coordinators > Where threads run or Control panel > Thread models.",
         )),
         "limitresets" | "limitreset" => Err(bad(
             "Not changed. Only the user can spend a limit reset, in Settings > Accounts.",

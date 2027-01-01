@@ -211,7 +211,7 @@ async fn what_protects_the_user_is_refused_with_where_to_change_it() {
         assert_eq!(panel.shown(switch).await.0, "off");
     }
     for (setting, place) in [
-        ("thread-rules", "Control panel > Thread rules"),
+        ("thread-rules", "Control panel > Thread models"),
         ("mode", "Control panel > Playbook"),
         ("extraRules", "Control panel > Playbook"),
         ("workerRules", "Control panel > Worker prompt"),

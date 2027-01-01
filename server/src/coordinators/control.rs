@@ -242,6 +242,20 @@ impl Config {
                 kind.models = picks_of(rule);
                 kind.computer = rule.computer.clone();
             }
+            if self.work.iter().any(|other| other.id == kind.id) {
+                continue;
+            }
+            // Two long cases can begin with the same words.
+            let name = kind.name.clone();
+            let mut number = 2;
+            while self
+                .work
+                .iter()
+                .any(|other| other.only && other.name.eq_ignore_ascii_case(&kind.name))
+            {
+                kind.name = format!("{name} {number}");
+                number += 1;
+            }
             self.work.push(kind);
         }
         if !fallback.agent.is_empty() || !fallback.computer.is_empty() {
@@ -1805,21 +1819,25 @@ mod tests {
         crate::storage::run_gxserver_migrations(&mut db).expect("its tables");
         let k: SessionKey = ("P1".into(), "G1".into());
         for choice in [Some(false), Some(true), None] {
-            let config = Config {
+            let mut config = Config {
                 reminders: Some(false),
                 step_lines: choice,
                 cloud_subworkers: choice,
-                rules: vec![Rule {
-                    when: "Design".into(),
-                    agent: "claude".into(),
-                    then: vec![RuleModel {
-                        agent: "codex".into(),
-                        ..RuleModel::default()
-                    }],
-                    ..Rule::default()
-                }],
+                close_finished: choice,
+                work: vec![
+                    Kind {
+                        other_provider: true,
+                        ..Kind::from_case("Design", picks(&["claude", "codex"]), "")
+                    },
+                    Kind {
+                        id: "simple".into(),
+                        most_left: true,
+                        ..Kind::default()
+                    },
+                ],
                 ..Config::default()
             };
+            config.mirror_cases();
             write_config(&db, &k, &config, "").expect("saved");
             let row = read_metadata(&db, &storage(&k)).expect("the row");
             for key in row["config"].as_object().expect("a config").keys() {
@@ -1830,8 +1848,114 @@ mod tests {
             let read = super::config(&db, &k).expect("read back");
             assert_eq!((read.step_lines, read.reminders), (choice, Some(false)));
             assert_eq!(read.cloud_subworkers, choice);
+            assert_eq!(read.close_finished, choice);
             assert_eq!(read.rules[0].then[0].agent, "codex");
+            assert!(read.work[0].other_provider && read.work[0].only);
+            assert!(read.work[1].most_left && !read.work[1].only);
         }
+    }
+
+    #[test]
+    fn the_cases_of_an_older_ghostex_become_kinds_of_work() {
+        let mut db = Connection::open_in_memory().expect("a database");
+        crate::storage::run_gxserver_migrations(&mut db).expect("its tables");
+        let k: SessionKey = ("P1".into(), "G1".into());
+        let saved = json!({
+            "config": {
+                "rules": [
+                    {"when": "Design", "agent": "claude", "model": "opus", "computer": "main"},
+                    {"when": "Tests", "agent": "", "computer": ""},
+                ],
+                "fallback": {"agent": "codex", "computer": "auto"},
+            },
+            (CASE_MODELS): {"design": [{"agent": "codex"}]},
+        });
+        write_metadata(&db, &storage(&k), &saved).expect("saved by an older one");
+        let config = super::config(&db, &k).expect("read");
+        let rows: Vec<(String, Vec<&str>, &str, bool)> = config
+            .work
+            .iter()
+            .map(|kind| {
+                let agents = kind.models.iter().map(|pick| pick.agent.as_str());
+                let name = if kind.only { &kind.name } else { &kind.id };
+                (
+                    name.clone(),
+                    agents.collect(),
+                    kind.computer.as_str(),
+                    kind.only,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Design".to_string(), vec!["claude", "codex"], "main", true),
+                ("Tests".to_string(), vec![], "auto", true),
+                ("large".to_string(), vec!["codex"], "auto", false),
+                ("hard".to_string(), vec!["codex"], "auto", false),
+                ("simple".to_string(), vec!["codex"], "auto", false),
+            ]
+        );
+        config.validate().expect("it can be saved");
+        // Saving and reading it again changes nothing.
+        write_config(&db, &k, &config, "").expect("saved");
+        let again = super::config(&db, &k).expect("read again");
+        assert_eq!(json!(again.work), json!(config.work));
+    }
+
+    #[test]
+    fn an_older_app_changes_a_case_and_loses_nothing_it_does_not_know() {
+        let mut now = Config {
+            work: vec![
+                Kind {
+                    other_provider: true,
+                    ..Kind::from_case("Design", picks(&["claude", "codex"]), "")
+                },
+                Kind {
+                    id: "simple".into(),
+                    most_left: true,
+                    ..Kind::default()
+                },
+            ],
+            ..Config::default()
+        };
+        now.mirror_cases();
+        let sent = json!({"rules": [{"when": "Design", "agent": "claude", "computer": "main"}]});
+        let mut after: Config = serde_json::from_value(sent.clone()).expect("an edit");
+        after.rows_from(&sent, &now);
+        let design = after.work.iter().find(|kind| kind.only).expect("the case");
+        assert_eq!(design.computer, "main");
+        assert!(design.other_provider);
+        assert_eq!(design.models.len(), 2, "the further model stays");
+        assert!(after.work.iter().any(|kind| kind.most_left));
+    }
+
+    #[test]
+    fn old_cases_with_awkward_names_can_still_be_saved() {
+        let long = "Design pages, mockups and anything a person looks at";
+        let case = |when: &str| Rule {
+            when: when.into(),
+            agent: "claude".into(),
+            ..Rule::default()
+        };
+        let (one, two) = (format!("{long} on a phone"), format!("{long} on a desk"));
+        let mut config = Config {
+            rules: vec![case("Large"), case(&one), case(&two), case("large")],
+            ..Config::default()
+        };
+        config.take_cases();
+        config.validate().expect("it can be saved");
+        assert_eq!(config.work.len(), 3);
+        assert_eq!(config.work[0].name, "Large work");
+        assert_eq!(config.work[2].when, two);
+    }
+
+    fn picks(agents: &[&str]) -> Vec<Pick> {
+        let pick = |agent: &&str| Pick {
+            agent: agent.to_string(),
+            ..Pick::default()
+        };
+        agents.iter().map(pick).collect()
     }
 
     #[test]

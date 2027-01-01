@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Your own kinds of work.** In **Settings > Agents > Coordinators**, **Add kind of work** adds one below the three fixed kinds: give it a name, say when it counts and choose its models, and your coordinators start such threads on them ([#3686](https://github.com/maddada/Ghostex/issues/3686)).
+- **Work checked by another provider.** Turn on **Another provider than the work** for a kind such as Review, and its threads skip the models of the provider that did the work.
+- **Use up what would be lost.** Press a kind's name and choose **Most left to use**: a thread then starts on the model of its list that would waste most when its limit resets. **First with room** stays the start.
+- **Every coordinator can have its own setup.** The crown button in a coordinator's chat opens its **Control panel**, now for everybody. It has the same rows as Settings: a row follows Settings until you change it there, **Changed here** says so, and **Use Settings** takes it back. Add a kind of work for that coordinator only, or leave one out. Your cases from before are kinds of work there.
 - **A tidier Thread models list.** In **Settings > Agents > Coordinators**, every kind of work has its models in one list across the full width, with **Add model** beside its title. Point at a model to drag it or take it out. A model with no room is grey and says until when.
 
 ## 15.2.0 - 2027-01-01
