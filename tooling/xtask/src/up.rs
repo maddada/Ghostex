@@ -313,7 +313,11 @@ fn failed(code: i32) -> i32 {
         println!("  {line}");
     }
     if run::replacing() {
-        run::say("The install did not finish, see above. Run cargo up again, or cargo up --back for the version before.");
+        run::say(if store::previous().is_some() {
+            "The install did not finish, see above. Run cargo up again, or cargo up --back for the version before."
+        } else {
+            "The install did not finish, see above. Run cargo up again."
+        });
     } else {
         run::say("The build failed, see above. Your Ghostex was not touched.");
     }
