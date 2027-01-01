@@ -1,0 +1,35 @@
+name: Look at Windows Notepad
+on:
+  push:
+    branches: [test/windows-notepad-look]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Is the newer Notepad here
+        shell: powershell
+        run: |
+          (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber | Out-String).Trim()
+          "session $((Get-Process -Id $PID).SessionId), user $env:USERNAME"
+          "packages:"; Get-AppxPackage -AllUsers *Notepad* | Select-Object Name, Version, PackageUserInformation | Format-List | Out-String
+          Get-AppxProvisionedPackage -Online | Where-Object DisplayName -like *Notepad* | Select-Object DisplayName, Version | Out-String
+          Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WindowsApps" -Filter notepad* -ErrorAction SilentlyContinue | Select-Object FullName | Out-String
+          (Get-Command notepad.exe -All | Select-Object Source | Out-String).Trim()
+          reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe" /s 2>$null
+          "winget: $((Get-Command winget -ErrorAction SilentlyContinue).Source)"
+          exit 0
+      - name: Install it when it is missing
+        shell: powershell
+        run: |
+          if (Get-AppxPackage Microsoft.WindowsNotepad) { 'here already'; exit 0 }
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { 'no winget'; exit 0 }
+          winget install --id 9MSMLRH6LZF3 --source msstore --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | Select-Object -Last 15
+          Get-AppxPackage *Notepad* | Select-Object Name, Version | Out-String
+          exit 0
