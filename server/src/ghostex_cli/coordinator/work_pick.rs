@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use super::command::flag_text;
 use super::{setup, usage_room};
+use crate::coordinators::agent_room::{model_room, provider_of};
 use crate::ghostex_cli::{
     agents,
     args::{Flags, ParsedArgs},
@@ -45,66 +46,12 @@ fn kind(work: &str) -> CliResult<(&'static str, &'static str)> {
 /// Why nothing new should start on `pick` now (`low` or `out`), when its agent's accounts are read.
 /// `own` counts the model's own limit as well (Fable's), which the next model of a list gets around.
 fn room_flag(room: &Value, pick: &Value, own: bool) -> Option<String> {
-    Some(room_state(room, pick, own)?.0)
-}
-
-/// [`room_flag`] with what the summary knows of when there is room again: `{ until, signedOut }`.
-fn room_state(room: &Value, pick: &Value, own: bool) -> Option<(String, Value)> {
-    let provider = usage_room::provider_of(agents::text(pick, "agent"))?;
+    let provider = provider_of(agents::text(pick, "agent"))?;
     let row = room["agents"]
         .as_array()?
         .iter()
         .find(|row| row["agent"] == provider)?;
-    let model = agents::text(pick, "model").to_lowercase();
-    // Antigravity's own flag is Gemini's; its Claude and GPT models share the "Claude/GPT" limit
-    // (accounts/usage_only `window_counts`).
-    let shared =
-        provider == "antigravity" && ["claude", "gpt"].iter().any(|name| model.contains(name));
-    row["flag"]
-        .as_str()
-        .filter(|flag| !shared && matches!(*flag, "low" | "out"))
-        .map(|flag| {
-            let why = json!({ "until": row["roomAt"], "signedOut": row["signedOut"] });
-            (flag.to_string(), why)
-        })
-        .or_else(|| {
-            row["modelFlags"]
-                .as_object()
-                .filter(|_| own || shared)?
-                .iter()
-                .find(|(name, _)| {
-                    let name = name.to_lowercase();
-                    let mut parts = name.split('/').map(str::trim);
-                    parts.any(|part| !part.is_empty() && model.contains(part))
-                })
-                .and_then(|(name, flag)| {
-                    let why = json!({ "until": row["modelRoomAt"][name], "signedOut": false });
-                    Some((flag.as_str()?.to_string(), why))
-                })
-        })
-}
-
-/// The models of the shared setup that new threads skip now, for Settings > Coordinators' Thread
-/// models: `[{ agent, model, until, signedOut }]`, from the accounts as Ghostex keeps them
-/// (`roster` with `cachedOnly`). The same rule as `start-thread --work`, so a row never says
-/// "No room" for a model that would get the thread.
-pub(crate) fn models_without_room(setup: &Value, roster: &Value) -> Vec<Value> {
-    let room = usage_room::summarize(&Value::Null, roster, chrono::Utc::now());
-    let mut found: Vec<Value> = Vec::new();
-    for key in ["large", "hard", "simple"] {
-        for pick in setup::models_of(setup, key) {
-            let same = |row: &Value| row["agent"] == pick["agent"] && row["model"] == pick["model"];
-            if found.iter().any(same) {
-                continue;
-            }
-            if let Some((_, mut row)) = room_state(&room, &pick, true) {
-                row["agent"] = pick["agent"].clone();
-                row["model"] = pick["model"].clone();
-                found.push(row);
-            }
-        }
-    }
-    found
+    Some(model_room(row, provider, agents::text(pick, "model"), own)?.0)
 }
 
 fn state_words(flag: &str) -> &'static str {

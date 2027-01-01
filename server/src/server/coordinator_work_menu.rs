@@ -133,9 +133,10 @@ pub(crate) fn add_models_without_room(state: &crate::server::AppState, page: &mu
     roster.insert("operation".into(), json!("roster"));
     roster.insert("cachedOnly".into(), json!(true));
     if let Ok(roster) = crate::accounts::endpoint::dispatch(state, &roster) {
-        page["noRoom"] = json!(crate::ghostex_cli::models_without_room(
+        page["noRoom"] = json!(crate::coordinators::agent_room::models_without_room(
             &page["setup"],
-            &roster
+            &roster,
+            chrono::Utc::now()
         ));
     }
 }
