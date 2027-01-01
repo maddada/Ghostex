@@ -417,7 +417,7 @@ fn site_label(origin: &str) -> String {
 /// The app the OS opens `url` with: None when no app is registered for it, `Some(None)` when one is
 /// but the OS does not name it.
 #[cfg(target_os = "macos")]
-fn registered_app_for_link(url: &str, _scheme: &str) -> Option<Option<String>> {
+pub(crate) fn registered_app_for_link(url: &str, _scheme: &str) -> Option<Option<String>> {
     crate::app::native_docs::open_externally::open_with_applications(url, true)
         .into_iter()
         .next()
@@ -425,7 +425,7 @@ fn registered_app_for_link(url: &str, _scheme: &str) -> Option<Option<String>> {
 }
 
 #[cfg(target_os = "windows")]
-fn registered_app_for_link(_url: &str, scheme: &str) -> Option<Option<String>> {
+pub(crate) fn registered_app_for_link(_url: &str, scheme: &str) -> Option<Option<String>> {
     use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_ANY, RegGetValueW};
     use windows_sys::Win32::UI::Shell::{
         ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW,
@@ -468,7 +468,7 @@ fn registered_app_for_link(_url: &str, scheme: &str) -> Option<Option<String>> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn registered_app_for_link(_url: &str, scheme: &str) -> Option<Option<String>> {
+pub(crate) fn registered_app_for_link(_url: &str, scheme: &str) -> Option<Option<String>> {
     let output = std::process::Command::new("xdg-mime")
         .args(["query", "default", &format!("x-scheme-handler/{scheme}")])
         .output();

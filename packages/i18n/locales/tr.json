@@ -13513,5 +13513,12 @@
   "{name} is connected": "{name} bağlandı",
   "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "{count} uygulama bağlı ve bu en üst sınır. Kullanmadığınız birini kaldırın, sonra buradan devam edin.",
   "Apps come in by your own address. Change that one instead.": "Uygulamalar kendi adresinizden giriyor. Onun yerine o adresi değiştirin.",
-  "Something went wrong. Try again.": "Bir şeyler ters gitti. Yeniden deneyin."
+  "Something went wrong. Try again.": "Bir şeyler ters gitti. Yeniden deneyin.",
+  "Address saved": "Adres kaydedildi",
+  "Ghostex needs this workspace's address once. Open Slack in your browser, copy the address that starts with app.slack.com/client, then press Paste address.": "Ghostex bu çalışma alanının adresine bir kez ihtiyaç duyar. Slack'i tarayıcınızda açın, app.slack.com/client ile başlayan adresi kopyalayın, ardından “Adresi yapıştır”a basın.",
+  "Links to {workspace} open in the Slack app from now on.": "{workspace} bağlantıları artık Slack uygulamasında açılır.",
+  "Open in Slack": "Slack'te aç",
+  "Open {workspace} in the Slack app": "{workspace} alanını Slack uygulamasında aç",
+  "Paste address": "Adresi yapıştır",
+  "That's not the workspace's address": "Bu, çalışma alanının adresi değil"
 }

@@ -1169,14 +1169,18 @@ impl NativeBotFeedView {
                                     // (`masked_markdown`); a link opens and copies its real address.
                                     .on_link_click({
                                         let (shown, real) = (shown.clone(), real.clone());
-                                        move |href, event, _, _| {
+                                        move |href, event, _, cx| {
                                             if event.standard_click() {
                                                 let href = crate::app::screenshot_mode::real_href(
                                                     &shown,
                                                     real.as_deref(),
                                                     href,
                                                 );
-                                                let _ = gpui_open_external_http_url(&href);
+                                                if !crate::app::slack_links::open_clicked(
+                                                    &href, None, cx,
+                                                ) {
+                                                    let _ = gpui_open_external_http_url(&href);
+                                                }
                                             }
                                         }
                                     })

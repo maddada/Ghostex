@@ -13512,5 +13512,12 @@
   "{name} is connected": "{name} est connectée",
   "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "{count} apps sont connectées, et c'est le maximum. Retirez-en une que vous n'utilisez pas, puis continuez ici.",
   "Apps come in by your own address. Change that one instead.": "Les apps entrent par votre propre adresse. Modifiez plutôt celle-ci.",
-  "Something went wrong. Try again.": "Un problème est survenu. Réessayez."
+  "Something went wrong. Try again.": "Un problème est survenu. Réessayez.",
+  "Address saved": "Adresse enregistrée",
+  "Ghostex needs this workspace's address once. Open Slack in your browser, copy the address that starts with app.slack.com/client, then press Paste address.": "Ghostex a besoin une seule fois de l'adresse de cet espace de travail. Ouvrez Slack dans votre navigateur, copiez l'adresse qui commence par app.slack.com/client, puis cliquez sur « Coller l'adresse ».",
+  "Links to {workspace} open in the Slack app from now on.": "Les liens vers {workspace} s'ouvrent désormais dans l'app Slack.",
+  "Open in Slack": "Ouvrir dans Slack",
+  "Open {workspace} in the Slack app": "Ouvrir {workspace} dans l'app Slack",
+  "Paste address": "Coller l'adresse",
+  "That's not the workspace's address": "Ce n'est pas l'adresse de l'espace de travail"
 }

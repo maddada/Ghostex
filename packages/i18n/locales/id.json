@@ -13511,5 +13511,12 @@
   "{name} is connected": "{name} terhubung",
   "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "{count} aplikasi terhubung, dan itu jumlah maksimum. Hapus satu yang tidak Anda pakai, lalu lanjutkan di sini.",
   "Apps come in by your own address. Change that one instead.": "Aplikasi masuk lewat alamat Anda sendiri. Ubah alamat itu saja.",
-  "Something went wrong. Try again.": "Ada yang salah. Coba lagi."
+  "Something went wrong. Try again.": "Ada yang salah. Coba lagi.",
+  "Address saved": "Alamat disimpan",
+  "Ghostex needs this workspace's address once. Open Slack in your browser, copy the address that starts with app.slack.com/client, then press Paste address.": "Ghostex perlu alamat ruang kerja ini satu kali. Buka Slack di browser Anda, salin alamat yang diawali app.slack.com/client, lalu tekan Tempel alamat.",
+  "Links to {workspace} open in the Slack app from now on.": "Mulai sekarang, tautan ke {workspace} dibuka di aplikasi Slack.",
+  "Open in Slack": "Buka di Slack",
+  "Open {workspace} in the Slack app": "Buka {workspace} di aplikasi Slack",
+  "Paste address": "Tempel alamat",
+  "That's not the workspace's address": "Itu bukan alamat ruang kerja"
 }
