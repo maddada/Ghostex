@@ -61,6 +61,7 @@ impl AccountsTab {
         let said = self.sign_ins_said(account, cx);
         let id = account.id();
         let busy = self.client.read(cx).off(cx);
+        let asks = said.asks;
         let sign_in = said.button.map(|(words, computer)| {
             let id = id.clone();
             settings_sized_button(
@@ -69,7 +70,11 @@ impl AccountsTab {
                 words,
                 None,
                 None,
-                SizedButtonVariant::Default,
+                if asks {
+                    SizedButtonVariant::Primary
+                } else {
+                    SizedButtonVariant::Outline
+                },
                 SizedButtonSize::Sm,
                 busy,
                 None,
@@ -116,7 +121,7 @@ impl AccountsTab {
             card: settings_section(p, "", None, None, vec![row])
                 .map(|section| section.into_any_element())
                 .unwrap_or_else(|| div().into_any_element()),
-            asks: said.asks,
+            asks,
         }
     }
 
