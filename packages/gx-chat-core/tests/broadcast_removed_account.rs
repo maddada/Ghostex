@@ -14,7 +14,8 @@ fn drawn(broadcast: bool, title: &str, detail: &str, reason: &str) -> (Value, Va
         "actions": [{"id": "useOwnLogin", "label": "Use this computer's login", "kind": "restartAgent"}],
     }));
     *state.session.queue_prompts = Some(vec![
-        json!({"id": "q1", "text": "Go on", "state": "queued", "waitReason": reason}),
+        json!({"id": "q1", "text": "Go on", "state": "queued", "waitReason": reason,
+            "createdAt": "2027-01-01T00:00:00Z", "updatedAt": "2027-01-01T00:00:00Z"}),
     ]);
     let mut document = Document::default();
     questions::document::document(&state, &ChatContext::default(), &mut document);

@@ -266,6 +266,8 @@ async fn a_threads_report_with_a_note_under_it_never_answers_a_page() {
         std::fs::write(path, format!("{before}{line}\n")).expect("transcript");
     };
     let tag = |id: &str| {
+        // Reading its status is what brings the chat's entries up to date here.
+        chat.status(id);
         let db = open_gxserver_database(&chat.state.paths).expect("db");
         crate::session_chat_resources::read_entries(&db, &chat.project_id, &chat.session_id)
             .into_iter()
