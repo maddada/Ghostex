@@ -29,6 +29,9 @@ use crate::unified_sidebar::repo::{
     folder_in_repository, merge_repo_identities, project_repo_key, repo_identity, RepoIdentity,
 };
 
+use super::computers::{
+    left_out_machines, machine_id_of, row_machine_id, urgency, LeftOutComputers,
+};
 use super::groups::{
     FoldedWorktreePlan, GroupKind, GroupPlan, PlanActionTarget, ProjectContextInput, RowRef,
 };

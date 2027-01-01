@@ -27,7 +27,7 @@
 use crate::core::Core;
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 
-use crate::sidebar_ui::SidebarUiIntent;
+use crate::sidebar_ui::{MachinePick, SidebarUiIntent};
 
 use super::inputs::{
     effective_sidebar_mode, SectionId, SidebarInputs, SidebarMode, SidebarUiState, LOCAL_MACHINE_ID,
