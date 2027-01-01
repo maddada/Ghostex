@@ -170,8 +170,15 @@ struct App {
     /// The text field, and the draft version it stands under.
     field: String,
     version: (String, i64),
-    /// What came back last and leads the field, and whether it is still on its way there.
-    came_back: Option<(String, bool)>,
+    came_back: Option<CameBack>,
+}
+
+/// What came back last and leads the field (`cameBack` in composer.ts on the phone).
+struct CameBack {
+    text: String,
+    on_its_way: bool,
+    /// The message that left the field meanwhile.
+    sent: Option<String>,
 }
 
 struct Message {
@@ -621,12 +628,17 @@ impl World {
                     self.later(delay as f64 + late, What::Timer(run, number));
                 }
             }
-            Effect::SetComposerText { content, .. } => {
+            Effect::SetComposerText { mut content, .. } => {
+                let back = self.app.as_mut().and_then(|app| app.came_back.as_mut());
+                if let Some(back) = back.filter(|back| content.starts_with(&back.text)) {
+                    let sent = back.sent.take().filter(|_| back.on_its_way);
+                    if sent.is_some_and(|sent| content == format!("{}\n{sent}", back.text)) {
+                        content = back.text.clone();
+                    }
+                    back.on_its_way = false;
+                }
                 self.note_boxed(&content);
                 if let Some(app) = &mut self.app {
-                    if let Some((text, on_its_way)) = &mut app.came_back {
-                        *on_its_way &= !content.starts_with(text.as_str());
-                    }
                     app.field = content;
                     app.version.1 += 1;
                 }
@@ -756,7 +768,12 @@ impl World {
                 let Some(app) = &mut self.app else { return };
                 // `failed` in apps/mobile/app/src/chat/rust/composer.ts.
                 let (mut back, mut current) = (text.clone(), app.field.clone());
-                if let Some((before, on_its_way)) = &app.came_back {
+                if let Some(CameBack {
+                    text: before,
+                    on_its_way,
+                    ..
+                }) = &app.came_back
+                {
                     let behind = current.strip_prefix(&format!("{before}\n"));
                     let behind = behind.or((current == *before).then_some(""));
                     if *on_its_way || behind.is_some() && *before != text {
@@ -764,7 +781,11 @@ impl World {
                         current = behind.map_or(current.clone(), str::to_string);
                     }
                 }
-                app.came_back = Some((back.clone(), true));
+                app.came_back = Some(CameBack {
+                    text: back.clone(),
+                    on_its_way: true,
+                    sent: None,
+                });
                 self.answer_app(action(
                     json!({ "type": "restoreSubmission", "text": back, "current": current }),
                 ));
@@ -950,6 +971,9 @@ impl World {
         }
         message.unsend = unsend;
         message.sent_at = now;
+        if let Some(back) = app.came_back.as_mut().filter(|back| back.on_its_way) {
+            back.sent = Some(message.text.clone());
+        }
         app.field.clear();
         app.version = (format!("next-{number}"), 1);
         let line = format!(

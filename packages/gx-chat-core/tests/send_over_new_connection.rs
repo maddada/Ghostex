@@ -40,10 +40,17 @@ struct Phone {
 
 impl Phone {
     fn new(send_wait_ms: Option<f64>) -> Self {
+        let mut phone = Self::untold(send_wait_ms);
+        phone.tell();
+        phone
+    }
+
+    /// The chat was just opened and knows nothing of its computer yet.
+    fn untold(send_wait_ms: Option<f64>) -> Self {
         let mut core = ChatCore::new();
         core.state_mut().session.agent = Some("claude".into());
         core.state_mut().core.controller_started = true;
-        let mut phone = Self {
+        Self {
             core,
             now_ms: 1_798_700_400_000.0,
             turn: 0,
@@ -61,9 +68,7 @@ impl Phone {
             held: Vec::new(),
             holder_away: false,
             record: None,
-        };
-        phone.tell();
-        phone
+        }
     }
 
     fn context(&mut self) -> ChatContext {
@@ -1939,6 +1944,38 @@ fn kept_messages_go_in_the_order_they_were_sent_ahead_of_a_new_one() {
     assert_eq!(phone.ids(Send), ["id-0", "id-1", "id-2"]);
 }
 
+/// The first of two gets no answer although the computer counts as there: the second stays behind
+/// it, also while another computer is asked to hold the first.
+#[test]
+fn a_kept_message_does_not_go_past_one_that_failed_again() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.send("message 0", "id-0");
+    phone.refused(Hold, "noHoldComputer");
+    phone.wait(1_000.0);
+    phone.send("message 1", "id-1");
+    phone.offline(false);
+    for _ in 0..90 {
+        phone.lose_all();
+        phone.wait(1_000.0);
+    }
+    let tried = phone.ids(Send);
+    assert!(tried.len() > 1 && tried.iter().all(|id| *id == "id-0"));
+    for _ in 0..90 {
+        match phone.out.first().map(|(_, method, _)| method.clone()) {
+            None => phone.wait(1_000.0),
+            Some(Hold) => phone.refused(Hold, "noHoldComputer"),
+            Some(method) => phone.ok(method),
+        }
+    }
+    assert_eq!(phone.ids(Send).last(), Some(&"id-1"));
+    assert_eq!(
+        phone.ids(Send).iter().filter(|id| **id == "id-1").count(),
+        1
+    );
+    assert!(phone.kept().is_empty() && phone.not_sent().is_empty());
+}
+
 /// The computer is gone again for a moment, long after one is kept: a new message does not pass it.
 #[test]
 fn a_new_message_does_not_go_ahead_of_a_kept_one() {
@@ -2573,25 +2610,31 @@ fn a_kept_message_waits_for_the_list_of_another_computer() {
     there(&mut again);
     assert_eq!(again.ids(Send), ["id-2"], "nothing is held");
 
-    let mut again = phone.reopened(true);
-    again.held =
-        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    let beside_a_holder = |away: bool| {
+        let (key, record) = phone.record.clone().expect("the device keeps it");
+        let mut again = Phone::untold(None);
+        again.now_ms = phone.now_ms + 5_000.0;
+        again.computer.keeps_sends = true;
+        again.holder_away = away;
+        again.held = vec![
+            json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" }),
+        ];
+        again.offline(true);
+        again.drive(Event::StorageLoaded {
+            key,
+            value: Some(record),
+        });
+        again
+    };
+    let mut again = beside_a_holder(false);
     there(&mut again);
     assert_eq!(again.called(Send), 0);
     again.held.clear();
     again.wait(6_000.0);
     assert_eq!(again.ids(Send), ["id-2"]);
 
-    let (key, record) = phone.record.clone().expect("the device keeps it");
-    let mut again = Phone::new(None);
-    again.now_ms = phone.now_ms + 5_000.0;
-    again.computer.keeps_sends = true;
-    again.holder_away = true;
+    let mut again = beside_a_holder(true);
     there(&mut again);
-    again.drive(Event::StorageLoaded {
-        key,
-        value: Some(record),
-    });
     again.wait(20_000.0);
     assert_eq!(again.called(Send), 0);
     again.wait(20_000.0);

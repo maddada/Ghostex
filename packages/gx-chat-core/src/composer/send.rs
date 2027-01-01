@@ -672,8 +672,9 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         return stop_head(state, context);
     }
     // Behind the messages still held for the computer, also once it is back: they go first. So do
-    // the ones this device keeps.
+    // the ones this device keeps, and one that failed again just now and is about to be kept.
     let waits_its_turn = crate::session::computer::keeps_earlier(state)
+        || crate::session::computer::hands_over_earlier(state, submission.sent_at_ms)
         || crate::session::computer::held_ahead(state, context)
             && state
                 .composer

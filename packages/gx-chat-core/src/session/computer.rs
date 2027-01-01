@@ -749,6 +749,12 @@ pub(crate) fn holding(state: &ChatState) -> impl Iterator<Item = &UnsentSend> {
         .map(|hold| &hold.unsent)
 }
 
+/// Whether a message sent before `sent_at_ms` waits for the answer whether another computer holds
+/// it, and is kept here otherwise. Nothing goes past it meanwhile.
+pub(crate) fn hands_over_earlier(state: &ChatState, sent_at_ms: i64) -> bool {
+    holding(state).any(|unsent| unsent.waits && unsent.echo.sent_at_ms <= sent_at_ms)
+}
+
 /// The computer itself has the message after all: nothing needs to hold it for it any more.
 pub(crate) fn arrived(state: &mut ChatState, send_request_id: &str) -> Vec<Effect> {
     unwanted(state, Some(send_request_id));
