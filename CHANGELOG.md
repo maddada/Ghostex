@@ -4,6 +4,7 @@
 
 - **A chat tells you when its folder can't be reached,** for example because its drive isn't connected. Ghostex names the folder, keeps your message and sends it once the folder is back.
 - **Flow shows your projects in the sidebar's order,** also when they come from several computers.
+- **The sidebar goes along with you in Flow.** Go to another chat or project by a swipe, a scroll, a key or a click, and the list glides to it at the same pace when it is out of sight.
 - **Calmer looks:** the shape behind an icon in the Spaces row is a square, and the choices of a question have no background until you point at them.
 - **Power User Flags** is now also the name of the fold in **Settings > Terminal**.
 - **Keep a suggestion for later.** The pause button on a suggestion in the Inbox, **Queue & Pause**, puts it at the end of the chat's queue, where it waits until you send it. **Handle it** still queues it to go out by itself, behind what already waits. On the computer and the phone.

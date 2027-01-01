@@ -468,6 +468,7 @@ impl GhostexGpuiApp {
                                 .track_scroll(&self.native_sidebar.scroll)
                                 .on_scroll(cx.listener(|app, _, _, cx| {
                                     app.native_sidebar.scroll_animation = None;
+                                    app.native_sidebar.stop_going_along();
                                     app.native_sidebar.opened.scrolled_by_hand();
                                     app.native_sidebar_scroll_wheel_moved(cx);
                                 }))
