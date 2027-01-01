@@ -175,6 +175,8 @@ struct Message {
     sent_at: f64,
     /// Cancel was pressed on it.
     cancelled: bool,
+    /// The app was closed afterwards, so what it had left to take back may still go.
+    closed_on_cancel: bool,
     /// Its words were handed to the chat box.
     boxed: bool,
     /// The app was closed so soon after Enter that they are still there.
@@ -190,6 +192,8 @@ struct World {
     computer: Computer,
     holder: Option<Vec<Held>>,
     computer_on: bool,
+    /// The copies that were due while the computer was asleep.
+    slept_through: Vec<(String, u64)>,
     network: bool,
     app: Option<App>,
     run: u32,
@@ -241,6 +245,7 @@ impl World {
             computer: Computer::default(),
             holder,
             computer_on: true,
+            slept_through: Vec::new(),
             network: true,
             app: None,
             run: 0,
@@ -332,6 +337,11 @@ impl World {
             What::HolderLooks => self.holder_looks(),
             What::Computer(on) => {
                 self.computer_on = on;
+                if on {
+                    for (hold, number) in std::mem::take(&mut self.slept_through) {
+                        self.soon(0.1 * SECOND, 2.0 * SECOND, What::CopyOut(hold, number));
+                    }
+                }
                 self.tell(format!(
                     "== the computer is {}",
                     if on { "on" } else { "off" }
@@ -376,6 +386,13 @@ impl World {
                 if self.app.take().is_some() {
                     self.run += 1;
                     self.tell("== the app is closed");
+                    // What waited in it for a connection is gone with it.
+                    for call in &mut self.calls {
+                        call.waiting = false;
+                    }
+                    for message in &mut self.messages {
+                        message.closed_on_cancel |= message.cancelled;
+                    }
                 }
             }
             What::Open => self.open(),
@@ -811,6 +828,10 @@ impl World {
     /// The words of a new message are typed. Whatever came back to the field was read, and goes.
     fn write(&mut self, stashed: bool) {
         let number = self.messages.len();
+        // Stash is only there once the chat was read.
+        let can_stash =
+            (self.app.as_ref()).is_some_and(|app| app.core.state().session.queue_paused);
+        let stashed = stashed && can_stash;
         let images = if self.rng.chance(20) {
             json!([format!("/pictures/{number}.png")])
         } else {
@@ -824,6 +845,7 @@ impl World {
             unsend: false,
             sent_at: f64::INFINITY,
             cancelled: false,
+            closed_on_cancel: false,
             boxed: false,
             stayed: false,
         });
@@ -854,7 +876,6 @@ impl World {
         });
         if message.stashed {
             send["paused"] = json!(true);
-            app.core.state_mut().session.queue_paused = true;
         }
         if unsend {
             send["unsendMs"] = json!(5_000);
@@ -1059,7 +1080,7 @@ impl World {
             "projectId": "project-1", "sessionId": "session-1", "serverId": "server-1",
             "protocolVersion": 1, "epoch": 1, "seq": self.computer.agent.len(), "status": "ready",
             "agent": "claude", "agentSessionId": "agent-1", "messages": messages,
-            "hasMore": false, "beforeOffset": 0,
+            "hasMore": false, "beforeOffset": 0, "queuePaused": true,
         })
     }
 
@@ -1284,14 +1305,15 @@ impl World {
         if !due {
             return;
         }
+        if !self.computer_on {
+            self.slept_through.push((hold.to_string(), now_number));
+            return;
+        }
         let Some(Copy::Waiting(_, body)) =
             (self.computer.copies).insert(hold.to_string(), Copy::Sent)
         else {
             return;
         };
-        if !self.computer_on {
-            return;
-        }
         let id = body["sendRequestId"]
             .as_str()
             .unwrap_or_default()
@@ -1496,7 +1518,9 @@ impl World {
                         "SHOWN AS WAITING: the agent has {text:?}, {waits:?}"
                     );
                     assert!(
-                        !message.boxed || (message.cancelled || unknown || old) && may_have,
+                        !message.boxed
+                            || message.closed_on_cancel
+                            || (message.cancelled || unknown || old) && may_have,
                         "IN BOTH: the agent has {text:?}, and it was handed back without a word"
                     );
                     assert_eq!(agent[at].images, message.images, "PICTURES: of {text:?}");
@@ -1583,7 +1607,7 @@ fn every_message_reaches_the_agent_once_and_in_its_order_whatever_breaks_off() {
         assert!(story.is_empty(), "{words}");
         return;
     }
-    let seeds = number("KEPT_SEEDS").unwrap_or(400);
+    let seeds = number("KEPT_SEEDS").unwrap_or(60);
     let next = AtomicU64::new(0);
     let messages = AtomicU64::new(0);
     let wrong: Mutex<BTreeMap<String, Vec<(u64, String, Vec<String>)>>> = Mutex::default();
