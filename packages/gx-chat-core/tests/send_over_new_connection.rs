@@ -510,11 +510,11 @@ fn two_messages_without_a_connection_are_two_rows_and_a_retry_keeps_their_order(
     phone.send("second", "id-2");
     phone.offline(true);
     phone.wait(ALONE_MS);
-    assert_eq!(phone.ids(Hold), ["id-1", "id-2"]);
+    // One after the other: two calls at once can change places on their way.
+    assert_eq!(phone.ids(Hold), ["id-1"]);
     phone.out.retain(|(_, method, _)| *method == Hold);
-    // Whichever is answered first.
-    phone.out.reverse();
     phone.refused(Hold, "noHoldComputer");
+    assert_eq!(phone.ids(Hold), ["id-1", "id-2"]);
     phone.refused(Hold, "noHoldComputer");
     assert_eq!(phone.not_sent(), ["hello", "second"]);
     assert!(phone.boxed.is_empty());
@@ -2379,6 +2379,45 @@ fn a_message_kept_for_a_while_is_not_handed_to_another_computer() {
     phone.lose_all();
     assert_eq!(phone.called(Hold), 1);
     assert_eq!(phone.kept(), ["hello"]);
+}
+
+/// Another computer holds the first message, and nobody could be asked about the second before the
+/// connection was back: the other computer sends the first now, and the second goes after it.
+#[test]
+fn a_message_goes_after_the_ones_another_computer_holds() {
+    let first =
+        || vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    let behind = || {
+        let mut phone = Phone::keeping();
+        phone.away_for_long();
+        phone.send("hello", "id-1");
+        phone.held = first();
+        phone.answer(
+            Hold,
+            RpcOutcome::Ok {
+                result: json!({ "held": first()[0] }),
+            },
+        );
+        phone.send("second", "id-2");
+        assert_eq!(phone.ids(Hold), ["id-1", "id-2"]);
+        phone.offline(false);
+        phone.lost(Hold);
+        assert_eq!(phone.kept(), ["hello", "second"]);
+        phone
+    };
+    let mut phone = behind();
+    phone.wait(20_000.0);
+    assert_eq!(phone.called(Send), 0);
+    phone.held.clear();
+    phone.wait(5_000.0);
+    assert_eq!(phone.ids(Send), ["id-2"]);
+    // The other computer is out of reach itself, and may be for hours.
+    let mut phone = behind();
+    phone.holder_away = true;
+    for _ in 0..7 {
+        phone.wait(5_000.0);
+    }
+    assert_eq!(phone.ids(Send), ["id-2"]);
 }
 
 /// The app was suspended for more than a day with the call out. The computer may have taken it then

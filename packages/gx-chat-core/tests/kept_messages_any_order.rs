@@ -698,7 +698,8 @@ impl World {
             if entry["submitted"] != true {
                 app.field = entry["text"].as_str().unwrap_or_default().to_string();
                 for message in &mut self.messages {
-                    message.stayed |= app.field == message.text && message.sent_at.is_finite();
+                    let sent = message.sent_at.is_finite() && !message.boxed;
+                    message.stayed |= sent && app.field == message.text;
                 }
             }
             let id = entry["version"]["draftId"].as_str().unwrap_or_default();
@@ -845,8 +846,10 @@ impl World {
     fn write(&mut self, stashed: bool) {
         let number = self.messages.len();
         // Stash is only there once the chat was read.
-        let can_stash =
-            (self.app.as_ref()).is_some_and(|app| app.core.state().session.queue_paused);
+        let can_stash = (self.app.as_ref()).is_some_and(|app| {
+            let queue = ghostex_gx_chat_core::composer::document::queue(app.core.state());
+            queue.capabilities.can_stash
+        });
         let stashed = stashed && can_stash;
         let images = if self.rng.chance(20) {
             json!([format!("/pictures/{number}.png")])
@@ -1100,7 +1103,7 @@ impl World {
             "projectId": "project-1", "sessionId": "session-1", "serverId": "server-1",
             "protocolVersion": 1, "epoch": 1, "seq": self.computer.agent.len(), "status": "ready",
             "agent": "claude", "agentSessionId": "agent-1", "messages": messages,
-            "hasMore": false, "beforeOffset": 0, "queuePaused": true,
+            "hasMore": false, "beforeOffset": 0, "queuePaused": true, "queue": [],
         })
     }
 
@@ -1540,6 +1543,8 @@ impl World {
                     assert!(
                         !message.boxed
                             || message.closed_on_cancel
+                            // Another computer's word on its own hold is not one on the message.
+                            || message.cancelled && self.holder.is_some()
                             || (message.cancelled || unknown || old) && may_have,
                         "IN BOTH: the agent has {text:?}, and it was handed back without a word"
                     );

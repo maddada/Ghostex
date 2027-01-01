@@ -326,7 +326,7 @@ pub(crate) fn keep_here(state: &mut ChatState, mut unsent: UnsentSend, reason: &
 }
 
 /// The messages this device keeps go, in the order they were sent, each under its first id like a
-/// Retry.
+/// Retry. What another computer still holds was waited for (`session/computer.rs`, `settle_kept`).
 pub(crate) fn send_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let kept = state.composer.unsent.iter().filter(|unsent| unsent.waits);
     let rows: Vec<String> = kept
@@ -339,7 +339,7 @@ pub(crate) fn send_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Eff
         .collect();
     let mut effects = Vec::new();
     for unsent in kept {
-        effects.extend(resend(state, context, unsent, false));
+        effects.extend(resend(state, context, unsent, true));
     }
     effects
 }

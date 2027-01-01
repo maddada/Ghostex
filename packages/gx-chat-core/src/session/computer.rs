@@ -37,6 +37,9 @@ const KEPT_FOR_MS: i64 = (24 * 60 - 5) * 60 * 1000;
 /// How long after it was sent another computer may still be asked to hold a message: it counts a
 /// whole day of its own from then, and the chat's computer forgets an id after one.
 const HANDED_ON_FOR_MS: i64 = 5 * 60 * 1000;
+/// How long the kept messages let the ones go first that another computer holds, from the last of
+/// those that went: it looks every 15 s (server/src/connected_computers/held_sends.rs).
+const BEHIND_HELD_MS: f64 = 30_000.0;
 const TIMER_HELD_POLL: &str = "a:computer-held-poll";
 const TIMER_CHECK: &str = "a:computer-check";
 const TIMER_RETRY: &str = "a:computer-retry";
@@ -180,6 +183,8 @@ pub struct ComputerState {
     there_while_out: bool,
     /// The kept messages wait until then for a sign of the computer ([`settle_kept`]).
     try_kept_at_ms: f64,
+    /// Since when the computer is there and no message held by another one went ([`watch_held`]).
+    held_still_since_ms: Option<f64>,
     local_counter: u64,
 }
 
@@ -530,9 +535,29 @@ pub(crate) fn kept_go_first(state: &mut ChatState, context: &ChatContext) -> Vec
     settle_kept(state, context)
 }
 
+/// The computer is there, and another one still holds messages for it: those go first, one by one.
+fn watch_held(state: &mut ChatState, context: &ChatContext) {
+    let waits = holds_earlier(state) && !holds_sends(state) && takes_an_id_once(state);
+    let computer = &mut state.session.computer;
+    if waits {
+        computer.held_still_since_ms.get_or_insert(context.now_ms);
+    } else if computer.held_still_since_ms.take().is_some() {
+        // The last one went, or the computer is away again.
+        computer.try_kept_at_ms = 0.0;
+    }
+}
+
+/// Until when messages sent from here wait for the ones another computer holds, if they do. That
+/// one may be out of reach itself, so only for a while ([`BEHIND_HELD_MS`]).
+fn held_go_first(state: &ChatState, context: &ChatContext) -> Option<f64> {
+    let since = state.session.computer.held_still_since_ms?;
+    Some(since + BEHIND_HELD_MS).filter(|until| context.now_ms < *until)
+}
+
 /// The messages this device keeps: they go once the computer can be reached, and after a day they
 /// are the chat box's again.
 fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    watch_held(state, context);
     let Some(computer) = remote(state).filter(|_| keeps_earlier(state)) else {
         return Vec::new();
     };
@@ -561,7 +586,8 @@ fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     for id in &over {
         effects.extend(cancel_kept(state, context, id).unwrap_or_default());
     }
-    if there && context.now_ms >= state.session.computer.try_kept_at_ms {
+    let behind = held_go_first(state, context);
+    if there && behind.is_none() && context.now_ms >= state.session.computer.try_kept_at_ms {
         state.session.computer.try_kept_at_ms = context.now_ms + KEPT_TRY_MS;
         effects.extend(crate::composer::delivery::send_kept(state, context));
     }
@@ -570,7 +596,8 @@ fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         .map(|unsent| (unsent.echo.sent_at_ms + KEPT_FOR_MS) as f64)
         .fold(f64::INFINITY, f64::min);
     if there && next.is_finite() {
-        next = next.min(state.session.computer.try_kept_at_ms);
+        let at = state.session.computer.try_kept_at_ms;
+        next = next.min(behind.map_or(at, |until| at.max(until)));
     }
     let timers = &mut state.core.timers;
     if next.is_finite() {
@@ -629,29 +656,34 @@ pub(crate) fn hold(
 /// they came, and two calls at once can change places on their way.
 fn ask_to_hold(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let mut effects = Vec::new();
-    while let Some(next) = state.session.computer.holds.first() {
+    loop {
+        let computer = &mut state.session.computer;
+        let held = &computer.held;
+        let row = |hold: &Hold| held.iter().position(|held| held.id == hold.local_id);
+        // One taken back before it left is not asked for, and one taken back after that holds up
+        // nobody.
+        (computer.holds).retain(|hold| hold.request.is_some() || row(hold).is_some());
+        let mut wanted = computer.holds.iter().enumerate();
+        let Some((at, row)) = wanted.find_map(|(at, hold)| Some((at, row(hold)?))) else {
+            break;
+        };
+        let next = &computer.holds[at];
         if next.request.is_some() {
             break;
         }
         let waits = next.unsent.waits;
-        let held = &state.session.computer.held;
-        // Taken back before it left.
-        let Some(row) = held.iter().position(|held| held.id == next.local_id) else {
-            state.session.computer.holds.remove(0);
-            continue;
-        };
         // Behind one that is kept here since.
         if waits && keeps_earlier(state) {
             let computer = &mut state.session.computer;
             computer.held.remove(row);
-            let unsent = computer.holds.remove(0).unsent;
+            let unsent = computer.holds.remove(at).unsent;
             changed_rows(state);
             effects.extend(keep_here(state, context, unsent));
             continue;
         }
         let mut params = computer_params(state);
         let request_id = state.core.allocate_request_id();
-        let next = &mut state.session.computer.holds[0];
+        let next = &mut state.session.computer.holds[at];
         next.request = Some(request_id);
         params["text"] = json!(next.unsent.text);
         if !next.unsent.image_paths.is_empty() {
@@ -1039,7 +1071,15 @@ fn settle_call(
             arm_poll(state, context);
             return Vec::new();
         };
-        return adopt_list(state, result, context);
+        let before = state.session.computer.held.len();
+        let mut effects = adopt_list(state, result, context);
+        let computer = &mut state.session.computer;
+        if computer.held.len() < before {
+            let since = &mut computer.held_still_since_ms;
+            *since = since.map(|_| context.now_ms);
+        }
+        effects.extend(settle_kept(state, context));
+        return effects;
     }
     if let Some(at) = (computer.cancels.iter()).position(|cancel| cancel.request == request_id) {
         let cancel = computer.cancels.remove(at);
@@ -1139,8 +1179,10 @@ fn settle_hold(
             computer.held.remove(index);
             state.core.claim_refusal();
             changed_rows(state);
+            watch_held(state, context);
+            let waits = hold.unsent.waits && held_go_first(state, context).is_some();
             // Nothing holds it, and the computer is there: it goes itself, once.
-            if !holds_sends(state) && !hold.past_held {
+            if !holds_sends(state) && !hold.past_held && !waits {
                 if unanswered(code.as_deref()) {
                     let id = hold.unsent.send_request_id.as_deref();
                     doubt_hold(state, context, id, false);
@@ -1161,7 +1203,7 @@ fn settle_hold(
                 doubt_hold(state, context, id, false);
             }
             let mut unsent = hold.unsent;
-            if unheld && unsent.waits {
+            if waits || unheld && unsent.waits {
                 return keep_here(state, context, unsent);
             }
             unsent.waits = false;
