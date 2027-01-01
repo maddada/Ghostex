@@ -1302,6 +1302,15 @@ const cases: Record<string, Case> = {
       waits: 9000,
     }
   ),
+  '9w': tapWhileAhead(
+    '200 kbit/s and 300 ms: a tap right behind the first messages that try the line',
+    'asks',
+    4500,
+    slowerWay,
+    {
+      waits: 9000,
+    }
+  ),
   '9d': tapWhileAhead('400 kbit/s and 300 ms: three tabs and somebody who keeps writing', 'nothing', 7500, slowWay, {
     threeTabs: true,
     writes: true,
