@@ -501,9 +501,7 @@ pub(crate) fn keeps_here(state: &ChatState) -> bool {
 }
 
 pub(crate) fn keeps(state: &ChatState, unsent: &UnsentSend) -> bool {
-    keeps_here(state)
-        && unsent.send_request_id.is_some()
-        && is_its_computer(state, unsent.pairing.as_deref())
+    keeps_here(state) && unsent.send_request_id.is_some()
 }
 
 /// The pairing a message written now is for.
@@ -529,22 +527,34 @@ fn wrote_for(computer: &SessionComputer, written_for: Option<&str>) -> bool {
     }
 }
 
-/// A message written for the computer this entry was paired with before goes nowhere by itself.
+/// The computer is there under another pairing than the one a kept message was written under: the
+/// message stays as "Not sent". Until then it waits, since the host may go back to the pairing
+/// before, when a try at another address of the same computer finds nothing there.
 fn leave_to_person(state: &mut ChatState) {
+    let reason = crate::composer::delivery_words::set_up_again(&name(state));
     let computer = state.session.computer.computer.as_ref();
-    let Some(computer) = computer.filter(|computer| computer.remote) else {
+    let Some(computer) = computer.filter(|computer| computer.remote && is_there(computer)) else {
         return;
     };
     let mut left = false;
     for unsent in &mut state.composer.unsent {
         if unsent.waits && !wrote_for(computer, unsent.pairing.as_deref()) {
             unsent.waits = false;
+            if let Some(row) = unsent.echo.startup_delivery.as_mut() {
+                row.error_message = Some(format!("Not sent. {reason}"));
+            }
             left = true;
         }
     }
     if left {
         changed_rows(state);
     }
+}
+
+/// Whether a kept message could go now. Until the host knows that the computer takes an id once,
+/// nothing goes by itself.
+fn is_there(computer: &SessionComputer) -> bool {
+    !computer.offline && computer.send_wait_ms.is_some()
 }
 
 /// Whether this device keeps messages for the computer.
@@ -653,8 +663,7 @@ fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let Some(computer) = remote(state).filter(|_| keeps_earlier(state)) else {
         return Vec::new();
     };
-    // Until the host knows that the computer takes an id once, nothing goes by itself.
-    let there = !computer.offline && computer.send_wait_ms.is_some();
+    let there = is_there(computer);
     if !computer.keeps_sends {
         // It is too old for that: the person decides, by the row's Retry.
         for unsent in &mut state.composer.unsent {
@@ -709,7 +718,7 @@ pub(crate) fn hold(
 ) -> Vec<Effect> {
     unsent.waits = keeps(state, &unsent);
     if !is_its_computer(state, unsent.pairing.as_deref()) {
-        return not_sent(state, unsent);
+        return stay(state, context, unsent);
     }
     let computer = &mut state.session.computer;
     // Taken back once under this id and sent again: from here on it is wanted.
@@ -749,9 +758,13 @@ pub(crate) fn hold(
     ask_to_hold(state, context)
 }
 
-/// The message stays in the chat as "Not sent", with its Retry.
-fn not_sent(state: &mut ChatState, unsent: UnsentSend) -> Vec<Effect> {
-    let reason = crate::composer::delivery_words::cant_reach(&name(state));
+/// A message that was written under another pairing goes nowhere: this device keeps it, or it is
+/// "Not sent" in the chat.
+fn stay(state: &mut ChatState, context: &ChatContext, unsent: UnsentSend) -> Vec<Effect> {
+    if unsent.waits {
+        return keep_here(state, context, unsent);
+    }
+    let reason = crate::composer::delivery_words::set_up_again(&name(state));
     crate::composer::delivery::keep_away(state, unsent, &reason);
     Vec::new()
 }
@@ -781,7 +794,7 @@ fn ask_to_hold(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             computer.held.remove(row);
             let unsent = computer.holds.remove(at).unsent;
             changed_rows(state);
-            effects.extend(not_sent(state, unsent));
+            effects.extend(stay(state, context, unsent));
             continue;
         }
         // Behind one that is kept here since.
@@ -1589,7 +1602,9 @@ fn arm_poll(state: &mut ChatState, context: &ChatContext) {
     let next = unsure
         .map(|hold| hold.look_at_ms)
         .fold(f64::INFINITY, f64::min);
-    let waited_for = computer.held_still_since_ms.is_some() && !computer.list_read;
+    // Also when the first list was dropped as an older one: there may be more on it.
+    let waited_for =
+        !computer.list_read && (computer.held_still_since_ms.is_some() || computer.lists_over > 0);
     let wait = if computer.held.is_empty() && !waited_for {
         (next - context.now_ms).max(HELD_POLL_MS)
     } else {

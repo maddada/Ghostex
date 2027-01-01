@@ -186,6 +186,8 @@ pub struct ClearThen {
     pub image_paths: Vec<String>,
     pub version: Option<DraftVersion>,
     pub interrupt: bool,
+    /// The pairing it was written for (`session/computer.rs`, `is_its_computer`).
+    pub pairing: Option<String>,
 }
 
 /// How many taken send ids a core remembers. A host waits on a handful at most.

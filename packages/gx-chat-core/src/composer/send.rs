@@ -328,10 +328,7 @@ pub fn begin_with_pause(
         .then(|| crate::composer::attaching::claim(state, context, text, caret))
         .flatten();
     // One that waited out its Unsend was written at its Enter.
-    let pairing = match &state.composer.unsend.leaving {
-        Some(leaving) => leaving.pairing.clone(),
-        None => crate::session::computer::pairing(state),
-    };
+    let pairing = written_under(state);
     let unsend = crate::composer::unsend::take_ticket(state);
     let mut phases = vec![SendPhase::WriteDraft, SendPhase::FlushDraft];
     // Already saved while it waited: pushing it again would put it over what was typed since.
@@ -406,6 +403,14 @@ pub fn begin_with_pause(
         ));
     }
     effects
+}
+
+/// The pairing the message being sent now was written under.
+pub(super) fn written_under(state: &ChatState) -> Option<String> {
+    match &state.composer.unsend.leaving {
+        Some(leaving) => leaving.pairing.clone(),
+        None => crate::session::computer::pairing(state),
+    }
 }
 
 /// Whether an interrupt and send stops a turn: only a plain send to a working agent does. An idle
@@ -708,6 +713,13 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     if holds_head(state, phase) && (away || waits_its_turn || !goes || too_old(state, context)) {
         return hold_head(state, context);
     }
+    let leaves = matches!(
+        phase,
+        SendPhase::PushDraft | SendPhase::SendCompact | SendPhase::SendText | SendPhase::QueueText
+    );
+    if leaves && !goes {
+        return leave_head(state, context);
+    }
     if matches!(
         phase,
         SendPhase::PushDraft | SendPhase::SendText | SendPhase::QueueText
@@ -960,6 +972,33 @@ fn hold_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let mut effects = crate::session::computer::hold(state, context, unsent, submission.past_held);
     effects.extend(finish(state));
     effects.extend(start_next(state, context));
+    state.core.publish_after(&effects);
+    effects
+}
+
+/// The head was written under another pairing of its computer's entry, and nothing can hold it (a
+/// compact, a Side chat's question, pictures alone): it goes no further. Pictures stay in the chat
+/// as "Not sent", and words are the chat box's again.
+fn leave_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let reason =
+        crate::composer::delivery_words::set_up_again(&crate::session::computer::name(state));
+    let pictures = |submission: &mut Submission| {
+        matches!(
+            submission.mode,
+            SubmissionMode::Send | SubmissionMode::Queue
+        ) && !submission.handoff
+            && submission.typed_text().trim().is_empty()
+            && !submission.image_paths.is_empty()
+    };
+    let mut effects = Vec::new();
+    if let Some(submission) = state.composer.submitting.take_if(pictures) {
+        effects.extend(keep_as_row(state, context, submission, &reason));
+        effects.extend(start_next(state, context));
+    } else {
+        remember_failed_send(state, None);
+        undo_optimistic(state);
+        effects.extend(fail(state, context, &reason, None));
+    }
     state.core.publish_after(&effects);
     effects
 }

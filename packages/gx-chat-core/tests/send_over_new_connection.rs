@@ -3129,6 +3129,8 @@ fn a_kept_message_goes_only_under_its_own_pairing() {
             again.knows_nothing();
             assert_eq!((again.called(Send), again.called(Hold)), (0, 0));
             assert_eq!(again.not_sent(), ["hello"]);
+            let says = again.rows()[0].1["errorMessage"].to_string();
+            assert!(says.contains("Windows PC was set up again"), "{says}");
             // Closed once more, it still doesn't go.
             let mut later = again.reopened_under("pairing-2", told_first);
             later.wait(60_000.0);
@@ -3225,4 +3227,76 @@ fn a_retry_takes_nothing_along_that_was_written_under_another_pairing() {
     phone.press("retryQueue", "second");
     assert_eq!(phone.ids(Send), ["id-2"]);
     assert_eq!(phone.not_sent(), ["hello"]);
+}
+
+/// The phone tries another address for the same computer, finds nothing there and goes back to the
+/// one before, with its pairing: what waits goes on waiting, and goes.
+#[test]
+fn what_waits_survives_a_try_at_another_address() {
+    let [mut phone, _] = on_the_record();
+    phone.paired_anew();
+    phone.wait(20_000.0);
+    assert_eq!(phone.kept(), ["hello"]);
+    // Written during the try: for that pairing, behind the first one.
+    phone.send("second", "id-2");
+    phone.wait(20_000.0);
+    assert_eq!(phone.kept(), ["hello", "second"]);
+    phone.computer.pairing = Some("pairing-1".into());
+    phone.tell();
+    phone.wait(20_000.0);
+    assert_eq!(phone.called(Send), 0);
+    phone.offline(false);
+    phone.wait(60_000.0);
+    assert_eq!(phone.ids(Send), ["id-1"]);
+    assert_eq!(phone.not_sent(), ["second"]);
+}
+
+/// What nothing can hold goes no further either: its words are the chat box's again.
+#[test]
+fn a_compact_or_a_side_question_does_not_go_on_under_another_pairing() {
+    for action in [
+        json!({ "type": "compact", "text": "hello", "sendRequestId": "id-1" }),
+        json!({ "type": "send", "text": "/btw hello", "sendRequestId": "id-1" }),
+    ] {
+        let mut phone = Phone::keeping();
+        phone.act(action);
+        assert_eq!(phone.out.len(), 1, "{:?}", phone.calls);
+        let (_, method, _) = phone.out[0].clone();
+        phone.lost(method);
+        let before = phone.calls.len();
+        phone.paired_anew();
+        for _ in 0..20 {
+            phone.wait(5_000.0);
+        }
+        assert_eq!(phone.calls.len(), before, "{:?}", phone.calls);
+        assert_eq!(phone.boxed.len(), 1);
+        assert!(phone.boxed[0].contains("hello"), "{:?}", phone.boxed);
+    }
+}
+
+/// The first list is still out when a hold is answered and its message is taken back at once. What
+/// else is held for the chat shows all the same.
+#[test]
+fn a_dropped_first_list_is_asked_for_again() {
+    let mut phone = Phone::untold(Some(WITH_HOLDER_MS));
+    phone.list_hangs = true;
+    phone.tell();
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    let held = json!({ "id": "held-1", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let result = json!({ "held": held });
+    phone.answer(Hold, RpcOutcome::Ok { result });
+    phone.press("removeQueue", "hello");
+    while !phone.out.is_empty() {
+        let (_, method, _) = phone.out[0].clone();
+        let result = json!({ "cancelled": true, "waiting": false, "sent": false });
+        phone.answer(method, RpcOutcome::Ok { result });
+    }
+    let earlier = json!({ "id": "held-0", "text": "second", "heldAtMs": 0 });
+    phone.late_lists(&[earlier.clone()]);
+    phone.list_hangs = false;
+    phone.held = vec![earlier];
+    phone.wait(6_000.0);
+    assert_eq!(phone.kept(), ["second"]);
 }
