@@ -13576,7 +13576,6 @@
   "signed in": "sudah masuk",
   "Next page": "Halaman berikutnya",
   "Previous page": "Halaman sebelumnya",
-  "Add another model": "Tambah model lain",
   "Add model": "Tambah model",
   "Go on with the next model": "Lanjut dengan model berikutnya",
   "The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large.": "Agen, model, dan effort yang dipakai koordinator untuk memulai thread bagi pekerjaan besar. Tambahkan model lain dan yang pertama punya kuota mendapatkannya. Juga ghostex coordinator start-thread --work large.",
@@ -13585,5 +13584,6 @@
   "What a coordinator starts a thread on for each kind of work. The first model with room gets it. A coordinator uses another only when you ask it to.": "Apa yang dipakai koordinator untuk memulai thread bagi setiap jenis pekerjaan. Model pertama yang masih punya kuota mendapatkannya. Koordinator memakai yang lain hanya jika Anda memintanya.",
   "When a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card.": "Saat model sebuah thread habis ketika sedang bekerja, thread itu lanjut dengan model berikutnya dalam daftarnya. Jika dimatikan, thread menunggu dan Anda memilih di kartunya.",
   "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.": "Dengan beberapa model untuk satu jenis pekerjaan: saat model sebuah thread habis ketika sedang bekerja, thread itu lanjut dengan model berikutnya dalam daftarnya. Jika dimatikan, thread menunggu dan Anda memilih di kartunya. Juga ghostex coordinator setup carry-on on|off.",
-  "then": "lalu"
+  "No room": "Kuota habis",
+  "No room until {time}": "Kuota habis sampai {time}"
 }

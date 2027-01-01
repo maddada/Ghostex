@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A tidier Thread models list.** In **Settings > Agents > Coordinators**, every kind of work has its models in one list across the full width, with **Add model** beside its title. Point at a model to drag it or take it out. A model with no room is grey and says until when.
+
 ## 15.2.0 - 2027-01-01
 
 **Ghostex 15.2.0 is out.** See at a glance which chats are open in Flow, bring back a browser tab you closed, queue a message you just sent, and let coordinators and their workers use fewer tokens.

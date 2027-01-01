@@ -117,12 +117,16 @@ struct Account {
     /// The 5h window's percent and when it resets, `None` with no 5h window.
     short: Option<(f64, Option<DateTime<Utc>>)>,
     /// The limits single models have of their own (Fable's week), by model name.
-    models: BTreeMap<String, f64>,
+    /// Each with when it resets.
+    models: BTreeMap<String, (f64, Option<DateTime<Utc>>)>,
     windows: String,
     windows_json: Vec<Value>,
     resets: accounts_cli::LimitResetSummary,
     /// When a limited account's last full window resets.
     frees_at: Option<DateTime<Utc>>,
+    /// When the last window that keeps new threads off it (full, or low as in [`Account::low`])
+    /// resets; `None` without one, or when one doesn't say.
+    room_at: Option<DateTime<Utc>>,
     updated_at: Option<DateTime<Utc>>,
 }
 
@@ -178,6 +182,24 @@ fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
         .filter_map(|window| window["resetsAt"].as_str().and_then(parse_time))
         .filter(|at| *at > now)
         .collect();
+    let room_at = windows
+        .iter()
+        .filter(|window| {
+            let least = if window["label"] == "5h" {
+                SHORT_PERCENT
+            } else {
+                LONG_PERCENT
+            };
+            window["usedPercent"].as_f64().unwrap_or(0.0) >= least
+        })
+        .map(|window| {
+            window["resetsAt"]
+                .as_str()
+                .and_then(parse_time)
+                .filter(|at| *at > now)
+        })
+        .collect::<Option<Vec<_>>>()
+        .and_then(|resets| resets.into_iter().max());
     // An older gxserver's roster has no `autoSwitchable`: `eligible` is the same setting.
     let automatic = usage_only
         || row
@@ -258,7 +280,13 @@ fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
             .filter_map(|window| {
                 Some((
                     window["model"].as_str()?.trim().to_string(),
-                    window["usedPercent"].as_f64()?,
+                    (
+                        window["usedPercent"].as_f64()?,
+                        window["resetsAt"]
+                            .as_str()
+                            .and_then(parse_time)
+                            .filter(|at| *at > now),
+                    ),
                 ))
             })
             .filter(|(model, _)| !model.is_empty())
@@ -277,6 +305,7 @@ fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
         windows_json: accounts_cli::account_windows_json(row),
         resets: accounts_cli::limit_resets(row, now),
         frees_at: full.into_iter().max(),
+        room_at,
         updated_at: parse_time(agents::text(row, "usageUpdatedAt")),
     }
 }
@@ -401,7 +430,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             .filter_map(|model| {
                 let least = usable
                     .iter()
-                    .map(|account| account.models.get(model).copied().unwrap_or(0.0))
+                    .map(|account| account.models.get(model).map_or(0.0, |(used, _)| *used))
                     .fold(f64::INFINITY, f64::min);
                 let flag = if least >= 100.0 {
                     "out"
@@ -411,6 +440,21 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
                     return None;
                 };
                 Some((model.clone(), json!(flag)))
+            })
+            .collect();
+        let room_at = accounts
+            .iter()
+            .filter(|account| account.automatic && account.state != "sign-in")
+            .filter_map(|account| account.room_at)
+            .min();
+        let model_room_at: serde_json::Map<String, Value> = model_flags
+            .keys()
+            .filter_map(|model| {
+                let at = usable
+                    .iter()
+                    .filter_map(|account| account.models.get(model)?.1)
+                    .min()?;
+                Some((model.clone(), json!(at.to_rfc3339())))
             })
             .collect();
         out.push(json!({
@@ -426,6 +470,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             })),
             "freesAt": frees_at.map(|at| at.to_rfc3339()),
             "manualRoom": manual_room,
+            "signedOut": pool > 0 && sign_in.len() == pool,
             "signInNeeded": sign_in,
             "limitResetsCount": limit_resets_count,
             "limitResetsToOffer": account_details
@@ -437,6 +482,8 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             "inUse": in_use,
             "flag": flag,
             "modelFlags": model_flags,
+            "roomAt": room_at.map(|at| at.to_rfc3339()),
+            "modelRoomAt": model_room_at,
         }));
     }
     json!({

@@ -1742,6 +1742,7 @@ pub(super) async fn route_sessions_http(
         | "/api/readCoordinatorShape"
         | "/api/setCoordinatorSettings" => {
             let path = endpoint.path.clone();
+            let room_state = state.clone();
             handle_domain_http(
                 state.clone(),
                 endpoint.path,
@@ -1749,9 +1750,13 @@ pub(super) async fn route_sessions_http(
                 body_json,
                 move |repository, db, params, _| {
                     let own = caller.is_users_own_caller();
-                    crate::coordinators::handle_coordinator_settings_endpoint(
+                    let mut view = crate::coordinators::handle_coordinator_settings_endpoint(
                         &path, db, repository, params, own,
-                    )
+                    )?;
+                    if params.get("room").and_then(Value::as_bool) == Some(true) {
+                        super::add_models_without_room(&room_state, &mut view);
+                    }
+                    Ok(view)
                 },
             ).await
         }

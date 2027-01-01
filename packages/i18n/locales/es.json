@@ -13578,7 +13578,6 @@
   "signed in": "sesión iniciada",
   "Next page": "Página siguiente",
   "Previous page": "Página anterior",
-  "Add another model": "Añadir otro modelo",
   "Add model": "Añadir modelo",
   "Go on with the next model": "Seguir con el siguiente modelo",
   "The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large.": "El agente, el modelo y el esfuerzo con los que un coordinador inicia un hilo para trabajos grandes. Añade más modelos y lo recibe el primero con margen. También ghostex coordinator start-thread --work large.",
@@ -13587,5 +13586,6 @@
   "What a coordinator starts a thread on for each kind of work. The first model with room gets it. A coordinator uses another only when you ask it to.": "Con qué inicia un coordinador un hilo para cada tipo de trabajo. Lo recibe el primer modelo con margen. Un coordinador usa otro solo cuando se lo pides.",
   "When a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card.": "Cuando el modelo de un hilo se agota mientras trabaja, el hilo sigue con el siguiente modelo de su lista. Desactivado, espera y eliges en su tarjeta.",
   "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.": "Con varios modelos para un tipo de trabajo: cuando el modelo de un hilo se agota mientras trabaja, el hilo sigue con el siguiente modelo de su lista. Desactivado, espera y eliges en su tarjeta. También ghostex coordinator setup carry-on on|off.",
-  "then": "luego"
+  "No room": "Sin margen",
+  "No room until {time}": "Sin margen hasta {time}"
 }
