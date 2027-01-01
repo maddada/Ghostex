@@ -773,7 +773,13 @@ async fn a_failed_worker_on_another_computer_alerts_and_can_be_resolved() {
     assert_eq!(rows(&shop, "needsInput"), (1, 1));
     crate::coordinators::record_remote_thread_progress(&db, &key, false, "finished")
         .expect("worker finished");
-    crate::coordinators::note_remote_thread_read(&key, None);
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+    assert_eq!(
+        rows(&shop, "needsInput"),
+        (1, 1),
+        "waiting for the other computer's read"
+    );
+    crate::coordinators::note_remote_thread_read(&key, Some(json!({ "state": "finished" })));
     crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
     assert_eq!(rows(&shop, "needsInput"), (0, 1));
     assert!(shop.turn(REPORT));
