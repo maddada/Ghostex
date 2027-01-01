@@ -230,9 +230,6 @@ class Desk(Computer):
 SSH_NOTE = f"""#!/usr/bin/python3 -I
 import os, re, signal, subprocess, sys, time
 start, args = time.time(), sys.argv[1:]
-child = subprocess.Popen(["{ROOT}/bin/ssh-real", *args])
-for one in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-    signal.signal(one, lambda number, _: child.send_signal(number))
 said = " ".join(args)
 with open("{ROOT}/ssh-args", "a") as log:
     log.write(repr(args) + "\\n")
@@ -243,10 +240,15 @@ def note(end):
     with open("{ROOT}/ssh.log", "a") as log:
         log.write(f"{{start}}\\t{{end}}\\t{{at[0] if at else ''}}\\t{{what}}\\n")
 if "tunnel" in what:
-    note(start)  # It stays up, so only its start says something.
+    # It stays up, so only its start says something. The same process from here on: the app ends a
+    # tunnel with a kill, which would end only this script and leave the real one answering.
+    note(start)
+    os.execv("{ROOT}/bin/ssh-real", ["ssh", *args])
+child = subprocess.Popen(["{ROOT}/bin/ssh-real", *args])
+for one in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(one, lambda number, _: child.send_signal(number))
 code = child.wait()
-if "tunnel" not in what:
-    note(time.time())
+note(time.time())
 sys.exit(code if code >= 0 else 128 - code)
 """
 
