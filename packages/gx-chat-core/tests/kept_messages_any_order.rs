@@ -1663,7 +1663,7 @@ fn every_message_reaches_the_agent_once_and_in_its_order_whatever_breaks_off() {
         assert!(story.is_empty(), "{words}");
         return;
     }
-    let seeds = number("KEPT_SEEDS").unwrap_or(60);
+    let seeds = number("KEPT_SEEDS").unwrap_or(1500);
     let next = AtomicU64::new(0);
     let messages = AtomicU64::new(0);
     let wrong: Mutex<BTreeMap<String, Vec<(u64, String, Vec<String>)>>> = Mutex::default();
