@@ -35,7 +35,7 @@ Show things in chat (use these names with the user)
 
 Open a page you built (a site or app preview)
 {browser}
-- Ghostex browser: `ghostex browser open <url>` opens/reuses the project's tab in the background (toast only, never switches focus); drive it (`snapshot`, `console`, `click`, `fill`, `screenshot` with width & height) via `ghostex browser --help`.
+- Ghostex browser: `ghostex browser open <url>` opens/reuses the project's tab in background; the user asked you to open or show something: `--show` (file: `ghostex open --show <path>`); drive (`snapshot`, `console`, `click`, `fill`, `screenshot` with size) via `browser --help`.
 - Default browser: system opener (`open`, `xdg-open`, `start`). If Ghostex browser fails, say why; don't switch unasked.
 
 Other agents

@@ -161,6 +161,22 @@ impl AgentOpen {
     }
 }
 
+/// The quiet security-log line of a file an agent asked to show (`--show`), written when the
+/// server allowed it, before the app opens anything: the path inside the agent's own project,
+/// never the private browser link, and never "opened" (the app reports no outcome back).
+pub(crate) fn record_agent_show_file_allowed(relative_path: &str) {
+    crate::audit::record(
+        crate::audit::Action::new(
+            "browser.showRequested",
+            "Agent asked to show a file, allowed",
+        )
+        .target(relative_path),
+        crate::audit::Actor::current(),
+        crate::audit::Outcome::Allowed,
+        None,
+    );
+}
+
 /// Writes an agent's open that no toast asked about into the security log, after the app answered.
 pub(crate) fn record_agent_open(kind: AgentOpen, url: &str, answer: Result<&Value, &str>) {
     let outcome = match answer {
@@ -236,5 +252,6 @@ mod tests {
         for kind in [AgentOpen::Background, AgentOpen::OnScreen] {
             assert!(crate::audit::is_quiet_agent_action(kind.action().0));
         }
+        assert!(crate::audit::is_quiet_agent_action("browser.showRequested"));
     }
 }

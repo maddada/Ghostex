@@ -10,6 +10,7 @@ use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::session_chat_context_menu::GpuiResolvedSessionChatFile;
+use crate::app::switch_requests::AgentShow;
 use crate::shared_settings;
 
 /// How long a picked file waits for its project to become the active one.
@@ -26,7 +27,7 @@ impl GhostexGpuiApp {
     ) {
         match command_type {
             "requestProjectFiles" => self.gx_store_answer_project_files(command, cx),
-            "openProjectFile" => self.open_quick_access_project_file(command, window, cx),
+            "openProjectFile" => self.open_quick_access_project_file(command, None, window, cx),
             _ => {}
         }
     }
@@ -38,6 +39,7 @@ impl GhostexGpuiApp {
     pub(crate) fn open_quick_access_project_file(
         &mut self,
         command: &Map<String, Value>,
+        agent_show: Option<AgentShow>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -71,6 +73,15 @@ impl GhostexGpuiApp {
             }),
             _ => None,
         };
+        if let Some(show) = agent_show {
+            let root = PathBuf::from(&root);
+            if remote.is_some() {
+                self.restore_show(Some(show), cx);
+                return;
+            }
+            self.open_quick_access_local_file(project_id, root, &path, Some(show), window, cx);
+            return;
+        }
         if remote.is_none() {
             let root = PathBuf::from(&root);
             let file = root.join(&path);
@@ -79,7 +90,7 @@ impl GhostexGpuiApp {
                 | shared_settings::SharedFileOpenTarget::Code => {}
                 // Nothing on screen has to change project first.
                 _ => {
-                    self.open_quick_access_local_file(project_id, root, &path, window, cx);
+                    self.open_quick_access_local_file(project_id, root, &path, None, window, cx);
                     return;
                 }
             }
@@ -167,6 +178,7 @@ impl GhostexGpuiApp {
                 project_id,
                 PathBuf::from(root),
                 &path,
+                None,
                 window,
                 cx,
             ),
@@ -178,11 +190,13 @@ impl GhostexGpuiApp {
         project_id: String,
         project_path: PathBuf,
         path: &str,
+        agent_show: Option<AgentShow>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let Ok(project_root) = std::fs::canonicalize(&project_path) else {
             self.report_session_chat_file_open_failure("That project's folder is unavailable.", cx);
+            self.restore_show(agent_show, cx);
             return;
         };
         let file_path = match std::fs::canonicalize(project_root.join(Path::new(path))) {
@@ -194,6 +208,7 @@ impl GhostexGpuiApp {
                     "That file is no longer in the project.",
                     cx,
                 );
+                self.restore_show(agent_show, cx);
                 return;
             }
         };
@@ -209,6 +224,7 @@ impl GhostexGpuiApp {
             None,
             None,
             None,
+            agent_show,
             window,
             cx,
         );

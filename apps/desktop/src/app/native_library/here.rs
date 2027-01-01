@@ -70,7 +70,7 @@ impl LibraryPage {
             project_path: project.path,
         };
         self.with_app(window, cx, move |app, window, cx| {
-            app.open_resolved_project_file(file, None, None, None, None, window, cx);
+            app.open_resolved_project_file(file, None, None, None, None, None, window, cx);
         });
     }
 

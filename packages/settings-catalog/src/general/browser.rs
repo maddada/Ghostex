@@ -22,7 +22,7 @@ pub(crate) fn agents() -> Section {
         "browserAgents",
         "Agents",
         vec![
-            row(AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING, "Let agents open and switch pages without asking", "When Agents open pages in is your default browser, an agent's page opens there right away instead of asking with a toast first. The same goes for an extension's view an agent opens in the side panel. Pages in Ghostex's Browser always open in the background without switching you. The toast's Always button turns this on."),
+            row(AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING, "Let agents open and switch pages without asking", "When Agents open pages in is your default browser, an agent's page opens there right away instead of asking with a toast first. The same goes for an extension's view an agent opens in the side panel. Pages in Ghostex's Browser open in the background. A page or file you asked an agent to show comes to the front by itself when its project is on screen. The toast's Always button turns this on."),
             row("agentPreviewBrowser", "Agents open pages in", "Where an agent opens a page it built for you, such as a website preview: the project Browser view or your default browser. Ask has the agent ask you the first time and save your answer here. The External browser switch on an agent's page toast sets this too.").options(AGENT_PREVIEW_BROWSER_OPTIONS),
         ],
     )
