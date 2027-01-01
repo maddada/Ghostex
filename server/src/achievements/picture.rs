@@ -5,7 +5,7 @@
 //! i loved it but with the new pictures": the gold badge with the month on the left, all 20 on the
 //! right. Nothing about the user or their work is in it.
 
-const DRAWING: &str = include_str!("picture.svg");
+static DRAWING: &str = include_str!("picture.svg");
 const SIZE: (u32, u32) = (1200, 630);
 
 /// The PNG, with `earned_at` (an ISO time) as its month.
