@@ -43,6 +43,12 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         return crate::composer::queue_early::press(state, action, context)
             .unwrap_or_else(|| crate::extras::suggestion_queue::press(state, action, context));
     }
+    // Its row and its popup both have these buttons, and the first press decides.
+    if matches!(action.kind, ActionKind::RemoveQueue | ActionKind::SendQueue)
+        && queue_press::leaves(state, string_param(action, "promptId"))
+    {
+        return Vec::new();
+    }
     match action.kind {
         ActionKind::CompleteComposerCommand => complete_command(state),
         ActionKind::ComposerSelection => {
@@ -255,6 +261,11 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             crate::composer::unsend::send_uncopied(state, context)
         }
         ActionKind::SendWaitingNow => crate::composer::unsend::send_now(
+            state,
+            context,
+            action.param("messageId").and_then(Value::as_str),
+        ),
+        ActionKind::QueueWaiting => crate::composer::unsend::queue(
             state,
             context,
             action.param("messageId").and_then(Value::as_str),
