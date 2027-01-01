@@ -344,7 +344,7 @@ fn case(state: &str) -> NoticeModalItem {
             "terminal-folder-missing",
             Warning,
             "This terminal's folder is missing",
-            "/Users/story/dev/clients/acme-site no longer exists, so the terminal can't start there. Put the folder back, then try again.",
+            "/Users/story/dev/clients/acme-site can't be reached, so the terminal can't start there. Put the folder back or connect its drive, then try again.",
             None,
             Some("Session restore is blocked because its working directory is unavailable: /Users/story/dev/clients/acme-site"),
         ),

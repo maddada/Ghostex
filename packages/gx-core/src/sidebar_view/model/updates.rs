@@ -109,7 +109,7 @@ pub(super) fn machine_summaries(
 }
 
 /// The project collections a machine's list files its projects by.
-pub(super) fn machine_collections(
+pub(in crate::sidebar_view) fn machine_collections(
     store: &PresentationStore,
     inputs: &SidebarInputs,
     machine: &MachineId,
