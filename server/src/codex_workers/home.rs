@@ -136,6 +136,9 @@ pub(super) fn prepare(dirs: &CodexWorkerDirs, base: &Path) -> io::Result<WorkerH
         }
     }
     share_mcp_sign_ins(base, &home);
+    if cfg!(windows) {
+        super::sandbox::share(base, &home);
+    }
 
     Ok(WorkerHome {
         hook_trust: hook_trust(base, &home),
@@ -161,7 +164,7 @@ fn home_name(base: &Path) -> String {
 }
 
 #[derive(Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
     File,
     Folder,
 }
@@ -190,13 +193,13 @@ fn private_file(file: &Path) -> io::Result<()> {
     options.open(file).map(drop)
 }
 
-fn is_link(path: &Path) -> bool {
+pub(super) fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 /// Makes `at` a link to `target`, replacing what is there. Only ever called inside a worker's
 /// home, where anything else at that name is Codex's own cache of it.
-fn link(target: &Path, at: &Path, kind: Kind) -> io::Result<()> {
+pub(super) fn link(target: &Path, at: &Path, kind: Kind) -> io::Result<()> {
     if is_link(at) {
         if fs::read_link(at).is_ok_and(|current| current == target) {
             return Ok(());
@@ -220,7 +223,7 @@ fn link(target: &Path, at: &Path, kind: Kind) -> io::Result<()> {
     }
 }
 
-fn remove_link(at: &Path) -> io::Result<()> {
+pub(super) fn remove_link(at: &Path) -> io::Result<()> {
     #[cfg(windows)]
     if fs::remove_dir(at).is_ok() {
         return Ok(());

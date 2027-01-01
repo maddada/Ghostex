@@ -146,6 +146,15 @@ impl GxStoreHost {
         self.failed_start_in_front().or(focused)
     }
 
+    /// The selection whose row has not arrived yet (focus_publish.rs).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn session_without_a_row_yet(&self) -> Option<&SessionKey> {
+        let held = self
+            .focus_publish
+            .unplaced_for(self.core.focus().local_stamp)?;
+        Some(&held.session)
+    }
+
     /// Applies a local selection to the core. Memory only.
     pub(super) fn apply_local_selection(
         &mut self,
