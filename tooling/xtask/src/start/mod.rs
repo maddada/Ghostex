@@ -839,10 +839,14 @@ fn parse_options(args: &[String], targets_windows: bool) -> Res<Options> {
                 bail!("--install-only=<folder> installs a kept app of this computer's own system.");
             }
             opts.install_only = true;
-            opts.staged_app = Some(
-                fs::canonicalize(folder)
-                    .map_err(|error| format!("There is no staged app at {folder}: {error}."))?,
-            );
+            let found = fs::canonicalize(folder)
+                .map_err(|error| format!("There is no staged app at {folder}: {error}."))?;
+            // Windows resolves to the `\\\\?\\C:` form, which the installer's PowerShell can't read.
+            opts.staged_app = Some(if cfg!(windows) {
+                std::path::absolute(folder)?
+            } else {
+                found
+            });
             continue;
         }
         match arg.as_str() {
