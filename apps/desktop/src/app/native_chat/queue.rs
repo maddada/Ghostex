@@ -349,15 +349,23 @@ impl NativeChatView {
         let s = p.scale;
         let open = self.queue_shows_rows(prompts.len());
         let count = |matches: fn(&Value) -> bool| prompts.iter().filter(|row| matches(row)).count();
-        let paused = count(|row| row["paused"] == true);
         let failed = count(|row| row["state"] == "failed");
         let words = |template: &'static str, count: usize| {
             ghostex_i18n::tr_args(template, &[("count", &count.to_string())])
         };
-        let queued = words("{count} queued", prompts.len());
+        // CDXC:SessionChat 2027-01-01 DECISION:
+        // User, of "5 queued 5 paused": "change this to say 5 paused instead of 5 queued 5 paused". Each message counts once: paused, not sent, or else queued.
+        let queued = count(|row| row["paused"] != true && row["state"] != "failed");
+        let paused = count(|row| row["paused"] == true && row["state"] != "failed");
+        let queued = (queued > 0).then(|| words("{count} queued", queued));
         let paused = (paused > 0).then(|| words("{count} paused", paused));
         let failed = (failed > 0).then(|| words("{count} not sent", failed));
-        let label = (std::iter::once(&queued).chain(&paused).chain(&failed))
+        // The first one leads in the text colour, and what was not sent stays red.
+        let (lead, paused) = match queued {
+            Some(queued) => (Some(queued), paused),
+            None => (paused, None),
+        };
+        let label = (lead.iter().chain(&paused).chain(&failed))
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join(", ");
@@ -392,7 +400,7 @@ impl NativeChatView {
                 cx.notify();
             }))
             .child(icon("titlebar/stack-push.svg"))
-            .child(div().text_color(p.foreground).child(queued))
+            .children(lead.map(|lead| div().text_color(p.foreground).child(lead)))
             .children(paused)
             .children(failed.map(|failed| div().text_color(gpui::rgb(0xef9999)).child(failed)))
             .child(div().flex_1())

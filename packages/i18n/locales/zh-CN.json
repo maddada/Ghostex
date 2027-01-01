@@ -9690,7 +9690,7 @@
   "Starts with Hermes's default settings and no SOUL.md of its own.": "使用 Hermes 的默认设置启动，没有它自己的 SOUL.md。",
   "Starts {name}'s background service again and checks it.": "重新启动 {name} 的后台服务并检查它。",
   "Startup timeout": "启动超时",
-  "Stash": "暂存",
+  "Queue & Pause": "加入队列并暂停",
   "Stash Prompt": "暂存提示词",
   "Stash the current prompt in the focused agent terminal.": "暂存当前智能体终端中的提示词。",
   "Status": "状态",

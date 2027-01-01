@@ -9687,7 +9687,7 @@
   "Starts with Hermes's default settings and no SOUL.md of its own.": "Начинает с настроек Hermes по умолчанию и без собственного SOUL.md.",
   "Starts {name}'s background service again and checks it.": "Снова запускает фоновую службу {name} и проверяет её.",
   "Startup timeout": "Тайм-аут запуска",
-  "Stash": "Отложить",
+  "Queue & Pause": "В очередь на паузе",
   "Stash Prompt": "Спрятать промпт",
   "Stash the current prompt in the focused agent terminal.": "Спрятать текущий промпт в терминале агента в фокусе.",
   "Status": "Статус",

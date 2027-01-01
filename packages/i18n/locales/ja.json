@@ -9688,7 +9688,7 @@
   "Starts with Hermes's default settings and no SOUL.md of its own.": "Hermes のデフォルト設定で、独自の SOUL.md なしで開始します。",
   "Starts {name}'s background service again and checks it.": "{name} のバックグラウンドサービスを起動し直して確認します。",
   "Startup timeout": "起動のタイムアウト",
-  "Stash": "一時退避",
+  "Queue & Pause": "キューに追加して一時停止",
   "Stash Prompt": "プロンプトを退避",
   "Stash the current prompt in the focused agent terminal.": "フォーカス中のエージェントターミナルの現在のプロンプトを退避します。",
   "Status": "ステータス",

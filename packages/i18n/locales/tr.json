@@ -9685,7 +9685,7 @@
   "Starts with Hermes's default settings and no SOUL.md of its own.": "Hermes'in varsayılan ayarlarıyla ve kendine ait SOUL.md olmadan başlar.",
   "Starts {name}'s background service again and checks it.": "{name} arka plan hizmetini yeniden başlatır ve kontrol eder.",
   "Startup timeout": "Başlatma zaman aşımı",
-  "Stash": "Kenara al",
+  "Queue & Pause": "Sıraya ekle ve duraklat",
   "Stash Prompt": "İstemi kenara al",
   "Stash the current prompt in the focused agent terminal.": "Odaklanılan ajan terminalinde geçerli istemi kenara alın.",
   "Status": "Durum",

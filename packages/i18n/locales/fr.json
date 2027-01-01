@@ -9684,7 +9684,7 @@
   "Starts with Hermes's default settings and no SOUL.md of its own.": "Démarre avec les réglages par défaut de Hermes et sans SOUL.md propre.",
   "Starts {name}'s background service again and checks it.": "Redémarre le service d'arrière-plan de {name} et le vérifie.",
   "Startup timeout": "Délai de démarrage",
-  "Stash": "Mettre de côté",
+  "Queue & Pause": "Mettre en file et en pause",
   "Stash Prompt": "Remiser le prompt",
   "Stash the current prompt in the focused agent terminal.": "Remise le prompt actuel dans le terminal d'agent actif.",
   "Status": "État",

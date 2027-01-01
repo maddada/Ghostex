@@ -9683,7 +9683,7 @@
   "Starts with Hermes's default settings and no SOUL.md of its own.": "Dimulai dengan pengaturan default Hermes dan tanpa SOUL.md sendiri.",
   "Starts {name}'s background service again and checks it.": "Memulai lagi layanan latar belakang {name} dan memeriksanya.",
   "Startup timeout": "Batas waktu startup",
-  "Stash": "Simpan sementara",
+  "Queue & Pause": "Antrekan & jeda",
   "Stash Prompt": "Simpan Prompt Sementara",
   "Stash the current prompt in the focused agent terminal.": "Simpan sementara prompt saat ini di terminal agen yang difokuskan.",
   "Status": "Status",
