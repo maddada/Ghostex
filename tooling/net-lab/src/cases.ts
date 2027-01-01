@@ -543,7 +543,7 @@ const tapWhileBesideReads: Case = {
     const { at: opened } = await phone.event('chat.open', 10, from);
     // An app that reads nothing there is tapped when the others usually do.
     const never = (await phone.maybe('beside.never', 1, from)) !== null;
-    const until = opened + (never ? 2900 : 30_000);
+    const until = opened + (never ? 10_700 : 30_000);
     const began = await phone.maybe('beside.reads', Math.max(0, until - Date.now()) / 1000, opened);
     await Bun.sleep(Math.max(0, (began === null ? until : began.at + 100) - Date.now()));
     const told = Date.now();
