@@ -335,10 +335,13 @@ fn find_rows(state: &AppState) {
             let account = super::connect::account_label(&db, &connection.account);
             Card::new(connection, account)
         });
-        // A chat that just got the card is told how far it is.
-        if card.rows != rows {
+        // A chat that just got the card is told how far it is, and a row that is still open long
+        // after its connection worked is settled again.
+        let unsettled = card.done && card.looked.is_some_and(|at| at.elapsed() >= FIND_ROWS);
+        if card.rows != rows || unsettled {
             card.rows = rows;
             card.told = Value::Null;
+            card.looked = card.looked.map(|_| Instant::now());
         }
     }
 }

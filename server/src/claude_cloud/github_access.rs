@@ -48,6 +48,14 @@ pub(super) fn ask_to_connect(
         .unwrap_or(CURRENT_LOGIN);
     let repo = record.repo.as_deref()?;
     let connection = GithubToClaude::new(account, repo)?;
+    // Claude Code refuses for other reasons too. With claude.ai saying that it can read the
+    // repository the card would close at once and start the same refused session again.
+    if !matches!(
+        repository_access(&state.paths.home_dir, db, account, repo),
+        RepoAccess::NoGithub | RepoAccess::NoApp
+    ) {
+        return None;
+    }
     let worker = subworker::opener_of(db, project_id, session_id);
     let (on_project, on_session) = worker
         .as_ref()
