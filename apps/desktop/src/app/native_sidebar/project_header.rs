@@ -379,7 +379,7 @@ impl GhostexGpuiApp {
                     .map(|(_, start)| *start),
                 |row, start| row.child(super::scroll::reveal_flash(start, scale)),
             )
-            .when(stands_for.is_some() && !pinned, |row| {
+            .when(!pinned, |row| {
                 row.on_prepaint(self.lane_header_probe(&id, stands_for.clone(), scale, cx))
             })
             .on_prepaint({
@@ -781,7 +781,7 @@ impl GhostexGpuiApp {
 
     /// A lane's header is the row of its `lead`: a notice about that session sits beside it, and
     /// bringing the session on screen brings the header there. So does going to a chat that is
-    /// folded away in the lane, which is asked for by the lane's group.
+    /// folded away in the lane or project, which is asked for by its group.
     fn lane_header_probe(
         &self,
         group_id: &str,

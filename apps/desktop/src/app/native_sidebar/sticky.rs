@@ -16,7 +16,8 @@ impl GhostexGpuiApp {
             self.native_sidebar
                 .group_bounds
                 .insert(id.to_owned(), bounds);
-            cx.notify();
+            // Only the sidebar reads them, and they change with every picture of a scroll.
+            self.notify_native_sidebar(cx);
         }
     }
 

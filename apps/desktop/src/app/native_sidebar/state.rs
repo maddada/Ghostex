@@ -249,6 +249,8 @@ impl GhostexGpuiApp {
             );
             self.native_sidebar.links_list_session = None;
         }
+        // The row of where the user went in Flow may be in the list only now.
+        self.sidebar_follows_islands(cx);
         cx.notify();
     }
 }

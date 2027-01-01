@@ -1384,6 +1384,14 @@ fn drawn_reveal_spot(
     })
 }
 
+/// Whether the drawn list has the card of `sidebar_session_id`, or its row under a card.
+pub(crate) fn unified_list_has(
+    snapshot: &UnifiedSidebarSnapshot,
+    sidebar_session_id: &str,
+) -> bool {
+    drawn_reveal_spot(snapshot, sidebar_session_id).is_some()
+}
+
 /// How long after its start a session is revealed as a new one (as `CREATED_ATTACH_WINDOW` in
 /// create/focus_created.rs).
 const NEW_SESSION_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
