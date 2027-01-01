@@ -19,6 +19,7 @@
 
 mod command;
 mod guard;
+#[cfg_attr(not(unix), allow(dead_code))]
 mod identity;
 #[cfg(unix)]
 mod link;
