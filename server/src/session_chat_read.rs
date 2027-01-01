@@ -365,6 +365,7 @@ pub(crate) fn resolve_session_chat_read_state(
     if !lifecycle_running {
         if let Some(notice) = crate::accounts::long_token::night_cover::card(project_id, session_id)
             .or_else(|| crate::accounts::removed_account::card(project_id, session_id))
+            .or_else(|| crate::accounts::next_model::asleep_card(project_id, session_id))
         {
             notice.identity().hash(&mut hasher);
         }
@@ -1330,10 +1331,12 @@ pub(crate) async fn handle_read_session_chat_http(
         }
     } else {
         // A chat stopped while its account's sign-in is checked, or whose saved account was
-        // removed from Ghostex: nothing else says why it waits.
+        // removed from Ghostex, or a coordinator's thread that sleeps at its limit: nothing else
+        // says why it waits.
         if let Some(notice) =
             crate::accounts::long_token::night_cover::card(&project_id, &session_id)
                 .or_else(|| crate::accounts::removed_account::card(&project_id, &session_id))
+                .or_else(|| crate::accounts::next_model::asleep_card(&project_id, &session_id))
         {
             result.insert("terminalNotice".to_string(), notice.to_value());
         }

@@ -151,6 +151,16 @@ pub(crate) fn card(project: &str, session: &str) -> Option<SessionChatTerminalNo
     Some(made_card(wait["since"].as_str(), None))
 }
 
+/// [`card`] with its facts, for a chat that is not running and so reads no notices at all.
+pub(crate) fn asleep_card(project: &str, session: &str) -> Option<SessionChatTerminalNotice> {
+    let mut notice = card(project, session)?;
+    notice.account_wait = super::limit_wait::notice_wait(project, session);
+    if notice.account_wait.is_none() {
+        super::quota_wait::attach_to_notice(project, session, &mut notice);
+    }
+    Some(notice)
+}
+
 fn made_card(since: Option<&str>, evidence: Option<&str>) -> SessionChatTerminalNotice {
     let mut notice = SessionChatTerminalNotice::new(
         SESSION_CHAT_NOTICE_USAGE_LIMIT,
