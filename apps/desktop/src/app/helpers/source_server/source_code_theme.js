@@ -27,7 +27,12 @@
     );
   const insertAtObjectStart = (text, plain, entries) => {
     const opensAt = plain.search(/\S/);
-    if (opensAt < 0 || plain[opensAt] !== "{") return undefined;
+    // VS Code takes a file that is empty, or has only comments, for empty settings.
+    if (opensAt < 0) {
+      const above = text.trim() ? `${text.trimEnd()}\n` : "";
+      return `${above}{\n  ${entries.join(",\n  ")}\n}\n`;
+    }
+    if (plain[opensAt] !== "{") return undefined;
     const empty = /^\{\s*\}/.test(plain.slice(opensAt));
     const joined = entries.join(",\n  ");
     return `${text.slice(0, opensAt + 1)}\n  ${joined}${empty ? "\n" : ","}${text.slice(opensAt + 1)}`;
@@ -59,6 +64,7 @@
     const canSeedAiDefaults = !linkConfig;
     let text;
     let changed = false;
+    let aiSettled = true;
 
     if (!existing) {
       const entries = [follow, seededTheme];
@@ -95,6 +101,8 @@
           if (updated !== undefined) {
             text = updated;
             changed = true;
+          } else {
+            aiSettled = false;
           }
         }
       }
@@ -107,7 +115,7 @@
       fs.mkdirSync(userDataDir, { recursive: true });
       fs.writeFileSync(themeMarker, "");
     }
-    if (canSeedAiDefaults && !fs.existsSync(aiMarker)) {
+    if (canSeedAiDefaults && aiSettled && !fs.existsSync(aiMarker)) {
       fs.mkdirSync(userDataDir, { recursive: true });
       fs.writeFileSync(aiMarker, "");
     }
