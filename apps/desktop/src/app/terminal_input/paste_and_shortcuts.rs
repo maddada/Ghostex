@@ -36,6 +36,22 @@ impl GhostexGpuiApp {
         CDXC:Clipboard 2026-06-27-10:28:
         Direct GPUI terminal paste uses the same runtime-only previewable-image setting as macOS before targeting the focused mounted Ghostty surface. Disabled keeps explicit-string-only behavior; enabled converts only validated image file references or raw image bytes into Markdown before any terminal insertion.
         */
+        if let Some(place) = self.keep_place_for_early_paste() {
+            let read = gpui_read_clipboard(cx, "terminalPaste");
+            cx.spawn(async move |this, cx| {
+                let item = read.await;
+                this.update(cx, |this, cx| {
+                    let read = this.text_for_waking_terminal(place.0, item.as_ref());
+                    if let Err(failure) = &read {
+                        this.report_terminal_paste_failure(*failure, cx);
+                    }
+                    this.early_paste_was_read(place, read.ok(), cx);
+                })
+                .ok();
+            })
+            .detach();
+            return true;
+        }
         if self.focused_terminal_is_still_mounting() {
             self.report_terminal_paste_failure(TerminalPasteFailure::TerminalStarting, cx);
             return true;
@@ -64,6 +80,28 @@ impl GhostexGpuiApp {
         })
         .detach();
         true
+    }
+
+    fn text_for_waking_terminal(
+        &self,
+        session_id: TerminalSessionId,
+        item: Option<&ClipboardItem>,
+    ) -> Result<String, TerminalPasteFailure> {
+        let item = item.ok_or(TerminalPasteFailure::ClipboardUnreadable)?;
+        let images =
+            shared_settings::shared_sidebar_settings_snapshot().terminal_paste_previewable_images();
+        // An image for another computer is uploaded into a terminal that is there already.
+        if images
+            && self
+                .agents_chat_remote_key_for_session(session_id)
+                .is_some()
+            && terminal_clipboard_image_payload(item).is_some()
+        {
+            return Err(TerminalPasteFailure::TerminalStarting);
+        }
+        let droid = self.agents_terminal_agent_icon(session_id) == Some("factory-droid");
+        terminal_clipboard_paste_text(item, images, droid)
+            .ok_or_else(|| terminal_clipboard_without_text_failure(item, images))
     }
 
     /// The focused pane holds a terminal that is still being created, so there is nothing to paste
@@ -360,20 +398,7 @@ impl GhostexGpuiApp {
             if paste_protection
                 && view.update(cx, |view, _cx| view.paste_requires_confirmation(text))
             {
-                // Only a dialog that is really on screen keeps an earlier paste waiting. A pending
-                // paste whose dialog is gone would otherwise swallow every later paste that needs
-                // confirming, without a word.
-                let dialog_on_screen = self.terminal_paste_confirmation_dialog_open
-                    && self.native_app_modal_kind() == Some(GpuiAppModalKind::TerminalPasteConfirm);
-                if !dialog_on_screen {
-                    self.pending_terminal_paste_confirmation =
-                        Some(PendingGpuiTerminalPasteConfirmation {
-                            text: text.to_string(),
-                            view,
-                        });
-                    self.open_terminal_paste_confirmation_modal(cx);
-                    cx.notify();
-                }
+                self.ask_before_terminal_paste(text.to_string(), view, cx);
                 return true;
             }
             if !view.update(cx, |view, cx| view.paste_text(text, cx)) {
@@ -386,6 +411,28 @@ impl GhostexGpuiApp {
         }
         self.report_terminal_paste_failure(TerminalPasteFailure::FocusMoved, cx);
         false
+    }
+
+    /// Asks whether `text` may go into `view`. `false` when the question can't be on screen now.
+    pub(crate) fn ask_before_terminal_paste(
+        &mut self,
+        text: String,
+        view: Entity<crate::terminal_element::TerminalView>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        // Only a dialog that is really on screen keeps an earlier paste waiting. A pending
+        // paste whose dialog is gone would otherwise swallow every later paste that needs
+        // confirming, without a word.
+        let dialog_on_screen = self.terminal_paste_confirmation_dialog_open
+            && self.native_app_modal_kind() == Some(GpuiAppModalKind::TerminalPasteConfirm);
+        if dialog_on_screen {
+            return false;
+        }
+        self.pending_terminal_paste_confirmation =
+            Some(PendingGpuiTerminalPasteConfirmation { text, view });
+        self.open_terminal_paste_confirmation_modal(cx);
+        cx.notify();
+        self.pending_terminal_paste_confirmation.is_some()
     }
 
     /// Asks before a paste that could run commands, in a native app-modal window
@@ -413,6 +460,14 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The question is gone without an answer, which is a Cancel.
+    pub(crate) fn drop_terminal_paste_question(&mut self, cx: &mut gpui::Context<Self>) {
+        self.terminal_paste_confirmation_dialog_open = false;
+        if let Some(pending) = self.pending_terminal_paste_confirmation.take() {
+            self.early_paste_was_answered(&pending.view, false, cx);
+        }
+    }
+
     fn handle_terminal_paste_confirmation_modal_command(
         &mut self,
         command: TerminalPasteConfirmModalCommand,
@@ -421,12 +476,16 @@ impl GhostexGpuiApp {
         let pending = self.pending_terminal_paste_confirmation.take();
         self.terminal_paste_confirmation_dialog_open = false;
         self.release_native_app_modal_window(GpuiAppModalKind::TerminalPasteConfirm, cx);
-        if let (TerminalPasteConfirmModalCommand::Paste, Some(pending)) = (command, pending)
-            && !pending
-                .view
-                .update(cx, |view, cx| view.paste_text(&pending.text, cx))
-        {
-            self.report_terminal_paste_failure(TerminalPasteFailure::TerminalRefusedInput, cx);
+        if let Some(pending) = pending {
+            let pastes = matches!(command, TerminalPasteConfirmModalCommand::Paste);
+            if pastes
+                && !pending
+                    .view
+                    .update(cx, |view, cx| view.paste_text(&pending.text, cx))
+            {
+                self.report_terminal_paste_failure(TerminalPasteFailure::TerminalRefusedInput, cx);
+            }
+            self.early_paste_was_answered(&pending.view, pastes, cx);
         }
         cx.notify();
     }
