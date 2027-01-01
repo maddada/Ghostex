@@ -420,10 +420,14 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         if supervisor.as_ref() == Some(&key) {
             let pilot = memory.pilots.entry(key.clone()).or_default();
             covered.insert(key.clone());
-            if sweep
-                && !pilot.busy
-                && effective_lifecycle_state(session) == "running"
-                && shows_update_prompt(session)
+            let running = effective_lifecycle_state(session) == "running";
+            if let Some(waits) = (sweep && running)
+                .then(|| super::autopilot_answers::waits_on_own_card(state, session, &key))
+                .flatten()
+            {
+                super::autopilot_judge::note_own_card(&key, waits, now);
+            }
+            if sweep && !pilot.busy && running && shows_update_prompt(session)
             {
                 pilot.busy = true;
                 plans.push(Plan {
@@ -814,8 +818,14 @@ fn candidate(
     if lifecycle != "running" && !(lifecycle == "sleeping" && recent()) {
         return false;
     }
-    // The supervisor is Autopilot's own: its wakes, not the rules, keep it going.
-    if supervisor == Some(key) {
+    // The supervisor is Autopilot's own: its wakes, not the rules, keep it going. One that was
+    // replaced stays as it is: told to carry on, it would work on beside the one in charge.
+    if supervisor == Some(key)
+        || autopilot::is_supervisor_session_in_project(
+            autopilot::is_supervisor_project_id(&key.0),
+            session,
+        )
+    {
         return false;
     }
     config.covers(
@@ -2076,6 +2086,26 @@ mod nudge_due_tests {
             &text_field(session, "projectId"),
             &text_field(session, "sessionId"),
         )
+    }
+
+    #[test]
+    fn a_replaced_supervisor_is_not_told_to_carry_on() {
+        let key = ("P1".to_string(), "G1".to_string());
+        let config = AutopilotConfig {
+            enabled: true,
+            ..AutopilotConfig::default()
+        };
+        let covered = |mark: Value| {
+            let session = json!({
+                "projectId": key.0, "sessionId": key.1, "kind": "agent", "agentId": "claude",
+                "lifecycleState": "running", "lastActiveAt": crate::presentation::now_iso(),
+                "runtimeSettings": { autopilot::SUPERVISOR_LAUNCH_KEY: mark },
+            });
+            let project = json!({ "projectId": key.0, "path": "/nowhere" });
+            candidate(&session, &config, &project, &key, None, now_ms())
+        };
+        assert!(covered(json!(false)));
+        assert!(!covered(json!(true)));
     }
 
     #[tokio::test]
