@@ -1089,6 +1089,7 @@ did it.
 pub fn needs_you_usage() -> String {
     r#"Usage:
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
+  ghostex needs-you connect github-claude [--account <email|number|id>] [--repo <owner/name>] [--session <alias|id|title>]
   ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--look-only] [--checkpoint] [--session <alias|id|title>]
   ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--review "<what to check>"] [--session <alias|id|title>]
   ghostex needs-you suggest "<what is wrong, one line>" --priority <P0|P1|P2|P3> --type "<save time|bug|risk|save usage|clean up|idea>" [--detail <what happened>] [--see <how to see it again>] [--cost <what it cost>]
@@ -1136,6 +1137,11 @@ user answers in their own words ("Tell me the tester count"), so no answers are 
 its content) under Needs you in your reply. The user's answer arrives as a message: "Q61: Done" (or the answer they picked, or their
 own words). Inside a coordinator's thread the to-do goes to the coordinator's Needs you list,
 and the user's answer still reaches you.
+connect: the user has to connect one service to an account of another, which only they can do on
+those services' own pages. They get a card made for it, in Ghostex's words: the account, each step
+with a button for its page, and a check that closes it when it works. github-claude lets Claude's
+cloud read a GitHub repository; without --account and --repo it is the account a cloud session of
+this project starts on, and the project's own repository. Never describe such a step in an add.
 status: a short report that asks nothing ("Settings search fixed and pushed"), shown under
 Review or Finished in the Inbox with the to-do's row and card and a Seen button. It never pings, plays no
 sound and never counts as Needs you. --detail is Markdown (text, bullets, links, ``` blocks), up to
