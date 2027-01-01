@@ -50,7 +50,7 @@ impl GitHub {
     ) -> Answer<()> {
         static PROVEN: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
         let name = repository(address).ok_or(
-            "Ghostex can ask only about a full github.com address, and .gitmodules has another one. Run `git fetch origin` in the submodule, then run this again.",
+            "Ghostex can ask only about a full github.com address, and couldn't read the one in .gitmodules as that. Run `git fetch origin` in the submodule, then run this again.",
         )?;
         let question = format!("{} {name} {commit}", self.site);
         {
@@ -74,7 +74,7 @@ impl GitHub {
         }
         if !found {
             return Err(format!(
-                "nothing shows that its commit {} is published in github.com/{name}: no branch or tag there points to it, and it isn't part of the main branch or the one .gitmodules names. If it is only on this computer, push it there. If it is in another branch there, run `git fetch origin` in the submodule. Then run this again.",
+                "nothing shows that its commit {} is published in github.com/{name}: no branch or tag there points to it, and it isn't part of the main branch or the one .gitmodules names. If the key is made up and the commit is only on this computer, push it there. If it is in another branch there, run `git fetch origin` in the submodule. Then run this again.",
                 short(commit)
             ));
         }
@@ -104,7 +104,7 @@ impl GitHub {
             .header("Content-Type", "application/x-git-upload-pack-request")
             .send(question.as_bytes());
         let body = read(answer, name)?.ok_or_else(|| {
-            format!("github.com/{name} isn't a public repository, or it moved. If it moved, put its new address in .gitmodules, then run it again.")
+            format!("github.com/{name} isn't a public repository, or it moved. If it moved, put its new address in .gitmodules. If it is private and the commit is already pushed there, run `git fetch origin` in the submodule. Then run it again.")
         })?;
         let named = branch.map(|branch| format!("refs/heads/{branch}"));
         read_tips(&body, named.as_deref()).ok_or_else(|| unclear(name))

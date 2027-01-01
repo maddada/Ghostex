@@ -262,7 +262,11 @@ fn the_branch_gitmodules_names_is_asked_about_first() {
 #[test]
 fn a_private_repository_is_refused() {
     let gone = (401, "Repository not found.".to_string());
-    project().refused(&github(gone, not_found()).0, "isn't a public repository");
+    let (github, _) = github(gone, not_found());
+    let project = project();
+    project.refused(&github, "isn't a public repository");
+    // No advice to push may come without this.
+    project.refused(&github, "If it is real, take it out of the submodule's commits");
 }
 
 #[test]

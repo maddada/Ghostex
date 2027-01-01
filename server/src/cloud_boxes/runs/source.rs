@@ -313,7 +313,7 @@ fn collect_repo(
             let names: Vec<String> = unchanged.iter().map(|path| shown(path)).collect();
             if let Err(why) = published(github, around, path, &commit) {
                 source.unproven.push(format!(
-                    "{} what looks like a real key. Submodule \"{folder}\" already has it, but Ghostex couldn't make sure that it is public: {why}",
+                    "{} what looks like a real key. If it is real, take it out of the submodule's commits and don't push it. Submodule \"{folder}\" already has it, but Ghostex couldn't make sure that it is public: {why}",
                     holding(&names)
                 ));
             }
