@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Choose which computers the sidebar shows.** The computer icons are gone from every project. **Sort & Filter > Computers** lists all your computers with a search: untick one and its chats leave the sidebar, or press **Only** to see just that one. While some are hidden, a line above the projects says how many you see, and its X brings them all back. A project's own menu has the same list for that project only. Also on the phone.
+
 ## 15.2.0 - 2027-01-01
 
 **Ghostex 15.2.0 is out.** See at a glance which chats are open in Flow, bring back a browser tab you closed, queue a message you just sent, and let coordinators and their workers use fewer tokens.
