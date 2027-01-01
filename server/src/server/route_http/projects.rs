@@ -165,7 +165,12 @@ pub(super) async fn route_projects_http(
                 let list = if slim_payloads::wants(params, "checkOnly") {
                     Ok(ListProjectsResult::Read(Vec::new()))
                 } else if slim_payloads::wants(params, "slim") {
-                    if slim_payloads::wants(params, "chosenIconRefs") {
+                    if let Some(only) = params
+                        .get("onlyProjectId")
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        repository.project_slim_result(only)
+                    } else if slim_payloads::wants(params, "chosenIconRefs") {
                         repository.list_projects_slim_chosen_icon_refs_result()
                     } else {
                         repository.list_projects_slim_result()
@@ -229,7 +234,7 @@ pub(super) async fn route_projects_http(
                     .is_some_and(|project| crate::chief::stays_out_of_recent(db, &project))
                 {
                     return Err(DomainStateError::bad_request(
-                        "Main Hub's project stays open: Ghostex AI runs in it.",
+                        "The home folder's project stays open: Ghostex AI runs in it.",
                     ));
                 }
                 let project = repository.close_project_to_recent(&project_id)?;
@@ -260,7 +265,10 @@ pub(super) async fn route_projects_http(
                 output.
                 */
                 let project_id = read_project_id(params)?;
-                let project = repository.restore_recent_project(&project_id)?;
+                let mut project = repository.restore_recent_project(&project_id)?;
+                if caller.is_users_own_caller() {
+                    project = crate::agents::worker_folders::keep_as_project(repository, project)?;
+                }
                 invalidate_places_cache(&state.paths);
                 schedule_presentation_project_delta(
                     &state,
@@ -307,7 +315,10 @@ pub(super) async fn route_projects_http(
                     kept = crate::bot_projects::keep_bot_project_marks(None, params);
                     &kept
                 };
-                let project = repository.add_project_path(params)?;
+                let mut project = repository.add_project_path(params)?;
+                if caller.is_users_own_caller() {
+                    project = crate::agents::worker_folders::keep_as_project(repository, project)?;
+                }
                 let project =
                     crate::workspaces::place_added_project(repository, db, project, params)?;
                 // CDXC:Telemetry 2026-12-06 WHY: the onboarding funnel's `project_added` counts a project the user added from a client (desktop, web, phone, their own CLI), not the ones gxserver registers on its own (imported sessions, bots, automations) or an agent adds.
@@ -402,6 +413,7 @@ pub(super) async fn route_projects_http(
                 crate::session_chat_queue::forget_session_chat_queue(db, &project_id, None)?;
                 crate::chat_message_numbers::forget(db, &project_id, None);
                 crate::chat_compactions::forget(db, &project_id, None);
+                crate::connectors::remove_project_connector_answers(&state.paths, &project_id);
                 crate::session_chat_queue_attachments::sweep(&state.paths, db);
                 schedule_presentation_project_delta(
                     &state,

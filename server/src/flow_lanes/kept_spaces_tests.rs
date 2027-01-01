@@ -1,7 +1,8 @@
 use std::fs;
 
 use ghostex_gx_core::flow_lanes::{
-    flow_project_key, project_lane_id, FlowBrowser, FlowDocument, FlowProjectIdentity,
+    flow_chat_ref, flow_project_key, project_lane_id, FlowBrowser, FlowDocument,
+    FlowProjectIdentity,
 };
 use serde_json::{json, Map, Value};
 
@@ -78,8 +79,8 @@ impl Computer {
         crate::sidebar_spaces::update_sidebar_spaces(&self.db, &state).expect("the Spaces");
     }
 
-    /// The lane of `project` was moved to `space`, which has an account and sign-ins of its own.
-    fn lane_in(&self, project: &str, name: &str, space: &str) {
+    /// What a project's lane is named after.
+    fn key_of(&self, project: &str, name: &str) -> String {
         let identity = FlowProjectIdentity {
             server_id: self.server_id.clone(),
             project_id: project.to_string(),
@@ -87,7 +88,12 @@ impl Computer {
             title: name.to_string(),
             ..FlowProjectIdentity::default()
         };
-        let lane = project_lane_id(&flow_project_key(&identity, &Default::default()));
+        flow_project_key(&identity, &Default::default())
+    }
+
+    /// The lane of `project` was moved to `space`, which has an account and sign-ins of its own.
+    fn lane_in(&self, project: &str, name: &str, space: &str) {
+        let lane = project_lane_id(&self.key_of(project, name));
         let document = FlowDocument::from_wire(&json!({ "version": 1, "values": {
             format!("space/{lane}"): { "id": space, "name": space },
             format!("accounts/{space}"): { "space": space, "held": [{ "id": "login", "name": "Me" }] },
@@ -167,4 +173,60 @@ fn nothing_is_noted_while_no_space_has_a_choice() {
     here.lane_in(&shop, "shop", "play");
     assert_eq!(here.keep(), (0, 0));
     assert_eq!(here.pages(&shop), FlowBrowser::Shared);
+}
+
+/// A GBot's Space says where the sidebar lists it (the 2026-12-30 decision in gx-core
+/// sidebar_view/gbots.rs). Its chats and pages take no account and no sign-ins from it.
+#[test]
+fn a_bot_in_a_space_with_accounts_uses_none_of_them() {
+    let here = Computer::new();
+    let (shop, ada) = (here.project("shop"), here.project("ada"));
+    let marked = here.db.execute(
+        "UPDATE projects SET launchSettingsJson = ?2 WHERE projectId = ?1",
+        [
+            &ada,
+            &json!({ "isBot": true, "gbotsBotId": "b_ada" }).to_string(),
+        ],
+    );
+    assert_eq!(marked.expect("the bot's mark"), 1);
+    let (own, bots) = (here.chat(&shop), here.chat(&ada));
+    here.spaces([("work", &[&shop, &ada]), ("play", &[]), ("third", &[])]);
+    // What the first sync with another computer leaves here.
+    let key = "spaces/repo/place/gbot:b_ada";
+    let entry = json!({ "key": key, "value": { "space": "work" }, "hlc": "1", "origin": "S1h" });
+    let synced = here.db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES ('settingsSync', ?1, '')",
+        [json!({ "entries": { key: entry } }).to_string()],
+    );
+    assert_eq!(synced.expect("the entry"), 1);
+    let known = crate::settings_sync::synced_project_spaces(&here.db);
+    assert_eq!(known, [("gbot:b_ada".to_string(), "work".to_string())]);
+    let chat = flow_chat_ref(&here.server_id, &ada, &bots);
+    // Where the chat can be saved: nowhere, its bot's strip, a project's strip in that Space, and a
+    // strip of its own that was taken there.
+    let shops = format!("p:{}", here.key_of(&shop, "shop"));
+    let places = [
+        json!({}),
+        json!({ format!("chat/{chat}"): "p:gbot:b_ada" }),
+        json!({ format!("chat/{chat}"): shops }),
+        json!({
+            format!("chat/{chat}"): "l:adas-own",
+            "made/l:adas-own": true,
+            "own/l:adas-own": chat,
+            "space/l:adas-own": { "id": "work", "name": "work" },
+        }),
+    ];
+    for place in places {
+        let mut values = object(place.clone());
+        values.extend(object(json!({
+            "accounts/work": { "space": "work", "held": [{ "id": "login", "name": "Me" }] },
+            "browser/work": { "space": "work", "own": true },
+        })));
+        let document = FlowDocument::from_wire(&json!({ "version": 1, "values": values }));
+        write_flow_document(&here.db, &document).expect("the lanes");
+
+        assert_eq!(here.now(&shop, &own), Some(("work".to_string(), 1)));
+        assert_eq!(here.now(&ada, &bots), None, "{place}");
+        assert_eq!(here.pages(&ada), FlowBrowser::Shared);
+    }
 }

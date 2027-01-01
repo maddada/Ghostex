@@ -1,4 +1,4 @@
-//! Automatic compaction for busy coordinators over the user's Compact chats threshold, holding
+//! Automatic compaction for coordinators, leads and sessions with a standing role, holding
 //! incoming thread reports and notes in arrival order while the coordinator compacts and releasing
 //! them once compaction finishes and the coordinator is idle.
 //!
@@ -34,9 +34,8 @@ const COORDINATOR_COMPACT_IDLE_MS: i64 = 4_000;
 /// User, on a coordinator compacted at 175K while Settings said 200K: "why we compact coordinator
 /// at 175k????", who then picked "Yes, at 200K as Settings shows" (Q3305) over compacting like
 /// ordinary chats: a coordinator compacts in a quiet moment from the size in Compact chats above,
-/// never below it. This replaces Q1116's start at 7/8 of that size. It does not wait for the 367K
-/// where Claude compacts an ordinary chat in use, because a coordinator takes many small steps and
-/// each reads the whole chat again.
+/// never below it. This replaces Q1116's start at 7/8 of that size. The 2026-12-31 token usage
+/// review chose 250K as the Claude default when the user has not saved a size.
 const COORDINATOR_COMPACT_OPPORTUNISTIC_IDLE_MS: i64 = 50_000;
 /// How far over its size a Coordinator v2 stops waiting for the ~50s pause and takes a short one.
 const COORDINATOR_COMPACT_OVERDUE_TOKENS: u64 = 10_000;
@@ -225,6 +224,17 @@ pub(crate) fn is_holding_reports(coordinator: &SessionKey) -> bool {
         .is_some_and(|gate| gate.holding.contains(coordinator))
 }
 
+/// Whether something for `coordinator` waits for its compaction, or it compacts now.
+pub(crate) fn compaction_holds(coordinator: &SessionKey) -> bool {
+    compaction_gate().lock().map_or(true, |gate| {
+        gate.holding.contains(coordinator)
+            || gate
+                .queued_notes
+                .get(coordinator)
+                .is_some_and(|notes| !notes.is_empty())
+    })
+}
+
 /// The most thread notes one compacting coordinator holds; a note past it is refused, so a thread
 /// (or a connected computer) cannot fill memory while the coordinator compacts (security review of
 /// #996, finding 5). Each thread's report still comes when the coordinator is back.
@@ -256,6 +266,13 @@ pub(super) fn enqueue_note_if_holding(
     }
     let seq = next_arrival_seq();
     let queued = gate.queued_notes.entry(coordinator.clone()).or_default();
+    // The same send again: its first answer got lost on the way to another computer.
+    if queued
+        .iter()
+        .any(|note| note.send_request_id == send_request_id)
+    {
+        return NoteHold::Queued;
+    }
     if queued.len() >= MAX_QUEUED_NOTES_PER_COORDINATOR {
         return NoteHold::Full;
     }
@@ -348,8 +365,12 @@ struct CoordinatorCompactEntry {
     released_thread_seqs: HashMap<SessionKey, u64>,
     /// Queued notes waiting to be delivered in arrival order after compaction ends.
     released_notes: Vec<QueuedCoordinatorNote>,
-    /// True only while compaction is actually running (`Starting` or `Compacting`).
+    /// True while compaction is actually running (`Starting` or `Compacting`), or while
+    /// `user_first`.
     holding: bool,
+    /// The coordinator works on a message the user typed, so reports wait for it
+    /// (coordinators/user_first.rs).
+    user_first: bool,
 }
 
 /// Per-coordinator compaction state owned by `SupervisorMemory`.
@@ -403,6 +424,17 @@ impl CoordinatorCompactionTracker {
                 });
             }
         }
+        for key in crate::agents::standing_role::standing_role_keys(db) {
+            if active_keys.insert(key.clone()) {
+                let lifecycle_state = sessions
+                    .get(&key)
+                    .map(|session| effective_lifecycle_state(&session));
+                tracked.push(coordinators::CoordinatorKeyLifecycle {
+                    key,
+                    lifecycle_state,
+                });
+            }
+        }
         self.entries.retain(|key, _| active_keys.contains(key));
         sync_gate_pruned(&active_keys);
         if tracked.is_empty() {
@@ -438,7 +470,13 @@ impl CoordinatorCompactionTracker {
                 match crate::agents::idle_compaction::IdleCompactAgent::of_session(&session) {
                     Some(agent) => (
                         agent_idle_settings.enabled(agent),
-                        agent_idle_settings.min_tokens(agent),
+                        if agent == crate::agents::idle_compaction::IdleCompactAgent::Claude {
+                            crate::agents::claude_idle_compaction::managed_idle_min_tokens(
+                                shared_settings.as_ref(),
+                            )
+                        } else {
+                            agent_idle_settings.min_tokens(agent)
+                        },
                     ),
                     None => (settings.idle_compaction, settings.min_tokens),
                 };
@@ -494,8 +532,11 @@ impl CoordinatorCompactionTracker {
                 compacting_before_refresh
             };
 
-            // Never hold while Idle (only Starting and Compacting hold reports).
-            if entry.holding && matches!(entry.phase, CompactPhase::Idle { .. }) {
+            // Idle holds nothing for a compaction, only for the user's own message.
+            if entry.holding
+                && !entry.user_first
+                && matches!(entry.phase, CompactPhase::Idle { .. })
+            {
                 finish_release(key, entry);
             }
 
@@ -676,6 +717,9 @@ impl CoordinatorCompactionTracker {
                     if offline
                         || command.is_none()
                         || in_flight.contains(key)
+                        || coordinators::task_wait::active(&session)
+                        || crate::presentation::session_background_work_detected_at(&session)
+                            .is_some()
                         || retry_waiting
                         || failed_until.is_some_and(|until| now < until)
                         || crate::session_self_heal::daemon_lost(&key.0, &key.1)
@@ -756,6 +800,42 @@ impl CoordinatorCompactionTracker {
         }
 
         starts
+    }
+
+    /// Holds the reports of each coordinator that works on a message the user typed, and lets them
+    /// go once that turn is over. Runs after `tick`, whose compactions hold them on their own.
+    pub(super) fn hold_for_the_user(
+        &mut self,
+        coordinators: &[coordinators::CoordinatorKeyLifecycle],
+        sessions: &mut coordinators::TickSessionCache<'_>,
+        now: i64,
+    ) {
+        for record in coordinators {
+            let key = &record.key;
+            let waits = coordinators::user_first::holds(
+                key,
+                || {
+                    sessions.get(key).is_some_and(|session| {
+                        crate::session_chat_follower::session_chat_hook_working(&session)
+                    })
+                },
+                now,
+            );
+            if waits {
+                let entry = self.entries.entry(key.clone()).or_default();
+                entry.user_first = true;
+                entry.holding = true;
+                set_gate_holding(key, true);
+            } else if let Some(entry) = self.entries.get_mut(key) {
+                stop_holding_for_the_user(key, entry);
+            }
+        }
+        // A session that is no coordinator any more, but still leads others, keeps its entry.
+        for (key, entry) in &mut self.entries {
+            if entry.user_first && !coordinators.iter().any(|record| record.key == *key) {
+                stop_holding_for_the_user(key, entry);
+            }
+        }
     }
 
     fn release_without_compact(&mut self, key: &SessionKey) {
@@ -925,7 +1005,21 @@ impl CoordinatorCompactionTracker {
     }
 }
 
+fn stop_holding_for_the_user(key: &SessionKey, entry: &mut CoordinatorCompactEntry) {
+    if std::mem::take(&mut entry.user_first)
+        && entry.holding
+        && matches!(entry.phase, CompactPhase::Idle { .. })
+    {
+        finish_release(key, entry);
+    }
+}
+
+/// Lets go what waited for `key`, unless the user's message still holds it. The notes stay in the
+/// gate until then, the one place they are saved, so a restart loses none.
 fn finish_release(key: &SessionKey, entry: &mut CoordinatorCompactEntry) {
+    if entry.user_first {
+        return;
+    }
     entry.holding = false;
     let notes = set_gate_holding(key, false);
     for (thread_key, seq) in std::mem::take(&mut entry.queued_thread_seqs) {
@@ -1127,9 +1221,39 @@ fn coordinator_is_idle(
     if transcript_gates
         .entry(coordinator.clone())
         .or_default()
-        .is_working(session)
+        .is_working_local(session)
     {
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_compaction_that_ends_while_the_users_message_holds_keeps_the_notes_saved() {
+        let key: SessionKey = ("user-first-notes".into(), "coordinator".into());
+        let mut entry = CoordinatorCompactEntry {
+            holding: true,
+            user_first: true,
+            ..Default::default()
+        };
+        set_gate_holding(&key, true);
+        let thread = QueuedNoteThread::Local(("user-first-notes".into(), "thread".into()));
+        let held =
+            enqueue_note_if_holding(&key, thread, "The lake page is in.".into(), "n1".into());
+        assert_eq!(held, NoteHold::Queued);
+
+        // The compaction ends; the coordinator still works on the user's message.
+        finish_release(&key, &mut entry);
+        assert!(entry.holding && is_holding_reports(&key));
+        assert!(entry.released_notes.is_empty(), "only the gate is saved");
+
+        entry.user_first = false;
+        finish_release(&key, &mut entry);
+        assert!(!entry.holding && !compaction_holds(&key));
+        assert_eq!(entry.released_notes.len(), 1);
+    }
 }

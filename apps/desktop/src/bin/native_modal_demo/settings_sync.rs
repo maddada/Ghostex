@@ -6,7 +6,7 @@
 //! import rows), `autopilot`, `autopilot-supervisor`, `collab`, `security`. Environment: `GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_URL` (`http://127.0.0.1:<port>`)
 //! and `GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_TOKEN_FILE` (that server's `auth/token`). Without them
 //! the page shows the service as unreachable. `security` also takes `GHOSTEX_NATIVE_MODAL_DEMO_SECTION`
-//! (a section a link names, `log`) and `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` (a Settings search).
+//! (a section a link names, such as `agentChanges`, or `log`) and `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` (a Settings search).
 use serde_json::{Value, json};
 
 pub(super) fn owns(state: &str) -> bool {
@@ -39,9 +39,10 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             ("initialSection", "GHOSTEX_NATIVE_MODAL_DEMO_SECTION"),
             ("initialSearchQuery", "GHOSTEX_NATIVE_MODAL_DEMO_QUERY"),
         ] {
-            let value = super::super::env(name);
-            if !value.is_empty() {
-                open[key] = json!(value);
+            // As written: a section's name counts its capitals (`agentChanges`).
+            let value = std::env::var(name).unwrap_or_default();
+            if !value.trim().is_empty() {
+                open[key] = json!(value.trim());
             }
         }
     }
@@ -67,6 +68,28 @@ pub(super) fn collab_stand_in(path: &str, params: &Value) -> Option<Value> {
 
 /// Two computers and a phone, for the Main computer row of Gx Air's settings.
 pub(super) fn main_computer_stand_in(path: &str, params: &Value) -> Option<Value> {
+    if path == "/api/previewSettingsSync" {
+        let change =
+            |title: &str, from: &str, to: &str| json!({ "title": title, "from": from, "to": to });
+        return Some(json!({
+            "main": { "serverId": "S2", "name": "Sam's laptop", "known": true },
+            "picking": true,
+            "categories": [{
+                "settingKey": "syncSoundsAndNotifications",
+                "label": "Sounds and notifications",
+                "merged": false,
+                "mainKnown": true,
+                "computers": [{
+                    "serverId": "S1", "name": "Living room PC", "thisComputer": true, "known": true,
+                    "changes": [
+                        change("Agent finished sound", "Off", "Glass"),
+                        change("Sound volume", "100", "40"),
+                        change("Finished-work border", "on", "off"),
+                    ],
+                }],
+            }],
+        }));
+    }
     let main = match path {
         "/api/readSettingsSync" => "S1",
         "/api/setSettingsSyncPrimary" => params["serverId"].as_str()?,
@@ -83,6 +106,23 @@ pub(super) fn main_computer_stand_in(path: &str, params: &Value) -> Option<Value
             { "serverId": "S1", "name": "Living room PC", "thisComputer": true },
             { "serverId": "S2", "name": "Sam's laptop", "connected": true },
             { "serverId": "P1", "name": "Sam's phone", "phone": true },
+        ],
+    }))
+}
+
+/// The computers the Reset all settings? confirmation names, for its states with others.
+pub(super) fn reset_stand_in(state: &str) -> Option<Value> {
+    let primary = match state {
+        "about-reset-confirm-main" => json!({ "serverId": "S2", "name": "Sam's laptop" }),
+        "about-reset-confirm-shared" => Value::Null,
+        _ => return None,
+    };
+    Some(json!({
+        "primary": primary,
+        "computers": [
+            { "serverId": "S1", "name": "Living room PC", "thisComputer": true },
+            { "serverId": "S2", "name": "Sam's laptop", "connected": true },
+            { "serverId": "S3", "name": "Office Mac" },
         ],
     }))
 }

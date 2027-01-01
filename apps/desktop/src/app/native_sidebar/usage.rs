@@ -501,14 +501,19 @@ impl GhostexGpuiApp {
         // one card, never three. The most important one that applies shows: the update's notice
         // about agents in the terminal (agents_in_terminal_card.rs), the question about Unsend after
         // a message (unsend_card.rs), a phone's update or away card, else the star request
-        // (github_star.rs). The import card of an empty list (import_card.rs) waits for the first
-        // three and goes before the star. While one shows, Getting started folds
+        // (github_star.rs). The card that suggests Spaces, over the list (space_start/card.rs), and
+        // then the import card of an empty list (import_card.rs) wait for the first three and go
+        // before the star. While one shows, Getting started folds
         // to its one line (getting_started/card.rs).
         let notice = self
             .render_native_sidebar_agents_in_terminal_card(appearance, cx)
             .or_else(|| self.render_native_sidebar_unsend_card(appearance, cx))
             .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
             .or_else(|| {
+                #[cfg(not(ghostex_web))]
+                if self.space_start_shown(cx) {
+                    return None;
+                }
                 if super::import_card::showing() {
                     return None;
                 }
@@ -520,6 +525,11 @@ impl GhostexGpuiApp {
         let page_answers = self.render_native_sidebar_page_answers(appearance, window, cx);
         #[cfg(ghostex_web)]
         let page_answers: Option<AnyElement> = None;
+        // Classic's way to Flow (check_out_flow.rs). A page in a browser has no Flow.
+        #[cfg(not(ghostex_web))]
+        let check_out_flow = self.render_native_sidebar_check_out_flow(appearance, cx);
+        #[cfg(ghostex_web)]
+        let check_out_flow: Option<AnyElement> = None;
         v_flex()
             .relative()
             .w_full()
@@ -529,6 +539,7 @@ impl GhostexGpuiApp {
             .children(self.render_native_sidebar_achievement_notice(appearance, cx))
             // The steps, Connect phone and Feedback or Bug (getting_started/).
             .children(self.render_native_sidebar_getting_started(notice, appearance, window, cx))
+            .children(check_out_flow)
             // A computer short of memory or disk, one row each (bottom_rows.rs).
             .children(self.render_native_sidebar_computer_load_rows(appearance, cx))
             .children(self.render_native_sidebar_usage(appearance, pinned_meters, window, cx))

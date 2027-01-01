@@ -726,6 +726,9 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     if let Some(what) = super::super::needs_you::review_flag(args)? {
                         params.insert("review".into(), json!(what));
                     }
+                    if switch(parsed, "lookOnly", &mut words) {
+                        params.insert("lookOnly".into(), json!(true));
+                    }
                     // `--link-purpose "<purpose>=<Live page url>"`, repeated: links the page like
                     // `--link` and says what it is, so the Finished card's button names it
                     // (server/src/coordinators/link_purpose.rs).
@@ -961,14 +964,10 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
-/// An RFC 3339 time as this computer's local "2026-11-10 01:52".
+/// An RFC 3339 time as this computer's local "2026-11-10 1:52 AM".
 fn local_time(at: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(at)
-        .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(|at| crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%Y-%m-%d {time}"))
         .unwrap_or_else(|_| at.to_string())
 }
 
@@ -1083,6 +1082,13 @@ fn redacted_answer_text(answered: &str) -> String {
     )
 }
 
+fn redacted_note_text(note: &str) -> String {
+    format!(
+        "a note in the user's own words ({}; --answers shows it)",
+        ghostex_gx_protocol::plural(note.chars().count(), "character", "characters")
+    )
+}
+
 fn redacted_ask_tags(item: &Value) -> std::collections::HashMap<String, String> {
     let mut tags = std::collections::HashMap::new();
     for ask in item["asks"].as_array().into_iter().flatten() {
@@ -1130,6 +1136,10 @@ fn redact_item_answers(item: &mut Value) {
             let answered = agents::text(ask, "answered").to_string();
             if !answered.is_empty() && !is_choice_answer(ask, &answered) {
                 ask["answered"] = json!(redacted_answer_text(&answered));
+            }
+            let note = agents::text(ask, "answerNote").to_string();
+            if !note.is_empty() {
+                ask["answerNote"] = json!(redacted_note_text(&note));
             }
         }
     }
@@ -1289,10 +1299,15 @@ fn print_item(item: &Value, full: bool, show_answers: bool) {
             "withdrawn".to_string()
         } else {
             let answered = agents::text(ask, "answered");
-            if show_answers || is_choice_answer(ask, answered) {
+            let state = if show_answers || is_choice_answer(ask, answered) {
                 format!("answered: {answered}")
             } else {
                 redacted_answer_text(answered)
+            };
+            match agents::text(ask, "answerNote") {
+                "" => state,
+                note if show_answers => format!("{state}; note: {note}"),
+                note => format!("{state}, with {}", redacted_note_text(note)),
             }
         };
         println!(

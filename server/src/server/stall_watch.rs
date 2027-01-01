@@ -1,6 +1,7 @@
 //! Notes, from a thread of its own, when gxserver stops answering: the async runtime no longer
-//! runs a trivial task, or a request has been running for minutes. Each such moment is one line in
-//! `<logs>/stall.log`, written with plain file appends so a stuck logger or lock can't stop it.
+//! runs a trivial task, its blocking pool no longer does, or a request has been running for minutes.
+//! Each such moment is one line in `<logs>/stall.log`, written with plain file appends so a stuck
+//! logger or lock can't stop it.
 //!
 //! CDXC:ServerDaemon 2026-11-09 WHY:
 //! GitHub #520 follow-up: a Windows gxserver stopped answering on both its ports for 50 minutes and
@@ -25,6 +26,8 @@ use std::{
 const CHECK_EVERY: Duration = Duration::from_secs(15);
 /// The runtime counts as stalled when its heartbeat is older than this.
 const RUNTIME_STALLED_AFTER: Duration = Duration::from_secs(30);
+/// The blocking pool counts as full when a trivial job has waited this long for one of its threads.
+const POOL_FULL_AFTER: Duration = Duration::from_secs(20);
 /// A request running longer than this is named in the next line.
 const REQUEST_SLOW_AFTER: Duration = Duration::from_secs(60);
 /// While the same trouble lasts, it is written again at most this often.
@@ -118,6 +121,30 @@ static NEXT_REQUEST: AtomicU64 = AtomicU64::new(0);
 /// Milliseconds since `EPOCH` at the runtime's last heartbeat.
 static HEARTBEAT_MS: AtomicU64 = AtomicU64::new(0);
 
+/// When the watch gave the blocking pool a trivial job it has not run yet, in milliseconds since
+/// `EPOCH`; 0 when none waits.
+static POOL_JOB_WAITING_SINCE_MS: AtomicU64 = AtomicU64::new(0);
+
+/// How long the blocking pool has had no thread free, once that is long enough to be trouble.
+///
+/// CDXC:ServerDaemon 2026-12-31 WHY:
+/// With every pool thread held, chats could be neither read nor sent, yet the runtime's own heartbeat was fine and `ghostex server status` called the server healthy (GitHub #3570). The health answer never touches that pool, so it can say so.
+pub(crate) fn blocking_pool_full_for() -> Option<Duration> {
+    let since = POOL_JOB_WAITING_SINCE_MS.load(Ordering::Acquire);
+    (since != 0)
+        .then(|| Duration::from_millis(now_ms().saturating_sub(since)))
+        .filter(|waited| *waited >= POOL_FULL_AFTER)
+}
+
+/// Gives the pool its next trivial job, unless the last one still waits.
+fn try_blocking_pool(runtime: &tokio::runtime::Handle) {
+    if POOL_JOB_WAITING_SINCE_MS.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    POOL_JOB_WAITING_SINCE_MS.store(now_ms().max(1), Ordering::Release);
+    runtime.spawn_blocking(|| POOL_JOB_WAITING_SINCE_MS.store(0, Ordering::Release));
+}
+
 fn epoch() -> Instant {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
     *EPOCH.get_or_init(Instant::now)
@@ -164,15 +191,18 @@ pub(crate) fn start(logs_dir: PathBuf) {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     });
+    let runtime = tokio::runtime::Handle::current();
     let _ = thread::Builder::new()
         .name("gxserver-stall-watch".into())
-        .spawn(move || watch(logs_dir.join("stall.log")));
+        .spawn(move || watch(logs_dir.join("stall.log"), &runtime));
 }
 
-fn watch(log: PathBuf) {
+fn watch(log: PathBuf, runtime: &tokio::runtime::Handle) {
     let mut last_written: Option<(String, Instant)> = None;
     loop {
+        try_blocking_pool(runtime);
         thread::sleep(CHECK_EVERY);
+        let pool_full_ms = blocking_pool_full_for().map(|waited| waited.as_millis() as u64);
         let stalled_ms = now_ms().saturating_sub(HEARTBEAT_MS.load(Ordering::Relaxed));
         let runtime_stalled = stalled_ms >= RUNTIME_STALLED_AFTER.as_millis() as u64;
         let slow: Vec<(String, u64)> = match in_flight().try_lock() {
@@ -185,7 +215,7 @@ fn watch(log: PathBuf) {
             // The registry itself is held: say so rather than wait on it.
             Err(_) => vec![("(request list locked)".to_string(), 0)],
         };
-        if !runtime_stalled && slow.is_empty() {
+        if !runtime_stalled && pool_full_ms.is_none() && slow.is_empty() {
             last_written = None;
             continue;
         }
@@ -195,7 +225,8 @@ fn watch(log: PathBuf) {
             .collect();
         routes.sort();
         let key = format!(
-            "{runtime_stalled}|{}",
+            "{runtime_stalled}|{}|{}",
+            pool_full_ms.is_some(),
             slow.iter()
                 .map(|(route, _)| route.as_str())
                 .collect::<Vec<_>>()
@@ -212,6 +243,7 @@ fn watch(log: PathBuf) {
             "event": "gxserver.stall",
             "runtimeStalled": runtime_stalled,
             "runtimeHeartbeatAgeMs": stalled_ms,
+            "blockingPoolFullMs": pool_full_ms,
             "slowRequests": routes,
         });
         if append(&log, &line.to_string()) {

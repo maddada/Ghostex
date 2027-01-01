@@ -77,11 +77,9 @@ fn age(at: &str) -> Option<String> {
 }
 
 fn local_time(at: &str) -> Option<String> {
-    chrono::DateTime::parse_from_rfc3339(at).ok().map(|at| {
-        at.with_timezone(&chrono::Local)
-            .format("%b %-d %H:%M")
-            .to_string()
-    })
+    chrono::DateTime::parse_from_rfc3339(at)
+        .ok()
+        .map(|at| crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}"))
 }
 
 fn headline(text: &str, max: usize) -> String {
@@ -781,7 +779,7 @@ fn account_of(global_ref: &str, flags: &Flags) -> Option<String> {
 fn last_tool_call(global_ref: &str, flags: &Flags) -> Option<String> {
     let chat = crate::ghostex_cli::actions::send_gxserver_cli_action(
         "readSessionChat",
-        &json!({ "sessionId": global_ref, "limit": 3 }),
+        &json!({ "sessionId": global_ref, "limit": 3, "omitPictures": true }),
         flags,
     )
     .ok()?;
@@ -827,7 +825,7 @@ fn last_tool_call(global_ref: &str, flags: &Flags) -> Option<String> {
 fn full_report(global_ref: &str, stored: &str, flags: &Flags) -> Option<String> {
     let chat = crate::ghostex_cli::actions::send_gxserver_cli_action(
         "readSessionChat",
-        &json!({ "sessionId": global_ref, "limit": 2 }),
+        &json!({ "sessionId": global_ref, "limit": 2, "omitPictures": true }),
         flags,
     )
     .ok()?;

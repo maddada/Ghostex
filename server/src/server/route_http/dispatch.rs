@@ -131,15 +131,46 @@ async fn route_http_unboxed(
         return crate::visual_pages::read_page_image(state.clone(), path, query).await;
     }
 
+    // `?w=<width>` behind a page picture's address is a copy for a phone (phone_pictures.rs).
+    if method == Method::GET
+        && (crate::visual_pages::is_video_route(&path)
+            || crate::visual_pages::is_asset_route(&path))
+    {
+        if let Some(answer) = crate::visual_pages::serve_phone_picture(
+            &state.paths.root_dir,
+            &path,
+            parts.uri.query(),
+        )
+        .await
+        {
+            return answer;
+        }
+    }
+
     // Capability-scoped media, including HEAD and ranges for playback and seeking.
     if (method == Method::GET || method == Method::HEAD)
         && crate::visual_pages::is_video_route(&path)
     {
+        let name = crate::visual_pages::saves::download_name(parts.uri.query());
         return crate::visual_pages::serve_page_video(
             path,
             parts.headers,
             method == Method::HEAD,
             std::sync::Arc::new(|| true),
+            name,
+        )
+        .await;
+    }
+
+    // `/visual/<id>/save` and what follows it: a download from the page (saves.rs). Not for
+    // another computer, whose reader saves through its own gxserver (computer.rs).
+    if linked_port.is_none() && crate::visual_pages::saves::is_save_route(&path) {
+        return crate::visual_pages::save_from_page(
+            state,
+            method,
+            &parts.uri,
+            &parts.headers,
+            body,
         )
         .await;
     }
@@ -182,6 +213,7 @@ async fn route_http_unboxed(
             query,
             host,
             linked_port,
+            crate::visual_pages::saves::opened_in_app(&parts.headers),
         )
         .await;
     }
@@ -194,7 +226,13 @@ async fn route_http_unboxed(
             .get(axum::http::header::HOST)
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
-        return Box::pin(crate::ghostex_apps::serve(state.clone(), path, host)).await;
+        return Box::pin(crate::ghostex_apps::serve(
+            state.clone(),
+            path,
+            host,
+            crate::visual_pages::saves::opened_in_app(&parts.headers),
+        ))
+        .await;
     }
     if method == Method::OPTIONS && crate::ghostex_apps::is_bridge_route(&path) {
         return crate::ghostex_apps::bridge_preflight(&state, &parts.headers);
@@ -532,7 +570,7 @@ async fn route_http_unboxed(
             return crate::connected_computers::peer_refusal(
                 "agentAccessOff",
                 format!(
-                    "{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Devices > Saved computers."
+                    "{this} has Agent access for this computer turned off. In {this}'s Settings > Devices, click {name} and turn on Agents can use it."
                 ),
                 request_id,
             );
@@ -680,6 +718,7 @@ async fn route_http_unboxed(
         peer.as_ref(),
         share.as_ref(),
     );
+    let caller = crate::connected_computers::user_acted::told_by(caller, &parts.headers);
 
     let body_json = if method == Method::POST {
         let body_limit_bytes = json_body_limit_bytes(&endpoint.path);
@@ -807,6 +846,7 @@ async fn route_http_unboxed(
     }
     drop_unrelayed_user_send(&caller, &parts.headers, &mut body_json);
     drop_unrelayed_card_answer(&caller, &parts.headers, &mut body_json);
+    crate::accounts::named_by::mark(&caller, &endpoint.path, &parts.headers, &mut body_json);
     crate::machine_extensions::mark_relayed_from_user(
         &caller,
         &endpoint.path,
@@ -814,6 +854,12 @@ async fn route_http_unboxed(
         &mut body_json,
     );
     crate::coordinators::mark_relayed_rename_authority(
+        &caller,
+        &endpoint.path,
+        &parts.headers,
+        &mut body_json,
+    );
+    crate::coordinators::main_import_confirm::mark_relayed_import_authority(
         &caller,
         &endpoint.path,
         &parts.headers,
@@ -1032,6 +1078,13 @@ async fn route_http_unboxed(
     {
         return crate::connected_computers::peer_refusal("forbidden", refusal.into(), request_id);
     }
+    // A coordinator on its way to another computer isn't changed here any more.
+    if let Some(error) = crate::coordinator_move::refused(&state, &endpoint.path, &body_json) {
+        return domain_error_response(endpoint.path, request_id, error);
+    }
+    if let Some(error) = crate::session_delete::refused(&endpoint.path, &body_json) {
+        return domain_error_response(endpoint.path, request_id, error);
+    }
     // Route capabilities and the owner's signed approval for sensitive actions (#495).
     if let Some(response) =
         super::super::security_gates::gate(&state, &caller, &endpoint.path, &request_id, &body_json)
@@ -1160,6 +1213,10 @@ async fn route_http_unboxed(
         Err(request) => request,
     };
     let request = match route_ghostex_tools_http(request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
+    let request = match route_library_http(request).await {
         Ok(response) => return response,
         Err(request) => request,
     };
@@ -1300,6 +1357,8 @@ fn resolve_caller(
         return Principal::Peer {
             server_id: server_id.clone(),
             name: name.clone(),
+            // `user_acted::told_by` reads it from the request.
+            user_acted: None,
         };
     }
     if let Some(share) = share {

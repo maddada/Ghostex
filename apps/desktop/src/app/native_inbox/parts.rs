@@ -24,8 +24,6 @@ use crate::app::window::native_modal_kit::{
 /// User: "the font here in the full screen inbox is smaller than the font in the actual inbox above the chat box pls fix". Titles, times and buttons take the chat's own sizes, and the whole page follows the chat's text size (`at`), so the two stay equal at any size.
 /// SEE-ALSO: native_chat/work_cards/ and native_chat/inbox_statuses.rs (the rows above the chat box).
 pub(super) const ROW_TEXT: f32 = PROSE_SIZE;
-/// A Review row's pill.
-pub(super) const PILL_TEXT: f32 = 12.0;
 /// What an approval would allow, as the chat draws a command.
 pub(super) const COMMAND_TEXT: f32 = PROSE_SIZE * 0.9;
 
@@ -47,7 +45,7 @@ pub(super) fn icon_at(path: &'static str, size: f32, color: Rgba) -> Svg {
 /// SEE-ALSO: `dock_header_clear_button` in native_chat/inbox_pings.rs.
 pub(super) fn clear_button(id: impl Into<ElementId>, p: &ModalPalette) -> Stateful<Div> {
     icon_box(id, "titlebar/checks.svg", "Clear all", p).tooltip(|window, cx| {
-        let hint = InboxSweep::ClearFinished.hint();
+        let hint = InboxSweep::ClearFinished.hint(0);
         compact_card_tooltip(format!("Clear all\n{hint}"), 280.0, window, cx)
     })
 }
@@ -74,6 +72,8 @@ pub(super) fn small_button(
         .px(at(10.0))
         .gap(at(6.0))
         .rounded(at(MODAL_RADIUS_CONTROL))
+        .when(cfg!(target_os = "windows"), |button| button.occlude())
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .bg(hsla(fills.rest))
         .hover(move |button| button.bg(hsla(fills.hover)))
         .active(move |button| button.bg(hsla(fills.pressed)))
@@ -148,6 +148,8 @@ fn icon_box(
         .items_center()
         .justify_center()
         .rounded(at(6.0))
+        .when(cfg!(target_os = "windows"), |button| button.occlude())
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .cursor_pointer()
         .hover(move |button| button.bg(hsla(wash)))
         .child(icon_at(icon, 15.0, p.muted))

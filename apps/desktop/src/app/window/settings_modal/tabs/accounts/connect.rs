@@ -58,6 +58,15 @@ pub(crate) struct FlowState {
     pub(crate) codex_browser: bool,
 }
 
+/// What a sign-in is for (`account_line`).
+pub(super) enum SignInFor<'a> {
+    /// Add account: the browser decides which one.
+    New,
+    Account(&'a Account),
+    /// Switch Google account: any but the one signed in, so none is named.
+    Another,
+}
+
 impl FlowState {
     pub(crate) fn new(email: String, consent: bool, job: Option<Value>) -> Self {
         Self {
@@ -108,6 +117,11 @@ fn login_command(provider: &str, account: Option<&Account>, email: &str) -> Stri
             quote(&account.selector())
         ),
         ("claude", None) => "ghostex account-login claude --json".to_string(),
+        ("grok", Some(account)) => format!(
+            "ghostex account-login grok --account {} --json",
+            quote(&account.selector())
+        ),
+        ("grok", None) => "ghostex account-login grok --json".to_string(),
         (_, Some(account)) => format!("xswap login {}", quote(&account.selector())),
         (_, None) if !email.is_empty() => format!(
             "xswap add --login --share-history --email {} --json",
@@ -150,11 +164,7 @@ impl AccountsTab {
         }
         self.flows
             .insert(key.clone(), FlowState::new(account.email(), true, None));
-        let provider = if account.provider() == "claude" {
-            "claude"
-        } else {
-            "codex"
-        };
+        let provider = super::data::chat_provider(&account.provider()).unwrap_or("codex");
         self.start_flow(&key, provider, Some(account.clone()), None, cx);
     }
 
@@ -532,6 +542,15 @@ impl AccountsTab {
             .and_then(|job| job["status"].as_str().map(str::to_string));
         let active = starting || job.as_ref().is_some_and(job_active);
         let mut children: Vec<AnyElement> = Vec::new();
+        if active || job.is_some() || !error.is_empty() {
+            children.push(self.account_line(
+                p,
+                provider,
+                account.as_ref().map_or(SignInFor::New, SignInFor::Account),
+                hide,
+                cx,
+            ));
+        }
         let output = job
             .as_ref()
             .and_then(|job| job["output"].as_str())
@@ -550,23 +569,37 @@ impl AccountsTab {
                 // another computer says where it runs; its page opens here, Claude's code (if the
                 // page shows one) is pasted below, and Codex's one-time code is entered on the page.
                 (
-                    format!("Signing in on {name}…"),
+                    ghostex_i18n::tr_args("Signing in on {name}…", &[("name", &name)]),
                     if starting && job.is_none() {
-                        format!(
-                            "Ghostex is starting the {label} sign-in on {name}. Its page opens here."
+                        ghostex_i18n::tr_args(
+                            "Ghostex is starting the {label} sign-in on {name}. Its page opens here.",
+                            &[("label", &label), ("name", &name)],
                         )
                     } else if takes_address {
-                        "Sign in on the page that opened. Its last page won't load: copy that page's address from the address bar and paste it below.".to_string()
+                        match &shown_email {
+                            Some(email) => ghostex_i18n::tr_args(
+                                "Sign in as {account} on the page that opened. Its last page won't load: copy that page's address from the address bar and paste it below.",
+                                &[("account", &account_text(email, hide))],
+                            ),
+                            None => "Sign in on the page that opened. Its last page won't load: copy that page's address from the address bar and paste it below.".to_string(),
+                        }
                     } else if user_code.is_some() {
-                        "Enter the code below on the page that opened, then sign in. Ghostex finishes the rest.".to_string()
+                        match &shown_email {
+                            Some(email) => ghostex_i18n::tr_args(
+                                "Enter the code below on the page that opened, then sign in as {account}. Ghostex finishes the rest.",
+                                &[("account", &account_text(email, hide))],
+                            ),
+                            None => "Enter the code below on the page that opened, then sign in. Ghostex finishes the rest.".to_string(),
+                        }
                     } else {
                         match &shown_email {
-                            Some(email) => format!(
-                                "Finish on the page that opened as {}. If it shows a code, paste it below.",
-                                account_text(email, hide)
+                            Some(email) => ghostex_i18n::tr_args(
+                                "Finish on the page that opened as {account}. If it shows a code, paste it below.",
+                                &[("account", &account_text(email, hide))],
                             ),
-                            None => format!(
-                                "Finish on the page that opened with the {label} account you want. If it shows a code, paste it below."
+                            None => ghostex_i18n::tr_args(
+                                "Finish on the page that opened with the {label} account you want. If it shows a code, paste it below.",
+                                &[("label", &label)],
                             ),
                         }
                     },
@@ -574,7 +607,16 @@ impl AccountsTab {
             } else if starting && job.is_none() {
                 (
                     "Opening your browser…".to_string(),
-                    format!("Ghostex is starting the {label} sign-in."),
+                    match &shown_email {
+                        Some(email) => ghostex_i18n::tr_args(
+                            "Pick {account} there.",
+                            &[("account", &account_text(email, hide))],
+                        ),
+                        None => ghostex_i18n::tr_args(
+                            "Ghostex is starting the {label} sign-in.",
+                            &[("label", &label)],
+                        ),
+                    },
                 )
             } else if saving {
                 (
@@ -585,12 +627,13 @@ impl AccountsTab {
                 (
                     "Waiting for you to sign in…".to_string(),
                     match &shown_email {
-                        Some(email) => format!(
-                            "Finish in your browser as {}, then come back here.",
-                            account_text(email, hide)
+                        Some(email) => ghostex_i18n::tr_args(
+                            "Finish in your browser as {account}, then come back here.",
+                            &[("account", &account_text(email, hide))],
                         ),
-                        None => format!(
-                            "Finish in your browser with the {label} account you want to add, then come back here."
+                        None => ghostex_i18n::tr_args(
+                            "Finish in your browser with the {label} account you want to add, then come back here.",
+                            &[("label", &label)],
                         ),
                     },
                 )
@@ -778,13 +821,19 @@ impl AccountsTab {
                 .as_ref()
                 .and_then(|job| job["email"].as_str())
                 .filter(|email| !email.is_empty())
-                .map(|email| format!(" as {}", account_text(email, hide)))
-                .unwrap_or_default();
+                .map(|email| account_text(email, hide));
+            let signed_in = match &email {
+                Some(account) => ghostex_i18n::tr_args(
+                    "Signed in as {account}. Usage is up to date.",
+                    &[("account", account)],
+                ),
+                None => ghostex_i18n::tr("Signed in. Usage is up to date.").to_string(),
+            };
             children.push(notice_box(
                 p,
                 check_mark(),
                 "Connected".to_string(),
-                format!("Signed in{email}. Usage is up to date."),
+                signed_in,
             ));
         } else if status.as_deref() == Some("failed") || !error.is_empty() {
             let job = job.clone().unwrap_or(Value::Null);
@@ -863,6 +912,63 @@ impl AccountsTab {
             .gap(px(10.0))
             .text_size(px(text_size))
             .children(children)
+            .into_any_element()
+    }
+
+    /// Which account the sign-in is for, over every step of it: "Work · work@example.com ·
+    /// Claude account 3 · on m7-arch", or "New Claude account · on m7-arch".
+    ///
+    /// CDXC:AgentProviders 2027-01-01 DECISION: User, of a sign-in that named only the computer: "Didn't even say which account I'm logging into". Every sign-in says from the first moment to the last which account it is for: agent, number, name, address and computer. Broadcast mode leaves the number.
+    /// SEE-ALSO: server/src/session_chat_sign_in_words.rs, and the phone's src/accounts/SignInWho.tsx.
+    pub(super) fn account_line(
+        &self,
+        p: &SettingsPalette,
+        provider: &str,
+        account: SignInFor<'_>,
+        hide: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let agent = provider_label(provider);
+        let mut parts: Vec<String> = Vec::new();
+        match account {
+            SignInFor::New => parts.push(ghostex_i18n::tr_args(
+                "New {label} account",
+                &[("label", &agent)],
+            )),
+            SignInFor::Another => parts.push(agent.to_string()),
+            SignInFor::Account(account) => {
+                if !crate::app::screenshot_mode::screenshot_mode_on() {
+                    for part in [account.name(), account.email()] {
+                        let part = account_text(&part, hide);
+                        if !part.is_empty() && !parts.contains(&part) {
+                            parts.push(part);
+                        }
+                    }
+                }
+                let selector = account.selector();
+                parts.push(if selector.is_empty() {
+                    agent.to_string()
+                } else {
+                    ghostex_i18n::tr_args(
+                        "{label} account {number}",
+                        &[("label", &agent), ("number", &selector)],
+                    )
+                });
+            }
+        }
+        parts.push(ghostex_i18n::tr_args(
+            "on {computer}",
+            &[("computer", &self.helper_place(cx))],
+        ));
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(8.0))
+            .text_size(px(12.5))
+            .line_height(px(17.0))
+            .text_color(hsla(p.foreground))
+            .child(super::widgets::account_logo(p, provider, 14.0))
+            .child(div().flex_1().min_w_0().child(parts.join(" · ")))
             .into_any_element()
     }
 
@@ -988,7 +1094,7 @@ impl AccountsTab {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(p.muted))
-                    .child(label),
+                    .child(crate::app::window::native_modal_kit::tr_text(label)),
             )
             .child(
                 h_flex()
@@ -1047,14 +1153,16 @@ impl AccountsTab {
                 .map(Account::email)
                 .unwrap_or_else(|| job["email"].as_str().unwrap_or_default().to_string());
             let message = match (signed_in.is_empty(), wanted.is_empty()) {
-                (false, false) => format!(
-                    "You signed in as {}, not {}.",
-                    account_text(&signed_in, hide),
-                    account_text(&wanted, hide)
+                (false, false) => ghostex_i18n::tr_args(
+                    "You signed in as {account}, not {other}.",
+                    &[
+                        ("account", &account_text(&signed_in, hide)),
+                        ("other", &account_text(&wanted, hide)),
+                    ],
                 ),
-                (false, true) => format!(
-                    "You signed in as {}, a different account.",
-                    account_text(&signed_in, hide)
+                (false, true) => ghostex_i18n::tr_args(
+                    "You signed in as {account}, a different account.",
+                    &[("account", &account_text(&signed_in, hide))],
                 ),
                 _ => "The browser signed in to a different account.".to_string(),
             };
@@ -1064,7 +1172,10 @@ impl AccountsTab {
                 let label = if signed_in.is_empty() {
                     "Add it as a new account".to_string()
                 } else {
-                    format!("Add {} as a new account", account_text(&signed_in, hide))
+                    ghostex_i18n::tr_args(
+                        "Add {account} as a new account",
+                        &[("account", &account_text(&signed_in, hide))],
+                    )
                 };
                 actions.push(settings_sized_button(
                     p,
@@ -1094,26 +1205,37 @@ impl AccountsTab {
         {
             let sessions = blockers["sessions"].as_array().cloned().unwrap_or_default();
             let others = blockers["others"].as_u64().unwrap_or(0) as usize;
-            let plural = |count: usize, word: &str| {
-                format!("{count} {word}{}", if count == 1 { "" } else { "s" })
-            };
             let mut message = if sessions.is_empty() {
-                format!("Codex is open in {}.", plural(others.max(1), "window"))
+                match others.max(1) {
+                    1 => ghostex_i18n::tr("Codex is open in 1 window.").to_string(),
+                    count => ghostex_i18n::tr_args(
+                        "Codex is open in {count} windows.",
+                        &[("count", &count.to_string())],
+                    ),
+                }
             } else if sessions.len() == 1 {
-                "1 session is running Codex on this account. It pauses while you sign in and picks up when you open it.".to_string()
+                ghostex_i18n::tr("1 session is running Codex on this account. It pauses while you sign in and picks up when you open it.").to_string()
             } else {
-                format!(
-                    "{} sessions are running Codex on this account. They pause while you sign in and pick up when you open them.",
-                    sessions.len()
+                ghostex_i18n::tr_args(
+                    "{count} sessions are running Codex on this account. They pause while you sign in and pick up when you open them.",
+                    &[("count", &sessions.len().to_string())],
                 )
             };
             if !sessions.is_empty() && others > 0 {
                 message.push_str(&format!(
-                    " Also closes {} outside Ghostex.",
-                    plural(others, "Codex window")
+                    " {}",
+                    match others {
+                        1 => ghostex_i18n::tr("Also closes 1 Codex window outside Ghostex.")
+                            .to_string(),
+                        count => ghostex_i18n::tr_args(
+                            "Also closes {count} Codex windows outside Ghostex.",
+                            &[("count", &count.to_string())]
+                        ),
+                    }
                 ));
             } else if sessions.is_empty() {
-                message.push_str(" Signing in closes it.");
+                message.push(' ');
+                message.push_str(ghostex_i18n::tr("Signing in closes it."));
             }
             children.push(warning_text(p, message));
             if !sessions.is_empty() {
@@ -1136,7 +1258,13 @@ impl AccountsTab {
             let label = if sessions.is_empty() {
                 "Close Codex and continue".to_string()
             } else {
-                format!("Pause {} and continue", plural(sessions.len(), "session"))
+                match sessions.len() {
+                    1 => ghostex_i18n::tr("Pause 1 session and continue").to_string(),
+                    count => ghostex_i18n::tr_args(
+                        "Pause {count} sessions and continue",
+                        &[("count", &count.to_string())],
+                    ),
+                }
             };
             children.push(button_row(vec![settings_sized_button(
                 p,
@@ -1174,10 +1302,12 @@ impl AccountsTab {
         {
             children.push(warning_text(
                 p,
-                format!(
-                    "Signing in needs {}, which isn't on {} yet.",
-                    helper_label(provider),
-                    self.helper_place(cx)
+                ghostex_i18n::tr_args(
+                    "Signing in needs {helper}, which isn't on {computer} yet.",
+                    &[
+                        ("helper", &helper_label(provider)),
+                        ("computer", &self.helper_place(cx)),
+                    ],
                 ),
             ));
             children.push(button_row(vec![install]));
@@ -1200,9 +1330,9 @@ impl AccountsTab {
                     .iter()
                     .any(|tool| tool.provider() == provider && tool.installed());
             let message = if installed && refused_for_missing_helper(&message) {
-                format!(
-                    "{} is installed now. Try again to sign in.",
-                    helper_label(provider)
+                ghostex_i18n::tr_args(
+                    "{helper} is installed now. Try again to sign in.",
+                    &[("helper", &helper_label(provider))],
                 )
             } else {
                 message
@@ -1313,14 +1443,14 @@ pub(super) fn notice_box(
                         .line_height(px(18.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child(title),
+                        .child(crate::app::window::native_modal_kit::tr_text(title)),
                 )
                 .child(
                     div()
                         .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.muted))
-                        .child(detail),
+                        .child(crate::app::window::native_modal_kit::tr_text(detail)),
                 ),
         )
         .into_any_element()
@@ -1352,7 +1482,7 @@ fn warning_text(p: &SettingsPalette, text: String) -> AnyElement {
         } else {
             gpui::rgb(0xfcd34d)
         }))
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 

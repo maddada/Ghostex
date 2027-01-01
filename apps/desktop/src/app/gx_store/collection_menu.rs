@@ -100,16 +100,36 @@ impl GhostexGpuiApp {
         self.gx_store
             .diagnostics
             .collection_menu_ran(&action, true, self.gx_store.collection_menu);
+        let deleted = match action.as_str() {
+            "ungroup" => command.get("collectionId").and_then(Value::as_str),
+            _ => None,
+        };
+        self.gx_store_write_groups(remote_machine_id.as_deref(), &held, spaces, document, cx);
+        if let Some(collection_id) = deleted {
+            self.gx_store_offer_ungroup_undo(remote_machine_id, held, collection_id, cx);
+        }
+        true
+    }
+
+    /// Writes `document` over `held`, on the computer both are of.
+    fn gx_store_write_groups(
+        &mut self,
+        remote_machine_id: Option<&str>,
+        held: &CollectionsDocument,
+        spaces: Option<SpacesDocument>,
+        document: CollectionsDocument,
+        cx: &mut gpui::Context<Self>,
+    ) {
         // Ungroup keeps every project of the group in the group's Space (CDXC:Spaces 2026-09-28
-        // on `keep_spaces_across_collection_edit`).
+        // on `keep_spaces_across_collection_edit`), and its Undo brings the group back there.
         let kept = spaces
             .as_ref()
-            .and_then(|spaces| keep_spaces_across_collection_edit(spaces, &held, &document));
+            .and_then(|spaces| keep_spaces_across_collection_edit(spaces, held, &document));
         match remote_machine_id {
             Some(machine_id) => {
-                self.gx_store_send_remote_collections(&machine_id, &document, cx);
+                self.gx_store_send_remote_collections(machine_id, &document, cx);
                 if let Some(kept) = kept {
-                    self.gx_store_send_remote_spaces(&machine_id, &kept, cx);
+                    self.gx_store_send_remote_spaces(machine_id, &kept, cx);
                 }
             }
             None => {
@@ -119,6 +139,42 @@ impl GhostexGpuiApp {
                 }
             }
         }
-        true
+    }
+
+    /// The notice of a deleted group. Its Undo brings the group back with its projects and place.
+    #[cfg(not(ghostex_web))]
+    fn gx_store_offer_ungroup_undo(
+        &mut self,
+        remote_machine_id: Option<String>,
+        before: CollectionsDocument,
+        collection_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let collection_id = collection_id.to_string();
+        self.show_undo_notice(
+            ghostex_i18n::tr("Group deleted").to_string(),
+            None,
+            move |app, cx| {
+                let machine = remote_machine_id.as_deref();
+                let (now, spaces) = app.gx_store_project_documents(machine);
+                if let Some(document) =
+                    ghostex_gx_core::plan_ungroup_undo(&now, &before, &collection_id)
+                {
+                    app.gx_store_write_groups(machine, &now, spaces, document, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// The browser app has no such notice: its Delete Group asks first (gx-core sidebar_menu/collection.rs).
+    #[cfg(ghostex_web)]
+    fn gx_store_offer_ungroup_undo(
+        &mut self,
+        _: Option<String>,
+        _: CollectionsDocument,
+        _: &str,
+        _: &mut gpui::Context<Self>,
+    ) {
     }
 }

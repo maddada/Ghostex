@@ -12,6 +12,7 @@ use crate::ghostex_cli::args::{parse_args, Flags};
 use crate::ghostex_cli::output::{normalize_js_numbers, print_json};
 use crate::ghostex_cli::rpc::{self, CliError, CliResult};
 use crate::ghostex_cli::usage;
+use ghostex_settings_catalog::new_chats_open_in;
 
 /// The agent-facing settings catalog, rendered from the Settings catalog crate
 /// (`packages/settings-catalog`), the same text `cargo xtask help-generate` writes to
@@ -191,7 +192,9 @@ pub(crate) fn hidden_here(entry: &CatalogEntry, file: &Map<String, Value>) -> bo
 
 fn current_value(entry: &CatalogEntry, file: &Map<String, Value>) -> (Value, &'static str) {
     match file.get(&entry.key) {
-        Some(value) if !value.is_null() => (value.clone(), "file"),
+        Some(value) if !value.is_null() => {
+            (new_chats_open_in::named(&entry.key, value.clone()), "file")
+        }
         _ => (effective_default(entry).unwrap_or(Value::Null), "default"),
     }
 }
@@ -419,6 +422,12 @@ pub fn settings_command(args: &[String]) -> CliResult<()> {
         println!("{}", usage::settings_usage());
         return Ok(());
     }
+    let label = match subcommand {
+        "list" | "ls" | "get" | "set" | "reset" | "open" | "hotkeys" | "hotkey" | "export"
+        | "import" => format!("ghostex settings {subcommand}"),
+        _ => "ghostex settings".to_string(),
+    };
+    super::computers::refuse_other_computer_or_server(args, &label)?;
     match subcommand {
         "list" | "ls" => list_command(&rest),
         "get" => get_command(&rest),
@@ -448,6 +457,11 @@ fn require_settings_page(tab: &str) -> CliResult<()> {
 
 fn list_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
+    super::args::reject_unknown_flags(
+        &parsed.flags,
+        "ghostex settings list",
+        &["json", "writable", "tab", "computer", "server"],
+    )?;
     let catalog = catalog()?;
     let file = read_settings_file()?;
     let writable_only = parsed.flags.truthy("writable");
@@ -550,6 +564,11 @@ fn required_key(rest: &[String], verb: &str) -> CliResult<String> {
 
 fn get_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
+    super::args::reject_unknown_flags(
+        &parsed.flags,
+        "ghostex settings get",
+        &["json", "computer", "server", "port", "timeout", "noWait"],
+    )?;
     let key = required_key(&parsed.rest, "get")?;
     let entry = find_entry(&key)?;
     let file = read_settings_file()?;
@@ -562,17 +581,55 @@ fn get_command(args: &[String]) -> CliResult<()> {
         return Ok(());
     }
     let (current, source) = current_value(entry, &file);
-    println!("{}: {}", entry.key, format_value(&current));
+    print_setting_details(
+        entry,
+        &current,
+        source,
+        effective_default(entry),
+        hidden_here(entry, &file),
+        None,
+    );
+    Ok(())
+}
+
+fn print_setting_details(
+    entry: &CatalogEntry,
+    current: &Value,
+    source: &str,
+    default: Option<Value>,
+    hidden: bool,
+    computer: Option<(&str, &str)>,
+) {
+    match computer {
+        Some((name, server_id)) => {
+            println!(
+                "{}: {} (on {name}, {server_id})",
+                entry.key,
+                format_value(current)
+            );
+            println!("  computer:  {name} ({server_id})");
+        }
+        None => println!("{}: {}", entry.key, format_value(current)),
+    }
     println!("  title:     {}", entry.title);
     if !entry.subtitle.is_empty() {
         println!("  about:     {}", entry.subtitle);
     }
     println!("  type:      {}", type_summary(entry));
-    if let Some(default) = effective_default(entry) {
+    if let Some(default) = default {
         println!("  default:   {}", format_value(&default));
     }
-    if hidden_here(entry, &file) {
-        println!("  note:      Settings does not show this row on this computer right now.");
+    if hidden {
+        match computer {
+            Some((name, _)) => {
+                println!("  note:      Settings does not show this row on {name} right now.");
+            }
+            None => {
+                println!(
+                    "  note:      Settings does not show this row on this computer right now."
+                );
+            }
+        }
     }
     println!(
         "  source:    {}",
@@ -627,7 +684,6 @@ fn get_command(args: &[String]) -> CliResult<()> {
             }
         }
     );
-    Ok(())
 }
 
 pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
@@ -786,6 +842,11 @@ pub(crate) fn parse_value(entry: &CatalogEntry, raw: &str) -> CliResult<Value> {
             }
             Ok(number_value(number))
         }
+        // Its yes and no from before it was a choice of three.
+        "enum" if entry.key == new_chats_open_in::SETTING_KEY && parse_boolean(raw).is_some() => {
+            let detailed = Value::Bool(parse_boolean(raw) == Some(true));
+            Ok(new_chats_open_in::named(&entry.key, detailed))
+        }
         "enum" => {
             let allowed = option_values(entry);
             if allowed.contains(&raw) {
@@ -882,11 +943,13 @@ pub fn apply_setting(
     if !entry.agent_writable {
         return Err(not_writable_error(entry));
     }
+    // In the words `current_value` answers with, so a reset's saved default compares too.
+    let value = new_chats_open_in::named(&entry.key, value);
     let file = read_settings_file()?;
     let (previous, previous_source) = current_value(entry, &file);
     refuse_taken_swipe_keys(entry, &value, &file)?;
     let payload = json!({
-        "patch": { entry.key.clone(): value.clone() },
+        "patch": { entry.key.clone(): new_chats_open_in::as_saved(&entry.key, value.clone()) },
         "source": SETTINGS_UPDATE_SOURCE,
     });
     if let Err(error) = send_gxserver_cli_action("updateSettingsPatch", &payload, flags) {
@@ -1033,6 +1096,11 @@ fn save_windowless_choice_for_next_start(
 
 fn set_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
+    super::args::reject_unknown_flags(
+        &parsed.flags,
+        "ghostex settings set",
+        &["json", "computer", "server", "port", "timeout", "noWait"],
+    )?;
     let key = required_key(&parsed.rest, "set")?;
     let entry = find_entry(&key)?;
     if !entry.agent_writable {
@@ -1051,39 +1119,44 @@ fn set_command(args: &[String]) -> CliResult<()> {
 
 fn reset_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
+    super::args::reject_unknown_flags(
+        &parsed.flags,
+        "ghostex settings reset",
+        &["json", "computer", "server", "port", "timeout", "noWait"],
+    )?;
     let key = required_key(&parsed.rest, "reset")?;
     let entry = find_entry(&key)?;
     if !entry.agent_writable {
         return Err(not_writable_error(entry));
     }
-    // As in the Settings window: whoever started without Unsend goes back to off.
-    let started_without_unsend = entry.key == ghostex_settings_catalog::unsend::SWITCH_KEY
-        && ghostex_settings_catalog::unsend::started_off(&read_settings_file()?);
-    let default = started_without_unsend
-        .then_some(Value::Bool(false))
-        .or_else(|| {
-            ghostex_settings_catalog::availability::platform_default(
-                ghostex_settings_catalog::Platform::current(),
-                &entry.key,
-            )
-            .map(|value| ghostex_settings_catalog::ToJson::to_json(value).to_value())
-        })
-        .or_else(|| {
-            ghostex_settings_catalog::reset_value(&entry.key)
-                .map(|value| ghostex_settings_catalog::ToJson::to_json(&value).to_value())
-        })
-        .or_else(|| entry.default.clone())
-        .ok_or_else(|| {
-            CliError::Other(format!(
-                "\"{}\" has no catalog default to reset to.",
-                entry.key
-            ))
-        })?;
+    let default = ghostex_settings_catalog::availability::platform_default(
+        ghostex_settings_catalog::Platform::current(),
+        &entry.key,
+    )
+    .map(|value| ghostex_settings_catalog::ToJson::to_json(value).to_value())
+    .or_else(|| {
+        ghostex_settings_catalog::reset_value(&entry.key)
+            .map(|value| ghostex_settings_catalog::ToJson::to_json(&value).to_value())
+    })
+    .or_else(|| entry.default.clone())
+    .ok_or_else(|| {
+        CliError::Other(format!(
+            "\"{}\" has no catalog default to reset to.",
+            entry.key
+        ))
+    })?;
     apply_setting(entry, default, &parsed.flags, "reset")
 }
 
 pub(super) fn open_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
+    super::args::reject_unknown_flags(
+        &parsed.flags,
+        "ghostex settings open",
+        &[
+            "json", "tab", "computer", "server", "port", "timeout", "noWait",
+        ],
+    )?;
     let key = parsed
         .rest
         .first()
@@ -1164,4 +1237,57 @@ pub(super) fn open_command(args: &[String]) -> CliResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod computer_and_flag_tests {
+    use super::settings_command;
+
+    fn s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn settings_refuses_writes_and_list_on_other_computers_and_unknown_flags() {
+        for argv in [
+            vec![
+                "set",
+                "coordinatorUseV2",
+                "true",
+                "--computer",
+                "NoSuchComputer",
+            ],
+            vec!["reset", "coordinatorUseV2", "--computer", "NoSuchComputer"],
+            vec!["list", "--computer", "NoSuchComputer"],
+            vec!["open", "coordinatorUseV2", "--computer", "NoSuchComputer"],
+            vec!["hotkeys", "list", "--computer", "NoSuchComputer"],
+            vec!["get", "coordinatorUseV2", "--computer", "NoSuchComputer"],
+        ] {
+            let err = settings_command(&s(&argv)).unwrap_err().to_string();
+            assert!(
+                err.contains("only runs on this computer"),
+                "{argv:?}: {err}"
+            );
+        }
+
+        let err = settings_command(&s(&["get", "coordinatorUseV2", "--computer"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--computer requires"), "{err}");
+
+        let err = settings_command(&s(&["get", "coordinatorUseV2", "--server", "remote"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--server remote"), "{err}");
+
+        let err = settings_command(&s(&["get", "coordinatorUseV2", "--bogus"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Unknown flag --bogus"), "{err}");
+
+        let err = settings_command(&s(&["set", "coordinatorUseV2", "true", "--bogus"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Unknown flag --bogus"), "{err}");
+    }
 }

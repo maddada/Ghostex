@@ -13,7 +13,7 @@ USAGE
                               [--json]
   ghostex coordinator make-main <session-ref> [--computer <name>] [--json]
   ghostex coordinator options [--json]
-  ghostex coordinator list [--project-id <id>] [--all] [--json]
+  ghostex coordinator list [--project-id <id>] [--all] [--computer <name>] [--json]
   ghostex coordinator inbox [--coordinator <ref>] [--json]
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--all-threads] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
@@ -37,7 +37,7 @@ USAGE
                               [--account <number|email|hub> [--user-named]]
                               [--worktree [--base-branch <branch>]]
                               [--project-id <id> | --path <folder>] [--computer <name|auto>]
-                              [--light] [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
+                              [--light] [--read-only] [--chrome] [--cloud-subworkers] [--page "<page title>" [--page-ask "<the user's words>"]]
                               [--card <page id>#<Q12>] [--item <W7> [--new-thread] | --no-item]
                               [--from <R12>] [--parent <W10>] [--target "<device|dest>"]
                               [--done-when "<outcome>"] [--link <url|path>]...
@@ -50,6 +50,8 @@ USAGE
   ghostex coordinator unlink <thread-ref> [--coordinator <ref>] [--json]
   ghostex coordinator rename-self "<title>" [--json]
   ghostex coordinator note "<commit> <one line>" [--wake] [--json]
+  ghostex coordinator tell question|stuck|start|waiting|done "<one or two sentences>"
+                              [--for <30m|2h>] [--json]
   ghostex coordinator next-tag [--json] [--coordinator <ref>]
   ghostex coordinator rename <thread-ref> "<title>" [--coordinator <ref>] [--json]
   ghostex coordinator resolve <thread-ref> [--keep-open] [--force] [--json]
@@ -63,6 +65,7 @@ USAGE
   ghostex coordinator withdraw <Q12|Q12-Q19|page-id|url|file.html>... [--coordinator <ref>] [--json]
   ghostex coordinator sleep-inactive-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator acknowledge-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
+  ghostex coordinator progress [--coordinator <ref>]
   ghostex coordinator item list [<W7>] [--all | --check] [--answers] [--json] [--coordinator <ref>]
   ghostex coordinator item ready [--json] [--coordinator <ref>]
   ghostex coordinator item add "<line of work>" [--from <R12|last>]... [--thread <thread-ref>]... [--now "<line>"]
@@ -142,6 +145,9 @@ USAGE
   ghostex coordinator setup welcome
   ghostex coordinator setup explain [--json] [--browser]
   ghostex coordinator setup threads <large|focused|simple> [--agent <a>] [--model <m>] [--effort <e>]
+  ghostex coordinator setup threads <large|focused|simple> --models "<agent> <model> <effort>, ..."
+  ghostex coordinator setup case <number|default> --models "<agent> <model> <effort>, ..."
+  ghostex coordinator setup carry-on <on|off>
   ghostex coordinator setup low-usage <switch|ask|wait> [--agent <a>]
 
 WHAT A COORDINATOR IS
@@ -192,6 +198,7 @@ CONTROL PANEL
   change each one, the draft, model ids and efforts.
   When the user asks for one of these, change it yourself at once and say so:
     work-items, inbox-and-pages, automatic-recovery
+    updates-in-chat (the one-line updates Ghostex writes into your chat)
     follow-up-reminders, reply-length-check, keep-work-in-threads (you may only turn
     these three on; they check you, so only the user turns them off)
   panel set work-items off changes one. The user sees who changed what and when
@@ -202,6 +209,9 @@ CONTROL PANEL
   containing only changed draft fields. config merges one level, lists replace in full.
   For example {"config":{"rules":[{"when":"Design","computer":"main"}]}}.
   Tell the user to review it in Control panel. Never approve a proposal yourself.
+  cloud-subworkers (off unless the user asks) lets every new thread here give the parts
+  that need only the code on GitHub to Claude cloud subworkers; start-thread
+  --cloud-subworkers does it for one thread. `ghostex claude-cloud guide` has the rest.
 
 CREATE
   create starts a coordinator in your project (--project-id picks another;
@@ -242,14 +252,18 @@ PROMOTE
   connected to (`ghostex computers` lists them); that computer promotes it. A ref that already names its computer needs no flag.
 
 MAIN COORDINATOR
-  Each project has one main coordinator on each computer: the one to contact by
-  default when an agent (or Ghostex AI) wants something from that project.
+  Each project has one main coordinator, also when it is on several computers:
+  the one to contact by default when an agent (or Ghostex AI) wants something
+  from that project.
   The first coordinator created in a project gets it; make-main gives it to
-  another coordinator there (right-click > Coordinator > Make Main Coordinator
-  does the same).
-  Closing or deleting the main one passes it to the oldest coordinator left in
-  that project. list marks it with "main" (`isMainCoordinator` with --json).
-  To reach it without its session ref:
+  another one (right-click > Coordinator > Make Main Coordinator does the same).
+  The one you made main last leads, on whichever computer it is; without a pick
+  the oldest does. The other computers' coordinators keep their threads.
+  Closing or deleting the main one passes it on. list marks it with "main"
+  (`isMainCoordinator` with --json) and names it on a coordinator here whose
+  project has its main one on another computer (`mainCoordinator`).
+  To reach it without its session ref, on whichever computer it is (while that
+  one is away, the one here; --computer <name> means that computer's own):
     ghostex agents send --main-coordinator --project-id <id> [--computer <name>] "<text>"
   See ghostex agents --help for what happens when a project has none.
   What the project's checkout holds on each computer (uncommitted files,
@@ -334,6 +348,8 @@ THREADS
   Settings > Accounts, when no account has a reading, or when the agent runs on
   its own login. A workspace's own accounts stay its pool and go before a
   pinned account. --account is never capped.
+  The receipt's "splitHint" says the user's request looked like a huge job that may
+  have gone whole to this one thread: read ghostex coordinator guide wide.
   --read-only starts the thread's agent in its read-only mode, for a reviewer
   or a researcher that should not change anything: Codex in its read-only
   sandbox (Read Only), which refuses writes; Claude in Plan mode, which blocks
@@ -392,6 +408,12 @@ THREADS
   silently on v2 coordinators (updating its attached item's In progress line
   and queuing into the coordinator's passive digest); pass --wake to wake the
   coordinator right away (v1 coordinators always receive it right away).
+  tell, run inside a thread, is its own message to its coordinator, because
+  the end of a turn wakes nobody: question, stuck, start (something the
+  coordinator should start) and done wake it; waiting only shows under
+  In progress until its time is over (--for, one hour by default, 12h at
+  most). A thread with a work item finishes with `item done` instead of
+  tell done, and a decision for the user goes to `ghostex needs-you add`.
   `ghostex agents send <thread-ref> "<text>"` sends a thread a follow-up;
   `ghostex read-session-chat <thread-ref> --last 2 --format text` reads it.
   `ghostex agents create` run by a coordinator also links the new session;
@@ -471,7 +493,7 @@ IN PROGRESS
   start it again on the same brief) and Drop; page drop <id> takes one off.
 
 ONE CARD OF A LIVE PAGE
-  On a page with five or more questions the user can send one card before the
+  On a page with two or more questions the user can send one card before the
   rest. You get it as <ghostex-page-card>, and the other cards are still open:
   act on that card only. start-thread --card <page id>#<Q12> starts its thread
   and shows the card as Working with a link to it; the card says Finished when
@@ -737,10 +759,18 @@ SETUP
   setup explain shows "How coordinators work", the page Ghostex ships, in
   this chat like ghostex show, only when the user asks for it; Settings >
   Coordinators links it too.
-  setup threads and setup low-usage change it when the user asks in words
-  ("use Codex for simple work this week"). They change what the user spends,
-  so the user gets one card to approve first. ghostex changes lists each
-  change with Undo.
+  A kind of work can name up to six models in order. The first one with
+  room gets the new thread, after every account of an agent was looked at.
+  A thread whose model runs out while it works goes on with the next one by
+  itself, unless setup carry-on is off or the thread was started with a
+  named --agent or --model: that one stops and asks the user.
+  setup threads, setup carry-on and setup low-usage change it when the user
+  asks in words ("use Codex for simple work this week", "Opus first, then
+  Codex"). --models is the whole list, first one first, by the names
+  setup show --json has. setup case does the same for one case of this
+  coordinator's Control panel. They change what the user spends, so the
+  user gets one card to approve first. ghostex changes lists each change
+  with Undo.
   setup page, save, copy and suggest are gone and say where the setup went.
 
 COORDINATOR PLAYBOOK

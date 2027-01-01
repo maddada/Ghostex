@@ -242,8 +242,6 @@ pub(crate) struct NativeChatView {
     /// Each one-line card's title width as last painted, the time stepped aside (unscaled), by
     /// card, which its name and time fit in (cards.rs `title_fit`).
     pub(super) title_room: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
-    /// What the working card measured at its last paint (`working_card.rs`).
-    pub(super) working_card: super::working_card::WorkingCardCells,
     /// The running tool calls' shimmer and spinner, drawn over the rows (row_motion.rs).
     pub(super) row_motion: super::row_motion::RowMotion,
     /// The repeating indicators the pane draws over the chat (indicator_overlay.rs).
@@ -275,6 +273,12 @@ pub(crate) struct NativeChatView {
     /// How many rows the transcript list holds after the transcript's own for messages just
     /// sent that the core has not drawn yet (send_watch.rs).
     pub(super) sent_rows_listed: usize,
+    /// The transcript list ends with the agent's status row (status_row.rs).
+    pub(super) status_row: bool,
+    /// The end of the chat, where the agent's status is, is scrolled out of sight.
+    pub(super) status_out_of_sight: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The ring round the ↓ button, where the pane draws it (scroll_bottom.rs).
+    pub(super) jump_ring: super::indicator_overlay::LiftedPlace,
     /// The chat box's pill strip (pills_strip.rs).
     pub(super) pills_strip: super::pills_strip::PillsStripCells,
     pub(super) save_markdown_window: super::save_markdown::SaveMarkdownWindowState,
@@ -304,6 +308,13 @@ pub(crate) struct NativeChatView {
     /// True while an opened Quiet View Working line's rows render (`line.running`): running
     /// thoughts sit in `SINGLE_LINE_CARD.shell` like plain tool-call groups (`thinking_card.rs`).
     pub(super) quiet_working: bool,
+    /// True while a row a thread sent renders beside its icon (thread_bubble.rs): the bubble has
+    /// the time, and an answered page is a bubble too.
+    pub(super) delivered_row: bool,
+    /// That row's time.
+    pub(super) delivered_time: String,
+    /// The bubbles in the chat by row id, with whether another one follows right after it.
+    pub(super) joined_bubbles: HashMap<String, bool>,
     /// How the finished turn row an opened Quiet View line is drawing right now looks there
     /// (gx-chat-core `QuietTurnLook`); the turn's row takes it, so nothing nested in it sees it.
     pub(super) quiet_turn: Option<ghostex_gx_chat_core::transcript::quiet_view::QuietTurnLook>,
@@ -354,9 +365,17 @@ pub(crate) struct NativeChatView {
     pub(super) maximized_opening: bool,
     /// True while this session's pane is off screen: its modal windows stay closed, and the state behind them waits for the pane to come back.
     pub(super) pane_hidden: bool,
+    /// It shows as a small picture in Flow's overview: its windows stay closed as in a hidden pane, but what it says is still drawn.
+    pub(crate) pictured: bool,
     /// Its document stands still (`set_document_paused`).
     pub(crate) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
+    /// `main_window` is minimized or fully covered (`child_window.rs`).
+    #[cfg(not(ghostex_web))]
+    pub(super) window_covered: bool,
+    /// Follows `main_window`'s visibility for `window_covered`.
+    #[cfg(not(ghostex_web))]
+    pub(super) window_visibility: Option<gpui::Subscription>,
     /// The native view of `main_window`, which the chat's own child windows attach to and are placed in.
     pub(super) drawn_native_view: Option<*mut std::ffi::c_void>,
     /// What Catch up's Live page is made in, in that window. Linux names one here only: its child windows are placed without a parent.
@@ -391,6 +410,8 @@ pub(crate) struct NativeChatView {
     /// Redraws the view when an app modal opens or closes over the window (`AppModalOverChat`).
     _app_modal_subscription: Subscription,
     pub(crate) send_hold_task: Option<gpui::Task<()>>,
+    /// The queue's rows are shown while there are enough of them to fold (queue.rs `queue_folds`).
+    pub(crate) queue_open: bool,
     pub(crate) send_hold_fired: bool,
     pub(crate) stop_cooldown_task: Option<gpui::Task<()>>,
     /// How far the status line under the composer is scrolled sideways (context_meter.rs).
@@ -491,6 +512,8 @@ pub(crate) struct NativeChatView {
     pub(super) composer_reference_task: Option<gpui::Task<()>>,
     /// A quote pill pressed in the chat box, which a drag moves (quote_pill_drag.rs).
     pub(super) quote_drag: Option<super::quote_pill_drag::QuoteDrag>,
+    /// A queued message being dragged to another place (queue_drag.rs).
+    pub(super) queue_drag: super::queue_drag::QueueDrag,
     /// Path of the image pill under the pointer.
     pub(super) composer_image_hover: Option<String>,
     /// Image the caret last sat against, so a caret move repaints the thumbnails only when it matters.
@@ -684,6 +707,8 @@ pub(crate) struct NativeChatView {
     /// The message the send gate holds, as it was when the hold began (send_watch.rs).
     pub(super) held_log: Option<super::send_watch::HeldLog>,
     pub(crate) composer_ready: bool,
+    /// The store has text for this box that it opened without, because it is parked or was submitted.
+    holds_unshown_text: bool,
     /// What the box opened with from the store.
     stored_draft: ghostex_gx_chat_core::composer::view_drafts::StoredDraft,
     pub(crate) expanded: FoldKeys,
@@ -834,6 +859,15 @@ pub(crate) struct NativeChatView {
 impl EventEmitter<NativeChatEvent> for NativeChatView {}
 
 impl NativeChatView {
+    /// Whether this chat currently has an open floating card, question modal, secret request, or
+    /// Catch up panel on screen.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn has_open_card_or_question(&self) -> bool {
+        self.board.dock_modal.is_some()
+            || self.inbox_catch_up().is_object()
+            || self.secret_request_open()
+    }
+
     pub(crate) fn new(config: NativeChatConfig, cx: &mut Context<Self>) -> Self {
         super::fonts::register(cx);
         super::keyboard::register(cx);
@@ -871,6 +905,12 @@ impl NativeChatView {
                 runtime.call("action", vec![action]);
             }
             crate::app::pending_actions::register_chat_view(cx.weak_entity(), cx);
+        }
+        if config.page_box.is_none() {
+            let chat = cx.weak_entity();
+            for action in crate::app::gx_store::inbox_chat_opened(config, chat, cx) {
+                runtime.call("action", vec![action]);
+            }
         }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
@@ -1041,7 +1081,6 @@ impl NativeChatView {
             pill_bounds: Default::default(),
             stat_room: Default::default(),
             title_room: Default::default(),
-            working_card: Default::default(),
             row_motion: Default::default(),
             indicator_overlay,
             _indicator_overlay_host: indicator_overlay_host,
@@ -1053,6 +1092,9 @@ impl NativeChatView {
             link_presentations_cache: Default::default(),
             transcript_appearance: None,
             sent_rows_listed: 0,
+            status_row: false,
+            status_out_of_sight: Default::default(),
+            jump_ring: Default::default(),
             pills_strip: Default::default(),
             context_editor_window: Default::default(),
             save_markdown_window: Default::default(),
@@ -1068,6 +1110,9 @@ impl NativeChatView {
             hide_file_changes: false,
             quiet_steps: false,
             quiet_boxed: false,
+            delivered_row: false,
+            delivered_time: String::new(),
+            joined_bubbles: HashMap::new(),
             quiet_working: false,
             quiet_turn: None,
             quiet_card_header: false,
@@ -1093,8 +1138,13 @@ impl NativeChatView {
             maximized_wanted: false,
             maximized_opening: false,
             pane_hidden: false,
+            pictured: false,
             document_paused: false,
             main_window: None,
+            #[cfg(not(ghostex_web))]
+            window_covered: false,
+            #[cfg(not(ghostex_web))]
+            window_visibility: None,
             drawn_native_view: None,
             drawn_page_parent: None,
             drawn_window_size: gpui::Size::default(),
@@ -1115,6 +1165,7 @@ impl NativeChatView {
                     cx.notify()
                 }),
             send_hold_task: None,
+            queue_open: false,
             send_hold_fired: false,
             stop_cooldown_task: None,
             composer_measurements: None,
@@ -1161,6 +1212,7 @@ impl NativeChatView {
             composer_reference_click: 0,
             composer_reference_task: None,
             quote_drag: None,
+            queue_drag: Default::default(),
             composer_image_hover: None,
             composer_caret_image: None,
             async_answer_input: None,
@@ -1248,6 +1300,7 @@ impl NativeChatView {
             last_send_at: None,
             held_log: None,
             composer_ready: false,
+            holds_unshown_text: false,
             stored_draft: Default::default(),
             expanded: FoldKeys::default(),
             retired_answer_cards: Default::default(),
@@ -1323,7 +1376,7 @@ impl NativeChatView {
     }
 
     /// For who had the chat painted into a picture, which takes no input.
-    #[cfg_attr(any(ghostex_web, not(target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn set_composer_painted_focused(&self, focused: bool) {
         self.composer_painted_focused.set(focused);
     }
@@ -1367,11 +1420,11 @@ impl NativeChatView {
             self.composer_painted_focused.set(false);
             let draft = self.draft.clone();
             // Kept at the box's cap from here on by `sync_composer_rows` (composer_rows.rs).
-            let max_lines = self.composer_rows.max_lines;
+            let rows = self.composer_rows;
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(enter_sends)
-                    .auto_grow(1, max_lines)
+                    .auto_grow(rows.min_lines, rows.max_lines)
                     .auto_text_direction(true)
                     .default_value(draft)
             });
@@ -1742,6 +1795,7 @@ impl NativeChatView {
             && self.pending_draft_target.is_none()
             && !self.pending_target_move_in_flight
             && self.draft.trim().is_empty()
+            && !self.holds_unshown_text
             && self.items.is_empty()
             && self.sent_rows_listed == 0
             && !self.pending_send
@@ -1791,6 +1845,8 @@ impl NativeChatView {
         self.retarget_send_watch();
         let runtime = Self::start_runtime(&self.config, cx);
         runtime.set_focused(self.pane_focused);
+        #[cfg(not(ghostex_web))]
+        runtime.set_window_covered(self.window_covered);
         if let Some(action) = submission {
             runtime.call("action", vec![action]);
         }
@@ -2183,9 +2239,10 @@ impl NativeChatView {
                     || drawn["secretRequests"] != self.snapshot["secretRequests"]));
         if board_changed {
             self.note_work_button(cx);
-            if self.board.docked {
-                gpui::App::notify(cx, self.board_dock_host.entity_id());
-            }
+        }
+        // The docked panel lists the Inbox too.
+        if (board_changed || dock_changed) && self.board.docked {
+            gpui::App::notify(cx, self.board_dock_host.entity_id());
         }
         if saw_drained
             && (dock_changed || self.snapshot["workDock"].is_object())
@@ -2224,7 +2281,11 @@ impl NativeChatView {
     }
 
     fn notify_if_shown_immediate(&mut self, cx: &mut Context<Self>) {
-        if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
+        if self.pictured && !cfg!(target_os = "macos") {
+            return self.notify_if_shown(cx);
+        }
+        let hidden = self.pane_hidden && !self.pictured;
+        if self.option_menu.is_none() && (hidden || self.last_render.is_none()) {
             return;
         }
         self.last_notified = Some(web_time::Instant::now());
@@ -2243,16 +2304,25 @@ impl NativeChatView {
     /// Elapsed time since a draw cannot tell whether a pane is hidden: an idle visible chat stopped painting model results after one second until a hover redrew it. Use the pane's existing visibility state. Claude's first-run cards on a new Windows install stayed blank the same way.
     fn notify_if_shown(&mut self, cx: &mut Context<Self>) {
         const NOTIFY_MIN_INTERVAL: Duration = Duration::from_millis(50);
-        if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
+        /// Each one lays the whole chat out again for its picture. On the Mac the picture itself
+        /// sees to it that this is not too often (`FRESH_SMALL` in islands/picture.rs).
+        const PICTURED_MIN_INTERVAL: Duration = Duration::from_millis(250);
+        let hidden = self.pane_hidden && !self.pictured;
+        if self.option_menu.is_none() && (hidden || self.last_render.is_none()) {
             return;
         }
+        let min_interval = if self.pictured && !cfg!(target_os = "macos") {
+            PICTURED_MIN_INTERVAL
+        } else {
+            NOTIFY_MIN_INTERVAL
+        };
         let now = web_time::Instant::now();
         if let Some(at) = self.last_notified
-            && now.duration_since(at) < NOTIFY_MIN_INTERVAL
+            && now.duration_since(at) < min_interval
         {
             if !self.notify_scheduled {
                 self.notify_scheduled = true;
-                let wait = NOTIFY_MIN_INTERVAL - now.duration_since(at);
+                let wait = min_interval - now.duration_since(at);
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(wait).await;
                     let _ = this.update(cx, |this, cx| {
@@ -2403,6 +2473,16 @@ impl NativeChatView {
                 Some("composerClearExpected") => {
                     if request["params"]["text"].as_str() == Some(self.draft.as_str()) { self.replace_draft("",false,false,cx); }
                 }
+                // A tapped answer goes into the chat box, or what stood there comes back
+                // (gx-chat-core `questions/box_answers.rs`).
+                Some("composerSwapExpected") => {
+                    let placed = request["params"]["expected"].as_str() == Some(self.draft.as_str());
+                    if placed {
+                        let content = request["params"]["content"].as_str().unwrap_or_default();
+                        self.replace_draft(content,false,false,cx);
+                    }
+                    self.invoke(json!({"type":"boxAnswersPlaced","placed":placed,"text":self.draft}),cx);
+                }
                 Some("returnedPrompt") => self.invoke(json!({"type":"applyReturned","text":request["params"]["text"],"current":self.draft}),cx),
                 Some("composerInit") => {
                     let live_input = self
@@ -2423,6 +2503,7 @@ impl NativeChatView {
                     self.draft_id = entry["version"]["draftId"].as_str().unwrap_or_default().to_string();
                     self.draft_revision = entry["version"]["revision"].as_u64().unwrap_or(1);
                     let restored = if entry["parked"] == true || entry["submitted"] == true { String::new() } else { entry["text"].as_str().unwrap_or_default().to_string() };
+                    self.holds_unshown_text = restored.is_empty() && !entry["text"].as_str().unwrap_or_default().trim().is_empty();
                     self.stored_draft = ghostex_gx_chat_core::composer::view_drafts::StoredDraft::new(
                         &restored,
                         entry["updatedAt"].as_f64(),
@@ -2534,6 +2615,12 @@ impl NativeChatView {
                     let mut answer = request["params"].clone();
                     answer["machineId"] = json!(self.config.machine_id);
                     self.host("answerOwnerAsk", answer, cx)
+                }
+                // "In all chats" on an approval card (owner_security/skip_everywhere.rs).
+                Some("host") if request["method"] == "skipPermissionsOnThisComputer" => {
+                    let mut asked = request["params"].clone();
+                    asked["machineId"] = json!(self.config.machine_id);
+                    self.host("skipPermissionsOnThisComputer", asked, cx)
                 }
                 Some("host") if matches!(request["method"].as_str(), Some("checkComputer" | "reconnectComputer")) => {
                     self.host(request["method"].as_str().unwrap_or_default(), json!({"machineId": self.config.machine_id}), cx)
@@ -2653,13 +2740,17 @@ impl NativeChatView {
         let diagnostic_session = format!("{}:{}", config.project_id, config.session_id);
         params.insert("projectId".into(), config.project_id.into());
         params.insert("sessionId".into(), config.session_id.into());
+        let before_message = params
+            .remove(crate::app::gx_chat::SAVE_BEFORE_MESSAGE)
+            .is_some();
         let params = Value::Object(params);
         let id = request["id"].clone();
         // A message's own call to gxserver: when it left after Enter and how long it took go in
         // the send log (send_watch.rs).
         let delivery_call = matches!(method, "sendSessionChatMessage" | "queueSessionChatPrompt")
             .then(|| (self.since_last_send_ms(), web_time::Instant::now()));
-        let task = cx.background_executor().spawn(async move {
+        let started_as = endpoint.clone();
+        let call = async move {
             let remote_unconnected = config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
                 && config.remote.is_none();
             if import_attachments {
@@ -2706,7 +2797,8 @@ impl NativeChatView {
                 }
             };
             super::rpc::request(remote, &endpoint, &params).await
-        });
+        };
+        let task = super::rpc::start(&started_as, before_message, cx.background_executor(), call);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {

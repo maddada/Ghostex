@@ -73,6 +73,9 @@ pub(crate) fn create_cloud_copy(
         "runtimeSettings".to_string(),
         json!({ "accountId": account_id, "firstUserMessage": summary }),
     );
+    if crate::accounts::named_by::is_agent(params) {
+        create.insert(crate::accounts::named_by::BY_AGENT.to_string(), json!(true));
+    }
     let create = super::cloud_create_params(&repository, &create)?.unwrap_or(create);
     let project = repository.resolve_create_session_project(&create)?;
     let mut resolved =

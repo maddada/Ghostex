@@ -43,6 +43,7 @@ fn notice_from_rule(
         rule.title,
     )
     .with_input_blocking(rule.blocks_input)
+    .with_refused((rule.title == CHAT_FULL_TITLE).then_some(RefusedRequest::ChatFull))
     .with_detail(
         match evidence.as_deref().and_then(limit_reset).or_else(|| {
             (rule.detail == ANTIGRAVITY_USAGE_LIMIT_DETAIL)

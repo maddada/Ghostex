@@ -219,6 +219,7 @@ pub(crate) fn gpui_spawn_custom_workspace_editor_command(
             process
         }
     };
+    crate::restore_wayland_display_for_process_command(&mut process);
     for arg in &command.args {
         process.arg(arg);
     }
@@ -236,6 +237,7 @@ pub(crate) fn gpui_spawn_workspace_editor_command(
     project_path: &Path,
 ) -> Result<(), String> {
     let mut command = std::process::Command::new("/usr/bin/env");
+    crate::restore_wayland_display_for_process_command(&mut command);
     command.arg(target.command);
     match target.launch_kind {
         GpuiWorkspaceEditorLaunchKind::DirectPath => {

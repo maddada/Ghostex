@@ -3,10 +3,12 @@
 
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::air::{
-    PillKind, RowText, air_card, air_intro, air_pill, air_row, air_small, air_switch_row,
+    PillKind, RowText, air_card, air_intro, air_pill, air_row, air_row_to_come, air_small,
+    air_switch_row,
 };
+use super::super::super::fields::{settings_switch, skeleton};
 use super::super::super::palette::SettingsPalette;
-use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS, UsageWindow};
+use super::data::{Account, AccountsState, PROVIDERS, UsageWindow, day_and_time};
 use super::rows::overview_windows;
 use super::widgets::{account_logo, account_text, usage_bar};
 use super::{AccountsTab, MachineShown, Pane};
@@ -18,16 +20,17 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 
-/// "Back at 11:00", or with the day when it is not today.
+/// "Back at 11:00 AM", or with the day when it is not today.
 fn back_at(window: &UsageWindow) -> Option<String> {
     let at = chrono::DateTime::parse_from_rfc3339(window.resets_at.as_deref()?).ok()?;
     let at = at.with_timezone(&chrono::Local);
     let today = at.date_naive() == chrono::Local::now().date_naive();
-    let time = at.format(if today { "%-H:%M" } else { "%a %-H:%M" });
-    Some(ghostex_i18n::tr_args(
-        "Back at {time}",
-        &[("time", &time.to_string())],
-    ))
+    let time = if today {
+        crate::app::helpers::clock::moment(&at, "{time}")
+    } else {
+        day_and_time(at)
+    };
+    Some(ghostex_i18n::tr_args("Back at {time}", &[("time", &time)]))
 }
 
 /// Whether both agents go on with another account at a limit (their Gx Max rule "Switch accounts").
@@ -53,12 +56,20 @@ impl AccountsTab {
         if self.sign_ins_denied(cx) {
             return page.child(self.render_access_off_section(&p, cx));
         }
+        // Until the first answer it stands on what the sidebar knows, as Gx Max's page does.
+        let unread = self.never_read(cx);
         let data = self.client.read(cx).data.clone();
+        let data = data.or_else(|| unread.then(|| self.sidebar_accounts(cx)));
+        let to_come = (data.as_ref())
+            .filter(|_| unread)
+            .map(|known| self.rows_to_come(known, cx))
+            .unwrap_or_default();
         let providers = self.sign_in_providers(cx);
         let pane = data
             .as_ref()
-            .and_then(|data| self.effective_pane(data, providers))
-            .filter(|pane| !matches!(pane, Pane::Rules(_)));
+            .and_then(|data| self.effective_pane(data, providers, cx))
+            .filter(|pane| !matches!(pane, Pane::Rules(_)))
+            .filter(|pane| !unread || super::to_come::stands_unread(pane));
         if let (Some(pane), Some(data)) = (pane, &data) {
             return page.child(self.render_focused_pane(&p, pane, data, window, cx));
         }
@@ -69,25 +80,35 @@ impl AccountsTab {
             ),
             None => "Gx works with the AI plans you already have.".to_string(),
         };
+        self.settle_page(cx);
         let page = page
             .child(air_intro(&p, intro))
-            // Reading, a failure or a helper to install, as Gx Max says it.
-            .children(self.render_accounts_section(cx));
+            // A helper to install, as Gx Max says it.
+            .children(self.render_accounts_section(true, cx));
         let Some(data) = data else {
             return page;
         };
-        let accounts: Vec<Account> = PROVIDERS
+        let accounts: Vec<Account> = data
+            .chat_providers()
             .iter()
-            .chain(USAGE_PROVIDERS.iter())
-            .flat_map(|provider| data.listed(provider))
+            .chain(data.usage_providers())
+            .flat_map(|provider| self.settled.in_order(data.listed(provider)))
             .collect();
-        let rows: Vec<_> = accounts
+        if unread {
+            self.settled.drew(&accounts);
+        }
+        let mut rows: Vec<_> = accounts
             .iter()
             .map(|account| self.air_account(&p, account, cx))
             .collect();
+        let known = rows.len();
+        rows.extend(
+            (known..known + to_come.all())
+                .map(|index| air_row_to_come(&p, format!("air-account-to-come-{index}"), index)),
+        );
         let several = PROVIDERS
             .iter()
-            .any(|provider| data.listed(provider).len() > 1);
+            .any(|provider| data.listed(provider).len() + to_come.of(provider) > 1);
         let add = bind_press(cx, |page: &mut Self, _, cx| page.open_add_wizard(cx));
         let kind = if rows.is_empty() {
             PillKind::Main
@@ -106,6 +127,7 @@ impl AccountsTab {
             .when(several, |page| {
                 page.child(air_card(&p, vec![self.air_go_on(&p, &data, cx)]))
             })
+            .children(self.render_accounts_section(false, cx))
     }
 
     fn air_go_on(
@@ -114,6 +136,14 @@ impl AccountsTab {
         data: &AccountsState,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        if self.never_read(cx) {
+            let text = RowText::new("Go on with the next account")
+                .line("When one runs out, work does not stop");
+            let switch = skeleton(p, settings_switch(p, false, false)).into_any_element();
+            return air_row(p, "air-next-account", None, text, Some(switch));
+        }
+        // It saves each agent's whole rule, so it waits until this visit has read them.
+        let waits = self.client.read(cx).unread(cx).dimmed();
         air_switch_row(
             p,
             "air-next-account",
@@ -121,7 +151,8 @@ impl AccountsTab {
                 .line("When one runs out, work does not stop"),
             goes_on(data),
             |page: &mut Self, on, _, cx| {
-                let Some(data) = page.client.read(cx).data.clone() else {
+                let client = page.client.read(cx);
+                let Some(data) = client.data.clone().filter(|_| client.answered) else {
                     return;
                 };
                 for provider in PROVIDERS {
@@ -137,6 +168,7 @@ impl AccountsTab {
             },
             cx,
         )
+        .when(waits, |row| row.opacity(0.5))
     }
 
     fn air_account(
@@ -203,8 +235,7 @@ impl AccountsTab {
             let press = bind_press(cx, move |page: &mut Self, _, cx| {
                 page.select_pane(Pane::Account(signed_out.id()), cx);
                 if signed_out.usage_only() {
-                    let id = Some(signed_out.id());
-                    page.start_usage_sign_in(&signed_out.provider(), id, cx);
+                    page.reconnect_usage_account(&signed_out, cx);
                 } else {
                     page.start_reconnect(&signed_out, cx);
                 }

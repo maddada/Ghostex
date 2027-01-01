@@ -112,6 +112,7 @@ pub(crate) fn start(state: Arc<AppState>) {
     }
     tokens::load(&state.paths);
     usage::load(&state.paths, db.as_deref());
+    super::live_usage::load_refusals(&state.paths, db.as_deref());
     night_cover::start(state.clone(), db.as_deref());
     send::start(state);
 }
@@ -422,6 +423,14 @@ fn computer_row(
         state,
         detail,
     }
+}
+
+/// What decides the card about one-year sign-ins in Settings > Accounts (`accounts/shape.rs`).
+pub(super) fn card_facts(
+    paths: &crate::paths::GxserverPaths,
+    db: &rusqlite::Connection,
+) -> Result<Value, DomainStateError> {
+    wizard::card_facts(paths, db)
 }
 
 /// An account row's `oneYear`: the wizard's sign-in this computer has for the account, whether it is

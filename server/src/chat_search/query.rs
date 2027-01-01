@@ -311,6 +311,9 @@ pub(super) fn session_is_shown(
     session_id: &str,
     outside_chats: bool,
 ) -> bool {
+    if crate::session_delete::is_deleted(project_id, session_id) {
+        return false;
+    }
     domain
         .prepare_cached(
             "SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2
@@ -357,7 +360,7 @@ fn shown_session(
             continue;
         }
         let key = (project_id, session_id);
-        if query.left_out.contains(&key) {
+        if query.left_out.contains(&key) || crate::session_delete::is_deleted(&key.0, &key.1) {
             continue;
         }
         let (project_id, session_id) = key;

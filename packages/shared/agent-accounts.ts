@@ -131,7 +131,9 @@ export interface AccountSwitchProgress {
   phase: 'switching' | 'resuming' | 'continuing' | 'success' | 'failed' | 'cancelled';
   accountReady?: boolean;
   fromAccountId: string | null;
+  fromAccountName?: string;
   toAccountId: string | null;
+  toOwnLogin?: boolean;
   updatedAt: string;
   reason?: string;
 }
@@ -167,6 +169,8 @@ export interface AgentAccountsState {
   session?: {
     provider: AccountProvider;
     accountId: string | null;
+    accountRemoved?: boolean;
+    removedAccountName?: string;
     policy: AccountPolicy;
     override: AccountPolicy | null;
     recovery?: AccountRecovery;
@@ -206,12 +210,17 @@ export type AgentAccountsRequest =
   | { operation: 'register'; provider: AccountProvider; selector: string; shareHistory: true; id?: string }
   | { operation: 'update'; id: string; name: string; color: AccountIconColor; eligible: boolean; indicator?: string }
   | { operation: 'remove'; id: string }
+  /** The account's workspace, the same lists as Settings > Workspaces; `newWorkspace` makes one for work. */
+  | { operation: 'setWorkspace'; id: string; workspaceId: string }
+  | { operation: 'setWorkspace'; id: string; newWorkspace: string }
+  /** Answers `apart.waitsForChats` and changes nothing while chats run on it, unless `sleepChats`. */
+  | { operation: 'setKeepApart'; id: string; keepApart: boolean; sleepChats?: boolean }
   | { operation: 'swapSlots'; firstId: string; secondId: string }
   | { operation: 'defaults'; provider: AccountProvider; policy: AccountPolicy }
   | { operation: 'defaultAccount'; provider: AccountProvider; choice: NewSessionAccountChoice }
   | { operation: 'session'; refresh?: boolean }
   | { operation: 'sessionPolicy'; policy: AccountPolicy | null }
-  | { operation: 'select'; accountId: string | null }
+  | { operation: 'select'; accountId?: string | null; useOwnLogin?: boolean }
   | { operation: 'stopRecovery' }
   | { operation: 'helperStatus'; fresh?: boolean }
   | { operation: 'helperAction'; provider: AccountProvider; action: AccountHelperToolAction };

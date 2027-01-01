@@ -95,6 +95,8 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
 /// Turn on Broadcast mode automatically (`broadcastAutoOn`, 2026-12-19) follows the switch it belongs to.
 /// CDXC:SessionChat 2026-12-28 WHY: the answer to the sidebar's question about Unsend (`chatUnsendAsked`) follows the switch it is about, so nobody is asked on each of their computers.
 /// Agents hide private things in pictures (`agentsHideInPictures`, 2026-12-27) stands on the same page and syncs with it.
+/// CDXC:TimeFormat 2026-12-31 WHY: how times are written (`timeFormat`) belongs to the person, and the
+/// phone reads and writes it as `always/setting/timeFormat`, so it can't wait for the Appearance switch.
 pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "screenshotMode",
     "screenshotModeAuto",
@@ -108,12 +110,14 @@ pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "chatQueueWhileWorking",
     "chatUnsend",
     "chatUnsendSeconds",
+    "chatSkipUnsendKey",
     "chatUnsendAsked",
     "chatAutoList",
     "workItemTopics",
     "agentSignIns",
     "readChatsOutsideGhostex",
     "quietPhoneWhileActive",
+    "timeFormat",
 ];
 
 /// Sidebar organization: the settings that change how the sidebar is organized, synced with the
@@ -143,8 +147,6 @@ pub const SIDEBAR_ORGANIZATION_KEYS: &[&str] = &[
     "unifiedProjectOrder",
     "sidebarSessionTagListItems",
 ];
-
-const COORDINATOR_KEYS: &[&str] = &["coordinatorBoardView"];
 
 /// This computer's system, as the Keybindings keys name it.
 pub fn os_name() -> &'static str {
@@ -184,7 +186,6 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
         "keybindings" => std::iter::once("hotkeys")
             .chain(swipe_keys::SETTING_KEYS)
             .collect(),
-        "coordinator" => COORDINATOR_KEYS.to_vec(),
         super::EVERYTHING_ELSE_CATEGORY => super::everything_else::everything_else_keys().to_vec(),
         "spaces" => SIDEBAR_ORGANIZATION_KEYS.to_vec(),
         super::ALWAYS_CATEGORY => ALWAYS_SYNCED_KEYS.to_vec(),
@@ -268,9 +269,9 @@ pub fn describe_setting_key(conflict: &SyncConflict) -> Option<String> {
         return Some(format!(
             "{} is {} from {}, replacing {} from {}.",
             setting_title(setting),
-            show(&kept.value),
+            show_setting(setting, &kept.value),
             kept.origin_name,
-            show(&lost.value),
+            show_setting(setting, &lost.value),
             lost.origin_name,
         ));
     }
@@ -342,6 +343,11 @@ pub fn setting_title(setting: &str) -> String {
                 .map(|entry| entry.title)
         })
         .unwrap_or_else(|| setting.to_string())
+}
+
+fn show_setting(setting: &str, value: &Option<Value>) -> String {
+    let named = |value| ghostex_settings_catalog::new_chats_open_in::named(setting, value);
+    show(&value.clone().map(named))
 }
 
 fn show(value: &Option<Value>) -> String {

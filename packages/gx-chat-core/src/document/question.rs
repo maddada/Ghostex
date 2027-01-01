@@ -35,6 +35,9 @@ pub struct QuestionCard {
     /// when the agent only offered a saved allow option).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub approval_reason: String,
+    /// Which level asked, "Stop asking in this chat" and its notice (`questions/approval_why.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_why: Option<serde_json::Value>,
     /// Processed approval display spans (hidden/bidi/control/escape markers + start/end shortening
     /// for long commands), while `prompt.summary` keeps the exact original text for copy and RPCs.
     #[serde(default, skip_serializing_if = "Option::is_none")]

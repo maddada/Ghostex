@@ -70,7 +70,7 @@ pub(crate) fn gate(
             if let Some(message) =
                 commandcode_mode_route_refusal(state, caller, endpoint_path, &params)
             {
-                return Some(forbidden(endpoint_path, request_id, message));
+                return Some(forbidden(endpoint_path, request_id, &message));
             }
             if let Some(message) =
                 super::flagged_card_gate::refusal(state, caller, endpoint_path, &params)
@@ -103,7 +103,7 @@ pub(crate) fn gate(
             return Some(forbidden(
                 endpoint_path,
                 request_id,
-                "Only your own devices can turn on accept-all defaults.",
+                accept_all_refusal(endpoint_path, &params),
             ));
         }
         if acp_agent_commands::refused(state, caller, endpoint_path, &params) {
@@ -553,21 +553,22 @@ fn is_mode_command(message: &str) -> bool {
 /// Why a caller that is not one of the user's own devices may not use this chat route on a Command
 /// Code session, or `None`: the Shift+Tab key walks into Accept edits and Bypass, and a chat or
 /// queued message that starts with `/mode` sets a mode by name (CDXC:Security 2026-11-30 at
-/// `mode_needs_owner` in session_chat_model_selection.rs).
+/// `mode_needs_owner` in session_chat_model_selection.rs). An agent on a connected computer is no
+/// such device (connected_computers/user_acted.rs).
 fn commandcode_mode_route_refusal(
     state: &AppState,
     caller: &Principal,
     endpoint_path: &str,
     params: &Map<String, Value>,
-) -> Option<&'static str> {
-    if caller.is_user_device() {
+) -> Option<String> {
+    if caller.may_raise_level() {
         return None;
     }
     let message = match endpoint_path {
         "/api/sendSessionChatMessage"
             if text(params, "key").is_some_and(|key| key.eq_ignore_ascii_case("shift-tab")) =>
         {
-            "Only your own devices can raise a session's approval level."
+            crate::acp::channel::RAISE_REFUSED
         }
         "/api/sendSessionChatMessage"
         | "/api/queueSessionChatPrompt"
@@ -577,6 +578,10 @@ fn commandcode_mode_route_refusal(
             "Only your own devices can send /mode to Command Code; an agent can pick Default or Plan instead."
         }
         _ => return None,
+    };
+    let message = match caller {
+        Principal::Peer { .. } => crate::connected_computers::user_acted::raise_refusal(caller)?,
+        _ => message.to_string(),
     };
     let (project_id, session_id) = (text(params, "projectId")?, text(params, "sessionId")?);
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
@@ -826,6 +831,25 @@ fn custom_agent_identity_key(agent: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
+}
+
+/// What a call refused by [`accept_all_default_raise_refused`] is told: a step of Sync names the
+/// page where the user makes it.
+fn accept_all_refusal(endpoint_path: &str, params: &Map<String, Value>) -> &'static str {
+    let raises_the_default = params
+        .get("payload")
+        .and_then(|payload| payload.pointer("/patch/agentAcceptAllEnabled"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    match endpoint_path {
+        "/api/undoSettingsSyncChange" | "/api/restoreSettingsSyncComputer" => {
+            crate::settings_sync::STEP_REFUSAL
+        }
+        "/api/dispatchRendererCommand" if !raises_the_default => {
+            crate::settings_sync::RISKY_SWITCH_REFUSAL
+        }
+        _ => "Only your own devices can turn on accept-all defaults.",
+    }
 }
 
 /// Non-user-device callers (`Principal::Session`, guests, extensions) may not raise global,
@@ -1120,9 +1144,10 @@ fn coordinator_refusal(
         return None;
     };
     let (project_key, session_key) = match endpoint_path {
-        "/api/linkCoordinatorThread" | "/api/linkRemoteCoordinatorThread" => {
-            ("coordinatorProjectId", "coordinatorSessionId")
-        }
+        // A session marks only threads of its own, never itself as one that stays.
+        "/api/linkCoordinatorThread"
+        | "/api/linkRemoteCoordinatorThread"
+        | "/api/keepCoordinatorThreadHere" => ("coordinatorProjectId", "coordinatorSessionId"),
         // CDXC:Coordinators 2026-12-01 FIX (security review of #996, finding 3): a session renames
         // only itself (`rename-self`) or, as their coordinator, its own threads; the thread's own
         // record is checked in coordinators/rename.rs.
@@ -1239,7 +1264,7 @@ fn agent_controls_action(
         )
     };
     match endpoint_path {
-        "/api/setCoordinatorSettings" => ["work", "lowUsage", "otherAgent"]
+        "/api/setCoordinatorSettings" => ["work", "carryOn", "lowUsage", "otherAgent"]
             .iter()
             .any(|key| params.contains_key(*key))
             .then(thread_models)?,

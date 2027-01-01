@@ -37,6 +37,8 @@ pub(crate) struct GxStoreHost {
     pub(crate) sidebar_list: super::sidebar_list::SidebarList,
     /// The Unified sidebar's per-machine lists, as on the desktop (`unified_sidebar.rs`).
     pub(crate) unified_sidebar: super::unified_sidebar::UnifiedSidebarHost,
+    /// The minute tick over the unfolded coordinators runs (worker_resort.rs).
+    pub(super) worker_resort_runs: bool,
     /// The drafts each sidebar last drew, as on the desktop (`draft_arrivals.rs`).
     pub(crate) draft_arrivals: super::draft_arrivals::DraftArrivalsHost,
     pub(crate) menu_host: MenuHost,
@@ -541,6 +543,10 @@ impl GhostexGpuiApp {
             menu_panels: false,
             // Nor Gx Air, which is the desktop window's.
             gx_air_offered: false,
+            // Nor Ghostex Flow.
+            flow_offered: false,
+            // A page in a browser keeps no answers, so it does not start anyone with Spaces.
+            new_space_offered: false,
             agentbox_locations: store.agentbox_locations.clone(),
             browser_view_tab_hidden: hud["settings"]["browserViewTabHidden"]
                 .as_bool()
@@ -552,9 +558,10 @@ impl GhostexGpuiApp {
             .iter()
             .map(|(project_id, stats)| (project_id.clone(), *stats))
             .collect();
-        let snapshot = store
-            .sidebar_list
-            .update(&store.core, ui, &store.menu_host, &hud, now_ms);
+        let snapshot =
+            store
+                .sidebar_list
+                .update(&mut store.core, ui, &store.menu_host, &hud, now_ms);
         self.latest_sidebar_project_snapshot = Some(crate::app::model::GpuiProjectSnapshot {
             active_project_id: self
                 .gx_store
@@ -569,6 +576,7 @@ impl GhostexGpuiApp {
         self.new_thread_picker_agents = hud["agents"].as_array().cloned();
         self.install_native_sidebar_snapshot(Arc::new(snapshot), cx);
         let changes = std::mem::take(&mut self.gx_store.sidebar_list.last_changes);
+        self.gx_store_book_worker_resort(cx);
         self.gx_store_unified_sidebar_changed(&changes, cx);
         self.gx_store_open_arrived_drafts(cx);
         self.web_open_linked_session(cx);

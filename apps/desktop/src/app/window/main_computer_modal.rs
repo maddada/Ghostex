@@ -9,7 +9,6 @@
 //! Enter or Space alone presses nothing.
 use super::{
     easy_fallback::{EasyPick, easy_fallback_row},
-    import_chats_modal::checkbox,
     native_modal_kit::*,
 };
 use gpui::prelude::FluentBuilder as _;
@@ -277,7 +276,9 @@ impl GpuiMainComputerModalWindow {
                             .text_size(px(12.5))
                             .line_height(px(17.0))
                             .text_color(hsla(if row.failed { p.destructive } else { p.muted }))
-                            .child(crate::app::screenshot_mode::masked_string(row.line.clone())),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                ghostex_i18n::tr(&row.line),
+                            )),
                     ),
             )
             .children(row.code.as_deref().map(|code| {
@@ -296,7 +297,7 @@ impl GpuiMainComputerModalWindow {
                         .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.muted))
-                        .child("Suggested"),
+                        .child(ghostex_i18n::tr("Suggested")),
                 )
             })
             .children(tick.map(|on| {
@@ -312,7 +313,7 @@ impl GpuiMainComputerModalWindow {
                     .flex_none()
                     .p(px(6.0))
                     .mr(px(-6.0))
-                    .child(checkbox(&p, on))
+                    .child(modal_checkbox(&p, on))
                     .when(self.busy, |v| v.opacity(0.5))
                     .when(!self.busy, |v| {
                         v.cursor_pointer()
@@ -363,7 +364,7 @@ impl Render for GpuiMainComputerModalWindow {
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(p.muted))
-                .child(note)
+                .child(ghostex_i18n::tr(note))
                 .into_any_element()
         });
         let easy = easy_fallback_row(

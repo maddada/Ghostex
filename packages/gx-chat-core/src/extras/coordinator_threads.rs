@@ -157,7 +157,7 @@ fn row_stats(row: &Value, status: &str) -> Vec<RowStat> {
             Some((phase, label))
         }
         "paused" if row["dismissed"] == true => {
-            Some(("snoozed".to_string(), "Dismissed".to_string()))
+            Some(("snoozed".to_string(), "Discarded".to_string()))
         }
         "paused" if row["snoozed"] == true => Some(("snoozed".to_string(), "Snoozed".to_string())),
         "paused" => {

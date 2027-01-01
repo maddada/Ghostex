@@ -57,13 +57,18 @@ pub(crate) fn gxserver_post_typed_operation_waiting_out_restart(
     timeout: Duration,
     restart_wait: Duration,
 ) -> Result<(u16, String), String> {
+    let transport = crate::app::owner_security::Transport::Local;
+    if let Some(refused) =
+        crate::app::owner_security::page_click_needs_owner(&transport, path, params)
+    {
+        return Ok(refused);
+    }
     let answer = gxserver_post_typed_operation_across_restart(path, params, timeout, restart_wait);
     let Ok((status, body)) = &answer else {
         return answer;
     };
     // The app's own sensitive click: the system prompt now, then the same call with its approval
     // (CDXC:Security 2026-11-08 in app/owner_security/mod.rs).
-    let transport = crate::app::owner_security::Transport::Local;
     if let Some(params) = crate::app::owner_security::approve_own_call(&transport, *status, body)
         .and_then(|approval_id| crate::app::owner_security::with_approval_id(params, &approval_id))
     {
@@ -122,7 +127,8 @@ pub(crate) fn gxserver_post_typed_operation_across_restart(
 /// (`/api/read…`, `/api/list…`, `/api/get…`), or a call named by a `sendRequestId`, which
 /// gxserver's persisted send ledger answers from the first attempt (and settles against the
 /// transcript when a restart cut that attempt off) instead of running again
-/// (server/src/session_chat_send_requests.rs).
+/// (server/src/session_chat_send_requests.rs), or a Close: it names one session, and one that is
+/// closed already stays closed.
 pub(crate) fn gxserver_request_is_safe_to_repeat(path: &str, params: &serde_json::Value) -> bool {
     let named = params
         .get("sendRequestId")
@@ -133,7 +139,9 @@ pub(crate) fn gxserver_request_is_safe_to_repeat(path: &str, params: &serde_json
             .iter()
             .any(|verb| name.starts_with(verb))
     });
-    named || read
+    let close = path == "/api/killSession"
+        || (path == "/api/transitionSession" && params["action"] == "close");
+    named || read || close
 }
 
 /// Why one attempt got no answer.
@@ -1042,6 +1050,19 @@ mod tests {
         assert!(!gxserver_request_is_safe_to_repeat(
             "/api/interruptSessionChat",
             &json!({})
+        ));
+        // Closing a closed session changes nothing.
+        assert!(gxserver_request_is_safe_to_repeat(
+            "/api/killSession",
+            &json!({"projectId":"p","sessionId":"s"})
+        ));
+        assert!(gxserver_request_is_safe_to_repeat(
+            "/api/transitionSession",
+            &json!({"action":"close","sessionId":"s"})
+        ));
+        assert!(!gxserver_request_is_safe_to_repeat(
+            "/api/transitionSession",
+            &json!({"action":"sleep","sessionId":"s"})
         ));
         assert!(!gxserver_request_is_safe_to_repeat(
             "/api/closeSession",

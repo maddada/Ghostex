@@ -180,6 +180,11 @@ impl GhostexGpuiApp {
         {
             return None;
         }
+        // And the card that suggests Spaces, which comes only twice.
+        #[cfg(not(ghostex_web))]
+        if self.space_start_shown(cx) {
+            return None;
+        }
         let scan = with_state(|state| {
             if is_done(state) {
                 return None;

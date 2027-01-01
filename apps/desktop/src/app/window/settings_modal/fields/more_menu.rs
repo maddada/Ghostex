@@ -2,7 +2,7 @@
 //! rare or dangerous actions. One menu is open on a page at a time.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
-use super::{SizedButtonVariant, settings_menu_panel, settings_square_button};
+use super::{Off, SizedButtonVariant, settings_menu_panel, settings_square_button};
 use crate::app::window::menu_press::{closed_by_this_press, note_menu_closed};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -54,6 +54,8 @@ pub(crate) struct MenuRow<V> {
     destructive: bool,
     action: Option<Action<V>>,
     separator_before: bool,
+    /// It has an action, which waits ([`Self::off`]).
+    waits: bool,
 }
 
 impl<V> MenuRow<V> {
@@ -75,6 +77,7 @@ impl<V> MenuRow<V> {
             destructive: false,
             action: Some(Rc::new(action)),
             separator_before: false,
+            waits: false,
         }
     }
 
@@ -85,6 +88,7 @@ impl<V> MenuRow<V> {
             destructive: false,
             action: None,
             separator_before: false,
+            waits: false,
         }
     }
 
@@ -105,10 +109,17 @@ impl<V> MenuRow<V> {
     }
 
     /// Greys the row out and takes its action away.
-    pub(crate) fn enabled(mut self, enabled: bool) -> Self {
-        if !enabled {
+    pub(crate) fn enabled(self, enabled: bool) -> Self {
+        self.off(!enabled)
+    }
+
+    /// [`Self::enabled`] for a row that may wait: it is greyed only when that takes long.
+    pub(crate) fn off(mut self, off: impl Into<Off>) -> Self {
+        let off = off.into();
+        if off.locked() {
             self.action = None;
         }
+        self.waits = off.waits();
         self
     }
 }
@@ -242,7 +253,7 @@ fn menu_row<V: HasMoreMenu>(
         .rounded(px(6.0))
         .text_size(px(if quiet { 11.5 } else { 13.0 }))
         .text_color(hsla(color))
-        .when(!enabled && !quiet, |this| this.opacity(0.5))
+        .when(!enabled && !quiet && !row.waits, |this| this.opacity(0.5))
         .when_some(row.action, |this, action| {
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(hover)))

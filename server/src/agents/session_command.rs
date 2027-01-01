@@ -77,13 +77,15 @@ pub(crate) fn reusable_account_command(
         let literal = &command[*start..*end];
         let selector = is_option_word(literal, word)
             && match agent {
-                "claude" => matches!(word.as_str(), "--resume" | "-r" | "--session-id"),
+                "claude" | "grok" => {
+                    matches!(word.as_str(), "--resume" | "-r" | "--session-id")
+                }
                 "codex" => matches!(word.as_str(), "resume" | "fork" | "--resume" | "--fork"),
                 _ => false,
             };
         let flag = literal.starts_with('-')
             && match agent {
-                "claude" => {
+                "claude" | "grok" => {
                     matches!(word.as_str(), "--continue" | "-c" | "--fork-session")
                         || word.starts_with("--resume=")
                         || word.starts_with("--session-id=")

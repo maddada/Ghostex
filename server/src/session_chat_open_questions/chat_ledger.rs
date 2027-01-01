@@ -179,6 +179,8 @@ fn text_of(message: &SessionChatMessage) -> String {
 }
 
 impl Ledger {
+    /// Keeping something else or a new kind of message: raise `SAVED_LEDGER_FORMAT` in
+    /// saved_ledger.rs. Its test sees only the messages of its example chat.
     pub(crate) fn observe(&mut self, messages: Vec<SessionChatMessage>) {
         for message in messages.into_iter().filter(|message| !message.queued) {
             match message.role {
@@ -334,23 +336,7 @@ impl Ledger {
             .iter()
             .map(|(message, turn)| (message.id.as_str(), *turn))
             .collect();
-        let mut found = self.settled(also_answered);
-        apply_cli_withdrawals(&mut found, cli_withdrawn);
-        if let Some(forked_at) = forked_at {
-            for asker in &mut found {
-                asker.inherited = asker.at.is_some_and(|at| at < forked_at);
-            }
-        }
-        for asker in &mut found {
-            if asker.kind == AskerKind::Page && !asker.answered && page_answered(&asker.id) {
-                asker.answered = true;
-            }
-        }
-        // A tag answered on one copy is answered on every copy (gx-chat-core's `share_answers`).
-        share_answers(&mut found);
-        found
-            .into_iter()
-            .filter(|asker| !asker.answered && !asker.obsolete && !asker.inherited)
+        self.waiting_askers(also_answered, forked_at, page_answered, cli_withdrawn)
             .map(|asker| {
                 let form = self.forms.get(&asker.id).cloned();
                 let waiting_tags = if asker.withdrawn.is_empty() {
@@ -375,6 +361,91 @@ impl Ledger {
             })
             .collect()
     }
+
+    /// The forms and pages that wait on the user, with how each of their questions stands.
+    fn waiting_askers(
+        &self,
+        also_answered: &[String],
+        forked_at: Option<i64>,
+        page_answered: impl Fn(&str) -> bool,
+        cli_withdrawn: &HashMap<String, i64>,
+    ) -> impl Iterator<Item = ghostex_gx_chat_core::transcript::open_questions::Asker> {
+        let mut found = self.settled(also_answered);
+        apply_cli_withdrawals(&mut found, cli_withdrawn);
+        if let Some(forked_at) = forked_at {
+            for asker in &mut found {
+                asker.inherited = asker.at.is_some_and(|at| at < forked_at);
+            }
+        }
+        for asker in &mut found {
+            if asker.kind == AskerKind::Page && !asker.answered && page_answered(&asker.id) {
+                asker.answered = true;
+            }
+        }
+        // A tag answered on one copy is answered on every copy (gx-chat-core's `share_answers`).
+        share_answers(&mut found);
+        found
+            .into_iter()
+            .filter(|asker| !asker.answered && !asker.obsolete && !asker.inherited)
+    }
+}
+
+/// A question form of a chat with those of its questions that still wait on the user.
+pub(crate) struct OpenForm {
+    pub(crate) form: QuestionForm,
+    /// When the reply that asks it arrived (epoch ms), if the transcript says.
+    pub(crate) asked_at: Option<i64>,
+}
+
+/// The question forms still open in a chat, oldest first, and the ids of all it ever asked. A
+/// question the user answered in words, one the agent withdrew and one a later form or page asks
+/// again are left out of their form. Blocking: it reads what the transcript added since the ledger
+/// was last here, all of it when it never was ([`index_only`] does that ahead of a lock, and also
+/// refreshes OpenCode's mirror on disk before the write lock; this call never asks OpenCode over
+/// HTTP).
+///
+/// CDXC:Coordinators 2026-12-28 WHY:
+/// It reads the transcript itself instead of taking the ledger the sweep keeps: the sweep drops the ledger of every chat that is not running, so the forms of a sleeping coordinator were gone in the middle of its move.
+pub(crate) fn open_forms(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    session: &Value,
+) -> Option<(Vec<OpenForm>, HashSet<String>)> {
+    let project_id = session["projectId"].as_str()?;
+    let session_id = session["sessionId"].as_str()?;
+    let queued = queued_answers(db, project_id, session_id);
+    let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
+    let (agent, path, version) = transcript_of(session, false)?;
+    let entry = get_or_insert_ledger(crate::server::session_observer_key(project_id, session_id))?;
+    let mut ledger = entry.lock().ok()?;
+    let saved = saved_ledgers_dir(state);
+    catch_up(&mut ledger, &path, &version, agent, Some(&saved));
+    ledger.note_taken_back(crate::visual_pages::taken_back_pages(&state.paths.root_dir));
+    let open = ledger
+        .waiting_askers(
+            &queued,
+            forked_at(session),
+            |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+            &cli_withdrawn,
+        )
+        .filter(|asker| asker.kind == AskerKind::Form)
+        .filter_map(|asker| {
+            let mut form = ledger.forms.get(&asker.id)?.clone();
+            let waiting = asker.waiting_tags();
+            form.questions.retain(|question| {
+                question.tag.trim().is_empty()
+                    || waiting
+                        .iter()
+                        .any(|tag| tag.trim().eq_ignore_ascii_case(question.tag.trim()))
+            });
+            Some(OpenForm {
+                form,
+                asked_at: asker.at,
+            })
+        })
+        .filter(|open| open.form.error.is_empty() && !open.form.questions.is_empty())
+        .collect();
+    Some((open, ledger.forms.keys().cloned().collect()))
 }
 
 impl Ledger {
@@ -991,6 +1062,83 @@ mod tests {
         assert_eq!(readings(&full), readings(&caught_up(&path, None)));
         std::fs::write(&path, &other).unwrap();
         assert!(restored(&saved_dir, &path).is_none(), "cut short");
+    }
+
+    /// The copy also counts after an update and after a start of the computer, which can give the
+    /// disk another number; one of another format doesn't.
+    #[test]
+    fn a_kept_copy_counts_until_its_format_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved_dir = dir.path().join("saved");
+        let path = dir.path().join("chat.jsonl");
+        std::fs::write(&path, claude_reply("a1", "u1", &form("Q1", "One")) + "\n").unwrap();
+        caught_up(&path, Some(&saved_dir));
+        let mut version = read_transcript_file_version(&path).unwrap();
+        let number = version.identity.rsplit(':').next().unwrap().to_string();
+        version.identity = format!("another-disk:{number}");
+        let restored = Ledger::restore(&saved_dir, &path, &version).expect("another disk number");
+        assert_eq!(restored.identity, version.identity);
+        version.identity = format!("another-disk:{number}1");
+        assert!(Ledger::restore(&saved_dir, &path, &version).is_none());
+
+        let file = saved_ledger_file(&saved_dir, &path);
+        let mut kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        kept["format"] = json!(kept["format"].as_u64().unwrap() - 1);
+        std::fs::write(&file, kept.to_string()).unwrap();
+        assert!(self::restored(&saved_dir, &path).is_none());
+    }
+
+    #[test]
+    fn the_kept_copy_keeps_its_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved_dir = dir.path().join("saved");
+        let path = dir.path().join("chat.jsonl");
+        let rows = [
+            claude_prompt("u1", "root", "start"),
+            claude_reply("a1", "u1", &form("Q1", "One")),
+            claude_reply(
+                "a2",
+                "a1",
+                "- Q2: Two?\n  - [Yes](ghostex-answer:Q2) [No](ghostex-answer:Q2)",
+            ),
+            claude_prompt("u2", "a2", "Q1: A"),
+            claude_reply(
+                "a3",
+                "u2",
+                "```visual\n{\"title\":\"Runs\",\"rows\":[{\"stats\":[{\"label\":\"Passed\",\"value\":3}]}]}\n```",
+            ),
+            claude_reply(
+                "a4",
+                "a3",
+                "```visual\n{\"title\":\"Page\",\"url\":\"https://example.com/p\",\"awaitsSeen\":true}\n```",
+            ),
+            claude_prompt("u3", "a4", &{
+                use ghostex_gx_chat_core::transcript::inline_answers::inline_questions;
+                use ghostex_gx_chat_core::transcript::question_forms::answers_message;
+                let asked = "- Q3: Three? [Yes](ghostex-answer:Q3) [No](ghostex-answer:Q3)";
+                answers_message(&inline_questions(asked)[0].form(), &json!({"Q3": "Yes"}))
+            }),
+        ];
+        std::fs::write(&path, rows.join("\n") + "\n").unwrap();
+        let mut ledger = Ledger::default();
+        ledger.notified.insert("turn-1".to_string());
+        catch_up(
+            &mut ledger,
+            &path,
+            &read_transcript_file_version(&path).unwrap(),
+            SessionChatTranscriptAgent::Claude,
+            Some(&saved_dir),
+        );
+        let bytes = std::fs::read(saved_ledger_file(&saved_dir, &path)).unwrap();
+        let mut kept: Value = serde_json::from_slice(&bytes).unwrap();
+        // These two differ from run to run.
+        kept["path"] = json!("");
+        kept["identity"] = json!("");
+        crate::transcript_incremental::assert_kept_format(
+            "open-questions",
+            u32::try_from(kept["format"].as_u64().unwrap()).unwrap(),
+            &kept,
+        );
     }
 
     /// A copy is rewritten only once the ledger read further, and at most once a minute.

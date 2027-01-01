@@ -8,9 +8,9 @@
 //! opening or closing a session does), `chats`, `terminals` and `pages` (the live ones), `body`,
 //! `terminal_pane` and `page_pane` (what an island shows of them), `from_sidebar` (a session dragged there from the sidebar), `empty_project` (a strip with nothing open), `flow` (the sidebar's projects, which the
 //! strips are: the window only knows what of each is open and where), `lanes` (what happens to whole strips),
-//! `stage` with `driver`, `pointer`, `element`, `bar`, `bar_buttons`, `menu` and `overview` (what is on screen),
-//! `picture` and `bar_picture` (how a chat and its bar are drawn while they move or are small),
-//! `popouts` (the chats and terminals in windows of their own), `project` (whose files and changes its views show), `view_pages` with `code_runtimes` (the web pages of its views, and VS Code's servers), `finishing` (chats that left the strip and are kept out of sight), `doorstep` (typing into a chat that is not drawn yet), `inbox` (the Inbox in the strip's place), `keys`, and `control` (tests).
+//! `stage` with `driver`, `pointer`, `element`, `bar`, `bar_buttons`, `bar_signs`, `menu` and `overview` (what is on screen),
+//! `picture`, `bar_picture` and `picture_files` (how a chat and its bar are drawn while they move or are small, and the overview's pictures on the disk),
+//! `popouts` (the chats and terminals in windows of their own), `project` (whose files and changes its views show), `view_pages` with `code_runtimes` (the web pages of its views, and VS Code's servers), `finishing` (chats that left the strip and are kept out of sight), `doorstep` (typing into a chat that is not drawn yet), `workspace` (a swipe to a project of another workspace), `inbox` (the Inbox in the strip's place), `keys`, and `control` (tests).
 //!
 //! CDXC:Islands 2026-12-23 DECISION:
 //! The user calls today's window "Ghostex Classic" and this one "Ghostex Flow", so that is what people read: Classic and Flow on the rail's buttons (Flow (beta) until 2026-12-27), Ghostex Flow in Settings, the guide and `TERMS.md`. In code it stays Islands (`islandsEnabled` is saved in people's settings); an island is one panel of it.
@@ -29,6 +29,7 @@ mod bar;
 mod bar_buttons;
 #[cfg(target_os = "macos")]
 mod bar_picture;
+mod bar_signs;
 mod body;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod caption;
@@ -54,10 +55,13 @@ mod inbox;
 mod keys;
 mod lanes;
 mod menu;
+pub(crate) mod middle;
 mod middle_click;
 mod new_chat;
 mod new_pane_menu;
+pub(crate) use new_pane_menu::{set_view_pinned_in_settings, view_pinned};
 mod open;
+mod open_rows;
 mod overview;
 mod page_bar;
 mod page_cover;
@@ -76,6 +80,8 @@ mod pages;
 mod picked;
 #[cfg_attr(not(target_os = "macos"), path = "picture_live.rs")]
 mod picture;
+#[cfg(not(target_os = "macos"))]
+mod picture_files;
 mod pointer;
 mod popouts;
 mod project;
@@ -92,6 +98,7 @@ mod view_pages;
 mod view_pane;
 mod views;
 pub(crate) mod words;
+mod workspace;
 
 pub(crate) use chats::workspace_key;
 pub(crate) use keys::{

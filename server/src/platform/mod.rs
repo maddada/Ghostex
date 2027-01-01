@@ -1,7 +1,9 @@
+pub(crate) mod child_output;
 #[cfg(windows)]
 pub(crate) mod desktop_session;
 #[cfg(windows)]
 mod desktop_shell;
+pub(crate) mod disk_space;
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod folder_watch;
 #[cfg(target_os = "macos")]

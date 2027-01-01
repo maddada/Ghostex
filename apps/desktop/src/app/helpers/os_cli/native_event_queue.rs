@@ -113,6 +113,23 @@ pub(crate) fn queue_gpui_sparkle_update_available_changed(available: bool) {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) fn queue_gpui_sparkle_show_update_window() {
+    let Some(target) = gpui_sparkle_updater_callback_target() else {
+        return;
+    };
+    let app = target.app.clone();
+    let mut async_app = target.async_app.clone();
+    let foreground = target.async_app.foreground_executor().clone();
+    foreground
+        .spawn(async move {
+            let _ = app.update_in(&mut async_app, |this, window, cx| {
+                this.open_mac_update_modal(Some(window), cx);
+            });
+        })
+        .detach();
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn queue_gpui_sparkle_update_downloading_changed(downloading: bool) {
     let Some(target) = gpui_sparkle_updater_callback_target() else {
         return;
@@ -223,9 +240,13 @@ unsafe extern "C" {
     ) -> i32;
     pub(crate) fn GhostexGpuiSparkleUpdaterStart() -> i32;
     pub(crate) fn GhostexGpuiSparkleCheckForUpdates();
+    pub(crate) fn GhostexGpuiSparkleOwnWindowPossible() -> i32;
+    pub(crate) fn GhostexGpuiSparkleInstallChosen(version: *const std::ffi::c_char);
     pub(crate) fn GhostexGpuiSparkleProbeForUpdateInformation();
     pub(crate) fn GhostexGpuiSparkleSetAutomaticChecks(enabled: i32, interval_seconds: f64);
-    pub(crate) fn GhostexGpuiSparkleInstallUnattended() -> i32;
+    pub(crate) fn GhostexGpuiSparkleInstallUnattended(hold_at_ready: i32) -> i32;
+    pub(crate) fn GhostexGpuiSparkleCancelPendingInstall();
+    pub(crate) fn GhostexGpuiSparkleResetDowngradeInProgress();
     pub(crate) fn GhostexGpuiShowStandardAboutPanel();
     pub(crate) fn GhostexGpuiSetLidSleepPreventionEnabled(
         enabled: i32,
@@ -273,6 +294,10 @@ pub(crate) fn gpui_set_lid_sleep_prevention_enabled(
     enabled: bool,
     install_if_needed: bool,
 ) -> bool {
+    // The switch belongs to the whole Mac: a test copy leaves it as the user's own app set it.
+    if ghostex_owner_keys::opted_in_to_file_store() {
+        return !enabled;
+    }
     unsafe {
         GhostexGpuiSetLidSleepPreventionEnabled(enabled as i32, install_if_needed as i32) == 1
     }

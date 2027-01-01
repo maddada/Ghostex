@@ -78,10 +78,9 @@ pub fn format_last_active_full(ts: i64) -> String {
     let hour = seconds / 3_600;
     let minute = (seconds % 3_600) / 60;
     format!(
-        "last active {} {} {:02}:{:02} UTC",
+        "last active {} {} {} UTC",
         month_name(date.month),
         date.day,
-        hour,
-        minute
+        ghostex_i18n::clock::time(hour as u32, minute as u32)
     )
 }

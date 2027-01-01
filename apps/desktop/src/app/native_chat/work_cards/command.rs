@@ -35,10 +35,11 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let s = p.scale;
+        let pad_x = dock_row_pad(animate);
         Some(
             self.approval_command_column(key, row, animate, p, cx)?
-                .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                .pr(px(DOCK_ROW_PAD_X * s))
+                .pl(px((pad_x + DOCK_LEAD) * s))
+                .pr(px(pad_x * s))
                 .pb(px(6.0 * s))
                 .into_any_element(),
         )
@@ -240,10 +241,11 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let strip = self.needs_you_command_strip(key, row, true, animate, p, cx)?;
         let s = p.scale;
+        let pad_x = dock_row_pad(animate);
         Some(
             div()
-                .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                .pr(px(DOCK_ROW_PAD_X * s))
+                .pl(px((pad_x + DOCK_LEAD) * s))
+                .pr(px(pad_x * s))
                 .pb(px(6.0 * s))
                 .w_full()
                 .min_w_0()
@@ -278,9 +280,17 @@ impl NativeChatView {
         let can_run = run_action.is_object();
         let s = p.scale;
 
-        // Non-allowlisted commands stay as the quiet Copy-only chip.
+        // Non-allowlisted commands stay as the quiet Copy-only chip. One of several lines is one
+        // line on a row, and a block with all of it on the opened card.
         if !can_run && run_state.is_empty() {
-            return self.dock_command_chip(key, trimmed, &command_to_copy(row), p, cx);
+            let first = ghostex_gx_chat_core::extras::needs_you_command::first_line(trimmed);
+            if first.is_some() && !compact {
+                return self
+                    .approval_command_column(key, row, animate, p, cx)
+                    .map(IntoElement::into_any_element);
+            }
+            let shown = first.as_deref().unwrap_or(trimmed);
+            return self.dock_command_chip(key, shown, &command_to_copy(row), p, cx);
         }
 
         let display_cmd = ghostex_gx_chat_core::extras::needs_you_command::display_command(trimmed);

@@ -174,8 +174,9 @@ impl NativeChatView {
     }
 
     /// What a final reply's ⋯ menu offers: Copy, Reply by Annotating (in the app, for a reply that
-    /// can be annotated), Save to Markdown (where it can be saved) and Read aloud or Stop reading
-    /// (while Read aloud is on and this computer has a voice), the actions its row of buttons held.
+    /// can be annotated), Save to Markdown (where it can be saved), Fork from here (where the chat
+    /// can be forked) and Read aloud or Stop reading (while Read aloud is on and this computer has
+    /// a voice).
     ///
     /// CDXC:VoiceMode 2026-10-21 DECISION:
     /// User (Q24): the desktop's Read aloud action goes last among the reply's actions. It reads Stop reading on the reply being read; the core decides both (packages/gx-chat-core/src/read_aloud/actions.rs), and it shows only while Read aloud is on and this computer has a voice (`readAloud.available`).
@@ -216,8 +217,11 @@ impl NativeChatView {
                 "command":{"type":"markdownSaveOpen","markdown":markdown},
             }));
         }
-        // CDXC:SessionChat 2026-11-19 DECISION:
-        // User: "i dont think fork from here makes sense on agent's message?? it only makes sense on my messages so remove it from their messages 3 dots". Fork from here stays on your own prompts' ⋯ menu only (`user_menu_rows`).
+        // CDXC:SessionChat 2026-12-31 DECISION:
+        // User, on #3526 (Fork from here missing under the agent's replies): "Bring it back". The last reply of a turn offers Fork from here again, after Save to Markdown and before Read aloud as on the phone; the new chat ends with that reply. Supersedes the 2026-11-19 decision that kept it on your own prompts only.
+        if let Some(row) = self.fork_from_here_row(&id) {
+            rows.push(row);
+        }
         let read_aloud = &self.snapshot["readAloud"];
         if read_aloud["available"] == true {
             let reading = read_aloud["speakingId"] == message["id"];
@@ -383,28 +387,27 @@ impl NativeChatView {
         Some(line.into_any_element())
     }
 
-    /// What a prompt's ⋯ menu offers, the actions its row of buttons held: Copy, Save prompt (where
-    /// the host can stash), Rewind to here (where the agent's rewind can run now), and for a
-    /// message still waiting for the agent Edit, Unsend and Delete.
+    /// What a prompt's ⋯ menu offers: Copy, Copy reference / Reference in chat, Save as Boost
+    /// (while Boosts are on), Rewind to here (where the agent's rewind can run now), Fork from
+    /// here, and for a message still waiting for the agent Edit, Unsend and Delete.
     ///
-    /// CDXC:SavedPrompts 2026-09-06 DECISION:
-    /// User: add Save prompt between Copy and Rewind on user messages, using the input box's stack-push icon.
+    /// CDXC:Boosts 2026-12-30 DECISION:
+    /// User (Q3936, "Save as Boost"): replace "Save prompt" in a sent message's ⋯ menu with
+    /// "Save as Boost" (matching the selection bar and right-click menu; supersedes
+    /// CDXC:SavedPrompts 2026-09-06).
     ///
     /// Rewind is offered only when the host can reach `/api/rewindSessionChat`, the session runs an
     /// agent whose rewind Ghostex drives, and the composer could send right now, because the daemon
     /// types the rewind into that same pane. Which prompt is a rewind target at all is decided in
     /// the core (`canRewind`, packages/gx-chat-core/src/transcript/presentation.rs).
     pub(super) fn user_menu_rows(&self, message: &Value, id: &str, prompt: &str) -> Vec<Value> {
-        let saved = self.snapshot["savedPrompts"][id].as_str().unwrap_or("");
         // A rewind types into the session's own pane, so a child transcript never offers one
         // (React's subagent viewer mounted its list without `rewindToMessage` for the same reason).
         let rewindable = !self.in_subagent
             && message["canRewind"] == true
             && self.snapshot["rewindAvailable"] == true
             && self.snapshot["rewindEnabled"] == true;
-        // React passed `onSavePrompt` only when the host had a stash bridge, the same capability
-        // behind the composer's Stash control, so a host without one offers Copy alone.
-        let savable = self.snapshot["composerActions"]["stash"] == true;
+        let can_save_as_boost = self.boost_pill_shown() && !prompt.trim().is_empty();
         // A message gxserver still holds for the agent can be taken back the way a queued row can
         // (CDXC:SessionChat 2026-10-11 in server/src/session_chat_send_wake.rs).
         let waiting = &message["startupDelivery"];
@@ -463,16 +466,11 @@ impl NativeChatView {
                 }));
             }
         }
-        if savable {
+        if can_save_as_boost {
             rows.push(json!({
-                "label": match saved {
-                    "saved" => "Prompt saved",
-                    "saving" => "Saving prompt",
-                    "error" => "Could not save prompt. Click to retry.",
-                    _ => "Save prompt",
-                },
-                "iconPath": if saved == "saved" { "chat-actions/saved" } else { "chat-actions/savePrompt" },
-                "command":{"type":"savePrompt","messageId":id,"prompt":prompt},
+                "label": "Save as Boost",
+                "iconPath": "titlebar/sparkles.svg",
+                "command": {"type": "saveAsBoost", "text": prompt},
             }));
         }
         if rewindable {
@@ -511,11 +509,14 @@ impl NativeChatView {
     }
 
     /// Fork from here (#362 / Q5402): a new session of the same agent whose conversation ends at
-    /// this message, opened beside this one. Offered where the core says the agent supports it
-    /// (`forkFromMessageAvailable`), never in a subagent's transcript, which is not the session's
-    /// own conversation.
+    /// this message, opened beside this one. Offered where the core says the chat can be forked
+    /// (`forkFromMessageAvailable`) and the message is in the agent's conversation, never in a
+    /// subagent's transcript, which is not the session's own conversation.
     fn fork_from_here_row(&self, id: &str) -> Option<Value> {
-        (!self.in_subagent && self.snapshot["forkFromMessageAvailable"] == true).then(|| {
+        let offered = !self.in_subagent
+            && self.snapshot["forkFromMessageAvailable"] == true
+            && ghostex_gx_chat_core::transcript::presentation::message_in_conversation(id);
+        offered.then(|| {
             json!({
                 "label":"Fork from here","iconPath":"titlebar/git-branch.svg",
                 "command":{"type":"host","action":"forkFromMessage","messageId":id},

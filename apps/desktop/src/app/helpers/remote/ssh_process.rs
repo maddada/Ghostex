@@ -15,6 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use ghostex_paths::lasting_program::{LastingChild, LastingProgram, Stream};
+
 use crate::app::helpers::*;
 use crate::*;
 
@@ -59,6 +61,34 @@ pub(crate) fn gpui_remote_background_command(executable: &str) -> Command {
         command.current_dir(folder);
     }
     command
+}
+
+/// Starts an ssh this app keeps open: a tunnel. `stderr` is piped only for one that is read for the tunnel's whole life.
+/// SEE-ALSO: packages/paths/src/lasting_program.rs (why it gets nothing else this app has open).
+pub(crate) fn gpui_spawn_remote_tunnel(
+    command: &mut Command,
+    stderr: Stream,
+) -> std::io::Result<LastingChild> {
+    gpui_spawn_lasting_ssh(
+        command,
+        LastingProgram {
+            stdin: Stream::Nowhere,
+            stdout: Stream::Nowhere,
+            stderr,
+            own_ctrl_c_group: false,
+        },
+    )
+}
+
+/// The same for an ssh whose other streams are used too: the remote code editor's.
+pub(crate) fn gpui_spawn_lasting_ssh(
+    command: &mut Command,
+    program: LastingProgram,
+) -> std::io::Result<LastingChild> {
+    let child = program.spawn(command)?;
+    #[cfg(windows)]
+    ghostex_paths::tailcat_forward::end_with_this_process(&child);
+    Ok(child)
 }
 
 /// Starts an ssh this app owns. Windows does not end a child with its parent, so there it joins the job that ends it with this app however the app ends (`end_with_this_process`); on macOS and Linux the next launch stops leftovers (tunnel_registry.rs).

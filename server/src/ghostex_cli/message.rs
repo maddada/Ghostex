@@ -97,6 +97,7 @@ pub fn message_command(args: &[String]) -> CliResult<()> {
         println!("{}", usage::message_usage());
         return Ok(());
     }
+    super::computers::refuse_other_computer(args, &format!("ghostex message {subcommand}"))?;
     let parsed = parse_args(&normalized(args, at));
     let (project_id, session_id) = session(&parsed)?;
     let mut params = Map::new();

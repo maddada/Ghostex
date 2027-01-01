@@ -84,6 +84,7 @@ impl GhostexGpuiApp {
             let PagePlace::Lane(lane) = self.place_of_page(page, cx) else {
                 return None;
             };
+            self.gx_store_flow_holds_of(&lane)?;
             let its = self.gx_store_flow_space_of(&lane)?;
             (follows && its.id == space).then_some(*id)
         };

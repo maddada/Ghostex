@@ -19,6 +19,7 @@ pub mod agent_message_delivery;
 /// Built-in entries that run another agent's CLI (Neon Hub); used module-qualified.
 pub mod agent_presets;
 pub mod agentbox;
+pub mod answer_note;
 /// Signed approvals for sensitive actions (GitHub #495); used module-qualified.
 pub mod approval;
 /// The Beads view's snapshot (`/api/beadsView`); used module-qualified.
@@ -34,6 +35,7 @@ pub mod client_message;
 /// param names (`ListParams`, `BoxParams`) are generic.
 pub mod cloud_box;
 pub mod collab_component;
+pub mod collab_icon;
 pub mod component_signing;
 pub mod coordinator;
 pub mod coordinator_icon;
@@ -47,6 +49,8 @@ pub mod extension_panel;
 pub mod freefall;
 /// Git hosting provider identity, remote detection, URL validation and host-specific wording.
 pub mod git_provider;
+/// Whether a saved limit reset helps with what ran out; used module-qualified.
+pub mod limit_resets;
 /// A Claude account's one-year token for the user's other computers; used module-qualified.
 pub mod long_token;
 /// Remote screen's status and its `remoteScreenStateChanged` frame; used module-qualified.
@@ -85,6 +89,7 @@ pub mod tri;
 pub mod worktree_name;
 pub mod year_sign_in;
 
+pub use answer_note::{answer_in_words, answer_to_note, answer_with_note, note_beside, split_note};
 pub use chat::*;
 pub use client_message::*;
 pub use coordinator::*;

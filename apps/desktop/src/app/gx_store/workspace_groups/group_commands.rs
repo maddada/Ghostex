@@ -60,7 +60,7 @@ impl GhostexGpuiApp {
         match plan {
             GroupCommandPlan::Nothing => {}
             GroupCommandPlan::LimitReached => {
-                self.receive_gpui_app_toast_bridge_message(
+                self.receive_gpui_sidebar_toast_bridge_message(
                     &json!({
                         "level": "info",
                         "title": "Group limit reached for this project.",
@@ -105,19 +105,17 @@ impl GhostexGpuiApp {
                     return true;
                 }
                 let confirmed = std::mem::replace(&mut self.gx_store.session_close_confirmed, true);
-                // The TypeScript awaited every close before it removed the group. The store's close
-                // takes each row away at once (and puts it back if the daemon refuses), so the
-                // members are already off the list when the group goes.
-                for session_id in member_session_ids {
-                    self.dispatch_native_sidebar_command(
+                let close_messages: Vec<Value> = member_session_ids
+                    .into_iter()
+                    .map(|session_id| {
                         json!({
                             "type": "closeSession",
                             "sessionId": session_id,
                             "closeSource": "closeGroup",
-                        }),
-                        cx,
-                    );
-                }
+                        })
+                    })
+                    .collect();
+                self.gx_store_run_batch_close(close_messages, cx);
                 self.gx_store.session_close_confirmed = confirmed;
                 self.gx_store_edit_workspace_groups(document, cx);
                 if let Some(project) = activate_project_group {

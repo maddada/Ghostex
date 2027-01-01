@@ -197,6 +197,7 @@ pub struct ResolvedCustomization {
     pub work_items: bool,
     pub inbox_and_pages: bool,
     pub auto_heal: bool,
+    pub cloud_subworkers: bool,
     pub has_explicit_reply_length: bool,
     pub has_explicit_reminders: bool,
     pub has_explicit_block_subagents: bool,
@@ -218,6 +219,7 @@ impl Default for ResolvedCustomization {
             work_items: true,
             inbox_and_pages: true,
             auto_heal: true,
+            cloud_subworkers: false,
             has_explicit_reply_length: false,
             has_explicit_reminders: false,
             has_explicit_block_subagents: false,
@@ -472,6 +474,7 @@ pub fn resolve_customization(
             .and_then(|p| p.features.auto_heal)
             .or(global.features.auto_heal)
             .unwrap_or(true),
+        cloud_subworkers: false,
         has_explicit_reply_length: explicit_reply.is_some(),
         has_explicit_reminders: explicit_reminders.is_some(),
         has_explicit_block_subagents: explicit_subagents.is_some(),
@@ -489,7 +492,7 @@ pub fn compose_custom_coordinator_guide(resolved: &ResolvedCustomization) -> Str
     let mut out = base.to_string();
     let mut extras = Vec::new();
     extras.push(
-        "- Keep follow-ups (including implementation) with their original designer. Before each new thread run `ghostex coordinator panel show`, choose the first matching case and pass `--revision <revision> --rule <number|default>`. Turn your own simple switches on or off with `ghostex coordinator panel set <switch> <on|off>`; propose other panel edits with `ghostex coordinator panel propose --revision <revision> --body-file -` and wait for user review. Start worker threads with `ghostex coordinator start-thread --title \"<3 to 6 words>\" --task \"<brief>\"` and message running threads with `ghostex agents send <ref> \"<message>\"`."
+        "- Keep follow-ups (including implementation) with their original designer. Before each new thread run `ghostex coordinator panel show`, choose the first matching case and pass `--revision <revision> --rule <number|default>`. Use the configured default unless the user has allowed a lighter model or effort for routine work. For those tasks choose a lighter matching case or pass `--model` or `--effort` for that launch. Turn your own simple switches on or off with `ghostex coordinator panel set <switch> <on|off>`; propose other panel edits with `ghostex coordinator panel propose --revision <revision> --body-file -` and wait for user review. Start worker threads with `ghostex coordinator start-thread --title \"<3 to 6 words>\" --task \"<brief>\"` and message running threads with `ghostex agents send <ref> \"<message>\"`."
             .to_string(),
     );
     if resolved.work_items {
@@ -500,7 +503,7 @@ pub fn compose_custom_coordinator_guide(resolved: &ResolvedCustomization) -> Str
     }
     if resolved.inbox_and_pages {
         extras.push(
-            "- Inbox & Live pages enabled: ask decisions with `ghostex needs-you add` or `ghostex visual build` + `ghostex show <file.html>`."
+            "- Inbox & Live pages enabled: ask decisions with `ghostex needs-you add` or a Live page of ready-made parts (`ghostex visual parts`, then `ghostex show <page.json>`)."
                 .to_string(),
         );
     }

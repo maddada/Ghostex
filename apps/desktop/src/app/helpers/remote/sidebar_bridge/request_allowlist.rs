@@ -20,6 +20,7 @@ pub(crate) fn gpui_remote_sidebar_request_path_allowed(path: &str) -> bool {
             | "/api/sleepSession"
             | "/api/wakeSession"
             | "/api/killSession"
+            | "/api/closeSessions"
             /*
             CDXC:RemoteMachines 2026-08-18:
             Creating a remote agent session is a two-step daemon operation:

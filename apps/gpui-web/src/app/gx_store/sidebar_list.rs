@@ -76,13 +76,19 @@ impl SidebarList {
 
     pub(crate) fn update(
         &mut self,
-        core: &Core,
+        core: &mut Core,
         ui: SidebarUiState,
         menu_host: &MenuHost,
         hud: &std::sync::Arc<Value>,
         now_ms: u64,
     ) -> NativeSidebarSnapshot {
+        let worker_order = std::mem::take(&mut self.last_inputs.ui.worker_order);
+        // The workers another filter left out have no place in the order.
+        let same_rows = self.last_inputs.ui.selected_tag_filters == ui.selected_tag_filters;
         self.last_inputs.ui = ui;
+        if same_rows {
+            self.last_inputs.ui.worker_order = worker_order;
+        }
         // The computer's settings (`shared_settings_sync.rs`) with `?settings=` (`lib.rs`) on top; until the first read the rows keep the defaults.
         let saved = crate::shared_settings::shared_sidebar_settings_snapshot();
         if saved.revision() > 0 && saved.content_hash() != self.settings_hash {
@@ -168,8 +174,11 @@ impl SidebarList {
         // the page has only this computer, so it merges the clones of one repository.
         self.last_inputs.host.merge_machines =
             ghostex_gx_core::project_list_merges_machines(&self.last_inputs);
+        let joining = ghostex_gx_core::ProjectJoining::of(&self.last_inputs.settings);
+        self.changes.merge(core.set_project_joining(joining));
         let changes = std::mem::take(&mut self.changes);
         self.model.update(core, &self.last_inputs, &changes, now_ms);
+        self.last_inputs.ui.worker_order = self.model.worker_order();
         self.last_changes = changes;
         let menus = SidebarMenus::new(
             core,

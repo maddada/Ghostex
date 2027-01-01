@@ -85,6 +85,42 @@ pub(crate) fn fleet(
     Ok((!agents.is_empty()).then(|| SessionChatAgentFleet::new(agents)))
 }
 
+/// Whether any child conversation of `id` is still working (active, or idle on an unfinished
+/// `task` tool call such as a question). Checks the small child/active endpoints first and only
+/// reads the lead's message history when idle children exist.
+pub(crate) fn children_working(id: &str) -> Result<bool, DomainStateError> {
+    let client = Client::discover()?;
+    let active = client.request("GET", "/api/session/active", None)?;
+    let response = client.request(
+        "GET",
+        &format!("/api/session?parentID={id}&limit=200"),
+        None,
+    )?;
+    let children = response["data"]
+        .as_array()
+        .ok_or_else(|| error("Invalid OpenCode child sessions."))?;
+    if children.is_empty() {
+        return Ok(false);
+    }
+    if children.iter().any(|child| {
+        child["id"]
+            .as_str()
+            .is_some_and(|cid| active["data"].get(cid).is_some())
+    }) {
+        return Ok(true);
+    }
+    let snapshot = super::snapshot_background(id)?;
+    let agents = roster(
+        children,
+        &active["data"],
+        &snapshot.messages,
+        chrono::Utc::now().timestamp_millis(),
+    );
+    Ok((!agents.is_empty())
+        .then(|| SessionChatAgentFleet::new(agents))
+        .is_some_and(|f| f.is_working()))
+}
+
 fn roster(
     children: &[Value],
     active: &Value,

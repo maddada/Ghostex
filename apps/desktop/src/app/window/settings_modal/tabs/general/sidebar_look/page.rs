@@ -13,7 +13,7 @@ use super::super::super::super::fields::{
     Chip, PageAction, RowSpec, SettingsPage as _, chips_field, reset_key, segmented_field,
     select_field, settings_note_row, settings_section, toggle_field_with,
 };
-use super::super::super::super::page::{PageBlock, PinnedPreview};
+use super::super::super::super::page::{PageBlock, PinnedPreview, preview_with_caption};
 use super::super::super::super::palette::SettingsPalette;
 use super::super::super::super::store::SettingsStore;
 use super::super::{GeneralCx, GeneralTab, save};
@@ -24,7 +24,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::h_flex;
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
@@ -142,6 +142,18 @@ fn rows(
         ));
     }
     layout_rows(page, g, window, cx, &mut rows);
+    // CDXC:Projects 2026-12-30 DECISION in native_sidebar/header_click.rs.
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "sidebarProjectClickOpens",
+        "Click a project to open it",
+        "The first click brings back its chats as you left them, a second one folds or unfolds it. The arrow folds right away. Off: every click folds or unfolds. GBots always open first.",
+        false,
+        cx,
+    ) {
+        rows.push(("sidebarProjectClickOpens", row));
+    }
     // CDXC:Sidebar 2026-12-07 DECISION in native_sidebar/new_session_row.rs (#1353).
     if let Some(row) = page.toggle(
         g,
@@ -386,7 +398,10 @@ fn session_tooltips_row(
         options.insert(
             2,
             SettingOption {
-                label: format!("After {delay} ms"),
+                label: ghostex_i18n::tr_args(
+                    "After {milliseconds} ms",
+                    &[("milliseconds", &delay.to_string())],
+                ),
                 value: delay.to_string(),
             },
         );
@@ -804,13 +819,9 @@ fn preview_column(
             )
             .into_any_element()
     };
-    v_flex()
-        .flex_shrink_0()
+    preview_with_caption(preview(&g.p, &state, height, cx), caption)
         .w(px(WIDTH))
         .max_w_full()
-        .gap(px(10.0))
-        .child(preview(&g.p, &state, height, cx))
-        .child(div().px(px(4.0)).child(caption))
         .into_any_element()
 }
 
@@ -857,7 +868,7 @@ pub(in super::super) fn sections(
         if f32::from(size.height) >= PINNED_FROM {
             page.pinned = Some(PinnedPreview::Top(preview));
         } else {
-            blocks.push(PageBlock::plain(preview));
+            blocks.push(PageBlock::plain(div().flex_shrink_0().child(preview)));
         }
     }
     blocks.extend(

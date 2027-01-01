@@ -362,11 +362,11 @@ fn is_in_manual_order(section: crate::sidebar_view::SectionId) -> bool {
     use crate::sidebar_view::SectionId;
     matches!(
         section,
-        SectionId::Working | SectionId::Sessions | SectionId::Threads
+        SectionId::Working | SectionId::Sessions | SectionId::Terminals | SectionId::Threads
     )
 }
 
-/// Working then Sessions, as drawn, so a row that later starts or stops working keeps its place
+/// Working, Sessions, then Terminals, as drawn, so a row that later starts or stops working keeps its place
 /// among the others.
 pub(super) fn drawn_manual_rows(
     group: &crate::sidebar_view::GroupCore,
@@ -468,6 +468,12 @@ pub fn plan_section_move(
         .iter()
         .find(|row| row.sidebar_session_id == session_id)?
         .is_pinned;
+    // Whether a row is a terminal or a chat is not the drag's to change.
+    if matches!(to, "sessions" | "terminals")
+        && (to == "terminals") != is_plain_terminal(model, session_id)
+    {
+        return None;
+    }
     // A coordinator's thread is never pinned or parked, so Pinned and Parked take no drop of one
     // (CDXC:Coordinators 2026-11-25 in server/src/coordinators/thread_shelves.rs).
     if matches!(to, "pinned" | "parked") && stays_under_coordinator(model, session_id) {
@@ -507,7 +513,7 @@ pub fn plan_section_move(
                 }
             }
         }
-        "sessions" => {
+        "sessions" | "terminals" => {
             if parked {
                 messages.push(set_parked(session_id, false));
             }
@@ -521,6 +527,18 @@ pub fn plan_section_move(
         _ => return None,
     }
     Some(messages)
+}
+
+/// Whether the list draws `session_id` as a plain terminal (`SessionRow::is_plain_terminal`).
+fn is_plain_terminal(model: &SidebarViewModel, session_id: &str) -> bool {
+    model
+        .view()
+        .groups
+        .iter()
+        .flat_map(|group| group.core.sessions.iter())
+        .any(|session| {
+            session.row.sidebar_session_id == session_id && session.row.is_plain_terminal
+        })
 }
 
 /// Whether the list draws `session_id` as a coordinator's thread (`SessionRow::stays_under_coordinator`).

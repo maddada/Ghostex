@@ -4,7 +4,7 @@
 //! before it or after it), so the order, the Project Group membership and the documents it writes
 //! are exactly a drag's. The neighbour is the next project of the same kind: a main project steps
 //! over main projects (its worktrees travel with it), a worktree over the other worktrees of its
-//! own project, a chat project over chat projects, and a bot over bots.
+//! own project, a chat project over chat projects, a bot over bots, and a GBot over GBots.
 
 use serde_json::Value;
 
@@ -66,11 +66,14 @@ pub fn plan_project_step(
             .filter(|parent| !parent.is_empty())
             .map(str::to_string);
         // The same test `build_project_meta` applies, so a bot's peers are the rows Bots mode draws.
-        let is_bot = machine
+        let row = machine
             .loaded()
-            .and_then(|loaded| loaded.project(project_id))
-            .is_some_and(|project| project.bot_profile.is_some());
-        (is_bot, parent)
+            .and_then(|loaded| loaded.project(project_id));
+        let is_bot = row.is_some_and(|project| project.bot_profile.is_some());
+        // A GBot stands among the projects but often in another Space than the one that steps, where
+        // a step over it would show nothing.
+        let is_gbot = row.is_some_and(|project| project.gbots_bot.is_some());
+        (is_bot, is_gbot, parent)
     };
     let own_kind = kind(project_id);
     let peers: Vec<&String> = order

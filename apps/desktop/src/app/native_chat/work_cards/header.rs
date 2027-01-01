@@ -4,8 +4,24 @@ use super::dock_lists::DockLists;
 use super::*;
 
 impl NativeChatView {
-    /// The Inbox header (Q4680 B + E): `[inbox icon] Inbox [ghost count chips]`, ⋯ and chevron;
-    /// the count chips only while the Inbox is folded (Q776 C below).
+    /// The Inbox header: `[inbox icon] Inbox [ghost count chips]` at the left, the count chips only
+    /// while the Inbox is folded (Q776 C below), then the search, Catch up, fold all, the switch to the Work
+    /// panel, ⋯ and the chevron at the right.
+    ///
+    /// CDXC:Coordinators 2026-12-30 DECISION:
+    /// User, of the bar that had the agent's status at its left and Inbox at its right: "This word
+    /// \"inbox\" needs to be on the left side. This \"idle,\" we need to shift it ... we need an
+    /// indicator that stays visible. I think the biggest issue is that the header of the inbox is
+    /// both used for the activity and for the inbox buttons". This header holds only the
+    /// Inbox's things; since 2026-12-31 the status is the chat's own last row (status_row.rs). Supersedes 2026-11-26 ("keep inbox on the right side of the bar and on the
+    /// left side we should always have some text there"); what that was for still holds, nothing in
+    /// the header moves as the status changes.
+    ///
+    /// CDXC:Coordinators 2026-12-30 DECISION:
+    /// User: "i want button on top of inbox and button on top of the work to switch between inbox
+    /// and sidepanel views for the inbox". The open Inbox and the docked Work panel's top row
+    /// (panel_inbox.rs) each have that button, only its icon, in the same order: Catch up, fold
+    /// all, the switch, ⋯, close.
     /// Count chips sit clean at rest (no dotted underline); hovering a count chip lights up only
     /// that chip (pill background, subtle border, brighter label) and never lights up the collapse
     /// bar behind it.
@@ -25,7 +41,8 @@ impl NativeChatView {
             ASKS_GROUP_NAME, ASKS_GROUP_PLURAL, ASKS_GROUP_SINGULAR, INBOX_FULL_NAME, INBOX_NAME,
         };
         let s = p.scale;
-        let beside_panel = lists.beside_panel;
+        // The docked Work panel has the Inbox, with its counts, buttons and menu (panel_inbox.rs).
+        let in_panel = self.inbox_in_panel();
         let board = &self.snapshot["coordinatorBoard"];
         let counts: Vec<(&'static str, u64)> = if board.is_object() {
             let count_of = |id: &str| {
@@ -65,8 +82,7 @@ impl NativeChatView {
         // then the Inbox word, then In progress; pings and blocked always stay. Catch up came back
         // to the bar as a small ▶ with its count, always kept (Q1146 A, gx-chat-core
         // `inbox_catch_up`), so its room is taken before anything else is fitted.
-        // Beside the docked Work panel its header carries these counts.
-        let counts: Vec<(&'static str, u64)> = if open || beside_panel {
+        let counts: Vec<(&'static str, u64)> = if open || in_panel {
             Vec::new()
         } else {
             counts.into_iter().filter(|(_, count)| *count > 0).collect()
@@ -86,7 +102,7 @@ impl NativeChatView {
             let mut counts = counts;
             let review = self.snapshot["workDock"]["reviewBar"]["count"]
                 .as_u64()
-                .filter(|count| *count > 0 && !open);
+                .filter(|count| *count > 0 && !open && !in_panel);
             if let Some(count) = review {
                 let at = counts
                     .iter()
@@ -103,10 +119,20 @@ impl NativeChatView {
             "review" => "to review",
             _ => "in progress",
         };
-        let has_menu = self.snapshot["workDock"]["clearInbox"].is_object();
+        let has_menu = !in_panel && self.snapshot["workDock"]["clearInbox"].is_object();
+        let bar_width = match self.board.dock_width.get() {
+            width if width > 0.0 => width,
+            _ => DOCK_ROW_WIDTH_GUESS,
+        };
+        let searching = open && self.board.inbox_search.is_some();
+        let switch = open.then(|| self.inbox_to_panel_button(p, cx)).flatten();
         let fold_all = (open.then(|| self.work_dock_fold_all_button(lists, p, cx))).flatten();
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
-        let catch_up = catch_up_button(&self.snapshot["workDock"], beside_panel);
+        let catch_up = if in_panel {
+            Value::Null
+        } else {
+            catch_up_button(&self.snapshot["workDock"])
+        };
         let catch_up_width = if catch_up.is_object() {
             let count = catch_up["count"].as_u64().unwrap_or(0);
             HEAD_CHIP_PAD * 2.0
@@ -121,55 +147,9 @@ impl NativeChatView {
         } else {
             0.0
         };
-        // CDXC:Coordinators 2026-11-26 DECISION:
-        // User, of the Inbox bar above the chat box: "keep inbox on the right side of the bar and
-        // on the left side we should always have some text there with the spinner or an icon like
-        // a circle when done or not started yet, so inbox and pings and in progress dont move to
-        // the left in that bar and then to the right". The left side always has the status: the
-        // spark and its words while working, the check and "Worked for 26s" when done, a circle
-        // and "Idle" otherwise (`idle_line_in_bar`). The Inbox label and its counts stay at the
-        // right end, and what they show is decided from the bar's width with room kept for a long
-        // "Worked for" line, never from the status's own words, so nothing on the right moves or
-        // changes as the status changes; a longer status is cut with an ellipsis. Supersedes the
-        // status-less bar starting with the Inbox label at its left end. Since 2026-12-26 the folded
-        // bar says "Can't reach <computer>" there instead (computer_row.rs).
-        let status_card = self.dock_status_card();
-        let computer = self.snapshot["workDock"]["rows"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|row| !open && row["kind"] == "computer")
-            .cloned()
-            .unwrap_or_default();
-        // "Can't reach <computer>", when it was last heard from and Retry take their own room, so the words beside the
-        // counts go before the computer's name is cut.
-        let status_width = if computer.is_object() {
-            let retry = if computer["busy"] == true { 0.0 } else { 56.0 };
-            let seen = ghostex_i18n::tr_sent(&text(&computer, "age"));
-            let seen = if computer["busy"] == true
-                || seen.is_empty()
-                || self.board.dock_width.get() <= super::computer_row::BAR_AGE_MIN_WIDTH
-            {
-                0.0
-            } else {
-                HEAD_GAP + dock_text_width(&seen, bar_font, p, cx)
-            };
-            24.0 + dock_text_width(
-                &ghostex_i18n::tr_sent(&text(&computer, "title")),
-                bar_font,
-                p,
-                cx,
-            ) + retry
-                + seen
-                + 12.0
-        } else {
-            24.0 + dock_text_width("Worked for 59m 59s", bar_font, p, cx) + 12.0
-        };
-        let room = match self.board.dock_width.get() {
-            width if width > 0.0 => width,
-            _ => DOCK_ROW_WIDTH_GUESS,
-        } - 12.0
-            - STRIP_PAD_X
+        let room = bar_width
+            - (DOCK_ROW_PAD_X - HEAD_CHIP_PAD)
+            - DOCK_BAR_PAD_R
             - HEAD_GAP
             - if collapsible { 24.0 + HEAD_GAP } else { 0.0 }
             - if has_menu {
@@ -182,8 +162,22 @@ impl NativeChatView {
             } else {
                 0.0
             }
-            - catch_up_width
-            - status_width;
+            - if switch.is_some() {
+                22.0 + HEAD_GAP
+            } else {
+                0.0
+            }
+            - catch_up_width;
+        // The search's button, or its field while it is open (inbox_search.rs). It is the first of
+        // the buttons at the right, so the field opens into the bar's empty middle and no button
+        // moves; in a narrow chat it takes what the Inbox icon and the other buttons leave.
+        let search_width = if searching {
+            let left = room - (HEAD_CHIP_PAD * 2.0 + 14.0) - 2.0 * HEAD_GAP;
+            super::inbox_search::field_width(bar_width, left)
+        } else {
+            22.0
+        };
+        let room = room - (search_width + HEAD_GAP);
         let chip_width = |number: String, word: Option<&str>| {
             HEAD_CHIP_PAD * 2.0
                 + 13.0
@@ -385,14 +379,16 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(HEAD_GAP * s))
-            .pl(px(12.0 * s))
+            // The icon stands under the computer line's (`render_computer_line`), over the rows'.
+            .pl(px((DOCK_ROW_PAD_X - HEAD_CHIP_PAD) * s))
             // CDXC:Coordinators 2026-11-25 DECISION:
             // User, of the Inbox label sitting almost on the bar's right edge, above the chat box
             // whose last pill (Boost) sits further in: "please make it shifted like the pill below
             // (have same space from the right edge)". The bar's last content ends as far from its
-            // border as the pills strip's last pill does (`STRIP_PAD_X`). With the chevron button
-            // (24px box, 14px glyph) its own 5px inset makes up the rest of that gap.
-            .pr(px((STRIP_PAD_X
+            // border as the pills strip's last pill does: its last button's box `STRIP_PAD` in, a
+            // glyph or label without a box `DOCK_BAR_PAD_R`, which the chevron button (24px box,
+            // 14px glyph) makes up with its own 5px inset.
+            .pr(px((DOCK_BAR_PAD_R
                 - if collapsible {
                     (24.0 - 14.0) / 2.0
                 } else {
@@ -416,21 +412,6 @@ impl NativeChatView {
             })
             .child(
                 div()
-                    .flex_1()
-                    .min_w(px(8.0 * s))
-                    .overflow_hidden()
-                    .map(|status| match status_card.as_ref() {
-                        _ if computer.is_object() => {
-                            status.child(self.computer_line_in_bar(&computer, p, cx))
-                        }
-                        Some(card) => status.child(self.working_line_in_bar(card, p, cx)),
-                        // A working agent with no line to show yet: the bar never says Idle.
-                        None if self.snapshot["workingCard"]["working"] == true => status,
-                        None => status.child(super::working_card::idle_line_in_bar(p)),
-                    }),
-            )
-            .child(
-                div()
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -438,11 +419,18 @@ impl NativeChatView {
                     .child(inbox_badge)
                     .children(marks),
             )
+            .child(div().flex_1().min_w_0())
+            .child(self.work_dock_search(searching, search_width, p, cx))
             .when(catch_up.is_object(), |head| {
                 head.child(self.work_dock_catch_up_button(&catch_up, HEAD_CHIP_PAD, p, cx))
             })
-            .children(self.work_dock_header_menu(p, cx))
-            .children(fold_all);
+            .children(fold_all)
+            .children(switch)
+            .children(
+                has_menu
+                    .then(|| self.work_dock_header_menu(p, cx))
+                    .flatten(),
+            );
         if collapsible {
             head = head
                 .role(gpui::Role::Button)
@@ -476,6 +464,10 @@ impl NativeChatView {
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if in_panel {
+                        this.bring_inbox_to_chat(cx);
+                        return;
+                    }
                     if open && folded_for_room {
                         // Back to the fold it was opened out of; it opens again by itself.
                         this.board.dock_peeked = false;
@@ -483,6 +475,7 @@ impl NativeChatView {
                         return;
                     }
                     if open {
+                        this.close_inbox_search(cx);
                         this.set_optimistic_dock_hidden(true, cx);
                         return;
                     }
@@ -501,16 +494,19 @@ impl NativeChatView {
 
     /// The Inbox header's ⋯: the round control the Work item pop-up and the page window wear
     /// (page_controls.rs `control_button`), with Mark everything as read (Clear Inbox until
-    /// 2026-12-12, CDXC:Coordinators in gx-chat-core extras/work_cards/dock.rs) and the line under it saying what it
-    /// marks and that nothing is deleted (gx-chat-core `clear_inbox_hint`). It shows only while
-    /// Clear Inbox does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
+    /// 2026-12-12, CDXC:Coordinators in gx-chat-core extras/work_cards/dock.rs) and its (i) hint
+    /// saying what it marks and that questions stay (gx-chat-core `clear_inbox_hint`). It shows
+    /// only while Clear Inbox does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
     ///
     /// CDXC:Coordinators 2026-11-25 DECISION:
     /// User (Q4932): Archive all moves to a new ⋯ in the Inbox header; "pls name it correct so
     /// people understand wtf is archive and that it wont get rid of ones that are seen and it should
     /// have undo button also when i click this to undo all the ones archived pls". The item is
-    /// "Clear Inbox", its line names what it marks and that seen pages stay in Resources.
-    fn work_dock_header_menu(
+    /// "Clear Inbox", its line names what it marks. Since 2026-12-30 it no longer says that seen
+    /// pages stay in Resources ("please remove this text here"), and per Q3955 ("put an 'i' next to
+    /// the mark 'Everything as read' I hover to get the text, okay? I don't want the subtitle
+    /// there") the hint sits behind the row's (i) hover card beside the menu instead of a subtitle.
+    pub(super) fn work_dock_header_menu(
         &self,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
@@ -524,8 +520,8 @@ impl NativeChatView {
         if clear.is_object() {
             rows.push(json!({
                 "label": text(&clear, "label"),
-                "description": text(&clear, "hint"),
-                "wrap": true,
+                "info": text(&clear, "hint"),
+                "infoCard": "beside",
                 "iconPath": "titlebar/checks.svg",
                 "command": clear["command"],
             }));
@@ -534,7 +530,9 @@ impl NativeChatView {
             "work-dock-head-more",
             "More Inbox actions",
             rows,
-            300.0,
+            // The most it may take: the menu is as narrow as its words (`fit_width`), which are
+            // longer in other languages.
+            320.0,
             p,
             cx,
         ))
@@ -574,20 +572,14 @@ impl NativeChatView {
             "description": text(undo, "detail"),
             "durationMs": shown_ms,
             "chatUndo": undo["command"],
+            "chatUndoEndsOnTime": undo["endsOnTime"],
         })));
     }
 }
 
-/// The Inbox's main Catch up; what finished has one of its own on its header. Beside the docked Work
-/// panel it is the `besidePanel` variant, which counts and walks only the asks the Inbox shows there
-/// (gx-chat-core `inbox_catch_up::parts`).
-fn catch_up_button(dock: &Value, beside_panel: bool) -> Value {
-    let button = &dock["catchUpParts"]["main"];
-    if beside_panel && button.get("besidePanel").is_some() {
-        button["besidePanel"].clone()
-    } else {
-        button.clone()
-    }
+/// The Inbox's main Catch up; what finished has one of its own on its header.
+pub(super) fn catch_up_button(dock: &Value) -> Value {
+    dock["catchUpParts"]["main"].clone()
 }
 
 /// The end of an Inbox group header: its `buttons` (Mark all as read, the ⋯), then the chevron in

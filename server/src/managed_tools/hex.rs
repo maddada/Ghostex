@@ -92,13 +92,8 @@ pub(crate) enum Found {
 /// Hex's own data folder (`dirs::data_dir()/hex` in Hex's `app_paths.rs`, or
 /// `HEX_APPLICATION_SUPPORT_DIR`), where it writes `local-api.json`.
 pub(crate) fn support_dir(home: &Path) -> PathBuf {
-    // `XDG_DATA_HOME` and `APPDATA` name the account's own folders, so for another home (a test
-    // home, an isolated gxserver) they would lead to the account's real Hex ([`openable`]).
-    let own_home = home == ghostex_paths::user_home_dir();
     support_dir_from(home, |name| {
-        (own_home || name == "HEX_APPLICATION_SUPPORT_DIR")
-            .then(|| std::env::var_os(name))
-            .flatten()
+        ghostex_paths::env_dir_for_home(home, name).map(PathBuf::into_os_string)
     })
 }
 
@@ -126,16 +121,11 @@ pub(crate) fn support_dir_from(
 /// which isn't copied to a server at every sign-in (`machine_local` in Hex's src/app_paths.rs).
 pub(crate) fn models_dir(home: &Path) -> PathBuf {
     let support = support_dir(home);
-    let own_folder =
-        std::env::var_os("HEX_APPLICATION_SUPPORT_DIR").is_some_and(|dir| !dir.is_empty());
+    let own_folder = ghostex_paths::env_dir_for_home(home, "HEX_APPLICATION_SUPPORT_DIR").is_some();
     if platform::os() != Os::Windows || own_folder {
         return support.join("models");
     }
-    let local = (home == ghostex_paths::user_home_dir())
-        .then(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-        .flatten()
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join("AppData").join("Local"));
+    let local = ghostex_paths::local_appdata_dir_for_home(home);
     let (local, roaming) = (local.join("hex").join("models"), support.join("models"));
     // An older Hex's models stay where they were while they can't be moved.
     if !local.exists() && roaming.exists() {
@@ -222,6 +212,9 @@ pub(crate) fn open_in_background(home: &Path) -> bool {
 /// Opens `Hex.app` with no window, the way it starts with the computer. Without `--hidden` a Hex
 /// that was never set up opens its own tour, which asks for permissions Ghostex doesn't need.
 fn open_mac_hidden(app: &Path) -> bool {
+    if crate::config::is_test_server() {
+        return false;
+    }
     crate::platform::process::background_command("/usr/bin/open")
         .arg("-g")
         .arg(app)
@@ -468,6 +461,11 @@ pub(crate) fn install_mac_zip(
     apps_dir: &Path,
     log: &Log,
 ) -> Result<(), MacInstall> {
+    if crate::config::is_test_server() {
+        return Err(MacInstall::Failed(
+            "A test server doesn't install Hex: it would quit and replace your own.".to_string(),
+        ));
+    }
     let scratch = Scratch::new().map_err(MacInstall::Failed)?;
     let unpacked = scratch.0.join("unpacked");
     let status = crate::platform::process::background_command("/usr/bin/ditto")

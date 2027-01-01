@@ -39,7 +39,8 @@ pub(super) fn press(
                 .and_then(Value::as_u64)
                 .unwrap_or(u64::MAX) as usize;
             let form = field("form").unwrap_or_default();
-            inline_answers::pick(state, context, form, choice)
+            let note = field("note").unwrap_or_default();
+            inline_answers::pick(state, context, form, choice, note)
         }
         ActionKind::InlineAnswerText => inline_answers::answer_text(
             state,

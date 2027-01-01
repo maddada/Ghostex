@@ -72,6 +72,9 @@ pub(crate) fn is_media_card(prompt: &SessionChatInteractivePrompt) -> bool {
 }
 
 /// Whether this answer lets the price on `card` be spent: each one but a plain Cancel.
+///
+/// CDXC:MediaGen 2026-12-29 DECISION:
+/// User, asked who may say yes to a price above their limit, "Only me" or "My agents too": "My agents too", which read "A coordinator or another chat's agent can agree to the price for you. An agent still can't agree to its own request." So these cards follow the rule for other sessions' cards (CDXC:Security 2026-11-08 in security/policy.rs).
 fn agrees_to_price(
     card: &SessionChatInteractivePrompt,
     selections: &[SessionChatQuestionSelection],

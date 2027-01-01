@@ -16,6 +16,7 @@ use super::{
     prepare::{inline_local_images, PAGE_CONTENT_SECURITY_POLICY},
     serve::{with_page_state, with_read_only},
     store::{read_page, read_record, VISUAL_PAGE_MAX_BYTES},
+    videos::inside::{local_film, pictures_inside},
 };
 
 /// The note on a page a guest may read but not answer.
@@ -133,8 +134,11 @@ fn page_with_state(
     } else {
         with_read_only(page, NOT_THIS_CHAT_NOTE)
     };
+    // Nor can it ask for the pictures kept beside the page.
+    let html = String::from_utf8(page).ok()?;
+    let mut room = VISUAL_PAGE_MAX_BYTES.saturating_sub(html.len()) as u64 * 3 / 4;
     Some(GuestPage {
-        html: String::from_utf8(page).ok()?,
+        html: pictures_inside(html, &mut room, &local_film),
         title,
         page_id: Some(id.to_string()),
         answerable,

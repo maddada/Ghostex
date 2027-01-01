@@ -80,6 +80,7 @@ not resolve is reported back as `unknown` rather than failing the whole renewal 
 a tab whose session was killed elsewhere must not stop the other tabs' holds.
 */
 pub(crate) fn hold_sessions_awake(
+    db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> std::result::Result<Value, DomainStateError> {
@@ -136,10 +137,14 @@ pub(crate) fn hold_sessions_awake(
             }));
             continue;
         };
-        if repository.get_session(&project_id, &session_id)?.is_none() {
+        let session = repository.get_session(&project_id, &session_id);
+        if matches!(session, Ok(None)) {
             unknown.push(json!({ "projectId": project_id, "sessionId": session_id }));
             continue;
         }
+        // One that lets go had it open too, and so had one whose chat can't be read just now.
+        crate::new_chat_openers::note(db, repository, &project_id, &session_id, &holder_id);
+        session?;
         if release {
             session_keep_awake::release(&project_id, &session_id, &holder_id);
             held.push(json!({
@@ -202,16 +207,16 @@ pub(crate) async fn handle_board_associate_session_http(
     let gate = Arc::clone(&state.board_start_work_gate);
     let bd_executable_path = bd.executable_path;
     let outcome = tokio::task::spawn_blocking(move || {
-        let _gate = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let db = open_gxserver_database(&paths).map_err(|error| DomainStateError {
             code: "internalError",
             message: format!("SQLite gxserver state error: {error}"),
         })?;
         let repository = DomainRepository::new(&db, &server_id);
-        let result = crate::board_start_work::associate_board_session(
+        let result = crate::board_start_work::associate_board_session_gated(
             &repository,
             &params,
             &bd_executable_path,
+            &gate,
         )?;
         let project_id = value_text(&result, "projectId")?;
         schedule_presentation_project_delta(
@@ -283,18 +288,18 @@ pub(crate) async fn handle_board_start_work_http(
     let gate = Arc::clone(&state.board_start_work_gate);
     let bd_executable_path = bd.executable_path;
     let outcome = tokio::task::spawn_blocking(move || {
-        let _gate = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let db = open_gxserver_database(&paths).map_err(|error| DomainStateError {
             code: "internalError",
             message: format!("SQLite gxserver state error: {error}"),
         })?;
         let repository = DomainRepository::new(&db, &server_id);
-        crate::board_start_work::start_board_work(
+        crate::board_start_work::start_board_work_gated(
             &repository,
             &db,
             &server_id,
             &params,
             &bd_executable_path,
+            &gate,
         )
     })
     .await;

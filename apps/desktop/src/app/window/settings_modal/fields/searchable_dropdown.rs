@@ -115,7 +115,10 @@ pub(crate) fn toggle_dropdown<V: SettingsPage>(
     cx: &mut Context<V>,
 ) {
     if state(page).filter.is_none() {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let filter = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
+        });
         let subscription = cx.subscribe_in(
             &filter,
             window,
@@ -273,7 +276,9 @@ fn searchable_dropdown_shared<V: 'static>(
                         .child(row.label.clone()),
                 )
                 .children(row.hint.clone().map(|hint| {
+                    // Whole, such as a price: a long name gives way first.
                     div()
+                        .flex_shrink_0()
                         .ml_auto()
                         .max_w(gpui::relative(0.45))
                         .overflow_hidden()

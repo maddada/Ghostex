@@ -60,6 +60,7 @@ pub(crate) fn native_home(
         machine_label: view.machine_label.clone(),
         machine_short_label: view.machine_short_label.clone(),
         chief: view.chief.as_ref().map(native_chief),
+        elsewhere_dot: view.elsewhere_dot,
     }
 }
 
@@ -434,6 +435,10 @@ impl GhostexGpuiApp {
                         .text_color(appearance.muted)
                         .child(ghostex_i18n::tr("Ask anything")),
                 )
+                .children(
+                    home.elsewhere_dot
+                        .map(|status| super::status::elsewhere_indicator(status, scale)),
+                )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     cx.stop_propagation();
                     app.handle_native_sidebar_action(
@@ -530,7 +535,41 @@ impl GhostexGpuiApp {
         items.push(json!({ "label": "Earlier Chats…", "icon": "history", "command": chief_command("earlier", machine) }));
         items.push(json!({ "label": "Goal & Instructions…", "icon": "target", "disabled": !has_chief, "command": chief_command("goal", machine) }));
         items.push(json!({ "label": "Memory…", "icon": "brain", "disabled": !has_chief, "command": chief_command("memory", machine) }));
+        items.extend(self.native_sidebar_chief_mute_row(machine));
         items
+    }
+
+    /// Mute or Unmute of the project Ghostex AI's chats are in, which the Inbox can mute too.
+    fn native_sidebar_chief_mute_row(&self, machine: &str) -> Option<Value> {
+        let machine = match machine {
+            ghostex_gx_core::LOCAL_MACHINE_ID => ghostex_gx_core::MachineId::Local,
+            remote => ghostex_gx_core::MachineId::Remote(remote.to_string()),
+        };
+        let loaded = self.gx_store.core.presentation().loaded(&machine)?;
+        let mutes = machine.is_local()
+            || (loaded.capabilities.as_ref()).is_some_and(|capabilities| capabilities.mutes);
+        let home = loaded.projects().iter().find(|project| project.is_home)?;
+        // One muted with its Space is unmuted there.
+        if !mutes || home.muted_by_space {
+            return None;
+        }
+        let group = ghostex_gx_core::ProjectKey {
+            machine,
+            project_id: home.project_id.clone(),
+        };
+        let (label, icon) = match home.muted {
+            true => ("Unmute", "bell"),
+            false => ("Mute", "bell-off"),
+        };
+        Some(json!({
+            "label": label,
+            "icon": icon,
+            "command": {
+                "type": "setProjectMuted",
+                "groupId": group.to_sidebar_group_id(),
+                "muted": !home.muted,
+            },
+        }))
     }
 
     /// Runs `{ type: "chief", op, machineId?, ... }` from Chief's row, its home header and their
@@ -788,7 +827,7 @@ impl GhostexGpuiApp {
         match self.native_sidebar_chief_target(machine_id) {
             Ok(target) => Some(target),
             Err(()) => {
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "That computer is not connected",
                     "",
@@ -836,7 +875,7 @@ impl GhostexGpuiApp {
                 let status = match status {
                     Ok(status) => status,
                     Err(error) => {
-                        app.dispatch_gpui_app_modal_toast(
+                        app.dispatch_gpui_sidebar_toast(
                             "warning",
                             "Ghostex AI isn't available",
                             &error.message,
@@ -881,7 +920,7 @@ impl GhostexGpuiApp {
                         }),
                 );
                 if items.len() == 1 {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "No agent can run Ghostex AI",
                         "Set up Claude, Codex or another coordinator agent in Settings > Agents first.",
@@ -970,8 +1009,16 @@ impl GhostexGpuiApp {
     /// `machine`, then the other connected computers, each with its name: whose past chats Earlier
     /// Chats lists.
     fn chief_computers(&self, machine: &str) -> Vec<(String, String)> {
-        let mut computers = crate::app::gx_chat::session_directory::ghostex_ai_computers();
+        let mut computers: Vec<(String, String)> =
+            crate::app::gx_chat::session_directory::ghostex_ai_computers()
+                .into_iter()
+                .filter(|computer| !computer.offline)
+                .map(|computer| (computer.machine_id, computer.name))
+                .collect();
         // `machine` leads, and is alone while no other computer has a Ghostex AI.
+        if computers.len() < 2 {
+            computers.clear();
+        }
         match computers.iter().position(|(id, _)| id == machine) {
             Some(at) => computers[..=at].rotate_right(1),
             None => computers.insert(0, (machine.to_string(), String::new())),
@@ -1022,7 +1069,7 @@ impl GhostexGpuiApp {
                         Ok(status) => app.remember_native_sidebar_chief_status(&asked, &status),
                         Err(error) => {
                             if own && !opened {
-                                app.dispatch_gpui_app_modal_toast(
+                                app.dispatch_gpui_sidebar_toast(
                                     "warning",
                                     "Earlier chats didn't load",
                                     &error.message,
@@ -1275,7 +1322,7 @@ impl GhostexGpuiApp {
                     ) {
                         return;
                     }
-                    app.dispatch_gpui_app_modal_toast("warning", failed, &error.message, cx);
+                    app.dispatch_gpui_sidebar_toast("warning", failed, &error.message, cx);
                 }
             });
         })

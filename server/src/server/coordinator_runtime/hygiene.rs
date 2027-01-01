@@ -39,9 +39,15 @@ pub(super) fn run_coordinator_hygiene_sweep(
     let now_iso = crate::presentation::now_iso();
     let open_cloud_runs = crate::cloud_boxes::open_cloud_runs_for_db(db);
     let mut changed_sessions = Vec::new();
+    let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {
+        return changed_sessions;
+    };
     if let Ok(records) = coordinators::list_coordinators(db) {
         for coord in records {
             let key = coord.key();
+            if on_their_way.contains(&key) {
+                continue;
+            }
             let _ = coordinators::prune(db, &key);
             // `read_coordinator` / `list_coordinators` already drops expired `--until` /
             // `--for-release` entries in memory; persist the pruned list if stored JSON still
@@ -71,13 +77,24 @@ pub(super) fn run_coordinator_hygiene_sweep(
         }
     }
     coordinators::prune_orphaned_item_outcome_rows(db);
+    coordinators::keep_words_of(db, || {
+        let here = coordinators::list_open_threads(db).ok()?;
+        let elsewhere = coordinators::list_remote_threads(db).ok()?;
+        let open = here.iter().map(ThreadRecord::key).chain(
+            elsewhere
+                .iter()
+                .filter(|thread| thread.resolved_at.is_none())
+                .map(|thread| coordinators::remote_words_key(&thread.key())),
+        );
+        Some(open.collect())
+    });
     coordinators::prune_stale_read_grants(db, 7);
     changed_sessions
 }
 
 /// Resolves stale sleeping/closed threads whose attached items are all finished/dropped (idle
 /// >= 2h) or that reported >= 24h ago with no attached open items, skipping reusable threads,
-/// coordinators, open asks, unshown pages, active `task_wait`, and in-flight cloud runs
+/// coordinators, open asks, unshown pages, active `task_wait` or a wait it told, and in-flight cloud runs
 /// (CDXC:Coordinators 2026-12-27 WK-4).
 fn sweep_finished_sleeping_threads(
     db: &rusqlite::Connection,
@@ -109,6 +126,9 @@ fn sweep_finished_sleeping_threads(
                 continue;
             }
             if coordinators::task_wait::detail(&tkey.0, &tkey.1).is_some() {
+                continue;
+            }
+            if coordinators::standing_wait(db, &tkey, now_utc.timestamp_millis()).is_some() {
                 continue;
             }
             let matches_local = |wt: &coordinators::WorkThread| {
@@ -162,6 +182,10 @@ fn sweep_finished_sleeping_threads(
                 {
                     continue;
                 }
+            }
+            // Its cloud subworkers' news is still to come.
+            if crate::claude_cloud::waits_on_cloud_subworkers(db, repository, &tkey) {
+                continue;
             }
             let live_state = coordinators::classify_thread_live(
                 session.as_ref(),

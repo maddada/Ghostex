@@ -68,8 +68,10 @@ use crate::{
     paths::GxserverPaths,
     presentation::presentation_activity,
     session_chat::{
-        read_session_chat_tail_page, resolve_session_chat_transcript_agent,
-        resolve_session_chat_transcript_path, SessionChatTailPage, SessionChatTurnLifecycleState,
+        read_session_chat_tail_page, read_session_chat_tail_page_local,
+        resolve_session_chat_transcript_agent, resolve_session_chat_transcript_path,
+        resolve_session_chat_transcript_path_local, SessionChatTailPage,
+        SessionChatTurnLifecycleState,
     },
     session_chat_notice::SessionChatTerminalNotice,
     session_chat_queue::{

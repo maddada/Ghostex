@@ -68,6 +68,7 @@ fn state_in(temp: &tempfile::TempDir, live: bool) -> Arc<AppState> {
     );
     let live_activity = crate::server::tests::helpers::closed_live_activity(&paths, "S1");
     Arc::new(AppState {
+        coordinator_places: Default::default(),
         accounts: Arc::new(crate::accounts::runtime::AccountRuntime::default()),
         auth_token: if live {
             crate::ghostex_cli::rpc::read_local_gxserver_auth_token().expect("gxserver token")
@@ -116,6 +117,11 @@ fn state_in(temp: &tempfile::TempDir, live: bool) -> Arc<AppState> {
         share_manager: Arc::new(crate::sharing::ShareManager::new(
             std::env::temp_dir(),
             58744,
+        )),
+        outside_apps: Arc::new(crate::outside_apps::Service::on_port(
+            &std::env::temp_dir().join("ghostex-no-outside-apps"),
+            std::env::temp_dir(),
+            0,
         )),
         shutdown_tx,
         stale_activity_timers: Arc::new(Mutex::new(HashMap::new())),

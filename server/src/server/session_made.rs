@@ -22,6 +22,9 @@ use super::session_keep_open::{
 };
 use crate::session_git_status::run_git_probe_command_with_status;
 
+mod own_work;
+pub(crate) use own_work::{began, own_work, Asked, OwnWork};
+
 const SCAN_CACHE_MAX_ENTRIES: usize = 512;
 const SCAN_CACHE_MAX_EDITED_PER_ENTRY: usize = 16;
 

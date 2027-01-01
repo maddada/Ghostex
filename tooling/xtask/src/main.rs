@@ -3,6 +3,7 @@
 
 mod agentation;
 mod agents_md;
+mod clock_times;
 mod codesign;
 mod coordinator_versions;
 mod format;
@@ -22,8 +23,10 @@ mod setup_worktree;
 mod start;
 mod start_server;
 mod tasks;
+mod test_env;
 #[cfg(unix)]
 mod test_server;
+mod up;
 mod util;
 
 const USAGE: &str = "Usage: cargo xtask <command> [arguments]
@@ -32,11 +35,16 @@ Desktop app
   start [--optimized] [--debug-info[=<level>]] [--verbose] [--profile] [--build-only] [--install-only] [--isolated[=<variant>]] [--prepare-only]
                           build, install and launch the desktop app (a fast dev build; --optimized for performance work;
                           --debug-info builds with symbols for crash debugging, off by default;
-                          --install-only installs the already staged build on Linux and Windows)
+                          --install-only installs the already staged build on Linux and Windows, =<folder> a kept app)
   rebuild [--dry-run] [--allow-dirty] [--no-health-check] [--wait[=<minutes>]] [--log-dir <dir>] [--optimized]
                           macOS and Linux, for a coordinator's background shell: start from committed code only, into a numbered
                           log (~/.local/share/agent-work/Ghostex/rebuilds), retrying kache's known flake once, then
                           print a short summary (result, time, gxserver and app pids, a health check a minute later, log, last errors)
+  up [--force] [--back] [--last] [--build-only]
+                          (short: cargo up) get the newest main, build it and install it over your Ghostex, with a copy of
+                          your data and of the version before; nothing happens when you already have the newest.
+                          --force builds it again, --back puts the version before back, --last shows how the last one went,
+                          --build-only installs nothing
   remote-start [--repo <owner/name>] [--build-only]
                           Linux x64: build the desktop app on a Blacksmith machine, then install and launch it here
                           (setup: tooling/remote-build/README.md)
@@ -51,7 +59,7 @@ Desktop app
                           main checkout's copies), its CEF and Zig package caches, bun install, a ReleaseSafe zmx
 
 Testing
-  test-server start [--name <n>] [--projects <path>...] [--port <p>] [--no-build] [--dry-run] [--real-home] | env <name> | stop <name> | remove <name> | list
+  test-server start [--name <n>] [--projects <path>...] [--port <p>] [--no-build] [--dry-run] [--display <:n>] [--real-home] | env <name> | stop <name> | remove <name> | list
                           a throwaway gxserver on its own GHOSTEX_HOME and port for agents to test against
                           (~/.local/share/agent-work/Ghostex/test-servers/<name>); prints the env lines for the ghostex CLI
 
@@ -112,6 +120,7 @@ fn main() {
         "start" => start::run(&args),
         "start-server" => start_server::run(&args),
         "rebuild" => rebuild::run(&args),
+        "up" => up::run(&args),
         "remote-start" => remote_build::run(&args),
         "remote-build-pack" => remote_build::pack(&args),
         "build" => tasks::build(&args),
@@ -166,7 +175,12 @@ fn main() {
     match result {
         Ok(code) => std::process::exit(code),
         Err(error) => {
-            eprintln!("cargo xtask {name}: {error}");
+            // `cargo up` is typed as it is, and its messages are for the user.
+            if name == "up" {
+                eprintln!("{error}");
+            } else {
+                eprintln!("cargo xtask {name}: {error}");
+            }
             std::process::exit(1);
         }
     }

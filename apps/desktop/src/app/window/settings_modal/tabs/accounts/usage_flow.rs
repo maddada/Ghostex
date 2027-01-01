@@ -9,17 +9,17 @@
 //! SEE-ALSO: server/src/accounts/usage_only/signin.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    FieldStates, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
-    settings_note_row, settings_section, settings_sized_button, settings_text_input,
+    CONTROL_LANE_WIDTH, FieldStates, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
+    setting_row, settings_note_row, settings_section, settings_sized_button, settings_text_input,
     switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_copy_to_clipboard};
 use super::client::ACCOUNT_SETUP_OWNER;
+use super::connect::SignInFor;
 use super::connect::spinner;
 use super::data::{Account, provider_label};
 use super::details_usage::usage_rows;
-use super::editor::DETAIL_CONTROL_WIDTH;
 use super::menus::MenuRow;
 use super::widgets::{TagTone, account_logo, account_text, status_tag};
 use super::{AccountsTab, Pane};
@@ -76,6 +76,16 @@ fn job_active(job: &Value) -> bool {
 }
 
 impl AccountsTab {
+    /// Reconnect of an account Ghostex shows the usage of. Antigravity on a connected computer
+    /// signs in through its CLI there, in the second step of Add account.
+    pub(crate) fn reconnect_usage_account(&mut self, account: &Account, cx: &mut Context<Self>) {
+        if account.provider() == "antigravity" && self.shown_machine_name(cx).is_some() {
+            self.open_cli_login_step("antigravity", cx);
+        } else {
+            self.start_usage_sign_in(&account.provider(), Some(account.id()), cx);
+        }
+    }
+
     /// Starts signing in to `provider`, or signing `account_id` in again.
     pub(crate) fn start_usage_sign_in(
         &mut self,
@@ -93,7 +103,7 @@ impl AccountsTab {
             code: String::new(),
             poll: None,
         });
-        let this = cx.weak_entity();
+        let (this, computer) = (cx.weak_entity(), self.shown_computer(cx));
         super::client::AccountsClient::call(
             &self.client.clone(),
             json!({
@@ -104,6 +114,9 @@ impl AccountsTab {
             }),
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    if page.shown_computer(cx) != computer {
+                        return;
+                    }
                     page.apply_usage_job(result, cx);
                     page.ensure_usage_poll(cx);
                 });
@@ -237,12 +250,16 @@ impl AccountsTab {
             }
             return false;
         };
-        let this = cx.weak_entity();
+        let (this, computer) = (cx.weak_entity(), self.shown_computer(cx));
         super::client::AccountsClient::call(
             &self.client.clone(),
             json!({ "operation": "usageSignInStatus", "owner": ACCOUNT_SETUP_OWNER, "jobId": job_id }),
             move |result, cx| {
-                let _ = this.update(cx, |page, cx| page.apply_usage_job(result, cx));
+                let _ = this.update(cx, |page, cx| {
+                    if page.shown_computer(cx) == computer {
+                        page.apply_usage_job(result, cx)
+                    }
+                });
             },
             cx,
         );
@@ -258,12 +275,16 @@ impl AccountsTab {
         else {
             return;
         };
-        let this = cx.weak_entity();
+        let (this, computer) = (cx.weak_entity(), self.shown_computer(cx));
         super::client::AccountsClient::call(
             &self.client.clone(),
             json!({ "operation": operation, "owner": ACCOUNT_SETUP_OWNER, "jobId": job_id, "input": input }),
             move |result, cx| {
-                let _ = this.update(cx, |page, cx| page.apply_usage_job(result, cx));
+                let _ = this.update(cx, |page, cx| {
+                    if page.shown_computer(cx) == computer {
+                        page.apply_usage_job(result, cx)
+                    }
+                });
             },
             cx,
         );
@@ -327,7 +348,7 @@ impl AccountsTab {
                 div()
                     .text_size(px(12.5))
                     .text_color(hsla(p.destructive))
-                    .child(message)
+                    .child(ghostex_i18n::tr_sent(&message))
                     .into_any_element(),
             );
             if let Some(said) = job["errorDetail"].as_str().filter(|said| !said.is_empty()) {
@@ -395,7 +416,10 @@ impl AccountsTab {
             } else if starting || status == "starting" {
                 (
                     "Opening your browser…".to_string(),
-                    format!("Ghostex is starting the {label} sign-in."),
+                    ghostex_i18n::tr_args(
+                        "Ghostex is starting the {label} sign-in.",
+                        &[("label", &label)],
+                    ),
                 )
             } else if status == "saving" {
                 (
@@ -500,11 +524,15 @@ impl AccountsTab {
                 children.push(
                     v_flex()
                         .gap(px(6.0))
-                        .child(div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
-                            job["note"].as_str().map(str::to_string).unwrap_or_else(|| {
-                                "Paste the code here if your browser shows one.".to_string()
-                            }),
-                        ))
+                        .child(
+                            div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
+                                ghostex_i18n::tr_sent(
+                                    job["note"].as_str().unwrap_or(
+                                        "Paste the code here if your browser shows one.",
+                                    ),
+                                ),
+                            ),
+                        )
                         .child(
                             h_flex()
                                 .gap(px(8.0))
@@ -621,7 +649,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hide = self.hide_emails(cx);
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let id = account.id();
         let provider = account.provider();
         let connected = self
@@ -634,13 +662,18 @@ impl AccountsTab {
             .is_some_and(|flow| flow.account_id.as_deref() == Some(id.as_str()));
         let mut menu = Vec::new();
         let antigravity = provider == "antigravity";
-        if antigravity {
+        // Another computer's entry: its Sign in runs on Add account's step, and Switch Google
+        // account stays on that computer (CDXC:AgentProviders 2026-12-29 in manager.rs).
+        let there = self.shown_machine_name(cx).is_some();
+        if antigravity && !there {
             self.look_for_antigravity_sign_in(&id, cx);
         }
         let antigravity_tag = antigravity
             .then(|| self.antigravity_sign_in_tag(&id))
             .flatten();
-        if antigravity && !account.user_disabled() {
+        if antigravity && there {
+            // Nothing to add to its menu.
+        } else if antigravity && !account.user_disabled() {
             let switch_id = id.clone();
             // One sign-in at a time: Switch Google account waits for the open one.
             let open = antigravity_tag.is_some();
@@ -692,7 +725,7 @@ impl AccountsTab {
             } else {
                 "Hide it from the sidebar and stop usage checks. Keep the login."
             })
-            .enabled(!busy),
+            .off(busy),
         );
         let remove_id = id.clone();
         menu.push(
@@ -777,6 +810,14 @@ impl AccountsTab {
         let antigravity_flow = antigravity
             .then(|| self.render_antigravity_sign_in(p, &id, &email, hide, window, cx))
             .flatten();
+        if antigravity_flow.is_some() || signing_in {
+            let who = if antigravity && self.antigravity_switch(&id) {
+                SignInFor::Another
+            } else {
+                SignInFor::Account(account)
+            };
+            blocks.push(self.account_line(p, &provider, who, hide, cx));
+        }
         if let Some(flow) = antigravity_flow {
             blocks.push(flow);
         } else if signing_in {
@@ -831,11 +872,12 @@ impl AccountsTab {
                         false,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            if again_provider == "antigravity" {
+                            if again_provider == "antigravity" && there {
+                                page.open_cli_login_step("antigravity", cx);
+                            } else if again_provider == "antigravity" {
                                 page.sign_in_antigravity(&again_id, false, cx)
                             } else if again_provider == "grok" {
-                                page.select_pane(Pane::AddUsage("grok"), cx);
-                                page.start_cli_login_step("grok", cx);
+                                page.open_cli_login_step("grok", cx);
                             } else {
                                 page.start_usage_sign_in(
                                     &again_provider,
@@ -854,8 +896,12 @@ impl AccountsTab {
         // A signed-out entry's error is its sign-in card's, not the usage box's: with nothing else
         // to show, no box is drawn (an empty one sat under the card).
         let shows_error = account.usage_error().is_some() && account.status() != "loginRequired";
-        if !account.user_disabled() && (!bars.is_empty() || !details.is_empty() || shows_error) {
+        let reading = account.status() == "loading" && bars.is_empty() && details.is_empty();
+        if !account.user_disabled()
+            && (!bars.is_empty() || !details.is_empty() || shows_error || reading)
+        {
             let mut rows = usage_rows(p, &bars, window);
+            rows.extend(reading.then(|| settings_note_row(p, "Checking…")));
             rows.extend(details.into_iter().map(|(label, value)| {
                 h_flex()
                     .w_full()
@@ -933,14 +979,7 @@ impl AccountsTab {
             SharedString::from(format!("account-editor-{id}-name-row")),
             RowSpec::new("Name").description("Saves when you press Enter or click away."),
             None,
-            settings_text_input(
-                p,
-                &name_input,
-                Some(DETAIL_CONTROL_WIDTH),
-                false,
-                window,
-                cx,
-            ),
+            settings_text_input(p, &name_input, Some(CONTROL_LANE_WIDTH), false, window, cx),
             cx,
         )];
         if !account.user_disabled() {
@@ -971,7 +1010,10 @@ impl AccountsTab {
             blocks.push(
                 div()
                     .px(px(2.0))
-                    .child(antigravity_one_account_note(p))
+                    .child(antigravity_one_account_note(
+                        p,
+                        self.antigravity_one_account(cx),
+                    ))
                     .into_any_element(),
             );
         }
@@ -986,6 +1028,15 @@ impl AccountsTab {
             .children(blocks)
             .into_any_element()
     }
+
+    /// [`ANTIGRAVITY_ONE_ACCOUNT`], naming the other computer the page shows.
+    pub(super) fn antigravity_one_account(&self, cx: &gpui::App) -> String {
+        self.here_or_there(
+            ANTIGRAVITY_ONE_ACCOUNT,
+            |name| ghostex_i18n::tr_args("Antigravity works with one account per computer: the one signed in on {computer}. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.", &[("computer", name)]),
+            cx,
+        )
+    }
 }
 
 /// One Antigravity account per computer, on the Antigravity entry and on Add account's Antigravity
@@ -994,13 +1045,13 @@ impl AccountsTab {
 /// CDXC:AgentProviders 2026-12-01 DECISION:
 /// User (Q330): "we need to explain that we dont support multi account on 1 machine for antigravity". On the approved page they picked Antigravity only (Q337) and no CLIProxyAPI mention (Q336, which Ghostex refuses for an Antigravity login, server/src/accounts/hub/mod.rs), and added: "please mention that using antigravity regularly on ghostex is safe as per the latest google policy (1st Dec 2026)". A quiet note (not a row subtitle, CDXC:Settings 2026-09-09 in fields/row.rs) says exactly that and no more about the policy: one account per computer, regular use in Ghostex is safe as per that policy, switching between several accounts on one computer isn't recommended, and another account belongs on another computer with a coordinator's threads there.
 /// Since 2026-12-14 the user approved the reason's new words: switching isn't recommended "since Google doesn't allow it (unlike Claude and Codex, which allow several accounts)", replacing "since it can get an account banned".
-fn antigravity_one_account_note(p: &SettingsPalette) -> AnyElement {
+fn antigravity_one_account_note(p: &SettingsPalette, note: String) -> AnyElement {
     div()
         .text_size(px(12.0))
         .line_height(px(17.0))
         .text_color(hsla(p.muted))
-        .child(ANTIGRAVITY_ONE_ACCOUNT)
+        .child(crate::app::window::native_modal_kit::tr_text(note))
         .into_any_element()
 }
 
-pub(super) const ANTIGRAVITY_ONE_ACCOUNT: &str = "Antigravity works with one account per computer: the one signed in here. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.";
+const ANTIGRAVITY_ONE_ACCOUNT: &str = "Antigravity works with one account per computer: the one signed in here. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.";

@@ -4,6 +4,7 @@ use crate::ghostex_cli::{
     rpc::{self, CliError, CliResult},
     sessions,
 };
+use ghostex_agent_tools::session_token::{self, Held};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -62,7 +63,7 @@ pub fn caller_with_no_session_hint(no_session_hint: &str) -> CliResult<Value> {
 fn agent_from(lookup: CallerLookup) -> CliResult<Value> {
     match lookup {
         CallerLookup::Agent(caller) => Ok(caller),
-        CallerLookup::NoSession => Err(CliError::Other("Cannot identify the caller. Run inside a Ghostex agent session with GHOSTEX_SESSION_TOKEN set (an inherited variable like ZMX_SESSION alone is not proof of that session).".into())),
+        CallerLookup::NoSession => Err(CliError::Other("Cannot identify the caller. Run inside a Ghostex agent session with GHOSTEX_SESSION_TOKEN_FILE set (an inherited variable like ZMX_SESSION alone is not proof of that session).".into())),
         CallerLookup::NotOneAgent { key, reference } | CallerLookup::PlainSession { key, reference } => Err(CliError::Other(format!("Cannot identify one agent session from {key}={reference}. Run ghostex sessions --json to inspect the session; identity was not guessed."))),
     }
 }
@@ -83,8 +84,7 @@ pub fn sender(as_user: bool) -> CliResult<Sender> {
     if !as_user {
         let lookup = lookup_caller()?;
         // Only where `--as-user` would be accepted (the checks below).
-        let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
-            .is_ok_and(|value| !value.trim().is_empty());
+        let holds_session_token = session_token::named_by().is_some();
         if matches!(lookup, CallerLookup::NoSession) && !holds_session_token {
             let ancestry = crate::agent_hooks::caller_ancestry();
             if !ancestry.in_session_pane {
@@ -106,9 +106,9 @@ pub fn sender(as_user: bool) -> CliResult<Sender> {
         ))
     };
     if let Some(key) = SESSION_VARIABLES
-        .iter()
-        .chain([crate::security::SESSION_TOKEN_ENV].iter())
+        .into_iter()
         .find(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()))
+        .or_else(session_token::named_by)
     {
         return Err(refuse(format!("{key} is set")));
     }
@@ -189,28 +189,21 @@ enum CallerLookup {
     Agent(Value),
 }
 
-/// Whether this process holds a `gxs_` session token in `GHOSTEX_SESSION_TOKEN` (directly, or
-/// adopted from its owning pane's agent/acp-host by `adopt_ancestor_session_for_cli`).
-pub fn has_session_token() -> bool {
-    std::env::var(crate::security::SESSION_TOKEN_ENV).is_ok_and(|token| {
-        token
-            .trim()
-            .starts_with(crate::security::SESSION_TOKEN_PREFIX)
-    })
-}
-
 fn lookup_caller() -> CliResult<CallerLookup> {
     // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
     // A process started from an agent pane with `open` or `launchctl` keeps inherited session
     // variables (such as `ZMX_SESSION` after `GHOSTEX_*` was removed) for its whole life, long
     // after leaving the pane. Trusting those variables without proof let an unrelated app send
     // messages signed as that agent session. Every real Ghostex session holds its `gxs_` token
-    // in `GHOSTEX_SESSION_TOKEN` (directly, or adopted from its owning pane's agent/acp-host by
+    // through `GHOSTEX_SESSION_TOKEN_FILE` (directly, or adopted from its owning pane's agent/acp-host by
     // `adopt_ancestor_session_for_cli`). Without a session token, the CLI has no proof it is any
     // session and returns `NoSession` (outbound.rs still refuses under a session pane so an agent
     // that dropped its token cannot speak as the user).
-    if !has_session_token() {
-        return Ok(CallerLookup::NoSession);
+    match session_token::held() {
+        Held::Token { .. } => {}
+        Held::None => return Ok(CallerLookup::NoSession),
+        // "No session" may be the user, whose message to another computer never meets gxserver here.
+        Held::Ended => return Err(rpc::ended_session()),
     }
     let from_environment = || {
         SESSION_VARIABLES.into_iter().find_map(|key| {
@@ -221,7 +214,7 @@ fn lookup_caller() -> CliResult<CallerLookup> {
         })
     };
     let env_hint = from_environment();
-    // `GHOSTEX_SESSION_TOKEN` is always issued and verified by this computer's local gxserver.
+    // A session token is always issued and verified by this computer's local gxserver.
     let mut flags = Flags::default();
     flags.insert_text("server", "local");
     // A reference that names the session's project and id reads that one row as a fast path
@@ -264,7 +257,7 @@ fn lookup_caller() -> CliResult<CallerLookup> {
                     .collect();
             }
             (
-                crate::security::SESSION_TOKEN_ENV,
+                crate::security::SESSION_TOKEN_FILE_ENV,
                 format!("{proven_project_id}:{proven_session_id}"),
                 matched,
             )

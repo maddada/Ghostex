@@ -470,6 +470,13 @@ impl GhostexGpuiApp {
             self.gx_store.remote.tabs(),
             Some(&self.gx_store.sidebar_list.changes.sessions_changed),
         );
+        // The pill of an open Ghostex AI chat draws what the other computers' ones want. By id: the
+        // chat may be what is being updated right now.
+        if crate::app::gx_chat::session_directory::take_ghostex_ai_moved() {
+            for view in self.native_chat_views.values() {
+                gpui::App::notify(cx, view.entity_id());
+            }
+        }
         let list = &mut self.gx_store.sidebar_list;
         let Some(waits) = waits.filter(|_| !list.directory_booked) else {
             return;
@@ -505,8 +512,18 @@ impl GhostexGpuiApp {
             .sidebar_list
             .note_machine_state(loaded, now_ms);
 
-        let settings = self.gx_store.sidebar_list.settings();
+        #[cfg_attr(ghostex_web, allow(unused_mut))]
+        let mut settings = self.gx_store.sidebar_list.settings();
+        #[cfg(not(ghostex_web))]
+        self.gx_store_settle_space_start(&mut settings);
         let settings = self.gx_store_manual_order_seed(settings, loaded, cx);
+        let joined = self
+            .gx_store
+            .core
+            .set_project_joining(ghostex_gx_core::ProjectJoining::of(&settings));
+        if !joined.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&joined);
+        }
         let opened_last = self.islands_opened_last();
         // Nothing the list reads moved: the burst carried no change it draws, no click or channel
         // post marked it, focus stands where it did, no row's own clock has run out, and the settings
@@ -620,9 +637,12 @@ impl GhostexGpuiApp {
                 list.counters.view_changes += 1;
             }
             list.last_inputs = inputs;
+            list.last_inputs.ui.worker_order = list.model.worker_order();
             list.last_built_at_ms = now_ms;
             list.built = true;
         }
+        #[cfg(not(ghostex_web))]
+        self.gx_store_count_space_start(cx);
         // Keep the adaptive sidebar clock in sync with armed Delayed Send / Close After Done
         // timers across snapshots, deltas and local delayed-send mutations.
         self.gx_store_sync_armed_actions_clock(cx);
@@ -669,11 +689,15 @@ impl GhostexGpuiApp {
             if !prune_retired.is_empty() {
                 super::defer_background_drop(prune_retired, cx);
             }
-            self.gx_store.sidebar_list.last_inputs = inputs;
-            self.gx_store.sidebar_list.dirty = false;
+            let list = &mut self.gx_store.sidebar_list;
+            list.last_inputs = inputs;
+            list.last_inputs.ui.worker_order = list.model.worker_order();
+            list.dirty = false;
             cx.notify();
         }
+        self.refresh_move_coordinator(cx);
         self.gx_store_book_sidebar_deadline(cx);
+        self.gx_store_book_worker_resort(cx);
         // Everything the session changed while this app was not the writer is still owed, so a
         // state restored mid-run writes it rather than waiting for the next click.
         self.gx_store_write_owed_sidebar_ui_state(cx);
@@ -772,7 +796,6 @@ impl GhostexGpuiApp {
             autopilot_available: false,
             autopilot_mode: false,
             autopilot_needs_you: false,
-            gbots_available: false,
             gbots_mode: false,
             automations_row: false,
             automations_today: 0,

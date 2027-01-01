@@ -94,12 +94,6 @@ impl GhostexGpuiApp {
         chats
     }
 
-    /// Nothing was written in it yet. `None` when it is not there (any more).
-    pub(crate) fn gx_store_chat_is_unused(&self, session: &SessionKey) -> Option<bool> {
-        let row = self.gx_store.core.presentation().session(session)?;
-        Some(presentation_draft_is_untouched(row.as_ref()))
-    }
-
     /// The project chats without one are in, on this computer.
     pub(crate) fn gx_store_no_project(&self) -> Option<ProjectKey> {
         let local = self
@@ -240,7 +234,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn gx_store_flow_project_to_start_in(&self) -> Option<ProjectKey> {
+    pub(crate) fn gx_store_flow_project_to_start_in(&self) -> Option<ProjectKey> {
         let classics = self
             .gx_store_new_session_default_group_id()
             .and_then(|group| ProjectKey::parse_sidebar_group_id(&group));
@@ -248,23 +242,44 @@ impl GhostexGpuiApp {
             return classics;
         };
         let scope = self.gx_store_flow_scope();
-        let shows = |project: &ProjectKey| {
-            let lane = self.gx_store_flow_lane_of_project(project);
-            lane.is_none_or(|lane| match lane.as_str() {
-                GHOSTEX_AI_STRIP | NO_PROJECT_STRIP => scope.has_home(),
-                // Also one the user hid, as in Classic.
-                lane => scope.holds(&list, lane),
-            })
-        };
+        let shows = |project: &ProjectKey| self.gx_store_flow_space_shows(project);
+        // A GBot's own chats start from its row.
         let last = || {
-            let lanes = scope.lanes(&list, now_ms()).into_iter();
+            let lanes = scope.lanes(&list, now_ms()).filter(|lane| !lane.is_gbots());
             let lane = lanes.max_by_key(|lane| lane.last_used_ms)?;
             self.gx_store_flow_lane_project(lane)
         };
+        // A chat in another workspace's project would take the window there.
+        let here = |project: &ProjectKey| self.foreign_workspace_of_project(project).is_none();
         // Any other project would take the window out of Home.
         let no_project = || self.gx_store_no_project().filter(|_| scope.has_home());
-        let shown = classics.clone().filter(shows);
-        shown.or_else(last).or_else(no_project).or(classics)
+        let no_project = || no_project().filter(here);
+        let shown = classics.clone().filter(shows).filter(here);
+        // The star has only what is in use, and none of it may be this workspace's.
+        let unused = || {
+            let holds = |lane: &&FlowLane| !lane.is_gbots() && scope.holds(&list, &lane.id);
+            let lanes = list.lanes().filter(holds);
+            self.gx_store_flow_lane_project(lanes.max_by_key(|lane| lane.last_used_ms)?)
+        };
+        shown
+            .or_else(last)
+            .or_else(no_project)
+            .or_else(unused)
+            .or(classics)
+    }
+
+    /// Whether the picked Space has the project's strip.
+    pub(crate) fn gx_store_flow_space_shows(&self, project: &ProjectKey) -> bool {
+        let Some(list) = self.gx_store_flow_list() else {
+            return true;
+        };
+        let scope = self.gx_store_flow_scope();
+        let lane = self.gx_store_flow_lane_of_project(project);
+        lane.is_none_or(|lane| match lane.as_str() {
+            GHOSTEX_AI_STRIP | NO_PROJECT_STRIP => scope.has_home(),
+            // Also one the user hid, as in Classic.
+            lane => scope.holds(&list, lane),
+        })
     }
 
     /// Whether New session has what it needs: the strips, the agents and a project to start in,

@@ -23,6 +23,7 @@
 //! approval has already reached the agent and a finished work item is done, so they carry none:
 //! a question's other answers are Change my answer (`recent_menu.rs`).
 
+use ghostex_gx_protocol::answer_with_note;
 use serde_json::{json, Value};
 
 /// How long an answered ask, to-do, page, form or approval stays in Recent.
@@ -57,8 +58,9 @@ pub fn outcome(answer: &str) -> String {
 /// The read-only view of an answered question or to-do: its choices with the ones the reader
 /// picked marked, and the words they typed instead of a pick (`said`). `answer` is the answer as
 /// stored. A typed Reply is stored as the answer itself, so an answer that is not one of the
-/// choices (or a comma-joined set of them, for a pick-several ask) reads as typed words.
-pub fn read_only(labels: &[String], answer: &str) -> Value {
+/// choices (or a comma-joined set of them, for a pick-several ask) reads as typed words. `note` is
+/// what they wrote beside a pick, shown in the same place.
+pub fn read_only(labels: &[String], answer: &str, note: &str) -> Value {
     let answer = answer.trim();
     let picked: Vec<&str> = if answer.is_empty() {
         Vec::new()
@@ -76,9 +78,9 @@ pub fn read_only(labels: &[String], answer: &str) -> Value {
         .iter()
         .any(|word| answer.eq_ignore_ascii_case(word));
     let said = if picked.is_empty() && !generic {
-        answer
+        answer_with_note(answer, note)
     } else {
-        ""
+        note.to_string()
     };
     json!({
         "choices": labels
@@ -86,7 +88,7 @@ pub fn read_only(labels: &[String], answer: &str) -> Value {
             .map(|label| json!({ "label": label, "picked": picked.contains(&label.as_str()) }))
             .collect::<Vec<_>>(),
         "said": said,
-        "answer": answer,
+        "answer": answer_with_note(answer, note),
     })
 }
 

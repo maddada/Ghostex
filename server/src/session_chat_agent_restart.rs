@@ -60,6 +60,9 @@ pub(crate) async fn restart(
         Some(crate::accounts::quota_wait::ACTION_DISMISS_USAGE_LIMIT) => {
             return crate::accounts::quota_wait::answer_dismiss(state, params).await
         }
+        Some(crate::accounts::grok_limit::ACTION_MOVE) => {
+            return crate::accounts::grok_limit::answer(state, params).await
+        }
         Some(crate::accounts::carry_on::ACTION_CONTINUE) => {
             return crate::accounts::carry_on::answer(state, params, true).await
         }
@@ -88,9 +91,19 @@ pub(crate) async fn restart(
                 text("sessionId"),
                 text("noticeDetectedAt"),
             ) {
+                let cleared_rewind = crate::session_chat_rewind::native::dismiss_late_failure(
+                    project_id,
+                    session_id,
+                    detected_at,
+                );
                 crate::acp::channel::dismiss_notice(project_id, session_id, detected_at).await;
                 if let Ok(mut cache) = state.session_chat_option_cache.lock() {
                     cache.remove(&crate::server::session_observer_key(project_id, session_id));
+                }
+                if cleared_rewind {
+                    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                        state, project_id, session_id,
+                    );
                 }
                 crate::session_chat_options::schedule_session_chat_option_redetect(
                     state, project_id, session_id, None,
@@ -130,6 +143,9 @@ pub(crate) async fn restart(
         }
         Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT) => {
             return crate::session_chat_account_sign_in::reconnect(state, params).await
+        }
+        Some(crate::accounts::removed_account::ACTION_USE_OWN_LOGIN) => {
+            return crate::accounts::removed_account::answer_use_own_login(state, params).await
         }
         Some(crate::session_chat_agent_sign_in::ACTION_SIGN_IN) => {
             return crate::session_chat_agent_sign_in::start(state, params).await
@@ -184,6 +200,9 @@ pub(crate) async fn restart(
                 state, params,
             )
             .await
+        }
+        Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_COMPACT_FULL_CHAT) => {
+            return crate::accounts::refused_request::compact_now(state, params).await
         }
         _ => {}
     }

@@ -34,7 +34,8 @@ pub use lists::{
     MAX_SAVED_ACCOUNTS, MAX_SKILLS_BYTES, MAX_SKILL_BYTES, MAX_SKILL_FILES, OWN_SKILL_KEY_PREFIX,
 };
 pub use own_report::{
-    changes_for, item_by_item, own_report_key, own_title, setting_change, OwnChange, OwnReport,
+    changes_for, item_by_item, own_report_key, own_title, preview_marks, setting_change, OwnChange,
+    OwnReport,
 };
 pub use primary::{
     category_follows, followed_settings, primary_of, primary_value, shared_switch_is_current,
@@ -48,8 +49,8 @@ pub use settings_keys::{
 pub(crate) use spaces::order_edits;
 pub use spaces::{
     apply_spaces_entries, checkouts_kept_out, derive_spaces_edits, describe_spaces_key,
-    entry_taking_out, group_deleted_edit, merge_spaces_by_name, places_kept_over_null,
-    spaces_named_apart, LocalSpaces, SpacesApplied,
+    entry_taking_out, gbot_key, group_deleted_edit, is_gbot_key, merge_spaces_by_name,
+    places_kept_over_null, spaces_named_apart, LocalSpaces, SpacesApplied,
 };
 pub use spaces_repair::{repair_folded_spaces, spaces_moves, SpacesMove};
 

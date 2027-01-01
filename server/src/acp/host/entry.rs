@@ -48,6 +48,11 @@ pub(in crate::acp) fn exec_interactive_cli(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> i32 {
+    // Never the computer's own account in place of the chat's.
+    if let Some(Err(why)) = crate::acp::spec::grok_account_folder(spec.family, profile) {
+        eprintln!("\r\n{why}");
+        return 1;
+    }
     let (mut envs, program, mut args) = build_cli_switch_argv_with_options(
         spec,
         cli_command,
@@ -97,15 +102,47 @@ pub(in crate::acp) fn exec_interactive_cli(
     }
 }
 
+/// Ends what is left of the agent an earlier host of this chat started and left behind when it died.
+///
+/// CDXC:AgentProviders 2026-12-30 WHY: Only the self-heal looked for it. A chat started again any other way (the queue once the self-heal had given up, an account change, a chat the user opens) got a second agent beside the first, on one conversation: in a try with a stand-in agent that ignores SIGTERM both were still there 20 s after the first host was killed, and the first could take a message the second was sent too. Every start passes here, and this host holds the chat's lock, so no other host's agent can be meant.
+fn stop_agent_of_dead_host(paths: &crate::paths::GxserverPaths) -> Result<(), String> {
+    let chat = std::env::var("GHOSTEX_GLOBAL_SESSION_REF")
+        .ok()
+        .map(|value| crate::agent_hooks::probing::parse_global_session_ref(value.trim()));
+    let Some((Some(project_id), Some(session_id))) = chat else {
+        return Ok(());
+    };
+    super::child_lifetime::ensure_dead_host_child_stopped(paths, &project_id, &session_id)
+}
+
+/// Keeps the host alive when it writes to an agent that has closed; the agent itself starts with
+/// the usual rule again (`std::process::Command` resets it).
+///
+/// CDXC:AgentProviders 2026-12-31 WHY:
+/// The CLI lets a closed pipe end it (`reset_sigpipe`). An agent that closed while it opened a saved conversation took the host with it at the host's next request, before the host could say why: the chat stayed on Starting for a minute and then blamed the shell's startup files.
+fn outlive_closed_pipes() {
+    #[cfg(unix)]
+    // SAFETY: only the disposition of one signal, before any thread starts.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+}
+
 /// Entry point for `ghostex acp-host`.
 pub fn run(args: &[String]) -> i32 {
-    let parsed = match parse_args(args) {
+    outlive_closed_pipes();
+    let mut parsed = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(message) => {
             eprintln!("{message}");
             return 2;
         }
     };
+    // Named by the terminal's start; an account switch names one in the arguments. Taken out of the
+    // environment before any thread starts, so the agent never learns of it.
+    let named_by_start = std::env::var(super::channel::ACP_CHANNEL_SECRET_FILE_ENV).ok();
+    std::env::remove_var(super::channel::ACP_CHANNEL_SECRET_FILE_ENV);
+    parsed.channel_secret_file = parsed.channel_secret_file.or(named_by_start);
     let Some(spec) = spec_for_family(&parsed.family) else {
         eprintln!(
             "Agent `{}` does not support Native mode yet.",
@@ -123,7 +160,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     let gx_paths = crate::paths::get_gxserver_paths(None);
-    let _host_lock = match super::host_lock::acquire_for_current_session(&gx_paths) {
+    let host_lock = match super::host_lock::acquire_for_current_session(&gx_paths) {
         super::host_lock::AcquireResult::NotApplicable => None,
         super::host_lock::AcquireResult::Acquired(lock) => Some(lock),
         super::host_lock::AcquireResult::AlreadyHeld {
@@ -156,6 +193,20 @@ pub fn run(args: &[String]) -> i32 {
             None
         }
     };
+    if host_lock.is_some() {
+        if let Err(message) = stop_agent_of_dead_host(&gx_paths) {
+            if let Some(secret_file) = parsed.channel_secret_file.as_deref() {
+                let _ = super::channel::read_and_remove_channel_secret_file(Path::new(
+                    secret_file.trim(),
+                ));
+            }
+            eprintln!(
+                "Ghostex Native Host · {} · {message} Exiting.",
+                spec.display_name
+            );
+            return 1;
+        }
+    }
     crate::agent_model_catalog::adopt_cached_copy(&gx_paths);
     crate::agent_model_catalog::follow_cached_copy(&gx_paths);
     if spec.family == "claude" {

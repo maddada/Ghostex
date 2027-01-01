@@ -163,7 +163,19 @@ pub fn render_json_at(
 ) -> String {
     let theme_value = serde_json::from_str::<serde_json::Value>(theme_json).unwrap_or_default();
     let theme = Theme::from_json(&theme_value);
-    let value = match render(source, width, &theme) {
+    let drawing = || render(source, width, &theme);
+    // The phone's Time format comes with its theme: its core has no settings of its own.
+    let drawing = match theme_value["hour24"].as_bool() {
+        Some(hour24) => ghostex_i18n::clock::with_format(
+            hour24,
+            ghostex_i18n::clock::Meridiem::from_code(
+                theme_value["meridiem"].as_str().unwrap_or_default(),
+            ),
+            drawing,
+        ),
+        None => drawing(),
+    };
+    let value = match drawing {
         Ok(Visual::Drawing(scene)) => {
             let drawn = match progress {
                 Some(progress) if progress < 1.0 => scene.at(progress),

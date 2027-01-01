@@ -63,12 +63,29 @@ pub fn advance(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) -> 
     };
     match edit.stage {
         QueueEditStage::Removing => {
-            let text = result
-                .get("prompt")
+            let prompt = result.get("prompt");
+            let text = prompt
                 .and_then(|prompt| prompt.get("text"))
                 .and_then(Value::as_str)
                 .map_or(edit.text, str::to_string);
-            let text = crate::extras::reply_cards::for_editing(state, text);
+            let mut text = crate::extras::reply_cards::for_editing(state, text);
+            // Restore any separate `imagePaths` kept by gxserver on Edit (`keep_for_edit`) as
+            // `[Image #N](path)` pills in the chat box, skipping paths already written in `text`.
+            let extra_images: Vec<String> = prompt
+                .and_then(|prompt| prompt.get("imagePaths"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|path| !path.is_empty() && !text.contains(&format!("]({path})")))
+                .map(str::to_string)
+                .collect();
+            if !extra_images.is_empty() {
+                let refs: Vec<&str> = extra_images.iter().map(String::as_str).collect();
+                let end = text.encode_utf16().count();
+                text = crate::composer::references::insert_path_references(&text, &refs, end, end)
+                    .text;
+            }
             let request_id = state.core.allocate_request_id();
             state.composer.queue_edit = Some(QueueEdit {
                 request_id,

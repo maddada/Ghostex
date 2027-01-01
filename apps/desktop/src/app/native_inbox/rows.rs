@@ -10,6 +10,8 @@
 
 use std::rc::Rc;
 
+use ghostex_gx_chat_core::extras::inbox_review::merges;
+use ghostex_gx_chat_core::extras::row_asks::{Asks, asks};
 use ghostex_gx_core::{InboxProject, InboxStepId};
 use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
@@ -22,13 +24,12 @@ use serde_json::Value;
 
 use super::menus::{MenuItems, MenuPlace, item_menu};
 use super::page::{InboxPage, ListedRow, session_of};
-use super::parts::{
-    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
-};
+use super::parts::{COMMAND_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button};
 use crate::app::gx_store::{InboxWrite, done_words};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::{
-    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rating_mark, rest_mark,
+    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, PAUSE_ICON, QUEUE_ICON, mark_text, rating_mark,
+    rating_of, repeat_mark, rest_mark,
 };
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
@@ -81,12 +82,19 @@ pub(crate) fn row_icon(row: &Value) -> &'static str {
     }
 }
 
-/// What the button that approves `approve` says: Merge when that is what it does.
-pub(super) fn approve_word(approve: &Value) -> &'static str {
-    match text(approve, "label") {
-        "Merge" => "Merge",
-        _ => "Approve",
+/// The button of an item under Review, its word and what it runs: Merge on what waits for that, else
+/// Seen, also where its computer's Ghostex still offers to approve it (CDXC:Inbox 2026-12-30 in
+/// gx-chat-core extras/inbox_review.rs).
+pub(super) fn review_press(row: &Value) -> Option<(&'static str, Value)> {
+    if !row["review"].is_object() {
+        return None;
     }
+    let (word, command) = if merges(row) {
+        ("Merge", &row["review"]["approve"]["command"])
+    } else {
+        ("Seen", &row["read"])
+    };
+    command.is_object().then(|| (word, command.clone()))
 }
 
 pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
@@ -112,6 +120,33 @@ pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
         _ if row["finished"] == true => ("titlebar/circle-check.svg", p.success),
         _ => ("titlebar/help-circle.svg", pink),
     }
+}
+
+/// A suggestion's rating, as in its chat; `place` tells the lists apart that show the row `key`.
+pub(super) fn row_rating(
+    place: &str,
+    key: &str,
+    row: &Value,
+    p: &ModalPalette,
+) -> Option<gpui::AnyElement> {
+    rating_mark(
+        format!("{place}-{key}"),
+        row,
+        at(ROW_TEXT),
+        hsla(p.foreground),
+        hsla(p.muted),
+        p.light,
+    )
+}
+
+/// How often a suggestion came up ("x3"), left of its rating.
+pub(super) fn row_repeats(
+    place: &str,
+    key: &str,
+    row: &Value,
+    p: &ModalPalette,
+) -> Option<gpui::AnyElement> {
+    repeat_mark(format!("{place}-{key}"), row, at(ROW_TEXT), hsla(p.muted))
 }
 
 /// The word in front of a suggestion's title ("Save time"), as in its chat.
@@ -188,8 +223,6 @@ impl InboxPage {
         } else {
             row["kind"] != "savedAnswer" && row["unread"] == false
         };
-        // How often a suggestion came up, and how many belong with it.
-        let pill = text(row, "count").to_string();
         let from = masked_string(text(row, "from"));
         let detail = match text(review, "what") {
             "" => text(row, "detail"),
@@ -226,9 +259,11 @@ impl InboxPage {
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
         let (press_name, press_menu) = (menu_name.clone(), menu.clone());
-        // At rest its time; its buttons and ⋯ take that place under the pointer or the keyboard.
+        // At rest its time; its buttons and ⋯ take that place under the pointer or the keyboard. A
+        // suggestion's time and rating stay, and its buttons come before them (`rating_mark`).
         let at_rest = self.at_rest(&key, cx);
         let busy = row["busy"] == true;
+        let time_stays = suggestion_word(row, p).is_some() || rating_of(row).is_some();
         let line = v_flex().id(SharedString::from(format!("inbox-row-{key}")));
         let line = self
             .rests(line, &key, cx)
@@ -337,19 +372,6 @@ impl InboxPage {
                             .min_h(at(ROW))
                             .gap_x(at(10.0))
                             .gap_y(at(4.0))
-                            .when(!at_rest && !pill.is_empty(), |line| {
-                                line.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .px(at(8.0))
-                                        .rounded_full()
-                                        .bg(hsla(p.raised))
-                                        .text_size(at(PILL_TEXT))
-                                        .line_height(at(20.0))
-                                        .text_color(hsla(p.muted))
-                                        .child(pill),
-                                )
-                            })
                             .when(!at_rest && named, |line| {
                                 line.child(
                                     div()
@@ -365,22 +387,6 @@ impl InboxPage {
                                 line.children(rest_mark(row).map(|words| {
                                     mark_text(words, at(ROW_TEXT), hsla(p.foreground))
                                 }))
-                                .children(rating_mark(
-                                    row,
-                                    at(ROW_TEXT),
-                                    hsla(p.muted),
-                                    hsla(p.foreground),
-                                ))
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .min_w(at(AGE_WIDTH))
-                                        .text_right()
-                                        .whitespace_nowrap()
-                                        .text_size(at(ROW_TEXT))
-                                        .text_color(hsla(p.muted))
-                                        .child(age(row["at"].as_i64())),
-                                )
                             })
                             .when(!at_rest || busy, |line| {
                                 line.children(self.row_buttons(project, row, &key, p, cx))
@@ -393,6 +399,20 @@ impl InboxPage {
                                     p,
                                     cx,
                                 ))
+                            })
+                            .when(time_stays || (at_rest && !busy), |line| {
+                                line.children(row_repeats("inbox-repeats", &key, row, p))
+                                    .children(row_rating("inbox-rating", &key, row, p))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .min_w(at(AGE_WIDTH))
+                                            .text_right()
+                                            .whitespace_nowrap()
+                                            .text_size(at(ROW_TEXT))
+                                            .text_color(hsla(p.muted))
+                                            .child(age(row["at"].as_i64())),
+                                    )
                             }),
                     ),
             );
@@ -514,18 +534,17 @@ impl InboxPage {
             );
         }
         if row["finished"] == true {
-            let approve = &row["review"]["approve"];
-            if approve["command"].is_object() {
+            if let Some((word, command)) = review_press(row) {
                 let row = row.clone();
-                let command = approve["command"].clone();
+                let done = if word == "Merge" { "Approved" } else { word };
                 buttons.push(
-                    small_button(id("approve"), None, approve_word(approve), false, p)
+                    small_button(id("approve"), None, word, false, p)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.answer(
                                 session.clone(),
                                 &row,
                                 command.clone(),
-                                Some(done_words("Approved", &title)),
+                                Some(done_words(done, &title)),
                                 cx,
                             )
                         }))
@@ -609,12 +628,23 @@ impl InboxPage {
             let dismiss = super::run::run_dismiss(row).unwrap_or_default();
             let queued = crate::app::gx_store::queued_in(row);
             let row_comment = row["comment"].clone();
+            let comment_after = match row["pause"]["command"].is_object() {
+                true => "pause",
+                false => "queue",
+            };
             for (name, icon, label, command, words) in [
                 (
                     "queue",
                     QUEUE_ICON,
-                    suggestion_types::QUEUE_IT,
+                    suggestion_types::HANDLE_IT,
                     &queue_it["command"],
+                    done_words(&queued, &title),
+                ),
+                (
+                    "pause",
+                    PAUSE_ICON,
+                    suggestion_types::QUEUE_PAUSED,
+                    &row["pause"]["command"],
                     done_words(&queued, &title),
                 ),
                 (
@@ -622,7 +652,7 @@ impl InboxPage {
                     DISMISS_ICON,
                     suggestion_types::DISMISS,
                     &dismiss,
-                    done_words("Dismissed", &title),
+                    done_words("Discarded", &title),
                 ),
             ] {
                 if !command.is_object() {
@@ -642,31 +672,26 @@ impl InboxPage {
                         }))
                         .into_any_element(),
                 );
-                // Between the two: its card opens with the box to write in.
-                if name == "queue" && row_comment["command"].is_object() {
+                // Before Discard: its card opens with the box to write in.
+                if name == comment_after && row_comment["command"].is_object() {
                     let open_key = key.to_string();
                     buttons.push(
-                        icon_button(
-                            id("comment"),
-                            COMMENT_ICON,
-                            suggestion_types::COMMENT_AND_QUEUE,
-                            p,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let key = open_key.clone();
-                            this.with_app(cx, move |app, cx| {
-                                app.write_in_inbox_run(&key, InboxWrite::Comment, cx)
-                            });
-                        }))
-                        .into_any_element(),
+                        icon_button(id("comment"), COMMENT_ICON, suggestion_types::REPLY, p)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let key = open_key.clone();
+                                this.with_app(cx, move |app, cx| {
+                                    app.write_in_inbox_run(&key, InboxWrite::Comment, cx)
+                                });
+                            }))
+                            .into_any_element(),
                     );
                 }
             }
             return buttons;
         }
         match answers.map(Vec::as_slice) {
-            // Few enough to stand on the row: Done.
-            Some(few @ [_]) => {
+            // Few enough to stand on the row: Done, and Merge with Not yet, as in the chat's Inbox.
+            Some(few) if few.len() == 1 || few.len() == 2 && asks(row) == Some(Asks::Merge) => {
                 for (index, answer) in few.iter().enumerate() {
                     let (session, row) = (session.clone(), row.clone());
                     let (label, command) =

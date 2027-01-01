@@ -17,15 +17,30 @@ fn saved_at_first_start(platform: Platform) -> Map<String, Value> {
     flow::seed_new_install(&mut start, platform, false);
     new_rail::seed_new_install(&mut start, false);
     new_views::seed_new_install(&mut start, false);
-    unsend::seed_new_install(&mut start, false);
+    unsend::once_started_off(&mut start);
     start
 }
 
 /// Whether `settings` holds only what the first start of this version or an older one saved. An
 /// older one saved less: fewer keys, agents and rail buttons.
 pub fn holds_only_first_start(settings: &Map<String, Value>, platform: Platform) -> bool {
+    let mut settings = settings.clone();
+    // Settings sync put Unsend back to its default there (unsend.rs), and the messages counted for
+    // its question are no choice either.
+    settings.remove(unsend::WAITS_KEY);
+    for key in [
+        unsend::SWITCH_KEY,
+        unsend::ASKED_KEY,
+        unsend::STARTED_OFF_KEY,
+    ] {
+        let default =
+            crate::default_value(key).map(|value| crate::ToJson::to_json(value).to_value());
+        if settings.get(key) == default.as_ref() {
+            settings.remove(key);
+        }
+    }
     within(
-        &Value::Object(settings.clone()),
+        &Value::Object(settings),
         &Value::Object(saved_at_first_start(platform)),
     )
 }
@@ -59,6 +74,16 @@ mod tests {
             json!(["search", "remote", "settings"]),
         );
         assert!(holds_only_first_start(&older, platform));
+        let mut turned_on = start.clone();
+        for (key, value) in [
+            (unsend::SWITCH_KEY, json!(true)),
+            (unsend::ASKED_KEY, json!(false)),
+            (unsend::STARTED_OFF_KEY, json!(false)),
+            (unsend::WAITS_KEY, json!(2)),
+        ] {
+            turned_on.insert(key.into(), value);
+        }
+        assert!(holds_only_first_start(&turned_on, platform));
         for (key, value) in [
             ("themePreset", json!("nord")),
             (flow::SWITCH_KEY, json!(false)),

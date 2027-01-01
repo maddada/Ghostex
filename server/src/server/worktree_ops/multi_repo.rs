@@ -357,6 +357,7 @@ pub(crate) fn register_worktree_session_folder(
         &prepared.branch,
         &name,
     )?;
+    crate::agents::worker_folders::mark_like_parent(state, &context.source_project_id, &project)?;
     Ok(Some(value_text(&project, "projectId")?))
 }
 

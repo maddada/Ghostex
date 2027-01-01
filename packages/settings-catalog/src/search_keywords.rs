@@ -247,6 +247,39 @@ pub fn earlier_names(key: &str) -> &'static [&'static str] {
         "agentSessionMode" => &["session mode"],
         "preferredAgentInterfaceOverrides" => &["default view per agent", "default interface"],
         "agentResumeHooks" => &["session resume hooks"],
+        // The pages rebuilt on 2026-12-28 and 29. Each of these is in `search_keywords` too, which
+        // is what finds the row. Not here: "openrouter api key" (Media Gen), a row of Freefall now.
+        "addCustomAgent" => &["add custom agent"],
+        "worktreeCommand" => &["worktree command"],
+        "globalWorktreeCommand" => &["global worktree command"],
+        "globalWorktreesFolder" => &["worktrees folder"],
+        "docsDirectory" => &["docs directory"],
+        "globalDocsDirectory" => &["global docs directory"],
+        "docsFolders" => &["docs folders"],
+        "defaultProjectsFolder" => &["default projects folder"],
+        "noProjectChatsFolder" => &["no project chats start in"],
+        "agentsFolder" => &["agents folder"],
+        "projectLinearApiKey" => &["project linear api key"],
+        "beadsDirectory" => &["beads directory"],
+        "projectCloudBoxDefaults" => &["cloud box provider and size"],
+        "projectCloudBoxSnapshots" => &["cloud box snapshots"],
+        "projectCloudBoxSecrets" => &["send to the box"],
+        "cloudBoxesPrices" => &["prices"],
+        "cloudBoxesMonthlyCapUsd" => &["monthly cap"],
+        "permissionsConnectors" => &["connectors rules"],
+        "autopilotHardLimits" => &["hard limits"],
+        "stillAsks" => &["what still asks"],
+        "mediaGenMainComputer" => &["main computer for media gen"],
+        "mediaGenGeminiKey" => &["google ai studio api key"],
+        "mediaGenFalKey" => &["fal.ai api key"],
+        "mediaGenAntigravityWorker" => &["antigravity worker"],
+        "mediaGenCodexWorker" => &["codex worker"],
+        "mediaGenImageModels" => &["image generation"],
+        "mediaGenEditModels" => &["image editing"],
+        "mediaGenVideoModels" => &["video generation"],
+        "mediaGenConfirmAbove" => &["confirm paid calls"],
+        "mediaGenDailyCap" => &["daily spending cap"],
+        "mediaGenOutputDir" => &["gallery save folder"],
         _ => &[],
     }
 }
@@ -320,6 +353,16 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         ],
         // CDXC:Sidebar 2026-12-07 (#1353): what people call the two new-session buttons.
         "sidebarShowNewSessionButton" => &["new chat", "new thread", "hide new session", "plus"],
+        "sidebarProjectClickOpens" => &[
+            "first click",
+            "second click",
+            "expand",
+            "collapse",
+            "fold",
+            "unfold",
+            "chevron",
+            "project header",
+        ],
         "sidebarHeaderNewSessionAlwaysShown" => &[
             "new chat",
             "new thread",
@@ -363,6 +406,17 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "polish",
             "turkish",
         ],
+        "timeFormat" => &[
+            "am",
+            "pm",
+            "am/pm",
+            "clock",
+            "12-hour",
+            "12 hour",
+            "24-hour",
+            "24 hour",
+            "military time",
+        ],
         "readChatsOutsideGhostex" => OUTSIDE_CHATS,
         // General's size rows (the Size & Zoom page until 2026-12-28).
         "interfaceScalePercent"
@@ -397,6 +451,11 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "agentboxBoxes" => &["your boxes"],
         // Its row's title until 2026-12-28.
         "autopilotHardLimits" => &["hard limits", "guardrails"],
+        "permissionsConnectors" => &["connectors rules"],
+        "stillAsks" => &["what still asks"],
+        "addCustomAgent" => &["add custom agent"],
+        "cloudBoxesPrices" => &["prices"],
+        "cloudBoxesMonthlyCapUsd" => &["monthly cap"],
         // The log was the security log until 2026-12-08 (CDXC:Security in pages/security.rs).
         "securityLog" | "securityLogCheck" => &["security", "security log", "audit log"],
         // CDXC:HelperNames 2026-11-21: what people see in a macOS or Windows prompt and search for.
@@ -495,6 +554,12 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "docsFolders" => &["docs folders", "scan folders"],
         "defaultProjectsFolder" => &["default projects folder", "projects folder"],
         "noProjectChatsFolder" => &["no project chats start in", "no project"],
+        "agentsFolder" => &[
+            "agents folder",
+            "library",
+            "downloads",
+            "files made by agents",
+        ],
         "projectLinearApiKey" => &[
             "project linear api key",
             "linear api key",
@@ -534,6 +599,18 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "personas",
             "autonomous bots",
             "departments",
+        ],
+        // Its first name, and that of the full window beside it (CDXC:GxAir 2026-12-30 in the desktop app's gx_air/mod.rs).
+        "gxAir" | "gxAirEnabled" | "gxAirShowBig" | "gxAirOpenPages" | "gxAirArchiveAfter" => {
+            &["gx air", "gx max", "simple mode"]
+        }
+        "coordinatorControlPanel" | "coordinatorControlPanelEnabled" => &[
+            "control panel",
+            "coordinator",
+            "playbook",
+            "thread rules",
+            "experimental",
+            "beta",
         ],
         "ghostexApps" | "ghostexAppsEnabled" => &[
             "html apps",
@@ -628,6 +705,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "how long pop-up messages stay",
             "dismiss messages faster",
         ],
+        "chatSkipUnsendKey" => &[
+            "cmd+enter",
+            "ctrl+shift+enter",
+            "skip unsend",
+            "send now",
+            "send immediately",
+            "no delay",
+        ],
         "chatUnsend" | "chatUnsendSeconds" => &[
             "undo",
             "undo send",
@@ -662,6 +747,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "to-do",
             "todo",
             "reply form",
+        ],
+        "chatAnswerTap" => &[
+            "one-click answers",
+            "question card",
+            "send answers",
+            "answer pill",
+            "collect answers",
+            "tap",
+            "click",
         ],
         "chatEnterSends" => &[
             "enter sends",

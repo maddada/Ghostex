@@ -47,16 +47,10 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
-    /// Swaps the list between the projects and the GBots space (the rail's GBots button,
-    /// CDXC:GBots 2026-12-10 in gx-core sidebar_view/gbots.rs).
-    pub(crate) fn toggle_native_sidebar_gbots_mode(&mut self, cx: &mut gpui::Context<Self>) {
-        let entering = !self
-            .native_sidebar
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.gbots_mode);
+    /// Shows All GBots in the sidebar's list, or the projects again.
+    pub(crate) fn show_native_sidebar_gbots(&mut self, all: bool, cx: &mut gpui::Context<Self>) {
         self.dispatch_native_sidebar_ui(
-            json!({"type": "setSidebarMode", "mode": if entering { "gbots" } else { "projects" }}),
+            json!({"type": "setSidebarMode", "mode": if all { "gbots" } else { "projects" }}),
             cx,
         );
     }

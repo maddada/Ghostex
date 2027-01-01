@@ -55,22 +55,17 @@ pub(crate) enum SettingsTabId {
     CloudBoxes,
     Extensions,
     OsIntegration,
-    /// Devices > Overview (id `remote`, the id Devices had as one page): the computers and how they
-    /// connect. The Devices pages are drawn by the app (`shell::DevicesPage`) and share the
-    /// catalog's `remote` page, each showing one section of it (`devices_section`).
+    /// Devices > Your devices (id `remote`, the id Devices had as one page): the map, the computers,
+    /// the phones and this computer's screen. The Devices pages are drawn by the app
+    /// (`shell::DevicesPage`) and share the catalog's `remote` page, each showing some of its
+    /// sections (`devices_page_of`).
     Remote,
-    /// Devices > Pairing & access (id `easyConnect`).
+    /// Devices > Ways to connect (id `easyConnect`): Easy Connect, Tailscale, SSH, Power User Flags.
     DevicesPairing,
-    /// Devices > Saved computers (id `remoteMachines`).
-    DevicesSaved,
-    /// Devices > This computer (id `currentMachine`).
-    DevicesThisComputer,
-    /// Devices > Tailscale (id `tailscale`).
-    DevicesTailscale,
     /// Devices > Remote screen (id `remoteScreen`).
     DevicesScreen,
-    /// Devices > Advanced (id `remoteAdvanced`).
-    DevicesAdvanced,
+    /// Devices > Apps (id `outsideApps`): Claude, Grok Bot and others that may use Ghostex.
+    DevicesApps,
     Sync,
     Projects,
     Agents,
@@ -108,6 +103,8 @@ pub(crate) enum SettingsTabId {
     VoiceAgent,
     /// The Freefall built-in extension's own page (packages/settings-catalog/src/pages/freefall.rs).
     Freefall,
+    /// The Bots mode (Gx Air) built-in extension's own page (packages/settings-catalog/src/pages/gx_air.rs).
+    GxAir,
 }
 
 /// The icon rail's entries (CDXC:Settings 2026-12-02 and 2026-12-05 below): seven groups, one icon
@@ -127,7 +124,7 @@ pub(crate) enum SettingsTabId {
 /// User, on the Accounts design review: "i want to move accounts to be a main sidebar page in the settings not sub thing under agents basically", then "implement pls" on the final walkthrough. Accounts stands on the icon rail by itself directly below Agents (no page list beside it); the Agents group (its heading now just "Agents") keeps Agents, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use and Grok Bot. The `accounts` page id is unchanged, so deep links and saved navigation keep working.
 ///
 /// CDXC:Settings 2026-12-24 DECISION:
-/// User: "let's please move devices to be on the left on the rail in settings, and the tabs here at the top should be on the left instead of on the top like we have them now". Devices is a rail entry of its own right above Connect, and its tabs (Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote screen, Advanced) are the pages listed beside it; the tab row on the page is gone. Connect keeps Sync, Shared Chats and Share Links. The `remote` id opens Overview and a section's id opens its page, so deep links and saved navigation keep working. Supersedes Devices as Connect's first page and its tab strip (CDXC:RemoteMachines 2026-12-13 in native_sidebar/device_checks/controls.rs).
+/// User: "let's please move devices to be on the left on the rail in settings, and the tabs here at the top should be on the left instead of on the top like we have them now". Devices is a rail entry of its own right above Connect, and its tabs are the pages listed beside it (since 2026-12-28 Your devices, Ways to connect and Remote screen, CDXC:Settings in packages/settings-catalog/src/pages/remote.rs); the tab row on the page is gone. Connect keeps Sync, Shared Chats and Share Links. The `remote` id opens Your devices and a section's id opens its page, so deep links and saved navigation keep working. Supersedes Devices as Connect's first page and its tab strip (CDXC:RemoteMachines 2026-12-13 in native_sidebar/device_checks/controls.rs).
 ///
 /// CDXC:Settings 2026-12-27: Experience is called General since the levels left it (CDXC:Experience 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs); its id and place are unchanged. It is one page, not the group the 2026-12-05 decision took away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -148,8 +145,7 @@ pub(crate) enum RailTier {
     AgentsAccounts,
     /// Accounts on its own, right under Agents (CDXC:Settings 2026-12-12 at `RailTier`).
     Accounts,
-    /// Devices: Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote
-    /// screen, Advanced (CDXC:Settings 2026-12-24 at `RailTier`).
+    /// Devices: Your devices, Ways to connect, Remote screen once it is on, and Apps.
     Devices,
     /// Sync, Collab, Sharing.
     Connections,
@@ -159,6 +155,15 @@ pub(crate) enum RailTier {
     Extensions,
     /// About on its own, at the rail's bottom.
     About,
+}
+
+/// A group's name in the rail. Other languages say it with another word than the same English
+/// elsewhere (an agent's state "Working", the theme "System"), so it has a text of its own.
+fn group_name(english: &'static str, own: &'static str) -> &'static str {
+    match ghostex_i18n::tr(own) {
+        words if words == own => english,
+        words => words,
+    }
 }
 
 impl RailTier {
@@ -214,12 +219,12 @@ impl RailTier {
                 self.single_page().map_or("", SettingsTabId::title)
             }
             RailTier::Interface => "Interface",
-            RailTier::Working => "Working",
+            RailTier::Working => group_name("Working", "Working (group of Settings pages)"),
             RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
             RailTier::Devices => "Devices",
             RailTier::Connections => "Connect",
-            RailTier::System => "System",
+            RailTier::System => group_name("System", "System (group of Settings pages)"),
             RailTier::Extensions => "Extensions",
         }
     }
@@ -231,12 +236,12 @@ impl RailTier {
                 self.short_label()
             }
             RailTier::Interface => "Interface",
-            RailTier::Working => "Working",
+            RailTier::Working => group_name("Working", "Working (group of Settings pages)"),
             RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
             RailTier::Devices => "Devices",
             RailTier::Connections => "Connections",
-            RailTier::System => "System",
+            RailTier::System => group_name("System", "System (group of Settings pages)"),
             RailTier::Extensions => "Extensions",
         }
     }
@@ -265,7 +270,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 56] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 54] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -309,11 +314,8 @@ impl SettingsTabId {
         SettingsTabId::Accounts,
         SettingsTabId::Remote,
         SettingsTabId::DevicesPairing,
-        SettingsTabId::DevicesSaved,
-        SettingsTabId::DevicesThisComputer,
-        SettingsTabId::DevicesTailscale,
         SettingsTabId::DevicesScreen,
-        SettingsTabId::DevicesAdvanced,
+        SettingsTabId::DevicesApps,
         SettingsTabId::Sync,
         SettingsTabId::Collab,
         SettingsTabId::Sharing,
@@ -333,6 +335,8 @@ impl SettingsTabId {
         SettingsTabId::GrokWeb,
         // CDXC:Freefall 2026-12-15 DECISION: User: "i want it to have settings page under extensions for configuring stuff like which model etc". Listed while the Freefall extension is on (`settingsPages` in official_extensions.rs).
         SettingsTabId::Freefall,
+        // CDXC:GxAir 2026-12-30 DECISION: User (Q3828): "please set a setting page for this on the 2ndary sidebar". Listed while the Bots mode extension is on (`settingsPages` in official_extensions.rs).
+        SettingsTabId::GxAir,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
         SettingsTabId::About,
@@ -344,7 +348,7 @@ impl SettingsTabId {
     /// CDXC:VoiceMode 2026-10-25 DECISION:
     /// User: "voice agent needs to be moved under extensions in the sidebar of the settings of the gpui app too". Voice agent is the group's first page now that the voice agent is a built-in extension (official_extensions.rs). Deep links (`initialTab: "voiceAgent"`, the voice panel's Open Settings, `ghostex settings open --tab voiceAgent`) open the group like any page in it.
     /// CDXC:VoiceMode 2026-11-08 DECISION: User: "we need to call Voice page in settings "Dictation" and have "Voice Agent" as a separate page"; Q1710: Voice Agent sits right under Dictation, both in the App tier after Power & Sleep. Dictation has the new `dictation` id and `voice` opens it; Voice Agent keeps `voiceAgent` and leaves the rail while its extension is off (`settingsPages` in official_extensions.rs), since Dictation now holds the keys it needs and the Dictation history. Supersedes Q1269's single Voice page (2026-11-05) and the 2026-10-25 move under Extensions. The two pages sit in the rail's Input group (Keyboard & voice until 2026-12-05), after Hotkeys (CDXC:Settings 2026-11-11 at `RailTier`), Voice Agent still right under Dictation.
-    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 11] = [
+    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 12] = [
         SettingsTabId::Workspaces,
         SettingsTabId::CloudBoxes,
         SettingsTabId::Connectors,
@@ -354,6 +358,7 @@ impl SettingsTabId {
         SettingsTabId::Storage,
         SettingsTabId::GrokWeb,
         SettingsTabId::Freefall,
+        SettingsTabId::GxAir,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
     ];
@@ -403,11 +408,8 @@ impl SettingsTabId {
             | SettingsTabId::GrokBot => RailTier::AgentsAccounts,
             SettingsTabId::Remote
             | SettingsTabId::DevicesPairing
-            | SettingsTabId::DevicesSaved
-            | SettingsTabId::DevicesThisComputer
-            | SettingsTabId::DevicesTailscale
             | SettingsTabId::DevicesScreen
-            | SettingsTabId::DevicesAdvanced => RailTier::Devices,
+            | SettingsTabId::DevicesApps => RailTier::Devices,
             SettingsTabId::Sync
             | SettingsTabId::Collab
             | SettingsTabId::Sharing => RailTier::Connections,
@@ -424,6 +426,7 @@ impl SettingsTabId {
             | SettingsTabId::Storage
             | SettingsTabId::GrokWeb
             | SettingsTabId::Freefall
+            | SettingsTabId::GxAir
             | SettingsTabId::OsIntegration
             | SettingsTabId::Debugging => RailTier::Extensions,
         }
@@ -489,11 +492,8 @@ impl SettingsTabId {
             SettingsTabId::OsIntegration => "osIntegration",
             SettingsTabId::Remote => "remote",
             SettingsTabId::DevicesPairing => "easyConnect",
-            SettingsTabId::DevicesSaved => "remoteMachines",
-            SettingsTabId::DevicesThisComputer => "currentMachine",
-            SettingsTabId::DevicesTailscale => "tailscale",
             SettingsTabId::DevicesScreen => "remoteScreen",
-            SettingsTabId::DevicesAdvanced => "remoteAdvanced",
+            SettingsTabId::DevicesApps => "outsideApps",
             SettingsTabId::Sync => "sync",
             SettingsTabId::Projects => "projects",
             SettingsTabId::Agents => "agents",
@@ -520,6 +520,7 @@ impl SettingsTabId {
             SettingsTabId::Dictation => "dictation",
             SettingsTabId::VoiceAgent => "voiceAgent",
             SettingsTabId::Freefall => "freefall",
+            SettingsTabId::GxAir => ghostex_settings_catalog::built_in_extensions::GX_AIR,
         }
     }
 
@@ -537,7 +538,8 @@ impl SettingsTabId {
         self.tier() == RailTier::Devices
     }
 
-    /// The catalog section a Devices page shows (`ghostex_settings_catalog::DEVICES_PAGES`).
+    /// The catalog section a Devices page opens at, the first it shows
+    /// (`ghostex_settings_catalog::DEVICES_PAGES`).
     pub(crate) fn devices_section(self) -> Option<&'static str> {
         match self {
             SettingsTabId::Remote => Some("yourComputers"),
@@ -548,20 +550,18 @@ impl SettingsTabId {
 
     /// The Devices page that shows `section`: a catalog section, or a name links use for one.
     pub(crate) fn devices_page_of(section: &str) -> Option<Self> {
-        let section = match section {
-            "addComputer" | "addComputerSsh" => "remoteMachines",
+        let page = match section {
+            "addComputer" | "addComputerSsh" | "overview" | "yourComputers" => "remote",
             "advancedRemote" => "remoteAdvanced",
-            "currentMachineSsh" => "currentMachine",
-            "overview" => "yourComputers",
+            // The Tailscale steps' SSH line: SSH access is a way to connect.
+            "currentMachineSsh" => "easyConnect",
+            // The other section names are what their pages were called (`OLD_SETTINGS_PAGES`).
             other => other,
         };
-        Self::RAIL_ORDER
-            .into_iter()
-            .find(|tab| tab.devices_section() == Some(section))
+        Self::from_id(page).filter(|tab| tab.is_devices_page())
     }
 
-    /// The page's name away from its list ("Matches on:"), where Overview and Advanced alone say
-    /// nothing about Devices.
+    /// The page's name away from its list ("Matches on:"), where Your devices is Devices itself.
     pub(crate) fn result_title(self) -> String {
         let title = ghostex_i18n::tr(self.title());
         match self {
@@ -578,7 +578,7 @@ impl SettingsTabId {
     /// CDXC:Connectors 2026-12-11 DECISION: the user asked to mark the Connectors page and the Connectors Hub as Beta for now: a Beta badge beside its title in Settings, its Settings search row and the phone's Connectors screen.
     pub(crate) fn badge(self) -> Option<&'static str> {
         match self {
-            SettingsTabId::Connectors => Some("Beta"),
+            SettingsTabId::Connectors | SettingsTabId::GxAir => Some("Beta"),
             _ => None,
         }
     }
@@ -613,13 +613,10 @@ impl SettingsTabId {
             SettingsTabId::CloudBoxes => "Cloud Boxes",
             SettingsTabId::Extensions => "Extensions",
             SettingsTabId::OsIntegration => "Default Apps",
-            SettingsTabId::Remote => "Overview",
-            SettingsTabId::DevicesPairing => "Pairing & access",
-            SettingsTabId::DevicesSaved => "Saved computers",
-            SettingsTabId::DevicesThisComputer => "This computer",
-            SettingsTabId::DevicesTailscale => "Tailscale",
+            SettingsTabId::Remote => "Your devices",
+            SettingsTabId::DevicesPairing => "Ways to connect",
             SettingsTabId::DevicesScreen => "Remote screen",
-            SettingsTabId::DevicesAdvanced => "Advanced",
+            SettingsTabId::DevicesApps => "Apps",
             SettingsTabId::Sync => "Sync",
             SettingsTabId::Projects => "Projects",
             SettingsTabId::Agents => "Agents",
@@ -646,6 +643,7 @@ impl SettingsTabId {
             SettingsTabId::Dictation => "Dictation",
             SettingsTabId::VoiceAgent => "Voice Agent",
             SettingsTabId::Freefall => "Freefall",
+            SettingsTabId::GxAir => "Bots mode",
         }
     }
 
@@ -676,12 +674,9 @@ impl SettingsTabId {
             SettingsTabId::Extensions => "modals/settings/puzzle.svg",
             SettingsTabId::OsIntegration => "modals/settings/device-desktop.svg",
             SettingsTabId::Remote => "titlebar/devices.svg",
-            SettingsTabId::DevicesPairing => "modals/settings/qrcode.svg",
-            SettingsTabId::DevicesSaved => "modals/settings/server.svg",
-            SettingsTabId::DevicesThisComputer => "modals/settings/device-laptop.svg",
-            SettingsTabId::DevicesTailscale => "modals/settings/tailscale.svg",
+            SettingsTabId::DevicesPairing => "modals/settings/plug-connected.svg",
             SettingsTabId::DevicesScreen => "modals/settings/device-desktop.svg",
-            SettingsTabId::DevicesAdvanced => "modals/settings/adjustments-horizontal.svg",
+            SettingsTabId::DevicesApps => "modals/settings/apps.svg",
             SettingsTabId::Sync => "modals/settings/refresh.svg",
             SettingsTabId::Projects => "modals/settings/folder-open.svg",
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
@@ -694,7 +689,7 @@ impl SettingsTabId {
             SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
             SettingsTabId::Autopilot => "modals/settings/plane.svg",
             SettingsTabId::Boosts => "modals/settings/sparkles.svg",
-            SettingsTabId::Collab => "modals/settings/users-group.svg",
+            SettingsTabId::Collab => ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH,
             SettingsTabId::Sharing => "titlebar/link.svg",
             SettingsTabId::Secrets => "modals/settings/key.svg",
             SettingsTabId::Actions => "modals/settings/player-play.svg",
@@ -710,6 +705,7 @@ impl SettingsTabId {
             SettingsTabId::Dictation => "modals/settings/microphone.svg",
             SettingsTabId::VoiceAgent => "titlebar/headset.svg",
             SettingsTabId::Freefall => "titlebar/parachute.svg",
+            SettingsTabId::GxAir => "gbots/ghost.svg",
         }
     }
 }
@@ -763,6 +759,9 @@ pub(crate) struct SettingsOpenRequest {
     /// The chat which opened Settings, and a local destination for Start chatting.
     pub(crate) account_chat: Option<super::tabs::accounts::current_chat::CurrentChat>,
     pub(crate) account_launch_group: Option<String>,
+    /// The accounts the sidebar shows, of every connected computer: Accounts draws them until its own
+    /// answer comes (filled in by the host).
+    pub(crate) sidebar_accounts: Vec<Value>,
     /// The saved account whose sign-in starts as the Accounts page opens.
     pub(crate) initial_accounts_reconnect: Option<String>,
     /// The saved account whose page the Accounts page opens on, with no sign-in started: the
@@ -775,6 +774,9 @@ pub(crate) struct SettingsOpenRequest {
     /// key / Check key (`native_chat/dictation.rs` `open_voice_agent_key`).
     pub(crate) initial_voice_agent_key: Option<String>,
     pub(crate) initial_custom_view_id: Option<String>,
+    /// The computer Sync asks about on arrival, as if it was picked in its Main computer row: a
+    /// pick from the GBots list that changes settings elsewhere (native_sidebar/gbots_main_card.rs).
+    pub(crate) initial_main_computer: Option<String>,
     /// The Extensions page tab to open on (`initialExtensionsTab`, a `PageTab` id such as
     /// `panelsMenus`): the header ⋯ menu's Customize header buttons row.
     pub(crate) initial_extensions_tab: Option<String>,
@@ -785,6 +787,9 @@ pub(crate) struct SettingsOpenRequest {
     /// The workspace of the window that opened Settings, `None` for the default workspace (filled in
     /// by the host, never by the open message): Settings > Browser's sign-in rows act on it.
     pub(crate) window_workspace_id: Option<String>,
+    /// This computer's workspaces as the sidebar knows them (`sidebarWorkspaces`): Workspaces draws
+    /// them until its own answer comes (filled in by the host).
+    pub(crate) sidebar_workspaces: Option<Value>,
     /// Opens the Pick Color dialog of this colour setting (the preview binary's `pick-color`
     /// state, and the host where it has no system colour panel; no open message carries it).
     pub(crate) open_color_picker: Option<String>,
@@ -876,6 +881,7 @@ impl SettingsOpenRequest {
                             | "addComputer"
                             | "addComputerSsh"
                             | "remoteScreen"
+                            | "outsideApps"
                             | "advancedRemote"
                             | "remoteMachines"
                             | "currentMachine"
@@ -895,6 +901,7 @@ impl SettingsOpenRequest {
                 .filter(|provider| provider == "claude" || provider == "codex"),
             account_chat: None,
             account_launch_group: None,
+            sidebar_accounts: Vec::new(),
             initial_accounts_reconnect: optional_text(message, "initialAccountsReconnect")
                 .filter(|id| !id.trim().is_empty()),
             initial_accounts_account: optional_text(message, "initialAccountsAccount")
@@ -903,12 +910,14 @@ impl SettingsOpenRequest {
             initial_voice_agent_key: optional_text(message, "initialVoiceAgentKey")
                 .filter(|provider| provider == "xai" || provider == "openai"),
             initial_custom_view_id: optional_text(message, "initialCustomViewId"),
+            initial_main_computer: optional_text(message, "initialMainComputer"),
             initial_extensions_tab: optional_text(message, "initialExtensionsTab")
                 .filter(|tab| super::tabs::extensions::page_tabs::PageTab::from_id(tab).is_some()),
             initial_view_scope_key: optional_text(message, "initialViewScopeKey"),
             initial_project_id: optional_text(message, "initialProjectId")
                 .filter(|id| !id.trim().is_empty()),
             window_workspace_id: None,
+            sidebar_workspaces: None,
             open_color_picker: None,
             open_select: None,
             gxserver_rpc_available: false,
@@ -932,7 +941,7 @@ impl SettingsOpenRequest {
             return None;
         }
         if self.initial_remote_machine_id.is_some() {
-            return Some(SettingsTabId::DevicesSaved);
+            return Some(SettingsTabId::Remote);
         }
         self.initial_remote_section
             .as_deref()
@@ -991,6 +1000,9 @@ pub(crate) struct DefaultAgentFacts {
     pub(crate) others_are_spaces: bool,
 }
 
+/// What the Undo button of a notice does.
+pub(crate) type NoticeUndo = std::rc::Rc<dyn Fn(&mut gpui::App)>;
+
 /// What the Settings modal asks the app to do. The native twin of the React modal's props
 /// (`onPatch`, `onChange`, `onClose`) and of every `vscode.postMessage` it made.
 pub(crate) enum SettingsModalCommand {
@@ -1004,6 +1016,9 @@ pub(crate) enum SettingsModalCommand {
         settings: Map<String, Value>,
         source: String,
     },
+    /// How many rows some lists have, for `listRows` in the `settingsModalNavigation` as it is saved
+    /// now (`store::with_list_rows`): from a page that never saves where Settings reopens.
+    SaveListRows(Map<String, Value>),
     /// A message the React modal posted with `vscode.postMessage` (it reached the app as
     /// `{ type: "sidebarCommand", message }`), handled exactly as that message is.
     PostMessage(Value),
@@ -1011,11 +1026,13 @@ pub(crate) enum SettingsModalCommand {
     /// while it is edited, or goes back to the computer's (`None`) (CDXC:Theming 2026-12-03 in
     /// helpers/titlebar/chrome_colors.rs).
     PreviewAppearance(Option<bool>),
-    /// A toast in the app's toast window.
+    /// One of the app's notices, over Settings while it is open (window/toast/placement.rs).
     Toast {
         level: String,
         title: String,
         description: String,
+        /// What its Undo button does; without one it has no button.
+        undo: Option<NoticeUndo>,
     },
     /// `ColorField`'s swatch (`<input type="color">`): the system colour panel, owned by the
     /// Settings window, starting at `initial` (`#rrggbb`). Each colour it picks comes back
@@ -1205,15 +1222,7 @@ mod tests {
                 (
                     "Devices",
                     "Devices",
-                    vec![
-                        "Overview",
-                        "Pairing & access",
-                        "Saved computers",
-                        "This computer",
-                        "Tailscale",
-                        "Remote screen",
-                        "Advanced"
-                    ]
+                    vec!["Your devices", "Ways to connect", "Remote screen", "Apps"]
                 ),
                 (
                     "Connect",
@@ -1239,6 +1248,7 @@ mod tests {
                         "Storage",
                         "Grok Bot Embed",
                         "Freefall",
+                        "Bots mode",
                         "Default Apps",
                         "Debugging"
                     ]
@@ -1252,6 +1262,35 @@ mod tests {
             .collect();
         runs.dedup();
         assert_eq!(runs, RailTier::ALL);
+    }
+
+    /// The seven pages Devices had until 2026-12-28 are saved in navigation, links and commands.
+    #[test]
+    fn every_old_devices_page_and_link_opens_the_page_that_has_it_now() {
+        let page = SettingsTabId::devices_page_of;
+        for old in [
+            "remote",
+            "yourComputers",
+            "remoteMachines",
+            "currentMachine",
+            "addComputer",
+        ] {
+            assert_eq!(page(old), Some(SettingsTabId::Remote), "{old}");
+        }
+        for old in [
+            "easyConnect",
+            "tailscale",
+            "remoteAdvanced",
+            "currentMachineSsh",
+        ] {
+            assert_eq!(page(old), Some(SettingsTabId::DevicesPairing), "{old}");
+        }
+        assert_eq!(page("remoteScreen"), Some(SettingsTabId::DevicesScreen));
+        assert_eq!(page("outsideApps"), Some(SettingsTabId::DevicesApps));
+        assert_eq!(page("accounts"), None);
+        for (section, title) in ghostex_settings_catalog::DEVICES_PAGES {
+            assert_eq!(page(section).map(SettingsTabId::title), Some(title));
+        }
     }
 
     /// CDXC:VoiceMode 2026-11-08: Voice Agent sits right under Dictation in their group; `voice`

@@ -10,6 +10,7 @@
 
 use ghostex_gx_protocol::suggestion_types;
 use ghostex_gx_protocol::suggestion_types::COMMENT_DRAFT;
+use ghostex_gx_protocol::Tri;
 use serde_json::{json, Map, Value};
 
 use super::inbox_statuses::{note_key, notes};
@@ -34,10 +35,34 @@ pub(super) fn queues(state: &ChatState) -> bool {
 /// The word on the button that has a suggestion done.
 pub(super) fn do_it_label(state: &ChatState) -> &'static str {
     if queues(state) {
-        suggestion_types::QUEUE_IT
+        suggestion_types::HANDLE_IT
     } else {
         suggestion_types::DO_IT
     }
+}
+
+/// Queue & Pause for suggestion `id`: Queue it whose row waits for the user. `null` while gxserver
+/// takes no `paused`: an older one would send it.
+pub(super) fn pause(state: &ChatState, id: &str) -> Value {
+    let takes = (state.session.needs_you.as_ref()).is_some_and(|v| v["queuesPaused"] == true);
+    if !takes || !queues(state) {
+        return Value::Null;
+    }
+    json!({
+        "label": suggestion_types::QUEUE_PAUSED,
+        "command": {
+            "type": "inboxStatuses", "op": "answer", "id": id, "answer": "do", "paused": true,
+        },
+    })
+}
+
+/// Whether suggestion `id` (lowercased) was just queued here to wait paused.
+fn asked_paused(state: &ChatState, id: &str) -> bool {
+    let panels = &state.extras.panels;
+    // One gxserver never answered waits there to go again.
+    let again = (panels.board_changes_waiting.iter()).map(|(_, call, _)| call);
+    (panels.board_answer_calls.values().chain(again))
+        .any(|call| call["paused"] == true && text(call, "item").eq_ignore_ascii_case(id))
 }
 
 /// Where the comment typed for the suggestion with row key `key` is kept until it is queued.
@@ -63,10 +88,10 @@ pub(super) fn comment(state: &ChatState, note: &Value, key: &str, title: &str) -
     }
     json!({
         "key": comment_key(key),
-        "label": suggestion_types::COMMENT_AND_QUEUE,
+        "label": suggestion_types::REPLY,
         // It waits in the queue, where Edit puts it in the chat box.
         "sendOnly": true,
-        "sendLabel": suggestion_types::COMMENT_AND_QUEUE,
+        "sendLabel": suggestion_types::REPLY,
         "hint": suggestion_types::COMMENT_HINT,
         "tag": "",
         "name": super::work_cards::reply_name(title),
@@ -75,6 +100,19 @@ pub(super) fn comment(state: &ChatState, note: &Value, key: &str, title: &str) -
         "words": text(note, "comment"),
         "send": { "type": "inboxStatuses", "op": "answer", "id": text(note, "id"), "answer": "do" },
     })
+}
+
+/// A suggestion's `answers` with its Comment + queue among them (`comment`, where it takes one), from
+/// left to right as every card and both Catch ups have them. Number keys follow the places.
+///
+/// CDXC:Inbox 2026-12-30 DECISION:
+/// User, of Catch up's two icon buttons with Queue it at the left: "let's have the words what they do", and "i want these 2 buttons to be swapped cuz usually the right one is main one in the card ... match the order in the actual card in the inbox". So Queue it, the main one, is at the right everywhere, and in Catch up both say their words beside the icon. Supersedes the 2026-12-26 "always icon" for both Catch ups.
+pub fn in_card_order(mut answers: Vec<Value>, comment: Option<Value>) -> Vec<Value> {
+    if let Some(comment) = comment {
+        let main = (answers.iter()).position(|answer| answer["queues"] == true);
+        answers.insert(main.unwrap_or(answers.len()), comment);
+    }
+    answers
 }
 
 /// What was done with one, once its button was pressed.
@@ -255,7 +293,15 @@ pub(crate) fn put_in_queue(
             ..Default::default()
         };
         show_entry(&mut prompt, vec![item], false);
-        prompts.push(prompt);
+        // Where gxserver puts it: a paused one last, any other ahead of the paused ones.
+        let is_paused = |prompt: &QueuedPrompt| prompt.paused == Tri::Value(true);
+        let place = if asked_paused(state, &id) {
+            prompt.paused = Tri::Value(true);
+            prompts.len()
+        } else {
+            (prompts.iter().position(is_paused)).unwrap_or(prompts.len())
+        };
+        prompts.insert(place, prompt);
     }
 }
 

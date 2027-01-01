@@ -468,6 +468,9 @@ impl PendingElicitation {
                             if let Some(opt) = indices.first().and_then(|&i| options.get(i)) {
                                 content.insert(field.key.clone(), Value::String(opt.value.clone()));
                             }
+                        } else if let Some(opt) = indices.first().and_then(|&i| options.get(i)) {
+                            let wire = crate::session_chat_send::one_value(&opt.label, text);
+                            content.insert(field.key.clone(), Value::String(wire));
                         } else {
                             // Prefer matching an option label/value if exact, else pass free text.
                             let matched = options.iter().find(|opt| {

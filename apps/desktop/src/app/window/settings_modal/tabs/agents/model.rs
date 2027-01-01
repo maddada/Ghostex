@@ -6,6 +6,7 @@
 //! CDXC:AgentProviders 2026-09-28 SEE-ALSO:
 //! Ported from packages/shared/sidebar-agents.ts (deleted 2026-10-01) (`getDefaultSidebarAgentById` / `ByIcon`), packages/shared/sidebar-agent-accept-all.ts (deleted 2026-10-01) (`resolveAgentAcceptAllSpec`), packages/shared/session-chat-agents.ts (`resolveSessionChatTranscriptAgent`), packages/shared/ghostex-settings/option-tables.ts (deleted 2026-10-01) (`getPreferredAgentInterfaceOverrideOptions`), packages/shared/ghostex-settings/session-title-generation.ts (deleted 2026-10-01) (`getSessionTitleGenerationCommandPreview`) and packages/core-ui/settings-modal/drag-data.ts (deleted 2026-10-01); the data tables come from the generated catalog, so only this logic must follow those files.
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
+use ghostex_settings_catalog::permission_level::PermissionLevel;
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -18,6 +19,11 @@ pub(in super::super) struct AgentButton {
     pub(in super::super) command: Option<String>,
     pub(in super::super) icon: Option<String>,
     pub(in super::super) accept_all_mode: Option<String>,
+    /// The level its new chats get whatever the computer's is, as gxserver counts its mode and its
+    /// command (server/src/agents/permission_level.rs).
+    pub(in super::super) permission_level: Option<PermissionLevel>,
+    /// Without one: the level its new chats get where a stricter one is set.
+    pub(in super::super) least_permission_level: Option<PermissionLevel>,
     /// The agent is on: it shows in the launcher, the New Thread picker and the phone.
     pub(super) enabled: bool,
     /// A built-in agent (no Delete, only off).
@@ -57,6 +63,10 @@ fn agent_button(agent: &Value, enabled: bool) -> Option<AgentButton> {
         command: text(agent, "command"),
         icon: text(agent, "icon").filter(|icon| !icon.is_empty()),
         accept_all_mode: text(agent, "acceptAllMode"),
+        permission_level: text(agent, "permissionLevel")
+            .and_then(|level| PermissionLevel::parse(&level)),
+        least_permission_level: text(agent, "leastPermissionLevel")
+            .and_then(|level| PermissionLevel::parse(&level)),
         enabled: agent
             .get("enabled")
             .and_then(Value::as_bool)
@@ -85,6 +95,51 @@ pub(in super::super) fn agents_from_hud(hud: Option<&Value>) -> Vec<AgentButton>
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Every agent as the app knows it before gxserver's list is there: the ones that are on, in their
+/// order, then each built-in agent that isn't. Only the list says which of those were used before,
+/// and the user's own ones that are off.
+pub(super) fn agents_known_first(hud: Option<&Value>) -> Vec<AgentButton> {
+    // `terminalOnly` (server/src/agents/terminal_only.rs). fx and Claude (cloud) only run as a chat.
+    let terminal_only = |agent_id: &str| {
+        !matches!(agent_id, "fx" | "claude-cloud")
+            && ghostex_settings_catalog::native_agent(agent_id).is_none()
+    };
+    let mut agents = agents_from_hud(hud);
+    for agent in agents.iter_mut().filter(|agent| agent.is_default) {
+        agent.terminal_only = terminal_only(&agent.agent_id);
+        if let Some(default) = default_agent_by_id(&agent.agent_id) {
+            agent.default_name = Some(default.name.clone());
+            agent.default_command = Some(default.command.clone());
+        }
+    }
+    for default in default_agents() {
+        if agents
+            .iter()
+            .any(|agent| agent.agent_id == default.agent_id)
+        {
+            continue;
+        }
+        agents.push(AgentButton {
+            agent_id: default.agent_id.clone(),
+            name: default.name.clone(),
+            command: Some(default.command.clone()),
+            icon: Some(default.icon.clone()).filter(|icon| !icon.is_empty()),
+            accept_all_mode: None,
+            enabled: false,
+            is_default: true,
+            last_used_at: None,
+            default_name: Some(default.name.clone()),
+            default_command: Some(default.command.clone()),
+            synced_from: None,
+            terminal_only: terminal_only(&default.agent_id),
+            // Only the list says these.
+            permission_level: None,
+            least_permission_level: None,
+        });
+    }
+    agents
 }
 
 /// The `agentRoster` of a `readSidebarHud { includeAgentRoster }` answer: every agent, on and
@@ -263,9 +318,9 @@ pub(super) fn permission_mode_options(
         option(
             "Same for every agent",
             "inherit",
-            format!(
-                "{} now. Set it on Settings > Agent Permissions.",
-                ghostex_i18n::tr(every_agent)
+            ghostex_i18n::tr_args(
+                "{level} now. Set it on Settings > Agent Permissions.",
+                &[("level", &ghostex_i18n::tr(every_agent))],
             ),
         ),
         option(
@@ -385,7 +440,7 @@ pub(super) fn preferred_interface_override_options(global: &str) -> Vec<SettingO
         .map(|option| option.label.clone())
         .unwrap_or_else(|| global.to_string());
     let mut all = vec![SettingOption {
-        label: format!("Inherit ({inherited})"),
+        label: ghostex_i18n::tr_args("Inherit ({inherited})", &[("inherited", &inherited)]),
         value: inherit_value(),
     }];
     all.extend(options);

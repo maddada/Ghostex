@@ -306,9 +306,15 @@ impl Contents {
     }
 }
 
+/// One that was not in the strip, as those of a Space that is not picked.
+const ASIDE: &str = "aside";
+/// One the user went along the strip from, which stays for the way back.
+const CAME_FROM: &str = "cameFrom";
 /// A lane the user emptied, which stays. A Ghostex from before leaves one without islands out.
 const EMPTY: &str = "empty";
-/// The projects of such a strip, so that it goes when they were deleted while Ghostex was closed.
+/// The projects of a strip, so that an empty one goes when they were deleted while Ghostex was closed,
+/// and that one of another workspace is known when its last chat goes. A Ghostex from before reads
+/// it for the empty ones only.
 const EMPTY_OF: &str = "emptyProjects";
 
 /// How a session open as a terminal is marked, and a page or view pane. A chat has no mark, as in
@@ -319,6 +325,10 @@ const PANE: &str = "pane";
 
 /// The session a page or view was opened from.
 const OPENER: &str = "openedFrom";
+
+/// Marks a new chat that was still unused when Ghostex quit, with the ids gxserver knew the window
+/// by since it made the chat (`gx_store_unused_draft_came_back`).
+const UNUSED: &str = "unusedHeldAs";
 
 fn mode_from_slug(slug: &str) -> Option<TitlebarMode> {
     TitlebarMode::from_slug(slug).or_else(|| ExtensionId::new(slug).map(TitlebarMode::Extension))
@@ -356,7 +366,7 @@ fn content_from(saved: &Value) -> Option<(What, ContentKind)> {
 }
 
 /// What says which session, page or view pane it is.
-fn name_of(id: ContentId, contents: &Contents) -> Option<Value> {
+pub(super) fn name_of(id: ContentId, contents: &Contents) -> Option<Value> {
     if let Some(page) = contents.page(id) {
         return Some(json!({ "view": PAGE, "project": page.project, "tab": page.tab.0 }));
     }
@@ -467,6 +477,45 @@ pub(super) fn rename(saved: &mut Value, old: &SessionKey, new: &SessionKey) -> b
     }
 }
 
+fn list_mut<'a>(value: &'a mut Value, name: &str) -> &'a mut [Value] {
+    let list = value.get_mut(name).and_then(Value::as_array_mut);
+    list.map_or(&mut [], |list| list)
+}
+
+fn each_pane(saved: &mut Value, mut each: impl FnMut(&mut Value)) {
+    for lane in list_mut(saved, "lanes") {
+        for column in list_mut(lane, "columns") {
+            for island in list_mut(column, "islands") {
+                list_mut(island, "chats").iter_mut().for_each(&mut each);
+            }
+        }
+    }
+}
+
+/// Names these in the strip as it is saved at the quit.
+pub(super) fn name_unused(saved: &mut Value, unused: &[(SessionKey, Vec<String>)]) {
+    each_pane(saved, |pane| {
+        let session = session(Some(pane));
+        let unused = unused.iter().find(|(key, _)| Some(key) == session.as_ref());
+        if let Some((_, held_as)) = unused {
+            pane[UNUSED] = held_as.clone().into();
+        }
+    });
+}
+
+/// Those that were named. Their names go, so a crash doesn't bring them back later.
+pub(super) fn take_unused(saved: &mut Value) -> Vec<(SessionKey, Vec<String>)> {
+    let mut unused = Vec::new();
+    each_pane(saved, |pane| {
+        let named = pane.as_object_mut().and_then(|pane| pane.remove(UNUSED));
+        let held_as = named.and_then(|ids| serde_json::from_value::<Vec<String>>(ids).ok());
+        if let Some(held_as) = held_as.filter(|ids| !ids.is_empty()) {
+            unused.extend(session(Some(pane)).map(|session| (session, held_as)));
+        }
+    });
+    unused
+}
+
 /// The highest number a saved pane has, in any lane.
 fn last_pane(saved: &Value) -> u64 {
     let below = |last, one| last_pane(one).max(last);
@@ -494,6 +543,7 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
     contents.view_seq = contents.view_seq.max(last_pane(saved)).max(now);
     let mut open = Vec::new();
     let mut lanes = Vec::<Lane>::new();
+    let (mut aside, mut came_from) = (Vec::new(), Vec::new());
     for from in list(saved, "lanes") {
         let id = from.get("id").and_then(Value::as_u64).map(LaneId);
         let Some(id) = id.filter(|id| lanes.iter().all(|lane| lane.id != *id)) else {
@@ -504,7 +554,7 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
         if let Some(flow) = from.get("lane").and_then(Value::as_str) {
             book.is(id, flow);
         }
-        if lane.kept {
+        if lane.kept || !lane.is_empty() {
             let of = list(from, EMPTY_OF).iter().filter_map(Value::as_str);
             let of: Vec<_> = of
                 .filter_map(ProjectKey::parse_workspace_project_id)
@@ -512,15 +562,18 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
             if !of.is_empty() {
                 book.of.insert(id, of);
             }
-        }
-        if !lane.is_empty() || lane.kept {
+            let is = |name: &str| from.get(name).and_then(Value::as_bool) == Some(true);
+            aside.extend(Some(id).filter(|_| is(ASIDE)));
+            came_from.extend(Some(id).filter(|_| is(CAME_FROM)));
             lanes.push(lane);
         }
     }
     open.extend(before);
     contents.keep(&open);
     let in_view = saved.get("inView").and_then(Value::as_u64).map(LaneId);
-    Lanes::new(lanes, in_view, now)
+    let mut lanes = Lanes::new(lanes, in_view, now);
+    lanes.stood(aside, came_from);
+    lanes
 }
 
 /// `open` is everything the lanes before it hold: one is open once.
@@ -605,7 +658,10 @@ pub(super) struct Strip<'a> {
 
 pub(super) fn to_json(now: &Strip) -> Value {
     let lanes = now.lanes;
-    let there = lanes.all().filter(|lane| !lane.is_empty() || lane.kept);
+    // In their places, or those of another Space would come back behind the lanes of another
+    // workspace and push them aside.
+    let there = lanes.in_order().into_iter();
+    let there = there.filter(|lane| !lane.is_empty() || lane.kept);
     let saved = there.map(|lane| lane_to(lane, now)).collect::<Vec<_>>();
     json!({
         "on": now.on,
@@ -651,18 +707,26 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
         "scroll": lane.scroll,
         "columns": columns,
     });
+    let (aside, came_from) = now.lanes.stands(lane.id);
+    for (name, is) in [(ASIDE, aside), (CAME_FROM, came_from)] {
+        if is {
+            saved[name] = true.into();
+        }
+    }
     if lane.is_empty() {
         saved[EMPTY] = true.into();
-        if let Some(of) = now.book.of.get(&lane.id) {
-            let of = of.iter().map(ProjectKey::to_workspace_project_id);
-            saved[EMPTY_OF] = of.collect::<Vec<_>>().into();
-        }
+    }
+    if let Some(of) = now.book.of.get(&lane.id) {
+        let of = of.iter().map(ProjectKey::to_workspace_project_id);
+        saved[EMPTY_OF] = of.collect::<Vec<_>>().into();
     }
     saved
 }
 
 #[cfg(test)]
 mod tests {
+    use ghostex_gx_core::MachineId;
+
     use super::*;
 
     #[test]
@@ -683,5 +747,28 @@ mod tests {
         assert!(new > 2);
         assert_eq!(panes, [(1, files), (new, files), (2, None)]);
         assert_eq!(contents.view(opened).map(|view| view.id), Some(new + 1));
+    }
+
+    #[test]
+    fn unused_chats_are_named_once_and_no_other_pane_is() {
+        let chat = |id: &str| SessionKey {
+            machine: MachineId::Local,
+            project_id: "P1".into(),
+            session_id: id.into(),
+        };
+        let (empty, used) = (chat("G1"), chat("G2"));
+        let pane = |key: &SessionKey| serde_json::to_value(key).unwrap();
+        let mut page = json!({ "view": PAGE, "project": "P1", "tab": 1 });
+        page[OPENER] = pane(&empty);
+        let panes = json!([page, pane(&used), pane(&empty)]);
+        let lane = json!({ "id": 1, "columns": [{ "islands": [{ "chats": panes }] }] });
+        let mut saved = json!({ "on": true, "lanes": [lane] });
+        let before = saved.clone();
+
+        let ids = || vec!["desktop-1".to_string(), "desktop-2".to_string()];
+        name_unused(&mut saved, &[(chat("G3"), ids()), (empty.clone(), ids())]);
+        assert_eq!(take_unused(&mut saved), [(empty, ids())]);
+        assert_eq!(saved, before);
+        assert!(take_unused(&mut saved).is_empty());
     }
 }

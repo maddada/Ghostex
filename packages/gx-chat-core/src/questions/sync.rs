@@ -105,6 +105,7 @@ pub fn sync(state: &mut ChatState) -> Vec<Effect> {
             &session_key,
         ));
     }
+    effects.extend(crate::questions::past_questions::give_back(state));
     refresh_gates(state);
     effects
 }

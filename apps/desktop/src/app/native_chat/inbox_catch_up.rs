@@ -413,7 +413,7 @@ impl NativeChatView {
                 if !Self::row_reply_key_open(&row) {
                     return true;
                 }
-                if self.snapshot["inboxReplyInChat"] == true && row["reply"]["sendOnly"] != true {
+                if self.replies_in_chat(&row["reply"]) && row["reply"]["sendOnly"] != true {
                     self.invoke(value["close"].clone(), cx);
                 }
                 return self.reply_to_row_from_key(&row, window, cx);
@@ -441,7 +441,10 @@ impl NativeChatView {
             return false;
         }
         let command = match (phase.as_str(), keys.key.as_str()) {
-            (_, "escape") => value["close"].clone(),
+            (_, "escape") => {
+                self.close_catch_up_past_preview(cx);
+                return true;
+            }
             ("status" | "ask", "enter") => {
                 self.catch_up_pop_out(cx);
                 return true;
@@ -561,7 +564,7 @@ impl NativeChatView {
             glass,
             s,
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.invoke(close.clone(), cx)));
+        .on_click(cx.listener(|this, _, _, cx| this.close_catch_up_past_preview(cx)));
         div()
             .flex_shrink_0()
             .flex()
@@ -681,7 +684,8 @@ impl NativeChatView {
                             .min_w_0()
                             .truncate()
                             .text_color(p.card_muted)
-                            .child(text(value, "counts")),
+                            // The list beside it has the numbers behind its names.
+                            .when(!show_list, |counts| counts.child(text(value, "counts"))),
                     ),
                 cx,
             ))
@@ -1249,9 +1253,12 @@ impl NativeChatView {
         let undo = done["undo"].is_object().then(|| {
             let command = done["undo"].clone();
             let key = Some(bound_key("catchUpUndo")).filter(|key| !key.is_empty());
+            let radius = px(BUTTON_RADIUS * s - 1.0);
             plain_button("inbox-catch-up-undo", "Undo", quiet_fills(p), p)
+                .relative()
                 .flex_shrink_0()
                 .children(key.map(|key| key_cap(&key, p)))
+                .children(undo_clock(done).map(|clock| clock.bar(radius, p.foreground)))
                 .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
                 .into_any_element()
         });
@@ -1266,6 +1273,16 @@ impl NativeChatView {
             .into_any_element();
         std::iter::once(what).chain(undo).collect()
     }
+}
+
+/// The time the last step's Undo has, when it runs out.
+fn undo_clock(done: &Value) -> Option<crate::app::window::toast::UndoClock> {
+    let left = done["undoUntilMs"].as_i64()? - crate::app::gx_chat::now_millis() as i64;
+    let millis = |ms: i64| std::time::Duration::from_millis(ms.max(0) as u64);
+    Some(crate::app::window::toast::UndoClock::running(
+        millis(done["undoWaitMs"].as_i64()?),
+        millis(left),
+    ))
 }
 
 /// Where the last step and its Undo stand, when the header does not have them
@@ -1300,6 +1317,7 @@ fn done_toast(
         let press = cx.listener(move |this, _: &(), _, cx| this.invoke(command.clone(), cx));
         StandingUndo {
             key: key.map(|key| key_cap(&key, p)),
+            clock: undo_clock(done),
             press: Box::new(move |window, cx| press(&(), window, cx)),
         }
     });
@@ -1391,10 +1409,21 @@ fn catch_up_row_card(
                         .size(px(14.0 * s))
                         .text_color(color),
                 )
+                .children(super::row_rest::rating_mark(
+                    "catch-up-rating",
+                    row,
+                    px(PROSE_SIZE * s),
+                    p.foreground,
+                    p.card_muted,
+                    p.light,
+                ))
                 .when(!availability.is_empty(), |line| {
                     line.child(NativeChatView::status_availability_badge(&availability, p))
                 })
-                .child(div().flex_1().min_w_0().truncate().child(from.to_string()))
+                .child(
+                    (div().flex_1().min_w_0().truncate())
+                        .child(super::row_rest::without_rating(row, from).to_string()),
+                )
                 .when(!age.is_empty(), |line| {
                     line.child(div().flex_shrink_0().child(age.to_string()))
                 }),

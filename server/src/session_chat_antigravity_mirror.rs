@@ -939,7 +939,20 @@ struct AntigravityMirrorState {
     output_hash: DefaultHasher,
 }
 
-static MIRROR_STATES: Mutex<Option<HashMap<String, AntigravityMirrorState>>> = Mutex::new(None);
+static MIRROR_STATES: Mutex<
+    Option<HashMap<String, std::sync::Arc<Mutex<AntigravityMirrorState>>>>,
+> = Mutex::new(None);
+
+fn session_mirror_state(session_id: &str) -> Option<std::sync::Arc<Mutex<AntigravityMirrorState>>> {
+    let mut guard = MIRROR_STATES.lock().ok()?;
+    let states = guard.get_or_insert_with(HashMap::new);
+    Some(
+        states
+            .entry(session_id.to_string())
+            .or_insert_with(|| std::sync::Arc::new(Mutex::new(AntigravityMirrorState::default())))
+            .clone(),
+    )
+}
 
 /// Row by row, so rows added later give the hash the whole mirror has.
 fn hash_rows(hasher: &mut DefaultHasher, rows: &[u8]) {
@@ -1042,10 +1055,13 @@ pub(crate) fn compress_inactive_mirrors(
         if !metadata.is_file() || !is_older(&metadata, Since::Modified, MIRROR_GZIP_MIN_AGE, now) {
             continue;
         }
-        let Ok(mut states_guard) = MIRROR_STATES.lock() else {
+        let Some(state_lock) = session_mirror_state(session_id) else {
             continue;
         };
-        // Re-check under the mirror lock so an active sync cannot race with compression.
+        let Ok(mut state) = state_lock.lock() else {
+            continue;
+        };
+        // Re-check under the per-session mirror lock so an active sync cannot race with compression.
         let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
@@ -1074,11 +1090,7 @@ pub(crate) fn compress_inactive_mirrors(
         match compressed {
             Ok(gz_len) => {
                 if fs::remove_file(&path).is_ok() {
-                    if let Some(states) = states_guard.as_mut() {
-                        if let Some(state) = states.get_mut(session_id) {
-                            state.output_len = 0;
-                        }
-                    }
+                    state.output_len = 0;
                     tally.files += 1;
                     tally.bytes += plain_len.saturating_sub(gz_len);
                 }
@@ -1103,9 +1115,8 @@ fn sync_antigravity_transcript_mirror(
     let mirror_path = antigravity_mirror_dir().join(format!("{session_id}.jsonl"));
     let gz_path = compressed_mirror_path(&mirror_path);
 
-    let mut states_guard = MIRROR_STATES.lock().ok()?;
-    let states = states_guard.get_or_insert_with(HashMap::new);
-    let state = states.entry(session_id.to_string()).or_default();
+    let state_lock = session_mirror_state(session_id)?;
+    let mut state = state_lock.lock().ok()?;
     let raw_path = raw_hint
         .filter(|path| path.is_file())
         .map(Path::to_path_buf)
@@ -1170,7 +1181,7 @@ fn sync_antigravity_transcript_mirror(
         rows = MirrorRows::default();
         let mut output = rows.of_steps(&steps.bytes, errors);
         output.extend(rows.errors_after(errors));
-        write_mirror(&mirror_path, &output, state, mirror_exists)?;
+        write_mirror(&mirror_path, &output, &state, mirror_exists)?;
         state.output_len = output.len();
         state.output_hash = DefaultHasher::new();
         hash_rows(&mut state.output_hash, &output);

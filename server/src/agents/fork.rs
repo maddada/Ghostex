@@ -91,12 +91,16 @@ fn fork_session_with(
     ) {
         return Err(DomainStateError::bad_request(reason).into());
     }
+    // The copy starts from the source's conversation, on the same account.
+    let source_session = crate::accounts::apart::claimed(repository, source_session)?;
+    crate::accounts::apart::before_start(repository, &source_session)?;
     if side_chat_question.is_some() && crate::side_chats::parent_of(&source_session).is_some() {
         return Err(DomainStateError::bad_request(
             "A side chat can't start another side chat. Start it from the main session.",
         )
         .into());
     }
+    crate::accounts::launch::refuse_under_grok_sandbox(&source_session)?;
     let settings = read_agent_settings(db)?;
     // Non-Claude "Fork from here" (Q5402): start a fresh session of the same agent seeded with
     // the handover export up to `message_id`, linked as a fork of the source session.
@@ -378,6 +382,11 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
             .and_then(Value::as_str)
             .filter(|id| crate::acp::custom_command::is_valid_custom_agent_id(id))
             .map(str::to_string),
+        custom_agent_asks: plan
+            .get("acpCustomAgentAsks")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        chat_asks: false,
     }
 }
 
@@ -525,7 +534,14 @@ pub(crate) fn build_agent_fork_plan(
             fam,
             source_is_coordinator,
             thread_marked_handovers,
+            source_acp_level,
             fork_workspace_note.as_ref(),
+        );
+        let (custom_agent, custom_agent_asks) = super::launch_plan::native_custom_agent(
+            project,
+            &read_text_value(session, "agentId").unwrap_or_default(),
+            fam,
+            &object_field(session, "launchSettings"),
         );
         crate::acp::spec::AcpLaunchProfile {
             account_wrapper,
@@ -547,9 +563,9 @@ pub(crate) fn build_agent_fork_plan(
             claude_add_dirs: super::resume_plan::session_claude_add_dirs(project, session, fam),
             project_extra_folders: super::extra_folders::launch_extra_folders_opening_db(project),
             claude_config_dir: super::resume_plan::session_claude_config_dir(project, session, fam),
-            custom_agent: read_text_value(session, "agentId").and_then(|agent_id| {
-                super::launch_plan::native_custom_agent(project, &agent_id, fam)
-            }),
+            custom_agent,
+            custom_agent_asks,
+            chat_asks: false,
         }
     };
     let mut acp_fork_family: Option<String> = None;
@@ -792,6 +808,9 @@ pub(crate) fn build_agent_fork_plan(
         }
         insert_optional_string(&mut plan, "acpClaudeConfigDir", profile.claude_config_dir);
         insert_optional_string(&mut plan, "acpCustomAgent", profile.custom_agent);
+        if profile.custom_agent_asks {
+            plan.insert("acpCustomAgentAsks".to_string(), json!(true));
+        }
     }
     if let Some(command) = primary_command {
         plan.insert(
@@ -960,6 +979,24 @@ pub(crate) fn create_agent_fork_session_params(
             if let Some(value) = source_runtime.get(key).filter(|v| !v.is_null()) {
                 runtime.insert(key.to_string(), value.clone());
             }
+        }
+    }
+    // A copy of a Terminal chat that names Ask starts in it (agents/resume_plan.rs) and stays there.
+    if plan.get("acpFork").and_then(Value::as_bool) != Some(true)
+        && crate::acp::approval::chat_names_ask(source_session)
+    {
+        if let Some(runtime) = params
+            .get_mut("runtimeSettings")
+            .and_then(Value::as_object_mut)
+        {
+            runtime.insert(
+                crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
+                json!(crate::acp::AcpApprovalLevel::Ask.as_str()),
+            );
+            runtime.insert(
+                crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
+                json!(true),
+            );
         }
     }
     if plan.get("acpFork").and_then(Value::as_bool) == Some(true) {

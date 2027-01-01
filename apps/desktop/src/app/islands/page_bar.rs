@@ -100,6 +100,8 @@ pub(super) enum PageWish {
     ToggleMuted,
     /// The same address in a tab right behind.
     Duplicate,
+    /// The tab of its project that closed last.
+    ReopenClosed,
     OpenOutside {
         from: OutsideFrom,
         /// The address in the field of a page that has none itself.
@@ -232,6 +234,8 @@ impl IslandsStage {
             .flex()
             .items_center()
             .gap(px(GAP * scale))
+            .when(cfg!(target_os = "windows"), |controls| controls.occlude())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(press(
                 "back",
                 back,
@@ -542,6 +546,7 @@ impl GhostexGpuiApp {
                 self.open_island_page_outside(&page, *from, typed.clone(), cx);
             }
             PageWish::Duplicate => self.duplicate_island_page(asked.page, &page, cx),
+            PageWish::ReopenClosed => self.reopen_closed_island_page(asked.page, &page, cx),
             PageWish::OpenInClassic => self.open_island_page_in_classic(&page, cx),
             PageWish::Annotate => self.annotate_island_page(&page, surface.as_ref(), cx),
             _ => {}
@@ -566,6 +571,7 @@ impl GhostexGpuiApp {
             | PageWish::History
             | PageWish::ToggleMuted
             | PageWish::Duplicate
+            | PageWish::ReopenClosed
             | PageWish::OpenOutside { .. }
             | PageWish::OpenInClassic => {}
             PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::In) => surface.zoom_in(),

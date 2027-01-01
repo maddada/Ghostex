@@ -132,15 +132,14 @@ fn save_unlocked(path: &Path, bytes: &[u8]) -> io::Result<Vec<String>> {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    if let Some(before) = &before {
-        count_switch_offs(path, before, bytes, &mut problems);
-    }
+    count_switch_offs(path, &before.unwrap_or_default(), bytes, &mut problems);
     write_durably(path, bytes)?;
     Ok(problems)
 }
 
-/// Switches whose every turn-off (`true` to anything else) [`save`] counts in
-/// `<settings file>.offs`, a JSON object of counts by key.
+/// Switches whose every turn-off (`true` to anything else, or the first `false`) [`save`] counts in
+/// `<settings file>.offs`, a JSON object of counts by key. The first `false` counts too, so an "off"
+/// on a switch that was never on is still known when the settings file is lost later.
 ///
 /// CDXC:GhostexApps 2026-11-26 WHY:
 /// Fable's re-review of 970a63ba9: gxserver drops every Ghostex Apps launch token when its settings watch reads the switch off, but the watch reads at most once a second, so turning the switch off and on again between two reads left an open app's token working. Every writer of the settings file (the desktop app, and gxserver itself on a computer without it) saves through here, so a count of turn-offs kept beside the file is a generation number no read can miss: gxserver binds each token to the count it was minted under (server/src/ghostex_apps/tokens.rs).
@@ -192,12 +191,16 @@ fn count_switch_offs(
     problems: &mut Vec<String>,
 ) {
     let after = parse_object(after).unwrap_or_default();
-    let on =
-        |settings: &Map<String, Value>, key: &str| settings.get(key) == Some(&Value::Bool(true));
+    let is = |settings: &Map<String, Value>, key: &str, value: bool| {
+        settings.get(key) == Some(&Value::Bool(value))
+    };
     let turned_off: Vec<&str> = COUNTED_SWITCH_OFFS
         .iter()
         .copied()
-        .filter(|key| on(before, key) && !on(&after, key))
+        .filter(|key| {
+            let left_on = is(before, key, true) && !is(&after, key, true);
+            left_on || (is(&after, key, false) && !is(before, key, false))
+        })
         .collect();
     if turned_off.is_empty() {
         return;
@@ -433,6 +436,31 @@ mod switch_off_tests {
         assert_eq!(switch_offs(&path, key), 2);
         save(&path, br#"{"theme": "light"}"#).unwrap();
         assert_eq!(switch_offs(&path, key), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn counts_the_first_off_of_a_switch_that_was_never_on() {
+        let dir =
+            std::env::temp_dir().join(format!("ghostex-paths-first-off-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("native-sidebar-settings.json");
+        let key = "remoteScreenEnabled";
+        save(&path, br#"{"theme": "dark"}"#).unwrap();
+        assert_eq!(switch_offs(&path, key), 0);
+        save(&path, br#"{"remoteScreenEnabled": false}"#).unwrap();
+        assert_eq!(switch_offs(&path, key), 1);
+        // The same "off" saved again with something else is not another one.
+        save(&path, br#"{"remoteScreenEnabled": false, "theme": "dark"}"#).unwrap();
+        assert_eq!(switch_offs(&path, key), 1);
+        // Said while the file was damaged, or as the first thing in a new one.
+        fs::write(&path, "{").unwrap();
+        save(&path, br#"{"remoteScreenEnabled": false}"#).unwrap();
+        assert_eq!(switch_offs(&path, key), 2);
+        fs::remove_file(&path).unwrap();
+        save(&path, br#"{"remoteScreenEnabled": false}"#).unwrap();
+        assert_eq!(switch_offs(&path, key), 3);
         let _ = fs::remove_dir_all(&dir);
     }
 

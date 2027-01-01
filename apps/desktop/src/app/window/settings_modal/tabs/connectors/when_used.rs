@@ -71,11 +71,9 @@ impl ConnectorsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = text(program, "name");
-        let agents = list(program, "agents")
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" and ");
+        let agents = list(program, "agents");
+        let agents = agents.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+        let agents = crate::app::window::settings_modal::fields::and_list(&agents);
         let id = SharedString::from(format!("connectors-start-{name}"));
         let options = [
             (WHEN_USED, "When used"),
@@ -113,7 +111,7 @@ impl ConnectorsTab {
         setting_row(
             p,
             id,
-            RowSpec::new(crate::app::screenshot_mode::masked_string(name))
+            RowSpec::named(crate::app::screenshot_mode::masked_string(name))
                 .dependent()
                 .description("With every chat suits a connector that has to be ready before it is used, or that should keep something open while nobody uses it, like a browser window.")
                 .readout(agents),

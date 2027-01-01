@@ -17,6 +17,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use serde_json::{json, Map, Value};
 
 use super::records::SessionKey;
+use super::state::{asked_card_text, TurnAfterCard};
 use crate::agents::session_chat_prompt_setting;
 use crate::connectors::{
     connector_card_label_of, connector_card_labels, connector_card_outcome, ConnectorCardAnswer,
@@ -30,6 +31,7 @@ use crate::session_chat_notice::{
     SESSION_CHAT_NOTICE_EMPRYO_SIGN_IN, SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
     SESSION_CHAT_NOTICE_USAGE_LIMIT,
 };
+use crate::session_chat_send::over_approvals;
 
 /// How long an ended card stays in the coordinator's chat with its outcome, and in the dock's
 /// Recent drawer (gx-chat-core extras/recent_answers.rs `RECENT_KEPT_MS`).
@@ -104,6 +106,38 @@ pub(super) fn short_hash(text: &str) -> String {
         .collect()
 }
 
+/// [`relay_card`] as a chat draws it: an approval also says which level asked, for its reason line
+/// and "Stop asking in that chat" (stop_asking/). Reads this computer's settings. BLOCKING.
+pub fn relay_card_to_show(session: &Value) -> Option<Value> {
+    let card = relay_card(session)?;
+    // A test's sessions belong to no home folder: this would read the real one.
+    if cfg!(test) {
+        return Some(card);
+    }
+    Some(with_why(
+        &crate::paths::get_gxserver_paths(None),
+        session,
+        card,
+    ))
+}
+
+/// The `card` of `session` with that reason. BLOCKING.
+pub(super) fn with_why(
+    paths: &crate::paths::GxserverPaths,
+    session: &Value,
+    mut card: Value,
+) -> Value {
+    let why = card["prompt"].is_object().then(|| {
+        let stored = session_chat_prompt_setting(session)?;
+        let prompt = parse_stored_session_chat_prompt(&stored)?;
+        crate::stop_asking::why_of(paths, session, &prompt)
+    });
+    if let Some(why) = why.flatten() {
+        card["prompt"]["why"] = json!(why);
+    }
+    card
+}
+
 /// The card a waiting thread relays: a Connectors card, a hook approval (with the permission
 /// prompt its screen shows, when the chat read one), a permission prompt read off the screen, or
 /// a folder-trust question. `None` for anything else, which stays the coordinator's to answer.
@@ -112,7 +146,10 @@ pub(super) fn short_hash(text: &str) -> String {
 /// and going does not make it a new card; the notice's `detectedAt` otherwise, which is new for
 /// every new prompt on the screen.
 pub fn relay_card(session: &Value) -> Option<Value> {
-    let stored_text = session_chat_prompt_setting(session);
+    // A terminal asks one thing at a time, and an answer goes to that: a request its agent made at
+    // the same time waits its turn.
+    let stored_text =
+        asked_card_text(session).filter(|_| !super::state::screen_asks_another(session));
     let stored = stored_text
         .as_deref()
         .and_then(parse_stored_session_chat_prompt);
@@ -133,16 +170,21 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             .and_then(|notice| notice.get("title"))
             .and_then(Value::as_str)
             == Some(crate::session_chat_omp_blocking::OMP_TOOL_APPROVAL_TITLE);
+    // A coordinator's chat finds the card an answer is for by its key alone, and two threads can ask
+    // for the same command at the same time: without the thread, Allow on the second one's card ran
+    // the first one's.
+    let (project, session_id) = super::state::session_key(session);
+    let key_of_thread = |asks: &str| short_hash(&format!("{project}:{session_id}:{asks}"));
     let (kind, key) = match &stored {
         // Its summary is being written: nothing to answer.
         Some(_) if crate::model_switch_question::writes_summary(session) => return None,
         Some(prompt) if is_users_card(prompt) => (
             "connector",
-            short_hash(stored_text.as_deref().unwrap_or_default()),
+            key_of_thread(stored_text.as_deref().unwrap_or_default()),
         ),
         Some(SessionChatInteractivePrompt::Approval { .. }) => (
             "permission",
-            short_hash(stored_text.as_deref().unwrap_or_default()),
+            key_of_thread(stored_text.as_deref().unwrap_or_default()),
         ),
         _ => {
             let Some(shown) = notice.as_ref() else {
@@ -172,7 +214,7 @@ pub fn relay_card(session: &Value) -> Option<Value> {
                 .and_then(|notice| notice.get("detectedAt"))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            (kind, short_hash(&format!("{notice_kind}:{detected_at}")))
+            (kind, key_of_thread(&format!("{notice_kind}:{detected_at}")))
         }
     };
     let mut card = json!({ "key": key, "kind": kind });
@@ -191,10 +233,14 @@ pub fn relay_card(session: &Value) -> Option<Value> {
     // notice alone, as the thread's own card draws it.
     let screen_wait = matches!(kind, "account" | "signIn" | "dialog" | "screen");
     if kind != "trust" && !terminal_only_omp && !screen_wait {
-        if let Some(prompt) = stored_text
+        if let Some(mut prompt) = stored_text
             .as_deref()
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
         {
+            // Never the stored copy's own: `relay_card_to_show` works it out.
+            if let Some(prompt) = prompt.as_object_mut() {
+                prompt.remove("why");
+            }
             card["prompt"] = prompt;
         }
     }
@@ -231,8 +277,11 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             if !others.is_empty() {
                 card["switchTo"] = Value::Array(others);
             }
-            if kind == "account" {
-                if let Some(offer) = switch_agent_offer(provider) {
+            // Another agent would take the chat off an account that keeps it apart.
+            if kind == "account" && !crate::accounts::store::keeps_apart(current) {
+                let offer = next_model_offer(&card["notice"]["accountWait"])
+                    .or_else(|| switch_agent_offer(provider));
+                if let Some(offer) = offer {
                     card["switchAgent"] = offer;
                 }
             }
@@ -250,6 +299,12 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             && !answerable_on_screen(&card["notice"])
         {
             return None;
+        }
+    }
+    // An agent without saved accounts offers the next model of the thread's list alone.
+    if kind == "account" && card.get("switchAgent").is_none() {
+        if let Some(offer) = next_model_offer(&card["notice"]["quotaWait"]) {
+            card["switchAgent"] = offer;
         }
     }
     // An Any ACP agent's own name, so the card names it as its chat does. Optional: a client
@@ -281,9 +336,26 @@ fn switch_agent_offer(provider: crate::accounts::model::Provider) -> Option<Valu
     let (other, agent_id, label) = match provider {
         Provider::Codex => (Provider::Claude, "claude", "Claude"),
         Provider::Claude => (Provider::Codex, "codex", "Codex"),
+        Provider::Grok => return None,
     };
     (!crate::accounts::store::switchable(other).is_empty())
         .then(|| json!({ "agentId": agent_id, "label": label, "inPlace": true }))
+}
+
+/// The next model of the thread's own list, from its limit card (accounts/next_model.rs).
+fn next_model_offer(wait: &Value) -> Option<Value> {
+    let next = &wait["nextModel"];
+    Some(json!({
+        "agentId": next["agentId"].as_str()?,
+        "label": next["label"].as_str()?,
+        "inPlace": true,
+    }))
+}
+
+/// "Codex" for `codex`, as a message to a coordinator names an agent.
+fn agent_label(agent_id: &str) -> String {
+    let name = crate::sidebar_hud::default_agent_name(agent_id).unwrap_or(agent_id);
+    name.strip_suffix(" CLI").unwrap_or(name).to_string()
 }
 
 /// A thread's title as its coordinator's cards name it.
@@ -293,11 +365,7 @@ pub fn thread_title_of(session: &Value) -> String {
 
 /// What the coordinator (or lead) is told once the same thread goes on with the agent picked on its
 /// limit card.
-pub fn switched_agent_message(thread_ref: &str, thread_title: &str, agent_id: &str) -> String {
-    let label = match agent_id {
-        "codex" => "Codex",
-        _ => "Claude",
-    };
+pub fn switched_agent_message(thread_ref: &str, thread_title: &str, label: &str) -> String {
     format!(
         "The user picked \"Switch to {label}\" on the usage limit card of thread {thread_ref} (\"{thread_title}\"): its accounts were out of room. The same thread goes on with {label} now, and Ghostex told it to carry on. Its task, folder, branch and work item stay as they are, so there is nothing to do: its next report comes as usual."
     )
@@ -305,10 +373,7 @@ pub fn switched_agent_message(thread_ref: &str, thread_title: &str, agent_id: &s
 
 /// What a lead is told when the user picks Switch to <agent> on a linked worker's limit card.
 pub fn switch_agent_lead_message(worker_ref: &str, worker_title: &str, agent_id: &str) -> String {
-    let label = match agent_id {
-        "codex" => "Codex",
-        _ => "Claude",
-    };
+    let label = agent_label(agent_id);
     format!(
         "The user picked \"Switch to {label}\" on the usage limit card of worker {worker_ref} (\"{worker_title}\"): its accounts are out of room, and Ghostex stopped its wait. Carry its work on in a new {label} worker: read what it did (`ghostex read-session-chat {worker_ref}`), then `ghostex lead start {agent_id}` with its original brief, what is already done, and the folder and branch to keep working in. Close the old one with `ghostex agents close {worker_ref}` when ready."
     )
@@ -316,10 +381,7 @@ pub fn switch_agent_lead_message(worker_ref: &str, worker_title: &str, agent_id:
 
 /// What the coordinator is told when the user picks Switch to <agent> on a thread's limit card.
 pub fn switch_agent_message(thread_ref: &str, thread_title: &str, agent_id: &str) -> String {
-    let label = match agent_id {
-        "codex" => "Codex",
-        _ => "Claude",
-    };
+    let label = agent_label(agent_id);
     format!(
         "The user picked \"Switch to {label}\" on the usage limit card of thread {thread_ref} (\"{thread_title}\"): its accounts are out of room, and Ghostex stopped its wait. Carry its work on now in a new {label} thread: read what it did (`ghostex read-session-chat {thread_ref}`), then `ghostex coordinator start-thread --agent {agent_id}` with its original brief, what is already done, and the folder and branch to keep working in. Move its work item to the new thread, then close the old one with `ghostex agents close {thread_ref}`."
     )
@@ -398,14 +460,137 @@ struct ThreadRelay {
     settled: Vec<(i64, Value)>,
     /// Answers sent from the coordinator's chat, by card key.
     answered_here: HashMap<String, AnsweredHere>,
+    /// The card the thread itself last said it shows (`None`: none), and when that changed: the truth
+    /// for every list and every pass that began before.
+    shown: Option<(i64, Option<Value>)>,
+    /// Its agent's turn is over, as after a Deny.
+    turn_is_over: bool,
+    /// Its agent was seen at work since the last card ended, so an idle row is a turn that is over.
+    seen_at_work: bool,
+    /// When a pass last listed the thread.
+    listed_ms: i64,
+}
+
+/// What of a card says whose it is ([`track_approvals`] puts it there).
+const WHOSE: [&str; 7] = [
+    "serverId",
+    "computer",
+    "projectId",
+    "sessionId",
+    "title",
+    "globalRef",
+    "agent",
+];
+
+/// A thread's row, made while it waited on a card, after that card: nothing waits on the user.
+pub(super) fn goes_on(row: &mut Map<String, Value>, turn_is_over: bool) {
+    let state = if turn_is_over { "finished" } else { "working" };
+    row.insert("state".into(), json!(state));
+    row.insert("waitNeedsUser".into(), json!(false));
+    row.insert("needsApproval".into(), json!(false));
+}
+
+fn key_of(card: Option<&Value>) -> Option<&str> {
+    card.and_then(|card| card["key"].as_str())
+}
+
+impl ThreadRelay {
+    fn live_key(&self) -> Option<&str> {
+        self.live.as_ref().map(|live| live.key.as_str())
+    }
+
+    /// Ends the open card when the thread shows the card `current` instead of it, or none.
+    fn end_unless(&mut self, current: Option<&str>, now: i64) {
+        if let Some(live) = (self.live).take_if(|live| Some(live.key.as_str()) != current) {
+            let card = ended(self, &live, current.is_some(), now);
+            self.settled.push((now, card));
+            let excess = self.settled.len().saturating_sub(SETTLED_PER_THREAD);
+            self.settled.drain(..excess);
+        }
+    }
+
+    /// `card`, which says whose it is, as the thread's open one: asked now, unless it was open.
+    fn open(&mut self, key: String, mut card: Value, now: i64) -> (i64, Value) {
+        // One that only waited its turn behind another did not end.
+        (self.settled)
+            .retain(|(_, card)| card["key"] != key.as_str() || card["status"] != "movedOn");
+        (self.turn_is_over, self.seen_at_work) = (false, false);
+        let live = self.live.get_or_insert_with(|| LiveCard {
+            key,
+            card: Value::Null,
+            asked_ms: now,
+        });
+        // A computer that isn't connected now has no name to look up: the card keeps its own.
+        if card["computer"] == "" && live.card["computer"].is_string() {
+            card["computer"] = live.card["computer"].clone();
+        }
+        card["status"] = json!("open");
+        card["askedAt"] = json!(iso(live.asked_ms));
+        // Autopilot's line on the thread's card, shown on the relayed one too; older chat
+        // cores ignore the field.
+        let (_, project, session) = thread_key(&card);
+        if let Some(line) = crate::autopilot::relayed_card_line(&project, &session) {
+            card["autopilot"] = line;
+        } else if let Some(card) = card.as_object_mut() {
+            card.remove("autopilot");
+        }
+        live.card = card.clone();
+        (live.asked_ms, card)
+    }
+
+    /// The thread says that it shows the card `current` now, or none: the one it showed ends and
+    /// `current` takes its place, so a second approval is never out of the lists or unguarded
+    /// ([`thread_card_waits_on_user`]) while it waits for a pass. A card with none to replace waits
+    /// for the pass that is on its way, which knows whose coordinator lists it ([`Self::current`]).
+    /// `false` when no list has to follow.
+    fn show(&mut self, current: Option<&Value>, now: i64) -> bool {
+        let key = key_of(current);
+        let waited = matches!(&self.shown, Some((_, Some(_))));
+        if self.live_key() == key && (key.is_some() || !waited) {
+            return false;
+        }
+        self.shown = Some((now, current.cloned()));
+        let since_listed = |(at, card): &(i64, Value)| (*at > self.listed_ms).then(|| card.clone());
+        let last = match &self.live {
+            Some(live) => Some(live.card.clone()),
+            None => self.settled.last().and_then(since_listed),
+        };
+        let ends = self.live.is_some();
+        self.end_unless(key, now);
+        if let (Some(mut card), Some(key), Some(last)) = (current.cloned(), key, last) {
+            for field in WHOSE {
+                if let Some(value) = last.get(field) {
+                    card[field] = value.clone();
+                }
+            }
+            self.open(key.to_string(), card, now);
+        }
+        ends || self.live.is_some()
+    }
+
+    /// Whether the thread shows a card, also one that no list has yet.
+    fn waits(&self) -> bool {
+        self.live.is_some() || matches!(&self.shown, Some((_, Some(_))))
+    }
+
+    /// The card of a row read at `read_from` or later: the row's own, unless the thread said since
+    /// what it shows. What it said before is in the row. Its word counts for the same command too:
+    /// asked again it has the same key, and the row can hold the prompt that was answered.
+    fn current(&mut self, of_row: Option<Value>, read_from: i64) -> Option<Value> {
+        self.shown.take_if(|(at, _)| *at < read_from);
+        match &self.shown {
+            Some((_, said)) => said.clone(),
+            None => of_row,
+        }
+    }
 }
 
 /// A relayed thread: the computer it runs on (empty for this one, else its gxserver's id), its
 /// project and its session. A thread on another computer is relayed since 2026-12-05 (Q504,
 /// remote_relay.rs).
-type RelayKey = (String, String, String);
+pub(super) type RelayKey = (String, String, String);
 
-fn local_key(thread: &SessionKey) -> RelayKey {
+pub(super) fn local_key(thread: &SessionKey) -> RelayKey {
     (String::new(), thread.0.clone(), thread.1.clone())
 }
 
@@ -474,7 +659,9 @@ fn answered_here(card: &mut Value, answered: &AnsweredHere) {
 /// Follows every listed thread's card from one tick to the next and returns the coordinator's
 /// cards: the open ones first (oldest asked first), then the ones that ended in the last two
 /// hours (newest first). Takes each row's `relay` off it, so a frame carries each card once.
-pub fn track_approvals(rows: &mut [Value]) -> Value {
+/// `read_from` is when reading the rows began: what a thread said since about its card counts, not
+/// the row a slow pass read before ([`show_card`]).
+pub fn track_approvals(rows: &mut [Value], read_from: i64) -> Value {
     let now = now_ms();
     let mut relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
     let mut open = Vec::new();
@@ -516,43 +703,19 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
             identity["computer"] = object.get("computer").cloned().unwrap_or(Value::Null);
         }
         let relay = relays.entry(thread.clone()).or_default();
-        let current_key = current
-            .as_ref()
-            .and_then(|card| card["key"].as_str())
-            .map(str::to_string);
-        if let Some(live) = relay.live.take() {
-            if Some(&live.key) == current_key.as_ref() {
-                relay.live = Some(live);
-            } else {
-                let card = ended(relay, &live, current_key.is_some(), now);
-                relay.settled.push((now, card));
-                let excess = relay.settled.len().saturating_sub(SETTLED_PER_THREAD);
-                relay.settled.drain(..excess);
-            }
+        let asked = current.is_some();
+        let current = relay.current(current, read_from);
+        if asked && current.is_none() && !relay.waits() {
+            goes_on(object, relay.turn_is_over);
         }
-        if let (Some(card), Some(key)) = (current, current_key) {
-            let live = relay.live.get_or_insert_with(|| LiveCard {
-                key,
-                card: Value::Null,
-                asked_ms: now,
-            });
-            let mut card = card;
+        let current_key = key_of(current.as_ref()).map(str::to_string);
+        relay.end_unless(current_key.as_deref(), now);
+        relay.listed_ms = now;
+        if let (Some(mut card), Some(key)) = (current, current_key) {
             if let (Some(card), Some(identity)) = (card.as_object_mut(), identity.as_object()) {
                 card.extend(identity.clone());
             }
-            // A computer that isn't connected now has no name to look up: the card keeps its own.
-            if card["computer"] == "" && live.card["computer"].is_string() {
-                card["computer"] = live.card["computer"].clone();
-            }
-            card["status"] = json!("open");
-            card["askedAt"] = json!(iso(live.asked_ms));
-            // Autopilot's line on the thread's card, shown on the relayed one too; older chat
-            // cores ignore the field.
-            if let Some(line) = crate::autopilot::relayed_card_line(&thread.0, &thread.1) {
-                card["autopilot"] = line;
-            }
-            live.card = card.clone();
-            open.push((live.asked_ms, card));
+            open.push(relay.open(key, card, now));
         }
         relay.settled.retain(|(at, _)| now - at < SETTLED_KEEP_MS);
         settled.extend(relay.settled.iter().cloned());
@@ -569,6 +732,105 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
             .map(|(_, card)| card)
             .collect(),
     )
+}
+
+/// `thread` shows the card `current` now, or none, and this is known of its agent's turn. The lists
+/// built before follow it from then on ([`since`]); `false` when it is nothing to them.
+pub(super) fn show_card(thread: &RelayKey, current: Option<&Value>, turn: TurnAfterCard) -> bool {
+    let mut relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+    relays.get_mut(thread).is_some_and(|relay| {
+        let was_over = relay.turn_is_over;
+        if current.is_some() {
+            // Also one that no list has yet, which `open` does not see.
+            (relay.turn_is_over, relay.seen_at_work) = (false, false);
+        }
+        match turn {
+            TurnAfterCard::Works => (relay.turn_is_over, relay.seen_at_work) = (false, true),
+            TurnAfterCard::Over => relay.turn_is_over = true,
+            TurnAfterCard::Idle => relay.turn_is_over |= relay.seen_at_work,
+            TurnAfterCard::Unknown => {}
+        }
+        let shown = relay.show(current, now_ms());
+        // A No in the terminal is known only after its card has gone.
+        shown || (relay.turn_is_over != was_over && !relay.waits())
+    })
+}
+
+/// Whether the card of `thread` ended and no pass has read its row since: until then the lists have
+/// its state from [`show_card`].
+pub(super) fn is_ahead_of_pass(thread: &RelayKey) -> bool {
+    let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+    (relays.get(thread)).is_some_and(|relay| matches!(&relay.shown, Some((_, None))))
+}
+
+/// The thread a row or a card of a coordinator's lists is about.
+pub(super) fn thread_key(row: &Value) -> RelayKey {
+    let text = |key: &str| row[key].as_str().unwrap_or_default().to_string();
+    (text("serverId"), text("projectId"), text("sessionId"))
+}
+
+/// Whether one of these threads said something new about its card at `read_from` or later.
+pub(super) fn any_shown_since(rows: &[Value], read_from: i64) -> bool {
+    let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+    rows.iter().any(|row| {
+        let shown = (relays.get(&thread_key(row))).and_then(|relay| relay.shown.as_ref());
+        shown.is_some_and(|(at, _)| *at >= read_from)
+    })
+}
+
+/// What became of a card that was open when a list was built.
+pub(super) struct Since {
+    pub ended: Value,
+    /// The card its thread asks instead.
+    pub next: Option<Value>,
+    /// The thread waits on another card, which may not be listed yet.
+    pub waits: bool,
+    pub turn_is_over: bool,
+}
+
+/// What became of `card`, open in a list built earlier; `None` while it is still asked.
+pub(super) fn since(card: &Value) -> Option<Since> {
+    let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+    let relay = relays.get(&thread_key(card))?;
+    // The same command asked again has the same key.
+    let is_it = |live: &LiveCard| {
+        live.card["key"] == card["key"] && live.card["askedAt"] == card["askedAt"]
+    };
+    if relay.live.as_ref().is_some_and(is_it) {
+        return None;
+    }
+    let settled = (relay.settled.iter().rev())
+        .find(|(_, settled)| settled["key"] == card["key"])
+        .map(|(_, settled)| settled.clone());
+    Some(Since {
+        ended: settled.unwrap_or_else(|| {
+            // Longer ago than the ended cards that are kept.
+            let mut card = card.clone();
+            card["status"] = json!("movedOn");
+            card["settledAt"] = json!(iso(now_ms()));
+            card
+        }),
+        next: relay.live.as_ref().map(|live| live.card.clone()),
+        waits: relay.waits(),
+        turn_is_over: relay.turn_is_over,
+    })
+}
+
+/// Whether `thread`'s open card is an approval that was not answered, as far as anyone knows.
+pub(super) fn is_open_unanswered(thread: &SessionKey) -> bool {
+    let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+    let live = relays
+        .get(&local_key(thread))
+        .and_then(|relay| relay.live.as_ref());
+    live.is_some_and(|live| {
+        let (project, session) = thread;
+        let prompt = parse_stored_session_chat_prompt(&live.card["prompt"].to_string());
+        let seen_at = live.card["notice"]["detectedAt"].as_str();
+        matches!(prompt, Some(SessionChatInteractivePrompt::Approval { .. }))
+            && !prompt
+                .is_some_and(|it| over_approvals::stored_card_is_answered(project, session, &it))
+            && !seen_at.is_some_and(|it| over_approvals::prompt_is_answered(project, session, it))
+    })
 }
 
 /// The thread's open card, when its key is `key`.
@@ -643,6 +905,8 @@ pub struct RelayedAnswer {
     pub server_id: Option<String>,
     pub coordinator: SessionKey,
     pub key: String,
+    /// The card's key on the thread's own computer (remote_relay.rs `with_own_key`).
+    peer_key: String,
     pub label: String,
     coordinator_title: String,
     question: String,
@@ -668,7 +932,7 @@ impl RelayedAnswer {
         json!({
             "coordinator": { "projectId": self.coordinator.0, "sessionId": self.coordinator.1 },
             "coordinatorTitle": self.coordinator_title,
-            "key": self.key,
+            "key": self.peer_key,
             "label": self.label,
         })
     }
@@ -872,6 +1136,7 @@ pub fn begin_relayed_answer(
             thread: (relay_key.1.clone(), relay_key.2.clone()),
             server_id: (!relay_key.0.is_empty()).then(|| relay_key.0.clone()),
             coordinator,
+            peer_key: card["peerKey"].as_str().unwrap_or(&key).to_string(),
             key: key.clone(),
             label: label.clone(),
             coordinator_title: coordinator_title.clone(),
@@ -995,6 +1260,7 @@ pub fn begin_peer_relayed_answer(
             thread,
             server_id: None,
             coordinator,
+            peer_key: key.clone(),
             key,
             label,
             coordinator_title,
@@ -1062,7 +1328,11 @@ pub fn thread_card_waits_on_user(project_id: &str, session_id: &str) -> bool {
             server.is_empty()
                 && session == session_id
                 && (project_id.is_empty() || project == project_id)
-                && relay.live.is_some()
+                && (relay.waits()
+                    // What it asks after an answer is known with the next reading of its screen.
+                    || crate::session_chat_send::over_approvals::answer_is_unread(
+                        project, session,
+                    ))
         })
         || super::peer_card_waits_on_user(project_id, session_id)
 }
@@ -1108,6 +1378,7 @@ pub(crate) fn settle_answer(
     if answer.non_final {
         return;
     }
+    let mut ended_before = false;
     if let Some(relay) = relays()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -1136,9 +1407,13 @@ pub(crate) fn settle_answer(
             {
                 if let Some(answered) = relay.answered_here.remove(&answer.key) {
                     answered_here(card, &answered);
+                    ended_before = true;
                 }
             }
         }
+    }
+    if ended_before {
+        super::card_wake::publish_lists(state, &answer.relay_key());
     }
     if applied {
         record_applied(state, answer);
@@ -1146,6 +1421,26 @@ pub(crate) fn settle_answer(
 }
 
 fn record_applied(state: &crate::server::AppState, answer: &RelayedAnswer) {
+    // The coordinator's chat keeps a card for it. Without it the answer still went through.
+    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+        let (project_id, session_id) = &answer.coordinator;
+        let noted = crate::inbox_deliveries::note_approval(
+            &db,
+            (project_id, session_id),
+            &super::WorkThread {
+                server_id: answer.server_id.clone().unwrap_or_default(),
+                project_id: answer.thread.0.clone(),
+                session_id: answer.thread.1.clone(),
+            },
+            &answer.key,
+            &answer.question,
+            &answer.label,
+            now_ms(),
+        );
+        if noted.is_ok() {
+            crate::server::republish_session_chat(state, project_id, session_id);
+        }
+    }
     // A thread on another computer: that computer wrote its audit line when it applied the answer.
     if answer.server_id.is_some() {
         return;
@@ -1283,6 +1578,31 @@ mod tests {
         })
     }
 
+    #[test]
+    fn a_shown_approval_says_which_level_asked_and_never_trusts_the_stored_reason() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let mut session = session_with_prompt(&json!({
+            "kind": "approval", "tool": "Bash", "summary": "git push", "toolUseId": "t1",
+            "why": { "level": "auto", "from": "chat", "canStop": true, "counts": "now", "deletesChecked": true },
+        }));
+        session["agentId"] = json!("claude");
+        let runtime = session["runtimeSettings"].as_object_mut().unwrap();
+        runtime.insert("nonCliMode".into(), json!(true));
+        runtime.insert("acpFamily".into(), json!("claude"));
+        runtime.insert("acpApprovalLevel".into(), json!("full-access"));
+        let plain = relay_card(&session).expect("an approval relays");
+        assert!(plain["prompt"]["why"].is_null());
+        // On Skip permissions there is nothing left to switch, whatever the stored card claims.
+        let shown = with_why(&paths, &session, plain.clone());
+        assert_eq!(shown["prompt"]["why"]["from"], "earlier");
+        assert_eq!(shown["prompt"]["why"]["canStop"], false);
+        session["runtimeSettings"]["acpApprovalLevel"] = json!("ask");
+        let shown = with_why(&paths, &session, plain);
+        assert_eq!(shown["prompt"]["why"]["level"], "ask");
+        assert_eq!(shown["prompt"]["why"]["canStop"], true);
+    }
+
     fn row(session: &str, relay: Option<Value>) -> Value {
         let mut row = json!({
             "projectId": "P1",
@@ -1331,7 +1651,7 @@ mod tests {
                 Some(json!({"key": "k2", "kind": "permission"})),
             ),
         ];
-        let cards = track_approvals(&mut rows);
+        let cards = track_approvals(&mut rows, now_ms());
         assert!(
             rows[0].get("relay").is_none(),
             "the row hands its card over"
@@ -1361,7 +1681,7 @@ mod tests {
                 },
             );
         let mut rows = vec![row("G-track-1", None), row("G-track-2", None)];
-        let cards = track_approvals(&mut rows);
+        let cards = track_approvals(&mut rows, now_ms());
         let by_thread = |session: &str| {
             cards
                 .as_array()
@@ -1384,7 +1704,7 @@ mod tests {
             "G-track-4",
             Some(json!({"key": "k4", "kind": "permission"})),
         )];
-        track_approvals(&mut rows);
+        track_approvals(&mut rows, now_ms());
         let thread = ("P1".to_string(), "G-track-4".to_string());
         let agent =
             json!({"kind": "approval", "approvalSend": "1", "agentCaller": "G-coordinator"});
@@ -1414,7 +1734,7 @@ mod tests {
                 json!({"key": "k-st", "kind": "permission", "prompt": {"kind": "approval", "tool": "Bash", "summary": "mkdir exp"}}),
             ),
         )];
-        track_approvals(&mut rows);
+        track_approvals(&mut rows, now_ms());
         let coordinator = ("P1".to_string(), "G-st-coord".to_string());
         let thread = ("P1".to_string(), "G-st-thread".to_string());
         let answer = |relayed_from: Value| {
@@ -1459,11 +1779,25 @@ mod tests {
     }
 
     #[test]
+    fn two_threads_asking_for_the_same_command_have_two_keys() {
+        let prompt = json!({"kind": "approval", "tool": "Bash", "summary": "npm run build"});
+        let key = |session: &str| {
+            let card = relay_card(&json!({
+                "projectId": "P1", "sessionId": session, "agentId": "claude",
+                "runtimeSettings": {"agentActivity": {"sessionChatPrompt": prompt.to_string()}},
+            }));
+            card.expect("an approval card")["key"].clone()
+        };
+        assert_ne!(key("G-one"), key("G-two"));
+        assert_eq!(key("G-one"), key("G-one"));
+    }
+
+    #[test]
     fn a_card_replaced_by_another_moved_on() {
         let mut rows = vec![row("G-track-3", Some(json!({"key": "a", "kind": "trust"})))];
-        track_approvals(&mut rows);
+        track_approvals(&mut rows, now_ms());
         let mut rows = vec![row("G-track-3", Some(json!({"key": "b", "kind": "trust"})))];
-        let cards = track_approvals(&mut rows);
+        let cards = track_approvals(&mut rows, now_ms());
         let cards = cards.as_array().unwrap();
         assert_eq!(cards[0]["status"], "open");
         assert_eq!(cards[0]["key"], "b");

@@ -134,6 +134,10 @@ pub enum Effect {
     },
     /// Clear the composer only if it still holds exactly this text.
     ClearComposerIfUnchanged { text: String },
+    /// Replace the composer's text with `content`, only if it still holds exactly `expected`. The
+    /// host answers with the action `boxAnswersPlaced {placed, text}`: whether it did, and the text
+    /// the composer holds now (`crate::questions::box_answers`).
+    SwapComposerText { expected: String, content: String },
     /// Ask the host to open a path, a URL, or a file at a position.
     Open(OpenTarget),
     /// Put text on the clipboard.
@@ -184,6 +188,14 @@ pub struct StorageWrite {
     pub durable: bool,
 }
 
+/// A page's place in the list it was opened from, counted from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageStep {
+    pub at: u32,
+    pub of: u32,
+}
+
 /// What [`Effect::Open`] should open.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -194,6 +206,10 @@ pub enum OpenTarget {
         /// own browser.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         external: bool,
+        /// Where a Live page opened from Chat Resources stands among that list's pages: its window
+        /// shows Previous and Next page for it (`open_questions::step_page`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<PageStep>,
     },
     File {
         path: String,
@@ -263,6 +279,8 @@ request_kinds! {
     ComposerInit => "composerInit",
     /// Clear the composer only if it still holds this text.
     ComposerClearExpected => "composerClearExpected",
+    /// Replace the composer text only if it still holds the expected text, and say what it holds.
+    ComposerSwapExpected => "composerSwapExpected",
     /// Insert reference pills for the paths the host just attached.
     AttachmentReferences => "attachmentReferences",
     /// An image read finished or failed.

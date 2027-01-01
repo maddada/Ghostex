@@ -107,8 +107,14 @@ fn status(args: &[String]) -> CliResult<()> {
         println!("{HELP}");
         return Ok(());
     }
+    let explicit_computer = super::computers::explicit_computer_arg(args)?;
     let parsed = parse_args(args);
     let flags = &parsed.flags;
+    if explicit_computer.is_some() && flags.truthy("allComputers") {
+        return Err(CliError::Other(
+            "Use --computer <name> or --all-computers, not both.".to_string(),
+        ));
+    }
     let local = resolve_local_gxserver_target()?;
     let none = Flags::default();
     let projects = request_gxserver_rpc(&local, "/api/listProjects", &json!({}), &none)?;
@@ -871,7 +877,7 @@ fn when(ms: i64) -> String {
         .map(|time| {
             format!(
                 "{ago}, {}",
-                time.with_timezone(&chrono::Local).format("%b %-d %H:%M")
+                crate::clock_text::moment(&time.with_timezone(&chrono::Local), "%b %-d {time}")
             )
         })
         .unwrap_or(ago)

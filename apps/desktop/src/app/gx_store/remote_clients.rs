@@ -232,6 +232,11 @@ impl RemoteClients {
         &self.tabs
     }
 
+    /// The computers this app is or was connected to in this run.
+    pub(super) fn machine_ids(&self) -> impl Iterator<Item = &String> {
+        self.clients.keys()
+    }
+
     pub(super) fn client(&self, machine_id: &str) -> Option<&GxClient> {
         self.clients
             .get(machine_id)
@@ -326,6 +331,7 @@ impl GxStoreHost {
         // sidebar and HUD.
         let mut sidebar_changes = output.changes.clone();
         sidebar_changes.side_state.extension_panels = false;
+        sidebar_changes.side_state.installed_extensions = false;
         sidebar_changes.side_state.chat_extensions = false;
         let sidebar_changed = !sidebar_changes.is_empty();
         if sidebar_changed {
@@ -498,6 +504,14 @@ impl GhostexGpuiApp {
                 }
                 None => {
                     self.gx_store.remote.clients.remove(&machine_id);
+                    // Flush on disconnect and on disable (a disabled computer stays saved in
+                    // Settings and keeps its last-seen copy); skip only for removed computers so
+                    // we do not race with `remote_last_seen_prune.rs`.
+                    if enabled.contains_key(machine_id.as_str())
+                        || remote_machine_is_saved(&machine_id)
+                    {
+                        self.gx_store_flush_machine_last_seen(&machine_id, cx);
+                    }
                 }
             }
         }
@@ -540,6 +554,7 @@ impl GhostexGpuiApp {
             }
             self.gx_store_seed_last_seen_machine(machine_id, cx);
         }
+        let mut came = false;
         for (machine_id, (port, token)) in &connected {
             let running = self
                 .gx_store
@@ -560,6 +575,10 @@ impl GhostexGpuiApp {
                 continue;
             }
             self.start_gx_store_remote_client(machine_id, *port, token, cx);
+            came = true;
+        }
+        if came {
+            self.finish_coordinator_moves(cx);
         }
 
         let tabs = self.remote_machine_tabs(&ordered);
@@ -683,6 +702,7 @@ impl GhostexGpuiApp {
             self.gx_store.diagnostics.remote_last_seen_failed("parse");
             return;
         };
+        self.gx_store_note_seeded_last_seen(machine_id, &raw);
         let machine = MachineId::Remote(machine_id.to_string());
         let bytes = raw.len();
         let output = self
@@ -1330,6 +1350,22 @@ pub(crate) fn enabled_remote_machines() -> (Vec<(String, String)>, u64) {
         })
         .unwrap_or_default();
     (machines, settings.revision())
+}
+
+/// Whether `machine_id` is still listed in `settings.remoteMachines`, including disabled entries
+/// (which keep their last-seen copy in `remote_last_seen_prune.rs`).
+fn remote_machine_is_saved(machine_id: &str) -> bool {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    settings
+        .object()
+        .get("remoteMachines")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|machines| {
+            machines
+                .iter()
+                .filter_map(gpui_remote_machine_id_from_value)
+                .any(|id| id == machine_id)
+        })
 }
 
 /// Two computers that go by the same name are told apart wherever their tabs' names show (Clone

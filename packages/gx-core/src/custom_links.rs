@@ -308,7 +308,6 @@ pub fn custom_link_row_menu(row_menu: &Value) -> Option<Value> {
     rows.push(
         MenuItem::row("Remove", "trash", command("remove", Some(id)))
             .with_danger()
-            .with_confirm()
             .to_json(),
     );
     Some(Value::Array(rows))

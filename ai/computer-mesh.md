@@ -50,10 +50,13 @@ The user's decision (2026-12-25): "The phone asks, a computer approves". `/api/m
 
 ## Agent access
 
-One switch per computer. Agents pass between two computers only while both are on, and every older veto still counts: Saved computers, server links, an approved pair that is off, a damaged settings or mesh file. Off covers older links to that computer too, in both directions, and stays when one of the two leaves the mesh. A switch nobody touched leaves older links as they were.
+One switch per computer. Agents pass between two computers only while both are on, and every older veto still counts: the saved entry, server links, an approved pair that is off, a damaged settings or mesh file. Off covers older links to that computer too, in both directions, and stays when one of the two leaves the mesh. A switch nobody touched leaves older links as they were.
+
+A saved computer that is switched off speaks for its own computer only (the user's decision, 2026-12-29). When no server id is recorded for it, `connected_computers/saved_computers.rs` compares what is saved, without connecting: address (also through the SSH config), name, and the Easy Connect key when a server link or another entry here has it. The doors below have keys of their own, so they never match an entry. No match, no veto; a damaged entry is still a veto for all. Mesh and older pairs ask with the same names and addresses (`mesh::known`). Settings › Devices names the entry that blocks (`blockedBy`).
 
 - An off counts until an on that names it by its id, so an on signed without knowing about it can't undo it. The id hangs on a random number, so nobody can name an off before it was made.
 - A computer that turned itself off can only be turned on there.
+- An app outside Ghostex that the user lets use another computer comes over `/api/outsideAppCall` (`server/src/outside_apps/elsewhere.rs` and `visits.rs`). Only gxserver itself sends that call (`connected_computers/own_call.rs`); the relay refuses it for agents. Agent access off ends it like everything else.
 - `NEW_MEMBER_ACCESS_ON` in `mesh.rs` is what a new computer starts with (on; the dialog that connects it from the list shows the switch). Connecting a computer shows no switch, so one that was removed or shut off before comes back with it off.
 
 The calls that may cross an approved or mesh link are a short list (`pairs::allowed`): listing (`readPresentationSnapshot` is what `ghostex sessions --computer` reads), reading, messaging and starting chats. Terminals, stopping a chat and answering its prompts are not on it, and the relay answers those with `notOverMesh`. Adding one is a security change. The session list goes out without the user's notes on chats and without a token in a git address (`link_reply.rs`).

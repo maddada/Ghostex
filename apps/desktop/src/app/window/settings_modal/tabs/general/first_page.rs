@@ -36,6 +36,7 @@ pub(super) fn sections(
     if g.search.subsection_visible(SECTION) {
         let mut rows = Vec::new();
         rows.extend(language_row(page, g, window, cx));
+        rows.extend(time_format_row(g, cx));
         rows.extend(agents_in_terminal_row(page, g, cx));
         blocks.extend(
             settings_section(&g.p, "", None, None, rows)
@@ -178,6 +179,33 @@ fn language_row(
         cx,
     );
     Some(with_row_card(row, card))
+}
+
+/// The Time format row: each choice is the same time written that way (CDXC:TimeFormat 2026-12-31 in
+/// packages/i18n/src/clock.rs).
+fn time_format_row(g: &GeneralCx, cx: &mut Context<GeneralTab>) -> Option<AnyElement> {
+    const KEY: &str = ghostex_i18n::clock::SETTING_KEY;
+    if !g.visible(SECTION, KEY) {
+        return None;
+    }
+    let options = settings_catalog().options(module::SETTINGS, "TIME_FORMAT_OPTIONS");
+    let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+    Some(segmented_field(
+        &g.p,
+        KEY,
+        g.spec(
+            KEY,
+            "Time format",
+            "How Ghostex and your agents write the time of day, on all your computers and your phone.",
+        )
+        .icon("titlebar/clock.svg"),
+        Some(reset_key::<GeneralTab>(KEY)),
+        &options,
+        Some(g.values.choice(KEY, &allowed).as_str()),
+        None,
+        |page: &mut GeneralTab, next, _window, cx| super::save(page, KEY, json!(next), cx),
+        cx,
+    ))
 }
 
 /// The Language row's file status (gx_store/language_files.rs): the row's hint while the file

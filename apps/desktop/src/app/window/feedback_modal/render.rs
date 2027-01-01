@@ -1,5 +1,6 @@
-use super::images::FEEDBACK_MAX_IMAGES;
-use super::state::{FeedbackStep, GpuiFeedbackModalWindow, github_username};
+use super::images::{FEEDBACK_MAX_IMAGES, TakesImages as _};
+use super::state::{FeedbackStep, GpuiFeedbackModalWindow};
+use super::username::github_username;
 use crate::app::window::native_modal_kit::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -10,7 +11,7 @@ use gpui_component::v_flex;
 use std::rc::Rc;
 
 impl GpuiFeedbackModalWindow {
-    fn render_compose(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_compose(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette;
         let paste: ModalPasteHandler = Rc::new(Self::paste_handler(cx.entity().downgrade()));
         let paste_chord = crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+v");
@@ -29,7 +30,9 @@ impl GpuiFeedbackModalWindow {
         let message = v_flex()
             .w_full()
             .flex_1()
-            .min_h_0()
+            // In a window too low for the page, the page scrolls instead of squeezing this flat. The
+            // normal window leaves it a little more, also with the agent switched off.
+            .min_h(px(130.0))
             .gap(px(8.0))
             .child(modal_section_title(&p, "Feedback"))
             .child(modal_text_area_with_paste(
@@ -43,7 +46,12 @@ impl GpuiFeedbackModalWindow {
             ))
             .children(self.render_images(cx))
             .child(modal_hint(&p, paste_hint))
-            .children(self.image_error.clone().map(|error| modal_error(&p, error)))
+            .children(
+                self.attached
+                    .error
+                    .clone()
+                    .map(|error| modal_error(&p, error)),
+            )
             .into_any_element();
         let github = v_flex()
             .w_full()
@@ -88,6 +96,8 @@ impl GpuiFeedbackModalWindow {
             .to_string(),
         };
         let agent = modal_panel(&p)
+            // It clips what is in it, so it would give way before the page scrolls.
+            .flex_shrink_0()
             .child(
                 modal_panel_row(
                     &p,
@@ -121,6 +131,7 @@ impl GpuiFeedbackModalWindow {
              posted publicly on the Ghostex GitHub."
         };
         let mut content = vec![modal_header(&p, "Send Bug / Feedback", Some(subtitle))];
+        content.extend(self.render_kept_reports(window, cx));
         content.extend(self.render_newer_version(cx));
         content.extend([github, message, agent]);
         content
@@ -201,7 +212,7 @@ impl GpuiFeedbackModalWindow {
 
     fn render_review(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette;
-        let screenshots = match self.images.len() {
+        let screenshots = match self.attached.images.len() {
             0 => String::new(),
             1 => "1 screenshot and ".to_string(),
             count => format!("{count} screenshots and "),
@@ -252,7 +263,7 @@ impl GpuiFeedbackModalWindow {
 
     /// The way to report while gxserver does not answer (CDXC:Feedback 2026-10-22 DECISION in
     /// offline_issue.rs), shown under the error it answers.
-    fn render_offline_offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_offline_offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette;
         if let Some(notice) = self.offline_notice.clone() {
             return Some(modal_hint(&p, notice).into_any_element());
@@ -367,6 +378,28 @@ impl GpuiFeedbackModalWindow {
                     cx,
                 ),
             ],
+            FeedbackStep::Waiting { .. } => vec![
+                modal_action_button(
+                    &p,
+                    "feedback-cancel-sending",
+                    "Cancel Sending",
+                    None,
+                    ModalButtonTone::Neutral,
+                    self.busy,
+                    |this, window, cx| this.cancel_sending(window, cx),
+                    cx,
+                ),
+                modal_action_button(
+                    &p,
+                    "feedback-waiting-done",
+                    "Done",
+                    None,
+                    ModalButtonTone::Primary,
+                    false,
+                    |this, window, cx| this.close(window, cx),
+                    cx,
+                ),
+            ],
             FeedbackStep::Sent { .. } => vec![
                 modal_action_button(
                     &p,
@@ -400,14 +433,12 @@ impl Render for GpuiFeedbackModalWindow {
         let content = match &self.step {
             FeedbackStep::Compose => {
                 let mut content = self.render_compose(window, cx);
-                if let Some(error) = self.error.clone() {
-                    content.push(modal_error(&p, error));
-                }
-                content.extend(self.render_offline_offer(cx));
+                content.extend(self.render_trouble(window, cx));
                 content
             }
             FeedbackStep::Review => self.render_review(window, cx),
             FeedbackStep::Sent { number, url } => self.render_sent(*number, url),
+            FeedbackStep::Waiting { message, .. } => self.render_waiting(message),
         };
         let footer = self.render_footer(cx);
         let menu = self.render_agent_menu(window, cx);

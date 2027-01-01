@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 
-use super::args::{parse_args, Flags, ParsedArgs};
+use super::args::{parse_args, FlagValue, Flags, ParsedArgs};
 use super::output::print_json;
 use super::rpc::{call_gxserver_rpc, CliError, CliResult};
 use crate::agent_controls::AGENT_CONTROLS_ENDPOINT;
@@ -22,8 +22,64 @@ fn ask(body: Value, flags: &Flags) -> CliResult<Value> {
     call_gxserver_rpc(AGENT_CONTROLS_ENDPOINT, &body, flags)
 }
 
+const DRY_RUN_UNSUPPORTED: &str =
+    "--dry-run isn't available for this command; nothing was changed.";
+
+/// Pulls `--dry-run` out before `parse_args` so `--dry-run <project>` does not swallow `<project>`
+/// as the flag's value. Stops at `--`.
+fn take_dry_run(args: &[String]) -> (bool, Vec<String>) {
+    let mut dry_run = false;
+    let mut kept = Vec::with_capacity(args.len());
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--" {
+            kept.push(arg.clone());
+            kept.extend(iter.cloned());
+            break;
+        }
+        if arg == "--dry-run" {
+            dry_run = true;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--dry-run=") {
+            dry_run = !matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "false" | "0" | "no"
+            );
+            continue;
+        }
+        kept.push(arg.clone());
+    }
+    (dry_run, kept)
+}
+
+fn flag_is_dry_run(flags: &Flags) -> bool {
+    match flags.get("dryRun") {
+        None => false,
+        Some(FlagValue::Bool(value)) => *value,
+        Some(FlagValue::Text(value)) => !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "false" | "0" | "no"
+        ),
+    }
+}
+
+fn refuse_dry_run(dry_run: bool) -> CliResult<()> {
+    if dry_run {
+        return Err(CliError::Other(DRY_RUN_UNSUPPORTED.to_string()));
+    }
+    Ok(())
+}
+
+fn parse_without_dry_run(args: &[String]) -> CliResult<ParsedArgs> {
+    let (dry_run, rest) = take_dry_run(args);
+    refuse_dry_run(dry_run)?;
+    Ok(parse_args(&rest))
+}
+
 /// Makes one change and says what it did.
 fn change(mut body: Value, flags: &Flags) -> CliResult<()> {
+    refuse_dry_run(flag_is_dry_run(flags))?;
     body["op"] = json!("change");
     let answer = ask(body, flags)?;
     if flags.truthy("json") {
@@ -68,7 +124,7 @@ fn when(ms: &Value) -> String {
     use chrono::{Local, TimeZone};
     ms.as_i64()
         .and_then(|ms| Local.timestamp_millis_opt(ms).single())
-        .map(|time| time.format("%-d %b %H:%M").to_string())
+        .map(|time| crate::clock_text::moment(&time, "%-d %b {time}"))
         .unwrap_or_default()
 }
 
@@ -89,7 +145,7 @@ fn day_flag(flags: &Flags, key: &str) -> CliResult<Option<i64>> {
 
 /// `changes [--since <day>] [--json]` and `changes undo <number>`.
 pub(super) fn changes(args: &[String]) -> CliResult<()> {
-    let ParsedArgs { flags, rest, .. } = parse_args(args);
+    let ParsedArgs { flags, rest, .. } = parse_without_dry_run(args)?;
     match rest.first().map(String::as_str) {
         None | Some("list") => {
             let since = day_flag(&flags, "since")?.unwrap_or(0);
@@ -146,7 +202,7 @@ pub(super) fn changes(args: &[String]) -> CliResult<()> {
 
 /// `features [--json]` and `features on|off <name>`.
 pub(super) fn features(args: &[String]) -> CliResult<()> {
-    let ParsedArgs { flags, rest, .. } = parse_args(args);
+    let ParsedArgs { flags, rest, .. } = parse_without_dry_run(args)?;
     match rest.first().map(String::as_str) {
         None | Some("list") => {
             let answer = ask(json!({ "op": "features" }), &flags)?;
@@ -184,7 +240,7 @@ pub(super) fn features(args: &[String]) -> CliResult<()> {
 
 /// `notifications clear [--before <day>]`.
 pub(super) fn notifications(args: &[String]) -> CliResult<()> {
-    let ParsedArgs { flags, rest, .. } = parse_args(args);
+    let ParsedArgs { flags, rest, .. } = parse_without_dry_run(args)?;
     if rest.first().map(String::as_str) != Some("clear") {
         return Err(usage(&format!(
             "ghostex notifications clear [--before <day>]. A day is {DAY_WORDS}; without one, everything finished until now is cleared"
@@ -206,7 +262,7 @@ pub(super) fn notifications(args: &[String]) -> CliResult<()> {
 /// `open-page <page>`: shows the user an Open button for a page of the app.
 pub(super) fn open_page(args: &[String]) -> CliResult<()> {
     use ghostex_gx_core::{app_page_ready, APP_PAGES};
-    let parsed = parse_args(args);
+    let parsed = parse_without_dry_run(args)?;
     let wanted = parsed.rest.join("-").to_lowercase();
     let Some((page, title)) = APP_PAGES
         .iter()
@@ -255,7 +311,7 @@ pub(super) fn open_page(args: &[String]) -> CliResult<()> {
 /// `spaces`, `spaces create|rename|delete` and `spaces add|remove`.
 pub(super) fn spaces(args: &[String]) -> CliResult<()> {
     const USAGE: &str = "ghostex spaces [--json] | create <name> | rename <name> <new name> | delete <name> | add <project> --space <name> | remove <project> --space <name>";
-    let ParsedArgs { flags, rest, .. } = parse_args(args);
+    let ParsedArgs { flags, rest, .. } = parse_without_dry_run(args)?;
     let word = |index: usize| {
         rest.get(index)
             .filter(|word| !word.trim().is_empty())
@@ -337,7 +393,7 @@ fn newest_phone_app(os: &str) -> Option<String> {
 
 /// `phones [--json]`: the phone app versions heard since Ghostex started here.
 pub(super) fn phones(args: &[String]) -> CliResult<()> {
-    let flags = parse_args(args).flags;
+    let flags = parse_without_dry_run(args)?.flags;
     let mut answer = ask(json!({ "op": "phones" }), &flags)?;
     for phone in answer["phones"].as_array_mut().into_iter().flatten() {
         if let Some(newest) = newest_phone_app(text(phone, "os")) {
@@ -380,7 +436,7 @@ pub(super) fn phones(args: &[String]) -> CliResult<()> {
 
 /// `computers wake|reconnect <name>`, `computers rename <name>` and `computers icon [<icon>]`.
 pub(super) fn computers(verb: &str, args: &[String]) -> CliResult<()> {
-    let ParsedArgs { flags, rest, .. } = parse_args(args);
+    let ParsedArgs { flags, rest, .. } = parse_without_dry_run(args)?;
     let name = rest.join(" ");
     match verb {
         "wake" | "reconnect" => {
@@ -426,8 +482,8 @@ pub(super) fn computers(verb: &str, args: &[String]) -> CliResult<()> {
     }
 }
 
-/// A project's id by its id or its name, closed ones included.
-fn project_id(name: &str, flags: &Flags) -> CliResult<String> {
+/// A project by its id or its name, closed ones included.
+fn find_project(name: &str, flags: &Flags) -> CliResult<Value> {
     let name = name.trim();
     let answer = call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags)?;
     let projects = answer["projects"].as_array().cloned().unwrap_or_default();
@@ -435,7 +491,7 @@ fn project_id(name: &str, flags: &Flags) -> CliResult<String> {
         .iter()
         .find(|project| text(project, "projectId") == name)
     {
-        return Ok(text(found, "projectId").to_string());
+        return Ok(found.clone());
     }
     let named: Vec<&Value> = projects
         .iter()
@@ -443,7 +499,7 @@ fn project_id(name: &str, flags: &Flags) -> CliResult<String> {
         .filter(|project| text(project, "name").eq_ignore_ascii_case(name))
         .collect();
     match named.as_slice() {
-        [one] => Ok(text(one, "projectId").to_string()),
+        [one] => Ok((*one).clone()),
         [] => Err(CliError::Other(format!(
             "No project is called \"{name}\". `ghostex projects --all` lists them."
         ))),
@@ -462,9 +518,48 @@ fn project_id(name: &str, flags: &Flags) -> CliResult<String> {
     }
 }
 
-/// `projects close <project>|--unused-for <days> [--dry-run]` and `projects reopen <project>`.
+/// A project's id by its id or its name, closed ones included.
+fn project_id(name: &str, flags: &Flags) -> CliResult<String> {
+    Ok(text(&find_project(name, flags)?, "projectId").to_string())
+}
+
+fn project_closed(project: &Value) -> bool {
+    let flag = &project["isRecentProject"];
+    flag.as_bool() == Some(true) || flag.as_i64() == Some(1)
+}
+
+fn project_dry_run_outcome(project: &Value, on: bool) -> (Value, String) {
+    let id = text(project, "projectId");
+    let name = match text(project, "name") {
+        "" => id,
+        name => name,
+    };
+    let is_closed = project_closed(project);
+    let would_change = if on { is_closed } else { !is_closed };
+    let projects = if would_change {
+        vec![json!({ "projectId": id, "name": name })]
+    } else {
+        Vec::new()
+    };
+    let payload = json!({
+        "dryRun": true,
+        "changed": would_change,
+        "projects": projects,
+    });
+    let line = if !would_change {
+        "Nothing would change: it is already that way.".to_string()
+    } else if on {
+        format!("Would put {name} back in the sidebar.")
+    } else {
+        format!("Would close {name}.")
+    };
+    (payload, line)
+}
+
+/// `projects close <project>|--unused-for <days> [--dry-run]` and `projects reopen <project> [--dry-run]`.
 pub(super) fn projects(verb: &str, args: &[String]) -> CliResult<()> {
-    let ParsedArgs { flags, rest, .. } = parse_args(args);
+    let (dry_run, cleaned) = take_dry_run(args);
+    let ParsedArgs { flags, rest, .. } = parse_args(&cleaned);
     let on = verb == "reopen";
     if let Some(before) = day_flag(&flags, "unusedFor")?.filter(|_| !on && rest.is_empty()) {
         let answer = ask(
@@ -472,7 +567,6 @@ pub(super) fn projects(verb: &str, args: &[String]) -> CliResult<()> {
             &flags,
         )?;
         let rows = answer["projects"].as_array().cloned().unwrap_or_default();
-        let dry_run = flags.truthy("dryRun");
         if flags.truthy("json") {
             let mut closed = Vec::new();
             for mut row in rows {
@@ -513,12 +607,22 @@ pub(super) fn projects(verb: &str, args: &[String]) -> CliResult<()> {
     }
     if rest.is_empty() {
         return Err(usage(if on {
-            "ghostex projects reopen <project>"
+            "ghostex projects reopen <project> [--dry-run]"
         } else {
-            "ghostex projects close <project> | --unused-for <30d|4w> [--dry-run]"
+            "ghostex projects close <project> [--dry-run] | --unused-for <30d|4w> [--dry-run]"
         }));
     }
-    let id = project_id(&rest.join(" "), &flags)?;
+    let project = find_project(&rest.join(" "), &flags)?;
+    if dry_run {
+        let (payload, line) = project_dry_run_outcome(&project, on);
+        if flags.truthy("json") {
+            print_json(&payload);
+        } else {
+            println!("{line}");
+        }
+        return Ok(());
+    }
+    let id = text(&project, "projectId").to_string();
     change(
         json!({ "control": "projectOpen", "projectId": id, "on": on }),
         &flags,
@@ -527,7 +631,7 @@ pub(super) fn projects(verb: &str, args: &[String]) -> CliResult<()> {
 
 /// `agents default <agent> …` and `agents show|hide <agent>`.
 pub(super) fn agents(verb: &str, args: &[String]) -> CliResult<()> {
-    let ParsedArgs { flags, rest, .. } = parse_args(args);
+    let ParsedArgs { flags, rest, .. } = parse_without_dry_run(args)?;
     let name = rest.join(" ");
     if name.is_empty() {
         return Err(usage(if verb == "default" {
@@ -552,14 +656,42 @@ pub(super) fn agents(verb: &str, args: &[String]) -> CliResult<()> {
     change(body, &flags)
 }
 
-/// `coordinator setup threads <large|focused|simple> …` and `setup low-usage <switch|ask|wait>`.
+/// `coordinator setup case <number|default> --models "…"`: the models of one case of `row`'s Control
+/// panel.
+pub(super) fn case_setup(row: &Value, parsed: &ParsedArgs, flags: &Flags) -> CliResult<()> {
+    refuse_dry_run(flag_is_dry_run(&parsed.flags))?;
+    let case = parsed.rest.first().map(String::as_str).unwrap_or_default();
+    let models = parsed.flags.string_value("models").unwrap_or_default();
+    if case.is_empty() || models.trim().is_empty() {
+        return Err(usage("ghostex coordinator setup case <number|default> --models \"<agent> <model> <effort>, <agent> <model> <effort>\""));
+    }
+    change(
+        json!({
+            "control": "caseModels",
+            "case": case,
+            "models": models,
+            "projectId": row["projectId"],
+            "sessionId": row["sessionId"],
+        }),
+        flags,
+    )
+}
+
+/// `coordinator setup threads <large|focused|simple> …`, `setup carry-on <on|off>` and `setup
+/// low-usage <switch|ask|wait>`.
 pub(super) fn thread_setup(verb: &str, parsed: &ParsedArgs) -> CliResult<()> {
+    refuse_dry_run(flag_is_dry_run(&parsed.flags))?;
     let first = parsed.rest.first().map(String::as_str).unwrap_or_default();
     let mut body = if verb == "threads" {
         if !matches!(first, "large" | "focused" | "simple") {
-            return Err(usage("ghostex coordinator setup threads <large|focused|simple> [--agent <agent>] [--model <model>] [--effort <effort>]"));
+            return Err(usage("ghostex coordinator setup threads <large|focused|simple> [--agent <agent>] [--model <model>] [--effort <effort>], or --models \"<agent> <model> <effort>, <agent> <model> <effort>\" for a list"));
         }
         json!({ "control": "threadModel", "work": first })
+    } else if verb == "carry-on" {
+        if !matches!(first, "on" | "off") {
+            return Err(usage("ghostex coordinator setup carry-on <on|off>"));
+        }
+        json!({ "control": "carryOn", "on": first == "on" })
     } else {
         if !matches!(first, "switch" | "ask" | "wait") {
             return Err(usage(
@@ -568,7 +700,7 @@ pub(super) fn thread_setup(verb: &str, parsed: &ParsedArgs) -> CliResult<()> {
         }
         json!({ "control": "lowUsage", "choice": first })
     };
-    for key in ["agent", "model", "effort"] {
+    for key in ["agent", "model", "effort", "models"] {
         if let Some(value) = parsed.flags.string_value(key) {
             body[key] = json!(value);
         }
@@ -578,7 +710,117 @@ pub(super) fn thread_setup(verb: &str, parsed: &ParsedArgs) -> CliResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{day_start_ms, version};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+
+    use serde_json::{json, Value};
+
+    use super::{
+        agents, change, changes, computers, day_start_ms, features, notifications, open_page,
+        phones, project_dry_run_outcome, projects, spaces, take_dry_run, thread_setup, version,
+        DRY_RUN_UNSUPPORTED,
+    };
+    use crate::ghostex_cli::args::{parse_args, Flags};
+
+    fn strings(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_string()).collect()
+    }
+
+    fn read_http_request(stream: &mut TcpStream) -> (String, Value) {
+        let mut reader = BufReader::new(stream);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+            return (String::new(), Value::Null);
+        }
+        let path = request_line
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or("")
+            .to_string();
+        let mut content_length: usize = 0;
+        loop {
+            let mut line = String::new();
+            let read = reader.read_line(&mut line).unwrap_or(0);
+            if read == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                if name.trim().eq_ignore_ascii_case("content-length") {
+                    content_length = value.trim().parse().unwrap_or(0);
+                }
+            }
+        }
+        let body = if content_length > 0 {
+            let mut body_bytes = vec![0u8; content_length];
+            let _ = reader.read_exact(&mut body_bytes);
+            serde_json::from_slice::<Value>(&body_bytes).unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        (path, body)
+    }
+
+    struct MockRpcServer {
+        url: String,
+        requests: Arc<Mutex<Vec<(String, Value)>>>,
+        handle: Option<thread::JoinHandle<()>>,
+    }
+
+    impl MockRpcServer {
+        fn start(list_projects: Value) -> Self {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind mock rpc");
+            let addr = listener.local_addr().expect("local addr");
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let recorded = Arc::clone(&requests);
+            let handle = thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let (path, body) = read_http_request(&mut stream);
+                    if path == "/__stop" {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+                        break;
+                    }
+                    recorded.lock().expect("lock").push((path.clone(), body));
+                    let response = if path == "/api/listProjects" {
+                        list_projects.clone()
+                    } else {
+                        json!({ "ok": true })
+                    };
+                    let bytes = serde_json::to_vec(&response).expect("json");
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bytes.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(&bytes);
+                }
+            });
+            Self {
+                url: format!("http://{addr}"),
+                requests,
+                handle: Some(handle),
+            }
+        }
+
+        fn recorded(&self) -> Vec<(String, Value)> {
+            self.requests.lock().expect("lock").clone()
+        }
+    }
+
+    impl Drop for MockRpcServer {
+        fn drop(&mut self) {
+            if let Ok(mut stream) =
+                std::net::TcpStream::connect(self.url.trim_start_matches("http://"))
+            {
+                let _ = stream.write_all(b"GET /__stop HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            }
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
 
     #[test]
     fn a_newer_phone_app_counts_as_newer() {
@@ -595,5 +837,229 @@ mod tests {
         assert!(day_start_ms("2026-12-01").is_some());
         assert_eq!(day_start_ms("soon"), None);
         assert_eq!(day_start_ms("99999999999999d"), None);
+    }
+
+    #[test]
+    fn take_dry_run_keeps_positional_argument_and_respects_double_dash() {
+        assert_eq!(
+            take_dry_run(&strings(&["--dry-run", "P1"])),
+            (true, strings(&["P1"]))
+        );
+        assert_eq!(
+            take_dry_run(&strings(&["P1", "--dry-run"])),
+            (true, strings(&["P1"]))
+        );
+        assert_eq!(
+            take_dry_run(&strings(&["--dry-run=false", "P1"])),
+            (false, strings(&["P1"]))
+        );
+        assert_eq!(
+            take_dry_run(&strings(&["--dry-run=", "P1"])),
+            (true, strings(&["P1"]))
+        );
+        assert_eq!(
+            take_dry_run(&strings(&["--", "--dry-run"])),
+            (false, strings(&["--", "--dry-run"]))
+        );
+    }
+
+    #[test]
+    fn project_dry_run_outcome_covers_open_and_closed_states() {
+        let open = json!({ "projectId": "P1", "name": "Alpha", "isRecentProject": false });
+        let closed = json!({ "projectId": "P2", "name": "Beta", "isRecentProject": true });
+
+        let (payload, line) = project_dry_run_outcome(&open, false);
+        assert_eq!(line, "Would close Alpha.");
+        assert_eq!(
+            payload,
+            json!({
+                "dryRun": true,
+                "changed": true,
+                "projects": [{ "projectId": "P1", "name": "Alpha" }]
+            })
+        );
+
+        let (payload, line) = project_dry_run_outcome(&closed, false);
+        assert_eq!(line, "Nothing would change: it is already that way.");
+        assert_eq!(
+            payload,
+            json!({ "dryRun": true, "changed": false, "projects": [] })
+        );
+
+        let (payload, line) = project_dry_run_outcome(&closed, true);
+        assert_eq!(line, "Would put Beta back in the sidebar.");
+        assert_eq!(
+            payload,
+            json!({
+                "dryRun": true,
+                "changed": true,
+                "projects": [{ "projectId": "P2", "name": "Beta" }]
+            })
+        );
+
+        let (payload, line) = project_dry_run_outcome(&open, true);
+        assert_eq!(line, "Nothing would change: it is already that way.");
+        assert_eq!(
+            payload,
+            json!({ "dryRun": true, "changed": false, "projects": [] })
+        );
+    }
+
+    #[test]
+    fn projects_dry_run_never_sends_change_and_unknown_project_still_errors() {
+        let server = MockRpcServer::start(json!({
+            "ok": true,
+            "result": {
+                "projects": [
+                    { "projectId": "P1", "name": "Alpha", "path": "/tmp/alpha", "isRecentProject": false },
+                    { "projectId": "P2", "name": "Beta", "path": "/tmp/beta", "isRecentProject": true },
+                ]
+            }
+        }));
+        let url = server.url.as_str();
+
+        projects(
+            "close",
+            &strings(&["P1", "--dry-run", "--server", url, "--token", "t"]),
+        )
+        .expect("close open dry-run");
+        projects(
+            "close",
+            &strings(&[
+                "--dry-run",
+                "Alpha",
+                "--json",
+                "--server",
+                url,
+                "--token",
+                "t",
+            ]),
+        )
+        .expect("close dry-run before name");
+        projects(
+            "reopen",
+            &strings(&["P2", "--dry-run", "--server", url, "--token", "t"]),
+        )
+        .expect("reopen closed dry-run");
+        projects(
+            "reopen",
+            &strings(&["--dry-run", "P1", "--server", url, "--token", "t"]),
+        )
+        .expect("reopen already-open dry-run");
+
+        let err = projects(
+            "close",
+            &strings(&["Missing", "--dry-run", "--server", url, "--token", "t"]),
+        )
+        .expect_err("unknown project should error");
+        assert!(err.to_string().contains("No project is called"));
+
+        let recorded = server.recorded();
+        assert_eq!(recorded.len(), 5);
+        assert!(recorded.iter().all(|(path, _)| path == "/api/listProjects"));
+    }
+
+    #[test]
+    fn other_agent_control_commands_refuse_dry_run_without_sending_requests() {
+        let server = MockRpcServer::start(json!({ "ok": true, "result": { "projects": [] } }));
+        let url = server.url.as_str();
+
+        let results = [
+            changes(&strings(&[
+                "undo",
+                "1",
+                "--dry-run",
+                "--server",
+                url,
+                "--token",
+                "t",
+            ])),
+            features(&strings(&[
+                "off",
+                "Actions",
+                "--dry-run",
+                "--server",
+                url,
+                "--token",
+                "t",
+            ])),
+            notifications(&strings(&[
+                "clear",
+                "--dry-run",
+                "--server",
+                url,
+                "--token",
+                "t",
+            ])),
+            open_page(&strings(&[
+                "usage",
+                "--dry-run",
+                "--server",
+                url,
+                "--token",
+                "t",
+            ])),
+            spaces(&strings(&[
+                "create",
+                "Work",
+                "--dry-run",
+                "--server",
+                url,
+                "--token",
+                "t",
+            ])),
+            phones(&strings(&["--dry-run", "--server", url, "--token", "t"])),
+            computers(
+                "rename",
+                &strings(&["Studio", "--dry-run", "--server", url, "--token", "t"]),
+            ),
+            computers(
+                "wake",
+                &strings(&["Studio", "--dry-run", "--server", url, "--token", "t"]),
+            ),
+            agents(
+                "hide",
+                &strings(&["codex", "--dry-run", "--server", url, "--token", "t"]),
+            ),
+            thread_setup(
+                "threads",
+                &parse_args(&strings(&[
+                    "simple",
+                    "--dry-run",
+                    "--server",
+                    url,
+                    "--token",
+                    "t",
+                ])),
+            ),
+            thread_setup(
+                "low-usage",
+                &parse_args(&strings(&[
+                    "--dry-run",
+                    "wait",
+                    "--server",
+                    url,
+                    "--token",
+                    "t",
+                ])),
+            ),
+        ];
+
+        for result in results {
+            let err = result.expect_err("command should refuse --dry-run");
+            assert_eq!(err.to_string(), DRY_RUN_UNSUPPORTED);
+        }
+
+        let mut flags = Flags::default();
+        flags.insert_bool("dryRun", true);
+        let err = change(json!({ "control": "computerName", "name": "X" }), &flags)
+            .expect_err("change() should refuse dryRun flag");
+        assert_eq!(err.to_string(), DRY_RUN_UNSUPPORTED);
+
+        assert!(
+            server.recorded().is_empty(),
+            "no RPC should be sent when --dry-run is refused: {:?}",
+            server.recorded()
+        );
     }
 }

@@ -26,7 +26,7 @@ const LONGEST: Duration = Duration::from_millis(2500);
 /// The glide covers about two thirds of what is left in this time.
 const GLIDE_SECONDS: f32 = 0.06;
 /// Room kept under the end of what opened, and half the height of a row that was not marked.
-const MARGIN: f32 = 6.0;
+pub(crate) const MARGIN: f32 = 6.0;
 const HALF_ROW: f32 = 14.0;
 
 /// How far to scroll down so an opened body's end shows above the visible bottom. `view_top` and
@@ -62,6 +62,8 @@ struct State {
     pointer: Option<Point<Pixels>>,
     /// The content's end, from its top.
     end: f32,
+    /// The same end in the window, as last drawn.
+    end_in_window: Pixels,
     press: Option<Press>,
 }
 
@@ -150,15 +152,20 @@ impl OpenedIntoView {
             .is_some_and(|press| press.grew.is_some())
     }
 
+    /// Where [`Self::content_end`] was last drawn, in the window.
+    pub(crate) fn end_in_window(&self) -> Pixels {
+        self.0.borrow().end_in_window
+    }
+
     /// Goes at the end of the list's content, and scrolls it as the content grows.
     pub(crate) fn content_end(&self, scroll: &ScrollHandle) -> AnyElement {
         let (state, pointer) = (self.0.clone(), self.0.clone());
         let (scroll, list) = (scroll.clone(), scroll.clone());
         canvas(
             move |bounds, window, cx| {
-                state
-                    .borrow_mut()
-                    .step(bounds.top().as_f32(), &scroll, window, cx)
+                let mut state = state.borrow_mut();
+                state.end_in_window = bounds.top();
+                state.step(bounds.top().as_f32(), &scroll, window, cx)
             },
             move |_, _, window, _| {
                 let up = pointer.clone();

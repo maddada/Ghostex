@@ -47,6 +47,9 @@ pub(super) struct LaneHeader {
 /// A hidden lane while Show Hidden lists it.
 const HIDDEN_LANE_OPACITY: f32 = 0.55;
 
+/// How faint the chevron of a project with nothing to unfold is.
+const DIMMED_CHEVRON_OPACITY: f32 = 0.35;
+
 impl GhostexGpuiApp {
     /// CDXC:Projects 2026-09-17 DECISION:
     /// User: expanded projects show the same right-facing chevron rotated down, shifted 2px left.
@@ -62,19 +65,31 @@ impl GhostexGpuiApp {
         let hover_id = id.clone();
         let drag_id = id.clone();
         let scale = appearance.scale;
-        let menu = group.menu.clone();
+        let gbot = group.gbot();
+        let menu = match &gbot {
+            Some(look) => {
+                let mut spaces = self.native_sidebar.listed().map(|list| list.spaces.iter());
+                let star = ghostex_gx_core::ACTIVE_SPACE_ID;
+                let under_star = (spaces.as_mut())
+                    .is_some_and(|spaces| spaces.any(|space| space.selected && space.id == star));
+                super::gbots_rows::bot_header_menu(look, group, under_star)
+            }
+            None => group.menu.clone(),
+        };
         let hovered = self.native_sidebar.hovered_group.as_ref() == Some(&id);
         let mut lane = self.own_line_header(group, hovered, appearance, cx);
         // None at all in a Space whose tile shows its first project's icon, so the names line up
         // at the left, as with Project icons off (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
         let is_no_project = group.is_no_project;
-        let show_icon = (lane.is_none() || is_no_project)
-            && hud["settings"]["showProjectIcons"].as_bool() != Some(false)
-            && !self
-                .native_sidebar
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.hide_project_icons);
+        // A bot keeps its face, the one thing that tells it from a project.
+        let show_icon = gbot.is_some()
+            || (lane.is_none() || is_no_project)
+                && hud["settings"]["showProjectIcons"].as_bool() != Some(false)
+                && !self
+                    .native_sidebar
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.hide_project_icons);
         let tooltip_span = self
             .native_sidebar
             .group_bounds
@@ -107,6 +122,7 @@ impl GhostexGpuiApp {
             && (group.is_active || group.holds_active_session_group);
         let highlighted = lane.as_ref().is_some_and(|lane| lane.highlighted);
         let shown_beside = lane.as_ref().is_some_and(|lane| lane.visible) && !highlighted;
+        let hides_open = !collapsed_active && self.sidebar_project_hides_open(group);
         let is_hidden = lane.as_ref().is_some_and(|lane| lane.view.plan.hidden);
         // CDXC:Sidebar 2026-11-10 DECISION: Discord request (a user with many experimental projects): Advanced > Dim inactive projects fades the header of a project whose sessions are all asleep or closed, none working or waiting on the user, or that has none. Like a dimmed sleeping session, hovering the header brings it back to full strength so its buttons stay readable. The rule is gx-core `GroupSummary::inactive`; a session group, Main Hub and the project holding the focused session never dim.
         let dim_inactive = !hovered
@@ -161,6 +177,10 @@ impl GhostexGpuiApp {
             .collect();
         let title_text = group.title.clone();
         let tooltip = match &group.title_tooltip {
+            _ if gbot.is_some() => gbot.as_ref().map(|look| ghostex_gx_core::ProjectTooltip {
+                title: super::gbots_space::header_tooltip(look, group),
+                ..Default::default()
+            }),
             Some(tooltip) => Some(tooltip.clone()),
             None if !computers.is_empty() => Some(ghostex_gx_core::ProjectTooltip {
                 title: group.title.clone(),
@@ -277,13 +297,24 @@ impl GhostexGpuiApp {
                 .into_any_element()
         };
         let always_new = header_new_session_always_shown(hud);
-        let actions = group.header_actions.as_ref();
+        let actions = match &gbot {
+            Some(look) => super::gbots_rows::bot_header_actions(look, group, &menu),
+            None => group.header_actions.clone(),
+        };
+        // Its first click goes there, so its chevron is the fold's own button.
+        let goes_there = group.click_goes_there(hud);
         let mark = lane
             .as_mut()
             .map(|lane| std::mem::replace(&mut lane.mark, div().into_any_element()));
         let open_lane = lane.as_ref().map(|lane| lane.open.clone());
         let only_coordinator = group.only_coordinator.clone();
         let opens_coordinator = only_coordinator.clone();
+        let nothing_to_unfold = group.nothing_to_unfold;
+        // The project's coordinator has no row to go to then, so the header is its row.
+        let stands_for = lane
+            .as_ref()
+            .map(|lane| lane.lead.clone())
+            .or_else(|| only_coordinator.clone().filter(|_| nothing_to_unfold));
         let fold_toggle = json!({"type": "toggleGroup", "groupId": id});
         let arrow_toggle = fold_toggle.clone();
         // Where this header (or its pinned copy) was painted: its menus hang below it (menus.rs).
@@ -306,7 +337,9 @@ impl GhostexGpuiApp {
                 row.aria_selected(lane.focused)
                     .when_some(says, |row, (says, _)| row.aria_description(says))
             })
-            .aria_expanded(!group.collapsed)
+            .when(!nothing_to_unfold, |row| {
+                row.aria_expanded(!group.collapsed)
+            })
             .relative()
             .h(px(30.0 * scale))
             .ml(px(-PROJECT_HEADER_CHEVRON_INSET * scale))
@@ -342,20 +375,12 @@ impl GhostexGpuiApp {
                 self.native_sidebar
                     .reveal_flash
                     .as_ref()
-                    .filter(|(revealed, _)| {
-                        let lead = lane.as_ref().map(|lane| &lane.lead);
-                        lead == Some(revealed)
-                    })
+                    .filter(|(revealed, _)| stands_for.as_ref() == Some(revealed))
                     .map(|(_, start)| *start),
                 |row, start| row.child(super::scroll::reveal_flash(start, scale)),
             )
-            .when(lane.is_some() && !pinned, |row| {
-                row.on_prepaint(self.lane_header_probe(
-                    &id,
-                    lane.as_ref().map(|lane| lane.lead.clone()),
-                    scale,
-                    cx,
-                ))
+            .when(!pinned, |row| {
+                row.on_prepaint(self.lane_header_probe(&id, stands_for.clone(), scale, cx))
             })
             .on_prepaint({
                 let header_bounds = header_bounds.clone();
@@ -372,7 +397,7 @@ impl GhostexGpuiApp {
             })
             // CDXC:Projects 2026-10-06 DECISION:
             // User: "Make the chevron to the left of the project part of the button, not outside it". The chevron sits inside the header's hover/selected box at its left edge and is not a hit area of its own: a click on it is the row's click, which expands/collapses the project, and a drag from it moves the project. This supersedes the 2026-09-19 separate chevron button hanging outside the row.
-            // Since 2026-12-28 the chevron is the fold's own button on a project whose click opens its only chat (CDXC:Projects in gx-core sidebar_view/assemble.rs `mark_only_coordinators`), as on a chat's own line; a drag from it still moves the project.
+            // Since 2026-12-28 the chevron is the fold's own button on a project whose click opens its only chat (CDXC:Projects in gx-core sidebar_view/assemble.rs `mark_only_coordinators`), as on a chat's own line; a drag from it still moves the project. With nothing to unfold it is dimmed and part of the row again (CDXC:Projects 2026-12-29 there).
             .child(match mark {
                 Some(mark) => mark,
                 None => {
@@ -384,7 +409,10 @@ impl GhostexGpuiApp {
                             if group.collapsed { 0.0 } else { 0.25 },
                         )));
                     match &only_coordinator {
-                        Some(_) => {
+                        _ if nothing_to_unfold => self
+                            .dimmed_chevron(group, chevron, tooltip_span, appearance, cx)
+                            .into_any_element(),
+                        _ if goes_there || only_coordinator.is_some() => {
                             super::own_line::fold_slot(&group.group_id, group.collapsed, appearance)
                                 .child(chevron)
                                 .on_click(cx.listener(move |app, _, _, cx| {
@@ -393,7 +421,7 @@ impl GhostexGpuiApp {
                                 }))
                                 .into_any_element()
                         }
-                        None => div()
+                        _ => div()
                             .absolute()
                             .left(px(PROJECT_HEADER_CHEVRON_LEFT * scale))
                             .top(px(7.0 * scale))
@@ -443,6 +471,9 @@ impl GhostexGpuiApp {
             .when(collapsed_active, |row| {
                 row.bg(appearance.selected)
                     .child(super::decorations::selected_outline(appearance))
+            })
+            .when(hides_open, |row| {
+                row.child(super::open_in_flow::open_dot(appearance))
             })
             .when(cx.has_active_drag(), |row| {
                 let header = LineRow::Header {
@@ -646,14 +677,21 @@ impl GhostexGpuiApp {
                     cx.stop_propagation();
                     // Selecting is for the chats under it.
                     let modifiers = event.modifiers();
-                    let selecting = modifiers.shift || modifiers.platform || modifiers.control;
+                    let selecting = !nothing_to_unfold
+                        && (modifiers.shift || modifiers.platform || modifiers.control);
                     if let Some(open) = &open_lane {
                         if !selecting {
                             open(app, window, cx);
                         }
                         return;
                     }
-                    let Some(coordinator) = opens_coordinator.as_ref().filter(|_| !selecting)
+                    if goes_there && !selecting && app.go_to_header(&id, window, cx) {
+                        app.sidebar_keyboard_follow_opened(event, window, cx);
+                        return;
+                    }
+                    let opens = opens_coordinator.as_ref();
+                    let Some(coordinator) =
+                        opens.filter(|_| !selecting && (!goes_there || nothing_to_unfold))
                     else {
                         let toggle = json!({"type": "toggleGroup", "groupId": id});
                         app.dispatch_native_sidebar_ui(toggle, cx);
@@ -664,22 +702,25 @@ impl GhostexGpuiApp {
                 }),
             )
             // Enter and Space are the click, which opens the chat here, so Left and Right fold.
-            .when(only_coordinator.is_some(), |row| {
-                let (collapsed, toggle) = (group.collapsed, arrow_toggle);
-                row.on_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, _, cx| {
-                    let folds = match event.keystroke.key.as_str() {
-                        "left" => !collapsed,
-                        "right" => collapsed,
-                        _ => return,
-                    };
-                    if !event.keystroke.modifiers.modified() {
-                        cx.stop_propagation();
-                        if folds {
-                            app.dispatch_native_sidebar_ui(toggle.clone(), cx);
+            .when(
+                goes_there || only_coordinator.is_some() && !nothing_to_unfold,
+                |row| {
+                    let (collapsed, toggle) = (group.collapsed, arrow_toggle);
+                    row.on_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, _, cx| {
+                        let folds = match event.keystroke.key.as_str() {
+                            "left" => !collapsed,
+                            "right" => collapsed,
+                            _ => return,
+                        };
+                        if !event.keystroke.modifiers.modified() {
+                            cx.stop_propagation();
+                            if folds {
+                                app.dispatch_native_sidebar_ui(toggle.clone(), cx);
+                            }
                         }
-                    }
-                }))
-            })
+                    }))
+                },
+            )
             // The header in the list is the stop; its pinned copy only mirrors it (sticky.rs).
             .when(!pinned, |row| {
                 self.sidebar_focus_stop(
@@ -695,9 +736,52 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
+    /// The chevron of a project with nothing to unfold: no button, a click on it is the row's.
+    fn dimmed_chevron(
+        &self,
+        group: &NativeSidebarGroup,
+        chevron: gpui::Svg,
+        tooltip_span: super::tooltips::SidebarTooltipSpan,
+        appearance: &SidebarAppearance,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let slot = div()
+            .id(format!("native-project-no-fold-{}", group.group_id))
+            .absolute()
+            .left(px(PROJECT_HEADER_CHEVRON_LEFT * appearance.scale))
+            .top(px(7.0 * appearance.scale))
+            .child(chevron.opacity(DIMMED_CHEVRON_OPACITY));
+        let says = "Only the coordinator is in here";
+        self.header_hint(slot, says, tooltip_span, appearance, cx)
+    }
+
+    fn header_hint(
+        &self,
+        element: gpui::Stateful<gpui::Div>,
+        says: &'static str,
+        tooltip_span: super::tooltips::SidebarTooltipSpan,
+        appearance: &SidebarAppearance,
+        cx: &gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let scale = appearance.scale;
+        let shows = self.native_sidebar.pointer_inside
+            && self.native_sidebar.menu.is_none()
+            && !cx.has_active_drag();
+        element.when(shows, |element| {
+            element.managed_discrete_tooltip_with_placement(
+                tooltip_span.placement(),
+                appearance.tooltip_delay,
+                move |window, cx| {
+                    let says = ghostex_i18n::tr(says).to_string();
+                    super::tooltips::sidebar_tooltip(says, tooltip_span, scale, window, cx)
+                },
+            )
+        })
+    }
+
     /// A lane's header is the row of its `lead`: a notice about that session sits beside it, and
     /// bringing the session on screen brings the header there. So does going to a chat that is
-    /// folded away in the lane, which is asked for by the lane's group.
+    /// folded away in the lane or project, which is asked for by its group.
     fn lane_header_probe(
         &self,
         group_id: &str,
@@ -707,9 +791,6 @@ impl GhostexGpuiApp {
     ) -> impl Fn(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static {
         let (view, group_id) = (cx.weak_entity(), group_id.to_string());
         move |bounds, window, cx| {
-            for row in lead.iter().chain([&group_id]) {
-                crate::app::window::toast::note_sidebar_row(window, row, bounds);
-            }
             let _ = view.update(cx, |app, cx| {
                 if let Some(lead) = &lead {
                     let known = &mut app.native_sidebar.session_card_bounds;

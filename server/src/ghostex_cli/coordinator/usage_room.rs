@@ -34,6 +34,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Local, Utc};
+use ghostex_gx_protocol::limit_resets::{self, ResetFit};
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::{accounts as accounts_cli, agents, args::Flags, rpc::call_gxserver_rpc};
@@ -51,12 +52,13 @@ const SHORT_RESET_HOURS: i64 = 1;
 
 /// The agents whose accounts report usage, in the order status lists them. The key is the
 /// roster's `provider`; Antigravity's is what the Antigravity CLI on this computer reports (`agy usage`).
-const AGENTS: [(&str, &str); 5] = [
+const AGENTS: [(&str, &str); 6] = [
     ("claude", "Claude"),
     ("codex", "Codex"),
     ("antigravity", "Antigravity"),
     ("cursor", "Cursor"),
     ("copilot", "Copilot"),
+    ("grok", "Grok Build"),
 ];
 
 /// The roster provider an agent id runs on: a built-in id, or a custom launcher named after its
@@ -70,6 +72,7 @@ pub(super) fn provider_of(agent_id: &str) -> Option<&'static str> {
         ("agy", "antigravity"),
         ("cursor", "cursor"),
         ("copilot", "copilot"),
+        ("grok", "grok"),
     ]
     .into_iter()
     .find(|(family, _)| id == *family || id.starts_with(&format!("{family}-")))
@@ -113,6 +116,8 @@ struct Account {
     long: Option<f64>,
     /// The 5h window's percent and when it resets, `None` with no 5h window.
     short: Option<(f64, Option<DateTime<Utc>>)>,
+    /// The limits single models have of their own (Fable's week), by model name.
+    models: BTreeMap<String, f64>,
     windows: String,
     windows_json: Vec<Value>,
     resets: accounts_cli::LimitResetSummary,
@@ -245,6 +250,19 @@ fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
         used,
         long,
         short,
+        models: row["usage"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|window| window["id"] != "spend")
+            .filter_map(|window| {
+                Some((
+                    window["model"].as_str()?.trim().to_string(),
+                    window["usedPercent"].as_f64()?,
+                ))
+            })
+            .filter(|(model, _)| !model.is_empty())
+            .collect(),
         windows: windows
             .iter()
             .map(|window| {
@@ -375,6 +393,26 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
         } else {
             None
         };
+        // A model whose own limit is low or full on every account a thread may use.
+        let model_flags: serde_json::Map<String, Value> = usable
+            .first()
+            .into_iter()
+            .flat_map(|account| account.models.keys())
+            .filter_map(|model| {
+                let least = usable
+                    .iter()
+                    .map(|account| account.models.get(model).copied().unwrap_or(0.0))
+                    .fold(f64::INFINITY, f64::min);
+                let flag = if least >= 100.0 {
+                    "out"
+                } else if least >= LONG_PERCENT {
+                    "low"
+                } else {
+                    return None;
+                };
+                Some((model.clone(), json!(flag)))
+            })
+            .collect();
         out.push(json!({
             "agent": provider,
             "label": label,
@@ -390,10 +428,15 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             "manualRoom": manual_room,
             "signInNeeded": sign_in,
             "limitResetsCount": limit_resets_count,
+            "limitResetsToOffer": account_details
+                .iter()
+                .map(|detail| resets_to_offer(detail).0)
+                .sum::<u64>(),
             "accountDetails": account_details,
             "usedBy": { "coordinator": coordinator, "threads": threads },
             "inUse": in_use,
             "flag": flag,
+            "modelFlags": model_flags,
         }));
     }
     json!({
@@ -405,7 +448,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
 }
 
 fn local(at: &str) -> Option<String> {
-    parse_time(at).map(|at| at.with_timezone(&Local).format("%b %-d %H:%M").to_string())
+    parse_time(at).map(|at| crate::clock_text::moment(&at.with_timezone(&Local), "%b %-d {time}"))
 }
 
 /// "you + 2 threads", as the compact snapshot names who runs on an agent.
@@ -621,7 +664,7 @@ fn print_room(room: &Value, compact: bool) {
             room_text(agent, compact)
         );
         if compact {
-            let resets = agent["limitResetsCount"].as_u64().unwrap_or(0);
+            let resets = agent["limitResetsToOffer"].as_u64().unwrap_or(0);
             if resets > 0 {
                 line.push_str(&format!(
                     " · {resets} reset{}",
@@ -710,12 +753,36 @@ fn print_room(room: &Value, compact: bool) {
     }
 }
 
+/// An account's resets worth offering the user, and how many: not those for one model that still
+/// has room (gx-protocol `limit_resets.rs`).
+fn resets_to_offer(detail: &Value) -> (u64, Vec<&Value>) {
+    let resets = &detail["limitResets"];
+    match resets["resets"].as_array() {
+        Some(list) if !list.is_empty() => {
+            let offered: Vec<&Value> = list
+                .iter()
+                .filter(|reset| {
+                    let fit = if reset["helpsNow"] == true {
+                        ResetFit::Helps
+                    } else {
+                        ResetFit::NotNow
+                    };
+                    limit_resets::worth_suggesting(limit_resets::scope(reset), fit)
+                })
+                .collect();
+            (offered.len() as u64, offered)
+        }
+        // Only a count: when they expire and what they clear could not be read.
+        _ => (resets["count"].as_u64().unwrap_or(0), Vec::new()),
+    }
+}
+
 /// Short summary of available limit resets for the LOW/OUT hint, preferring the account the
 /// coordinator itself runs on when known (e.g. `"#1 has 2 resets, first expires Nov 24 18:00"`).
 fn reset_hint(agent: &Value) -> Option<String> {
     let details = agent["accountDetails"].as_array()?;
     let format_one = |detail: &Value| -> Option<String> {
-        let count = detail["limitResets"]["count"].as_u64().unwrap_or(0);
+        let (count, offered) = resets_to_offer(detail);
         if count == 0 {
             return None;
         }
@@ -723,10 +790,8 @@ fn reset_hint(agent: &Value) -> Option<String> {
         // GitHub #1656: a reset that only covers Fable ("scope") can't free an account at its
         // all-usage limit, so the hint names it; an all-usage reset adds no word.
         let mut scopes = std::collections::BTreeMap::<&str, u64>::new();
-        for scope in detail["limitResets"]["resets"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        for scope in offered
+            .iter()
             .filter_map(|reset| reset["scope"].as_str())
             .filter(|scope| !scope.is_empty())
         {
@@ -743,10 +808,8 @@ fn reset_hint(agent: &Value) -> Option<String> {
             }
             None => format!("{count} {resets}"),
         };
-        let first_expiry = detail["limitResets"]["resets"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let first_expiry = offered
+            .iter()
             .filter_map(|reset| reset["expiresAt"].as_str())
             .find_map(local);
         Some(match first_expiry {
@@ -768,5 +831,34 @@ fn reset_hint(agent: &Value) -> Option<String> {
         None
     } else {
         Some(parts.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_coordinator_is_not_offered_a_reset_for_a_model_with_room() {
+        let agent = |resets: Value| {
+            json!({"accountDetails": [{
+                "account": "#1",
+                "limitResets": {"count": resets.as_array().unwrap().len(), "resets": resets},
+            }]})
+        };
+        let fable = |helps: bool| json!({"expiresAt": null, "scope": "Fable", "helpsNow": helps});
+        let all = json!({"expiresAt": null, "helpsNow": false});
+        assert_eq!(
+            reset_hint(&agent(json!([fable(false), fable(false)]))),
+            None
+        );
+        assert_eq!(
+            reset_hint(&agent(json!([fable(true)]))).as_deref(),
+            Some("#1 has 1 Fable reset")
+        );
+        assert_eq!(
+            reset_hint(&agent(json!([fable(false), all]))).as_deref(),
+            Some("#1 has 1 reset")
+        );
     }
 }

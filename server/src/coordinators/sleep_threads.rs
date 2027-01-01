@@ -35,10 +35,11 @@ pub fn is_sleep_inactive_session(session: &Value) -> bool {
 }
 
 /// Whether a session is one of this orchestrator's own threads (not a thread of one of its
-/// threads, and never the orchestrator itself).
+/// threads, never the orchestrator itself, and not one it only stands in for: left_workers.rs).
 fn is_thread_of(session: &Value, coordinator: &SessionKey) -> bool {
     let text = |key: &str| session.get(key).and_then(Value::as_str);
-    text("coordinatorProjectId") == Some(coordinator.0.as_str())
+    session.get("coordinatorStandsIn").and_then(Value::as_bool) != Some(true)
+        && text("coordinatorProjectId") == Some(coordinator.0.as_str())
         && text("coordinatorSessionId") == Some(coordinator.1.as_str())
         && !(text("projectId") == Some(coordinator.0.as_str())
             && text("sessionId") == Some(coordinator.1.as_str()))
@@ -82,6 +83,7 @@ fn has_busy_threads(sessions: &[Value], session: &Value) -> bool {
         if remote
             .into_iter()
             .flatten()
+            .filter(|thread| !flag(thread, "coordinatorStandsIn"))
             .any(|thread| flag(thread, "backgroundWork") || active(text(thread, "threadState")))
         {
             return true;
@@ -100,8 +102,8 @@ fn has_busy_threads(sessions: &[Value], session: &Value) -> bool {
             .filter(|thread| is_thread_of(thread, &opener) || is_subworker_of(thread, &opener))
         {
             let questions = thread.get("pendingQuestionCount").and_then(Value::as_u64);
-            // Of the sleeping rows only a coordinator's still counts what waits on the user, and any
-            // still shows what only the user may allow.
+            // Sleeping coordinators keep their open asks/questions/to-dos, sleeping Native chats
+            // keep their open to-dos, and any sleeping row still shows what only the user may allow.
             if ghostex_gx_protocol::session_has_question(
                 questions.unwrap_or(0),
                 flag(thread, "awaitingAnswer"),

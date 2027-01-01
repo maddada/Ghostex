@@ -6,15 +6,29 @@
 //! under that bundle. Elsewhere Ghostex doesn't know where it installs, so it answers `unknown` and
 //! the page asks the user to say it's installed (the `confirmApp` mark in setup.json).
 
+/// Where the Mac app is when it is installed.
+#[cfg(target_os = "macos")]
+fn installed() -> bool {
+    let mut bundles = vec![std::path::PathBuf::from("/Applications/Grok Bot.app")];
+    if let Some(home) = std::env::var_os("HOME") {
+        bundles.push(std::path::PathBuf::from(home).join("Applications/Grok Bot.app"));
+    }
+    bundles.iter().any(|bundle| bundle.is_dir())
+}
+
+/// Whether [`open_desktop_app`] can open it.
+pub(crate) fn is_app_here() -> bool {
+    #[cfg(target_os = "macos")]
+    return installed();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// `running`, `found` (installed, not running), `missing`, or `unknown` (not a Mac).
 pub(crate) fn desktop_app_state() -> &'static str {
     #[cfg(target_os = "macos")]
     {
-        let mut bundles = vec![std::path::PathBuf::from("/Applications/Grok Bot.app")];
-        if let Some(home) = std::env::var_os("HOME") {
-            bundles.push(std::path::PathBuf::from(home).join("Applications/Grok Bot.app"));
-        }
-        if !bundles.iter().any(|bundle| bundle.is_dir()) {
+        if !installed() {
             return "missing";
         }
         let running = std::process::Command::new("/usr/bin/pgrep")

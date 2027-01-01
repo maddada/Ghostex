@@ -14,6 +14,7 @@ use crate::app::core::*;
 use crate::app::native_sidebar::navigation::{
     SIDEBAR_TOP_EDGE_INSET, SIDEBAR_TOP_ROW_BUTTON_HEIGHT, SIDEBAR_TOP_ROW_BUTTON_WIDTH,
 };
+use crate::app::sidebar_rail::RailCard;
 use crate::app::window::titlebar_panels::*;
 use crate::shared_settings;
 
@@ -140,6 +141,9 @@ impl GhostexGpuiApp {
             None => self.sidebar_menu_panel_trigger_bounds(),
         };
         self.open_menu_panel_at(panel_id, trigger_bounds, window, cx);
+        if let Some(panel) = AppMenuPanel::from_id(panel_id) {
+            self.sidebar_rail_card_opened(RailCard::Panel(panel.popup_kind()));
+        }
     }
 
     fn open_menu_panel_at(

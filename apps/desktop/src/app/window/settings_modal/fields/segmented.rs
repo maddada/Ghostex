@@ -7,6 +7,7 @@ use super::super::catalog::SettingOption;
 use super::super::palette::SettingsPalette;
 use super::SettingsPage;
 use super::row::{PageAction, RowSpec, setting_row};
+use super::select::Options;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -15,10 +16,10 @@ use gpui::{
 use gpui_component::h_flex;
 
 /// The segmented control; `selected` is `None` when no option is active (the Preset row's Custom).
-pub(crate) fn settings_segmented<V: 'static>(
+pub(crate) fn settings_segmented<'a, V: 'static>(
     p: &SettingsPalette,
     id: &str,
-    options: &[SettingOption],
+    options: impl Into<Options<'a>>,
     selected: Option<&str>,
     on_select: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     cx: &mut Context<V>,
@@ -27,14 +28,15 @@ pub(crate) fn settings_segmented<V: 'static>(
     let hover_bg = p.foreground_alpha(0.06);
     let resting_text = p.foreground_alpha(0.78);
     let text = p.foreground;
-    let segments = options.iter().enumerate().map(|(index, option)| {
+    let options: Options<'_> = options.into();
+    let segments = options.list.iter().enumerate().map(|(index, option)| {
         let pressed = selected == Some(option.value.as_str());
         let value = option.value.clone();
         let on_select = on_select.clone();
         div()
             .id(SharedString::from(format!("{id}-segment-{index}")))
             .role(gpui::Role::RadioButton)
-            .aria_label(tr_text(option.label.clone()))
+            .aria_label(options.shown(option))
             .aria_toggled(a11y_toggled(pressed))
             .flex_shrink_0()
             .min_h(px(24.0))
@@ -57,10 +59,12 @@ pub(crate) fn settings_segmented<V: 'static>(
                     on_select(this, value.clone(), window, cx);
                 }
             })
-            .child(tr_text(option.label.clone()))
+            .child(options.shown(option))
     });
     h_flex()
         .id(SharedString::from(format!("{id}-segmented")))
+        // A count in a label that comes later (Extensions, Themes) moves no segment.
+        .font_features(digits_of_one_width())
         .flex_shrink_0()
         // Four long choices take two lines in a small window.
         .max_w_full()
@@ -80,12 +84,12 @@ pub(crate) fn settings_segmented<V: 'static>(
 /// `PanelAnimationSpeedField`, `PreferredAgentInterfaceField`, `TerminalViewWidthModeField`,
 /// `ChatFileOpenViewSetting`, `MediaFileOpenTargetSetting`, `SessionChatThemeField`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn segmented_field<V: SettingsPage>(
+pub(crate) fn segmented_field<'a, V: SettingsPage>(
     p: &SettingsPalette,
     id: &'static str,
     spec: RowSpec,
     on_reset: Option<PageAction<V>>,
-    options: &[SettingOption],
+    options: impl Into<Options<'a>>,
     selected: Option<&str>,
     leading: Option<AnyElement>,
     on_select: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
@@ -114,7 +118,7 @@ pub(crate) type BoolChoices = [(&'static str, bool); 2];
 /// CDXC:Settings 2026-11-26 DECISION:
 /// User (Q5019), after picking a segmented row over a switch for Inbox reply arrow: "i like these
 /// 2 options more". Rows where off is a real behaviour with its own name (Close buttons: Left /
-/// Right, New chats open in: Normal view / Detailed view and eleven more) show both names, so the
+/// Right and eleven more) show both names, so the
 /// row says what off does without its help. Show, Hide and Turn off rows stay switches.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn bool_segmented_field<V: SettingsPage>(

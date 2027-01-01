@@ -68,7 +68,7 @@ pub enum SessionSortMode {
     Manual,
 }
 
-/// The eight section headings of a project's session list.
+/// The section headings of a project's session list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SectionId {
@@ -83,13 +83,15 @@ pub enum SectionId {
     /// `is_grouped_working`).
     Working,
     Sessions,
+    /// Plain terminals, without an agent (ordering.rs `is_plain_terminal`).
+    Terminals,
     Parked,
     Snoozed,
 }
 
 impl SectionId {
     /// Render order of the headings.
-    pub const ORDER: [SectionId; 9] = [
+    pub const ORDER: [SectionId; 10] = [
         SectionId::Browser,
         SectionId::Threads,
         SectionId::Pinned,
@@ -97,6 +99,7 @@ impl SectionId {
         SectionId::Drafts,
         SectionId::Working,
         SectionId::Sessions,
+        SectionId::Terminals,
         SectionId::Parked,
         SectionId::Snoozed,
     ];
@@ -110,6 +113,7 @@ impl SectionId {
             SectionId::Drafts => "drafts",
             SectionId::Working => "working",
             SectionId::Sessions => "sessions",
+            SectionId::Terminals => "terminals",
             SectionId::Parked => "parked",
             SectionId::Snoozed => "snoozed",
         }
@@ -124,7 +128,7 @@ impl SectionId {
 }
 
 /// Which of a project's section headings are collapsed. Drafts, Working, Parked, Snoozed and
-/// Autopilot start collapsed; Pinned, Autopilot (when open) and Sessions are persisted.
+/// Autopilot start collapsed; Pinned, Autopilot (when open), Sessions and Terminals are persisted.
 ///
 /// CDXC:Chief 2026-11-27 DECISION:
 /// User (Q5289 A): Autopilot's supervisor keeps its own Autopilot section under the Ghostex AI rows,
@@ -137,6 +141,7 @@ pub struct SectionCollapse {
     pub drafts: bool,
     pub working: bool,
     pub sessions: bool,
+    pub terminals: bool,
     pub parked: bool,
     pub snoozed: bool,
     /// Not stored: the fold of the coordinator whose threads they are
@@ -153,6 +158,7 @@ impl Default for SectionCollapse {
             drafts: true,
             working: true,
             sessions: false,
+            terminals: false,
             parked: true,
             snoozed: true,
             threads: true,
@@ -169,6 +175,7 @@ impl SectionCollapse {
             SectionId::Drafts => self.drafts,
             SectionId::Working => self.working,
             SectionId::Sessions => self.sessions,
+            SectionId::Terminals => self.terminals,
             SectionId::Parked => self.parked,
             SectionId::Snoozed => self.snoozed,
             SectionId::Threads => self.threads,
@@ -183,6 +190,7 @@ impl SectionCollapse {
             SectionId::Drafts => self.drafts = collapsed,
             SectionId::Working => self.working = collapsed,
             SectionId::Sessions => self.sessions = collapsed,
+            SectionId::Terminals => self.terminals = collapsed,
             SectionId::Parked => self.parked = collapsed,
             SectionId::Snoozed => self.snoozed = collapsed,
             SectionId::Threads => self.threads = collapsed,
@@ -457,6 +465,9 @@ pub struct SidebarUiState {
     pub collapsed_machine_notices: BTreeMap<String, String>,
     /// Set by the host for the list it draws. Never persisted.
     pub opened_last: OpenedLast,
+    /// The order the last build left each unfolded coordinator's workers in, handed back by the
+    /// host (`worker_order.rs`). Never persisted.
+    pub worker_order: super::worker_order::WorkerOrder,
 }
 
 impl Default for SidebarUiState {
@@ -471,6 +482,7 @@ impl Default for SidebarUiState {
             selected_session_ids: Vec::new(),
             collapsed_machine_notices: BTreeMap::new(),
             opened_last: OpenedLast::default(),
+            worker_order: Default::default(),
         }
     }
 }

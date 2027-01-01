@@ -105,6 +105,19 @@ impl Role {
         }
     }
 
+    /// Why this coordinator can't go to another computer either: it is also something that stays.
+    pub(crate) fn keeps_a_coordinator_here(&self) -> Option<&'static str> {
+        if self.chief {
+            Some("Ghostex AI's chat stays on its computer.")
+        } else if self.bot.is_some() {
+            Some("A GBot's chat stays with the GBot.")
+        } else if self.thread.is_some() || self.remote_thread {
+            Some("This coordinator works for another one, which leads it on this computer.")
+        } else {
+            None
+        }
+    }
+
     fn is_plain(&self) -> bool {
         !self.chief
             && !self.coordinator
@@ -193,6 +206,9 @@ impl Role {
             if is_on(session, key) {
                 create.insert(key.to_string(), json!(true));
             }
+        }
+        if let Some(models) = session.pointer("/runtimeSettings/threadModels") {
+            create.insert(coordinators::THREAD_MODELS_KEY.to_string(), models.clone());
         }
         // A coordinator from before roles came from the guide carried its own on its launch line.
         if self.coordinator {
@@ -465,6 +481,7 @@ fn thread_brief(
             work_items: custom.work_items,
             inbox_and_pages: custom.inbox_and_pages,
             owns_ticket: coordinators::is_coordinator_v2(db, &key),
+            tells: coordinators::is_coordinator_v2(db, &key),
         },
         &thread.task,
     ))

@@ -88,7 +88,7 @@ fn set_cached(project_id: &str, session_id: &str, value: Option<Value>) {
 }
 
 /// Persists `runtimeSettings.quotaLimit` and notifies presentation + chat followers.
-fn save_state(
+pub(super) fn save_state(
     state: &AppState,
     repo: &DomainRepository<'_>,
     session: &Value,
@@ -114,6 +114,23 @@ fn save_state(
     set_cached(pid, sid, quota_limit);
     endpoint::publish(state, repo, session)?;
     Ok(())
+}
+
+/// `quotaLimit` member: the agent was started again after a switch that didn't come about, so its
+/// screen no longer shows the limit it still has. Only a reply ends such a wait, or the user.
+const UNSEEN: &str = "unseen";
+
+pub(super) fn wait_unseen(mut record: Value) -> Value {
+    record[UNSEEN] = json!(true);
+    record
+}
+
+/// The record of a session that waits without its limit on screen, for its card
+/// (`next_model::card`).
+pub(super) fn unseen(project_id: &str, session_id: &str) -> Option<Value> {
+    current_cached(project_id, session_id).filter(|record| {
+        record[UNSEEN] == true && matches!(record["status"].as_str(), Some("blocked" | "waiting"))
+    })
 }
 
 /// Whether `session` is managed by `quota_wait` (agents without Claude/Codex account switching,
@@ -143,7 +160,9 @@ pub(crate) fn observe(
     notice: Option<&SessionChatTerminalNotice>,
     model_label: Option<&str>,
 ) {
-    let usage_limit_notice = notice.filter(|n| n.kind == SESSION_CHAT_NOTICE_USAGE_LIMIT);
+    // The card made from the record itself says nothing about the screen.
+    let usage_limit_notice = notice
+        .filter(|n| n.kind == SESSION_CHAT_NOTICE_USAGE_LIMIT && !super::next_model::is_card(n));
     let cached = current_cached(project_id, session_id);
     // Fast path: nothing cached and no usage-limit notice on screen.
     if usage_limit_notice.is_none() && cached.is_none() {
@@ -187,7 +206,7 @@ pub(crate) fn observe(
             && parse_rfc3339(existing.get("resumeAt")).is_some_and(|at| at > now);
         // Keep an armed Wait-for-reset alive if no assistant reply has arrived yet and the reset
         // timer is still in the future (a terminal redraw might momentarily scroll the banner out).
-        if wait_still_future && !cleared_by_reply {
+        if (wait_still_future || existing[UNSEEN] == true) && !cleared_by_reply {
             return;
         }
         let _ = save_state(state, &repo, &session, None);
@@ -221,6 +240,48 @@ pub(crate) fn observe(
         crate::session_chat_notice_progress::usage_limit_error_at(project_id, session_id);
     let parsed_reset = parse_notice_reset_at(n, transcript_limit_at, anchor);
     let resets_at = parsed_reset.map(|reset| reset.at);
+    if launch::account_provider(&project, &session) == Some(super::model::Provider::Grok)
+        && !launch::session_uses_own_login(super::model::Provider::Grok, &session)
+        && session
+            .pointer("/runtimeSettings/accountSwitchAttempt")
+            .is_none()
+    {
+        if let Some(reset) = resets_at.filter(|at| *at > now) {
+            let limited_at = transcript_limit_at.unwrap_or(anchor);
+            let since_switch =
+                parse_rfc3339(session.pointer("/runtimeSettings/accountSwitch/updatedAt"))
+                    .is_none_or(|switched| limited_at > switched);
+            if since_switch {
+                if let Ok(registry) = store::read(&db) {
+                    if let Some(id) = super::session_identity::running_account_id(
+                        &registry,
+                        super::model::Provider::Grok,
+                        &session,
+                        &state.paths.home_dir,
+                    ) {
+                        let notice_text = [
+                            Some(n.title.as_str()),
+                            n.detail.as_deref(),
+                            n.details.as_deref(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                        super::live_usage::refused_with_notice(
+                            Some(state),
+                            super::model::Provider::Grok,
+                            id,
+                            model_label.unwrap_or("grok"),
+                            &notice_text,
+                            limited_at,
+                            reset,
+                        );
+                    }
+                }
+            }
+        }
+    }
     let resume_at = parsed_reset.map(|reset| {
         let buffer = match reset.kind {
             NoticeResetKind::Clock => 60,
@@ -306,7 +367,46 @@ pub(crate) fn observe(
             record["grokbotNotifiedAt"] = json!(now.to_rfc3339());
         }
     }
+    super::grok_limit::reached(state, &db, &project, &session, model_label, &mut record);
+    // Another account of the same agent comes before another model of the thread's list.
+    let next = if record["moveTo"].is_null() {
+        super::next_model::next(
+            state,
+            &repo,
+            &session,
+            model_label.unwrap_or_default(),
+            None,
+        )
+        .unwrap_or(super::next_model::Next::Nothing)
+    } else {
+        super::next_model::Next::Nothing
+    };
+    super::next_model::add_card_facts(&mut record, &next);
+    let waiting = super::next_model::Waiting {
+        quota: record.clone(),
+        ..Default::default()
+    };
     let _ = save_state(state, &repo, &session, Some(record));
+    match next {
+        super::next_model::Next::Exact { named, .. } => {
+            super::next_model::announce_exact(state, &repo, &session, &named);
+        }
+        super::next_model::Next::Go(steps) => {
+            if let Ok(true) = super::next_model::go(
+                state,
+                &repo,
+                &project,
+                &session,
+                model_label,
+                None,
+                steps,
+                waiting,
+            ) {
+                return;
+            }
+        }
+        _ => {}
+    }
     if auto_arm {
         if let Some(at) = resume_at {
             super::api_errors::wake_at(state, project_id, session_id, at);
@@ -540,12 +640,19 @@ pub(crate) fn attach_to_notice(
         Some("waiting") => "quotaWaiting",
         _ => return,
     };
-    notice.quota_wait = Some(json!({
+    let mut wait = json!({
         "mode": mode,
         "resetsAt": record.get("resetsAt").cloned().unwrap_or(Value::Null),
         "resumeAt": record.get("resumeAt").cloned().unwrap_or(Value::Null),
         "model": record.get("model").cloned().unwrap_or(Value::Null),
-    }));
+    });
+    // Why a coordinator's thread stays, or the model it can go on with (next_model.rs).
+    for key in ["exactModel", "nextModel"] {
+        if let Some(fact) = record.get(key) {
+            wait[key] = fact.clone();
+        }
+    }
+    notice.quota_wait = Some(wait);
     // Include Wait for reset as a standard `restartAgent` action on the notice when blocked, so
     // even older v11.2.1+ phones that ignore `quotaWait` can arm automatic continuation.
     if mode == "quotaBlocked" && !notice.actions.iter().any(|a| a.id == ACTION_WAIT_FOR_RESET) {
@@ -558,6 +665,40 @@ pub(crate) fn attach_to_notice(
                 send: None,
             },
         );
+    }
+    if let Some(name) = record["moveTo"]["name"].as_str() {
+        notice.actions.insert(
+            0,
+            SessionChatTerminalNoticeAction {
+                id: super::grok_limit::ACTION_MOVE.to_string(),
+                label: format!("Use {name}"),
+                kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+                send: None,
+            },
+        );
+    }
+}
+
+/// The account the limit card offers to move the chat to (grok_limit.rs).
+pub(super) fn move_target(project_id: &str, session_id: &str) -> Option<String> {
+    let record = current_cached(project_id, session_id)?;
+    matches!(record["status"].as_str(), Some("blocked" | "waiting"))
+        .then(|| record["moveTo"]["id"].as_str().map(str::to_string))?
+}
+
+/// A chat waiting here is moving to another account: ends its wait in `runtime`, so its old
+/// screen's limit neither shows again nor sends anything.
+pub(super) fn end_for_switch(session: &Value, runtime: &mut Map<String, Value>) {
+    let Some(record) = runtime.get_mut(RUNTIME_KEY).filter(|r| r.is_object()) else {
+        return;
+    };
+    record["status"] = json!("suppressed");
+    record["claim"] = Value::Null;
+    record["resumeAt"] = Value::Null;
+    record["moveTo"] = Value::Null;
+    record["updatedAt"] = json!(Utc::now().to_rfc3339());
+    if let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str()) {
+        set_cached(pid, sid, Some(record.clone()));
     }
 }
 
@@ -664,6 +805,70 @@ pub(crate) fn restore(state: &AppState, repo: &DomainRepository<'_>, session: &V
     }
 }
 
+/// A coordinator's thread that found no model of its list with room when it stopped looks again
+/// while it waits, as an agent with saved accounts does (recovery.rs). Whether it goes on now.
+fn look_again(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    session: &Value,
+    record: &Value,
+) -> Result<bool, DomainStateError> {
+    use super::next_model::{add_card_facts, go, next, Next, Waiting};
+    // A reset that is due sends Continue instead.
+    let due = |key: &str| parse_rfc3339(record.get(key)).is_some_and(|at| at <= Utc::now());
+    if !matches!(record["status"].as_str(), Some("blocked" | "waiting"))
+        || !session["runtimeSettings"][crate::coordinators::THREAD_MODELS_KEY].is_object()
+        || !record["moveTo"].is_null()
+        || due("resumeAt")
+        || due("resetsAt")
+    {
+        return Ok(false);
+    }
+    let model = record["model"].as_str().unwrap_or_default();
+    match next(state, repo, session, model, None)? {
+        Next::Moving => Ok(true),
+        Next::Go(steps) => {
+            let Some(project) = repo.get_project(session["projectId"].as_str().unwrap_or(""))?
+            else {
+                return Ok(false);
+            };
+            let waiting = Waiting {
+                quota: record.clone(),
+                ..Default::default()
+            };
+            let from = Some(model).filter(|model| !model.is_empty());
+            go(state, repo, &project, session, from, None, steps, waiting)
+        }
+        offer @ Next::Offer(_) => {
+            let mut offered = record.clone();
+            add_card_facts(&mut offered, &offer);
+            if offered != *record {
+                save_state(state, repo, session, Some(offered))?;
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Ends the wait of `session` as its card's Dismiss does, for a Stop from elsewhere. Whether it
+/// waited.
+pub(super) fn stop(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    session: &Value,
+) -> Result<bool, DomainStateError> {
+    if !is_quota_paused(session) {
+        return Ok(false);
+    }
+    let mut record = session["runtimeSettings"][RUNTIME_KEY].clone();
+    record["status"] = json!("dismissed");
+    record["resumeAt"] = Value::Null;
+    record["updatedAt"] = json!(Utc::now().to_rfc3339());
+    save_state(state, repo, session, Some(record))?;
+    Ok(true)
+}
+
 /// Called from `recovery::collect` for every running session: if this session is armed in
 /// `quotaLimit.status == "waiting"` and `resumeAt <= now`, claims a one-shot continuation plan.
 pub(crate) fn plan_due_resume(
@@ -685,6 +890,9 @@ pub(crate) fn plan_due_resume(
     else {
         return Ok(None);
     };
+    if look_again(state, repo, session, record)? {
+        return Ok(None);
+    }
     if record["status"].as_str() != Some("waiting") {
         return Ok(None);
     }
@@ -851,7 +1059,7 @@ fn short_countdown(remaining: chrono::Duration) -> String {
 fn local_clock(at: DateTime<Utc>) -> String {
     let local = at.with_timezone(&chrono::Local);
     let today = chrono::Local::now().date_naive();
-    let clock = local.format("%-I:%M %p");
+    let clock = crate::clock_text::moment(&local, "{time}");
     if local.date_naive() == today {
         format!("at {clock}")
     } else if Some(local.date_naive()) == today.succ_opt() {

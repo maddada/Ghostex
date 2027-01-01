@@ -80,6 +80,8 @@ pub struct MenuItem {
     pub danger: bool,
     /// The row asks "Are you sure?" in its own place before it runs (crate::confirm_in_place).
     pub confirm: bool,
+    /// What the armed row asks, when it says more than "Are you sure?".
+    pub confirm_label: Option<&'static str>,
     pub separator: bool,
     /// Snooze's Custom…: the renderer shows its picker in the panel and runs `command` with the end
     /// picked there (gx-protocol `snooze::with_custom_end`).
@@ -107,6 +109,8 @@ pub struct MenuItem {
     /// A project or group header's button that starts a session there (`startsSession`): with
     /// Always show new session on headers on, the header draws these at rest, not only on hover.
     pub starts_session: bool,
+    /// On a panel's first row: the panel has a filter field, with this placeholder.
+    pub search: Option<&'static str>,
 }
 
 impl MenuItem {
@@ -255,6 +259,7 @@ impl MenuItem {
         text("hotkey", &self.hotkey);
         text("info", &self.info);
         text("letter", &self.letter.map(String::from));
+        text("confirmLabel", &self.confirm_label.map(String::from));
         let mut flag = |key: &str, value: bool| {
             if value {
                 object.insert(key.to_string(), Value::Bool(true));
@@ -290,6 +295,12 @@ impl MenuItem {
             object.insert(
                 "menuStyle".to_string(),
                 Value::String("agentLauncher".to_string()),
+            );
+        }
+        if let Some(placeholder) = self.search {
+            object.insert(
+                "search".to_string(),
+                serde_json::json!({ "placeholder": placeholder, "startsFirst": true }),
             );
         }
         if let Some(split) = self.split {

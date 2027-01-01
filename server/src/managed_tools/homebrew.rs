@@ -47,6 +47,9 @@ pub(crate) fn can_install_homebrew() -> Result<(), String> {
     if platform::os() != Os::Mac {
         return Err("Homebrew is installed by Ghostex only on macOS.".into());
     }
+    if crate::config::is_test_server() {
+        return Err("A test server doesn't install Homebrew: that asks for your password and changes this Mac.".into());
+    }
     if !is_admin() {
         return Err("Installing Homebrew needs an administrator account on this Mac. Ask an administrator to install Homebrew from brew.sh.".into());
     }

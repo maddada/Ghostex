@@ -59,13 +59,17 @@ fn value_cache_ratio(input: &RowInput) -> Option<String> {
 /// User: show how many usage resets remain from the saved Codex account in context details and
 /// the configurable status line.
 pub(crate) fn value_account_resets(input: &RowInput) -> Option<String> {
-    let resets = input
-        .status
-        .account
-        .as_ref()
-        .and_then(|account| account.reset_credits)?;
+    let account = input.status.account.as_ref()?;
+    let resets = account.reset_credits?;
+    // "2 resets for Fable" when that is all they clear.
+    let model = account
+        .reset_credit_details
+        .as_deref()
+        .and_then(ghostex_gx_protocol::limit_resets::all_for)
+        .map(|model| format!(" for {model}"))
+        .unwrap_or_default();
     Some(format!(
-        "{} {}",
+        "{} {}{model}",
         js_number(resets),
         if resets == 1.0 { "reset" } else { "resets" }
     ))

@@ -9,7 +9,18 @@ use crate::ghostex_cli::{
 };
 
 pub fn extensions_command(args: &[String]) -> CliResult<()> {
-    match args.first().map(String::as_str) {
+    let sub = args.first().map(String::as_str);
+    if let Some(sub) = sub {
+        if !matches!(sub, "builtin" | "built-in" | "help" | "-h" | "--help")
+            && !super::args::asks_for_help(&args[1..])
+        {
+            super::computers::refuse_other_computer(
+                &args[1..],
+                &format!("ghostex extensions {sub}"),
+            )?;
+        }
+    }
+    match sub {
         Some("list") => list_command(&args[1..]),
         Some("catalog") => catalog_command(&args[1..]),
         Some("install") => install_command(&args[1..]),

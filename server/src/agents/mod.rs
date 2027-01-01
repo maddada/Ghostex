@@ -4,6 +4,7 @@ pub(crate) mod broadcast_note;
 mod bypass_consent;
 pub(crate) mod claude_idle_compaction;
 mod claude_launch_ultracode;
+pub(crate) mod claude_managed_settings;
 pub(crate) mod claude_prompt_suggestions;
 pub(crate) mod claude_rows_shown;
 pub(crate) mod cli_missing;
@@ -36,6 +37,7 @@ mod lean_text_job;
 mod marked_handovers;
 mod no_conversation;
 pub(crate) mod opencode_session_id;
+pub(crate) mod own_terminal;
 pub(crate) mod permission_level;
 pub(crate) mod pi_session_id;
 pub(crate) mod picture_rule;
@@ -53,8 +55,10 @@ pub(crate) mod terminal_only;
 pub mod terminal_title;
 #[cfg(test)]
 mod tests;
+pub(crate) mod time_rule;
 pub mod title_reconcile;
 pub mod turn_create_cap;
+pub(crate) mod worker_folders;
 pub mod zcode_titles;
 
 pub(crate) use accept_all::*;

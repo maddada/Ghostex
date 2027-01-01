@@ -31,6 +31,14 @@ A small edit rebuilds and relaunches in about 10 seconds on macOS and 20 on Linu
 - **Before you detach a DMG or delete a copy you launched**, unregister it: `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u <its .app path>`. Never reset the LaunchServices database.
 - **Test copies stay out of System Settings › Notifications.** Give each its own `GHOSTEX_GPUI_BUNDLE_ID`, never `com.madda.ghostex.host` or `com.madda.ghostex.gpui`; it then leaves macOS notifications alone, unless `GHOSTEX_TEST_COPY_NOTIFICATIONS=1` is set to test them. Unregister an old app kept as a way back right after moving it aside: its files stay and it still works.
 
+## `cargo up`: the user's one command
+
+Gets the newest `main`, builds it and installs it (`tooling/xtask/src/up.rs`; what it does and keeps: CONTRIBUTING.md, "Building from source"). The build and the install are the start's own, so a change to them belongs in `start/`, never in `up/`.
+
+- **It never stashes, resets or cleans,** and deletes only what it made itself (`up/store.rs`). A new kind of file it keeps needs a fixed number there.
+- **It works apart from its terminal** and writes to `<state>/cargo-up/run/`: `log.txt` for the user, `build.log` with everything.
+- **To try it, never on the user's app:** `--build-only` in a clone of your own, and an install only where `/opt/ghostex` and the home folder are copies.
+
 ## `cargo xtask rebuild`: the coordinator's unattended start
 
 A coordinator runs it in the background from its own shell, not with a thread, in the checkout of `main` the app is always built from, never in a branch's worktree: it installs what that checkout holds, and a fresh one builds from cold. It writes a numbered log, retries kache's known flake once, checks gxserver's health a minute after the start, and prints a short summary.

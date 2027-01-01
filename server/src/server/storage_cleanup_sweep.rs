@@ -86,6 +86,10 @@ fn run_sweep(state: &AppState) {
             "commandActions",
             crate::storage_cleanup::prune_command_actions(&paths.app_state_dir, now),
         ),
+        (
+            "connectorAnswers",
+            crate::storage_cleanup::prune_connector_answers(&paths.app_data_dir, now),
+        ),
     ];
     settle_gone_pages(state, gone_pages);
     let _ = crate::logging::prune_gxserver_log_lines(paths, crate::logging::LOG_FILE_MAX_LINES);
@@ -193,6 +197,10 @@ fn remove_expired_closed_sessions(state: &AppState) -> usize {
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let mut removed = 0;
     for (project_id, session_id) in expired {
+        // Deleted by the user: it goes on its own once its Undo is over (crate::session_delete).
+        if crate::session_delete::is_deleted(&project_id, &session_id) {
+            continue;
+        }
         let mut params = Map::new();
         params.insert("projectId".into(), json!(project_id));
         params.insert("sessionId".into(), json!(session_id));

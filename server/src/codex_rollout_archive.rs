@@ -9,18 +9,33 @@ refreshed when the compressed file's mtime changes. Codex's own files are only
 read.
 */
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
 use ruzstd::decoding::StreamingDecoder;
 
 const COMPRESSED_SUFFIX: &str = ".zst";
-static MIRROR_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn mirror_write_lock(mirror: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let mut locks = LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if locks.len() > 256 {
+        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+    }
+    locks
+        .entry(mirror.to_path_buf())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
 
 pub(crate) fn is_compressed_rollout(path: &Path) -> bool {
     path.file_name()
@@ -153,14 +168,14 @@ const MIRROR_MAX_UNREAD: std::time::Duration =
 /// killed daemon left behind.
 pub(crate) fn prune_unread_mirrors(now: std::time::SystemTime) -> crate::storage_cleanup::Tally {
     use crate::storage_cleanup::{prune_tree, Since};
-    let _guard = MIRROR_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Active decompressions write uniquely named `.jsonl.tmp-<pid>-<n>` files and set their mtime
+    // to `source_modified` before renaming into place. Skip temp files belonging to this live
+    // process (which cleans up its own temp on error) so pruning never unlinks an in-flight decode
+    // of an older rollout without needing a global lock across concurrent rollouts.
+    let own_temp_prefix = format!(".jsonl.tmp-{}-", std::process::id());
     let mut tally = prune_tree(mirror_root(), Since::Accessed, MIRROR_MAX_UNREAD, now);
-    // `<mirror>.jsonl.tmp-<pid>-<n>` files are written and renamed under the lock held here, so
-    // any still present is abandoned; one modified over a day ago surely is.
-    tally.add(prune_tree_matching(mirror_root(), now, |name| {
-        name.contains(".jsonl.tmp-")
+    tally.add(prune_tree_matching(mirror_root(), now, &|name| {
+        name.contains(".jsonl.tmp-") && !name.contains(&own_temp_prefix)
     }));
     tally
 }
@@ -168,7 +183,7 @@ pub(crate) fn prune_unread_mirrors(now: std::time::SystemTime) -> crate::storage
 fn prune_tree_matching(
     dir: &Path,
     now: std::time::SystemTime,
-    matches: fn(&str) -> bool,
+    matches: &dyn Fn(&str) -> bool,
 ) -> crate::storage_cleanup::Tally {
     use crate::storage_cleanup::{is_older, remove_file, Since, Tally, DAY};
     let mut tally = Tally::default();
@@ -205,9 +220,8 @@ fn mirror_compressed_rollout(plain: &Path, compressed: &Path) -> Option<PathBuf>
     if fresh(&mirror) {
         return Some(mirror);
     }
-    let _guard = MIRROR_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let lock = mirror_write_lock(&mirror);
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if fresh(&mirror) {
         return Some(mirror);
     }

@@ -5,7 +5,10 @@
 //! relay starts.
 //!
 //! CDXC:Connectors 2026-12-28 DECISION:
-//! User (Q3443, "build"): the switch is off by default and applies to a computer's own chats. With it on, every connector a program on this computer provides starts with its first call; one can be set to start with every chat. The agents' own files are never edited.
+//! User (Q3443, "build"): the switch applies to a computer's own chats. With it on, every connector a program on this computer provides starts with its first call; one can be set to start with every chat. The agents' own files are never edited.
+//!
+//! CDXC:Connectors 2026-12-29 DECISION:
+//! User (Q3531, "default-on" on "Native chat: saving memory on connectors"): Start connectors only when used is on by default (supersedes Q3443's off-by-default). Existing settings files that saved the 15.0.0 default `false` are turned on once (`apps/desktop/src/shared_settings/connectors_when_used_default.rs`).
 //!
 //! CDXC:Connectors 2026-12-28 WHY:
 //! The relay takes the connector's own name for one launch, so its tools keep their names and the chat's rules for them keep working. Measured with stand-in connectors: Claude Code 2.1.358 lets a `--mcp-config` entry win over the same name in its user, local and project settings without starting the other, and leaves one switched off in `/mcp` off; Codex 0.180.0 merges `-c mcp_servers.<name>.command` into the connector's own table, so its variables, folder, time limits, approvals and hidden tools stay as they are.
@@ -298,18 +301,32 @@ fn own_folder(paths: &GxserverPaths) -> PathBuf {
     paths.root_dir.join("connectors").join("when-used")
 }
 
+/// Whether "Start connectors only when used" is active for `settings` (missing file or missing key
+/// follows `ghostex_settings_catalog::default_value`, while Connectors itself must still be on).
+fn when_used_enabled_in(settings: Option<&Value>) -> bool {
+    let default = ghostex_settings_catalog::default_value(SETTING)
+        .is_some_and(|value| *value == ghostex_settings_catalog::J::Bool(true));
+    let on = settings
+        .and_then(|settings| settings.get(SETTING))
+        .and_then(Value::as_bool)
+        .unwrap_or(default);
+    on && super::super::connectors_enabled_in(settings)
+}
+
 /// The user's choice on this computer; `None` while the switch, or Connectors itself, is off.
 fn every_chat_names(paths: &GxserverPaths) -> Option<BTreeSet<String>> {
-    let settings = crate::session_lifecycle::read_sidebar_settings(paths)?;
-    if settings.get(SETTING).and_then(Value::as_bool) != Some(true)
-        || !super::super::connectors_enabled_in(Some(&settings))
-    {
+    let settings = crate::session_lifecycle::read_sidebar_settings(paths);
+    if !when_used_enabled_in(settings.as_ref()) {
         return None;
     }
     Some(
-        strings(settings.get(EVERY_CHAT_SETTING))
-            .into_iter()
-            .collect(),
+        strings(
+            settings
+                .as_ref()
+                .and_then(|settings| settings.get(EVERY_CHAT_SETTING)),
+        )
+        .into_iter()
+        .collect(),
     )
 }
 
@@ -717,4 +734,46 @@ fn list_programs(claude_homes: &[PathBuf], codex_home: &Path, folders: &[PathBuf
         .into_iter()
         .map(|(name, agents)| json!({ "name": name, "agents": agents }))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn when_used_defaults_on_when_connectors_enabled_and_respects_explicit_off() {
+        let connectors_on = json!({ "connectorsHidden": false });
+        assert!(
+            when_used_enabled_in(Some(&connectors_on)),
+            "missing connectorsStartWhenUsed should default to on"
+        );
+
+        let explicitly_off = json!({
+            "connectorsHidden": false,
+            "connectorsStartWhenUsed": false,
+        });
+        assert!(
+            !when_used_enabled_in(Some(&explicitly_off)),
+            "explicit false must turn it off"
+        );
+
+        let explicitly_on = json!({
+            "connectorsHidden": false,
+            "connectorsStartWhenUsed": true,
+        });
+        assert!(when_used_enabled_in(Some(&explicitly_on)));
+
+        let connectors_off = json!({
+            "connectorsHidden": true,
+            "connectorsStartWhenUsed": true,
+        });
+        assert!(
+            !when_used_enabled_in(Some(&connectors_off)),
+            "Connectors extension gate still applies"
+        );
+        assert!(
+            !when_used_enabled_in(None),
+            "missing settings keeps Connectors off"
+        );
+    }
 }

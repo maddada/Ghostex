@@ -1,6 +1,6 @@
 //! Coordinator trees: each thread drawn right under its coordinator.
 //!
-//! CDXC:Coordinators 2026-10-07 SEE-ALSO: the user's decision in packages/gx-chat-core/src/extras/coordinator_threads.rs ("show the working or the active in the last 2 hours", "Don't actually 'hide' them please"). An expanded coordinator lists its threads that are working, waiting, or were active in the last two hours (and the one in `OpenedLast`); the older ones, resolved threads included, wait behind one "N older threads" row at the end of its children. That row and the coordinator's fold change only when the user clicks them, and are remembered per coordinator; opening the coordinator's own chat changes neither, and opening a thread unfolds its coordinator (the 2026-10-01 decision below) but never lists the older threads. A folded coordinator shows no threads, and its badge counts what it lists.
+//! CDXC:Coordinators 2026-10-07 SEE-ALSO: the user's decision in packages/gx-chat-core/src/extras/coordinator_threads.rs ("show the working or the active in the last 2 hours", "Don't actually 'hide' them please"). An expanded coordinator lists its threads that are working, waiting, or were active in the last two hours (and the one in `OpenedLast`), newest first and at most ten unless more are active (`worker_order.rs`, which keeps that order between two sorts); the older ones, resolved threads included, wait behind one "N older threads" row at the end of its children. That row and the coordinator's fold change only when the user clicks them, and folding the coordinator puts the row back; opening the coordinator's own chat changes neither, and opening a thread unfolds its coordinator (the 2026-10-01 decision below) but never lists the older threads. A folded coordinator shows no threads, and its badge counts what it lists.
 //! SEE-ALSO: server/src/coordinators/presentation.rs (the fields), view.rs `RowNesting`, apps/desktop/src/app/native_sidebar/threads.rs (the "N older threads" row), packages/gx-chat-core/src/extras/coordinator_threads.rs (the chat panel's twin rule).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -11,11 +11,12 @@ use crate::keys::SessionKey;
 use super::inputs::{OpenedLast, SectionId};
 use super::ordering::{is_snoozed, section_of};
 use super::view::{FoldedStatus, NeedsYou, RowNesting, SessionRow, SessionView, ThreadTally};
+use super::worker_order::{crew_order, CrewOrder, WorkerFacts, WorkerOrder};
 
 /// How long after its last activity a thread that neither works nor waits is still listed.
 const RECENT_THREAD_MS: i64 = 2 * 60 * 60 * 1000;
 
-fn is_busy_thread(row: &SessionRow) -> bool {
+pub(super) fn is_busy_thread(row: &SessionRow) -> bool {
     matches!(row.thread_state.as_deref(), Some("working" | "waiting")) || row.activity == "working"
 }
 
@@ -35,6 +36,7 @@ pub(crate) fn is_finished_thread(row: &SessionRow) -> bool {
     }
     !is_busy_thread(row)
         && row.needs_you().is_none()
+        && !row.finished_turn_held
         && row
             .work
             .as_ref()
@@ -112,6 +114,7 @@ pub(crate) fn tally_threads<'a>(
     let mut tallies: HashMap<SessionKey, ThreadTally> = HashMap::new();
     let mut parents: HashMap<&SessionKey, &SessionKey> = HashMap::new();
     let mut approvals: Vec<&SessionKey> = Vec::new();
+    let mut working: Vec<&SessionKey> = Vec::new();
     let bump = |count: &mut u16| *count = count.saturating_add(1);
     for row in rows {
         let Some(parent) = row.coordinator_parent.as_ref() else {
@@ -136,20 +139,57 @@ pub(crate) fn tally_threads<'a>(
         tally.needs_you |= row.thread_state.as_deref() != Some("done")
             && row.is_worker()
             && row.worker_needs_you();
+        if row.thread_state.as_deref() != Some("done") && row.is_worker() && row.worker_is_working()
+        {
+            working.push(parent);
+        }
     }
     // A session waiting for approval counts on every orchestrator above it, so a nested
     // orchestrator's stuck thread turns the top crew badge red too (CDXC:SessionStatus 2026-10-27
-    // in view.rs). The walk stops at a loop or past any real depth.
+    // in view.rs).
+    let parent_of = |key: &SessionKey| parents.get(key).copied();
     for parent in approvals {
-        let mut ancestor = Some(parent);
-        let mut visited: Vec<&SessionKey> = Vec::new();
-        while let Some(key) = ancestor.filter(|key| !visited.contains(key) && visited.len() < 32) {
+        for key in with_ancestors(parent, parent_of) {
             bump(&mut tallies.entry(key.clone()).or_default().approval);
-            visited.push(key);
-            ancestor = parents.get(key).copied();
+        }
+    }
+    for parent in working {
+        for key in with_ancestors(parent, parent_of) {
+            tallies.entry(key.clone()).or_default().crew_working = true;
         }
     }
     tallies
+}
+
+/// [`SessionRow::hold_finished_turn`] on every coordinator with a worker that works.
+pub(super) fn hold_finished_turns(
+    plans: &mut [super::groups::GroupPlan],
+    tallies: &HashMap<SessionKey, ThreadTally>,
+) {
+    for row in plans.iter_mut().flat_map(|plan| &mut plan.rows) {
+        let held = row.row.has_unseen_finished_turn()
+            && row.row.counts_its_crew()
+            && (row.row.key.as_ref())
+                .and_then(|key| tallies.get(key))
+                .is_some_and(|tally| tally.crew_working);
+        if held {
+            Arc::make_mut(&mut row.row).hold_finished_turn();
+        }
+    }
+}
+
+/// `first` and everything above it. The walk stops at a loop or past any real depth.
+pub(super) fn with_ancestors<'a, K: PartialEq>(
+    first: &'a K,
+    parent_of: impl Fn(&K) -> Option<&'a K>,
+) -> Vec<&'a K> {
+    let mut visited: Vec<&K> = Vec::new();
+    let mut next = Some(first);
+    while let Some(key) = next.filter(|key| !visited.contains(key) && visited.len() < 32) {
+        visited.push(key);
+        next = parent_of(key);
+    }
+    visited
 }
 
 /// Every coordinator's title, by its key, over all rows (a thread can sit in another group than
@@ -167,7 +207,7 @@ pub(crate) fn coordinator_titles<'a>(
 /// closed). `None` for a nested thread, a lead's linked session and every other row.
 ///
 /// CDXC:Coordinators 2026-11-25 WHY:
-/// A user could not tell which sessions were a coordinator's workers when one was drawn flat. Since the same day's decision in server/src/coordinators/thread_shelves.rs a thread is always drawn under its coordinator whenever the list shows that coordinator (in any group of the same computer, `thread_fold.rs`), so the only threads left apart are those whose coordinator the list does not show: it was closed (a done thread its close left open), or it sits in a Space or a filter that hides it. Such a row carries a thread mark that names its coordinator (apps/desktop/src/app/native_sidebar/threads.rs `thread_apart_mark`); a nested thread's tree line already says it.
+/// A user could not tell which sessions were a coordinator's workers when one was drawn flat. Since the same day's decision in server/src/coordinators/thread_shelves.rs a thread is always drawn under its coordinator whenever the list shows that coordinator (in any group of the same computer, `thread_fold.rs`), so the only threads left apart are those whose coordinator the list does not show: it was closed and its project has no other coordinator to stand in for it (CDXC:Coordinators 2026-12-30 DECISION in server/src/coordinators/left_workers.rs), or it sits in a Space or a filter that hides it. Such a row carries a thread mark that names its coordinator (apps/desktop/src/app/native_sidebar/threads.rs `thread_apart_mark`); a nested thread's tree line already says it.
 pub(crate) fn thread_drawn_apart(
     row: &SessionRow,
     nesting: &RowNesting,
@@ -266,8 +306,10 @@ fn is_nestable_thread(session: &SessionView, enable_parking: bool, now_ms: u64) 
 }
 
 /// Reorders a group's rows (already in display order) so each thread follows its coordinator, its
-/// recent threads before its older ones, and returns the section each row is drawn under: a thread
-/// takes its coordinator's. The threads of a coordinator in `collapsed` (sidebar row ids), and the
+/// listed threads before its older ones, and returns the section each row is drawn under: a thread
+/// takes its coordinator's. Also returns the order it drew each unfolded coordinator's workers in,
+/// which is the one in `kept` where that has it (`worker_order.rs`); `resting` is a coordinator whose
+/// threads another heading folds. The threads of a coordinator in `collapsed` (sidebar row ids), and the
 /// older threads of one not in `older_shown`, stay in the list, marked folded, so the headers above
 /// still count them.
 ///
@@ -281,8 +323,10 @@ pub(crate) fn nest_threads(
     collapsed: &BTreeSet<String>,
     older_shown: &BTreeSet<String>,
     opened: &OpenedLast,
+    kept: &WorkerOrder,
+    resting: Option<&str>,
     now_ms: u64,
-) -> (Vec<SessionView>, Vec<SectionId>) {
+) -> (Vec<SessionView>, Vec<SectionId>, WorkerOrder) {
     let base_sections: Vec<SectionId> = sessions
         .iter()
         .map(|session| {
@@ -297,7 +341,7 @@ pub(crate) fn nest_threads(
         .filter_map(|(index, session)| session.row.key.as_ref().map(|key| (key, index)))
         .collect();
     if coordinators.is_empty() {
-        return (sessions, base_sections);
+        return (sessions, base_sections, WorkerOrder::default());
     }
     let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut parent_of: Vec<Option<usize>> = vec![None; sessions.len()];
@@ -318,7 +362,7 @@ pub(crate) fn nest_threads(
         parent_of[index] = Some(parent);
     }
     if children.is_empty() {
-        return (sessions, base_sections);
+        return (sessions, base_sections, WorkerOrder::default());
     }
     // A cycle (two coordinators that are each other's thread) would never reach a root; such rows
     // stay top-level.
@@ -370,15 +414,41 @@ pub(crate) fn nest_threads(
         .iter()
         .map(|session| session.row.is_subworker)
         .collect();
-    let tucks = |parent: usize, child: usize| {
-        (!lead_parent[parent] || is_subworker[child]) && is_older[child]
+    let mut crews: HashMap<usize, Arc<CrewOrder>> = HashMap::new();
+    for (&parent, list) in &children {
+        let id = sessions[parent].row.sidebar_session_id.as_str();
+        // What a folded one above hides is not sorted either. No loops: they stand on their own.
+        let undrawn = std::iter::successors(Some(parent), |at| parent_of[*at]).any(|at| {
+            is_collapsed[at] || resting == Some(sessions[at].row.sidebar_session_id.as_str())
+        });
+        if lead_parent[parent] || undrawn {
+            continue;
+        }
+        let workers: Vec<(&str, WorkerFacts)> = list
+            .iter()
+            .map(|child| {
+                let facts = subtree_facts(*child, &sessions, &children, opened, now_ms);
+                (sessions[*child].row.sidebar_session_id.as_str(), facts)
+            })
+            .collect();
+        crews.insert(parent, crew_order(kept.get(id), &workers, now_ms));
+    }
+    let id_of = |index: usize| sessions[index].row.sidebar_session_id.as_str();
+    let tucks = |parent: usize, child: usize| match crews.get(&parent) {
+        Some(crew) => !crew.lists(id_of(child)),
+        None => (!lead_parent[parent] || is_subworker[child]) && is_older[child],
     };
     let hidden = |parent: usize, child: usize| !shows_older[parent] && tucks(parent, child);
     // Only move children hidden behind "N older threads" after the drawn ones so `lay_out_tree`
     // marks the last drawn child cleanly; leads and coordinators with older threads shown hide
     // nothing, so clicking a row never jumps it to the top of its group (#725).
+    let place = |parent: usize, child: usize| {
+        crews
+            .get(&parent)
+            .map_or(0, |crew| crew.place(id_of(child)))
+    };
     for (&parent, list) in children.iter_mut() {
-        list.sort_by_key(|child| hidden(parent, *child));
+        list.sort_by_key(|child| (hidden(parent, *child), place(parent, *child)));
     }
     let threads_of = |index: usize| {
         let list = children.get(&index).cloned().unwrap_or_default();
@@ -519,6 +589,16 @@ pub(crate) fn nest_threads(
         .iter()
         .map(|session| is_finished_thread(&session.row))
         .collect();
+    let tucked: HashSet<usize> = children
+        .iter()
+        .flat_map(|(parent, list)| list.iter().map(move |child| (*parent, *child)))
+        .filter(|(parent, child)| tucks(*parent, *child))
+        .map(|(_, child)| child)
+        .collect();
+    let mut order_used = WorkerOrder::default();
+    for (parent, crew) in &crews {
+        order_used.keep(id_of(*parent).to_string(), Arc::clone(crew));
+    }
     let mut sessions: Vec<Option<SessionView>> = sessions.into_iter().map(Some).collect();
     let mut nested = Vec::with_capacity(order.len());
     let mut sections = Vec::with_capacity(order.len());
@@ -537,18 +617,18 @@ pub(crate) fn nest_threads(
             collapsed: is_collapsed[index],
             folded: folded_of[index],
             older_threads: children.get(&index).map_or(0, |list| {
-                u16::try_from(list.iter().filter(|child| tucks(index, **child)).count())
+                u16::try_from(list.iter().filter(|child| tucked.contains(*child)).count())
                     .unwrap_or(u16::MAX)
             }),
             older_are_subworkers: children.get(&index).is_some_and(|list| {
                 list.iter()
-                    .all(|child| is_subworker[*child] || !tucks(index, *child))
+                    .all(|child| is_subworker[*child] || !tucked.contains(child))
             }),
             older_threads_shown: shows_older[index],
             finished_threads: children.get(&index).map_or(0, |list| {
                 u16::try_from(
                     list.iter()
-                        .filter(|child| tucks(index, **child) && is_finished[**child])
+                        .filter(|child| tucked.contains(*child) && is_finished[**child])
                         .count(),
                 )
                 .unwrap_or(u16::MAX)
@@ -573,7 +653,23 @@ pub(crate) fn nest_threads(
         nested.push(session);
         sections.push(section_of_row[index]);
     }
-    (nested, sections)
+    (nested, sections, order_used)
+}
+
+/// A worker's facts with those of the threads under it, which move with it.
+fn subtree_facts(
+    index: usize,
+    sessions: &[SessionView],
+    children: &HashMap<usize, Vec<usize>>,
+    opened: &OpenedLast,
+    now_ms: u64,
+) -> WorkerFacts {
+    let session = &sessions[index];
+    let mut facts = WorkerFacts::of(&session.row, opened.lists(session), now_ms);
+    for child in children.get(&index).into_iter().flatten() {
+        facts.add(subtree_facts(*child, sessions, children, opened, now_ms));
+    }
+    facts
 }
 
 #[cfg(test)]
@@ -605,6 +701,7 @@ mod tests {
             nesting: RowNesting::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         }
     }
 
@@ -621,6 +718,8 @@ mod tests {
             &collapsed,
             &BTreeSet::new(),
             &OpenedLast::default(),
+            &WorkerOrder::default(),
+            None,
             0,
         )
         .0
@@ -733,7 +832,8 @@ mod tests {
                 row("lead", "idle", None),
                 coordinator("l1", "lead"),
                 coordinator("l1x", "l1"),
-                row("t3", "working", Some("l1x")),
+                // Equally recent workers stand by id, so l1xx is the last one.
+                row("a3", "working", Some("l1x")),
                 coordinator("l1xx", "l1x"),
                 row("t4", "working", Some("l1xx")),
             ]

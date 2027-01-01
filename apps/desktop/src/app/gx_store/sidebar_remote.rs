@@ -24,15 +24,15 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
-    Event, Intent, RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep, RowWork,
-    close_keeps_claude_cloud_row, forked_session, is_pending_session_id,
-    owns_remote_session_message, plan_remote_session_action, session_is_restorable_on_close,
-    terminal_lifecycle_fallback_focus,
+    RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep, RowWork, SessionKey,
+    cascade_close_sessions, close_keeps_claude_cloud_row, closed_sessions_from_response,
+    failed_sessions_from_response, forked_session, is_pending_session_id,
+    kept_open_sessions_from_response, owns_remote_session_message, plan_remote_session_action,
+    session_is_restorable_on_close, terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
 use super::diagnostics::{record, routine_logging_enabled};
-use super::host::now_ms;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::gpui_normalize_remote_machine_id;
 use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
@@ -167,21 +167,28 @@ impl GhostexGpuiApp {
         let restorable_close = plan.kind == RemoteActionKind::Close
             && !keeps_row_on_close
             && session_is_restorable_on_close(&self.gx_store.core, &plan.session);
+        let cascade_sessions: Vec<SessionKey> =
+            if plan.kind == RemoteActionKind::Close && !keeps_row_on_close {
+                cascade_close_sessions(&self.gx_store.core, &plan.session)
+            } else {
+                Vec::new()
+            };
+        let same_machine_cascade: Vec<SessionKey> = cascade_sessions
+            .iter()
+            .filter(|key| key.machine == plan.session.machine)
+            .cloned()
+            .collect();
+        let cross_machine_cascade: Vec<SessionKey> = cascade_sessions
+            .iter()
+            .filter(|key| key.machine != plan.session.machine)
+            .cloned()
+            .collect();
         let hid_row_on_close = if plan.kind == RemoteActionKind::Close && !keeps_row_on_close {
             self.gx_store_untrack_untouched_draft(&plan.session);
             let replacement = terminal_lifecycle_fallback_focus(&self.gx_store.core, &plan.session);
-            let output = self.gx_store.core.handle(
-                Event::Intent(Intent::HideSession {
-                    session: plan.session.clone(),
-                }),
-                now_ms(),
-            );
-            let hidden = !output.changes.is_empty();
-            if hidden {
-                self.gx_store.sidebar_list.note_changes(&output.changes);
-                self.gx_store_update_sidebar_list(cx);
-                self.gx_store_publish_workspace_focus(cx);
-            }
+            let mut to_hide = cascade_sessions.clone();
+            to_hide.push(plan.session.clone());
+            let hidden = self.gx_store_hide_sessions_atomically(&to_hide, cx);
             if let Some(replacement) = replacement {
                 self.gx_store_focus_remote_replacement(&replacement, cx);
             }
@@ -202,6 +209,8 @@ impl GhostexGpuiApp {
             RemoteActionKind::Unsnooze => counters.unsnoozes += 1,
             RemoteActionKind::Reload => counters.reloads += 1,
         }
+        let is_close = plan.kind == RemoteActionKind::Close;
+        let reached = self.gpui_remote_gxserver_chat_target(&machine_id).is_some();
         let press = self.gx_store_show_session_press(message, cx);
         let work = match plan.kind {
             RemoteActionKind::Sleep => Some(RowWork::GoingToSleep),
@@ -220,12 +229,17 @@ impl GhostexGpuiApp {
             let started = Instant::now();
             let mut index = 0;
             let mut any_leg_failed = false;
+            let mut close_error = None;
+            let mut close_kept_open: Vec<SessionKey> = Vec::new();
+            let mut close_reported_closed: Option<Vec<SessionKey>> = None;
             let outcome = loop {
                 let Some(leg) = plan.legs.get(index) else {
                     break RemoteStep::Done;
                 };
                 let mode = match leg.mode {
                     RemoteCallMode::Awaited => GpuiRemoteSidebarRpcMode::Awaited,
+                    // A failed Close says so itself, below.
+                    RemoteCallMode::FireAndForget if is_close => GpuiRemoteSidebarRpcMode::Awaited,
                     RemoteCallMode::FireAndForget => GpuiRemoteSidebarRpcMode::FireAndForget,
                 };
                 let sent = this.update(cx, |this, cx| {
@@ -253,6 +267,21 @@ impl GhostexGpuiApp {
                 let ok = result.is_ok();
                 if !ok {
                     any_leg_failed = true;
+                }
+                if let (true, Err(error)) = (is_close, &result) {
+                    close_error = Some(error.clone());
+                } else if let (true, Ok(answer)) = (is_close, &result) {
+                    close_kept_open =
+                        kept_open_sessions_from_response(&plan.session.machine, answer);
+                    for (failed_key, _) in
+                        failed_sessions_from_response(&plan.session.machine, answer)
+                    {
+                        if !close_kept_open.contains(&failed_key) {
+                            close_kept_open.push(failed_key);
+                        }
+                    }
+                    close_reported_closed =
+                        closed_sessions_from_response(&plan.session.machine, answer);
                 }
                 if this
                     .update(cx, |this, cx| {
@@ -287,7 +316,7 @@ impl GhostexGpuiApp {
                             let title = toast.title;
                             let shown = this.update(cx, |this, cx| {
                                 this.gx_store.sidebar_remote.counters.failure_toasts += 1;
-                                this.dispatch_gpui_app_modal_toast(level, title, description, cx);
+                                this.dispatch_gpui_sidebar_toast(level, title, description, cx);
                             });
                             if shown.is_err() {
                                 return false;
@@ -305,19 +334,44 @@ impl GhostexGpuiApp {
                 if stopped {
                     this.gx_store.sidebar_remote.counters.stopped += 1;
                 } else if any_leg_failed && hid_row_on_close {
-                    let output = this.gx_store.core.handle(
-                        Event::Intent(Intent::UnhideSession {
-                            session: plan.session.clone(),
-                        }),
-                        now_ms(),
-                    );
-                    if !output.changes.is_empty() {
-                        this.gx_store.sidebar_list.note_changes(&output.changes);
-                        this.gx_store_update_sidebar_list(cx);
-                        this.gx_store_publish_workspace_focus(cx);
-                    }
+                    let mut to_unhide = vec![plan.session.clone()];
+                    to_unhide.extend(cascade_sessions.iter().cloned());
+                    this.gx_store_unhide_sessions_atomically(&to_unhide, cx);
                 } else if !any_leg_failed && restorable_close {
                     this.gx_store_record_closed_session(plan.session.clone());
+                }
+                if is_close && !any_leg_failed {
+                    let mut unhide_now = close_kept_open;
+                    let mut safety_unhide = cross_machine_cascade;
+                    if let Some(closed) = close_reported_closed {
+                        // Newer remote gxserver: immediately unhide any same-machine cascade row
+                        // that was not closed (e.g., guarded subworker or awake cloud child).
+                        for key in &same_machine_cascade {
+                            if !closed.contains(key) && !unhide_now.contains(key) {
+                                unhide_now.push(key.clone());
+                            }
+                        }
+                    } else {
+                        // Older remote gxserver without `closedSessions`: schedule the 3 s safety
+                        // unhide for same-machine cascades too so rows left open never leak hidden.
+                        for key in same_machine_cascade {
+                            if !safety_unhide.contains(&key) {
+                                safety_unhide.push(key);
+                            }
+                        }
+                    }
+                    if !unhide_now.is_empty() {
+                        this.gx_store_unhide_sessions_atomically(&unhide_now, cx);
+                    }
+                    if !safety_unhide.is_empty() {
+                        this.gx_store_schedule_remote_cascade_unhide(safety_unhide, cx);
+                    }
+                }
+                if is_close && close_error.is_none() {
+                    super::sidebar_lifecycle::close_went_through(&plan.session);
+                }
+                if let Some(error) = &close_error {
+                    this.gx_store_say_close_failed(&plan.session, reached, error, cx);
                 }
                 this.gx_store_record_remote_action(
                     &plan,

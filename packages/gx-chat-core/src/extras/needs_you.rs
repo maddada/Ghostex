@@ -45,8 +45,8 @@ pub fn has_items(state: &ChatState) -> bool {
 /// The description an opened row shows: the agent's detail (the command itself is rendered in its
 /// own command strip under the detail with Copy and Run it).
 fn body(item: &Value) -> String {
-    let detail = text(item, "detail").trim();
-    crate::transcript::native_markdown::ask_markdown(detail)
+    let detail = super::work_cards::without_live_page_line(text(item, "detail").trim());
+    crate::transcript::native_markdown::ask_markdown(&detail)
 }
 
 /// The live and snoozed rows, each with when it was asked (or when its snooze ends).
@@ -186,20 +186,28 @@ pub fn rows_split(
             // goes through Clear Inbox's own action, with no toast: it waits in Recent, where Mark
             // as unread brings it back (extras/actions.rs, CDXC:Coordinators 2026-12-08).
             "dismiss": { "type": "markAllInboxRead", "pageIds": [], "todoTags": [tag] },
-            "dismissLabel": "Dismiss",
+            "dismissLabel": "Discard",
             "snooze": snooze,
             "chips": [],
             "needs": true,
             "holds": item["holds"] == true,
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
+        // A question whether to merge comes from the thread that sent its status (gxserver
+        // `merge_asks.rs`), as `inbox_sender` names it.
+        if let Some((project, session)) = text(item, "threadRef").split_once(':') {
+            row["asker"] = json!({
+                "projectId": project,
+                "sessionId": session,
+                "title": text(item, "thread"),
+            });
+        }
         // If a to-do (e.g. from an older server) links a Live page that is not already open in
         // Pings, expose the floating card's native "Open Live page" button in its footer
         // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
-        if let Some(url) = super::work_cards::first_live_page_url(text(item, "detail"))
-            .or_else(|| super::work_cards::first_live_page_url(title))
+        if let Some((label, url)) = super::work_cards::live_page_button(text(item, "detail"), title)
         {
-            row["statusAction"] = super::inbox_statuses::status_action("Open Live page", &url);
+            row["statusAction"] = super::inbox_statuses::status_action(&label, &url);
         }
         // Only a reminder (re-filed by Ghostex, or back from a snooze): a clock
         // (`work_cards::reminder_of`).
@@ -314,7 +322,7 @@ pub fn answered_rows(
             let key = format!("answered:needs-you:{tag}");
             let dismissed = text(item, "outcome") == "dismissed";
             let outcome = if dismissed {
-                "Dismissed".to_string()
+                "Discarded".to_string()
             } else {
                 super::recent_answers::outcome(text(item, "answer"))
             };
@@ -324,10 +332,14 @@ pub fn answered_rows(
                 // A to-do's open row is a checkbox (`row_mark`), with or without answers.
                 "askKind": "todo",
                 // Back under Pings (or Blocked, for one that holds its thread), unread
-                // (`reopen`).
-                "markUnread": { "type": "markInboxUnread", "todoTag": tag },
-                // Its read-only view says "Dismissed 5m ago" where an answer's says "Answered".
-                "settledWord": if dismissed { "Dismissed" } else { "" },
+                // (`reopen`). Not one whose agent was told to merge (gxserver `merge_asks.rs`).
+                "markUnread": if item["staysDone"] == true {
+                    Value::Null
+                } else {
+                    json!({ "type": "markInboxUnread", "todoTag": tag })
+                },
+                // Its read-only view says "Discarded 5m ago" where an answer's says "Answered".
+                "settledWord": if dismissed { "Discarded" } else { "" },
                 "title": text(item, "title"),
                 "titleRuns": crate::questions::form_links::word_runs(text(item, "title")),
                 "outcome": outcome,
@@ -340,6 +352,7 @@ pub fn answered_rows(
                 "readOnly": super::recent_answers::read_only(
                     &super::recent_answers::labels_of(&item["answers"]),
                     text(item, "answer"),
+                    text(item, "answerNote"),
                 ),
             });
             if !text(item, "command").is_empty() {

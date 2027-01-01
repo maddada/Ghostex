@@ -17,7 +17,9 @@ fn action(kind: PendingActionKind, failure: Option<&str>) -> PendingAction {
         created_at_ms: 0,
         attempts: 0,
         failure: failure.map(str::to_string),
+        still_tried: false,
         waits: None,
+        draft: None,
     }
 }
 
@@ -26,8 +28,8 @@ fn a_page_menu_choice_is_tried_again_and_says_when_it_failed() {
     for (kind, on_its_way, failed) in [
         (
             PendingActionKind::PageDismiss,
-            "Dismissing page",
-            "Page not dismissed",
+            "Discarding page",
+            "Page not discarded",
         ),
         (
             PendingActionKind::PageSnooze,
@@ -54,5 +56,40 @@ fn a_page_menu_choice_is_tried_again_and_says_when_it_failed() {
         let row = pending_action_row(&action(kind, Some(refused)));
         assert_eq!((row.title, row.failure.as_deref()), (failed, Some(refused)));
         assert_eq!(row.subject, "Pick a logo");
+    }
+}
+
+/// After a restart a share link waits for a new press, and Dismiss and Snooze go again only as
+/// their menu sends them.
+#[test]
+fn a_kept_call_goes_again_only_as_its_menu_sends_it() {
+    let dropped = |kind, url: &str, body: &str| {
+        let kept = PendingAction {
+            url: url.into(),
+            body: body.into(),
+            ..action(kind, None)
+        };
+        kept.needs_a_new_click()
+    };
+    let (link, dismiss, snooze) = (
+        PendingActionKind::ShareLink,
+        PendingActionKind::PageDismiss,
+        PendingActionKind::PageSnooze,
+    );
+    let menu = "/api/answerSessionChatPrompt";
+    let removed = r#"{"kind":"questionRemove","dismissed":true,"questionId":"q"}"#;
+    let later = r#"{"kind":"questionForLater","later":true,"questionId":"q"}"#;
+    assert!(!dropped(dismiss, menu, removed));
+    assert!(!dropped(snooze, menu, later));
+    for body in ["{}", "", r#"{"kind":"approval"}"#] {
+        assert!(dropped(dismiss, menu, body) && dropped(snooze, menu, body));
+    }
+    assert!(dropped(dismiss, menu, later) && dropped(snooze, menu, removed));
+    assert!(dropped(dismiss, "/api/sharing", removed));
+    for body in [
+        r#"{"op":"createPage"}"#,
+        r#"{"op":"createPage","online":true}"#,
+    ] {
+        assert!(dropped(link, "/api/sharing", body));
     }
 }

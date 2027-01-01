@@ -355,6 +355,39 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_load_start(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: cef::TransitionType,
+        ) {
+            if let (Some(browser), Some(frame)) = (browser, frame)
+                && frame.is_main() != 0
+            {
+                // Only a page that arrived gets here, not Chromium's error page.
+                forget_extension_server_gone(browser.identifier());
+            }
+        }
+
+        fn on_load_error(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            error_code: cef::Errorcode,
+            _error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            if let (Some(browser), Some(frame), Some(url)) = (browser, frame, failed_url)
+                && frame.is_main() != 0
+                && !self.app_initiated_close.get()
+                && self.surface.matches_url(&url.to_string())
+                && note_extension_server_gone(browser.identifier(), error_code)
+            {
+                // What the page shows changes before Chromium's error page is there.
+                report_main_frame_load_end(&self.page_load_end_handler);
+            }
+        }
+
         fn on_load_end(
             &self,
             browser: Option<&mut cef::Browser>,
@@ -541,12 +574,17 @@ wrap_render_process_handler! {
             let mut browser = browser;
             let mut extra_info = extra_info;
             super::super::offscreen_slot_bridge::slot_browser_created(browser.as_deref_mut(), extra_info.as_deref_mut());
+            crate::cef::extension_sandbox_bridge::sandbox_browser_created(
+                browser.as_deref_mut(),
+                extra_info.as_deref_mut(),
+            );
             crate::cef::page_sound_bridge::sound_browser_created(browser, extra_info);
         }
 
         fn on_browser_destroyed(&self, browser: Option<&mut cef::Browser>) {
             let mut browser = browser;
             super::super::offscreen_slot_bridge::slot_browser_destroyed(browser.as_deref_mut());
+            crate::cef::extension_sandbox_bridge::sandbox_browser_destroyed(browser.as_deref_mut());
             crate::cef::page_sound_bridge::sound_browser_destroyed(browser);
         }
 
@@ -559,6 +597,10 @@ wrap_render_process_handler! {
             let mut browser = browser;
             let mut context = context;
             super::super::offscreen_slot_bridge::slot_context_created(browser.as_deref_mut(), frame, context.as_deref_mut());
+            crate::cef::extension_sandbox_bridge::sandbox_context_created(
+                browser.as_deref_mut(),
+                context.as_deref_mut(),
+            );
             crate::cef::page_sound_bridge::sound_context_created(browser, context);
         }
 

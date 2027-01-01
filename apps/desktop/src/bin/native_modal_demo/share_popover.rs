@@ -219,7 +219,7 @@ impl Render for SharePopoverDemo {
                     .text_color(ink)
                     .child(
                         svg()
-                            .path("titlebar/users.svg")
+                            .path(ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH)
                             .size(px(14.0))
                             .text_color(ink),
                     )

@@ -64,6 +64,10 @@ pub(super) fn editor_id(place: &PanelPlace, block_id: &str, item_id: Option<&str
 fn permission_label(permission: &str) -> &'static str {
     match permission {
         "sessions.open" => "Open projects and sessions",
+        "sessions.manage" => "Pin, rename, and park chats",
+        "spaces.read" => "See and switch your Spaces",
+        "inbox.read" => "See your Inbox count",
+        "usage.read" => "See your AI usage limits",
         "agents.start" => "Start agents",
         "projects.read" => "See your projects",
         "sessions.read" => "See your sessions",
@@ -89,7 +93,7 @@ impl GhostexGpuiApp {
     ) {
         if !panel_action_allowed(action, &place.granted_permissions) {
             let needed = action.required_permission().unwrap_or_default();
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Extension not allowed",
                 &format!(
@@ -140,13 +144,9 @@ impl GhostexGpuiApp {
             {
                 self.submit_panel_review(place, block_id, item_id, message, cx);
             }
-            PanelAction::MessageCoordinator(message) => self.message_native_panel_coordinator(
-                place,
-                &message.project,
-                &message.draft,
-                window,
-                cx,
-            ),
+            PanelAction::MessageCoordinator(message) => {
+                self.message_native_panel_coordinator(&message.project, &message.draft, window, cx)
+            }
             PanelAction::OpenUrl(url) => cx.open_url(url),
             PanelAction::OpenView(view) => self.open_native_panel_view(view, window, cx),
             PanelAction::Extension(target) => {
@@ -200,7 +200,7 @@ impl GhostexGpuiApp {
             let answer = gx_rpc(None, "/api/extensionPanelAction", params).await;
             if let Err(error) = answer {
                 let _ = app.update(cx, |app, cx| {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Panel didn't update",
                         &error.message,
@@ -230,7 +230,7 @@ impl GhostexGpuiApp {
     }
 
     fn native_panel_missing_project(&mut self, reference: &str, cx: &mut gpui::Context<Self>) {
-        self.dispatch_gpui_app_modal_toast(
+        self.dispatch_gpui_sidebar_toast(
             "warning",
             "Project not found",
             &format!("{reference} isn't a project on this computer. Add it with Add Project."),
@@ -292,20 +292,108 @@ impl GhostexGpuiApp {
         self.focus_local_chat(session, window, cx);
     }
 
-    /// Opens a chat of this computer with `draft` after what its message box has, not sent.
-    pub(crate) fn open_local_chat_with_draft(
+    /// Opens a chat with `draft` after what its message box has, not sent.
+    pub(crate) fn open_chat_with_draft(
         &mut self,
-        project_id: &str,
-        session_id: &str,
+        session: &SessionKey,
         draft: &str,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.add_to_native_panel_coordinator_draft(project_id, session_id, draft, cx);
-        self.focus_local_chat(&format!("{project_id}:{session_id}"), window, cx);
+        self.add_to_native_panel_coordinator_draft(session, draft, cx);
+        self.focus_chat(session, window, cx);
     }
 
-    fn focus_local_chat(
+    /// The project's one main coordinator, on whichever computer it is
+    /// (gx-core main_coordinators.rs). A gxserver older than main coordinators marks none, so the
+    /// project's most recently active coordinator here stands in.
+    pub(crate) fn project_coordinator_to_write_to(&self, project_id: &str) -> Option<SessionKey> {
+        let presentation = self.gx_store.core.presentation();
+        let project = ProjectKey {
+            machine: MachineId::Local,
+            project_id: project_id.to_string(),
+        };
+        presentation
+            .main_coordinator_in_reach(&project)
+            .or_else(|| {
+                let loaded = presentation.loaded_live(&MachineId::Local)?;
+                let session_id = panel_project_coordinator(project_id, loaded.server_sessions())?;
+                Some(SessionKey::local(project_id, session_id))
+            })
+    }
+
+    /// Opens a local project from a custom sidebar page (`projects.open` bridge call) without
+    /// leaving the custom sidebar mode.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_custom_sidebar_project(
+        &mut self,
+        reference: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Result<(), String> {
+        let Some(project_id) = self.native_panel_project_id(reference) else {
+            return Err(format!("{reference} isn't a project on this computer."));
+        };
+        let latest = self
+            .gx_store
+            .core
+            .presentation()
+            .loaded_live(&MachineId::Local)
+            .and_then(|loaded| {
+                loaded
+                    .server_sessions()
+                    .filter(|session| session.project_id == project_id)
+                    .max_by(|left, right| left.last_active_at.cmp(&right.last_active_at))
+                    .map(|session| session.session_id.clone())
+            });
+        match latest {
+            Some(session_id) => {
+                self.focus_local_chat(&format!("{project_id}:{session_id}"), window, cx);
+            }
+            None => {
+                self.swap_agents_workspace_to_project_id(Some(project_id), cx);
+                cx.notify();
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts a new agent/chat from a custom sidebar page (`agents.start` bridge call).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn start_custom_sidebar_session(
+        &mut self,
+        project_ref: &str,
+        agent: Option<String>,
+        draft: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) -> Result<(), String> {
+        let Some(project_id) = self.native_panel_project_id(project_ref) else {
+            return Err(format!("{project_ref} isn't a project on this computer."));
+        };
+        let project = ProjectKey {
+            machine: MachineId::Local,
+            project_id,
+        };
+        let agent_id = agent
+            .filter(|a| !a.trim().is_empty())
+            .or_else(|| {
+                crate::app::gx_store::read_agent_choices()
+                    .agent_for(&self.gx_store_project_agent_choice_place(&project))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "claude".to_string());
+        let group_id = project.to_sidebar_group_id();
+        self.gx_store_request_agent_launch_with_draft(
+            &agent_id,
+            Some(&group_id),
+            None,
+            draft.as_deref(),
+            cx,
+        );
+        Ok(())
+    }
+
+    pub(crate) fn focus_local_chat(
         &mut self,
         session: &str,
         window: &mut Window,
@@ -314,12 +402,16 @@ impl GhostexGpuiApp {
         let Some((project_id, session_id)) = session.split_once(':') else {
             return;
         };
-        let sidebar_session_id = SessionKey {
-            machine: MachineId::Local,
-            project_id: project_id.to_string(),
-            session_id: session_id.to_string(),
-        }
-        .to_sidebar_session_id();
+        self.focus_chat(&SessionKey::local(project_id, session_id), window, cx);
+    }
+
+    fn focus_chat(
+        &mut self,
+        session: &SessionKey,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let sidebar_session_id = session.to_sidebar_session_id();
         self.close_sidebar_extension_view(window, cx);
         self.dispatch_native_sidebar_ui(
             json!({"type": "selectSession", "sessionId": sidebar_session_id, "mode": "focus"}),
@@ -333,7 +425,6 @@ impl GhostexGpuiApp {
     /// box holds, unsent. Text for a chat box that is not open and ready yet waits for it.
     fn message_native_panel_coordinator(
         &mut self,
-        place: &PanelPlace,
         reference: &str,
         draft: &str,
         window: &mut Window,
@@ -343,14 +434,8 @@ impl GhostexGpuiApp {
             self.native_panel_missing_project(reference, cx);
             return;
         };
-        let coordinator = self
-            .gx_store
-            .core
-            .presentation()
-            .loaded_live(&MachineId::Local)
-            .and_then(|loaded| panel_project_coordinator(&project_id, loaded.server_sessions()));
-        let Some(session_id) = coordinator else {
-            self.dispatch_gpui_app_modal_toast(
+        let Some(coordinator) = self.project_coordinator_to_write_to(&project_id) else {
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "No coordinator here",
                 &format!("{reference} has no coordinator. Start one in that project first."),
@@ -358,42 +443,41 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        self.add_to_native_panel_coordinator_draft(&project_id, &session_id, draft, cx);
-        self.focus_native_panel_session(place, &format!("{project_id}:{session_id}"), window, cx);
+        self.open_chat_with_draft(&coordinator, draft, window, cx);
     }
 
     #[cfg(not(ghostex_web))]
-    fn add_to_native_panel_coordinator_draft(
+    pub(crate) fn add_to_native_panel_coordinator_draft(
         &mut self,
-        project_id: &str,
-        session_id: &str,
+        session: &SessionKey,
         draft: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        use crate::app::model::GpuiLocalWorkspaceSessionKey;
-        let key = GpuiLocalWorkspaceSessionKey {
-            project_id: project_id.to_string(),
-            session_id: session_id.to_string(),
+        use crate::app::helpers::GpuiWorkspaceTerminalSessionKey;
+        let key = crate::app::islands::workspace_key(session);
+        let open = match &key {
+            GpuiWorkspaceTerminalSessionKey::Local(key) => {
+                self.local_workspace_session_mappings.get(key).copied()
+            }
+            GpuiWorkspaceTerminalSessionKey::Remote(key) => {
+                self.remote_attach_sessions.get(key).copied()
+            }
         };
-        match self.local_workspace_session_mappings.get(&key).copied() {
+        // A tab's number names it only in the project on screen.
+        match open.and_then(|open| self.shell_session_if_still(open, &key)) {
             Some(shell_session) => self.append_to_session_chat_composer(shell_session, draft, cx),
-            None => self.hold_for_chat_composer_of(
-                crate::app::helpers::GpuiWorkspaceTerminalSessionKey::Local(key),
-                draft,
-            ),
+            None => self.hold_for_chat_composer_of(key, draft),
         }
     }
 
     #[cfg(ghostex_web)]
-    fn add_to_native_panel_coordinator_draft(
+    pub(crate) fn add_to_native_panel_coordinator_draft(
         &mut self,
-        project_id: &str,
-        session_id: &str,
+        session: &SessionKey,
         draft: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        let session = SessionKey::local(project_id, session_id);
-        self.ensure_native_chat(&session, cx)
+        self.ensure_native_chat(session, cx)
             .update(cx, |view, cx| view.append_prompt(draft, cx));
     }
 
@@ -423,7 +507,7 @@ impl GhostexGpuiApp {
             Some(mode) => {
                 self.open_view_tab(mode, window, cx);
             }
-            None => self.dispatch_gpui_app_modal_toast(
+            None => self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "View not available",
                 &format!("{view} isn't a view Ghostex can open here."),
@@ -439,7 +523,7 @@ impl GhostexGpuiApp {
         _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.dispatch_gpui_app_modal_toast(
+        self.dispatch_gpui_sidebar_toast(
             "info",
             "Open it on the computer",
             &format!("The {view} view opens in the Ghostex app."),

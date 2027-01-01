@@ -55,6 +55,8 @@ pub(crate) fn create_authenticated_health(state: &AppState) -> ServerHealthRespo
         #[cfg(not(windows))]
         launch_context: None,
         open_files: open_files_report(),
+        blocking_pool_full_ms: super::stall_watch::blocking_pool_full_for()
+            .map(|waited| waited.as_millis() as u64),
     }
 }
 
@@ -127,7 +129,9 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
     } else if endpoint_path == crate::settings_sync::EXCHANGE_ENDPOINT {
         // Synced skills carry their files (up to 8 MB together, base64 in the entries).
         32 * 1024 * 1024
-    } else if endpoint_path == crate::joined_chat::computer::UNPACK_ENDPOINT {
+    } else if endpoint_path == crate::joined_chat::computer::UNPACK_ENDPOINT
+        || endpoint_path == crate::coordinator_move::ENDPOINT
+    {
         // A whole chat with its pictures and files (joined_chat/computer.rs).
         crate::joined_chat::computer::PACK_MAX_BYTES + 1024 * 1024
     } else if endpoint_path == crate::visual_pages::IMPORT_VISUAL_PAGE_ANSWERS_ENDPOINT {

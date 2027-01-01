@@ -12,6 +12,42 @@ use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 
 impl GhostexGpuiApp {
+    /// A full-height custom sidebar HTML page (`sidebar.page`): fills everything below the
+    /// sidebar's top row with a transparent windowless web page on desktop, or an Open on computer
+    /// notice on GPUI web.
+    pub(crate) fn render_native_sidebar_custom_page(
+        &self,
+        view: &ghostex_gx_core::extension_panel::ExtensionSurfaceView,
+        appearance: &SidebarAppearance,
+    ) -> AnyElement {
+        #[cfg(not(ghostex_web))]
+        if let Some(path) = view.page.as_deref()
+            && let Some(url) = self.native_sidebar_custom_page_url(&view.extension_id, path)
+        {
+            return self.render_extension_sidebar_page(view.extension_id.clone(), url, appearance);
+        }
+        let _ = view;
+        open_on_computer_row(appearance)
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn native_sidebar_custom_page_url(&self, extension_id: &str, path: &str) -> Option<String> {
+        let entry = self.native_extension_panels()?.0.get(extension_id)?;
+        let base = entry.page_base.clone()?;
+        let page_generation = entry.page_generation;
+        let mut url = url::Url::parse(&base).ok()?.join(path).ok()?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("surface", "sidebar");
+            if page_generation > 0 {
+                query.append_pair("v", &page_generation.to_string());
+            }
+        }
+        url.path()
+            .starts_with(&format!("/ext/{extension_id}/"))
+            .then(|| url.to_string())
+    }
+
     pub(super) fn render_native_panel_web(
         &self,
         block: &PanelBlock,
@@ -51,12 +87,9 @@ impl GhostexGpuiApp {
         path: &str,
         place: &PanelPlace,
     ) -> Option<String> {
-        let base = self
-            .native_extension_panels()?
-            .0
-            .get(&place.extension_id)?
-            .page_base
-            .clone()?;
+        let entry = self.native_extension_panels()?.0.get(&place.extension_id)?;
+        let base = entry.page_base.clone()?;
+        let page_generation = entry.page_generation;
         let mut url = url::Url::parse(&base).ok()?.join(path).ok()?;
         {
             let mut query = url.query_pairs_mut();
@@ -64,6 +97,9 @@ impl GhostexGpuiApp {
             query.append_pair("block", &block.id);
             if let Some(session) = &place.session {
                 query.append_pair("session", session);
+            }
+            if page_generation > 0 {
+                query.append_pair("v", &page_generation.to_string());
             }
         }
         // Never leave the extension's own folder (gxserver checks the path too).

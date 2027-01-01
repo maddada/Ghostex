@@ -83,7 +83,14 @@ pub(crate) async fn submit_http(
         if cancelled {
             super::change_send::keep_undone(&state.paths.root_dir, &id, &asked.note);
         }
-        return reply(StatusCode::OK, json!({"ok": true, "sent": !cancelled}));
+        // Answers that left cards open went out: the app shows the page as open again.
+        let left_open = !cancelled
+            && super::store::read_record(&state.paths.root_dir, &id)
+                .is_some_and(|record| super::cards::is_left_open(&record));
+        return reply(
+            StatusCode::OK,
+            json!({"ok": true, "sent": !cancelled, "leftOpen": left_open}),
+        );
     }
     let suffix = match asked.route.as_str() {
         "answers" => VISUAL_PAGE_ANSWERS_SUFFIX,
@@ -123,12 +130,17 @@ pub(crate) async fn submit_http(
     }
 }
 
-/// The page took answers from a client: none of its waiting copies goes out after them, not even
-/// when the reader takes the answers back meanwhile (take_back.rs).
+/// The page took answers from a client, or explicitly refused them (422): none of its waiting
+/// copies goes out after them, not even when the reader takes the answers back (take_back.rs) or
+/// discards unsent change words meanwhile (issue #3505).
 pub(crate) fn note_answered(path: &str, status: StatusCode) {
     let id = (path.strip_prefix(VISUAL_PAGE_ROUTE_PREFIX))
         .and_then(|rest| rest.strip_suffix(VISUAL_PAGE_ANSWERS_SUFFIX));
-    if let Some(id) = id.filter(|_| status.is_success() || status == StatusCode::CONFLICT) {
+    if let Some(id) = id.filter(|_| {
+        status.is_success()
+            || status == StatusCode::CONFLICT
+            || status == StatusCode::UNPROCESSABLE_ENTITY
+    }) {
         pages::landed(id, "answers");
     }
 }
