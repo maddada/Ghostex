@@ -352,6 +352,7 @@ impl GhostexGpuiApp {
             self.ensure_island_chats(chats, false, cx);
             self.show_popped_out_only(&popped, cx);
         }
+        self.islands_tell_open_rows(cx);
         self.empty_projects_note(&stage, cx);
         self.islands.saved = super::saved::to_json(&super::saved::Strip {
             on: self.islands_on(),

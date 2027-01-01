@@ -177,6 +177,7 @@ impl GhostexGpuiApp {
             || machine_fold_lead
                 .as_ref()
                 .is_some_and(|(_, _, _, contains_active)| *contains_active);
+        let open_behind = !highlighted && self.sidebar_row_open(session);
         let stale = out_of_reach && !session.is_browser();
         // A coordinator's thread drawn here from another computer (`computerName`, threads.rs).
         let borrowed_thread = session.details.get("computerName").is_some();
@@ -608,6 +609,7 @@ impl GhostexGpuiApp {
                 .when(cx.has_active_drag(), |row| row.child(self.native_sidebar.drop_lines.note(LineRow::Session(session_id.clone()), scale, 0.0, 0.0)))
                 .when(!highlighted && question_fill.is_none(), |row| row.hover(|row| row.bg(appearance.session_hover)))
                 .when(highlighted, |row| row.child(super::decorations::session_outline(appearance)))
+                .when(open_behind, |row| row.child(super::open_in_flow::open_dot(appearance)))
                 .when_some(question_fill, |row, fill| row.bg(fill).hover(move |row| row.bg(fill)))
                 .children(super::threads::thread_tree_lines(session, card_height, anchor, appearance))
                 .children(self.render_native_session_decorations(session, appearance, cx))
