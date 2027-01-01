@@ -288,8 +288,10 @@ fn log_start(state: &AppState, key: &(String, String), error: Option<String>) {
 /// What a sleeping chat's row says about starting its agent only to compact it: the user did not
 /// put it away, and the start itself would set nothing going, neither a message that failed before
 /// nor a wait for an account (accounts/asleep.rs wakes that one).
-fn row_allows_start(row: &Value, session: &Value) -> bool {
+fn row_allows_start(row: &Value, session: &Value, now_ms: i64) -> bool {
+    let lifecycle = crate::domain::SessionLifecycleFields::from_session(session);
     row.get("isParked").and_then(Value::as_bool) != Some(true)
+        && !crate::session_lifecycle::is_snoozed_by_clock(&lifecycle, now_ms)
         && row
             .get("queuedPromptCount")
             .and_then(Value::as_i64)
@@ -540,7 +542,7 @@ fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Found {
             if asleep
                 && !(agent.sleeps_until_due()
                     && released_by_ghostex(&session)
-                    && row_allows_start(row, &session))
+                    && row_allows_start(row, &session, now_ms))
             {
                 continue;
             }

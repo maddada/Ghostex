@@ -167,6 +167,9 @@ async fn a_sleeping_chat_is_left_alone_when_nobody_would_expect_its_start() {
     sleeps(&by_the_user, false);
     let parked = asleep(SOON);
     store(&parked, "isParked", "1");
+    let snoozed = asleep(SOON);
+    store(&snoozed, "snoozedAt", "2026-12-31T00:00:00.000Z");
+    store(&snoozed, "snoozedUntil", "2099-01-01T00:00:00.000Z");
     let waits_for_account = asleep(SOON);
     waits_for_account.set(
         "accountRecovery",
@@ -186,6 +189,7 @@ async fn a_sleeping_chat_is_left_alone_when_nobody_would_expect_its_start() {
     for (what, chat) in [
         ("put to sleep by the user", by_the_user),
         ("parked", parked),
+        ("snoozed", snoozed),
         ("waiting for its account", waits_for_account),
         ("with a failed message", failed_message),
         ("with a waiting message", waiting_message),
