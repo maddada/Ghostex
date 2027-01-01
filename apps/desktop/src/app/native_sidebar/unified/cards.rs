@@ -2,6 +2,7 @@
 //! request and the agent.
 
 use crate::app::native_sidebar::project_tile::project_icon_element;
+use crate::app::native_sidebar::sessions::name_with_id;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -664,9 +665,9 @@ impl GhostexGpuiApp {
                                 .text_size(px(12.5 * scale))
                                 .font_weight(gpui::FontWeight::NORMAL)
                                 .text_color(appearance.muted)
-                                .child(project),
+                                .child(project)
+                                .map(|name| name_with_id(name, short_id.take(), px(6.0 * scale))),
                         )
-                        .children(short_id.take())
                         .children(right.take()),
                 )
             })
@@ -719,7 +720,8 @@ impl GhostexGpuiApp {
                                         == Some(true),
                                 |title| title.font_weight(gpui::FontWeight::SEMIBOLD),
                             )
-                            .child(crate::app::screenshot_mode::masked_string(session.title())),
+                            .child(crate::app::screenshot_mode::masked_string(session.title()))
+                            .map(|name| name_with_id(name, short_id.take(), px(6.0 * scale))),
                     )
                     // What the card holds: its crew count (CDXC:Coordinators 2026-11-11 in
                     // native_sidebar/threads.rs).
@@ -728,7 +730,6 @@ impl GhostexGpuiApp {
                         line.children(computer_badge())
                             .children(pull_request_badge())
                     })
-                    .children(short_id.take())
                     .children(right.take()),
             )
             .when(!one_line, |column| {

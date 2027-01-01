@@ -18,6 +18,7 @@ use crate::GhostexGpuiApp;
 use crate::app::helpers::chrome_color;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
+use crate::app::native_sidebar::sessions::name_with_id;
 
 /// `in 12m`, `in 3h`, `in 2d`: when a snoozed session wakes; `Indefinitely` when only the user
 /// wakes it (the shelf's own name says Snoozed).
@@ -223,11 +224,14 @@ impl GhostexGpuiApp {
                 },
             )
             .child(repo_tile(card, appearance, show_project_icons(hud), true))
-            .child(div().flex_1().min_w_0().truncate().opacity(0.8).child(
-                crate::app::screenshot_mode::masked_string(card.session.title()),
-            ))
+            .child({
+                let title = div().flex_1().min_w_0().truncate().opacity(0.8);
+                let text = crate::app::screenshot_mode::masked_string(card.session.title());
+                title
+                    .child(text)
+                    .map(|name| name_with_id(name, short_id, px(8.0 * scale)))
+            })
             .children(self.render_unified_crew_count(&card.session, appearance, cx))
-            .children(short_id)
             .children(super::threads::folded_slot(card, appearance).filter(|_| action.is_none()))
             .children(action.or(trailing))
             .when(focused, |row| {

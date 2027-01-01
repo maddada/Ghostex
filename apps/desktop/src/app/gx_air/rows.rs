@@ -19,6 +19,7 @@ use crate::app::helpers::{chrome_ink, titlebar_svg_icon, workspace_background_co
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
 use crate::app::native_sidebar::menus::{MenuOwner, record_menu_owner};
+use crate::app::native_sidebar::sessions::name_with_id;
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::native_sidebar::tooltips::sidebar_style_tooltip;
 use crate::app::screenshot_mode::masked_string;
@@ -471,22 +472,25 @@ impl GhostexGpuiApp {
             .rounded(px(9.0 * scale))
             .map(|row| gx_air_row_fill(row, selected, appearance))
             .map(|row| match face {
-                Some(face) => row.child(face).child(two_lines(
-                    title,
-                    line.map(masked_string),
-                    13.5,
-                    12.5,
-                    appearance,
-                )),
+                Some(face) => row.child(face).child(
+                    two_lines(title, line.map(masked_string), 13.5, 12.5, appearance)
+                        .map(|name| name_with_id(name, short_id, px(12.0 * scale))),
+                ),
                 None => row
                     .text_size(px(13.0 * scale))
                     .text_color(match selected {
                         true => appearance.foreground,
                         false => appearance.muted,
                     })
-                    .child(div().flex_1().min_w_0().truncate().child(title)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(title)
+                            .map(|name| name_with_id(name, short_id, px(12.0 * scale))),
+                    ),
             })
-            .children(short_id)
             .children(dot(chat.dot, scale))
             .when(show_time, |row| {
                 row.child(

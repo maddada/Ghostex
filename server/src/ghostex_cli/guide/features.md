@@ -93,6 +93,7 @@ Manages projects, workspaces, Spaces, connected computers, session groups, and s
   - **Open a session**: A click shows it in the pane you are in; `Option`-click (`Alt` on Windows and Linux) opens it in a new pane beside, and dragging its row onto a pane picks the side.
   - **Show short session IDs**: If an agent mentions a code like `G4k2p`, turn this on in **Settings > Sidebar > Power User Flags** (`showShortSessionIds`). On the phone use **Settings > Sessions > On this phone**, below **Last active times**. Both switches start off and are independent.
     - Look before the time and status on the chat row. If action buttons cover the code, move the pointer off the row. The code is text, not a separate button.
+    - On a computer, including in Gx Air, the code goes before badges such as the worker count and is hidden if the row is too narrow to show it in full.
     - The computer setting travels with a settings transfer and syncs under **Everything else**. Neither changes the phone switch.
     - **Broadcast Mode** can mask a protected value, but ordinary short IDs can stay visible when you share your screen.
   - **Several chats at once**: `Cmd`-click (`Ctrl` on Windows and Linux) or `Shift`-click chats in the sidebar to select them. Then drag any of them to move all (in Ghostex Flow also beside a pane, or into one as tabs), or right-click one for **Pin Selected**, **Park Selected**, **Sleep Selected**, **Close Selected** and the rest. One **Undo** puts a move back for all.

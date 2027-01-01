@@ -28,6 +28,30 @@ pub(crate) enum SessionRowPlace {
     UnifiedThread,
 }
 
+/// The name reserves the full first line so a wrapped ID cannot cover the controls, even with an empty title.
+pub(crate) fn name_with_id(
+    name: impl IntoElement,
+    id: Option<gpui::Div>,
+    gap: gpui::Pixels,
+) -> AnyElement {
+    let Some(id) = id else {
+        return name.into_any_element();
+    };
+    let slot = h_flex().flex_1().min_w_0().h_full().child(name);
+    h_flex()
+        .flex_1()
+        .flex_basis(px(0.0))
+        .min_w_0()
+        .h_full()
+        .flex_wrap()
+        .content_start()
+        .overflow_hidden()
+        .gap(gap)
+        .child(slot)
+        .child(id)
+        .into_any_element()
+}
+
 impl GhostexGpuiApp {
     /// CDXC:Sessions 2026-12-29 WHY:
     /// Spelling the ID first would break up the value that Broadcast mode needs to mask.
@@ -647,7 +671,8 @@ impl GhostexGpuiApp {
                 .child(h_flex().h(px(SESSION_HEIGHT * scale)).flex_shrink_0().w_full().min_w_0().pl(px(indent * scale)).pr(px(6.0 * scale)).gap(px(if session.is_chief { 10.0 } else { 6.0 } * scale))
                 .child(self.render_native_session_identity(session, icon, hovered, appearance, cx))
                 .children(super::threads::thread_apart_mark(session, appearance))
-                .child(div().id(format!("native-session-title-{session_id}")).flex_1().min_w_0().h_full().flex().items_center().child(title_with_rename_shake(div().min_w_0().truncate().when_some(title_color, |title, color| title.text_color(color)).when(bold_title, |title| title.font_weight(gpui::FontWeight::SEMIBOLD)).child(display_label), &session_id, session.rename_failed_at.as_deref(), scale)).when(session_tooltips && self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag(), |row| row.managed_discrete_tooltip_with_placement(tooltip_span.placement(), appearance.tooltip_delay, move |window, cx| super::tooltips::sidebar_tooltip(tooltip.clone(), tooltip_span, scale, window, cx))))
+                .child(div().id(format!("native-session-title-{session_id}")).flex_1().min_w_0().h_full().flex().items_center().child(title_with_rename_shake(div().min_w_0().truncate().when_some(title_color, |title, color| title.text_color(color)).when(bold_title, |title| title.font_weight(gpui::FontWeight::SEMIBOLD)).child(display_label), &session_id, session.rename_failed_at.as_deref(), scale)).when(session_tooltips && self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag(), |row| row.managed_discrete_tooltip_with_placement(tooltip_span.placement(), appearance.tooltip_delay, move |window, cx| super::tooltips::sidebar_tooltip(tooltip.clone(), tooltip_span, scale, window, cx)))
+                    .map(|name| name_with_id(name, short_id, px(6.0 * scale))))
                 // CDXC:Sidebar 2026-10-29 DECISION: User: "please swap the order of these 2 things (the threads one for orchestrator with the link tag)". The links badge comes before a coordinator's workers badge; the phone's SessionRow.tsx follows.
                 // The computer's icon leads the badges, so the badges after it never move when it
                 // shows on hover (CDXC:RemoteMachines 2026-11-25 above). When hover buttons replace
@@ -668,7 +693,6 @@ impl GhostexGpuiApp {
                 .when(!buttons_shown, |row| row.children(super::agentbox::agentbox_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .when(!buttons_shown, |row| row.children(super::cloud_box::cloud_box_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .children(machine_fold_chip)
-                .children(short_id)
                 .when(buttons_shown, |row| row.child(self.render_native_session_hover_strip(session, strip_expanded, strip_toggle, appearance, cx)))
                 .when(!trailing.is_empty() || has_computer_badge, |row| row.child(h_flex().flex_shrink_0().justify_end().gap(px(6.0 * scale)).when(has_computer_badge, |slot| slot.min_w(px(super::status::TRAILING_SLOT_WIDTH * scale))).children(trailing))))
                 .children(super::threads::worktree_branch_line(session, indent, appearance))
