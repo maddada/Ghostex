@@ -26,7 +26,7 @@ mod endpoint;
 mod message;
 mod runner;
 mod store;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 mod watch;
 

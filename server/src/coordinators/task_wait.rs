@@ -57,9 +57,12 @@ pub(crate) fn detail(project: &str, session: &str) -> Option<String> {
     own_wait(project, session).or_else(|| crate::kept_commands::detail(project, session))
 }
 
-/// Whether the chat's own agent runs what it waits on, which would end with the agent.
+/// An agent's own wait ends with it. Workers also owe kept results, even while the
+/// coordinator is compacting and the supervisor has not recorded that yet.
 pub(crate) fn holds_awake(project: &str, session: &str) -> bool {
     own_wait(project, session).is_some()
+        || (crate::kept_commands::has_any(project, session)
+            && super::thread_live(project, session).is_some())
 }
 
 fn own_wait(project: &str, session: &str) -> Option<String> {

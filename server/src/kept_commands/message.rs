@@ -1,6 +1,6 @@
 //! The one message a chat gets when its kept command ended.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -37,14 +37,18 @@ pub(super) enum Ending {
 /// Opens a file an agent could have replaced: only a plain file of its own, never one reached
 /// through a link, which could be one that agent may not read.
 fn open_plain(path: &Path) -> Option<File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_NOFOLLOW);
-    }
-    let file = options.open(path).ok()?;
+    let file = {
+        use rustix::fs::{open, openat, Mode, OFlags};
+        let folder = path.parent()?;
+        let read = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        let directory = read | OFlags::DIRECTORY;
+        let base = open(folder.parent()?, directory, Mode::empty()).ok()?;
+        let dir = openat(base, folder.file_name()?, directory, Mode::empty()).ok()?;
+        File::from(openat(dir, path.file_name()?, read | OFlags::NOCTTY, Mode::empty()).ok()?)
+    };
+    #[cfg(not(unix))]
+    let file = File::open(path).ok()?;
     let about = file.metadata().ok()?;
     #[cfg(unix)]
     if std::os::unix::fs::MetadataExt::nlink(&about) > 1 {
@@ -65,7 +69,8 @@ pub(super) fn read_ending(folder: &Path) -> Option<Ending> {
 
 /// When its runner wrote that down: gxserver may read it only hours later, at its next start.
 pub(super) fn ended_at_ms(folder: &Path) -> Option<i64> {
-    let written = std::fs::symlink_metadata(folder.join(super::RESULT_FILE))
+    let written = open_plain(&folder.join(super::RESULT_FILE))?
+        .metadata()
         .and_then(|about| about.modified())
         .ok()?;
     let since_1970 = written.duration_since(std::time::UNIX_EPOCH).ok()?;
@@ -322,6 +327,12 @@ mod tests {
     #[test]
     fn only_the_runners_own_file_is_read() {
         let folder = tempfile::tempdir().unwrap();
+        let linked = folder.path().join("linked");
+        let target = folder.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join(super::super::OUTPUT_FILE), "other").unwrap();
+        std::os::unix::fs::symlink(&target, &linked).unwrap();
+        assert_eq!(tail(&linked.join(super::super::OUTPUT_FILE)), None);
         let secret = folder.path().join("secret");
         std::fs::write(&secret, "the secret").unwrap();
         let output = folder.path().join(super::super::OUTPUT_FILE);

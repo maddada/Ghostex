@@ -28,6 +28,7 @@ pub(crate) fn tasks_of(project_id: &str, session_id: &str) -> Vec<Value> {
                 "kind": "shell",
                 "title": kept.reason,
                 "status": "running",
+                "stoppable": true,
                 "startedAt": time(kept.started_at_ms),
             })
         })
@@ -53,7 +54,7 @@ pub(crate) fn insert_into_frame(
             "detectedAt": tasks[0]["startedAt"],
         })
     });
-    if activity["kind"] != BACKGROUND {
+    if !activity.is_object() {
         return;
     }
     if !activity["background"].is_object() {

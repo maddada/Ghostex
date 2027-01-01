@@ -269,6 +269,10 @@ pub(super) fn set_runner(
     id: &str,
     runner: Process,
 ) -> Result<bool, DomainStateError> {
+    let _both = rows_and_list();
+    if super::watch::is_quitting() {
+        return Ok(false);
+    }
     let changed = db
         .execute(
             "UPDATE session_kept_commands SET state = 'running', runnerPid = ?2, runnerBirth = ?3 \
@@ -306,6 +310,9 @@ pub(super) fn end<T>(
     deliver: impl FnOnce(&Connection, &Kept) -> Result<T, DomainStateError>,
 ) -> Result<Option<T>, DomainStateError> {
     let _both = rows_and_list();
+    if super::watch::is_quitting() {
+        return Ok(None);
+    }
     let ended = with_write_tx(db, |db| {
         let row = db
             .query_row(
@@ -369,9 +376,18 @@ pub(crate) fn stop_all(
 /// Asks every command of this computer to end: Ghostex is quit with its background service. Their
 /// chats are told at the next start.
 pub(crate) fn stop_everything(db: &Connection) {
-    super::watch::leave_to_next_start();
-    for kept in active() {
-        let _ = stop(db, &kept.id, StopBy::Quit);
+    // Finish any registration or delivery already in progress before taking the last list.
+    let commands = {
+        let _both = rows_and_list();
+        super::watch::leave_to_next_start();
+        active()
+    };
+    for kept in commands {
+        if !matches!(stop(db, &kept.id, StopBy::Quit), Ok(true)) {
+            if let Some(runner) = &kept.runner {
+                super::watch::ask_to_end(runner);
+            }
+        }
     }
 }
 

@@ -505,8 +505,7 @@ fn read_claude_sections(
 /// The answer for `kept` stopped commands of Ghostex's own beside what came of the agent's. That
 /// the agent had none, or none that can be stopped, is no failure then: what is left of its own
 /// stays in the list.
-fn with_kept(kept: usize, of_agent: Result<Value, DomainStateError>) -> Value {
-    let of_agent = of_agent.unwrap_or_default();
+fn with_kept(kept: usize, of_agent: Value) -> Value {
     let count = |name: &str| of_agent[name].as_u64().unwrap_or(0);
     json!({
         "stopped": true,
@@ -590,6 +589,9 @@ pub(crate) async fn handle_stop_session_background_task_http(
         let (supported, unsupported_reason) =
             super::background::agent_stop_support(raw_agent.as_deref());
         if !supported {
+            if kept > 0 {
+                return Ok(json!({}));
+            }
             return Err(failure(
                 "unsupported",
                 unsupported_reason.unwrap_or_else(|| {
@@ -670,6 +672,9 @@ pub(crate) async fn handle_stop_session_background_task_http(
                 }
             };
             if wanted.is_empty() {
+                if kept > 0 {
+                    return Ok(super::background_stop::StopOutcome::default());
+                }
                 return Err("No running background commands were found.".to_string());
             }
             let outcome = match agent_pid {
@@ -720,7 +725,7 @@ pub(crate) async fn handle_stop_session_background_task_http(
     }
     .await;
     let outcome = if kept > 0 {
-        Ok(with_kept(kept, outcome))
+        outcome.map(|response| with_kept(kept, response))
     } else {
         outcome
     };

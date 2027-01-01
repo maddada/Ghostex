@@ -874,7 +874,7 @@ pub(crate) async fn stop_for_move(
         read_session_text(session, "projectId"),
         read_session_text(session, "sessionId"),
     ) {
-        crate::kept_commands::stop_for_move(state, &project_id, &session_id).await;
+        crate::kept_commands::stop_for_move(state, &project_id, &session_id).await?;
     }
     Ok(())
 }

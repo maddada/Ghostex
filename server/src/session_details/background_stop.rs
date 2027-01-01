@@ -708,44 +708,55 @@ pub(super) fn stop_background_tasks(
     Ok(outcome)
 }
 
-/// The processes below `root` a stop may end.
+/// Take a fresh reading of a kept command. A PID from the listing is only a candidate:
+/// check session membership again after obtaining the start time used for every signal.
 #[cfg(unix)]
-pub(crate) fn processes_below(root: i64) -> Vec<i64> {
-    let ghostex = GhostexProcesses::new();
-    ProcessTree::read(&[root]).below(root, |pid, command| {
-        ghostex.standing(pid, command) == Standing::Ordinary
-    })
-}
-
-/// The processes in the session `leader` began, without `leader`.
-#[cfg(unix)]
-pub(crate) fn processes_in_session(leader: i64) -> Vec<i64> {
-    crate::zmx::all_process_ids()
+fn command_targets(leader: u32, birth: Option<&str>, ghostex: &GhostexProcesses) -> Vec<Target> {
+    let id = i64::from(leader);
+    let own = leader == std::process::id();
+    let in_session = |pid: i64| {
+        // SAFETY: getsid only asks the kernel for this process's session.
+        i32::try_from(pid).is_ok_and(|pid| pid > 1 && i64::from(unsafe { libc::getsid(pid) }) == id)
+    };
+    let mut candidates: HashSet<i64> = crate::zmx::all_process_ids()
         .into_iter()
-        .filter(|pid| {
-            // SAFETY: only asks.
-            i32::try_from(*pid).is_ok_and(|pid| i64::from(unsafe { libc::getsid(pid) }) == leader)
-                && *pid != leader
-        })
-        .collect()
-}
-
-/// Ends `pids` and everything below them by the rules above, for the commands Ghostex keeps
-/// (kept_commands/): asked first, ended after `grace`.
-#[cfg(unix)]
-pub(crate) fn end_processes(pids: &[i64], grace: Duration) {
-    let ghostex = GhostexProcesses::new();
-    let seeds: Vec<Target> = pids
-        .iter()
+        .filter(|pid| in_session(*pid))
+        .collect();
+    if own {
+        // A child may have started a separate session. Frozen follows its descendants.
+        let tree = ProcessTree::read(&[id]);
+        candidates.extend(tree.children.get(&id).into_iter().flatten().copied());
+    }
+    let targets = candidates
+        .into_iter()
         .filter_map(|pid| {
-            let start = facts(*pid)?.start;
-            (ghostex.standing(*pid, &command_now(*pid)?) == Standing::Ordinary).then_some(Target {
-                pid: *pid,
-                start,
-                holder: *pid,
+            let info = facts(pid)?;
+            if !(in_session(pid) || own && info.parent == id) {
+                return None;
+            }
+            (ghostex.standing(pid, &command_now(pid)?) == Standing::Ordinary).then_some(Target {
+                pid,
+                start: info.start,
+                holder: pid,
             })
         })
         .collect();
+    // Once the runner has gone its session remains its own while any member survives.
+    // A new process with its PID means that session has gone too.
+    if !own
+        && crate::platform::process_start::start_identity(leader)
+            .is_some_and(|current| Some(current.as_str()) != birth)
+    {
+        return Vec::new();
+    }
+    targets
+}
+
+/// Ends the command and what it spawned, including children a TERM handler leaves behind.
+#[cfg(unix)]
+pub(crate) fn end_kept_processes(leader: u32, birth: Option<&str>, grace: Duration) {
+    let ghostex = GhostexProcesses::new();
+    let seeds = command_targets(leader, birth, &ghostex);
     if seeds.is_empty() {
         return;
     }
@@ -753,11 +764,13 @@ pub(crate) fn end_processes(pids: &[i64], grace: Duration) {
     frozen.freeze(seeds, &ghostex);
     frozen.signal_all(libc::SIGTERM, &ghostex);
     frozen.resume_all();
-    let left = frozen.wait_until_gone(grace);
+    let mut left = frozen.wait_until_gone(grace);
+    left.extend(command_targets(leader, birth, &ghostex));
     if !left.is_empty() {
-        frozen.freeze(left, &ghostex);
-        frozen.signal_all(libc::SIGKILL, &ghostex);
-        frozen.wait_until_gone(KILL_GRACE);
+        let mut remaining = Frozen::default();
+        remaining.freeze(left, &ghostex);
+        remaining.signal_all(libc::SIGKILL, &ghostex);
+        remaining.wait_until_gone(KILL_GRACE);
     }
 }
 

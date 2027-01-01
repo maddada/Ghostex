@@ -386,6 +386,24 @@ fn a_gone_chat_leaves_nothing_running_or_waiting() {
 }
 
 #[test]
+fn git_global_options_precede_the_command() {
+    let git = |action: &str| {
+        [
+            "/usr/bin/git",
+            "-C",
+            "test folder",
+            "-c",
+            "color.ui=false",
+            action,
+            "-f",
+        ]
+        .map(str::to_owned)
+    };
+    assert!(super::deletes(&git("clean")));
+    assert!(!super::deletes(&git("fetch")));
+}
+
+#[test]
 fn what_may_not_leave_a_command_running_is_refused() {
     let request = json!({"op":"keep","reason":"Build","seconds":60});
     let read_only = Chat::with(json!({ (crate::coordinators::READ_ONLY_THREAD_KEY): true }));
@@ -434,6 +452,14 @@ fn the_chat_lists_a_kept_command_beside_the_agents_own() {
     assert_eq!(background["count"], 2);
     assert_eq!(background["tasks"][0]["id"], id.as_str());
     assert_eq!(background["tasks"][1]["id"], "b1");
+    assert_eq!(background["tasks"][0]["stoppable"], true);
+    let mut busy = json!({"terminalActivity":{"kind":"working"}});
+    super::insert_into_frame(busy.as_object_mut().unwrap(), &chat.key.0, &chat.key.1);
+    assert_eq!(busy["terminalActivity"]["kind"], "working");
+    assert_eq!(
+        busy["terminalActivity"]["background"]["tasks"][0]["id"],
+        id.as_str()
+    );
     let mut idle = json!({});
     super::insert_into_frame(idle.as_object_mut().unwrap(), &chat.key.0, &chat.key.1);
     assert_eq!(idle["terminalActivity"]["background"]["count"], 1);

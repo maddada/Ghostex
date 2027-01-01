@@ -14,6 +14,29 @@ pub(crate) fn is_runner_arguments(arguments: &[String]) -> bool {
 /// those (acp/delete_check.rs), which it can't for a command that has left the agent.
 pub fn deletes(program: &[String]) -> bool {
     use crate::acp::delete_check::is_delete_command;
+    // With an argument vector we can skip Git's global options and their values before
+    // passing the subcommand to the normal check. A folder name can be several words.
+    if let Some((name, mut args)) = program.split_first() {
+        if std::path::Path::new(name)
+            .file_name()
+            .is_some_and(|file| file == "git")
+        {
+            while let Some((option, rest)) = args.split_first() {
+                if !option.starts_with('-') {
+                    break;
+                }
+                args = match option.as_str() {
+                    "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" => {
+                        rest.get(1..).unwrap_or_default()
+                    }
+                    _ => rest,
+                };
+            }
+            if is_delete_command(&format!("git {}", args.join(" "))) {
+                return true;
+            }
+        }
+    }
     // A script after `bash -c` is one argument, so one with several words is looked at by itself too.
     is_delete_command(&program.join(" "))
         || program
@@ -46,7 +69,7 @@ mod unix {
     use super::super::{GO, HEARD, NOT_STARTED, OUTPUT_FILE, RESULT_FILE, RUNNER_COMMAND, STARTED};
     use crate::ghostex_cli::launchers::{cli_command, running_program};
     use crate::platform::orphans;
-    use crate::session_details::{end_processes, processes_below, processes_in_session};
+    use crate::session_details::end_kept_processes;
 
     const TICK: Duration = Duration::from_millis(400);
     /// How long a command gets to end by itself after it was asked to.
@@ -127,10 +150,6 @@ mod unix {
             libc::signal(libc::SIGINT, nothing);
             libc::signal(libc::SIGPIPE, nothing);
         }
-    }
-
-    fn own_pid() -> i64 {
-        std::process::id().into()
     }
 
     fn asked_to_end() -> bool {
@@ -265,9 +284,8 @@ mod unix {
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    // `&` in a script: what stays in this session would run on unseen. What made
-                    // itself a daemon left it, and stays as it would without Ghostex.
-                    end_processes(&processes_in_session(own_pid()), LEFTOVER_GRACE);
+                    // End any children still attached to the runner or its session.
+                    end_kept_processes(std::process::id(), None, LEFTOVER_GRACE);
                     return ending_of(status);
                 }
                 Ok(None) => {}
@@ -295,9 +313,7 @@ mod unix {
     /// Ends the command because it was asked for or its time is over, with everything it started;
     /// on Linux what left this session comes to this process when its parent ends.
     fn stop(mut child: Child, why: Ending) -> Ending {
-        let mut all = processes_in_session(own_pid());
-        all.extend(processes_below(own_pid()));
-        end_processes(&all, GRACE);
+        end_kept_processes(std::process::id(), None, GRACE);
         // Whatever it is called, this one is this process's own child to end.
         let _ = child.kill();
         let _ = child.wait();

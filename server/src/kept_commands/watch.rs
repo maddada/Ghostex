@@ -75,11 +75,11 @@ fn end_without_runner(runner: &Process) {
         if of_another || !crate::platform::process_start::is_of_this_boot(&runner.birth) {
             return;
         }
-        let mut pids = crate::session_details::processes_in_session(i64::from(runner.pid));
-        if is_there {
-            pids.push(i64::from(runner.pid));
-        }
-        crate::session_details::end_processes(&pids, Duration::from_secs(2));
+        crate::session_details::end_kept_processes(
+            runner.pid,
+            Some(&runner.birth),
+            Duration::from_secs(2),
+        );
     }
     #[cfg(not(unix))]
     let _ = runner;
@@ -118,6 +118,9 @@ pub(crate) fn start(state: Arc<AppState>) {
             .await
             .unwrap_or_default();
             reports = seen;
+            if is_quitting() {
+                break;
+            }
             for (project_id, session_id) in &told {
                 crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
                     &state, project_id, session_id,
@@ -165,6 +168,9 @@ pub(super) fn look(
     };
     reports.retain(|id, _| active.iter().any(|kept| kept.id == *id));
     for kept in active {
+        if is_quitting() {
+            break;
+        }
         // One that could not be settled now (the queue is full, the database busy) is tried again.
         if let Ok(Some(chat)) = look_at(db, &repository, paths, &kept, reports) {
             told.push(chat);
@@ -272,6 +278,9 @@ fn settle(
 
 /// Removes what ended a week ago, and folders no row names any more.
 fn clean_up(db: &Connection, paths: &GxserverPaths) {
+    if !std::fs::symlink_metadata(all_folders(paths)).is_ok_and(|meta| meta.is_dir()) {
+        return;
+    }
     for id in store::take_old(db).unwrap_or_default() {
         let _ = std::fs::remove_dir_all(folder(paths, &id));
     }
@@ -295,22 +304,36 @@ fn clean_up(db: &Connection, paths: &GxserverPaths) {
 
 /// Before a chat moves: ends its commands and waits until their messages are in its queue, which
 /// goes along.
-pub(crate) async fn stop_for_move(state: &Arc<AppState>, project_id: &str, session_id: &str) {
+pub(crate) async fn stop_for_move(
+    state: &Arc<AppState>,
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    if store::of_session(project_id, session_id).is_empty() {
+        return Ok(());
+    }
     let (worker, project, session) = (
         state.clone(),
         project_id.to_string(),
         session_id.to_string(),
     );
-    let count = tokio::task::spawn_blocking(move || {
-        let db = open_gxserver_database(&worker.paths).ok()?;
-        store::stop_all(&db, &project, &session, StopBy::Moved).ok()
+    let retry = || {
+        DomainStateError::bad_request(
+            "A background result is still pending. Try moving the chat again shortly.".to_string(),
+        )
+    };
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&worker.paths).map_err(|_| retry())?;
+        store::stop_all(&db, &project, &session, StopBy::Moved)
     })
     .await
-    .ok()
-    .flatten()
-    .unwrap_or(0);
+    .map_err(|_| retry())??;
     let until = Instant::now() + Duration::from_millis(ENDING_MS as u64 + 10_000);
-    while count > 0 && store::has_any(project_id, session_id) && Instant::now() < until {
+    while store::has_any(project_id, session_id) {
+        if Instant::now() >= until {
+            return Err(retry());
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    Ok(())
 }
