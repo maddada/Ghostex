@@ -1168,6 +1168,11 @@ fn coordinator_is_compacting(session: &Value, acp_state_slot: &mut Option<Option
     })
 }
 
+/// Whether the session is compacting right now.
+pub(super) fn session_is_compacting(session: &Value) -> bool {
+    coordinator_is_compacting(session, &mut None)
+}
+
 /// Whether the coordinator session is genuinely idle and safe to compact or receive queued reports.
 fn coordinator_is_idle(
     db: &rusqlite::Connection,

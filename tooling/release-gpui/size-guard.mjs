@@ -8,6 +8,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 export const DEFAULT_BUDGETS_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'size-budgets.json');
 export const MIN_GROWTH_REASON_LENGTH = 10;
 const MB = 1_000_000;
+// Shaders, lookup tables and pieces the Inter faces share repeat too, up to 70 KB (measured in 15.1.0).
+const REPEATED_BLOCK_MIN_BYTES = 100_000;
 
 export function formatMB(bytes) {
   return `${(bytes / MB).toFixed(2)} MB`;
@@ -290,6 +293,85 @@ export function fetchPreviousStableReleaseAssets({
   };
 }
 
+// One fixed random number per byte value, for the rolling sum below.
+const GEAR = Uint32Array.from({ length: 256 }, (_, value) =>
+  createHash('sha256').update(String(value)).digest().readUInt32LE(0)
+);
+
+/*
+ * CDXC:Build 2026-12-31 WHY:
+ * Finds data that sits in a program more than once. A Rust `const` with include_bytes!/include_str!
+ * is copied into every compile unit that uses it, and the compiler picks the units: 15.1.0 had three
+ * sets of the Inter fonts on Linux and two on the Mac and Windows (2.5 MB each), a Mac trial build of
+ * the same night three. A `static` sits there once.
+ * Two copies start at any address, so the program is cut where its own bytes say so (a rolling sum
+ * over the last 32). When a piece was there before, the two copies are followed to their ends. One
+ * pass, a second or two for a whole app.
+ */
+export function findRepeatedBlocks(bytes) {
+  const pieceOffsets = new Map();
+  const blocks = [];
+  let searched = 0; // nothing before this address can start another block
+  let sum = 0;
+  let start = 0;
+  for (let at = 0; at < bytes.length; at += 1) {
+    sum = ((sum << 1) + GEAR[bytes[at]]) | 0;
+    if ((sum >>> 21 !== 0 || at - start < 255) && at !== bytes.length - 1) continue;
+    const digest = createHash('sha1')
+      .update(bytes.subarray(start, at + 1))
+      .digest('base64');
+    let firstOffset = pieceOffsets.get(digest);
+    if (firstOffset === undefined) {
+      pieceOffsets.set(digest, start);
+    } else {
+      let offset = start;
+      let size = at + 1 - start;
+      // Neither loop lets the two copies run into each other, which a steady pattern would.
+      while (
+        offset > searched &&
+        offset > firstOffset + size &&
+        firstOffset > 0 &&
+        bytes[offset - 1] === bytes[firstOffset - 1]
+      ) {
+        offset -= 1;
+        firstOffset -= 1;
+        size += 1;
+      }
+      while (
+        offset + size < bytes.length &&
+        firstOffset + size < offset &&
+        bytes[offset + size] === bytes[firstOffset + size]
+      ) {
+        size += 1;
+      }
+      if (size >= REPEATED_BLOCK_MIN_BYTES) {
+        // Padding is no block.
+        if (new Set(bytes.subarray(offset, offset + size)).size >= 16) blocks.push({ firstOffset, offset, size });
+        searched = offset + size;
+        at = Math.max(at, searched - 1);
+      }
+    }
+    start = at + 1;
+  }
+  return blocks;
+}
+
+export function renderRepeatedBlocks({ blocks, bytes, name }) {
+  if (blocks.length === 0)
+    return `Repeated data OK: no block over ${formatMB(REPEATED_BLOCK_MIN_BYTES)} sits in ${name} twice`;
+  const lines = blocks.map(({ firstOffset, offset, size }) => {
+    const head = Buffer.from(bytes.subarray(offset, offset + 60)).toString('latin1');
+    return `  ${formatMB(size)} at 0x${offset.toString(16)}, first at 0x${firstOffset.toString(16)}: ${head.replace(/[^\x20-\x7e]+/gu, '.')}`;
+  });
+  const total = formatMB(blocks.reduce((sum, block) => sum + block.size, 0));
+  return [
+    `Repeated data in ${name}:`,
+    ...lines,
+    `::warning title=Repeated data in ${name}::${total} sit in this program more than once (listed in the log above). ` +
+      'An embedded file repeats when it is a `const`: make its include_bytes!/include_str! a `static`.',
+  ].join('\n');
+}
+
 function parseCliArgs(argv) {
   const [command, target, ...rest] = argv;
   const options = { budgetsPath: DEFAULT_BUDGETS_PATH, previousAssetsPath: null, version: null };
@@ -331,6 +413,17 @@ function main() {
     return;
   }
 
+  // Only ever a notice: how often a block sits in a program is up to the compiler, and packed it
+  // costs a fraction of its size, so it is never worth stopping a release.
+  if (command === 'check-repeats') {
+    if (!target || !existsSync(target)) {
+      throw new Error(`Program is missing: ${target ?? '<empty>'}`);
+    }
+    const bytes = readFileSync(target);
+    console.log(renderRepeatedBlocks({ blocks: findRepeatedBlocks(bytes), bytes, name: path.basename(target) }));
+    return;
+  }
+
   if (command === 'check-manifest') {
     if (!target || !existsSync(target)) {
       throw new Error(`Release manifest is missing: ${target ?? '<empty>'}`);
@@ -356,6 +449,7 @@ function main() {
 
   throw new Error(
     'Usage: size-guard.mjs check-file <path> [--budgets PATH] [--version X.Y.Z] | ' +
+      'check-repeats <program> | ' +
       'check-manifest <manifest.json> [--budgets PATH] [--previous-assets JSON] [--version X.Y.Z]'
   );
 }

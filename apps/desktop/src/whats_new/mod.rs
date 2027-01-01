@@ -24,7 +24,7 @@ pub(crate) use news::*;
 use crate::go_back::THIS_VERSION;
 
 /// The newest versions' parts of CHANGELOG.md, newest first, as written there.
-const CHANGELOG: &str = include_str!(concat!(env!("OUT_DIR"), "/whats_new_changelog.md"));
+static CHANGELOG: &str = include_str!(concat!(env!("OUT_DIR"), "/whats_new_changelog.md"));
 /// The newest `whats-new.json` files as one list, with each picture's checksum.
 const RELEASES: &str = include_str!(concat!(env!("OUT_DIR"), "/whats_new_releases.json"));
 

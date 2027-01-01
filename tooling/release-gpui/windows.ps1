@@ -204,6 +204,10 @@ if ($RunStage) {
     if (Test-Path (Join-Path $AppDir "libcef.dll")) {
         throw "Windows release build still bundles libcef.dll"
     }
+    # Names large data that sits in a program more than once. Only a notice (CDXC:Build in size-guard.mjs).
+    foreach ($program in @("ghostex-gpui-runtime.exe", "resources/native/gxserver.exe")) {
+        & node (Join-Path $ScriptDir "size-guard.mjs") check-repeats (Join-Path $AppDir $program)
+    }
     $WslArchive = Join-Path $AppDir "resources/wsl/gxserver-linux-$Arch.tar.gz"
     $OnDemandManifestPath = Join-Path $AppDir "resources/on-demand-resources.json"
     if (-not (Test-Path $OnDemandManifestPath)) {
