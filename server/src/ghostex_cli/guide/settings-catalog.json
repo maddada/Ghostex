@@ -12112,6 +12112,17 @@
       "agentWritable": false
     },
     {
+      "key": "coordinatorOwnKinds",
+      "title": "Add kind of work",
+      "subtitle": "Your own kinds of work below the three fixed ones, each with a name, when it counts and its models: Writing, or Review with Another provider than the work. Press a kind's name for which model it starts with (First with room or Most left to use) and its computer. One coordinator can differ: open Control panel in its chat. Also ghostex coordinator setup kind.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "models",
+      "sectionTitle": "Thread models",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "coordinatorCarryOn",
       "title": "Go on with the next model",
       "subtitle": "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.",
@@ -15486,17 +15497,6 @@
       "agentWritable": false
     },
     {
-      "key": "coordinatorControlPanel",
-      "title": "Coordinator control panel",
-      "subtitle": "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Built-in",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
       "key": "botsHidden",
       "title": "Hide Bots",
       "subtitle": "Stop offering Bots, the sidebar mode with one row per Hermes profile. Hidden by default; offered only where the Hermes CLI is installed.",
@@ -15800,18 +15800,6 @@
       "key": "chatToolCallLines",
       "title": "Tool call lines",
       "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Beta",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "coordinatorControlPanelEnabled",
-      "title": "Coordinator control panel",
-      "subtitle": "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
