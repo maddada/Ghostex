@@ -243,15 +243,7 @@ pub(crate) fn gpui_local_terminal_attachment_reference(
     };
 
     #[cfg(target_os = "windows")]
-    let referenced_path = if matches!(
-        windows_terminal_backend::resolve_current(),
-        Ok(windows_terminal_backend::ResolvedWindowsTerminalBackend::Wsl { .. })
-    ) {
-        windows_terminal_backend::wsl_path_for_windows_path(path)
-            .map_err(|_| "The selected path could not be converted for WSL.".to_string())?
-    } else {
-        path.to_string_lossy().into_owned()
-    };
+    let referenced_path = windows_terminal_backend::wsl_path_for_windows_path(path)?;
     #[cfg(not(target_os = "windows"))]
     let referenced_path = path.to_string_lossy().into_owned();
 

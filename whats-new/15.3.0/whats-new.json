@@ -1,0 +1,30 @@
+{
+  "pictures": [
+    {
+      "file": "1-open-chats.webp",
+      "title": "See which chats are open",
+      "text": "In Ghostex Flow, a small dot stands left of every chat that is open as a pane."
+    },
+    {
+      "file": "2-queue.webp",
+      "title": "Queue a message you just sent",
+      "text": "While the agent works, the clock beside your message, or Tab, lets it wait until the reply is done."
+    },
+    {
+      "file": "3-reopen-tab.webp",
+      "title": "Reopen a closed browser tab",
+      "text": "Right-click a browser tab for Reopen tab and Duplicate."
+    },
+    {
+      "file": "4-keep-for-later.webp",
+      "title": "Keep a suggestion for later",
+      "text": "The pause button on a suggestion in the Inbox puts it in the chat's queue, where it waits until you send it."
+    },
+    {
+      "file": "5-models.webp",
+      "title": "Several models for a kind of work",
+      "text": "A coordinator starts a thread on the first one with room."
+    }
+  ],
+  "summary": []
+}

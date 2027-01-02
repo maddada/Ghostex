@@ -2,7 +2,7 @@
 //! short value and a chevron at the right edge. The whole row is the button.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
-use super::row::{ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, settings_icon};
+use super::row::{ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, SMALL_ICON_ROOM, settings_icon};
 use super::steady::skeleton;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -53,7 +53,7 @@ fn open_row_bound(
         .min_h(px(ROW_MIN_HEIGHT))
         .px(px(ROW_PADDING_X))
         .py(px(ROW_PADDING_Y))
-        .gap(px(12.0))
+        .gap(px(SMALL_ICON_ROOM.1))
         .items_center()
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
@@ -63,7 +63,7 @@ fn open_row_bound(
         .children(row.icon.map(|icon| {
             div()
                 .flex_shrink_0()
-                .size(px(24.0))
+                .size(px(SMALL_ICON_ROOM.0))
                 .flex()
                 .items_center()
                 .justify_center()

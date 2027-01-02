@@ -1165,11 +1165,9 @@ impl NativeChatView {
                 cx,
             );
         }
-        let rows = super::option_menu::question_snooze_rows(id);
-        self.ask_soft_menu_button(
+        self.snooze_clock(
             SharedString::from(format!("question-form-snooze:{id}")),
-            "Snooze".to_string(),
-            rows,
+            id,
             p,
             cx,
         )

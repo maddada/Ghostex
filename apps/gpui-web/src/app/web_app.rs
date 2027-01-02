@@ -493,6 +493,7 @@ impl GhostexGpuiApp {
 
     // Native focus and window plumbing the browser has no counterpart for.
     pub(crate) fn reveal_floating_sessions(&mut self, _cx: &mut Context<Self>) {}
+    pub(crate) fn reveal_opened_session(&mut self, _row_id: &str, _cx: &mut Context<Self>) {}
 
     /// Popout opens a session in a window of its own on the desktop (app/session_popup/); a page
     /// has no windows.
@@ -501,6 +502,18 @@ impl GhostexGpuiApp {
     /// Option-click opens a session in a pane beside the one in front on the desktop
     /// (app/row_open.rs); a page has one pane, so the click only shows the session.
     pub(crate) fn note_row_click(&mut self, _row_id: &str, _beside: bool) {}
+
+    /// The desktop keeps a click on a terminal until its computer is connected (app/row_wait.rs);
+    /// this build connects to no other computer.
+    pub(crate) fn row_waiting_for_its_computer(&self) -> Option<&str> {
+        None
+    }
+    pub(crate) fn row_opens_while_away(&self, _row_id: &str) -> bool {
+        false
+    }
+    pub(crate) fn row_waits_since(&self, _then: web_time::Instant) -> bool {
+        false
+    }
 
     /// The desktop connects to a computer a coordinator's nested thread runs on before opening it
     /// (session_chat_fork_branches.rs); this build streams no other computer, so it never nests one.

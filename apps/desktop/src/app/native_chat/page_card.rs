@@ -1007,8 +1007,16 @@ impl NativeChatView {
                 )
             })
             .when_some(waiting.zip(page_id.clone()), |this, (_, page_id)| {
-                let snoozed = later.then(|| self.snoozed_word(&page_id));
-                this.child(snooze_button(key, &page_id, snoozed, p, cx))
+                this.child(if later {
+                    bring_back_button(key, &page_id, self.snoozed_word(&page_id), p, cx)
+                } else {
+                    self.snooze_clock(
+                        SharedString::from(format!("visual-page-snooze:{key}")),
+                        &page_id,
+                        p,
+                        cx,
+                    )
+                })
             })
             .children(
                 answered_at
@@ -1343,28 +1351,18 @@ pub(super) const BRING_BACK: &str = "Bring back";
 /// window/settings_modal/fields/tag_list.rs).
 pub(super) const STAR_YELLOW: u32 = 0xf3cd5f;
 
-/// The filled button the card opens its page with (also the hover label over the picture).
-/// "Snooze" with its lengths on a page still waiting: the question form's quiet button
-/// (`ask_soft_menu_button`), which keeps its press from opening the page behind it. On a snoozed one
-/// (`snoozed`: its words) the same button is the mark, with a clock and an x, and brings it back: a
-/// mark and a second button beside it left the title no room.
-fn snooze_button(
+/// The snoozed status doubles as Bring back to leave room for the page title.
+fn bring_back_button(
     key: &str,
     page_id: &str,
-    snoozed: Option<String>,
+    words: String,
     p: &ChatAppearance,
     cx: &Context<NativeChatView>,
 ) -> AnyElement {
     let s = p.scale;
     let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
     let hover_fill = p.foreground.opacity(hover);
-    let later = snoozed.is_some();
-    let words = snoozed.unwrap_or_else(|| "Snooze".to_string());
-    let label = if later {
-        format!("{BRING_BACK}: {words}")
-    } else {
-        words.clone()
-    };
+    let label = format!("{BRING_BACK}: {words}");
     let glyph = |path: &'static str| svg().path(path).size(px(12.0 * s)).text_color(p.muted);
     let page_id = page_id.to_string();
     div()
@@ -1384,32 +1382,17 @@ fn snooze_button(
         .font_weight(FontWeight::MEDIUM)
         .chat_cursor_pointer()
         .hover(move |style| style.bg(hover_fill))
-        .when(later, |this| {
-            this.child(glyph("titlebar/clock.svg"))
-                .tooltip(|window, cx| {
-                    crate::app::screenshot_mode::tooltip(BRING_BACK).build(window, cx)
-                })
-        })
+        .child(glyph("titlebar/clock.svg"))
+        .tooltip(|window, cx| crate::app::screenshot_mode::tooltip(BRING_BACK).build(window, cx))
         .child(words)
-        .child(glyph(if later {
-            "titlebar/x.svg"
-        } else {
-            "titlebar/chevron-down.svg"
+        .child(glyph("titlebar/x.svg"))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.invoke(
+                json!({"type": "questionForLater", "id": page_id, "later": false}),
+                cx,
+            );
         }))
-        .on_click(
-            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                if later {
-                    cx.stop_propagation();
-                    this.invoke(
-                        json!({"type": "questionForLater", "id": page_id, "later": false}),
-                        cx,
-                    );
-                } else {
-                    let rows = super::option_menu::question_snooze_rows(&page_id);
-                    this.open_button_menu(rows, event, window, cx);
-                }
-            }),
-        )
         .into_any_element()
 }
 
@@ -1421,8 +1404,8 @@ pub(crate) fn exported_page_url(url: &str) -> String {
     format!("{}/export", url[..end].trim_end_matches('/'))
 }
 
-/// A Live page card's ⋯ menu command that the app runs, not the chat core: Share link and the
-/// desktop's Export (`event` is the host message the old buttons sent).
+/// A Live page card's ⋯ menu command that the app runs, not the chat core: Share and the
+/// browser's Export (`event` is the host message the old buttons sent).
 pub(super) const PAGE_CARD_HOST_COMMAND: &str = "pageCardHost";
 
 /// The toggle key of a page card's ⋯ menu (menu_toggle.rs).
@@ -1430,9 +1413,9 @@ const PAGE_MENU_TRIGGER: &str = "chat-page-card-more";
 
 impl NativeChatView {
     /// A Live page card's ⋯ and right-click menu, in the page window's groups
-    /// (window/visual_page_modal/more_menu_panel.rs): Your answer (Take back answer), Off my list (Dismiss while it
-    /// waits, and with `snooze` Snooze, which the card's own button offers otherwise; Mark as unread once dismissed), Use elsewhere, then More with Star, Export page and
-    /// Import answers. `reference_title` names the page in a copied reference; `title` is the one
+    /// (window/visual_page_modal/more_menu_panel.rs). Offer Snooze here only when the card
+    /// has no clock. Use elsewhere includes Share, followed by Star (in the browser under
+    /// More, beside Export page). `reference_title` names the page in a copied reference; `title` is the one
     /// drawn. The page's theme stays in its window, which it acts on.
     /// SEE-ALSO: the phone's `pageMenuRows` (apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx).
     #[allow(clippy::too_many_arguments)]
@@ -1490,16 +1473,14 @@ impl NativeChatView {
         rows.extend(page_reference_rows(page_id, reference_title));
         #[cfg(not(ghostex_web))]
         rows.push(json!({
-            "label": if crate::app::window::share_link_popover::is_page_shared(page_id) {
-                "Manage shared link"
-            } else {
-                "Share link\u{2026}"
-            },
-            "iconPath": "titlebar/link.svg",
+            "label": PageAction::ShareLink.label(),
+            "iconPath": PageAction::ShareLink.icon(),
+            "tooltip": PageAction::ShareLink.hint(),
             "command": {"type": PAGE_CARD_HOST_COMMAND, "event": {
                 "type": "shareVisualPage",
                 "pageId": page_id,
                 "title": title,
+                "url": page_url,
             }},
         }));
         #[cfg(ghostex_web)]
@@ -1509,60 +1490,33 @@ impl NativeChatView {
         let starred = self.snapshot["starredPages"]
             .as_array()
             .is_some_and(|ids| ids.iter().any(|id| id == page_id));
-        // The desktop has its own gxserver build the file and saves it
-        // (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), which works for a page
-        // on a computer with an older Ghostex; the web build hands the page's export address to
-        // the browser. The file is one HTML page anyone can open and answer in a browser; its Send
-        // gives the answers as JSON, which the chat box imports (CDXC:SessionChat 2026-11-13
-        // DECISION in server/src/visual_pages/exported.rs).
-        #[cfg(not(ghostex_web))]
-        let export = json!({"type": PAGE_CARD_HOST_COMMAND, "event": {
-            "type": "exportVisualPage",
-            "url": page_url,
-        }});
-        #[cfg(ghostex_web)]
-        let export = json!({
-            "type": "openMarkdownLink",
-            "href": exported_page_url(page_url),
-            "external": true,
+        let star = json!({
+            "label": if starred { "Unstar page" } else { "Star page" },
+            "iconPath": if starred { "titlebar/star-filled.svg" } else { "titlebar/star.svg" },
+            "command": {"type": "pageStar", "id": page_id, "starred": !starred},
         });
-        #[allow(unused_mut)]
-        let mut more = vec![
-            json!({
-                "label": if starred { "Unstar page" } else { "Star page" },
-                "iconPath": if starred { "titlebar/star-filled.svg" } else { "titlebar/star.svg" },
-                "command": {"type": "pageStar", "id": page_id, "starred": !starred},
-            }),
-            json!({
-                "label": "Export page",
-                "iconPath": "titlebar/file-down.svg",
-                "command": export,
-            }),
-        ];
         #[cfg(not(ghostex_web))]
-        more.push(json!({
-            "label": PageAction::SendToClaude.label(),
-            "iconPath": PageAction::SendToClaude.icon(),
-            "tooltip": PageAction::SendToClaude.hint(),
-            "command": {"type": PAGE_CARD_HOST_COMMAND, "event": {
-                "type": "sendVisualPageToClaude",
-                "url": page_url,
-            }},
-        }));
-        // The web build picks no file here: its chat box takes the answers file.
-        #[cfg(not(ghostex_web))]
-        more.push(json!({
-            "label": "Import answers",
-            "iconPath": "titlebar/file-up.svg",
-            "command": {"type": PAGE_CARD_IMPORT_COMMAND},
-        }));
-        rows.push(json!({"label": "More", "iconPath": "titlebar/dots.svg", "children": more}));
+        rows.push(star);
+        // The browser has no Share window: it hands the page's export address on. The file is one
+        // HTML page anyone can open and answer in a browser; its Send gives the answers as JSON,
+        // which the chat box imports (CDXC:SessionChat 2026-11-13 DECISION in
+        // server/src/visual_pages/exported.rs).
+        #[cfg(ghostex_web)]
+        {
+            let export = json!({
+                "label": PageAction::Export.label(),
+                "iconPath": PageAction::Export.icon(),
+                "command": {
+                    "type": "openMarkdownLink",
+                    "href": exported_page_url(page_url),
+                    "external": true,
+                },
+            });
+            rows.push(json!({"label": "More", "iconPath": "titlebar/dots.svg", "children": [star, export]}));
+        }
         rows
     }
 }
-
-/// Import answers on the card's menu, which the chat runs itself (composer_attach.rs).
-pub(super) const PAGE_CARD_IMPORT_COMMAND: &str = "pageCardImport";
 
 /// Copy reference and Reference in chat for a Live page: `[<label of its title>](page:<id>)` for
 /// both (gx-chat-core `item_references::page_link`), the pill gxserver quotes for the agent (the

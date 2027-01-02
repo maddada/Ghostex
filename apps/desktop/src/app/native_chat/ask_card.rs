@@ -927,36 +927,33 @@ impl NativeChatView {
             .to_string()
     }
 
-    /// A soft-fill button (`ask_soft_button`'s look) that opens the chat's dropdown at the press
-    /// with `rows` (`{label, command}`), in whichever window the button is drawn: the chat's, or a
-    /// form's floating card (resource_modal.rs). The dock's Snooze opens its lengths the same way
-    /// (work_actions.rs).
-    pub(super) fn ask_soft_menu_button(
+    /// CDXC:Snooze 2027-01-02 DECISION:
+    /// The user wants only a clock on Live pages and questions to leave room for the title and other buttons. Keep Snooze as the tooltip and accessible name here and on the phone.
+    pub(super) fn snooze_clock(
         &self,
         id: impl Into<gpui::ElementId>,
-        label: String,
-        rows: Vec<Value>,
+        question: &str,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let rows = super::option_menu::question_snooze_rows(question);
         let s = p.scale;
         let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
         let hover_fill = p.foreground.opacity(hover);
         div()
             .id(id)
             .role(gpui::Role::Button)
-            .aria_label(label.clone())
+            .aria_label("Snooze")
             .h(px(28.0 * s))
-            .px(px(11.0 * s))
+            .w(px(28.0 * s))
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(5.0 * s))
             .text_color(p.foreground)
             .map(|button| {
                 if p.on_card {
-                    return super::floating_card::card_button_look(button, true, p);
+                    return super::floating_card::card_button_look(button, true, p).px_0();
                 }
                 button
                     .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
@@ -965,13 +962,13 @@ impl NativeChatView {
                     .font_weight(FontWeight::MEDIUM)
                     .hover(move |style| style.bg(hover_fill))
             })
-            .child(label)
             .child(
                 gpui::svg()
-                    .path("titlebar/chevron-down.svg")
-                    .size(px(12.0 * s))
-                    .text_color(p.muted),
+                    .path("titlebar/clock.svg")
+                    .size(px(16.0 * s))
+                    .text_color(p.foreground),
             )
+            .tooltip(|window, cx| crate::app::screenshot_mode::tooltip("Snooze").build(window, cx))
             .chat_cursor_pointer()
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {

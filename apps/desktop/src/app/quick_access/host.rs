@@ -43,7 +43,8 @@ pub(crate) struct QuickAccessGroupsCache {
 
 /// The controller and its short-lived per-machine groups cache across rapid keystrokes.
 pub(crate) struct QuickAccessHost {
-    controller: QuickAccessController,
+    pub(in crate::app) controller: QuickAccessController,
+    pub(crate) opening: usize,
     pub(crate) groups_cache: Option<QuickAccessGroupsCache>,
 }
 
@@ -51,6 +52,7 @@ impl Default for QuickAccessHost {
     fn default() -> Self {
         Self {
             controller: QuickAccessController::new(now_ms()),
+            opening: 0,
             groups_cache: None,
         }
     }
@@ -134,9 +136,15 @@ impl GhostexGpuiApp {
     /// One command from the Quick Access window (open, a keystroke, a click, a menu item).
     /// Flushes any `SchedulePublish` immediately on the same `QuickAccessData` snapshot instead of
     /// sleeping 16 ms and rebuilding every machine's `SidebarViewModel` a second time.
-    pub(crate) fn quick_access_command(&mut self, command: Value, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn quick_access_command(
+        &mut self,
+        command: Value,
+        origin: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let tab = self.quick_access.controller.tab();
         let effects = self.with_quick_access(cx, |controller, context| {
-            let mut effects = controller.command(&command, context);
+            let mut effects = controller.command_from_window(&command, origin, context);
             let mut flush_now = false;
             effects.retain(|effect| {
                 if matches!(effect, QuickAccessEffect::SchedulePublish) {
@@ -151,6 +159,9 @@ impl GhostexGpuiApp {
             }
             effects
         });
+        if command["type"] == "open" || self.quick_access.controller.tab() != tab {
+            self.quick_access.opening += 1;
+        }
         self.perform_quick_access_effects(effects, cx);
     }
 

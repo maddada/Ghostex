@@ -284,7 +284,7 @@ pub(super) fn ensure_source_runtime_installed(distribution: &str) -> Result<(), 
             posix_single_quote(&identity_path),
             posix_single_quote(&package.component_version),
         ),
-    );
+    )?;
     if !ready {
         install_packaged_source_runtime(distribution, &install_root, &package)?;
     }

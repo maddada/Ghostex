@@ -186,6 +186,7 @@ impl GhostexGpuiApp {
         pressed_at: web_time::Instant,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        self.forget_click_kept_before(pressed_at, cx);
         if self
             .native_sidebar
             .menu

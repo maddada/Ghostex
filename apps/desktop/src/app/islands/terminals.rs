@@ -18,6 +18,7 @@ use super::Islands;
 use super::chats::{content_id, shell_id, workspace_key};
 use super::stage::IslandsStage;
 use super::terminal_pane::{Search, Shows, TerminalPane};
+use super::typed_early::TypedEarly;
 use crate::app::core::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::GpuiGxserverRpcError;
 use crate::app::helpers::manage_docs::terminal_host_shims::*;
@@ -71,6 +72,7 @@ pub(crate) struct IslandTerminal {
     starting: bool,
     /// The card that says why it has `Ended`, when it could not be attached.
     pub(super) refused: Option<StartFailurePane>,
+    pub(super) typed_early: TypedEarly,
 }
 
 enum Attachment {
@@ -121,7 +123,7 @@ impl From<GpuiRemoteAttachTerminalPlan> for Way {
 }
 
 impl IslandTerminal {
-    fn record(&self) -> Option<&GpuiEngineTerminalRecord> {
+    pub(super) fn record(&self) -> Option<&GpuiEngineTerminalRecord> {
         match &self.state {
             Attachment::Live(record) => Some(record),
             _ => None,
@@ -189,7 +191,10 @@ impl GhostexGpuiApp {
         self.islands.terminals.get(&content_id(shell)?)
     }
 
-    fn island_terminal_mut(&mut self, shell: TerminalSessionId) -> Option<&mut IslandTerminal> {
+    pub(super) fn island_terminal_mut(
+        &mut self,
+        shell: TerminalSessionId,
+    ) -> Option<&mut IslandTerminal> {
         self.islands.terminals.get_mut(&content_id(shell)?)
     }
 
@@ -216,6 +221,12 @@ impl GhostexGpuiApp {
     pub(crate) fn island_terminal_is_zmx_client(&self, shell: TerminalSessionId) -> bool {
         self.island_terminal(shell)
             .is_some_and(IslandTerminal::is_zmx_client)
+    }
+
+    /// Its session runs in this computer's own zmx (wmx on Windows).
+    pub(crate) fn island_terminal_is_on_local_zmx(&self, shell: TerminalSessionId) -> bool {
+        self.island_terminal(shell)
+            .is_some_and(|terminal| !terminal.remote && terminal.zmx_name.is_some())
     }
 
     pub(crate) fn remember_island_terminal_recipe(
@@ -503,6 +514,7 @@ impl GhostexGpuiApp {
             waking: false,
             starting,
             refused: None,
+            typed_early: TypedEarly::default(),
         };
         self.islands.terminals.insert(id, terminal);
     }
@@ -787,6 +799,7 @@ impl GhostexGpuiApp {
                 terminal.waking = false;
                 terminal.starting = false;
                 terminal.forget(Attachment::Ended);
+                self.lose_what_came_early(id, cx);
                 self.island_terminal_refused(id, &error, cx);
             }
         }
@@ -802,6 +815,10 @@ impl GhostexGpuiApp {
         let Some(recipe) = terminal.recipe.clone() else {
             return;
         };
+        // `early_paste_was_read` comes back here.
+        if terminal.typed_early.waits_for_clipboard() {
+            return;
+        }
         let first_input = terminal.first_input.take();
         let room = terminal.pane.read(cx).room();
         let settings =
@@ -847,10 +864,14 @@ impl GhostexGpuiApp {
             return;
         };
         match record {
-            Some(record) => terminal.state = Attachment::Live(record),
+            Some(record) => {
+                terminal.state = Attachment::Live(record);
+                self.type_what_came_early(id, cx);
+            }
             None => {
                 terminal.starting = false;
                 terminal.forget(Attachment::Ended);
+                self.lose_what_came_early(id, cx);
                 let error = GpuiGxserverRpcError::from("Its process did not start.".to_string());
                 self.island_terminal_refused(id, &error, cx);
             }
@@ -870,8 +891,9 @@ impl GhostexGpuiApp {
         if terminal.shown || !terminal.is_zmx_client() || terminal.recipe.is_none() {
             return None;
         }
-        // Then every terminal stays attached, to hear its bell.
-        if self.terminal_bell_notifications_enabled() {
+        // Then every terminal stays attached, to hear its bell. On Windows they always do: coming
+        // back would take a PowerShell start (`agents_terminal_viewer_may_wait`).
+        if cfg!(windows) || self.terminal_bell_notifications_enabled() {
             return None;
         }
         let keep = self.project_switch_keep_alive().unwrap_or_default();

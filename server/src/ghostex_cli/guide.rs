@@ -6,7 +6,7 @@ use crate::ghostex_cli::{skills, usage};
 /// build time so `ghostex guide` from an installed binary always prints the
 /// docs that match its own CLI and settings catalog, even when the copy of the
 /// skill folder in the user's global skills directory is stale.
-const GUIDE_CHAPTERS: &[(&str, &str, &str)] = &[
+static GUIDE_CHAPTERS: &[(&str, &str, &str)] = &[
     (
         "overview",
         "Window layout, Settings map, core concepts, and doc entry points",

@@ -23,7 +23,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -86,6 +86,9 @@ pub struct OutcomeMilestone {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ItemOutcomeMeta {
+    /// First confirmed expiry when the shared metadata timestamp was too recent to prune.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expired_since: Option<String>,
     pub requested_at: String,
     pub target: String,
     pub done_when: String,
@@ -161,59 +164,134 @@ fn write_item_outcomes(db: &Connection, coord: &SessionKey, map: &HashMap<i64, I
     let _ = write_metadata(db, &outcome_storage_key(coord), &Value::Object(obj));
 }
 
-/// Prunes `coordinatorItemOutcome` entries whose item numbers are no longer in the coordinator's
-/// active work-items table (`coordinator_work_items`), deleting the metadata row when empty (Q1131).
-pub fn prune_item_outcomes(
+/// Reserve numbers whose notes outlived the item, including unpinned threads. A new item must
+/// never inherit their target, scope or original request time.
+pub(super) fn outcome_numbers(
     db: &Connection,
     coord: &SessionKey,
-    live_item_numbers: &HashSet<i64>,
-) -> usize {
-    let mut map = read_item_outcomes(db, coord);
-    if map.is_empty() {
-        return 0;
-    }
-    let before = map.len();
-    map.retain(|num, _| live_item_numbers.contains(num));
-    let removed = before.saturating_sub(map.len());
-    if removed > 0 {
-        write_item_outcomes(db, coord, &map);
-    }
-    removed
+) -> Result<HashSet<i64>, DomainStateError> {
+    let notes = read_metadata(db, &outcome_storage_key(coord))?;
+    let Some(entries) = notes.as_object() else {
+        return Ok(HashSet::new());
+    };
+    Ok(entries.keys().filter_map(|key| key.parse().ok()).collect())
 }
 
-/// Deletes `coordinatorItemOutcome/v1/*` metadata rows whose coordinator record no longer exists.
-pub fn prune_orphaned_item_outcome_rows(db: &Connection) -> usize {
-    let Ok(mut stmt) =
-        db.prepare("SELECT key FROM metadata WHERE key LIKE 'coordinatorItemOutcome/v1/%'")
+/// Runs under the work-item prune savepoint, after the DELETE has obtained the write lock.
+///
+/// CDXC:Coordinators 2027-01-01 DECISION:
+/// The user chose to clean up only confirmed old notes. A missing row proves neither age nor expiry: unpinning, cancelling a handoff and restoring a session can all separate notes from items. Ordinary chats own notes too, even without a coordinator record.
+pub(super) fn prune_item_outcomes(
+    db: &Connection,
+    coord: &SessionKey,
+    removed: &[WorkItem],
+    cutoff: DateTime<Utc>,
+) -> Result<(), DomainStateError> {
+    debug_assert!(!db.is_autocommit());
+    let key = outcome_storage_key(coord);
+    let Some((raw, updated)) = db
+        .query_row(
+            "SELECT value, updatedAt FROM metadata WHERE key = ?1",
+            [&key],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(sql_error)?
     else {
-        return 0;
+        return Ok(());
     };
-    let keys: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(0))
-        .ok()
-        .map(|rows| rows.flatten().collect())
-        .unwrap_or_default();
-    let mut removed = 0usize;
-    for key in keys {
-        let rest = key
-            .strip_prefix("coordinatorItemOutcome/v1/")
-            .unwrap_or_default();
-        let Some((pid, sid)) = rest.split_once('/') else {
-            continue;
-        };
-        let exists = super::records::read_coordinator(db, pid, sid)
-            .ok()
-            .flatten()
-            .is_some();
-        if !exists
-            && db
-                .execute("DELETE FROM metadata WHERE key = ?1", [&key])
-                .is_ok()
+    let Ok(Value::Object(mut notes)) = serde_json::from_str(&raw) else {
+        return Ok(());
+    };
+    let old = |at: &str| DateTime::parse_from_rfc3339(at).is_ok_and(|t| t < cutoff);
+    let mut expired = HashSet::new();
+    for item in removed {
+        if (item.status == "finished" || item.dropped_at.is_some())
+            && item.finished_at.as_deref().is_none_or(old)
+            && item.dropped_at.as_deref().is_none_or(old)
+            && !item
+                .history
+                .iter()
+                .any(|event| event.kind == "transfer" && event.status == "dropped")
         {
-            removed += 1;
+            expired.insert(item.number);
         }
     }
-    removed
+    // Only inspect archive rows that still have a note. An active row always wins, even if
+    // an old copy is also archived. Read errors abort before any metadata is written.
+    let mut stmt = db
+        .prepare_cached(
+            "SELECT n.key, w.itemNumber, a.finishedAt FROM json_each(?1) n
+         LEFT JOIN coordinator_work_items w ON w.coordinatorProjectId = ?2
+           AND w.coordinatorSessionId = ?3 AND w.itemNumber = n.key
+         LEFT JOIN coordinator_work_archive a ON a.coordinatorProjectId = ?2
+           AND a.coordinatorSessionId = ?3 AND a.itemNumber = n.key",
+        )
+        .map_err(sql_error)?;
+    let mut rows = stmt
+        .query(params![raw, coord.0, coord.1])
+        .map_err(sql_error)?;
+    let mut changed = false;
+    let now = now_iso();
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        let name: String = row.get(0).map_err(sql_error)?;
+        let Ok(number) = name.parse::<i64>() else {
+            continue;
+        };
+        if number <= 0 || number.to_string() != name {
+            continue;
+        }
+        let Some(note) = notes.get_mut(&name).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let active: Option<i64> = row.get(1).map_err(sql_error)?;
+        let archived: Option<String> = row.get(2).map_err(sql_error)?;
+        if active.is_some() {
+            changed |= note.remove("expiredSince").is_some();
+            continue;
+        }
+        let since = note.get("expiredSince");
+        if archived.as_deref().is_some_and(|at| !old(at))
+            || (since.is_none() && !expired.contains(&number) && archived.is_none())
+        {
+            continue;
+        }
+        // A target or "done when" can be edited after completion and has no timestamp of its
+        // own. The shared row's last write is an upper bound. Give uncertain entries a full
+        // week from observation so other items' edits cannot postpone cleanup indefinitely.
+        if since.map_or_else(|| old(&updated), |at| at.as_str().is_some_and(old)) {
+            let Ok(outcome) =
+                serde_json::from_value::<ItemOutcomeMeta>(Value::Object(note.clone()))
+            else {
+                continue;
+            };
+            if [
+                &outcome.requested_at,
+                &outcome.scope_updated_at,
+                &outcome.verified_at,
+            ]
+            .into_iter()
+            .chain(outcome.milestones.iter().map(|m| &m.at))
+            .any(|at| !at.is_empty() && !old(at))
+            {
+                continue;
+            }
+            notes.remove(&name);
+            changed = true;
+        } else if since.is_none() {
+            note.insert("expiredSince".to_string(), json!(now));
+            changed = true;
+        }
+    }
+    if changed {
+        if notes.is_empty() {
+            db.execute("DELETE FROM metadata WHERE key = ?1", [&key])
+                .map_err(sql_error)?;
+        } else {
+            write_metadata(db, &key, &Value::Object(notes))?;
+        }
+    }
+    Ok(())
 }
 
 /// Reads one item's outcome metadata if present.
@@ -259,7 +337,9 @@ pub fn copy_item_outcomes_for_handoff(
         if !has_content(meta) {
             continue;
         }
-        dest.insert(new_num, meta.clone());
+        let mut copied_meta = meta.clone();
+        copied_meta.expired_since = None;
+        dest.insert(new_num, copied_meta);
         copied += 1;
     }
     if copied > 0 && !dry_run && from != to {
@@ -304,6 +384,7 @@ pub fn upsert_item_outcome(
 ) -> ItemOutcomeMeta {
     let mut map = read_item_outcomes(db, coord);
     let entry = map.entry(number).or_default();
+    entry.expired_since = None;
     if entry.scope_version == 0 {
         entry.scope_version = 1;
     }
@@ -337,6 +418,7 @@ pub fn record_item_milestone(
 ) {
     let mut map = read_item_outcomes(db, coord);
     let entry = map.entry(number).or_default();
+    entry.expired_since = None;
     if entry.scope_version == 0 {
         entry.scope_version = 1;
     }
@@ -366,6 +448,7 @@ pub fn bump_item_scope(
 ) -> (u32, String, String) {
     let mut map = read_item_outcomes(db, coord);
     let entry = map.entry(number).or_default();
+    entry.expired_since = None;
     let next_ver = entry.effective_scope_version().saturating_add(1);
     let at = now_iso();
     let clean = clamp_chars(criteria, MAX_SCOPE_NOTE_CHARS);
@@ -398,6 +481,7 @@ pub fn mark_thread_scope_synced(
     }
     let mut map = read_item_outcomes(db, coord);
     let entry = map.entry(number).or_default();
+    entry.expired_since = None;
     entry
         .thread_scope_versions
         .insert(thread_key.trim().to_string(), version.max(1));

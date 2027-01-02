@@ -1628,6 +1628,7 @@ fn transfer_items_with_exclusions_inner(
     let mut next_num = next_item_number(db, dest_key)?;
     let mut dest_taken: HashSet<i64> = if preserve_numbers {
         let mut taken: HashSet<i64> = dest_existing_items.iter().map(|it| it.number).collect();
+        taken.extend(super::active_pipeline::outcome_numbers(db, dest_key)?);
         for arch in list_archived_items(db, dest_key)? {
             taken.insert(arch.number);
         }

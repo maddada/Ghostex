@@ -104,18 +104,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let settings = kind.uses_settings_slot();
-        let popup = self.session_popup_asking_for_dialog(kind, cx);
-        self.remove_gpui_app_modal_window_without_focus_restore(cx);
-        // A Ghostex page is put aside rather than closed, so opening a second page (or any other
-        // modal) over it loses nothing (app/visual_page_hidden.rs). Onboarding steps aside for
-        // Settings the same way and comes back when it closes (app/onboarding_wrap_up.rs).
-        if settings && self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding) {
-            self.hide_onboarding_for_settings(cx);
-        } else if !self.hide_visual_page_modal(cx) {
-            self.remove_native_app_modal_window(cx);
-        }
-        // Only now: a page put aside gives the keyboard back, which uses up the note.
-        self.session_popup_note_dialog(popup);
+        self.clear_way_for_app_modal(kind, cx);
         if settings {
             self.remove_settings_window(cx);
         }
@@ -336,6 +325,27 @@ impl GhostexGpuiApp {
         self.sync_app_modal_over_chat(cx);
     }
 
+    /// Takes the open app modal away for `kind`, which opens now.
+    pub(crate) fn clear_way_for_app_modal(
+        &mut self,
+        kind: GpuiAppModalKind,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let settings = kind.uses_settings_slot();
+        let popup = self.session_popup_asking_for_dialog(kind, cx);
+        self.remove_gpui_app_modal_window_without_focus_restore(cx);
+        // A Ghostex page is put aside rather than closed, so opening a second page (or any other
+        // modal) over it loses nothing (app/visual_page_hidden.rs). Onboarding steps aside for
+        // Settings the same way and comes back when it closes (app/onboarding_wrap_up.rs).
+        if settings && self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding) {
+            self.hide_onboarding_for_settings(cx);
+        } else if !self.hide_visual_page_modal(cx) {
+            self.remove_native_app_modal_window(cx);
+        }
+        // Only now: a page put aside gives the keyboard back, which uses up the note.
+        self.session_popup_note_dialog(popup);
+    }
+
     /// The app behind a card that opens now, with the app's dialogs `over` it, blurred for the card's
     /// background.
     pub(crate) fn freeze_behind_card(
@@ -383,14 +393,19 @@ impl GhostexGpuiApp {
     pub(crate) fn sync_app_modal_over_chat(&self, cx: &mut gpui::Context<Self>) {
         self.hand_toasts_to_settings(self.app_toast_view.clone(), cx);
         crate::app::native_chat::frosted_overlay_window::set_app_modal_over_chat(
-            self.native_app_modal.is_some()
-                || self.settings_window.is_some()
-                || self.app_modal_window.is_some(),
+            self.has_open_app_modal() || self.settings_window.is_some(),
             cx,
         );
     }
 
     pub(crate) fn native_app_modal_kind(&self) -> Option<GpuiAppModalKind> {
+        // The browser app has no dialog inside the window yet; its dialogs are its own.
+        #[cfg(not(ghostex_web))]
+        if let Some(kind) =
+            (self.in_window_modal.as_ref().map(|modal| modal.kind)).or(self.in_window_modal_opening)
+        {
+            return Some(kind);
+        }
         self.native_app_modal.as_ref().map(|modal| modal.kind)
     }
 
@@ -686,7 +701,7 @@ impl GhostexGpuiApp {
         kind: GpuiAppModalKind,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.native_modal_slot(kind).is_none() {
+        if self.release_in_window_modal(kind, cx) || self.native_modal_slot(kind).is_none() {
             return;
         }
         if kind.uses_settings_slot() {
@@ -696,12 +711,17 @@ impl GhostexGpuiApp {
                 return;
             }
             // Settings closing while another dialog is up leaves the keyboard with that dialog.
-            if self.native_app_modal.is_none() && self.app_modal_window.is_none() {
+            if !self.has_open_app_modal() {
                 self.restore_keyboard_focus_after_app_modal(cx);
             }
             return;
         }
         self.native_app_modal = None;
+        // An answer has taken the paste before this, so only a question closed by the system still
+        // has one, and that is a cancel.
+        if kind == GpuiAppModalKind::TerminalPasteConfirm {
+            self.drop_terminal_paste_question(cx);
+        }
         #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::Onboarding {
             self.put_message_box_after_setup(cx);
@@ -762,7 +782,7 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.native_app_modal.is_none() {
+        if self.native_app_modal_kind().is_none() {
             return false;
         }
         let return_focus_target = self.app_modal_command_return_focus_target;
@@ -785,6 +805,10 @@ impl GhostexGpuiApp {
     /// Removes the open native modal window (another modal is opening, or the
     /// same modal is reopened with a new request).
     pub(crate) fn remove_native_app_modal_window(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        if self.take_in_window_modal(cx) {
+            self.app_modal_command_return_focus_target = None;
+            return true;
+        }
         let Some(modal) = self.native_app_modal.take() else {
             return false;
         };
@@ -800,8 +824,7 @@ impl GhostexGpuiApp {
         }
         // A paste confirmation replaced by another modal is a cancel.
         if modal.kind == GpuiAppModalKind::TerminalPasteConfirm {
-            self.pending_terminal_paste_confirmation = None;
-            self.terminal_paste_confirmation_dialog_open = false;
+            self.drop_terminal_paste_question(cx);
         }
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::MainComputer {

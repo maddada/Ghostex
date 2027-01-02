@@ -65,7 +65,7 @@ fn row_shell<V: 'static>(
     let secondary_key = key.to_string();
     let activate_key = key.to_string();
     h_flex()
-        .id(id)
+        .id(format!("{}-{key}", id.0))
         .w_full()
         .flex_shrink_0()
         .h(px(QUICK_ACCESS_ROW_HEIGHT))
