@@ -21,12 +21,19 @@ pub(crate) fn shared_codex_commands(
     walk(rows, sharing_programs(rows), session_of).0
 }
 
-/// The sharing programs, their Codex and what serves all chats.
-pub(crate) fn shared_codex_programs(rows: &[Row], commands: &HashSet<u32>) -> HashSet<u32> {
-    walk(rows, sharing_programs(rows), |pid| {
-        commands.contains(&pid).then(String::new)
-    })
-    .1
+/// The sharing programs, their agent and what serves all chats, each with the agent's name.
+pub(crate) fn shared_programs(rows: &[Row], commands: &HashSet<u32>) -> HashMap<u32, &'static str> {
+    let mut found = HashMap::new();
+    for (pid, _, command) in rows {
+        let Some(agent) = super::shared_agent(command) else {
+            continue;
+        };
+        let its = walk(rows, VecDeque::from([*pid]), |pid| {
+            commands.contains(&pid).then(String::new)
+        });
+        found.extend(its.1.into_iter().map(|pid| (pid, agent)));
+    }
+    found
 }
 
 /// `codex` (a shared Codex, or the account's wrapper around it) and what is below it, without the

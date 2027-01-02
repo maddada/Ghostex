@@ -4,6 +4,23 @@ use std::time::Instant;
 
 use super::*;
 
+/// What the host says of itself. All chats in a shared agent say the same (acp/agy_share/).
+pub(in crate::acp) fn acp_initialize_params(family: &str) -> Value {
+    let mut params = json!({
+        "protocolVersion": 1,
+        "clientCapabilities": {
+            "fs": { "readTextFile": false, "writeTextFile": false },
+            "terminal": false,
+            "elicitation": { "form": {} },
+        },
+        "clientInfo": crate::acp::client_info(),
+    });
+    if let Some(meta) = super::antigravity_review::client_capabilities_meta(family) {
+        params["clientCapabilities"]["_meta"] = meta;
+    }
+    params
+}
+
 /// One start of the generic Native host (every family without a driver of its own), and its run
 /// until the chat ends.
 pub(super) fn run_generic(
@@ -78,11 +95,32 @@ pub(super) fn run_generic(
     let record_target = endpoint
         .as_ref()
         .map(super::child_lifetime::ChildRecordTarget::from_endpoint);
-    let mut cmd = Command::new(&prog);
+    // Keep default (no `--approval-level`): Antigravity's own `toolPermission` names the level
+    // its `--cli_dir_name ghostex-acp` host would otherwise hide (CDXC:NativeApprovals 2026-11-25
+    // in `acp/cli_default.rs`); other agents start in the mode they report.
+    let initial_explicit_level = parsed
+        .approval_level
+        .or_else(|| parsed.read_only.then_some(AcpApprovalLevel::Ask))
+        .or_else(|| super::cli_default::cli_default_level(spec.family));
+    let may_share = super::agy_share::may_share(&super::agy_share::HostFacts {
+        family: spec.family,
+        level: initial_explicit_level,
+        read_only: parsed.read_only,
+        private_profile,
+        own_command: parsed.profile.custom_agent.is_some(),
+        gbot: parsed.profile.gbot_chat || parsed.profile.gbot_api_chat,
+    });
+    let mut cmd = may_share
+        .then(|| super::agy_share::link_command(&prog, &argv))
+        .flatten()
+        .unwrap_or_else(|| {
+            let mut own = Command::new(&prog);
+            own.args(&argv);
+            own
+        });
     super::child_lifetime::end_with_host(&mut cmd)
         .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
         .envs(acp_envs)
-        .args(&argv)
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -132,16 +170,15 @@ pub(super) fn run_generic(
     let stderr = child.stderr.take();
 
     let transport = Arc::new(AcpTransport::new(stdin, &spool_session_id));
-    // Keep default (no `--approval-level`): Antigravity's own `toolPermission` names the level
-    // its `--cli_dir_name ghostex-acp` host would otherwise hide (CDXC:NativeApprovals 2026-11-25
-    // in `acp/cli_default.rs`); other agents start in the mode they report.
-    let initial_explicit_level = parsed
-        .approval_level
-        .or_else(|| parsed.read_only.then_some(AcpApprovalLevel::Ask))
-        .or_else(|| super::cli_default::cli_default_level(spec.family));
+    let needs_native_auto = initial_explicit_level
+        .is_some_and(|level| super::antigravity_review::runs_native_auto_at(spec.family, level));
     let state = Arc::new(Mutex::new(HostState::new(
         spec.family,
-        initial_explicit_level.unwrap_or(AcpApprovalLevel::Ask),
+        if needs_native_auto {
+            AcpApprovalLevel::Ask
+        } else {
+            initial_explicit_level.unwrap_or(AcpApprovalLevel::Ask)
+        },
         parsed.read_only,
         cwd_path.clone(),
         writable_roots,
@@ -510,6 +547,18 @@ pub(super) fn run_generic(
                         }
                         return;
                     }
+                    if msg.get("method").and_then(Value::as_str) == Some(super::agy_share::SHARED) {
+                        t_out.note_shared();
+                        st_out
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .shared_agent = msg["params"].clone();
+                        return;
+                    }
+                    if msg.get("method").and_then(Value::as_str) == Some(super::agy_share::TAKEN) {
+                        t_out.note_taken(msg["params"]["id"].as_u64().unwrap_or_default());
+                        return;
+                    }
                     // JSON-RPC notification from agent.
                     if msg.get("method").and_then(Value::as_str) == Some("$/cancel_request") {
                         if let Some(cancel_id) = msg.pointer("/params/requestId") {
@@ -719,18 +768,7 @@ pub(super) fn run_generic(
     }
 
     // 1. Initialize ACP protocol.
-    let mut init_params = json!({
-        "protocolVersion": 1,
-        "clientCapabilities": {
-            "fs": { "readTextFile": false, "writeTextFile": false },
-            "terminal": false,
-            "elicitation": { "form": {} },
-        },
-        "clientInfo": crate::acp::client_info(),
-    });
-    if let Some(meta) = super::antigravity_review::client_capabilities_meta(spec.family) {
-        init_params["clientCapabilities"]["_meta"] = meta;
-    }
+    let init_params = acp_initialize_params(spec.family);
     let init_result = match transport.call("initialize", init_params, ACP_RPC_TIMEOUT) {
         Ok(res) => res,
         Err(err) => {
@@ -994,6 +1032,13 @@ pub(super) fn run_generic(
             &mode_sync_lock,
             target_level,
         ) {
+            if needs_native_auto {
+                let message = format!("Antigravity could not start with Full permissions. Choose Ask and try again. {err}");
+                eprintln!("{message}");
+                report_driver_startup_error(endpoint.as_ref(), spec.family, &message, false);
+                stop_child_gracefully(&transport, &mut child, &mut child_lifetime, &child_pid);
+                return 1;
+            }
             eprintln!("[Native] Warning: could not sync initial native mode: {err}");
         }
     } else {
@@ -1173,6 +1218,9 @@ pub(super) fn run_generic(
     if supports_steering {
         caps.push("steer");
     }
+    if transport.is_shared() {
+        caps.push("dismiss_notice");
+    }
     let capabilities = json!(caps);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -1191,6 +1239,12 @@ pub(super) fn run_generic(
             break;
         }
         crate::acp::out_of_memory::look();
+        if transport.is_shared() && !state.lock().unwrap_or_else(|p| p.into_inner()).working {
+            if let Err(err) = check_shared_agent(&transport, &state, &mode_sync_lock) {
+                eprintln!("[Native] Antigravity could not move to its own process: {err}");
+                break;
+            }
+        }
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));
             continue;
@@ -1272,12 +1326,27 @@ pub(super) fn run_generic(
             let id = cmd.get("id").and_then(Value::as_str).unwrap_or_default();
             let kind = cmd.get("kind").and_then(Value::as_str).unwrap_or_default();
             let params = cmd.get("params").cloned().unwrap_or(Value::Null);
+            if matches!(kind, "send" | "steer") {
+                if let Err(err) = check_shared_agent(&transport, &state, &mode_sync_lock) {
+                    ep.ack(id, false, Value::Null, Some(&err));
+                    continue;
+                }
+            }
             match kind {
                 "state" => {
                     let snap = state
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .snapshot_json();
+                    ep.ack(id, true, snap, None);
+                }
+                "dismiss_notice" => {
+                    let snap = {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        s.stopped_for_permissions = None;
+                        s.snapshot_json()
+                    };
+                    activity.sync();
                     ep.ack(id, true, snap, None);
                 }
                 "abort" => {
@@ -1814,19 +1883,17 @@ pub(super) fn run_generic(
                         s.working = true;
                         s.turn_started_at_ms = now_ms();
                         s.last_turn_interrupted = false;
+                        s.stopped_for_permissions = None;
                         s.last_auth_error = None;
                         if !is_mid_turn {
                             s.clear_live_turn_output();
                         }
                         (prev_working, prev_gen, s.turn_generation)
                     };
-                    let (rpc_id, rx) = match transport.start_call(
-                        "session/prompt",
-                        json!({
-                            "sessionId": sid,
-                            "prompt": blocks,
-                        }),
-                    ) {
+                    let (rpc_id, rx) = match transport.start_prompt(json!({
+                        "sessionId": sid,
+                        "prompt": blocks,
+                    })) {
                         Ok(pair) => pair,
                         Err(err) => {
                             {

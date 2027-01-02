@@ -575,6 +575,23 @@ fn build_acp_host_launch_command_for_platform(
     parts.join(" ")
 }
 
+/// Apply the chat's own Ask to the host lines in a saved start, including a restore's fallback.
+/// Match the fixed header emitted above, before any model, folder or instruction arguments.
+pub(crate) fn asking_host_launch(text: &str) -> String {
+    static HEADER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        // One host per line, or per & { ... } block on PowerShell. The restore banner
+        // quotes the same command for display, doubling single quotes on PowerShell.
+        let word = r#"(?:''[^'\r\n]+''|'[^'\r\n]+'|"[^"\r\n]+"|[^\s'";]+)"#;
+        regex::Regex::new(&format!(
+            r"(?m)((?:^|& \{{ )[^\r\n]*? acp-host --agent {word}(?: --resume {word})?(?: --fork-session)?(?: --read-only)?)(?: --approval-level {word}| --accept-all)?"
+        ))
+        .expect("Native host command header")
+    });
+    HEADER
+        .replace_all(text, "${1} --approval-level ask")
+        .into_owned()
+}
+
 /// Shell-aware tokenizer for a stored CLI command line (handles single/double quotes, escaped
 /// spaces on POSIX, PowerShell doubled quotes and statement separators, Windows CRT backslash
 /// rules before double quotes, and preserves Windows paths with spaces).

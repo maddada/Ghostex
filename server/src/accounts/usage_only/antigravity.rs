@@ -1173,6 +1173,23 @@ fn copy_saved_scope(real_home: &Path, own_home: &Path) {
     }
 }
 
+/// Tells one Google account agy is signed in with from another, without reading the sign-in: a
+/// fingerprint of the account scope ([`copy_saved_scope`]). `None` when agy keeps none.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn account_scope(home: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let file = real_config_dir(home)
+        .join("antigravity")
+        .join("credential-user-scope");
+    let scope = read_saved_scope(&file).filter(|scope| !scope.is_empty())?;
+    Some(
+        Sha256::digest(scope)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
+}
+
 /// The user's account scope file, when it is a plain file (not a link) of at most `SCOPE_LIMIT`
 /// bytes.
 fn read_saved_scope(real: &Path) -> Option<Vec<u8>> {

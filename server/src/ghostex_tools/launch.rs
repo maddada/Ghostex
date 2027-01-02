@@ -244,7 +244,22 @@ pub(crate) fn ensure_antigravity_acp_cli_sandbox_read_allow(settings_path: &Path
 /// Note injected into Native Antigravity sessions via `SessionStart` (`agents/activity.rs`) so
 /// Antigravity uses the host-side `ghostex` MCP tools on the first try instead of hitting sandbox
 /// errors in `run_command`.
-pub(crate) const ANTIGRAVITY_TOOLS_NOTE: &str = "Ghostex commands in this Native Antigravity session: call the `ghostex` MCP server via `call_mcp_tool` (`ServerName: \"ghostex\"`, named tools like `show`, `needs_you_add`, `work_item`, `coordinator_note`, `read_session_chat`, `agents_send`, `agents_create`, or `ghostex` with `{\"args\": [...]}`) instead of running `ghostex` in `run_command` (your terminal sandbox blocks loopback access to Ghostex). Offline file-only commands like `ghostex visual build` may run in `run_command`.";
+pub(crate) fn antigravity_tools_note(server: &str) -> String {
+    format!("Ghostex commands in this Native Antigravity session: call the `{server}` MCP server via `call_mcp_tool` (`ServerName: \"{server}\"`, named tools like `show`, `needs_you_add`, `work_item`, `coordinator_note`, `read_session_chat`, `agents_send`, `agents_create`, or `ghostex` with `{{\"args\": [...]}}`) instead of running `ghostex` in `run_command` (your terminal sandbox blocks loopback access to Ghostex). Offline file-only commands like `ghostex visual build` may run in `run_command`.")
+}
+
+/// `context` with the name Ghostex's tool server has in this chat. In a shared Antigravity each
+/// chat's has its own (acp/agy_share/router.rs `own_servers`), which its hooks get in their
+/// variables; gxserver, which wrote the note, doesn't know it.
+pub(crate) fn note_for_this_chat(context: String) -> String {
+    match std::env::var(crate::acp::SHARED_ANTIGRAVITY_TOOLS_NAME_ENV) {
+        Ok(name) if !name.is_empty() => context.replace(
+            &antigravity_tools_note(MCP_SERVER_NAME),
+            &antigravity_tools_note(&name),
+        ),
+        _ => context,
+    }
+}
 
 /// The arguments that give a Native host's `codex` Ghostex's tools, put last like the connector
 /// tools'; none for another agent.

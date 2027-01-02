@@ -1,5 +1,5 @@
-//! The sharing program: owns one `codex app-server --stdio` and lets the chat hosts of its group
-//! talk to it, until some minutes after the last one left.
+//! The sharing program: owns one agent (`codex app-server --stdio`, or Antigravity's `agy acp`) and
+//! lets the chat hosts of its group talk to it, until some minutes after the last one left.
 
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::Shutdown;
@@ -8,18 +8,18 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::connect::{read_line, NotShared, ShareFiles, StartLock};
-use super::outbox::{outbox, OutboxOut};
-use super::router::{Router, NOBODY};
-use super::EndReason;
+use super::outbox::{outbox, OutboxIn, OutboxOut};
+use super::router::{HostId, Router, NOBODY};
+use super::{EndReason, Program};
 use crate::acp::child_lifetime::{end_with_host, force_kill_child, ChildLifetime};
 use crate::ghostex_cli::launchers::{cli_command, running_program};
 
@@ -27,23 +27,58 @@ use crate::ghostex_cli::launchers::{cli_command, running_program};
 ///
 /// CDXC:AgentProviders 2026-12-28 WHY: Everything sharing relies on was checked with 0.180.0: a chat's own variables, tool servers and features in the conversation's `config`, `threadId` on every message about a chat, and `thread_unload_delay_secs` (acp/spec.rs passes 0), without which a closed chat's conversation stays locked for half an hour. An older Codex takes the unknown setting without a word, so the version is the only way to tell.
 const FIRST_SHARED_VERSION: (u64, u64, u64) = (0, 180, 0);
-/// How long Codex stays after its last chat left: closing one chat and opening the next is common.
+/// How long the agent stays after its last chat left: closing one chat and opening the next is common.
 const IDLE_LIMIT: Duration = Duration::from_secs(180);
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(40);
 const LOG_LIMIT: u64 = 512 * 1024;
 const TICK: Duration = Duration::from_millis(500);
 
-/// Set by SIGTERM, which is how the memory guard asks for a Codex with less memory.
+/// What the log of this program is named after.
+static LOG_NAME: OnceLock<&'static str> = OnceLock::new();
+
+/// Who knows the agent's messages: whose each one is, and what a chat leaves behind.
+pub(in crate::acp) trait ChatRouter: Send + Sync + 'static {
+    fn join(&self, lines: OutboxIn) -> HostId;
+    fn from_host(&self, host: HostId, line: &str);
+    /// Says whether [`NOBODY`] has to leave now.
+    fn from_agent(&self, line: &str) -> bool;
+    /// Called every [`TICK`]; answers as [`Self::from_agent`] does.
+    fn tick(&self, now: Instant) -> bool;
+    /// `host` is gone; returns once nothing of it is left in the agent.
+    fn leave(&self, host: HostId);
+    /// Whether the agent is to be asked if it still answers ([`Self::ask_if_there`]).
+    fn look_whether_alive(&self, passed: Duration) -> bool;
+    fn ask_if_there(&self);
+    fn must_end(&self) -> Option<EndReason>;
+    /// The chats it has stay, and no other may join: a new one starts a new program.
+    fn takes_no_more(&self) -> bool {
+        false
+    }
+    fn say_goodbye(&self, why: EndReason);
+    /// Closes the agent's input, which ends it.
+    fn close_agent(&self);
+    fn agent_ended(&self);
+    /// The agent ended by itself or froze. Called before its chats hear it: they start again at once.
+    fn agent_crashed(&self) {}
+}
+
+/// Set by SIGTERM, which is how the memory guard asks for an agent with less memory.
 static ASKED_TO_END: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn end_was_asked(_signal: libc::c_int) {
     ASKED_TO_END.store(true, Ordering::Release);
 }
 
-pub(super) fn run(args: &[String]) -> i32 {
+/// `start` gets the order of the chat that started this program ([`super::connect`]).
+pub(in crate::acp) fn run<R: ChatRouter>(
+    program: &'static Program,
+    args: &[String],
+    start: impl FnOnce(&Value, &ShareFiles) -> Result<(Agent, R), NotShared>,
+) -> i32 {
+    let _ = LOG_NAME.set(program.folder);
     match args {
-        [word, key] if word == "detach" => detach(key),
-        [word, key] if word == "serve" => serve(key),
+        [word, key] if word == "detach" => detach(program, key),
+        [word, key] if word == "serve" => serve(program, key, start),
         _ => {
             eprintln!("This command is only used by Ghostex itself.");
             2
@@ -53,12 +88,12 @@ pub(super) fn run(args: &[String]) -> i32 {
 
 /// Starts the program that stays and ends, so the one that stays has no parent of ours
 /// (`connect::start`). It answers on the same output.
-fn detach(key: &str) -> i32 {
+fn detach(program: &Program, key: &str) -> i32 {
     let Ok(ghostex) = running_program() else {
         return 1;
     };
     let mut command = cli_command(&ghostex);
-    command.args([super::SHARE_COMMAND, "serve", key]);
+    command.args([program.command, "serve", key]);
     // SAFETY: setsid is async-signal-safe and touches only the new process.
     unsafe {
         command.pre_exec(|| {
@@ -71,14 +106,21 @@ fn detach(key: &str) -> i32 {
     i32::from(command.spawn().is_err())
 }
 
-/// A line in `codex-share.log`, for what no chat can say: this program has no window or chat.
-pub(super) fn log(line: &str) {
+/// A line in the program's own log (`codex-share.log` for Codex), for what no chat can say: it has
+/// no window or chat.
+pub(in crate::acp) fn log(line: &str) {
     if cfg!(test) {
         return;
     }
+    let name = LOG_NAME.get().copied().unwrap_or(super::CODEX.folder);
+    log_as(name, line);
+}
+
+/// The same for a program that is not the sharing one.
+pub(in crate::acp) fn log_as(name: &str, line: &str) {
     let path = crate::paths::get_gxserver_paths(None)
         .logs_dir
-        .join("codex-share.log");
+        .join(format!("{name}.log"));
     let full = std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_LIMIT);
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
@@ -97,15 +139,20 @@ pub(super) fn log(line: &str) {
     }
 }
 
-pub(super) struct Codex {
-    child: Child,
+/// The agent this program owns.
+pub(in crate::acp) struct Agent {
+    pub(in crate::acp) child: Child,
     _lifetime: ChildLifetime,
-    lines: mpsc::Receiver<String>,
+    pub(in crate::acp) lines: mpsc::Receiver<String>,
     last_words: Arc<Mutex<Vec<String>>>,
 }
 
-fn serve(key: &str) -> i32 {
-    // The CLI lets a closed pipe end it (`reset_sigpipe`); here a chat may write just as Codex dies,
+fn serve<R: ChatRouter>(
+    program: &'static Program,
+    key: &str,
+    start: impl FnOnce(&Value, &ShareFiles) -> Result<(Agent, R), NotShared>,
+) -> i32 {
+    // The CLI lets a closed pipe end it (`reset_sigpipe`); here a chat may write just as the agent dies,
     // and this program must stay to say so and to clean up.
     // SAFETY: only the dispositions of two signals, before any thread starts; the handler only
     // stores to an atomic.
@@ -121,11 +168,11 @@ fn serve(key: &str) -> i32 {
         println!("{answer}");
         let _ = std::io::stdout().flush();
     };
-    let files = ShareFiles::of(key);
+    let files = ShareFiles::of(program, key);
     let started = read_line(&mut std::io::stdin())
         .ok_or_else(|| NotShared::because("it was given nothing to start"))
-        .and_then(|order| start_codex(&order, &files, super::identity::login_of_this_program));
-    let (mut codex, router) = match started {
+        .and_then(|order| start(&order, &files));
+    let (mut agent, router) = match started {
         Ok(started) => started,
         Err(error) => {
             log(&format!("not started: {}", error.why));
@@ -138,7 +185,7 @@ fn serve(key: &str) -> i32 {
         Err(error) => {
             log(&format!("no socket: {error}"));
             answer(json!({ "error": error.to_string() }));
-            force_kill_child(&mut codex.child);
+            force_kill_child(&mut agent.child);
             return 1;
         }
     };
@@ -149,26 +196,26 @@ fn serve(key: &str) -> i32 {
 
     let router = Arc::new(router);
     let ended = Arc::new(AtomicBool::new(false));
-    let codex_pid = codex.child.id();
-    let lines = std::mem::replace(&mut codex.lines, mpsc::channel().1);
+    let agent_pid = agent.child.id();
+    let lines = std::mem::replace(&mut agent.lines, mpsc::channel().1);
     {
         let (router, ended) = (router.clone(), ended.clone());
         let own_socket = (files.socket.clone(), socket);
         thread::spawn(move || {
             for line in lines {
-                if router.from_codex(&line) {
+                if router.from_agent(&line) {
                     stop_strays(&router);
                 }
             }
             // The socket goes first: a chat that notices starts a new program at once. The loop
-            // below tells them, once it knows how Codex went.
+            // below tells them, once it knows how the agent went.
             remove_own_socket(&own_socket.0, own_socket.1);
             ended.store(true, Ordering::Release);
         });
     }
 
     {
-        // Not the loop below: a Codex that reads nothing would hold it up here.
+        // Not the loop below: an agent that reads nothing would hold it up here.
         let (router, ended) = (router.clone(), ended.clone());
         thread::spawn(move || {
             while !ended.load(Ordering::Acquire) {
@@ -176,7 +223,7 @@ fn serve(key: &str) -> i32 {
                 if router.tick(Instant::now()) {
                     stop_strays(&router);
                 }
-                reap_orphans(codex_pid);
+                reap_orphans(agent_pid);
             }
         });
     }
@@ -184,18 +231,19 @@ fn serve(key: &str) -> i32 {
     let chats = Arc::new(AtomicUsize::new(0));
     let mut empty_since = Instant::now();
     let mut ending = None;
+    let mut joinable = true;
     let mut looked_at_kernel: Option<Instant> = None;
-    let mut looked_at_codex = Instant::now();
+    let mut looked_at_agent = Instant::now();
     loop {
-        // Not every time: what Linux ended a moment before Codex's output ends would count as old.
+        // Not every time: what Linux ended a moment before the agent's output ends would count as old.
         if looked_at_kernel.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
             crate::acp::out_of_memory::look();
             looked_at_kernel = Some(Instant::now());
         }
         if ending.is_none() && !ended.load(Ordering::Acquire) {
-            let passed = std::mem::replace(&mut looked_at_codex, Instant::now()).elapsed();
+            let passed = std::mem::replace(&mut looked_at_agent, Instant::now()).elapsed();
             if router.look_whether_alive(passed) {
-                // Not here: a Codex that reads nothing would hold up this loop, which has to end it.
+                // Not here: an agent that reads nothing would hold up this loop, which has to end it.
                 let router = router.clone();
                 thread::spawn(move || router.ask_if_there());
             }
@@ -205,30 +253,42 @@ fn serve(key: &str) -> i32 {
                 .or_else(|| asked.then_some(EndReason::Memory));
             if let Some(why) = ending {
                 // In this order: nobody joins any more, every chat knows why before its connection
-                // ends, and Codex is gone before any of them opens its conversation elsewhere.
+                // ends, and the agent is gone before any of them opens its conversation elsewhere.
                 remove_own_socket(&files.socket, socket);
-                if why != EndReason::Frozen {
+                if why == EndReason::Frozen {
+                    router.agent_crashed();
+                } else {
                     router.say_goodbye(why);
                 }
-                force_kill_child(&mut codex.child);
+                force_kill_child(&mut agent.child);
                 ended.store(true, Ordering::Release);
-                router.codex_ended();
+                router.agent_ended();
+            } else if joinable && router.takes_no_more() {
+                joinable = false;
+                remove_own_socket(&files.socket, socket);
+                // The next program of this group would end the agent named there (`end_left_behind`).
+                let _ = std::fs::remove_file(&files.record);
+                log("takes no more chats");
             }
         }
         if ended.load(Ordering::Acquire) {
-            let status = status_of_ended(&mut codex.child);
+            let status = status_of_ended(&mut agent.child);
             if ending.is_none()
-                && crate::acp::out_of_memory::ending(&mut codex.child).was_by_kernel()
+                && crate::acp::out_of_memory::ending(&mut agent.child).was_by_kernel()
             {
                 ending = Some(EndReason::Kernel);
                 router.say_goodbye(EndReason::Kernel);
             }
-            router.codex_ended();
-            let words = codex.last_words.lock().map(|words| words.join(" | "));
+            if ending.is_none() {
+                router.agent_crashed();
+            }
+            router.agent_ended();
+            let words = agent.last_words.lock().map(|words| words.join(" | "));
             log(&match ending {
-                Some(why) => format!("Codex was ended: {why:?}"),
+                Some(why) => format!("{} was ended: {why:?}", program.agent),
                 None => format!(
-                    "Codex ended by itself ({status}): {}",
+                    "{} ended by itself ({status}): {}",
+                    program.agent,
                     words.unwrap_or_default()
                 ),
             });
@@ -239,50 +299,52 @@ fn serve(key: &str) -> i32 {
             return 1;
         }
         if let Some(stream) = next_chat(&listener, TICK) {
-            welcome(stream, &files, codex_pid, &router, &chats);
+            welcome(stream, &files, agent_pid, &router, &chats);
         }
         if chats.load(Ordering::Acquire) > 0 {
             empty_since = Instant::now();
         } else if empty_since.elapsed() >= IDLE_LIMIT {
             // Nobody can start or join while this is held, so no chat meets a program that ends. Nor
-            // where our folder was removed (a test server's): waiting for it kept Codex for good.
+            // where our folder was removed (a test server's): waiting for it kept the agent for good.
             let lock = StartLock::take(&files.lock, Duration::ZERO);
             if lock.is_err() && files.dir.exists() {
                 continue;
             }
             if let Some(stream) = next_chat(&listener, Duration::ZERO) {
-                welcome(stream, &files, codex_pid, &router, &chats);
+                welcome(stream, &files, agent_pid, &router, &chats);
                 continue;
             }
             remove_own_socket(&files.socket, socket);
             drop(listener);
-            router.close_codex();
+            router.close_agent();
             let until = Instant::now() + Duration::from_secs(5);
-            while matches!(codex.child.try_wait(), Ok(None)) && Instant::now() < until {
+            while matches!(agent.child.try_wait(), Ok(None)) && Instant::now() < until {
                 thread::sleep(Duration::from_millis(20));
             }
-            force_kill_child(&mut codex.child);
-            let _ = std::fs::remove_file(&files.record);
+            force_kill_child(&mut agent.child);
+            if joinable {
+                let _ = std::fs::remove_file(&files.record);
+            }
             log("ended: no chat left");
             return 0;
         }
     }
 }
 
-fn stop_strays(router: &Arc<Router>) {
+fn stop_strays<R: ChatRouter>(router: &Arc<R>) {
     let router = router.clone();
     thread::spawn(move || router.leave(NOBODY));
 }
 
-/// How Codex ended. It may have closed its output and live on, which would hold up its chats.
-fn status_of_ended(codex: &mut Child) -> String {
+/// How the agent ended. It may have closed its output and live on, which would hold up its chats.
+fn status_of_ended(agent: &mut Child) -> String {
     let until = Instant::now() + Duration::from_secs(1);
     loop {
-        match codex.try_wait() {
+        match agent.try_wait() {
             Ok(Some(status)) => return status.to_string(),
             Ok(None) if Instant::now() < until => thread::sleep(Duration::from_millis(20)),
             _ => {
-                force_kill_child(codex);
+                force_kill_child(agent);
                 return "it only closed its output".to_string();
             }
         }
@@ -299,8 +361,8 @@ fn take_in_orphans() {
     }
 }
 
-/// Forgets the ended ones among them, as init would. Codex itself is `codex.child`'s to wait for.
-fn reap_orphans(codex_pid: u32) {
+/// Forgets the ended ones among them, as init would. The agent itself is `agent.child`'s to wait for.
+fn reap_orphans(agent_pid: u32) {
     #[cfg(target_os = "linux")]
     loop {
         // SAFETY: a plain C buffer the call fills in; `WNOWAIT` leaves the process as it is.
@@ -312,7 +374,7 @@ fn reap_orphans(codex_pid: u32) {
             }
             info.si_pid()
         };
-        if pid <= 0 || u32::try_from(pid) == Ok(codex_pid) {
+        if pid <= 0 || u32::try_from(pid) == Ok(agent_pid) {
             return;
         }
         // SAFETY: an ended child of this process that nothing else here waits for.
@@ -321,7 +383,7 @@ fn reap_orphans(codex_pid: u32) {
         }
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = codex_pid;
+    let _ = agent_pid;
 }
 
 /// Each line of `from`, until its end. One that is no text loses only its broken characters.
@@ -348,28 +410,73 @@ pub(super) fn start_codex(
     order: &Value,
     files: &ShareFiles,
     login_now: impl Fn() -> String,
-) -> Result<(Codex, Router), NotShared> {
+) -> Result<(Agent, Router), NotShared> {
+    let started = start_agent(order, files, &login_now, |command| {
+        if let Some(codex) = order["workerCodex"].as_str() {
+            command.env(ghostex_paths::codex_workers::EXEC_ENV, codex);
+        }
+    });
+    let (mut codex, mut stdin) = started?;
+    let params = crate::acp::driver_codex::initialize_params(order["client"].clone());
+    let initialized = initialize(&mut stdin, &codex.lines, &params)
+        .map_err(NotShared::because)
+        .and_then(|initialized| same_login(order, &login_now).map(|()| initialized));
+    match initialized {
+        Ok(initialized) => match shared_version(&initialized) {
+            Ok(()) => {
+                let _ = writeln!(stdin, "{}", json!({ "method": "initialized" }));
+                Ok((codex, Router::new(Box::new(stdin), initialized)))
+            }
+            Err(too_old) => {
+                force_kill_child(&mut codex.child);
+                // The key names this very Codex, so the next chat need not try again.
+                let _ = std::fs::write(&files.unfit, &too_old);
+                Err(NotShared::because(too_old))
+            }
+        },
+        Err(error) => {
+            force_kill_child(&mut codex.child);
+            if error.again {
+                let _ = std::fs::remove_file(&files.record);
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Whether the login is still the one in the program's name.
+pub(in crate::acp) fn same_login(
+    order: &Value,
+    login_now: &impl Fn() -> String,
+) -> Result<(), NotShared> {
+    if order["login"].as_str() == Some(login_now().as_str()) {
+        return Ok(());
+    }
+    Err(NotShared {
+        why: "the login just changed".to_string(),
+        again: true,
+    })
+}
+
+/// Starts the agent of `order` and reads what it says.
+pub(in crate::acp) fn start_agent(
+    order: &Value,
+    files: &ShareFiles,
+    login_now: &impl Fn() -> String,
+    prepare: impl FnOnce(&mut Command),
+) -> Result<(Agent, ChildStdin), NotShared> {
     // After an update a chat of the old version can start the new version's program.
     if order["protocol"] != super::identity::SHARE_PROTOCOL {
         return Err(NotShared::because(
             "Ghostex was updated since this chat started",
         ));
     }
-    let same_login = || order["login"].as_str() == Some(login_now().as_str());
-    let login_changed = || NotShared {
-        why: "Codex's login just changed".to_string(),
-        again: true,
-    };
-    if !same_login() {
-        return Err(login_changed());
-    }
+    same_login(order, login_now)?;
     end_left_behind(&files.record);
     let prog = order["prog"].as_str().unwrap_or_default();
     let argv = order["argv"].as_array().into_iter().flatten();
     let mut command = Command::new(prog);
-    if let Some(codex) = order["workerCodex"].as_str() {
-        command.env(ghostex_paths::codex_workers::EXEC_ENV, codex);
-    }
+    prepare(&mut command);
     command
         .args(argv.filter_map(Value::as_str))
         .stdin(Stdio::piped())
@@ -383,11 +490,11 @@ pub(super) fn start_codex(
         let record = json!({ "codexPid": child.id(), "startedAtMs": started });
         let _ = std::fs::write(&files.record, record.to_string());
     }
-    let (Some(mut stdin), Some(stdout), Some(stderr)) =
+    let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         force_kill_child(&mut child);
-        return Err(NotShared::because("no pipes to Codex"));
+        return Err(NotShared::because("no pipes to the agent"));
     };
     let (sender, lines) = mpsc::channel();
     thread::spawn(move || each_line(stdout, |line| sender.send(line).is_ok()));
@@ -405,53 +512,28 @@ pub(super) fn start_codex(
             });
         });
     }
-    let mut codex = Codex {
+    let agent = Agent {
         child,
         _lifetime: lifetime,
         lines,
         last_words,
     };
-    match initialize(&mut stdin, &codex.lines, &order["client"]) {
-        Ok(_) if !same_login() => {
-            force_kill_child(&mut codex.child);
-            let _ = std::fs::remove_file(&files.record);
-            Err(login_changed())
-        }
-        Ok(initialized) => match shared_version(&initialized) {
-            Ok(()) => {
-                let _ = writeln!(stdin, "{}", json!({ "method": "initialized" }));
-                Ok((codex, Router::new(Box::new(stdin), initialized)))
-            }
-            Err(too_old) => {
-                force_kill_child(&mut codex.child);
-                // The key names this very Codex, so the next chat need not try again.
-                let _ = std::fs::write(&files.unfit, &too_old);
-                Err(NotShared::because(too_old))
-            }
-        },
-        Err(error) => {
-            force_kill_child(&mut codex.child);
-            Err(NotShared::because(error))
-        }
-    }
+    Ok((agent, stdin))
 }
 
-fn initialize(
+/// Asks the agent to begin. `jsonrpc` is what ACP asks for; Codex ignores it.
+pub(in crate::acp) fn initialize(
     stdin: &mut impl Write,
     lines: &mpsc::Receiver<String>,
-    client: &Value,
+    params: &Value,
 ) -> Result<Value, String> {
-    let request = json!({
-        "id": 0,
-        "method": "initialize",
-        "params": crate::acp::driver_codex::initialize_params(client.clone()),
-    });
+    let request = json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": params });
     writeln!(stdin, "{request}").map_err(|error| error.to_string())?;
     let until = Instant::now() + INITIALIZE_TIMEOUT;
     loop {
         let line = lines
             .recv_timeout(until.saturating_duration_since(Instant::now()))
-            .map_err(|_| "Codex ended or did not answer".to_string())?;
+            .map_err(|_| "the agent ended or did not answer".to_string())?;
         let Ok(mut answer) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -476,7 +558,7 @@ fn shared_version(initialized: &Value) -> Result<(), String> {
     }
 }
 
-/// Ends the Codex a sharing program left when it was killed: it holds the conversations its chats
+/// Ends the agent a sharing program left when it was killed: it holds the conversations its chats
 /// want back. (Linux ends it with the program; macOS leaves that to a watcher.)
 fn end_left_behind(record: &Path) {
     let Some(left) = std::fs::read(record)
@@ -493,7 +575,7 @@ fn end_left_behind(record: &Path) {
             == left["startedAtMs"].as_i64()
     };
     if still_there() {
-        // SAFETY: the start time just showed that this is the Codex we recorded, which leads a
+        // SAFETY: the start time just showed that this is the agent we recorded, which leads a
         // process group of its own (`end_with_host`).
         unsafe {
             let _ = libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
@@ -502,7 +584,7 @@ fn end_left_behind(record: &Path) {
         while still_there() && Instant::now() < until {
             thread::sleep(Duration::from_millis(20));
         }
-        log("ended a Codex that was left behind");
+        log("ended an agent that was left behind");
     }
     let _ = std::fs::remove_file(record);
 }
@@ -554,11 +636,11 @@ fn next_chat(listener: &UnixListener, wait: Duration) -> Option<UnixStream> {
 }
 
 /// Serves one chat on threads of its own.
-fn welcome(
+fn welcome<R: ChatRouter>(
     stream: UnixStream,
     files: &ShareFiles,
-    codex_pid: u32,
-    router: &Arc<Router>,
+    agent_pid: u32,
+    router: &Arc<R>,
     chats: &Arc<AtomicUsize>,
 ) {
     let Ok(secret) = files.read_secret() else {
@@ -567,7 +649,7 @@ fn welcome(
     chats.fetch_add(1, Ordering::AcqRel);
     let (router, chats) = (router.clone(), chats.clone());
     thread::spawn(move || {
-        let _ = serve_chat(stream, &secret, codex_pid, &router);
+        let _ = serve_chat(stream, &secret, agent_pid, &*router);
         chats.fetch_sub(1, Ordering::AcqRel);
     });
 }
@@ -575,8 +657,8 @@ fn welcome(
 fn serve_chat(
     mut stream: UnixStream,
     secret: &str,
-    codex_pid: u32,
-    router: &Router,
+    agent_pid: u32,
+    router: &impl ChatRouter,
 ) -> std::io::Result<()> {
     // macOS hands the listener's non-blocking mode on.
     stream.set_nonblocking(false)?;
@@ -591,7 +673,7 @@ fn serve_chat(
         return Ok(());
     }
     stream.set_read_timeout(None)?;
-    writeln!(stream, "{}", json!({ "codexPid": codex_pid }))?;
+    writeln!(stream, "{}", json!({ "codexPid": agent_pid }))?;
     let (sender, lines) = outbox();
     let mut out = stream.try_clone()?;
     let writer = thread::spawn(move || {

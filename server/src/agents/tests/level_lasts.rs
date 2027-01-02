@@ -435,3 +435,30 @@ fn a_terminal_mode_is_ask_another_level_or_none() {
         assert_eq!(picked, Some(asks), "{permissions}");
     }
 }
+
+#[tokio::test]
+async fn antigravity_saves_ask_while_a_model_waits_for_the_host() {
+    for combined in [false, true] {
+        let chat = Chat::new(
+            "antigravity",
+            json!({
+                "nonCliMode": true, "acpFamily": "antigravity", LEVEL: "full-access",
+            }),
+        );
+        let mut model = chat.params(json!({}));
+        model.insert("model".into(), json!("gemini-4-carbon"));
+        if combined {
+            model.insert("options".into(), json!({"mode": "ask"}));
+        }
+        picks::enqueue_for_caller(&chat.state, &model, true).unwrap();
+        if !combined {
+            assert_eq!(chat.saved(), level("full-access", false));
+            picks::enqueue_for_caller(&chat.state, &chat.params(json!({"mode": "ask"})), true)
+                .unwrap();
+        }
+        assert_eq!(chat.saved(), level("ask", true));
+        let waiting =
+            picks::read_pending_for_state(&chat.state, &chat.project_id, &chat.session_id).unwrap();
+        assert_eq!(waiting.model, "gemini-4-carbon");
+    }
+}

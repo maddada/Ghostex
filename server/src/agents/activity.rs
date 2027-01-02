@@ -978,12 +978,14 @@ fn coordinator_session_start_context_for_key(
         }
         crate::agents::standing_role::session_start_note_for_other_agent(&record.role, &source)
     });
-    let agy_tools_note = (agent == "antigravity" && crate::acp::session_is_acp(session))
-        .then_some(crate::ghostex_tools::ANTIGRAVITY_TOOLS_NOTE);
+    let agy_tools_note =
+        (agent == "antigravity" && crate::acp::session_is_acp(session)).then(|| {
+            crate::ghostex_tools::antigravity_tools_note(crate::ghostex_tools::MCP_SERVER_NAME)
+        });
     let parts = [
         legacy_coordinator.then_some(crate::coordinators::GUIDE_POINTER_COORDINATOR_INSTRUCTIONS),
         note.as_deref(),
-        agy_tools_note,
+        agy_tools_note.as_deref(),
         standing_role.as_deref(),
         repos_note.as_deref(),
     ];

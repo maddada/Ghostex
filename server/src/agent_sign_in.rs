@@ -1609,6 +1609,9 @@ fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<bool, DomainStat
             } => {
                 if succeeded {
                     remember_signed_in(&id, public_id);
+                    if id == "antigravity" {
+                        crate::acp::note_antigravity_sign_in();
+                    }
                 }
                 if let Some(after) = after {
                     after();

@@ -24,6 +24,7 @@ use crate::session_chat_files::SESSION_CHAT_IMAGE_MAX_BYTES;
 pub(crate) mod acp_mirror;
 mod activity_report;
 pub(crate) mod agent_updating;
+mod agy_share;
 pub(crate) mod antigravity_profile;
 pub(crate) mod antigravity_review;
 pub(crate) mod antigravity_rules;
@@ -201,11 +202,16 @@ pub(crate) mod startup_error;
 mod turn_quiet;
 pub(crate) mod waiting_request;
 
+pub use agy_share::run_command as run_shared_antigravity_command;
+pub(crate) use agy_share::{
+    checked_root as antigravity_checked_root, note_sign_in as note_antigravity_sign_in,
+    TOOLS_NAME_ENV as SHARED_ANTIGRAVITY_TOOLS_NAME_ENV,
+};
 pub use approval::{AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY};
 pub(crate) use child_lifetime::ensure_dead_host_child_stopped;
 pub use child_lifetime::run_watcher_command;
-pub(crate) use codex_share::is_share_arguments;
 pub(crate) use codex_share::processes as shared_codex_processes;
+pub(crate) use codex_share::{is_share_arguments, shared_agent};
 pub use codex_share::{run_share_command, SHARE_COMMAND};
 
 /// Settings key (comma-separated canonical agent families, e.g. `"claude,codex"`) recording

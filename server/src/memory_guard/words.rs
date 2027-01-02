@@ -143,18 +143,20 @@ pub(crate) fn ended_by_kernel_message() -> &'static str {
     "Ghostex: this computer had no memory left, so Linux ended your process and you were started again. Check where you were and carry on, without starting anything big again unless you need it."
 }
 
-/// The card in each chat of a shared Codex that was restarted; `working`: Codex was in the middle
-/// of a reply there.
+/// The card in each chat of a shared Codex or Antigravity that was restarted; `working`: it was in
+/// the middle of a reply there.
 pub(crate) fn restarted_shared_codex_card(usage: &SharedCodexUsage, working: bool) -> CardWords {
-    let then = if working {
-        "It was restarted where it left off and asked to carry on."
-    } else {
-        "It was restarted, and nothing in this chat was lost."
+    let agent = usage.agent;
+    let then = match (working, agent) {
+        (true, _) => "It was restarted where it left off and asked to carry on.",
+        (false, "Codex") => "It was restarted, and nothing in this chat was lost.",
+        // Its chat host starts it again with the next message only.
+        (false, _) => "Nothing in this chat was lost, and your next message starts it again.",
     };
     CardWords {
-        title: "Restarted Codex to free memory".to_string(),
+        title: format!("Restarted {agent} to free memory"),
         detail: format!(
-            "Codex used {} for your Codex chats while this computer was running out of memory. {then}",
+            "{agent} used {} for your {agent} chats while this computer was running out of memory. {then}",
             size_text(usage.total)
         ),
         details: String::new(),
@@ -163,7 +165,8 @@ pub(crate) fn restarted_shared_codex_card(usage: &SharedCodexUsage, working: boo
 
 pub(crate) fn restarted_shared_codex_message(usage: &SharedCodexUsage) -> String {
     format!(
-        "Ghostex: you were restarted because Codex used {} for all its chats while this computer was running out of memory. Your last step was cut off. Check where you were and carry on.",
+        "Ghostex: you were restarted because {} used {} for all its chats while this computer was running out of memory. Your last step was cut off. Check where you were and carry on.",
+        usage.agent,
         size_text(usage.total)
     )
 }

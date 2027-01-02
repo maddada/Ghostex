@@ -1067,6 +1067,50 @@ pub(crate) async fn set_agent(
     })
 }
 
+pub(crate) fn save_approval_level(
+    repository: &DomainRepository<'_>,
+    pid: &str,
+    sid: &str,
+    level: super::AcpApprovalLevel,
+    picked: bool,
+) -> Result<(), DomainStateError> {
+    let session = repository
+        .get_session(pid, sid)?
+        .ok_or_else(|| DomainStateError {
+            code: "notFound",
+            message: "The session no longer exists.".to_string(),
+        })?;
+    let mut runtime_settings = session
+        .get("runtimeSettings")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    runtime_settings.insert(
+        super::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
+        json!(level.as_str()),
+    );
+    if picked {
+        runtime_settings.insert(
+            super::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY.to_string(),
+            json!(true),
+        );
+        // The later pick counts, also over an earlier "Restart in Full permissions".
+        if level == super::AcpApprovalLevel::Ask {
+            runtime_settings.remove(crate::session_chat_mode_restart::START_IN_BYPASS_KEY);
+        }
+    } else {
+        runtime_settings.remove(super::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
+    }
+    let mut update = Map::new();
+    update.insert("projectId".to_string(), json!(pid));
+    update.insert("sessionId".to_string(), json!(sid));
+    update.insert(
+        "runtimeSettings".to_string(),
+        Value::Object(runtime_settings),
+    );
+    repository.update_session(&update).map(|_| ())
+}
+
 /// Persist the remembered ACP approval level on the session's `runtimeSettings` in `state.db`,
 /// with `picked` recording whether the user chose it (`acpApprovalLevelPicked`).
 #[crate::one_copy]
@@ -1081,48 +1125,13 @@ pub(crate) async fn persist_approval_level(
     let server_id = state.metadata.server_id.clone();
     let pid = project_id.to_string();
     let sid = session_id.to_string();
-    let value = level.as_str().to_string();
     tokio::task::spawn_blocking(move || {
         let db = open_gxserver_database(&paths).map_err(|error| DomainStateError {
             code: "internalError",
             message: format!("SQLite gxserver state error: {error}"),
         })?;
         let repository = DomainRepository::new(&db, server_id.as_str());
-        let session = repository
-            .get_session(&pid, &sid)?
-            .ok_or_else(|| DomainStateError {
-                code: "notFound",
-                message: "The session no longer exists.".to_string(),
-            })?;
-        let mut runtime_settings = session
-            .get("runtimeSettings")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        runtime_settings.insert(
-            super::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
-            json!(value),
-        );
-        if picked {
-            runtime_settings.insert(
-                super::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY.to_string(),
-                json!(true),
-            );
-            // The later pick counts, also over an earlier "Restart in Full permissions".
-            if level == super::AcpApprovalLevel::Ask {
-                runtime_settings.remove(crate::session_chat_mode_restart::START_IN_BYPASS_KEY);
-            }
-        } else {
-            runtime_settings.remove(super::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
-        }
-        let mut update = Map::new();
-        update.insert("projectId".to_string(), json!(pid));
-        update.insert("sessionId".to_string(), json!(sid));
-        update.insert(
-            "runtimeSettings".to_string(),
-            Value::Object(runtime_settings),
-        );
-        repository.update_session(&update).map(|_| ())
+        save_approval_level(&repository, &pid, &sid, level, picked)
     })
     .await
     .map_err(|error| DomainStateError {

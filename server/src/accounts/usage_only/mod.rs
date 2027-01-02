@@ -18,6 +18,7 @@ mod sealed;
 mod signin;
 mod store;
 
+pub(crate) use antigravity::account_scope as antigravity_account_scope;
 pub(crate) use antigravity::run_status_line_hook as run_antigravity_status_line_hook;
 pub(crate) use antigravity::STATUS_LINE_COMMAND as ANTIGRAVITY_STATUS_LINE_COMMAND;
 pub(crate) use retire::retire_usage_accounts;

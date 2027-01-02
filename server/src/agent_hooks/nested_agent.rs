@@ -105,7 +105,8 @@ fn reaches_session_daemon(table: &ProcessTable, agent: u32) -> bool {
         let Some(stem) = table.executable_stem(parent) else {
             return false;
         };
-        if is_session_daemon(&stem) {
+        // The agent that chats share (acp/codex_share/mod.rs) is below no session's daemon.
+        if is_session_daemon(&stem) || super::ancestor_session::is_sharing_program(parent, &stem) {
             return true;
         }
         let launcher = depth == 0

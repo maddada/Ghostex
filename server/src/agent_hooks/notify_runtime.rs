@@ -42,6 +42,11 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
         let _ = std::io::stdin().read_to_string(&mut input);
         input
     });
+    if args.get(3).is_some_and(|arg| arg == "--check-agy-chat") {
+        return Ok(
+            crate::acp::antigravity_checked_root(&input_arg).map(|root| format!("checked:{root}"))
+        );
+    }
     let hook_state_dir = expand_home_path(
         args.get(2)
             .map(String::as_str)
@@ -475,9 +480,12 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
             // message (the Ghostex note, agents/activity.rs `SESSION_START_NOTE_AGENTS`).
             let answer = match agent_key.as_str() {
                 "zcode" => Some(json!({ "additionalContext": context })),
-                "antigravity" => Some(json!({
-                    "injectSteps": [{ "systemMessage": { "systemMessage": context } }],
-                })),
+                "antigravity" => {
+                    let context = crate::ghostex_tools::note_for_this_chat(context);
+                    Some(json!({
+                        "injectSteps": [{ "systemMessage": { "systemMessage": context } }],
+                    }))
+                }
                 "claude" | "codex" | "codebuddy" | "qoder" => Some(json!({
                     "continue": true,
                     "hookSpecificOutput": {

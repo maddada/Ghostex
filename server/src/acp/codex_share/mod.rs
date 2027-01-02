@@ -9,6 +9,9 @@
 //! - `router.rs`: whose message is whose, and what happens to a chat whose host is gone.
 //! - `outbox.rs`: what waits for one chat host to read it.
 //!
+//! `connect.rs`, `serve.rs`, `alive.rs` and `outbox.rs` know nothing of Codex's messages: Native
+//! Antigravity chats share their `agy` through them too ([`Program`], acp/agy_share/).
+//!
 //! CDXC:AgentProviders 2026-12-28 DECISION:
 //! User, asked whether all Native Codex chats should run in one Codex program although a crash then stops them all at once: "let's please do this too for native chat". Scope: Native chats only. Terminal Codex sessions keep a Codex of their own (`--no-daemon`, the 2026-09-28 DECISION in agents/codex_daemon.rs, which stands), because Codex's own shared server hands every session the environment of the one that started it. Here nothing of one chat reaches another: the program runs with no chat's variables, and each chat's own ones go with its conversation (`identity.rs`).
 //! WHY our own program between the chats and Codex, and not Codex's own socket (`--listen unix://`): that socket has no key, so anything that can open it could start a conversation without a sandbox. Codex stays on its stdin and stdout, and our socket asks for the key first.
@@ -16,19 +19,19 @@
 //! SEE-ALSO: server/src/acp/driver_codex/start.rs (starts or joins it), agent_hooks/ancestor_session.rs (a command below it runs in a session although no `zmx` is above it), memory_guard/processes_linux.rs and resources/ (which chat its commands belong to, through `processes.rs`).
 
 #[cfg(unix)]
-mod alive;
+pub(in crate::acp) mod alive;
 #[cfg(unix)]
-mod connect;
-mod identity;
+pub(in crate::acp) mod connect;
+pub(in crate::acp) mod identity;
 #[cfg(unix)]
-mod outbox;
+pub(in crate::acp) mod outbox;
 pub(crate) mod processes;
 #[cfg(unix)]
-mod router;
+pub(in crate::acp) mod router;
 #[cfg(all(test, unix))]
 mod router_tests;
 #[cfg(unix)]
-mod serve;
+pub(in crate::acp) mod serve;
 
 #[cfg(unix)]
 pub(super) use connect::{connect, ShareLink};
@@ -67,11 +70,34 @@ pub(super) const ENDED_BY_KERNEL: &str = "kernel";
 /// The internal subcommand the sharing program runs as.
 pub const SHARE_COMMAND: &str = "acp-codex-share";
 
+/// A kind of sharing program: one per agent whose chats can share it.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(in crate::acp) struct Program {
+    /// The internal subcommand it runs as.
+    pub(in crate::acp) command: &'static str,
+    /// Its folder in the runtime folder, and how its key and its log are named.
+    pub(in crate::acp) folder: &'static str,
+    /// The agent's name, for a reason or a log line.
+    pub(in crate::acp) agent: &'static str,
+    /// How long a chat waits for another one that starts it, and then for its own start.
+    pub(in crate::acp) start_limit: std::time::Duration,
+}
+
+/// Codex answers `initialize` in well under a second; a cold disk takes longer.
+pub(in crate::acp) static CODEX: Program = Program {
+    command: SHARE_COMMAND,
+    folder: "codex-share",
+    agent: "Codex",
+    start_limit: std::time::Duration::from_secs(45),
+};
+
 /// Entry point of `ghostex acp-codex-share`.
 pub fn run_share_command(args: &[String]) -> i32 {
     #[cfg(unix)]
     {
-        serve::run(args)
+        serve::run(&CODEX, args, |order, files| {
+            serve::start_codex(order, files, identity::login_of_this_program)
+        })
     }
     #[cfg(not(unix))]
     {
@@ -80,12 +106,26 @@ pub fn run_share_command(args: &[String]) -> i32 {
     }
 }
 
-/// Whether these arguments of a `ghostex` process make it the sharing program.
+/// Whether these arguments of a `ghostex` process make it a sharing program, whichever agent's.
 pub(crate) fn is_share_arguments(arguments: &[String]) -> bool {
-    arguments.get(1).is_some_and(|word| word == SHARE_COMMAND)
+    arguments
+        .get(1)
+        .is_some_and(|word| shared_agent_of_command(word).is_some())
 }
 
-/// Whether `command` (a process's whole command line) is the sharing program.
+/// Whether `command` (a process's whole command line) is a sharing program, whichever agent's.
 pub(crate) fn is_share_command_line(command: &str) -> bool {
-    command.split_whitespace().nth(1) == Some(SHARE_COMMAND)
+    shared_agent(command).is_some()
+}
+
+/// The name of the agent that the sharing program with this command line owns.
+pub(crate) fn shared_agent(command: &str) -> Option<&'static str> {
+    shared_agent_of_command(command.split_whitespace().nth(1)?)
+}
+
+fn shared_agent_of_command(word: &str) -> Option<&'static str> {
+    [&CODEX, &super::agy_share::ANTIGRAVITY]
+        .into_iter()
+        .find(|program| program.command == word)
+        .map(|program| program.agent)
 }

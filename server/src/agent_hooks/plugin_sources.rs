@@ -46,6 +46,19 @@ if [ "${{GHOSTEX_AGENT:-}}" = "antigravity" ]; then
   HOOK_RESPONSE=''
 fi
 
+# A shared Antigravity has the variables of no chat, and its hooks for a subagent name the chat only
+# in their input (acp/agy_share/shells.rs).
+if [ "${{GHOSTEX_AGENT:-}}" = "antigravity" ] && [ -n "${{GHOSTEX_SHARED_AGENT_CHATS:-}}" ]; then
+  refuse_shared_call() {{
+    printf '%s' '{{"decision":"deny","reason":"Use Ghostex tools to reach another chat. Antigravity can only message this chat and its own subagents."}}'
+    exit 0
+  }}
+  CHECK=$(/usr/bin/timeout -k 0.25 2 {executable} agent-hook-notify "" "$INPUT_ARG" "" --check-agy-chat 2>/dev/null) || refuse_shared_call
+  [[ "$CHECK" =~ ^checked:([0-9A-Za-z-]+)$ ]] || refuse_shared_call
+  CHAT_FILE="$GHOSTEX_SHARED_AGENT_CHATS/${{BASH_REMATCH[1]}}"
+  [ -r "$CHAT_FILE" ] && . "$CHAT_FILE" || refuse_shared_call
+fi
+
 SESSION_STATE_FILE="${{VSMUX_SESSION_STATE_FILE:-${{GHOSTEX_SESSION_STATE_FILE:-$ghostex_SESSION_STATE_FILE}}}}"
 DEFAULT_HOOK_STATE_DIR={hook_state_directory}
 HOOK_STATE_DIR="${{GHOSTEX_AGENT_HOOK_STATE_DIR:-$DEFAULT_HOOK_STATE_DIR}}"
@@ -62,7 +75,11 @@ fi
 
 # The helper answers with hook context only for a ZCode coordinator's
 # SessionStart; an empty answer keeps the canned response every agent expects.
-HELPER_RESPONSE=$({executable} agent-hook-notify "$SESSION_STATE_FILE" "$INPUT_ARG" "$HOOK_STATE_DIR" 2>/dev/null || true)
+if [ "${{GHOSTEX_AGENT:-}}" = "antigravity" ] && [ -n "${{GHOSTEX_SHARED_AGENT_CHATS:-}}" ]; then
+  HELPER_RESPONSE=$(/usr/bin/timeout -k 0.25 2 {executable} agent-hook-notify "$SESSION_STATE_FILE" "$INPUT_ARG" "$HOOK_STATE_DIR" 2>/dev/null) || refuse_shared_call
+else
+  HELPER_RESPONSE=$({executable} agent-hook-notify "$SESSION_STATE_FILE" "$INPUT_ARG" "$HOOK_STATE_DIR" 2>/dev/null || true)
+fi
 if [ -n "$HELPER_RESPONSE" ]; then
   printf '%s' "$HELPER_RESPONSE"
 else

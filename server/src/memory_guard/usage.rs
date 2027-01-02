@@ -90,11 +90,13 @@ impl SessionUsage {
     }
 }
 
-/// A Codex that Native chats share (acp/codex_share/).
+/// A Codex that Native chats share (acp/codex_share/), or an Antigravity (acp/agy_share/).
 ///
 /// CDXC:MemoryGuard 2026-12-28 WHY: it is below no session, so when it was the one that grew, the guard found it in no session's usage and stopped the biggest of the others instead, which freed nothing. It is measured by itself, without the commands it runs: those carry their chat's tag and are that session's.
 #[derive(Clone, Debug)]
 pub(crate) struct SharedCodexUsage {
+    /// "Codex" or "Antigravity".
+    pub(crate) agent: &'static str,
     /// What names it: the same after a restart.
     pub(crate) group: String,
     /// Our program that owns it. Asked to end (SIGTERM), it tells the chats why and ends Codex.
@@ -122,7 +124,8 @@ pub(crate) fn shared_codex_usage(rows: &[ProcessRow]) -> Vec<SharedCodexUsage> {
         .into_iter()
         .filter_map(|pid| {
             // `ghostex acp-codex-share serve <group>`; the one that only starts it ends at once.
-            let mut words = by_pid.get(&pid)?.command.split_whitespace().skip(2);
+            let command = &by_pid.get(&pid)?.command;
+            let mut words = command.split_whitespace().skip(2);
             if words.next()? != "serve" {
                 return None;
             }
@@ -133,6 +136,7 @@ pub(crate) fn shared_codex_usage(rows: &[ProcessRow]) -> Vec<SharedCodexUsage> {
             .filter_map(member)
             .collect();
             Some(SharedCodexUsage {
+                agent: crate::acp::shared_agent(command)?,
                 group: words.next()?.to_string(),
                 program: member(pid)?,
                 total: members.iter().map(|it| memory_bytes(it.pid)).sum(),

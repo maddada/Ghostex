@@ -135,6 +135,9 @@ pub fn run() -> i32 {
     if argv.first().map(String::as_str) == Some(crate::acp::SHARE_COMMAND) {
         return crate::acp::run_share_command(&argv[1..]);
     }
+    if let Some(code) = crate::acp::run_shared_antigravity_command(&argv) {
+        return code;
+    }
     adopt_caller_session_from_process_tree(&argv);
     if let Some(warning) = crate::paths::migrate_legacy_storage() {
         eprintln!("{warning}");

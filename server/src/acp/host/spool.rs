@@ -106,6 +106,17 @@ impl SpoolWriter {
         let _ = prune_acp_spool_dir(dir, SystemTime::now());
     }
 
+    /// One that keeps nothing.
+    #[cfg(test)]
+    pub(super) fn nowhere() -> Self {
+        Self {
+            path: PathBuf::new(),
+            file: None,
+            bytes_written: 0,
+            seq: 0,
+        }
+    }
+
     pub(in crate::acp) fn open(session_id: &str) -> Self {
         let dir = crate::paths::get_gxserver_paths(None)
             .root_dir

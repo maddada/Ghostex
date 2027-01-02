@@ -645,7 +645,25 @@ fn enqueue_selection(
         params![project, session_id, id, model, effort, serde_json::to_string(&options).map_err(storage_error)?, scope],
     ).map_err(storage_error)?;
     crate::session_chat_queue::bump_queue_version(&transaction, project, session_id)?;
+    // The model may need a connected host, but a stopped chat needs its Ask to start one.
+    let keep_ask = !unless_pending
+        && is_acp
+        && options.mode.as_deref() == Some("ask")
+        && crate::acp::channel::live(project, session_id, "send").is_none()
+        && !crate::agents::draft_agent_switch_in_progress(project, session_id);
+    if keep_ask {
+        crate::acp::channel::save_approval_level(
+            &repository,
+            project,
+            session_id,
+            crate::acp::AcpApprovalLevel::Ask,
+            true,
+        )?;
+    }
     transaction.commit().map_err(storage_error)?;
+    if keep_ask {
+        crate::acp::channel::invalidate_channel_state(project, session_id);
+    }
     if let Some(previous) = previous.as_ref() {
         forget_busy_run(&previous.id);
     }
