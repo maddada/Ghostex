@@ -1051,6 +1051,7 @@ fn is_safe_idempotent_read(method: &Method, forwarded: &str) -> bool {
         || forwarded == "/api/health/server"
         || forwarded == "/api/checkAgentSessionWrite"
         || forwarded == "/api/listCoordinators"
+        || forwarded == crate::coordinators::agent_room::THREAD_ROOM_ENDPOINT
         || super::reachability::is_background_read_route(forwarded)
 }
 
@@ -1069,6 +1070,7 @@ fn direct_timeout_override(
     }
     match forwarded {
         crate::free_computers::READ_ENDPOINT
+        | crate::coordinators::agent_room::THREAD_ROOM_ENDPOINT
         | crate::accounts::reset_asks::READ_ENDPOINT
         | "/api/readPresentationSnapshot"
         | "/api/health/server" => Some(Duration::from_secs(2)),

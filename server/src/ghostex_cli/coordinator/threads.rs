@@ -977,6 +977,13 @@ fn thread_account_choice(
     if agent_row["usesOwnLogin"] == true {
         return Ok(Choice::Nothing);
     }
+    // The other computer applies its own new-session rule. Account details stay there.
+    if flag_text(flags, "computer").is_some() {
+        return Ok(Choice::Left {
+            why: "The destination computer chooses the account for new sessions.".into(),
+            rule: None,
+        });
+    }
     let label = match provider {
         "claude" => "Claude",
         "grok" => "Grok Build",

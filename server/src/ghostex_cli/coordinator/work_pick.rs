@@ -15,11 +15,13 @@ use serde_json::{json, Value};
 
 use super::command::flag_text;
 use super::{setup, usage_room};
-use crate::coordinators::agent_room::{model_room, most_left_first, provider_of};
+use crate::coordinators::agent_room::{
+    provider_of, thread_model_room, ThreadModelRoom, THREAD_ROOM_ENDPOINT,
+};
 use crate::ghostex_cli::{
     agents,
     args::{Flags, ParsedArgs},
-    rpc::{CliError, CliResult},
+    rpc::{call_gxserver_rpc, CliError, CliResult},
 };
 
 /// What `--work` resolved to.
@@ -33,15 +35,69 @@ pub(super) struct WorkPick {
     pub models: Value,
 }
 
-/// Why nothing new should start on `pick` now (`low` or `out`), when its agent's accounts are read.
-/// `own` counts the model's own limit as well (Fable's), which the next model of a list gets around.
-fn room_flag(room: &Value, pick: &Value, own: bool) -> Option<String> {
-    let provider = provider_of(agents::text(pick, "agent"))?;
-    let row = room["agents"]
-        .as_array()?
-        .iter()
-        .find(|row| row["agent"] == provider)?;
-    Some(model_room(row, provider, agents::text(pick, "model"), own)?.0)
+/// Keep the list and its labels here. A connected computer gets only model identifiers
+/// and returns one availability decision per position, including the low-usage alternatives.
+struct Room(Vec<(Value, ThreadModelRoom)>);
+
+impl Room {
+    fn read(view: &Value, target: &Flags, models: &[Value], low: &Value) -> CliResult<Self> {
+        let picks: Vec<_> = models.iter().chain(low["otherWork"].as_array().into_iter().flatten().take(3))
+            .map(|pick| json!({"agent":agents::text(pick, "agent"),"model":agents::text(pick,"model")}))
+            .collect();
+        let rows = if flag_text(target, "computer").is_some() {
+            let result = call_gxserver_rpc(THREAD_ROOM_ENDPOINT, &json!({"models":picks}), target)
+                .map_err(|error| {
+                    CliError::Other(format!(
+                        "Usage readings are unavailable on the selected computer. {error}"
+                    ))
+                })?;
+            serde_json::from_value::<Vec<ThreadModelRoom>>(result["models"].clone())
+                .ok()
+                .filter(|rows| rows.len() == picks.len())
+                .ok_or_else(|| {
+                    CliError::Other(
+                        "The selected computer did not return readings for the requested models."
+                            .into(),
+                    )
+                })?
+        } else {
+            let local = usage_room::read(view, target);
+            let agents = local["agents"].as_array().ok_or_else(|| {
+                CliError::Other("Usage readings are unavailable on this computer.".into())
+            })?;
+            thread_model_room(&picks, agents)
+        };
+        Ok(Self(picks.into_iter().zip(rows).collect()))
+    }
+
+    fn get(&self, pick: &Value) -> Option<&ThreadModelRoom> {
+        self.0
+            .iter()
+            .find(|(query, _)| {
+                query["agent"] == agents::text(pick, "agent")
+                    && query["model"] == agents::text(pick, "model")
+            })
+            .map(|(_, row)| row)
+    }
+
+    fn order(&self, models: &[Value]) -> Vec<Value> {
+        let mut ordered = models.to_vec();
+        ordered.sort_by_key(|pick| {
+            self.get(pick)
+                .and_then(|row| row.rank)
+                .unwrap_or(usize::MAX)
+        });
+        ordered
+    }
+}
+
+fn room_flag(room: &Room, pick: &Value, own: bool) -> Option<String> {
+    let row = room.get(pick)?;
+    if own {
+        row.flag.clone()
+    } else {
+        row.single.clone()
+    }
 }
 
 fn state_words(flag: &str) -> &'static str {
@@ -60,7 +116,7 @@ fn first_with_room(
     source: &str,
     low: &Value,
     fixed: Option<usize>,
-    room: &Value,
+    room: &Room,
 ) -> Option<(Value, String)> {
     let several = models.len() > 1;
     let flags: Vec<Option<String>> = models
@@ -243,17 +299,32 @@ pub(super) fn resolve(
     }
     // Settings and who did the work belong to the coordinator. The available accounts
     // belong to the computer that will actually run the selected model.
-    let room = usage_room::read(view, target_flags);
-    let ordered = if kind["mostLeft"] == true {
-        most_left_first(
-            &models,
-            room["agents"].as_array().map_or(&[], Vec::as_slice),
-        )
+    let most_left = kind["mostLeft"] == true && models.len() > 1;
+    let (room, warning) = match Room::read(view, target_flags, &models, &setup["lowUsage"]) {
+        Ok(room) => (room, None),
+        Err(error) if most_left => return Err(error),
+        // Older computers still take a named or in-order start. Say when the list went unchecked.
+        Err(error) => (Room(Vec::new()), Some(error.to_string())),
+    };
+    let ordered = if most_left {
+        room.order(&models)
     } else {
         models.clone()
     };
-    let source = if kind["mostLeft"] == true && models.len() > 1 {
-        format!("{source}, most left to use first")
+    let source = if let Some(warning) = warning {
+        format!("{source}, using list order. {warning}")
+    } else if most_left {
+        let known = models
+            .iter()
+            .filter(|pick| room.get(pick).is_some_and(|row| row.rank.is_some()))
+            .count();
+        if known == 0 {
+            format!("{source}, no reset readings available, using list order")
+        } else if known < models.len() {
+            format!("{source}, most left to use first, models without reset readings last")
+        } else {
+            format!("{source}, most left to use first")
+        }
     } else {
         source.to_string()
     };

@@ -355,17 +355,26 @@ fn unused_of(agents: &[Value], pick: &Value) -> Option<f64> {
 /// that don't say how much is used, or when it resets, come last; within one agent the order of the
 /// list stays.
 pub fn most_left_first(models: &[Value], agents: &[Value]) -> Vec<Value> {
-    let mut ranked: Vec<(Option<f64>, Value)> = models
-        .iter()
-        .map(|pick| (unused_of(agents, pick), pick.clone()))
+    let mut ordered: Vec<_> = model_ranks(models, agents)
+        .into_iter()
+        .zip(models)
         .collect();
-    ranked.sort_by(|a, b| match (a.0, b.0) {
-        (Some(a), Some(b)) => b.total_cmp(&a),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
-    });
-    ranked.into_iter().map(|(_, pick)| pick).collect()
+    ordered.sort_by_key(|(rank, _)| rank.unwrap_or(usize::MAX));
+    ordered.into_iter().map(|(_, pick)| pick.clone()).collect()
+}
+
+fn model_ranks(models: &[Value], agents: &[Value]) -> Vec<Option<usize>> {
+    let mut readings: Vec<_> = models
+        .iter()
+        .enumerate()
+        .filter_map(|(i, model)| Some((i, unused_of(agents, model)?)))
+        .collect();
+    readings.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut ranks = vec![None; models.len()];
+    for (rank, (index, _)) in readings.into_iter().enumerate() {
+        ranks[index] = Some(rank);
+    }
+    ranks
 }
 
 /// [`most_left_first`] from the accounts as Ghostex keeps them (`roster`).
@@ -374,6 +383,10 @@ pub(crate) fn most_left_of_roster(
     roster: &Value,
     now: DateTime<Utc>,
 ) -> Vec<Value> {
+    most_left_first(models, &rooms_for_models(models, roster, now))
+}
+
+fn rooms_for_models(models: &[Value], roster: &Value, now: DateTime<Utc>) -> Vec<Value> {
     let rows = counted_rows(roster);
     let mut agents: Vec<Value> = Vec::new();
     let providers = models
@@ -386,7 +399,7 @@ pub(crate) fn most_left_of_roster(
             agents.push(room);
         }
     }
-    most_left_first(models, &agents)
+    agents
 }
 
 /// Why nothing new should start on `model` now (`low` or `out`) by its agent's [`agent_room`],
@@ -413,6 +426,85 @@ pub fn model_room(room: &Value, provider: &str, model: &str, own: bool) -> Optio
                     Some((flag.as_str()?.to_string(), why))
                 })
         })
+}
+
+/// Only the relative order and availability of the requested models cross a computer link.
+/// No account, quota, timestamp, model name or session from the roster is returned.
+pub const THREAD_ROOM_ENDPOINT: &str = "/api/readThreadModelRoom";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadModelRoom {
+    /// None when there is no reset reading for this model.
+    pub rank: Option<usize>,
+    pub flag: Option<String>,
+    pub single: Option<String>,
+}
+
+pub fn thread_model_room(models: &[Value], agents: &[Value]) -> Vec<ThreadModelRoom> {
+    let ranks = model_ranks(models, agents);
+    models
+        .iter()
+        .enumerate()
+        .map(|(index, pick)| {
+            let flag = |own| {
+                let provider = provider_of(pick["agent"].as_str()?)?;
+                let agent = agents.iter().find(|row| row["agent"] == provider)?;
+                Some(
+                    model_room(
+                        agent,
+                        provider,
+                        pick["model"].as_str().unwrap_or_default(),
+                        own,
+                    )?
+                    .0,
+                )
+            };
+            ThreadModelRoom {
+                rank: ranks[index],
+                flag: flag(true),
+                single: flag(false),
+            }
+        })
+        .collect()
+}
+
+fn thread_roster(state: &crate::server::AppState) -> Option<Value> {
+    #[cfg(test)]
+    if let Some(roster) = state.accounts.thread_roster.get() {
+        return Some(roster.clone());
+    }
+    let mut request = Map::new();
+    request.insert("operation".into(), json!("roster"));
+    request.insert("cachedOnly".into(), json!(true));
+    crate::accounts::endpoint::dispatch(state, &request).ok()
+}
+
+pub(crate) fn read_thread_model_room(
+    state: &crate::server::AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, crate::domain::DomainStateError> {
+    use crate::domain::DomainStateError;
+    // A kind's models and the three possible low-usage alternatives. The request never
+    // controls the operation or parameters passed to the local accounts service.
+    let models = params
+        .get("models")
+        .and_then(Value::as_array)
+        .filter(|models| !models.is_empty() && models.len() <= super::setup_lineup::MODELS_MAX + 3)
+        .filter(|models| {
+            models.iter().all(|pick| {
+                ["agent", "model"]
+                    .iter()
+                    .all(|key| pick[*key].as_str().is_some_and(|v| v.len() <= 1024))
+            })
+        })
+        .ok_or_else(|| DomainStateError::bad_request("Send a list of thread models."))?;
+    let roster = thread_roster(state).ok_or_else(|| DomainStateError {
+        code: "internalError",
+        message: "Usage readings are unavailable on this computer.".into(),
+    })?;
+    let agents = rooms_for_models(models, &roster, Utc::now());
+    Ok(json!({"models": thread_model_room(models, &agents)}))
 }
 
 /// The models of a setup (`allKinds`, kinds.rs) that new threads skip now, for Settings > Coordinators' Thread

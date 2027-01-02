@@ -47,6 +47,30 @@ pub(super) async fn route_agents_http(
                 rpc_success(request_id, reading),
             )
         }
+        crate::coordinators::agent_room::THREAD_ROOM_ENDPOINT => {
+            let params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            let reading = tokio::task::spawn_blocking(move || {
+                crate::coordinators::agent_room::read_thread_model_room(&state, &params)
+            })
+            .await
+            .unwrap_or_else(|_| {
+                Err(crate::domain::DomainStateError {
+                    code: "internalError",
+                    message: "Usage readings are unavailable on this computer.".into(),
+                })
+            });
+            match reading {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
         crate::accounts::reset_asks::READ_ENDPOINT => {
             let blocking = state.clone();
             let asks = tokio::task::spawn_blocking(move || {
