@@ -33,7 +33,6 @@ const DIRECT_POINTER_PHRASES: &[&str] = &[
     "on the live page",
     "in the live page",
     "see the live page",
-    "see live page",
     "open the live page",
     "check the live page",
     "answer the live page",
@@ -99,11 +98,6 @@ const EXPLICIT_SURFACE_LEADS: &[&[&str]] = &[
     &["check", "the"],
     &["review", "the"],
     &["use", "the"],
-    &["look", "at"],
-    &["see", "pictures"],
-    &["see", "screenshots"],
-    &["pictures", "are"],
-    &["screenshots", "are"],
 ];
 
 const ANY_SURFACE_TARGETS: &[&[&str]] = &[
@@ -205,7 +199,6 @@ const EXPLICIT_DIRECT_POINTER_PHRASES: &[&str] = &[
     "on the live page",
     "in the live page",
     "see the live page",
-    "see live page",
     "open the live page",
     "check the live page",
     "answer the live page",
@@ -285,8 +278,34 @@ pub(crate) fn live_page_pointer_refusal<'a>(
         .find_map(|text| pointer_refusal(text, explicit_live_page_pointer_phrase))
 }
 
+/// "Look at a Live page" directs the reader elsewhere only as an instruction.
+/// A question like "Should users look at a Live page offline?" can stand alone.
+fn directs_to_live_page(text: &str) -> bool {
+    const LEADS: &[&[&str]] = &[
+        &["look", "at"],
+        &["see", "pictures"],
+        &["see", "screenshots"],
+        &["pictures", "are"],
+        &["screenshots", "are"],
+    ];
+    text.split(['.', '!', '?', ':', ';', '\n']).any(|sentence| {
+        let words = normalized_words(sentence);
+        let start = words
+            .iter()
+            .take_while(|word| matches!(word.as_str(), "please" | "first"))
+            .count();
+        slice_matches(&words, start, &["see", "live", "page"])
+            || LEADS.iter().any(|lead| {
+                slice_matches(&words, start, lead)
+                    && (0..=MAX_POINTER_GAP_WORDS).any(|gap| {
+                        slice_matches(&words, start + lead.len() + gap, &["live", "page"])
+                    })
+            })
+    })
+}
+
 fn pointer_refusal(text: &str, phrase: fn(&str) -> Option<String>) -> Option<String> {
-    if links_live_page(text) || phrase(text).is_some() {
+    if links_live_page(text) || phrase(text).is_some() || directs_to_live_page(text) {
         return Some("Do not send a separate question pointing to a Live page or form. Put the question, choices, pictures and explanations together on one Live page with `ghostex show`. If the page already exists, update it with `--replaces`.".to_string());
     }
     None

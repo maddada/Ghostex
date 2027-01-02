@@ -648,6 +648,8 @@ mod tests {
             format!("See the buttons here:\n```\n{url}\n```"),
             "Look at the pictures in a Live page first.".to_string(),
             "See Live page for screenshots.".to_string(),
+            "Before choosing: please look at a Live page for screenshots.".to_string(),
+            "Which color? See screenshots from a Live page first.".to_string(),
             "Screenshots are in a Live page.".to_string(),
             "Pictures: /visual/0123456789abcdef.".to_string(),
             format!("{url}/asset/image.png"),
@@ -686,12 +688,25 @@ mod tests {
         }
         for example in [
             "Should we allow pictures in a Live page?",
-            "Compare /tmp/visual/0123456789abcdef.png with the original.",
+            "Should we let users look at a Live page offline?",
+            "Can users see screenshots from a Live page offline?",
+            "Can users see Live page previews offline?",
         ] {
-            assert!(crate::coordinators::live_page_pointer_refusal([example]).is_none());
+            let item = NewItem {
+                title: example.into(),
+                answers: vec!["Yes".into(), "No".into()],
+                ..NewItem::default()
+            };
+            assert!(item.checked().is_ok(), "{example}");
+            let detail = "Offline viewing would save a local copy for later. Choose Yes to keep a copy on this device or No to load it only while connected.";
+            assert!(
+                crate::coordinators::ask_refusal(example, detail, &[]).is_none(),
+                "{example}"
+            );
         }
         let standalone = NewItem {
             detail: "The toolbar is at https://example.org/toolbar.".into(),
+            command: "compare /tmp/visual/0123456789abcdef.png".into(),
             answer_details: vec!["Red=Easier to spot.".into()],
             ..ask()
         };
