@@ -148,6 +148,8 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 from_history: false,
             }]
         }
+        ActionKind::KeepPictures => crate::composer::kept_pictures::keep(state, action, context),
+        ActionKind::PicturesUploaded => crate::composer::kept_pictures::uploaded(state, action),
         ActionKind::AttachmentsStarted => {
             state.composer.pending_attachments += 1;
             crate::composer::attaching::started(state, action);
@@ -975,6 +977,7 @@ fn save_draft(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     // Text that looks like a key is never saved as a draft (`draft_sync::keeps_out_of_drafts`).
     if !state.composer.transport.set_draft
         || crate::composer::draft_sync::keeps_out_of_drafts(content)
+        || crate::composer::kept_pictures::local_draft(state, content)
     {
         crate::composer::draft_sync::cancel_pending_push(state);
         return Vec::new();

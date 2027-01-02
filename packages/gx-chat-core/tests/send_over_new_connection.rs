@@ -3438,3 +3438,165 @@ fn a_message_from_before_a_day_says_that_it_may_have_arrived() {
         assert_eq!(phone.called(Send), 0);
     }
 }
+
+const PICKED: &str = "[Image #1](ghostex-upload:7)";
+const LANDED: &str = "[Image #1](/tmp/first.png)";
+
+impl Phone {
+    fn keep_pictures(&mut self, id: &str, text: &str, delay: i64) {
+        self.act(json!({
+            "type": "keepPictures", "sendRequestId": id, "pairing": "pairing-1",
+            "text": text, "sentAtMs": self.now_ms as i64, "unsendMs": delay,
+            "draftVersion": { "draftId": format!("draft-{id}"), "revision": 2 }
+        }));
+    }
+
+    fn uploaded(&mut self, id: &str, pairing: &str, text: &str) {
+        self.act(json!({
+            "type": "picturesUploaded", "sendRequestId": id, "pairing": pairing, "text": text
+        }));
+    }
+
+    fn uploads(&self) -> Vec<&Value> {
+        self.asked
+            .iter()
+            .filter(|(name, _)| name == "uploadKeptPictures")
+            .map(|(_, params)| params)
+            .collect()
+    }
+}
+
+#[test]
+fn picture_only_survives_restart_and_a_lost_upload_answer() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.keep_pictures("id-1", PICKED, 0);
+    phone.keep_pictures("id-1", PICKED, 0);
+    assert!(phone.calls.is_empty() && phone.uploads().is_empty());
+    let record: Value = serde_json::from_str(&phone.record.as_ref().unwrap().1).unwrap();
+    assert_eq!(record.as_array().unwrap().len(), 1);
+    assert!(record[0]["unsent"]["picturesAtMs"].is_number());
+    assert_eq!(record[0]["text"], PICKED);
+    assert_eq!(
+        record[0]["unsent"]["text"], "",
+        "nothing an old Retry can send"
+    );
+    assert_ne!(record[0]["unsent"]["waits"], true);
+
+    for told_first in [true, false] {
+        let mut again = phone.reopened_under("pairing-1", told_first);
+        assert!(again.asked.iter().any(|(name, params)| {
+            name == "pictureQueueReady" && params["ids"] == json!(["id-1"])
+        }));
+        assert_eq!(again.uploads()[0]["text"], PICKED);
+        again.wait(31_000.0);
+        assert_eq!(again.uploads().len(), 2);
+        assert!(again.calls.is_empty());
+        again.uploaded("id-1", "pairing-1", LANDED);
+        again.uploaded("id-1", "pairing-1", LANDED);
+        assert_eq!(again.ids(Send), ["id-1"]);
+        assert_eq!(again.out[0].2["text"], LANDED);
+        again.lost(Send);
+        again.wait(2_000.0);
+        assert_eq!(again.ids(Send), ["id-1", "id-1"]);
+        assert_eq!(again.out[0].2["text"], LANDED);
+        again.ok(Send);
+        again.wait(60_000.0);
+        assert!(again.record.is_none());
+        assert_eq!(again.uploads().len(), 2);
+    }
+}
+
+#[test]
+fn mixed_pictures_keep_their_place_and_later_messages_wait() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    let typed = "hello [Image #1](ghostex-upload:7) [Image #2](/tmp/on-pc.png) [Image #3](ghostex-upload:5)";
+    let complete = "hello [Image #1](/tmp/a.png) [Image #2](/tmp/on-pc.png) [Image #3](/tmp/b.png)";
+    // Same millisecond. Both the pictures and the messages have an order.
+    phone.keep_pictures("id-1", typed, 0);
+    phone.keep_pictures("id-2", "second [Image #1](/tmp/another.png)", 0);
+    phone.send("third", "id-3");
+    assert_eq!(phone.kept(), ["hello", "second", "third"]);
+    phone.offline(false);
+    phone.uploaded("id-1", "pairing-2", complete);
+    phone.uploaded("id-1", "pairing-1", "hello");
+    phone.uploaded("id-1", "pairing-1", "hello [Image #1](/tmp/a.png)");
+    assert!(phone.calls.is_empty());
+    phone.uploaded("id-1", "pairing-1", complete);
+    assert_eq!(phone.out[0].2["text"], complete);
+    for _ in 0..3 {
+        phone.ok(Send);
+    }
+    assert_eq!(phone.ids(Send), ["id-1", "id-2", "id-3"]);
+    assert!(phone.record.is_none());
+}
+
+#[test]
+fn cancelling_an_upload_or_expiring_it_ignores_a_late_answer() {
+    for expire in [false, true] {
+        let mut phone = Phone::keeping();
+        let text = format!("hello {PICKED}");
+        phone.keep_pictures("id-1", &text, 0);
+        assert_eq!(phone.uploads().len(), 1);
+        if expire {
+            phone.wait(25.0 * 3_600_000.0);
+        } else {
+            phone.press("removeQueue", "hello");
+        }
+        assert_eq!(phone.boxed, [text]);
+        phone.uploaded("id-1", "pairing-1", &format!("hello {LANDED}"));
+        phone.wait(60_000.0);
+        assert_eq!(phone.uploads().len(), 1);
+        assert_eq!(
+            phone.called(Send) + phone.called(Queue) + phone.called(Hold),
+            0
+        );
+    }
+}
+
+#[test]
+fn an_uploaded_picture_keeps_its_undo_time_and_computer() {
+    let mut phone = Phone::keeping();
+    phone.offline(true);
+    phone.keep_pictures("id-1", LANDED, 5_000);
+    let mut other = phone.reopened_under("pairing-2", true);
+    other.wait(30_000.0);
+    assert!(other.calls.is_empty() && other.uploads().is_empty());
+    phone.offline(false);
+    phone.wait(4_999.0);
+    assert!(phone.calls.is_empty());
+    phone.wait(1.0);
+    assert_eq!(phone.ids(Send), ["id-1"]);
+    assert_eq!(phone.out[0].2["text"], LANDED);
+}
+
+#[test]
+fn pictures_wait_for_the_record_to_be_written_even_when_the_first_write_failed() {
+    let mut phone = Phone::keeping();
+    phone.slow_disk = true;
+    phone.keep_pictures("id-1", PICKED, 0);
+    assert!(phone.uploads().is_empty() && phone.calls.is_empty());
+    let (key, _) = phone.record.clone().expect("a durable record");
+    let failed = phone
+        .writes
+        .iter()
+        .position(
+            |event| matches!(event, Event::StorageWritten {key: written, ..} if *written == key),
+        )
+        .expect("waiting for its write");
+    phone.writes.remove(failed);
+    phone.drive(Event::StorageWritten {
+        key,
+        error: Some("no room".to_string()),
+    });
+    phone.has_written();
+    assert!(phone.uploads().is_empty() && phone.calls.is_empty());
+    phone.wait(5_000.0);
+    assert_eq!(phone.uploads().len(), 1);
+    phone.slow_disk = true;
+    phone.uploaded("id-1", "pairing-1", LANDED);
+    assert!(phone.calls.is_empty());
+    phone.has_written();
+    assert_eq!(phone.ids(Send), ["id-1"]);
+}

@@ -24,6 +24,7 @@ pub mod ghostex_skills;
 pub mod history;
 pub mod host_actions;
 pub mod json;
+pub(crate) mod kept_pictures;
 pub mod keys;
 pub mod layout;
 pub mod links;

@@ -87,7 +87,7 @@ pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, contex
         return;
     }
     // Text that looks like a key is never saved as a draft (`keeps_out_of_drafts`).
-    if keeps_out_of_drafts(text) {
+    if keeps_out_of_drafts(text) || crate::composer::kept_pictures::local_draft(state, text) {
         cancel_pending_push(state);
         return;
     }
@@ -127,6 +127,7 @@ pub fn carried_again(state: &mut ChatState, now_ms: f64) -> bool {
         || !state.composer.boot_read
         || crate::composer::page_box::is_page_box(state)
         || keeps_out_of_drafts(&text)
+        || crate::composer::kept_pictures::local_draft(state, &text)
         || already_synced(state, &version)
     {
         return false;

@@ -219,6 +219,8 @@ pub struct UnsentSend {
     /// This device keeps it for its computer: it goes by itself once that is there, and its row is
     /// drawn as a held one (`session/computer.rs`, `settle_kept`).
     pub waits: bool,
+    /// A picture send that still has its Unsend delay or awaits uploads on this phone.
+    pub pictures_at_ms: Option<i64>,
     /// The pairing it was written for (`session/computer.rs`, `is_its_computer`).
     pub pairing: Option<String>,
 }
