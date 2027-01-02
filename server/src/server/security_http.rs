@@ -954,7 +954,28 @@ fn handle(
     security.expire_lapsed(now);
     match endpoint_path {
         security::APPROVALS_LIST_ENDPOINT => {
-            Ok(json!({ "requests": waiting_for(security, caller, now) }))
+            let waiting = waiting_for(security, caller, now);
+            if params.get("includeStepDisplay") != Some(&Value::Bool(true)) {
+                return Ok(json!({ "requests": waiting }));
+            }
+            // The phone's Approvals screen draws the same folded command as its Inbox.
+            let requests: Vec<Value> = waiting
+                .into_iter()
+                .map(|mut request| {
+                    let step = request.step.take();
+                    let mut row = json!(request);
+                    if let Some(step) = step {
+                        row["stepDisplay"] = ghostex_gx_chat_core::questions::plain_step::block(
+                            &step,
+                            &step.command,
+                            &[],
+                            "",
+                        );
+                    }
+                    row
+                })
+                .collect();
+            Ok(json!({ "requests": requests }))
         }
         security::APPROVALS_READ_ENDPOINT => {
             // A replaced request points at the newest one (`current`), so a card holding the

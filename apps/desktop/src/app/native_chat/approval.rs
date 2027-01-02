@@ -149,7 +149,7 @@ impl NativeChatView {
         } else {
             footer_start.extend(self.stop_asking_button(&card["approvalWhy"], "card", p, cx));
         }
-        if !pending && !summary.is_empty() {
+        if !pending && !summary.is_empty() && !super::plain_step::folds(step) {
             footer_start.push(
                 self.tone_button(
                     "approval-copy",
