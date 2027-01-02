@@ -13723,6 +13723,7 @@
   "When agents may start work on each computer.": "Ajanların her bilgisayarda ne zaman işe başlayabileceği.",
   "{model} is already in this list.": "{model} zaten bu listede.",
   "Your own kinds of work below the three fixed ones, each with a name, when it counts and its models: Writing, or Review with Another provider than the work. Press a kind's name for which model it starts with (First with room or Most left to use) and its computer. One coordinator can differ: open Control panel in its chat. Also ghostex coordinator setup kind.": "Üç sabit türün altında kendi iş türleriniz; her birinin adı, ne zaman geçerli olduğu ve modelleri vardır: Yazı ya da “İşi yapandan başka sağlayıcı” ile İnceleme. Hangi modelle başlayacağını (“Yeri olan ilk model” veya “Kullanılacak en çok hakkı kalan”) ve bilgisayarını seçmek için türün adına basın. Bir koordinatör farklı olabilir: sohbetinde Kontrol paneli’ni açın. Ayrıca ghostex coordinator setup kind.",
+  "1 rule or note": "1 kural veya not",
   "1 thing changed here": "Burada 1 şey değiştirildi",
   "Add a note": "Not ekle",
   "Add a note, or just tell it in the chat": "Not ekleyin ya da sohbette söyleyin",

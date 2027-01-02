@@ -13723,6 +13723,7 @@
   "When agents may start work on each computer.": "Cuándo pueden los agentes empezar a trabajar en cada equipo.",
   "{model} is already in this list.": "{model} ya está en esta lista.",
   "Your own kinds of work below the three fixed ones, each with a name, when it counts and its models: Writing, or Review with Another provider than the work. Press a kind's name for which model it starts with (First with room or Most left to use) and its computer. One coordinator can differ: open Control panel in its chat. Also ghostex coordinator setup kind.": "Tus propios tipos de trabajo debajo de los tres fijos, cada uno con un nombre, cuándo cuenta y sus modelos: Redacción, o Revisión con «Otro proveedor distinto al del trabajo». Pulsa el nombre de un tipo para elegir con qué modelo empieza («El primero con margen» o «El que más tiene por usar») y su equipo. Un coordinador puede ser distinto: abre el Panel de control en su chat. También ghostex coordinator setup kind.",
+  "1 rule or note": "1 regla o nota",
   "1 thing changed here": "1 cosa cambiada aquí",
   "Add a note": "Añadir una nota",
   "Add a note, or just tell it in the chat": "Añade una nota o díselo en el chat",

@@ -13728,6 +13728,7 @@
   "When agents may start work on each computer.": "智能体何时可以在每台电脑上开始工作。",
   "{model} is already in this list.": "{model} 已在此列表中。",
   "Your own kinds of work below the three fixed ones, each with a name, when it counts and its models: Writing, or Review with Another provider than the work. Press a kind's name for which model it starts with (First with room or Most left to use) and its computer. One coordinator can differ: open Control panel in its chat. Also ghostex coordinator setup kind.": "在三种固定类型下方添加你自己的工作类型，每种都有名称、适用情况和模型：例如“写作”，或开启“与完成工作的提供商不同”的“审查”。点按类型名称可选择从哪个模型开始（“第一个有余量的”或“剩余最多的”）以及使用的电脑。单个协调器可以不同：在它的聊天中打开控制面板。也可使用 ghostex coordinator setup kind。",
+  "1 rule or note": "1 条规则或备注",
   "1 thing changed here": "此处有 1 项更改",
   "Add a note": "添加备注",
   "Add a note, or just tell it in the chat": "添加备注，或直接在聊天中告诉它",

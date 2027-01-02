@@ -13721,6 +13721,7 @@
   "When agents may start work on each computer.": "Kapan agen boleh mulai bekerja di tiap komputer.",
   "{model} is already in this list.": "{model} sudah ada di daftar ini.",
   "Your own kinds of work below the three fixed ones, each with a name, when it counts and its models: Writing, or Review with Another provider than the work. Press a kind's name for which model it starts with (First with room or Most left to use) and its computer. One coordinator can differ: open Control panel in its chat. Also ghostex coordinator setup kind.": "Jenis pekerjaan Anda sendiri di bawah tiga yang tetap, masing-masing dengan nama, kapan berlaku, dan modelnya: Menulis, atau Tinjauan dengan “Penyedia lain dari yang mengerjakan”. Tekan nama jenis untuk memilih model awalnya (“Pertama yang punya kuota” atau “Sisa kuota terbanyak”) dan komputernya. Satu koordinator bisa berbeda: buka Panel kontrol di chat-nya. Juga ghostex coordinator setup kind.",
+  "1 rule or note": "1 aturan atau catatan",
   "1 thing changed here": "1 hal diubah di sini",
   "Add a note": "Tambah catatan",
   "Add a note, or just tell it in the chat": "Tambah catatan, atau cukup katakan di chat",

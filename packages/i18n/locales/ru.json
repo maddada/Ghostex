@@ -13725,6 +13725,7 @@
   "When agents may start work on each computer.": "Когда агенты могут начинать работу на каждом компьютере.",
   "{model} is already in this list.": "{model} уже есть в этом списке.",
   "Your own kinds of work below the three fixed ones, each with a name, when it counts and its models: Writing, or Review with Another provider than the work. Press a kind's name for which model it starts with (First with room or Most left to use) and its computer. One coordinator can differ: open Control panel in its chat. Also ghostex coordinator setup kind.": "Ваши виды работы под тремя постоянными, у каждого название, когда он подходит и его модели: «Тексты» или «Проверка» с параметром «Другой провайдер, не тот, что делал работу». Нажмите название вида, чтобы выбрать, с какой модели он начинает («Первая со свободным лимитом» или «С наибольшим остатком»), и компьютер. У одного координатора может быть иначе: откройте «Панель управления» в его чате. Также ghostex coordinator setup kind.",
+  "1 rule or note": "1 правило или заметка",
   "1 thing changed here": "Изменено здесь: 1",
   "Add a note": "Добавить заметку",
   "Add a note, or just tell it in the chat": "Добавьте заметку или просто скажите об этом в чате",

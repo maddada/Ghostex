@@ -940,6 +940,7 @@ impl ControlPanel {
                     ("project", &masked_string(&*self.project)),
                 ],
             ),
+            (1, 0) => ghostex_i18n::tr("1 rule or note").to_string(),
             (own, _) => ghostex_i18n::tr_args(
                 "{count} rules and notes",
                 &[("count", &(own + all).to_string())],

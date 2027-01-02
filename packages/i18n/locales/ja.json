@@ -13726,6 +13726,7 @@
   "When agents may start work on each computer.": "エージェントが各コンピューターで作業を始めてよいとき。",
   "{model} is already in this list.": "{model} はすでにこのリストにあります。",
   "Your own kinds of work below the three fixed ones, each with a name, when it counts and its models: Writing, or Review with Another provider than the work. Press a kind's name for which model it starts with (First with room or Most left to use) and its computer. One coordinator can differ: open Control panel in its chat. Also ghostex coordinator setup kind.": "固定の 3 種類の下に追加する、自分用の作業の種類です。それぞれに名前、使うとき、モデルがあります。たとえば「執筆」や、「作業したプロバイダー以外」をオンにした「レビュー」です。種類の名前を押すと、どのモデルから始めるか（「余裕のある最初のもの」または「残りが最も多いもの」）とコンピューターを選べます。コーディネーターごとに変えるには、そのチャットでコントロールパネルを開きます。ghostex coordinator setup kind でも変更できます。",
+  "1 rule or note": "ルールまたはノート 1 件",
   "1 thing changed here": "ここでの変更 1 件",
   "Add a note": "ノートを追加",
   "Add a note, or just tell it in the chat": "ノートを追加するか、チャットで伝えてください",
