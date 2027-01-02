@@ -49,9 +49,9 @@ const FOCUS_RING_FOR: std::time::Duration = std::time::Duration::from_millis(220
 const GROUP_BLINK_FOR: std::time::Duration = std::time::Duration::from_millis(1800);
 
 /// How far the outline sits outside the group on the left and right. The board's lists keep 10 pt
-/// of padding inside their scroll area (`render_coordinator_board_dock_body`), so the outline lands within it, never clipped. Its top and
-/// bottom are the group's own edges: the groups above and below start right there, so going past
-/// them would draw over their headers.
+/// of padding inside their scroll area (`render_coordinator_board_dock_body`), so the outline lands
+/// within it, never clipped. Its top and bottom are the group's own edges: the groups above and
+/// below start right there, so going past them would draw over their headers.
 pub(super) const GROUP_BLINK_ROOM: f32 = 10.0;
 /// The same for an Inbox section in the panel, whose rows reach the list's own sides.
 const SECTION_BLINK_ROOM: f32 = 0.0;

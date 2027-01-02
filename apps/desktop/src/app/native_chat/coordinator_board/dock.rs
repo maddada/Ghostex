@@ -28,8 +28,12 @@ impl NativeChatView {
             self.close_board_card_menu(cx);
         }
         let fits = self.board_fits(p);
-        // With room beside the chat the card is not its place any more.
-        if fits || self.pane_hidden || self.board_value().is_none() {
+        // With room beside the chat the card is not its place any more, and Catch up lies over it.
+        if fits
+            || self.pane_hidden
+            || self.board_value().is_none()
+            || self.inbox_catch_up().is_object()
+        {
             self.close_work_card(cx);
         }
         // It stays while the chat box is maximized: the box would slide sideways into its room, away
