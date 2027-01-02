@@ -23,7 +23,8 @@ use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::saves::{Call, Notice, send};
+use super::super::saves::Notice;
+use super::super::store::store_machine_gxserver_rpc;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
 use super::customize_coordinator_modal::{
     CoordinatorModeKind, CustomizeCoordinatorState, HasCustomizeCoordinator,
@@ -35,6 +36,7 @@ use gpui::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Task, Window, div, px,
 };
+use std::collections::{HashMap, VecDeque};
 
 use super::super::super::work_kinds::{
     CARRY_ON, CLOSE_FINISHED, CONTINUE_WORKERS, KINDS, KindRow, LOW_USAGE, RULES,
@@ -96,6 +98,9 @@ pub(crate) struct CoordinatorsTab {
     reading: bool,
     /// Changes not yet saved; a read that lands meanwhile keeps the page as it is.
     saving: usize,
+    // Whole kind edits must reach each computer in order even when its answers are slow.
+    writes: HashMap<Option<String>, VecDeque<Value>>,
+    read_number: u64,
     was_active: bool,
     _refresh: Option<Task<()>>,
 }
@@ -221,6 +226,8 @@ impl CoordinatorsTab {
             unread: None,
             reading: false,
             saving: 0,
+            writes: HashMap::new(),
+            read_number: 0,
             was_active: true,
             _refresh: Some(refresh),
         }
@@ -345,22 +352,40 @@ impl CoordinatorsTab {
             cx.notify();
             return;
         }
-        let read = path == "/api/readCoordinatorSettings";
-        if read {
+        let machine = self.machine.clone();
+        if path == "/api/readCoordinatorSettings" {
             self.reading = true;
         } else {
-            self.saving += 1;
+            let queue = self.writes.entry(machine.clone()).or_default();
+            queue.push_back(params.clone());
+            self.saving = queue.len();
+            if self.saving > 1 {
+                return;
+            }
         }
-        let machine = self.machine.clone();
-        let shown = machine.clone();
-        let same = move |page: &Self| page.machine == shown;
+        self.send_next(machine, path, params, cx);
+    }
+
+    fn send_next(
+        &mut self,
+        machine: Option<String>,
+        path: &'static str,
+        params: Value,
+        cx: &mut Context<Self>,
+    ) {
+        let read = path == "/api/readCoordinatorSettings";
+        if self.machine == machine {
+            self.read_number += 1;
+            self.reading = read;
+        }
+        let number = self.read_number;
+        let adding = params["kind"].is_object() && params["kind"]["id"].is_null();
+        let draft = adding.then(|| params["kind"].clone());
         let known = machine.clone();
         let answered =
             move |page: &mut Self, result: Result<Value, String>, cx: &mut Context<Self>| {
                 if read {
                     page.reading = false;
-                } else {
-                    page.saving = page.saving.saturating_sub(1);
                 }
                 match result {
                     // An answer from before a change that is still on its way.
@@ -370,7 +395,9 @@ impl CoordinatorsTab {
                         page.remember_rows(&answer, cx);
                         page.take_view(answer);
                         page.own_answer = true;
-                        page.error = None;
+                        if !read || page.error.as_deref().is_some_and(is_service_unreachable) {
+                            page.error = None;
+                        }
                         page.unread = None;
                         if !read {
                             // Whether a new model has room.
@@ -389,21 +416,56 @@ impl CoordinatorsTab {
                             page.view = None;
                         }
                         page.error = Some(error);
+                        if let Some(draft) = draft {
+                            page.kinds
+                                .update(cx, |kinds, cx| kinds.restore_add(draft, cx));
+                        }
                         if !read {
                             page.reload(cx);
                         }
                     }
                 }
             };
-        let call = Call {
-            store: &self.store,
-            machine: machine.as_deref(),
+        let notice = (!read).then(|| Notice::new(&self.store, machine.as_deref(), cx));
+        let page = cx.weak_entity();
+        // A closed window can still have an edit waiting for the previous save.
+        let keep_alive = (!read).then(|| cx.entity());
+        let target = machine.clone();
+        store_machine_gxserver_rpc(
+            &self.store,
+            machine.as_deref(),
             path,
             params,
-            timeout: CALL_TIMEOUT,
-            notice: (!read).then(|| Notice::new(&self.store, machine.as_deref(), cx)),
-        };
-        send(cx.weak_entity(), call, same, answered, cx);
+            CALL_TIMEOUT,
+            move |result, cx| {
+                let _keep_alive = keep_alive;
+                let error = result.as_ref().err().cloned();
+                let shown = page.update(cx, |page, cx| {
+                    let here = page.machine == target;
+                    if read && (!here || page.read_number != number) {
+                        return false;
+                    }
+                    if !read && let Some(queue) = page.writes.get_mut(&target) {
+                        queue.pop_front();
+                        if here {
+                            page.saving = queue.len();
+                        }
+                        if let Some(next) = queue.front().cloned() {
+                            page.send_next(target, path, next, cx);
+                        }
+                    }
+                    if here {
+                        answered(page, result, cx);
+                        cx.notify();
+                    }
+                    here
+                });
+                if let (Some(notice), Some(error)) = (notice, error) {
+                    notice.say_unless_seen(shown.unwrap_or(false), &error, cx);
+                }
+            },
+            cx,
+        );
     }
 
     /// Writes the How coordinators work page Ghostex ships and opens it in the browser.
@@ -457,7 +519,7 @@ impl CoordinatorsTab {
         self.view = last_answer(PAGE, machine.as_deref(), "setup");
         self.own_answer = false;
         // The other one's saves go on, but this one's answers don't wait for them.
-        self.saving = 0;
+        self.saving = self.writes.get(&machine).map_or(0, VecDeque::len);
         self.error = None;
         self.unread = None;
         self.reset_copy();
@@ -573,7 +635,7 @@ impl CoordinatorsTab {
             coming,
         };
         let shows_own = search.row_visible("models", "coordinatorOwnKinds");
-        let rows = self.kinds.update(cx, |kinds, cx| {
+        let mut rows = self.kinds.update(cx, |kinds, cx| {
             kinds.show(look);
             kinds.rows(
                 |word| match word {
@@ -585,7 +647,7 @@ impl CoordinatorsTab {
                 cx,
             )
         });
-        let add = (own_kinds && shows_own).then(|| {
+        let mut add = (own_kinds && shows_own).then(|| {
             h_flex().w_full().justify_end().child(settings_button_sized(
                 p,
                 "coordinator-add-kind",
@@ -601,6 +663,11 @@ impl CoordinatorsTab {
                 cx,
             ))
         });
+        if rows.is_empty()
+            && let Some(button) = add.take()
+        {
+            rows.push(button.into_any_element());
+        }
         settings_section(
             p,
             "Thread models",
@@ -1197,6 +1264,27 @@ mod tests {
             }
         });
         assert_eq!(shape(&json!({})), None);
+    }
+
+    #[gpui::test]
+    fn edits_to_the_same_kind_arrive_in_order(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let page = cx.update(|cx| cx.new(|cx| CoordinatorsTab::new(store, cx)));
+        cx.run_until_parked();
+        host.borrow_mut().asked.clear();
+        host.borrow_mut().sent.clear();
+        page.update(cx, |page, cx| {
+            for most in [true, false] {
+                page.set(json!({"kind":{"id":"hard","mostLeft":most}}), cx);
+            }
+        });
+        assert_eq!(host.borrow().asked.len(), 1);
+        assert_eq!(host.borrow().sent[0]["kind"]["mostLeft"], true);
+        let (_, first) = host.borrow_mut().asked.pop().unwrap();
+        cx.update(|cx| first(Ok(json!({})), cx));
+        assert_eq!(host.borrow().asked.len(), 1);
+        assert_eq!(host.borrow().sent[1]["kind"]["mostLeft"], false);
     }
 
     #[gpui::test]

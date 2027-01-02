@@ -125,6 +125,9 @@ pub(crate) fn check_create(state: &AppState, caller: &Principal, body: &Value) -
             let Some(rule) = rule.as_str().and_then(Rule::from_word) else {
                 return Some(RULES_UNAVAILABLE.into());
             };
+            // A relay may be older than the sender-side checks. Keep any stricter
+            // choice the owner saved on the receiving computer.
+            let rule = receiving_rule(rules.chosen(own_id, &name), rule);
             rules.by_id.insert(own_id.to_string(), (name.clone(), rule));
         }
     }
@@ -137,6 +140,14 @@ pub(crate) fn check_create(state: &AppState, caller: &Principal, body: &Value) -
         return None;
     }
     refusal(&rules, own_id, &name, host, &own_seen(), claim(params))
+}
+
+fn receiving_rule(saved: Option<Rule>, incoming: Rule) -> Rule {
+    match (saved, incoming) {
+        (Some(Rule::Never), _) | (_, Rule::Never) => Rule::Never,
+        (Some(Rule::WhenAway), _) | (_, Rule::WhenAway) => Rule::WhenAway,
+        _ => Rule::Always,
+    }
 }
 
 pub(crate) const RULES_UNAVAILABLE: &str =
@@ -177,6 +188,10 @@ fn coordinator_of(
         // `start-thread` in the user's own terminal names the coordinator it starts it for.
         _ => params
             .get(crate::coordinators::COORDINATOR_THREAD_OF_PARAM)
+            .or_else(|| params.get(crate::coordinators::REMOTE_COORDINATOR_THREAD_OF_PARAM))
+            .or_else(|| {
+                params["runtimeSettings"].get(crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY)
+            })
             .and_then(Value::as_str)
             .and_then(|own| crate::coordinators::local_thread_of(own, &state.metadata.server_id)),
     }
@@ -269,6 +284,17 @@ pub(crate) async fn prepare_relay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relay_never_relaxes_the_receiving_computers_rule() {
+        assert_eq!(receiving_rule(Some(Rule::Never), Rule::Always), Rule::Never);
+        assert_eq!(
+            receiving_rule(Some(Rule::WhenAway), Rule::Always),
+            Rule::WhenAway
+        );
+        assert_eq!(receiving_rule(Some(Rule::Always), Rule::Never), Rule::Never);
+        assert_eq!(receiving_rule(None, Rule::WhenAway), Rule::WhenAway);
+    }
 
     #[test]
     fn a_relay_never_keeps_a_callers_rule() {

@@ -172,6 +172,8 @@ pub(crate) struct ModelPickerField {
     palette: Option<SettingsPalette>,
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
     open: Option<OpenPicker>,
+    /// A work list may move or close while its draft pick is being resolved.
+    draft_pick: Option<Value>,
 }
 
 impl EventEmitter<ModelPickerEvent> for ModelPickerField {}
@@ -310,6 +312,7 @@ impl ModelPickerField {
             palette: None,
             trigger: Rc::new(Cell::new(None)),
             open: None,
+            draft_pick: None,
         }
     }
 
@@ -410,7 +413,12 @@ impl ModelPickerField {
         if self.machine != machine {
             self.machine = machine;
             self.open = None;
+            self.draft_pick = None;
         }
+    }
+
+    pub(crate) fn resolving_draft(&self) -> bool {
+        self.draft_pick.is_some()
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -673,6 +681,12 @@ impl ModelPickerField {
         if let (Some(params), Some(change)) = (params.as_object_mut(), change.as_object()) {
             params.extend(change.clone());
         }
+        if self.params["draft"] == true {
+            if self.resolving_draft() {
+                return;
+            }
+            self.draft_pick = Some(self.params["from"].clone());
+        }
         if close {
             self.open = None;
         } else if let Some(picker) = self.open.as_mut() {
@@ -718,6 +732,7 @@ impl ModelPickerField {
     }
 
     fn picked(&mut self, result: Result<Value, String>, cx: &mut Context<Self>) {
+        let previous = self.draft_pick.take();
         match result {
             Ok(answer) => {
                 if self.open.is_some() {
@@ -726,6 +741,12 @@ impl ModelPickerField {
                     } else {
                         self.refresh(cx);
                     }
+                }
+                let mut answer = answer;
+                if let Some(previous) = previous
+                    && let Some(row) = answer.as_object_mut()
+                {
+                    row.insert("draftFrom".into(), previous);
                 }
                 cx.emit(ModelPickerEvent::Picked(answer));
             }

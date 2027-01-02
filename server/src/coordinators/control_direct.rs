@@ -254,7 +254,7 @@ pub(super) fn settings_view(config: &Config, defaults: &Value) -> Value {
             "Worker prompt",
             config.worker_rules.is_some(),
         ),
-        ("thread-models", "Thread models", config.has_own_rows()),
+        ("thread-models", "Thread models", !config.work.is_empty()),
     ] {
         rows.push(json!({
             "name": name,
@@ -305,6 +305,7 @@ pub(super) fn stamp(
             pending["id"],
             pending["revision"],
             settings_view(&current.config, defaults),
+            super::setup_default(db)?,
             changes
         ])
         .to_string(),
