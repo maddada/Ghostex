@@ -48,7 +48,9 @@ Set-Content "$D\warm.md" 'warm'; for($i=0;$i -lt 8;$i++){ $p=Start-Process notep
 Show "newer Notepad up after $i tries"; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 
 Copy-Item C:\harness\release\harness.exe C:\harness\release\ghostex.exe
-$H='C:\harness\release\host.exe'; $broker=Start-Process $H -ArgumentList broker -WindowStyle Hidden -PassThru; $hostp=Start-Process $H -PassThru; Start-Sleep 2
+$H='C:\harness\release\host.exe'; Get-CimInstance Win32_Process -Filter "Name='wsl.exe' or Name='WindowsTerminal.exe'" | ForEach-Object { "      foreign: $($_.Name) [$($_.CommandLine)] parent $((Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName)" }
+$k='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'; New-Item -Force $k | Out-Null; Set-ItemProperty $k Debugger "$H none"; Get-Process wsl,WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+ $broker=Start-Process $H -ArgumentList broker -WindowStyle Hidden -PassThru; $hostp=Start-Process $H -PassThru; Start-Sleep 2
 function Front { $f=[string][W]::GetForegroundWindow(); $l=[W]::All() | Where-Object { $_.Split('|')[0] -eq $f } | Select-Object -First 1; if($l){ $l + '|' + (Get-Process -Id ([int]$l.Split('|')[1]) -ErrorAction SilentlyContinue).Path } else { "none $f" } }
 function HostFront { Get-Process StartMenuExperienceHost,SearchHost,wsl,WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force; $h=[IntPtr][long](([W]::All() | Where-Object { $_ -like '*|RyeHost|*' } | Select-Object -First 1).Split('|')[0])
   for($i=0;$i -lt 5 -and [W]::GetForegroundWindow() -ne $h;$i++){ [W]::keybd_event(0x12,0,0,[IntPtr]::Zero); [W]::keybd_event(0x12,0,2,[IntPtr]::Zero); [void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 600 } 
@@ -62,6 +64,7 @@ function Case($n,$key,$want,$twice,$text){ $f="$D\rye-$n.md"; Set-Content -Liter
   Say "$(if($is -eq $want){'PASS'}else{'FAIL'})  $text"; "      in front: $now"; "      log: " + ((Get-Content "$D\front.log" -ErrorAction SilentlyContinue | Select-Object -Skip $before) -join ' ; ')
   Wins | Where-Object { $_.Split('|')[2] -eq 'Notepad' } | ForEach-Object { "      window: $_" }
   $script:n++; $b=New-Object Drawing.Bitmap 1024,768; $g=[Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$D\$script:n-$n.png") }
+Say (Get-Content "$D\lock.txt")
 function NoNotepad { Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
 Case 'none' '^g' 'notepad' $false 'no Notepad open: it comes in front'
 Case 'open' '^g' 'notepad' $false 'Notepad already open behind the app: the new file comes in front'
