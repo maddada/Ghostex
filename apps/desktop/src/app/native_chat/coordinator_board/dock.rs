@@ -4,11 +4,6 @@ use super::*;
 use ghostex_gx_chat_core::extras::work_panel::{self, AGENT_FOLD};
 
 impl NativeChatView {
-    /// The docked board is on screen (its pill reads as pressed).
-    pub(in crate::app::native_chat) fn coordinator_board_docked(&self) -> bool {
-        self.board.docked
-    }
-
     /// Decides this frame's dock; called before anything measures the transcript's width.
     pub(in crate::app::native_chat) fn sync_coordinator_board(
         &mut self,

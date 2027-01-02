@@ -58,7 +58,7 @@ impl GhostexGpuiApp {
     }
 
     /// Session details makes way while it opens.
-    fn toggle_web_work_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_web_work_panel(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.web_visible_session().cloned() else {
             return;
         };

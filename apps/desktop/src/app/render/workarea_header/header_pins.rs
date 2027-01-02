@@ -563,7 +563,7 @@ impl GhostexGpuiApp {
                 if let Some(anchor) = anchor {
                     self.session_details.work_button_bounds.set(anchor);
                 }
-                self.toggle_work_panel(window, cx);
+                self.toggle_work_panel(cx);
             }
             HeaderSlot::SessionDetails => {
                 if let Some(anchor) = anchor

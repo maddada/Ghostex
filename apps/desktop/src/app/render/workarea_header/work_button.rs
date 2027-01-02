@@ -88,15 +88,15 @@ impl GhostexGpuiApp {
                         move |this, _, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
-                            this.toggle_work_panel_for(session_id, anchor.get(), window, cx);
+                            this.toggle_work_panel_for(session_id, anchor.get(), cx);
                         }
                     }),
                 )
                 .on_a11y_action(gpui::AccessibleAction::Click, {
                     let app = cx.entity().downgrade();
-                    move |_, window, cx| {
+                    move |_, _, cx| {
                         let _ = app.update(cx, |this, cx| {
-                            this.toggle_work_panel_for(session_id, anchor.get(), window, cx)
+                            this.toggle_work_panel_for(session_id, anchor.get(), cx)
                         });
                     }
                 })
