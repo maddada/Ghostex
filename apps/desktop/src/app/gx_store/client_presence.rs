@@ -279,7 +279,7 @@ pub(crate) fn update_window_viewed_sessions(
 }
 
 /// Tells gxserver which chats have a pane in Ghostex Flow, each named by `flow_chat_ref`.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(ghostex_web, allow(dead_code))]
 pub(crate) fn update_open_panes(panes: BTreeSet<String>, cx: &gpui::App) {
     let (start_renewal, report) = {
         let mut state = viewed_state()
