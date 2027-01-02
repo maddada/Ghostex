@@ -1296,6 +1296,8 @@ impl QuickAccessController {
     }
 
     pub(crate) fn set_menu_prompt_key(&mut self, key: String) {
+        // A closed chat menu can leave its row behind, which would take the tag instead.
+        self.menu_row_key = None;
         self.menu_prompt_key = Some(key);
     }
 
