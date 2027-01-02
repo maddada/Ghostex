@@ -120,6 +120,8 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
     } else if endpoint_path == "/api/setProjectIcon" {
         // A picture of up to 8 MB, base64; what is stored of it is a few kilobytes.
         12 * 1024 * 1024
+    } else if endpoint_path == crate::phone_net_log::ENDPOINT {
+        crate::phone_net_log::BODY_LIMIT_BYTES
     } else if endpoint_path == "/api/runProjectDocsAction" {
         3 * 1024 * 1024
     } else if endpoint_path == crate::theme::THEME_SUBMIT_ENDPOINT {

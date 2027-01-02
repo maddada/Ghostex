@@ -265,21 +265,34 @@ where
         // mid-flight never releases concurrency before the running blocking work completes (and
         // cancelling while still queued drops the closure and releases the permit immediately).
         let permit = semaphore.acquire_owned().await.ok();
-        let client_address = request_client_address();
-        let audit_caller = crate::audit::current_caller();
-        let compact_cause = crate::chat_compactions::current_cause();
+        let work = with_request_context(work);
         super::blocking_pool::run(move || {
             let _permit = permit;
             let _enter = runtime.enter();
             let _off = OffWorker::mark();
-            CLIENT_ADDRESS.sync_scope(client_address, || {
-                crate::audit::within_caller_sync(audit_caller, || {
-                    crate::chat_compactions::within_cause_sync(compact_cause, work)
-                })
-            })
+            work()
         })
         .await
     })
+}
+
+/// `work` as the request being served now runs it on another thread: with its client's address, its
+/// caller for the security log and what caused its compactions.
+pub(super) fn with_request_context<R, F>(work: F) -> impl FnOnce() -> R + Send + 'static
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let client_address = request_client_address();
+    let audit_caller = crate::audit::current_caller();
+    let compact_cause = crate::chat_compactions::current_cause();
+    move || {
+        CLIENT_ADDRESS.sync_scope(client_address, || {
+            crate::audit::within_caller_sync(audit_caller, || {
+                crate::chat_compactions::within_cause_sync(compact_cause, work)
+            })
+        })
+    }
 }
 
 const MAX_BLOCKED_SECTIONS: usize = super::blocking_pool::MAX_POOL_THREADS;

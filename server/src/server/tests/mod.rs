@@ -97,6 +97,7 @@ mod ssh_pairing_easy_connect;
 mod stall_subagent_output;
 mod stop_asking_callers;
 mod stop_asking_everywhere;
+mod taken_back_messages;
 mod theme_save;
 mod tracker_sign_in_gate;
 mod unattended_chat;
