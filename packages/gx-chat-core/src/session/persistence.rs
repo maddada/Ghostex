@@ -144,8 +144,12 @@ pub fn keeps(send: &PendingSend) -> bool {
 fn restore_kept_sends(state: &mut ChatState, kept: Vec<KeptSend>, now_ms: f64) {
     let mut restored = false;
     for send in kept {
+        // One that was not sent, or waits on this device, has its row from the record of its own
+        // (`composer/unsend.rs`), whichever of the two is read first.
+        let unsent = &state.composer.unsent;
         if now_ms - send.sent_at_ms as f64 >= KEPT_SEND_MAX_AGE_MS
             || state.pending.sends.iter().any(|open| open.id == send.id)
+            || unsent.iter().any(|unsent| unsent.echo.id == send.id)
         {
             continue;
         }

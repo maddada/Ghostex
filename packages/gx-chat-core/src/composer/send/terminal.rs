@@ -38,11 +38,13 @@ pub fn handoff(
         retry: None,
         slow: false,
         unanswered_since: None,
+        sent_at_ms: context.now_millis(),
         tried: false,
         past_held: false,
         resend: false,
         unsend: None,
         start_paused: false,
+        pairing: crate::session::computer::pairing(state),
     };
     // The head phase writes the unsubmitted record a handoff parks from.
     start_or_wait(state, context, submission)

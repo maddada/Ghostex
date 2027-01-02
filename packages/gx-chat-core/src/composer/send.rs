@@ -327,6 +327,8 @@ pub fn begin_with_pause(
     let attaching = (!waited)
         .then(|| crate::composer::attaching::claim(state, context, text, caret))
         .flatten();
+    // One that waited out its Unsend was written at its Enter.
+    let pairing = written_under(state);
     let unsend = crate::composer::unsend::take_ticket(state);
     let mut phases = vec![SendPhase::WriteDraft, SendPhase::FlushDraft];
     // Already saved while it waited: pushing it again would put it over what was typed since.
@@ -384,20 +386,31 @@ pub fn begin_with_pause(
         retry: None,
         slow: false,
         unanswered_since: None,
+        sent_at_ms: context.now_millis(),
         tried,
         past_held: false,
         resend: false,
         unsend,
         start_paused,
+        pairing,
     };
+    let mut effects = crate::session::computer::kept_go_first(state, context);
     draw_at_enter(state, context, &mut submission);
-    let mut effects = start_or_wait(state, context, submission);
+    effects.extend(start_or_wait(state, context, submission));
     for (form, more) in answers {
         effects.extend(crate::questions::forms::dispatch_answers(
             state, context, &form, more,
         ));
     }
     effects
+}
+
+/// The pairing the message being sent now was written under.
+pub(super) fn written_under(state: &ChatState) -> Option<String> {
+    match &state.composer.unsend.leaving {
+        Some(leaving) => leaving.pairing.clone(),
+        None => crate::session::computer::pairing(state),
+    }
 }
 
 /// Whether an interrupt and send stops a turn: only a plain send to a working agent does. An idle
@@ -546,23 +559,37 @@ fn submission_send_request_id(
     text: &str,
     named: Option<String>,
 ) -> Option<String> {
-    let retried = state
-        .composer
-        .failed_send
-        .take()
-        // Sent or queued: gxserver knows the id from either. The first copy may be what the agent
-        // works on by now, which makes the same Enter a queued one.
-        .filter(|failed| {
-            let plain = |mode| matches!(mode, SubmissionMode::Send | SubmissionMode::Queue);
-            failed.mode == mode || (plain(failed.mode) && plain(mode))
-        })
-        .filter(|failed| failed.text == text)
-        .map(|failed| failed.send_request_id);
+    // One that waited out its Unsend got its id at Enter (`unsend.rs`, `name_as_before`), and so did
+    // gxserver's own copy of it: under two ids it would be two messages. What came back to the chat
+    // box since is for the next Enter.
+    let waited = crate::composer::unsend::waited(state);
+    let retried = id_from_before(state, mode, text).filter(|_| !waited);
+    let failed = state.composer.failed_send.as_ref();
+    if !waited || failed.map(|failed| &failed.send_request_id) == named.as_ref() {
+        state.composer.failed_send = None;
+    }
     // The id the chat box chose at Enter comes before one made here: the box sends its action
     // again under it when it cannot see the action taken (`composer/delivery.rs`).
     retried
         .or(named)
         .or_else(|| (context.random_ids[0] != 0).then(|| context.random_id(0)))
+}
+
+/// The id these words went under before, when that call failed or they came back to the chat box. A
+/// message that waits out its Unsend may have taken it already.
+pub(super) fn id_from_before(
+    state: &ChatState,
+    mode: SubmissionMode,
+    text: &str,
+) -> Option<String> {
+    let failed = state.composer.failed_send.as_ref()?;
+    // Sent or queued: gxserver knows the id from either. The first copy may be what the agent works
+    // on by now, which makes the same Enter a queued one.
+    let plain = |mode| matches!(mode, SubmissionMode::Send | SubmissionMode::Queue);
+    let same = failed.mode == mode || (plain(failed.mode) && plain(mode));
+    let mut waiting = state.composer.unsend.waiting.iter();
+    (same && failed.text == text && !waiting.any(|waiting| waiting.id == failed.send_request_id))
+        .then(|| failed.send_request_id.clone())
 }
 
 /// Remembers a submission whose send or queue call failed, for [`submission_send_request_id`].
@@ -654,6 +681,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         effects.extend(start_next(state, context));
         return effects;
     };
+    let sent_at_ms = submission.sent_at_ms;
     // CDXC:SessionChat 2026-09-17 WHY:
     // Escape can arrive while a draft save is pending, before the daemon has a send to cancel.
     // Both renderers must cancel here as well so the recovered draft is not delivered after the
@@ -669,17 +697,32 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     {
         return stop_head(state, context);
     }
-    // Behind the messages still held for the computer, also once it is back: they go first.
-    let waits_its_turn = crate::session::computer::holds_earlier(state)
-        && state
-            .composer
-            .submitting
-            .as_ref()
-            .is_some_and(|submission| !submission.past_held);
+    if earlier_goes_first(state, phase) {
+        return run_head(state, context);
+    }
+    // Behind the messages still held for the computer, also once it is back: they go first. So do
+    // the ones this device keeps, and one that failed again just now and is about to be kept.
+    let waits_its_turn = crate::session::computer::keeps_earlier(state)
+        || crate::session::computer::hands_over_earlier(state, sent_at_ms)
+        || crate::session::computer::held_ahead(state, context)
+            && state
+                .composer
+                .submitting
+                .as_ref()
+                .is_some_and(|submission| !submission.past_held);
     let away = crate::session::computer::holds_sends(state)
         && !crate::session::computer::may_try(state, context);
-    if holds_head(state, phase) && (away || waits_its_turn) {
+    let written_for = (state.composer.submitting.as_ref()).and_then(|head| head.pairing.as_deref());
+    let goes = crate::session::computer::is_its_computer(state, written_for);
+    if holds_head(state, phase) && (away || waits_its_turn || !goes || too_old(state, context)) {
         return hold_head(state, context);
+    }
+    let leaves = matches!(
+        phase,
+        SendPhase::PushDraft | SendPhase::SendCompact | SendPhase::SendText | SendPhase::QueueText
+    );
+    if leaves && !goes {
+        return leave_head(state, context);
     }
     if matches!(
         phase,
@@ -890,6 +933,35 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     }
 }
 
+/// The head is about to leave, and one this device kept, sent before it, got back in line behind it:
+/// they change places. The head stepped forward in the moment in which nobody had that one.
+fn earlier_goes_first(state: &mut ChatState, phase: SendPhase) -> bool {
+    let composer = &mut state.composer;
+    let Some(head) = composer.submitting.as_ref().filter(|head| !head.handoff) else {
+        return false;
+    };
+    let leaves = match phase {
+        SendPhase::PushDraft | SendPhase::SendCompact | SendPhase::SendText => true,
+        // Nothing goes between a compact and its message.
+        SendPhase::QueueText => head.mode != SubmissionMode::Compact,
+        _ => false,
+    };
+    let waiting = composer.waiting.iter().enumerate();
+    let earlier = waiting
+        .filter(|(_, next)| next.past_held && !next.cancelled && next.sent_at_ms < head.sent_at_ms)
+        .min_by_key(|(_, next)| next.sent_at_ms);
+    let Some((at, _)) = earlier.filter(|_| leaves) else {
+        return false;
+    };
+    let earlier = composer.waiting.remove(at);
+    if let Some(mut head) = composer.submitting.replace(earlier) {
+        head.request = None;
+        head.storage = None;
+        composer.waiting.insert(0, head);
+    }
+    true
+}
+
 /// Whether the head phase is one a held message can stand for: a plain send or queue of text the
 /// user typed, not a compact, a handoff to the terminal or a Side chat.
 fn holds_head(state: &ChatState, phase: SendPhase) -> bool {
@@ -933,6 +1005,33 @@ fn hold_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let mut effects = crate::session::computer::hold(state, context, unsent, submission.past_held);
     effects.extend(finish(state));
     effects.extend(start_next(state, context));
+    state.core.publish_after(&effects);
+    effects
+}
+
+/// The head was written under another pairing of its computer's entry, and nothing can hold it (a
+/// compact, a Side chat's question, pictures alone): it goes no further. Pictures stay in the chat
+/// as "Not sent", and words are the chat box's again.
+fn leave_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let reason =
+        crate::composer::delivery_words::set_up_again(&crate::session::computer::name(state));
+    let pictures = |submission: &mut Submission| {
+        matches!(
+            submission.mode,
+            SubmissionMode::Send | SubmissionMode::Queue
+        ) && !submission.handoff
+            && submission.typed_text().trim().is_empty()
+            && !submission.image_paths.is_empty()
+    };
+    let mut effects = Vec::new();
+    if let Some(submission) = state.composer.submitting.take_if(pictures) {
+        effects.extend(keep_as_row(state, context, submission, &reason));
+        effects.extend(start_next(state, context));
+    } else {
+        remember_failed_send(state, None);
+        undo_optimistic(state);
+        effects.extend(fail(state, context, &reason, None));
+    }
     state.core.publish_after(&effects);
     effects
 }
@@ -997,7 +1096,7 @@ const STOPPED: &str = "You stopped it.";
 
 /// A message that does not go on now, and that its computer may have already: it stays in the chat
 /// as "Not sent" under its own id.
-fn keep_as_row(
+pub(crate) fn keep_as_row(
     state: &mut ChatState,
     context: &ChatContext,
     submission: Submission,
@@ -1328,9 +1427,25 @@ pub fn release_held(
     if !again && (!parked || crate::composer::document::send_blocked(state, context).is_some()) {
         return Vec::new();
     }
-    let effects = run_head(state, context);
+    let effects = if again && too_old(state, context) {
+        hold_head(state, context)
+    } else {
+        run_head(state, context)
+    };
     state.core.publish_after(&effects);
     effects
+}
+
+/// Whether the head message is from so long ago that its computer may have forgotten its id: an app
+/// that slept for a day with the call out must not send it a second time. What becomes of it then
+/// is what becomes of a message kept for a day (`session/computer.rs`, `settle_kept`).
+fn too_old(state: &ChatState, context: &ChatContext) -> bool {
+    let head = state.composer.submitting.as_ref();
+    crate::session::computer::keeps_here(state)
+        && head.is_some_and(|head| {
+            let sent_at_ms = head.sent_at_ms;
+            head.tried && !crate::session::computer::still_keeps(sent_at_ms, context.now_millis())
+        })
 }
 
 /// Undoes one [`AgentSend`] whose call never reached the agent.
@@ -1531,8 +1646,9 @@ pub fn settle_request(
         {
             // A phone changing networks is back in a moment: the same send goes again until the
             // host's time for it is over.
-            if !(crate::session::computer::may_try(state, context)
-                && crate::composer::delivery::retry_later(state, context, code.as_deref()))
+            if too_old(state, context)
+                || !crate::session::computer::may_try(state, context)
+                || !crate::composer::delivery::retry_later(state, context, code.as_deref())
             {
                 // Answered now, so nothing is listened for any more.
                 if let Some(submission) = state.composer.submitting.as_mut() {

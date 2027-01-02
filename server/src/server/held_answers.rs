@@ -295,7 +295,7 @@ fn check_answer<E>(waiting: bool, known: &Result<Option<Option<Value>>, E>) -> V
 /// sendRequestId}` says whether that message went out (`sent`) or still may (`waiting`), and drops
 /// a hold that did neither, so it cannot go after the client took the message back. `unknown` beside a `sent` of false:
 /// the message was cut off by a restart while it was typed, or what became of it can't be read now. With `takeBack` (Edit,
-/// Remove) a message that did not go out is refused from then on whenever a copy of it comes, and the answer says `takenBack`;
+/// Remove) a message that did not go out is refused from then on whenever a copy of it comes, one that waits here is dropped, and the answer says `takenBack`;
 /// an older gxserver leaves both out. `body` is the held call's own
 /// params; its session is the outer one, which the client's host stamps on every call. `then` is
 /// the message that follows a board answer, which the client itself sends only once the answer is
@@ -339,6 +339,15 @@ pub(super) fn handle(
             text("sessionId"),
             text("sendRequestId"),
         );
+        // Sent here after the chat was handed off, it is in the record of the one that got it.
+        let send = (!send.send_request_id.is_empty())
+            .then(|| crate::session_chat_send::taken_by_successor(state, &send))
+            .flatten()
+            .unwrap_or(send);
+        // Taken back before its time was up, the copy goes nowhere.
+        if params["takeBack"] == true && matches!(locked().get(&key), Some(Held::Waiting(..))) {
+            drop_copy(key);
+        }
         // A chat closed right after Enter and opened again asks while its message is still being
         // typed: "not sent" there would hand the words back for a second send.
         let held = match locked().get(&key) {

@@ -27,8 +27,9 @@ It reads what Ghostex kept, and ~/.local/share/ghostex-net-test, where the test 
 computer whose Ghostex keeps no timings yet.
 
 Each connection starts at what made the phone connect (the app opened, the network changed, a link
-dropped, a chat opened). Steps marked * were timed by this computer. \"Slow\" in the table is the time
-95 of 100 stayed under. After the app's version comes the build of the test app, as in its file's name;\ntimes of two builds are never put together.";
+dropped, a chat opened). Steps marked * were timed by this computer; \"x5\" is five of a kind at the
+same time. \"Slow\" in the table is the time 95 of 100 stayed under. After the app's version comes the
+build of the test app, as in its file's name; times of two builds are never put together.";
 const BAR: usize = 32;
 
 pub(super) fn run(args: &[String]) -> CliResult<()> {
@@ -184,11 +185,28 @@ fn waterfall(one: &Connection) -> String {
         .iter()
         .map(|step| step.start_ms + step.ms.unwrap_or(0.0))
         .fold(1.0, f64::max);
-    for step in &one.steps {
-        lines.push(line(step, whole));
+    for same in one.steps.chunk_by(together) {
+        let mut step = same[0].clone();
+        if same.len() > 1 {
+            step.name = format!("{} x{}", step.name, same.len());
+            let ends = same.iter().map(|one| one.start_ms + one.ms.unwrap_or(0.0));
+            step.ms = Some(ends.fold(0.0, f64::max) - step.start_ms);
+        }
+        lines.push(line(&step, whole));
     }
     lines.push(String::new());
     lines.join("\n")
+}
+
+/// The app opens several channels at a time: one line for them.
+fn together(a: &Step, b: &Step) -> bool {
+    let ok = |step: &Step| !step.moment && step.outcome.as_deref() == Some("ok");
+    a.name == b.name
+        && a.computer == b.computer
+        && a.attrs == b.attrs
+        && ok(a)
+        && ok(b)
+        && b.start_ms - a.start_ms < 100.0
 }
 
 fn line(step: &Step, whole: f64) -> String {

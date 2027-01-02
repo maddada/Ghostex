@@ -184,9 +184,18 @@ const LONGEST: usize = 180;
 /// which may be anything (`native-mac`, `build_2`), so they are shown as they are.
 const CANT_REACH: &str = " can’t be reached.";
 const CHECKING: (&str, &str) = ("Checking whether ", " already has it…");
+const SET_UP_AGAIN: (&str, &str) = (
+    "The connection to ",
+    " was set up again after you wrote this.",
+);
 
 pub fn cant_reach(computer: &str) -> String {
     format!("{computer}{CANT_REACH}")
+}
+
+/// Why a message written under an earlier pairing of its computer's entry did not go by itself.
+pub fn set_up_again(computer: &str) -> String {
+    format!("{}{computer}{}", SET_UP_AGAIN.0, SET_UP_AGAIN.1)
 }
 
 pub fn checking(computer: &str) -> String {
@@ -194,7 +203,10 @@ pub fn checking(computer: &str) -> String {
 }
 
 fn is_own(text: &str) -> bool {
-    text.ends_with(CANT_REACH) || (text.starts_with(CHECKING.0) && text.ends_with(CHECKING.1))
+    text.ends_with(CANT_REACH)
+        || [CHECKING, SET_UP_AGAIN]
+            .iter()
+            .any(|(before, after)| text.starts_with(before) && text.ends_with(after))
 }
 
 /// What the card says, and gxserver's own text when that says something else.

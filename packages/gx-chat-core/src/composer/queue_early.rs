@@ -350,6 +350,10 @@ pub(crate) fn keep_from_agent(state: &mut ChatState, context: &ChatContext) -> O
         .clone()?;
     let press = press_on(state, &name).filter(|press| press.holds())?;
     if press == Press::Paused(true) {
+        // This device keeps it, still paused (`session/computer.rs`, `hold`).
+        if crate::session::computer::keeps_here(state) {
+            return None;
+        }
         let reason = format!(
             "{} is offline. It stays here until you press Retry, and is paused there then.",
             crate::session::computer::name(state)
@@ -358,12 +362,23 @@ pub(crate) fn keep_from_agent(state: &mut ChatState, context: &ChatContext) -> O
             .then(Vec::new);
     }
     let submission = state.composer.submitting.take()?;
+    // A call with it may have arrived: as a row, its Remove or Edit asks the computer to take it
+    // back ([`advance`]).
+    if submission.tried && crate::session::computer::remote(state).is_some() {
+        let reason =
+            crate::composer::delivery_words::cant_reach(&crate::session::computer::name(state));
+        return Some(crate::composer::send::keep_as_row(
+            state, context, submission, &reason,
+        ));
+    }
     crate::composer::attaching::release(state, submission.attaching.as_ref());
     let mut effects: Vec<Effect> =
         (crate::composer::unsend::drop_copy(state, submission.unsend.clone()))
             .into_iter()
             .collect();
     if press == Press::Edit {
+        let id = submission.send_request_id.as_deref().unwrap_or_default();
+        crate::composer::unsend::hand_to_box(state, id, submission.typed_text());
         effects.push(crate::composer::send::submission_failed(
             submission.mode,
             submission.typed_text(),

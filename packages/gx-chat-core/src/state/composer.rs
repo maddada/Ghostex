@@ -186,6 +186,8 @@ pub struct ClearThen {
     pub image_paths: Vec<String>,
     pub version: Option<DraftVersion>,
     pub interrupt: bool,
+    /// The pairing it was written for (`session/computer.rs`, `is_its_computer`).
+    pub pairing: Option<String>,
 }
 
 /// How many taken send ids a core remembers. A host waits on a handful at most.
@@ -216,6 +218,11 @@ pub struct UnsentSend {
     pub interrupted: Option<crate::composer::delivery::Uncertain>,
     /// Stashed or paused: a Retry queues it paused.
     pub paused: bool,
+    /// This device keeps it for its computer: it goes by itself once that is there, and its row is
+    /// drawn as a held one (`session/computer.rs`, `settle_kept`).
+    pub waits: bool,
+    /// The pairing it was written for (`session/computer.rs`, `is_its_computer`).
+    pub pairing: Option<String>,
 }
 
 /// The `/`, `$` and `@` popup's own state.
@@ -320,6 +327,8 @@ pub struct Submission {
     /// Since when the session's computer owes this message an answer, epoch milliseconds, on a
     /// host that keeps sending to it for a while (`session/computer.rs`, `may_try`).
     pub unanswered_since: Option<i64>,
+    /// When it was sent first, epoch milliseconds, also where it goes again.
+    pub sent_at_ms: i64,
     /// A delivery call left and was not answered: the agent may have it.
     pub tried: bool,
     /// It was refused a place behind the messages another computer holds, so it goes past them.
@@ -332,6 +341,8 @@ pub struct Submission {
     pub unsend: Option<crate::composer::unsend::Ticket>,
     /// Queued directly as paused (Stash, Q3826): never held by the send gate or converted to Send.
     pub start_paused: bool,
+    /// The pairing it was written for (`session/computer.rs`, `is_its_computer`).
+    pub pairing: Option<String>,
 }
 
 /// A send waiting to go again after a failure time can fix.

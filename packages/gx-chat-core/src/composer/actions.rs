@@ -1271,6 +1271,10 @@ fn remove_queue(state: &mut ChatState, context: &ChatContext, action: &UserActio
             crate::composer::delivery::remove_unsent(state, context, prompt_id)
         };
     }
+    // Cancel on a message this device keeps for an offline computer.
+    if let Some(effects) = crate::session::computer::cancel_kept(state, context, prompt_id) {
+        return effects;
+    }
     // Cancel on a message held for an offline computer.
     if prompt_id.starts_with(crate::session::computer::HELD_PREFIX) {
         return crate::session::computer::cancel(state, prompt_id);

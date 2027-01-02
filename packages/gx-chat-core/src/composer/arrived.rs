@@ -60,6 +60,18 @@ struct Ask {
     takes_back: bool,
     /// Its row is gone, and the computer has not heard yet that the message was taken back.
     gone: bool,
+    tell: Tell,
+}
+
+/// What the reader, who has the words back, still hears about a message that is `gone`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tell {
+    /// That the agent has it, or that the computer can't tell.
+    IfArrived,
+    /// The same, and also when the computer does not promise to refuse it: it may still come.
+    InDoubt,
+    /// Nothing: it was said already that the agent may have it.
+    Told,
 }
 
 /// This file's part of the chat state.
@@ -116,7 +128,7 @@ pub(super) fn ask_first(
         .find_map(|unsent| unsent.send_request_id.clone())?;
     let at = position(state, &id);
     if !computer::reachable(state) || state.composer.arrivals.asks[at].over {
-        return Some(grant(state, &id, wish, Answer::None));
+        return Some(grant(state, context, &id, wish, Answer::None));
     }
     let ask = &mut state.composer.arrivals.asks[at];
     ask.wish = Some((wish, context.now_ms + WISH_WAIT_MS));
@@ -146,13 +158,68 @@ fn position(state: &mut ChatState, id: &str) -> usize {
             denied: false,
             takes_back: false,
             gone: false,
+            tell: Tell::IfArrived,
         });
         asks.len() - 1
     })
 }
 
+/// The reader took back a message that the computer may have or still get: one that another computer
+/// holds and did not give back, or that left once before it was held. The computer refuses it from
+/// here on, and says whether that was too late.
+pub(crate) fn take_back(state: &mut ChatState, id: &str) -> Vec<Effect> {
+    let reachable = computer::reachable(state);
+    let at = position(state, id);
+    let ask = &mut state.composer.arrivals.asks[at];
+    let told = ask.gone && ask.tell == Tell::Told;
+    ask.gone = true;
+    ask.tell = if reachable { Tell::InDoubt } else { Tell::Told };
+    if reachable || told {
+        return Vec::new();
+    }
+    vec![could_not_ask(state)]
+}
+
+/// The same for one that most likely never left, or that was taken back before the app was closed:
+/// the reader hears of it only when it was too late. The computer may have its own copy, made for
+/// the time of the Unsend (`composer/unsend.rs`), which goes as soon as it wakes up.
+pub(crate) fn refuse_later(state: &mut ChatState, id: &str) {
+    let at = position(state, id);
+    state.composer.arrivals.asks[at].gone = true;
+}
+
+/// The messages the reader took back, until the computer has answered.
+pub(super) fn taken_back(state: &ChatState) -> impl Iterator<Item = &str> {
+    let asks = state.composer.arrivals.asks.iter();
+    asks.filter(|ask| ask.gone).map(|ask| ask.id.as_str())
+}
+
+/// For a message that goes back to the chat box when its computer can't say any more, or not now,
+/// whether it got it.
+pub(crate) fn may_have_it(state: &ChatState) -> Effect {
+    if computer::reachable(state) {
+        return toast(MAY_HAVE_IT.to_string());
+    }
+    could_not_ask(state)
+}
+
+fn could_not_ask(state: &ChatState) -> Effect {
+    toast(format!(
+        "Couldn't ask {}. The agent may already have this message.",
+        computer::name(state)
+    ))
+}
+
 /// Asks about every message that may have arrived, once its computer can be reached.
 fn ask_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let gone: Vec<String> = taken_back(state).map(str::to_string).collect();
+    // Sent again from the chat box, it is wanted, also by a chat that is opened again before the
+    // computer is there.
+    let (wanted, gone): (Vec<String>, Vec<String>) =
+        (gone.into_iter()).partition(|id| computer::goes_under(state, id));
+    for id in wanted {
+        forget(state, Some(&id));
+    }
     if !computer::reachable(state) {
         return Vec::new();
     }
@@ -161,16 +228,9 @@ fn ask_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         .filter(|unsent| unsent.uncertain)
         .filter_map(|unsent| unsent.send_request_id.clone())
         .collect();
-    let gone = state.composer.arrivals.asks.iter().filter(|ask| ask.gone);
-    let gone: Vec<String> = gone.map(|ask| ask.id.clone()).collect();
-    for id in gone {
-        // Sent again from the chat box, it is wanted.
-        if computer::goes_under(state, &id) {
-            forget(state, Some(&id));
-        } else {
-            owed.push(id);
-        }
-    }
+    // One that waits out its Unsend under that id goes again in a moment. Only an Undo takes it back.
+    let waiting = &state.composer.unsend.waiting;
+    owed.extend((gone.into_iter()).filter(|id| !waiting.iter().any(|waiting| waiting.id == *id)));
     let mut effects = Vec::new();
     for id in owed {
         let at = position(state, &id);
@@ -211,7 +271,13 @@ enum Answer {
 }
 
 /// Edit or Remove goes ahead.
-fn grant(state: &mut ChatState, id: &str, wish: Wish, answer: Answer) -> Vec<Effect> {
+fn grant(
+    state: &mut ChatState,
+    context: &ChatContext,
+    id: &str,
+    wish: Wish,
+    answer: Answer,
+) -> Vec<Effect> {
     let Some(prompt_id) =
         row(state, id).map(|row| format!("{UNSENT_PROMPT_PREFIX}{}", row.echo.id))
     else {
@@ -220,7 +286,7 @@ fn grant(state: &mut ChatState, id: &str, wish: Wish, answer: Answer) -> Vec<Eff
     let ask = state.composer.arrivals.asks.iter();
     let ask = ask.filter(|ask| ask.id == id && !ask.over).cloned().next();
     let mut effects = match wish {
-        Wish::Edit => delivery::give_to_box(state, &prompt_id),
+        Wish::Edit => delivery::give_to_box(state, context, &prompt_id),
         Wish::Remove => delivery::drop_unsent(state, &prompt_id),
     };
     match answer {
@@ -232,12 +298,10 @@ fn grant(state: &mut ChatState, id: &str, wish: Wish, answer: Answer) -> Vec<Eff
             state.composer.arrivals.asks.extend(ask.map(|ask| Ask {
                 wish: None,
                 gone: true,
+                tell: Tell::Told,
                 ..ask
             }));
-            effects.push(toast(format!(
-                "Couldn't ask {}. The agent may already have this message.",
-                computer::name(state)
-            )));
+            effects.push(could_not_ask(state));
         }
     }
     effects
@@ -251,6 +315,16 @@ fn another_id(state: &mut ChatState, id: &str) {
     }
 }
 
+/// The same words sent after this are a new message: under the first id nothing would arrive.
+fn too_late(state: &mut ChatState, id: &str) -> Effect {
+    another_id(state, id);
+    computer::told(state, id);
+    toast(format!(
+        "Too late: {} already has this message.",
+        computer::name(state)
+    ))
+}
+
 fn toast(message: String) -> Effect {
     Effect::Toast {
         level: "error".to_string(),
@@ -258,8 +332,12 @@ fn toast(message: String) -> Effect {
     }
 }
 
-/// The message did arrive: its row is a sent message again, and nothing else holds it.
+/// The message did arrive: its row is a sent message again, and nothing else holds it. A reader who
+/// has its words back hears that it was too late.
 fn arrived(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
+    let mut asks = state.composer.arrivals.asks.iter();
+    let owed = asks.any(|ask| ask.id == id && ask.gone && ask.tell != Tell::Told)
+        && !computer::goes_under(state, id);
     forget(state, Some(id));
     let unsent = &mut state.composer.unsent;
     if let Some(at) = unsent
@@ -277,7 +355,11 @@ fn arrived(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect
         state.messages.new_composition_identity();
         state.core.request_publish();
     }
-    computer::arrived(state, id)
+    let mut effects = computer::arrived(state, id);
+    if owed {
+        effects.push(too_late(state, id));
+    }
+    effects
 }
 
 /// Another computer holds the message, so its row there is the one to draw.
@@ -312,9 +394,16 @@ fn answered(
         if let Some(ms) = again {
             ask.again_at_ms = context.now_ms + ms;
         } else {
+            let tell = ask.tell;
             forget(state, Some(&id));
+            let says =
+                |what: &str| matches!(outcome, RpcOutcome::Ok { result } if result[what] == true);
             if taken_back {
                 another_id(state, &id);
+            } else if tell != Tell::Told && says("sent") {
+                return vec![too_late(state, &id)];
+            } else if tell == Tell::InDoubt || tell == Tell::IfArrived && says("unknown") {
+                return vec![toast(MAY_HAVE_IT.to_string())];
             }
         }
         return Vec::new();
@@ -323,10 +412,7 @@ fn answered(
         RpcOutcome::Ok { result } if result["sent"] == true => {
             let mut effects = arrived(state, context, &id);
             if wish.is_some() {
-                effects.push(toast(format!(
-                    "Too late: {} already has this message.",
-                    computer::name(state)
-                )));
+                effects.push(too_late(state, &id));
             }
             effects
         }
@@ -359,13 +445,13 @@ fn answered(
             } else {
                 Answer::No
             };
-            wish.map(|(wish, _)| grant(state, &id, wish, answer))
+            wish.map(|(wish, _)| grant(state, context, &id, wish, answer))
                 .unwrap_or_default()
         }
         RpcOutcome::Err { code, .. } => {
             ask.over = !unanswered(code.as_deref());
             ask.again_at_ms = context.now_ms + ASK_AGAIN_MS;
-            wish.map(|(wish, _)| grant(state, &id, wish, Answer::None))
+            wish.map(|(wish, _)| grant(state, context, &id, wish, Answer::None))
                 .unwrap_or_default()
         }
     }
@@ -406,7 +492,7 @@ pub(crate) fn settle(state: &mut ChatState, event: &Event, context: &ChatContext
         }
     }
     for (id, wish) in overdue {
-        effects.extend(grant(state, &id, wish, Answer::None));
+        effects.extend(grant(state, context, &id, wish, Answer::None));
     }
     effects.extend(ask_due(state, context));
     let asks = state.composer.arrivals.asks.iter();
