@@ -550,7 +550,14 @@ pub(crate) fn continues_workers(db: &Connection, k: &SessionKey) -> Option<bool>
 /// Only a successful lookup with no override lets the card change shared Settings.
 /// Update just this switch so a concurrent edit to the panel survives.
 pub(crate) fn set_continues_workers(db: &Connection, k: &SessionKey, on: bool) -> Result<bool> {
-    let before = read(db, k)?;
+    // The panel's settings alone: this changes nothing else, so nothing else can stand in its way.
+    let settings = || -> Result<Draft> {
+        Ok(Draft {
+            config: config(db, k)?,
+            ..Draft::default()
+        })
+    };
+    let before = settings()?;
     let changed = db
         .execute(
             "UPDATE metadata
@@ -567,7 +574,7 @@ pub(crate) fn set_continues_workers(db: &Connection, k: &SessionKey, on: bool) -
         .map_err(sql_error)?
         != 0;
     if changed {
-        note_change(db, k, &before, &read(db, k)?, true)?;
+        note_change(db, k, &before, &settings()?, true)?;
     }
     Ok(changed)
 }

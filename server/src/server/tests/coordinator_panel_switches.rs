@@ -350,7 +350,8 @@ async fn a_direct_change_clears_the_same_proposal_and_keeps_another() {
     let live = panel.call(&user, "stamp", json!({})).await.expect("stamp");
     assert_eq!(live["stamp"], view["stamp"]);
 
-    // One from before proposals named their fields, outdated by a memory note since.
+    // One from before proposals named their fields and what they were made on, outdated by a memory
+    // note since.
     panel.call(&me, "undo", json!({})).await.expect("undo");
     propose(json!({"autoHeal": false})).await;
     let db = crate::storage::open_gxserver_database(&panel.state.paths).expect("db");
@@ -359,7 +360,7 @@ async fn a_direct_change_clears_the_same_proposal_and_keeps_another() {
         panel.project, panel.coordinator
     );
     db.execute(
-        "UPDATE metadata SET value = json_set(json_remove(value, '$.fields'), '$.revision', 'old', '$.draft.memory', json('[\"x\"]')) WHERE key = ?1",
+        "UPDATE metadata SET value = json_set(json_remove(value, '$.fields', '$.base'), '$.revision', 'old', '$.draft.memory', json('[\"x\"]')) WHERE key = ?1",
         [&key],
     )
     .expect("an older proposal");
