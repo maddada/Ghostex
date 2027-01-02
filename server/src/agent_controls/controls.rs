@@ -368,6 +368,48 @@ async fn settings_view(
         .map_err(bad)
 }
 
+/// The same approval retry must target the same row. A previous addition with the same
+/// request may still exist under another name, so reserve its id even after a rename.
+fn new_kind_id(request: Value, shared: &Value, local: &[Kind]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(request.to_string().as_bytes());
+    let base = format!("kind-{}", hex::encode(&digest[..12]));
+    let mut id = base.clone();
+    let mut suffix = 1;
+    while kind_in(shared, &id).is_ok() || local.iter().any(|row| row.id == id) {
+        suffix += 1;
+        id = format!("{base}-{suffix}");
+    }
+    id
+}
+
+#[test]
+fn adding_a_renamed_kind_again_keeps_both_rows() {
+    let mut setup = crate::coordinators::setup_lineup::playbook_setup(&[], &None);
+    let request = json!(["studio", null, {"name": "Writing", "models": "Claude"}]);
+    let first = new_kind_id(request.clone(), &json!({}), &[]);
+    let mut row = Kind {
+        id: first.clone(),
+        name: "Writing".into(),
+        ..Kind::default()
+    };
+    setup.set_kind(row.clone());
+    row.name = "Articles".into();
+    setup.set_kind(row.clone());
+    let shared = json!({"setup": {"allKinds": setup.all_kinds()}});
+    let next = new_kind_id(request.clone(), &shared, &[]);
+    assert_ne!(first, next);
+    assert_eq!(next, new_kind_id(request.clone(), &shared, &[]));
+    assert_eq!(next, new_kind_id(request, &json!({}), &[row]));
+    setup.set_kind(Kind {
+        id: next.clone(),
+        name: "Writing".into(),
+        ..Kind::default()
+    });
+    assert_eq!(setup.kind_called("Articles").unwrap().id, first);
+    assert_eq!(setup.kind_called("Writing").unwrap().id, next);
+}
+
 /// A kind of work added, changed or taken out, in Settings or (`here`) only in one coordinator.
 async fn work_kind(state: &Arc<AppState>, params: &Map<String, Value>) -> Result<Plan> {
     let coordinator = (params.get("here") == Some(&json!(true))).then(|| {
@@ -447,13 +489,19 @@ async fn work_kind(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
         Ok(row) => (parse(row)?, false),
         Err(_) => (
             Kind {
-                // Retrying an approval must plan the same new row. Bind its identity to the
-                // scope and request, keeping the entire resolved value in the approval.
                 id: {
-                    use sha2::{Digest, Sha256};
-                    let request = json!([state.metadata.server_id, coordinator, params]);
-                    let digest = Sha256::digest(request.to_string().as_bytes());
-                    format!("kind-{}", hex::encode(&digest[..12]))
+                    let local = match &coordinator {
+                        Some(key) => {
+                            let db = crate::joined_chat::switch::open(state)?;
+                            crate::coordinators::control::config(&db, key)?.work
+                        }
+                        None => Vec::new(),
+                    };
+                    new_kind_id(
+                        json!([state.metadata.server_id, coordinator, params]),
+                        &shared,
+                        &local,
+                    )
                 },
                 name: wanted.to_string(),
                 only: coordinator.is_some(),
