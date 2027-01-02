@@ -134,7 +134,10 @@ pub fn take_tail(
     let transcript = &mut state.messages;
     let older = &mut transcript.older;
     let was_live = std::mem::replace(&mut older.live, true);
-    older.page = None;
+    // A page on its way belongs to the window before. What opens the turn is asked for anew as well.
+    if older.page.take().is_some_and(|page| page.turn_start) {
+        older.turn_start_at = None;
+    }
     older.failures = 0;
     older.gap_rows = Vec::new();
     let Some(first) = messages.first().filter(|_| more) else {

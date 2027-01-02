@@ -279,6 +279,38 @@ impl Phone {
         self.core.state().messages.older.owed
     }
 
+    fn fail(&mut self) {
+        let (request_id, _) = self.asked.remove(0);
+        self.event(Event::RpcSettled {
+            request_id,
+            outcome: Box::new(RpcOutcome::Err {
+                code: Some("unreachable".into()),
+                message: "no".into(),
+                endpoint: None,
+            }),
+        });
+    }
+
+    /// Everything the app draws, and what `change` changes of it.
+    fn changes(&mut self, change: impl FnOnce(&mut Self)) -> Vec<&'static str> {
+        let drawn = self.core.frame(0).revision;
+        let document = |phone: &Self| serde_json::to_value(phone.core.document()).unwrap();
+        let before = document(self);
+        change(self);
+        let after = self.core.frame(drawn);
+        let mut changed = Vec::new();
+        if after.items_splice.is_some() {
+            changed.push("rows");
+        }
+        if after.minimap.is_some() {
+            changed.push("minimap");
+        }
+        if document(self) != before {
+            changed.push("document");
+        }
+        changed
+    }
+
     fn saved_rows(&self) -> Vec<String> {
         let saved: Value =
             serde_json::from_str(self.saved.as_deref().expect("a saved copy")).unwrap();
@@ -576,16 +608,9 @@ fn a_page_that_fails_is_asked_again_and_then_rests() {
     phone.act(json!({"type": "loadEarlier"}));
     let mut tries = 0;
     for _ in 0..40 {
-        if let Some((request_id, _)) = phone.asked.pop() {
+        if !phone.asked.is_empty() {
             tries += 1;
-            phone.event(Event::RpcSettled {
-                request_id,
-                outcome: Box::new(RpcOutcome::Err {
-                    code: Some("unreachable".into()),
-                    message: "no".into(),
-                    endpoint: None,
-                }),
-            });
+            phone.fail();
         }
         phone.wait(2_000.0);
     }
@@ -655,4 +680,136 @@ fn a_message_from_before_is_found_above_the_last_rows() {
     phone.answer_all(&computer);
     let state = phone.core.state();
     assert!(state.pending.sends.is_empty(), "{:?}", state.pending.sends);
+}
+
+/// Released computers know no place in a chat that nobody has open, and send its last rows once more
+/// (`session/reads.rs`).
+#[test]
+fn the_same_rows_once_more_change_nothing_on_the_screen() {
+    for turns in CHATS {
+        let mut computer = Computer::new(turns);
+        (computer.epoch, computer.seq) = (0, 0);
+        let mut phone = short();
+        phone.answer(&computer);
+        (computer.epoch, computer.seq) = (7, 1);
+        let changed = phone.changes(|phone| phone.snapshot(&computer, FIRST));
+        assert!(changed.is_empty(), "{turns:?}: {changed:?}");
+        // What was on its way then comes all the same, and the window gets whole.
+        phone.answer_all(&computer);
+        let newest = turns.len() - 1;
+        assert!(phone.rows().contains(&format!("t{newest}")), "{turns:?}");
+        phone.act(json!({"type": "loadOlder"}));
+        phone.answer_all(&computer);
+        assert!(!phone.owed(), "{turns:?}");
+        let changed = phone.changes(|phone| phone.snapshot(&computer, FIRST));
+        assert!(changed.is_empty(), "{turns:?}: {changed:?}");
+    }
+}
+
+/// Somebody opens the chat on the computer: everybody gets its whole window in a new generation.
+#[test]
+fn the_whole_window_that_comes_meanwhile_moves_nothing_below() {
+    for turns in CHATS {
+        for (up, pages) in [(false, 0), (true, 0), (true, 2), (false, 40)] {
+            let mut computer = Computer::new(turns);
+            let mut phone = short();
+            phone.answer(&computer);
+            phone.act(json!({"type": "readerPlace", "up": up}));
+            if pages > 0 {
+                phone.act(json!({"type": "loadOlder"}));
+            }
+            for _ in 0..pages {
+                if !phone.asked.is_empty() {
+                    phone.answer(&computer);
+                }
+            }
+            let shown = phone.window();
+            // The end of an older turn is folded into it, whoever brings it.
+            let first = shown
+                .iter()
+                .position(|(id, _)| !id.contains('-'))
+                .unwrap_or(0);
+            computer.epoch += 1;
+            phone.snapshot(&computer, 300);
+            assert!(!phone.owed(), "{turns:?}");
+            let now = phone.window();
+            let below = &shown[first..];
+            let at = now.iter().position(|row| *row == below[0]);
+            let at = at.unwrap_or_else(|| panic!("{turns:?}: {:?} is gone", below[0]));
+            assert_eq!(&now[at..], below, "{turns:?} {up} {pages}");
+            // Nothing that was on its way for the short window is mixed in.
+            phone.answer_all(&computer);
+            assert_eq!(phone.window(), now, "{turns:?} {up} {pages}");
+        }
+    }
+}
+
+/// A coordinator's turn of hours: its end shows, and its start is there for whoever goes up.
+#[test]
+fn a_newest_turn_longer_than_the_window_is_there_from_end_to_start() {
+    let computer = Computer::new(&[10, 20, 700]);
+    let up = |phone: &mut Phone| {
+        for _ in 0..40 {
+            phone.answer_all(&computer);
+            if !phone.core.document().has_more {
+                break;
+            }
+            phone.act(json!({"type": "loadEarlier"}));
+        }
+    };
+    let mut phone = short();
+    phone.answer(&computer);
+    assert_eq!(phone.rows().last().unwrap(), "t2-700");
+    phone.answer(&computer);
+    assert_eq!(phone.rows()[0], "t2", "what was asked stands above its end");
+    let mut before = at_once(&computer);
+    up(&mut phone);
+    up(&mut before);
+    let all = phone.rows();
+    for id in ["t0", "t1", "t2", "t2-1", "t2-350", "t2-700"] {
+        assert_eq!(
+            all.contains(&id.to_string()),
+            before.rows().contains(&id.to_string()),
+            "{id}"
+        );
+    }
+    assert!(all.contains(&"t2".to_string()));
+    let mut once = all.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(once.len(), all.len(), "a row is there twice");
+}
+
+#[test]
+fn a_connection_that_drops_before_the_older_rows_leaves_no_gap() {
+    let computer = Computer::new(&[12; 30]);
+    // More than the last rows came while it was away.
+    let later = Computer::new(&[12; 36]);
+    for (up, pages) in [(false, 0), (true, 0), (false, 1), (true, 1)] {
+        let mut phone = short();
+        phone.answer(&computer);
+        phone.act(json!({"type": "readerPlace", "up": up}));
+        phone.act(json!({"type": "loadOlder"}));
+        for _ in 0..pages {
+            phone.answer(&computer);
+        }
+        phone.fail();
+        let mut back = later.clone();
+        back.epoch += 1;
+        phone.snapshot(&back, FIRST);
+        phone.act(json!({"type": "loadOlder"}));
+        phone.answer_all(&back);
+        assert!(!phone.owed(), "{up} {pages}");
+        let turns: Vec<usize> = phone
+            .rows()
+            .iter()
+            .filter_map(|id| id.strip_prefix('t')?.parse().ok())
+            .collect();
+        assert_eq!(turns.last(), Some(&35));
+        assert!(
+            turns.windows(2).all(|pair| pair[1] == pair[0] + 1),
+            "{up} {pages}: {turns:?}"
+        );
+        assert!(turns.len() >= 20, "{up} {pages}: {turns:?}");
+    }
 }

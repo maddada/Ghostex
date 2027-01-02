@@ -38,6 +38,11 @@ pub fn issue_read(
 
 /// CDXC:SessionChat 2026-11-12 DECISION:
 /// The user chose to open a chat once instead of twice (Q2720, "open a chat once, not twice"): every open sent the transcript twice, the socket's snapshot and this core's seed read of the same 300 rows (33 KiB after one turn, 60 KiB after two, measured on the phone's link), and the snapshot outranks the seed anyway. The seed stays, because it carries agent metadata older snapshots lack (CDXC:AgentProviders 2026-09-06 in session/events.rs), but asks for one row when the host says its socket is already up (`StartConfig::light_seed`) or the socket was just replaced: the snapshot then brings the rows. Its rows never paint; if no frame came within [`LIGHT_SEED_GRACE_MS`], the full seed goes out as before. A host that does not set the flag (the desktop, an older phone) keeps today's full seed, so a cold open never waits for the socket.
+///
+/// Since 2027-01-02 the phone opens a chat with its last 40 rows (`StartConfig::last_rows_first`, session/older_rows.rs)
+/// and follows it from where that read ends, so the transcript still comes once. Only where nobody has the chat open does
+/// gxserver (15.1.0, 15.2.0) know no such place: then up to 40 rows come once more, when they are on the screen already.
+/// The lead agent allowed that on 2027-01-02 as keeping to the decision above; the user was not asked anew.
 pub fn issue_light_seed(state: &mut ChatState, context: &ChatContext) -> Effect {
     state.core.timers.arm(
         TIMER_LIGHT_SEED_FALLBACK,
