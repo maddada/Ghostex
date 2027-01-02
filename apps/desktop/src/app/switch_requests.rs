@@ -16,10 +16,26 @@ use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{gpui_open_external_url, gpui_remote_machine_name_from_settings};
+use crate::app::model::focus_and_keyboard::ShellKeyboardOwner;
+use crate::app::model::titlebar_mode::TitlebarMode;
 use crate::app::window::toast::{
     GPUI_SWITCH_REQUEST_TOAST_DURATION_MS, GPUI_SWITCH_REQUEST_TOAST_ID, GpuiAppToast,
     GpuiAppToastAction, GpuiAppToastLevel, GpuiSwitchRequestToast, gpui_switch_request_now_ms,
 };
+use crate::shared_settings::SharedFileOpenTarget;
+
+#[derive(Clone)]
+pub(crate) struct AgentShow(pub(crate) MachineId, pub(crate) SwitchRequest);
+
+/// Whether the keyboard is in a chat or terminal, so an automatic show may press.
+pub(crate) fn agent_show_keyboard_allows(owner: &ShellKeyboardOwner) -> bool {
+    matches!(
+        owner,
+        ShellKeyboardOwner::ChatComposer(_)
+            | ShellKeyboardOwner::EngineTerminal { .. }
+            | ShellKeyboardOwner::TerminalMounting
+    )
+}
 
 impl GhostexGpuiApp {
     /// Shows (or replaces in place, latest wins) the switch-request toast.
@@ -78,6 +94,160 @@ impl GhostexGpuiApp {
             },
             cx,
         );
+    }
+
+    /// An agent's `--show` presses the notice's button when allowed and its project is on screen.
+    pub(crate) fn auto_press_agent_show(
+        &mut self,
+        machine: &MachineId,
+        request: &SwitchRequest,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(project_id) = request
+            .project_id
+            .as_deref()
+            .filter(|_| machine.is_local())
+            .filter(|_| request.agent_show.is_some())
+        else {
+            return false;
+        };
+        if self.gpui_app_modal_active_project_id().as_deref() != Some(project_id)
+            || self.gx_air_on()
+            || self.side_panel_popped_out()
+        {
+            return false;
+        }
+        let browser = matches!(request.action.as_str(), "openBrowser" | "openBrowserPane");
+        if !browser && request.action != "openPaths" {
+            return false;
+        }
+        let Some(main_window) = self.main_window_handle else {
+            return false;
+        };
+        let command = RendererCommand {
+            action: request.action.clone(),
+            command_id: request.id.clone(),
+            created_at: request.created_at.clone(),
+            payload: request.payload.clone(),
+            timeout_ms: 15_000,
+        };
+        let show = AgentShow(machine.clone(), request.clone());
+        let app = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = main_window.update(cx, |_, window, cx| {
+                let _ = app.update(cx, |app, cx| {
+                    if app.gpui_app_modal_active_project_id().as_deref()
+                        != show.1.project_id.as_deref()
+                        || !app.agent_show_screen_ready(window, cx)
+                    {
+                        app.restore_show(Some(show), cx);
+                        return;
+                    }
+                    let previous = app.agent_show_press;
+                    app.agent_show_press = true;
+                    if browser {
+                        let agent = show.1.agent_show.as_deref().unwrap_or_default();
+                        let project = show.1.project_id.as_deref().unwrap_or_default();
+                        let tab = app
+                            .browser_agent_pages
+                            .get(agent)
+                            .filter(|(owner, _)| owner == project)
+                            .map(|(_, tab_id)| *tab_id);
+                        let revealed = tab.is_some_and(|tab_id| {
+                            app.reveal_agent_browser_tab(project, tab_id, agent, window, cx)
+                        });
+                        app.agent_show_press = previous;
+                        if revealed {
+                            app.dismiss_matching_preview_notice(&show.1, cx);
+                        } else {
+                            app.show_gpui_switch_request_toast(show.0, show.1, cx);
+                        }
+                        return;
+                    }
+                    let pressed = app
+                        .gx_store_perform_renderer_command_allowing_rename_hop(
+                            &command,
+                            Some(show.clone()),
+                            window,
+                            cx,
+                        )
+                        .is_ok();
+                    app.agent_show_press = previous;
+                    if pressed {
+                        app.dismiss_matching_preview_notice(&show.1, cx);
+                    } else {
+                        app.restore_show(Some(show), cx);
+                    }
+                });
+            });
+        });
+        true
+    }
+
+    /// A retry with `--show` may arrive while an unrelated project or test has a notice.
+    fn dismiss_matching_preview_notice(&mut self, shown: &SwitchRequest, cx: &mut Context<Self>) {
+        let same = self.app_toasts.iter().any(|toast| {
+            let Some(GpuiAppToastAction::SwitchRequest(existing)) = &toast.action else {
+                return false;
+            };
+            let prior = &existing.request;
+            existing.machine_id.is_none()
+                && prior.action == shown.action
+                && prior.requester_title == shown.requester_title
+                && prior.payload == shown.payload
+                && (prior.project_id.is_none() || prior.project_id == shown.project_id)
+        });
+        if same {
+            self.remove_gpui_app_toast(GPUI_SWITCH_REQUEST_TOAST_ID, cx);
+        }
+    }
+
+    pub(crate) fn agent_show_allows_file(
+        &mut self,
+        show: &AgentShow,
+        file_project_id: &str,
+        destination: SharedFileOpenTarget,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> bool {
+        let inside = self.in_strip_project(|app| match destination {
+            SharedFileOpenTarget::Files => app.titlebar_mode_available(TitlebarMode::Manage),
+            SharedFileOpenTarget::Browser => {
+                !app.gx_air_on()
+                    && app.titlebar_mode_available(TitlebarMode::Browser)
+                    && crate::app::helpers::web_runtime::web_runtime_available()
+            }
+            _ => false,
+        });
+        let mode = match destination {
+            SharedFileOpenTarget::Files => TitlebarMode::Manage,
+            _ => TitlebarMode::Browser,
+        };
+        inside
+            && show.1.project_id.as_deref() == Some(file_project_id)
+            && self.gpui_app_modal_active_project_id().as_deref() == Some(file_project_id)
+            && self.agent_show_screen_ready(window, cx)
+            && self.islands_auto_show_keeps_chat(file_project_id, mode, None, window, cx)
+    }
+
+    fn agent_show_screen_ready(&self, window: &Window, cx: &gpui::App) -> bool {
+        if self.side_panel_popped_out() {
+            return false;
+        }
+        if self.islands_on() {
+            if self.islands_covered() {
+                return false;
+            }
+            return self.island_chat_composer_focused(window, cx)
+                || self.island_terminal_has_keyboard(window, cx);
+        }
+        agent_show_keyboard_allows(&self.shell_keyboard_owner())
+    }
+
+    pub(crate) fn restore_show(&mut self, show: Option<AgentShow>, cx: &mut Context<Self>) {
+        if let Some(show) = show {
+            self.show_gpui_switch_request_toast(show.0, show.1, cx);
+        }
     }
 
     pub(crate) fn has_gpui_switch_request_toast(&self) -> bool {
@@ -169,8 +339,8 @@ impl GhostexGpuiApp {
             timeout_ms: 15_000,
         };
         if let Some(window) = window {
-            let _ =
-                self.gx_store_perform_renderer_command_allowing_rename_hop(&command, window, cx);
+            let _ = self
+                .gx_store_perform_renderer_command_allowing_rename_hop(&command, None, window, cx);
             return true;
         }
         if let Some(main_window) = self.main_window_handle {
@@ -179,7 +349,7 @@ impl GhostexGpuiApp {
                 let _ = main_window.update(cx, |_, window, cx| {
                     let _ = app.update(cx, |app, cx| {
                         let _ = app.gx_store_perform_renderer_command_allowing_rename_hop(
-                            &command, window, cx,
+                            &command, None, window, cx,
                         );
                     });
                 });
@@ -311,7 +481,7 @@ impl GhostexGpuiApp {
                 };
                 if let Some(window) = window {
                     let _ = self.gx_store_perform_renderer_command_allowing_rename_hop(
-                        &command, window, cx,
+                        &command, None, window, cx,
                     );
                 } else if let Some(main_window) = self.main_window_handle {
                     let app = cx.entity().downgrade();
@@ -319,7 +489,7 @@ impl GhostexGpuiApp {
                         let _ = main_window.update(cx, |_, window, cx| {
                             let _ = app.update(cx, |app, cx| {
                                 let _ = app.gx_store_perform_renderer_command_allowing_rename_hop(
-                                    &command, window, cx,
+                                    &command, None, window, cx,
                                 );
                             });
                         });
@@ -378,5 +548,20 @@ impl GhostexGpuiApp {
                 }
             }
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::model::agents_terminal_startup::runtime_sessions::TerminalSessionId;
+
+    #[test]
+    fn an_automatic_show_keeps_the_notice_when_the_panel_is_popped_out_or_keys_are_in_a_page() {
+        let chat = ShellKeyboardOwner::ChatComposer(TerminalSessionId(1));
+        let terminal = ShellKeyboardOwner::TerminalMounting;
+        let page = ShellKeyboardOwner::WorkareaPage(TitlebarMode::Browser);
+        assert!(agent_show_keyboard_allows(&chat));
+        assert!(agent_show_keyboard_allows(&terminal));
+        assert!(!agent_show_keyboard_allows(&page));
     }
 }

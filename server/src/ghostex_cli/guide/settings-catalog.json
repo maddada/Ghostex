@@ -8438,7 +8438,7 @@
     {
       "key": "agentPagesOpenWithoutAsking",
       "title": "Let agents open and switch pages without asking",
-      "subtitle": "When Agents open pages in is your default browser, an agent's page opens there right away instead of asking with a toast first. The same goes for an extension's view an agent opens in the side panel. Pages in Ghostex's Browser always open in the background without switching you. The toast's Always button turns this on.",
+      "subtitle": "When Agents open pages in is your default browser, an agent's page opens there right away instead of asking with a toast first. The same goes for an extension's view an agent opens in the side panel. Pages in Ghostex's Browser open in the background. A page or file you asked an agent to show comes to the front by itself when its project is on screen. The toast's Always button turns this on.",
       "tab": "browser",
       "tabTitle": "Browser",
       "section": "browserAgents",
@@ -12273,7 +12273,7 @@
     {
       "key": "permissionsOpenPages",
       "title": "Open preview pages in the Browser",
-      "subtitle": "Let agents open and switch Browser pages without asking. The same switch as Settings > Browser.",
+      "subtitle": "Show requested Browser and Files previews in the current project while you keep typing. Other projects and test pages still get a notice. This is the same switch as in Settings > Browser.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "everyday",

@@ -646,11 +646,15 @@ pub(super) fn browser_mcp_open_page(args: &Value, state: &mut McpState) -> CliRe
             )))
         }
     };
+    let show = args.get("show").and_then(Value::as_bool) == Some(true);
     let scope = state.options.scope.clone();
     let mut payload = serde_json::Map::new();
     payload.insert("url".to_string(), json!(url));
     payload.insert("reuse".to_string(), json!(reuse));
     payload.insert("background".to_string(), json!(true));
+    if show {
+        payload.insert("show".to_string(), json!(true));
+    }
     if let Some(session) = &scope.agent_session {
         payload.insert("agentSessionId".to_string(), json!(session));
     }
@@ -672,7 +676,7 @@ pub(super) fn browser_mcp_open_page(args: &Value, state: &mut McpState) -> CliRe
     let send = |payload: &Value| {
         crate::ghostex_cli::actions::send_gxserver_cli_action("openBrowserPane", payload, &flags)
     };
-    let opened = match send(&payload) {
+    let mut opened = match send(&payload) {
         Err(error) if error.to_string().contains("No matching project") => {
             match browser_open_in_session_project(
                 &payload,
@@ -697,9 +701,23 @@ pub(super) fn browser_mcp_open_page(args: &Value, state: &mut McpState) -> CliRe
     if let Some(session) = &scope.agent_session {
         remember_agent_page(session, None);
     }
+    // The server adds its `--show` hint when the setting is on and this was a plain open.
+    let show_hint = !show && opened.get("note").is_some();
+    if show_hint {
+        if let Some(object) = opened.as_object_mut() {
+            object.remove("note");
+        }
+    }
+    let note = if show {
+        "The page opened in this agent's project. With show it comes to the front without the notice only when \"Let agents open and switch pages without asking\" is on and this agent's project is on screen; otherwise it stays in the background. The other tools now drive it; ghostex_list_pages gives its pageId."
+    } else if show_hint {
+        "The page opened in the background, in a tab of this agent's project that the user is not shown. If the user asked to see it, call ghostex_open_page again with show: true: it comes to the front by itself. The other tools now drive it; ghostex_list_pages gives its pageId."
+    } else {
+        "The page opened in the background, in a tab of this agent's project that the user is not shown. The other tools now drive it; ghostex_list_pages gives its pageId."
+    };
     Ok(json!({
         "opened": opened,
-        "note": "The page opened in the background, in a tab of this agent's project that the user is not shown. The other tools now drive it; ghostex_list_pages gives its pageId.",
+        "note": note,
     }))
 }
 

@@ -194,8 +194,18 @@ pub(super) fn parse_browser_open(rest: &[String], flags: &Flags) -> Value {
     if flags.truthy("background") {
         payload.insert("background".to_string(), Value::Bool(true));
     }
-    if let Some(value) =
-        flag_json(flags, "url").or_else(|| rest.first().map(|value| Value::String(value.clone())))
+    // `--show`: the page comes to the front without the notice when allowed; the parser reads
+    // the word after a flag as its text value.
+    let show_text = match flags.get("show") {
+        Some(FlagValue::Text(value)) if !value.is_empty() => Some(value.clone()),
+        _ => None,
+    };
+    if flags.contains("show") && !flags.truthy("background") {
+        payload.insert("show".to_string(), Value::Bool(true));
+    }
+    if let Some(value) = flag_json(flags, "url")
+        .or_else(|| rest.first().map(|value| Value::String(value.clone())))
+        .or_else(|| show_text.map(Value::String))
     {
         payload.insert("url".to_string(), value);
     }
@@ -232,6 +242,10 @@ fn browser_usage() -> String {
             "Open or reuse an embedded browser pane",
         ),
         format_help_command(
+            "browser open [url] --show",
+            "When the user asked you to open or show something; comes to the front when its project is on screen",
+        ),
+        format_help_command(
             "browser open [url] --background",
             "Open or reuse a page without showing it or asking",
         ),
@@ -253,7 +267,7 @@ fn browser_usage() -> String {
         ),
         format_help_command(
             "ghostex_open_page",
-            "Open or reuse a page of this agent's project in the background",
+            "Open or reuse a page of this agent's project (show: true when the user asked you to open or show something; comes to the front when its project is on screen)",
         ),
         format_help_command("ghostex_navigate", "Navigate the selected CEF page"),
         format_help_command(
@@ -293,7 +307,7 @@ fn browser_usage() -> String {
 Usage:
   gx browser --help
   gx browser mcp [--port n] [--target id|--page id] [--project-path path|--project-id id] [--timeout ms]
-  gx browser open [url] [--project-path path|--project-id id] [--reuse similar|exact|none] [--background]
+  gx browser open [url] [--project-path path|--project-id id] [--reuse similar|exact|none] [--show|--background]
   gx browser open-pane [url] [--project-path path|--project-id id] [--reuse similar|exact|none]
 Agent MCP config:
   [mcp_servers.ghostex-browser]
@@ -316,9 +330,9 @@ Tab reuse:
   Use --reuse none or --new only when a separate browser pane is required.
   When a pane is reused for a different URL on the same origin, Ghostex focuses that pane and navigates it instead of creating another tab.
 
-Opening in the background:
-  An agent's browser open always opens or reuses the page in a tab of your own project without showing it or focusing it, with or without --background (or the ghostex_open_page tool): it opens at once and the tools can drive it, and the user gets a toast naming the site and project, with Show.
-  A background open always goes to your own session's project, whatever project flags it names. The user sees the tab in that project's Browser when they look.
+Opening a page:
+  An agent's browser open opens or reuses the page in a tab of your own project. Use --show (or show: true on ghostex_open_page) when the user asked you to open or show something: with "Let agents open and switch pages without asking" on in Settings > Browser, the page comes to the front without the notice when the agent's own project is the one on screen; otherwise the Show notice stays. Without --show, or with that setting off, the page opens in the background without showing it or focusing it, with or without --background (or the ghostex_open_page tool): it opens at once and the tools can drive it, and the user gets a toast naming the site and project, with Show.
+  An open always goes to your own session's project, whatever project flags it names. The user sees the tab in that project's Browser when they look.
   After creating or selecting a page, keep the returned session id and the MCP page id from ghostex_list_pages; pass --target <pageId> to gx browser mcp or call ghostex_select_page before follow-up actions.
 
 Which page the tools drive:

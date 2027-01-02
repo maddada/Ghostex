@@ -80,8 +80,18 @@ pub(super) fn parse_browser_open(rest: &[String], flags: &Flags) -> Value {
 }
 
 pub(super) fn parse_open_paths(rest: &[String], flags: &Flags) -> Value {
-    let targets: Vec<Value> = if !rest.is_empty() {
-        rest.iter()
+    // `--show <path>`: the parser reads the word after a flag as its text value.
+    let show_text = match flags.get("show") {
+        Some(FlagValue::Text(value)) if !value.is_empty() => Some(value.clone()),
+        _ => None,
+    };
+    let mut paths: Vec<String> = rest.to_vec();
+    if let Some(path) = show_text {
+        paths.insert(0, path);
+    }
+    let targets: Vec<Value> = if !paths.is_empty() {
+        paths
+            .iter()
             .map(|value| Value::String(value.clone()))
             .collect()
     } else if flags.truthy("path") {
@@ -89,13 +99,18 @@ pub(super) fn parse_open_paths(rest: &[String], flags: &Flags) -> Value {
     } else {
         Vec::new()
     };
-    json!({
+    let mut payload = json!({
         "mode": "open",
         "targets": targets
             .iter()
             .map(|target| parse_open_path_target(target, false))
             .collect::<Vec<Value>>(),
-    })
+    });
+    // `--show`: the file comes to the front without the notice when allowed (switch_requests.rs).
+    if flags.contains("show") && !flags.truthy("background") {
+        payload["show"] = json!(true);
+    }
+    payload
 }
 
 pub(super) fn parse_edit_paths(rest: &[String], flags: &Flags) -> Value {

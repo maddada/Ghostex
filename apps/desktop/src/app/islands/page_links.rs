@@ -4,8 +4,8 @@
 //! chat a tab where the strip has a page open.
 
 use ghostex_gx_core::{MachineId, SessionKey};
-use ghostex_islands_core::{Content, ContentId, LaneId, Row};
-use gpui::{App, Context};
+use ghostex_islands_core::{AutoShowPlace, Content, ContentId, LaneId, Row};
+use gpui::{App, Context, Window};
 
 use super::chats::workspace_project_id;
 use super::page_bar::{PageAsked, PageWish};
@@ -126,12 +126,18 @@ impl GhostexGpuiApp {
             Near::Tab(_) | Near::Beside { .. } => return near,
             Near::Lane(..) => None,
         };
-        // Not a link of a view.
+        // Not a link of a view; a page is fine only for an automatic --show.
         let contents = &self.islands.contents;
-        if by.is_some_and(|by| contents.key(by).is_none()) {
+        let show_page = self.agent_show_press;
+        if by.is_some_and(|by| {
+            contents.key(by).is_none() && !(show_page && contents.page(by).is_some())
+        }) {
             return near;
         }
-        let own = by.and_then(|by| lanes.place(by)).map(|place| place.tile);
+        let own = by
+            .filter(|by| !(show_page && contents.page(*by).is_some()))
+            .and_then(|by| lanes.place(by))
+            .map(|place| place.tile);
         let lane = self.lane_near(&near, cx).and_then(|lane| lanes.get(lane));
         let open = lane.into_iter().flat_map(|lane| lane.contents());
         let pages = open.map(|content| content.id).filter(|id| {
@@ -150,6 +156,152 @@ impl GhostexGpuiApp {
     ) -> Option<String> {
         let named = message.from_quick_header || !self.islands_on();
         (!named).then(|| self.island_page_project()).flatten()
+    }
+
+    pub(crate) fn islands_reveal_agent_page(
+        &mut self,
+        project: &str,
+        tab: BrowserTabId,
+        agent: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let page = PageKey {
+            project: project.to_string(),
+            tab,
+        };
+        let stage = self.islands.stage.clone();
+        let Some(stage) =
+            stage.filter(|_| self.islands_on() && self.island_page_tab(&page).is_some())
+        else {
+            return false;
+        };
+        let current = stage.read(cx).scene.lanes.current().map(|lane| lane.id);
+        let mut anchor = None;
+        if let Some(chat) = session_of_agent(agent, project)
+            .and_then(|session| self.islands.contents.id_of(&session))
+        {
+            let lane = stage
+                .read(cx)
+                .scene
+                .lanes
+                .place(chat)
+                .map(|place| place.lane);
+            if lane.is_some_and(|lane| Some(lane) != current) {
+                return false;
+            }
+            anchor = lane.map(|_| chat);
+        }
+        if let Some(id) = self.islands.contents.id_of_page(&page) {
+            let lane = stage.read(cx).scene.lanes.place(id).map(|place| place.lane);
+            if lane.is_some_and(|lane| Some(lane) != current) {
+                return false;
+            }
+            if lane.is_some() {
+                self.islands_uncover();
+                stage.update(cx, |stage, cx| stage.focus_content(id, cx));
+                self.islands_reconcile(cx);
+                cx.notify();
+                return true;
+            }
+        }
+        self.islands_uncover();
+        let near = self.near_open_browser(Near::Island(anchor), cx);
+        self.islands_put_page(page, near, true, cx);
+        true
+    }
+
+    /// Whether an automatic show of `mode`'s view for `project` leaves the chat on screen: the
+    /// chat with the keys and the destination pane fit in view together, or a new pane beside the
+    /// chat does. `agent_page` names the page tab an agent asked to show.
+    pub(crate) fn islands_auto_show_keeps_chat(
+        &self,
+        project: &str,
+        mode: TitlebarMode,
+        agent_page: Option<(BrowserTabId, &str)>,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        let Some(stage) = self.islands.stage.as_ref().filter(|_| self.islands_on()) else {
+            return true;
+        };
+        let stage = stage.read(cx);
+        let lanes = &stage.scene.lanes;
+        let Some(lane) = lanes.current() else {
+            return true;
+        };
+        let chat = self.island_chat_with_composer_focus(window, cx);
+        let place = match mode {
+            TitlebarMode::Browser => {
+                if let Some((tab_id, agent)) = agent_page {
+                    let page = PageKey {
+                        project: project.to_string(),
+                        tab: tab_id,
+                    };
+                    if let Some(id) = self.islands.contents.id_of_page(&page)
+                        && let Some(place) = lanes.place(id)
+                    {
+                        if place.lane != lane.id {
+                            AutoShowPlace::OtherLane
+                        } else {
+                            AutoShowPlace::Pane(id)
+                        }
+                    } else {
+                        let mut anchor = None;
+                        if let Some(chat_id) = session_of_agent(agent, project)
+                            .and_then(|session| self.islands.contents.id_of(&session))
+                        {
+                            let lane_id = lanes.place(chat_id).map(|place| place.lane);
+                            if lane_id.is_some_and(|lane_id| lane_id != lane.id) {
+                                return false;
+                            }
+                            anchor = lane_id.map(|_| chat_id);
+                        }
+                        match self.near_open_browser(Near::Island(anchor), cx) {
+                            Near::Beside { page, .. } => AutoShowPlace::Pane(page),
+                            Near::Island(by) => AutoShowPlace::NewColumn(by),
+                            Near::Tab(_) | Near::Lane(..) => AutoShowPlace::OtherLane,
+                        }
+                    }
+                } else {
+                    let Some(chat) = chat else {
+                        return true;
+                    };
+                    // A file opened in the Browser reuses the page last used in this lane (as
+                    // `near_open_browser` chooses), or opens a new pane beside the chat.
+                    let own = lanes.place(chat).map(|place| place.tile);
+                    let used = &self.islands.by_use;
+                    let last = lane
+                        .contents()
+                        .filter_map(|content| {
+                            let tile = lane.place(content.id)?.0;
+                            (self.islands.contents.page(content.id).is_some() && Some(tile) != own)
+                                .then_some(content.id)
+                        })
+                        .max_by_key(|id| used.iter().position(|used| used == id));
+                    match last {
+                        Some(page) => AutoShowPlace::Pane(page),
+                        None => AutoShowPlace::NewColumn(None),
+                    }
+                }
+            }
+            TitlebarMode::Manage => {
+                let dest = self.view_pane_of(&super::view_pages::ViewScope {
+                    project: super::views::keeps_project(mode).then(|| project.to_string()),
+                    mode,
+                });
+                match dest {
+                    Some(dest) => AutoShowPlace::Pane(dest),
+                    None => {
+                        if chat.is_none() {
+                            return true;
+                        }
+                        AutoShowPlace::NewColumn(None)
+                    }
+                }
+            }
+            _ => return lane.columns.len() < 2,
+        };
+        stage.scene.auto_show_keeps_chat(chat, place)
     }
 
     /// Show, on the notice that an agent opened a page: it opens beside that agent's chat, as the
@@ -367,6 +519,9 @@ impl GhostexGpuiApp {
         }
         let stage = self.islands_stage(cx);
         let content = self.islands.contents.page_opened(page);
+        if go && self.agent_show_press {
+            self.islands.agent_shown_page = Some(content.id);
+        }
         let open = stage.read(cx).scene.lanes.place(content.id).is_some();
         match near {
             Near::Island(by) => {

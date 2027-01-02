@@ -115,7 +115,9 @@ pub(crate) struct Islands {
     /// The popped-out window New session was pressed in, and when (new_chat.rs).
     pub(super) left_popup: Option<(SessionPopupId, Instant)>,
     /// The focus moves without the keyboard, which the user has somewhere else.
-    pub(super) keys_stay: bool,
+    pub(crate) keys_stay: bool,
+    /// A page an agent's `--show` opened in Flow, whose start must not take the keyboard.
+    pub(crate) agent_shown_page: Option<ContentId>,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
     /// (`islands_counts_for`), and its project, which is still known once it is closed.
     pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
@@ -187,6 +189,7 @@ impl Islands {
             picked: Vec::new(),
             left_popup: None,
             keys_stay: false,
+            agent_shown_page: None,
             last_chats: HashMap::new(),
             last_agents: HashMap::new(),
             chat_in_front: None,
@@ -614,6 +617,13 @@ impl GhostexGpuiApp {
     /// Edit Space keeps it until it closes, also when its pick starts that page again.
     pub(crate) fn islands_hand_over_keyboard(&mut self) {
         if self.flow_space_holds_open() || self.islands.keys_stay {
+            return;
+        }
+        if self
+            .islands
+            .agent_shown_page
+            .is_some_and(|id| self.islands.focused == Some(id))
+        {
             return;
         }
         self.request_keyboard_handoff(PendingKeyboardHandoff {

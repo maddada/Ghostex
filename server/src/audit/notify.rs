@@ -124,6 +124,7 @@ pub(crate) const AGENT_TERMINAL: &str = "terminal.agentOpen";
 const QUIET_AGENT_ACTIONS: &[&str] = &[
     "browser.agentOpen",
     "browser.backgroundOpen",
+    "browser.showRequested",
     "browser.upload",
     AGENT_TERMINAL,
 ];

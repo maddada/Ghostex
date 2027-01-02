@@ -18,7 +18,9 @@ use crate::app::helpers::{
     gpui_os_integration_git_root_for_path, gpui_os_integration_project_root_for_path,
 };
 use crate::app::model::{PendingSourceFileOpen, PendingSourceFileOpenOrigin, TitlebarMode};
+use crate::app::native_docs::entry::local_file_open_target;
 use crate::app::session_chat_context_menu::GpuiResolvedSessionChatFile;
+use crate::app::switch_requests::AgentShow;
 use crate::shared_settings::SharedFileOpenTarget;
 
 /// A local project's folder: the path it was registered with (what Code and the sidebar know it
@@ -172,12 +174,19 @@ fn plan_cli_open(
     plan
 }
 
+/// The project a shown file belongs to: its holding project, or the caller's own when a repository
+/// inside the caller's folder is not a project of its own.
+fn show_file_project_id<'a>(held: Option<&'a str>, caller: Option<&'a str>) -> Option<&'a str> {
+    held.or(caller)
+}
+
 impl GhostexGpuiApp {
     /// `openPaths`: every target resolved off the main thread, then opened where it belongs.
     pub(super) fn gx_store_open_cli_paths(
         &mut self,
         mode: OpenPathsMode,
         targets: Vec<OpenPathTarget>,
+        agent_show: Option<AgentShow>,
         cx: &mut gpui::Context<Self>,
     ) {
         let projects = self.gx_store_local_project_folders();
@@ -186,8 +195,30 @@ impl GhostexGpuiApp {
             let plan = background
                 .spawn(async move { plan_cli_open(mode, targets, projects) })
                 .await;
+            let keep_keyboard = agent_show.is_some();
             let _ = this.update_in(cx, |this, window, cx| {
-                this.perform_cli_open_plan(plan, window, cx);
+                let previous_press = this.agent_show_press;
+                let previous_stay = this.islands.keys_stay;
+                let in_flow = keep_keyboard && this.islands_on();
+                if keep_keyboard {
+                    this.agent_show_press = true;
+                    if in_flow {
+                        this.islands.keys_stay = true;
+                    }
+                }
+                this.perform_cli_open_plan(plan, agent_show, window, cx);
+                if keep_keyboard {
+                    this.agent_show_press = previous_press;
+                    if in_flow {
+                        let weak = cx.entity().downgrade();
+                        cx.defer(move |cx| {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.islands.keys_stay = previous_stay;
+                                cx.notify();
+                            });
+                        });
+                    }
+                }
             });
         })
         .detach();
@@ -215,16 +246,41 @@ impl GhostexGpuiApp {
     fn perform_cli_open_plan(
         &mut self,
         plan: CliOpenPlan,
+        agent_show: Option<AgentShow>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let CliOpenPlan { os_paths, file } = plan;
         let Some(file) = file else {
-            if !os_paths.is_empty() {
+            if agent_show.is_some() {
+                self.restore_show(agent_show, cx);
+            } else if !os_paths.is_empty() {
                 self.open_gpui_os_integration_paths(os_paths, window, cx);
             }
             return;
         };
+        let allowed = agent_show.as_ref().is_none_or(|show| {
+            file.route == CliFileRoute::FileOpening
+                && show_file_project_id(
+                    file.project
+                        .as_ref()
+                        .map(|project| project.project_id.as_str()),
+                    show.1.project_id.as_deref(),
+                )
+                .is_some_and(|project_id| {
+                    self.agent_show_allows_file(
+                        show,
+                        project_id,
+                        local_file_open_target(&file.file_path),
+                        window,
+                        cx,
+                    )
+                })
+        });
+        if !allowed {
+            self.restore_show(agent_show, cx);
+            return;
+        }
         // Flow goes to the project's strip itself, so the file needs no other way there.
         let flow = self.islands_on() && file.project.is_some();
         let os_paths = match flow && file.route == CliFileRoute::ProjectCode {
@@ -258,10 +314,12 @@ impl GhostexGpuiApp {
                                 json!(relative.to_string_lossy().replace('\\', "/")),
                             );
                             command.insert("rootPath".into(), json!(root.to_string_lossy()));
-                            self.open_quick_access_project_file(&command, window, cx);
+                            self.open_quick_access_project_file(&command, agent_show, window, cx);
+                        } else if agent_show.is_some() {
+                            self.restore_show(agent_show, cx);
                         }
                     }
-                    None => self.open_cli_file_in_active_project(&file, window, cx),
+                    None => self.open_cli_file_in_active_project(&file, agent_show, window, cx),
                 }
                 if !os_paths.is_empty() {
                     self.open_gpui_os_integration_paths(os_paths, window, cx);
@@ -381,12 +439,13 @@ impl GhostexGpuiApp {
     fn open_cli_file_in_active_project(
         &mut self,
         file: &CliFileOpen,
+        agent_show: Option<AgentShow>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.wants_strip_project() {
             return self.in_strip_project(|this| {
-                this.open_cli_file_in_active_project(file, window, cx);
+                this.open_cli_file_in_active_project(file, agent_show, window, cx);
             });
         }
         let project_id = self.gpui_daemon_sessions_active_project_id();
@@ -409,6 +468,7 @@ impl GhostexGpuiApp {
             file.target.column,
             None,
             None,
+            agent_show,
             window,
             cx,
         );
@@ -535,5 +595,11 @@ mod tests {
             &projects,
         );
         assert_eq!(found.map(|p| p.project_id.as_str()), Some("linked"));
+    }
+    #[test]
+    fn a_file_in_a_repository_that_is_not_a_project_falls_back_to_the_callers_project() {
+        assert_eq!(show_file_project_id(None, Some("P1")), Some("P1"));
+        assert_eq!(show_file_project_id(Some("B"), Some("P1")), Some("B"));
+        assert_eq!(show_file_project_id(None, None), None);
     }
 }

@@ -442,6 +442,44 @@ impl GhostexGpuiApp {
         }
     }
 
+    pub(crate) fn reveal_agent_browser_tab(
+        &mut self,
+        project_id: &str,
+        tab_id: BrowserTabId,
+        agent: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if self.islands_on() {
+            if self.agent_show_press
+                && !self.islands_auto_show_keeps_chat(
+                    project_id,
+                    TitlebarMode::Browser,
+                    Some((tab_id, agent)),
+                    window,
+                    cx,
+                )
+            {
+                return false;
+            }
+            return self.islands_reveal_agent_page(project_id, tab_id, agent, cx);
+        }
+        let Some(pane_id) = (self.browser_tabs_project_id.as_deref() == Some(project_id)
+            && self.browser_tabs.tab(tab_id).is_some())
+        .then(|| find_browser_leaf_id_for_tab(&self.browser_tabs.root, tab_id))
+        .flatten() else {
+            return false;
+        };
+        self.browser_tabs.select_tab_in_pane(pane_id, tab_id);
+        self.change_active_mode_with_pane_state(TitlebarMode::Browser, cx);
+        self.mark_project_editor_mode_awake(TitlebarMode::Browser, cx);
+        self.sync_active_browser_tab_to_surface(window, cx);
+        self.scroll_focused_browser_pane_active_tab();
+        self.persist_shell_layout_state();
+        cx.notify();
+        true
+    }
+
     /// `ghostex browser open` while this computer has no web runtime: the page's tab opens in the
     /// Browser behind its Install prompt, never in the system browser (`OpenBrowser` in
     /// gx_store/renderer_commands/perform.rs answers the caller that the runtime is not installed).

@@ -25,6 +25,7 @@ use crate::app::model::sidebar_bridge_messages::*;
 use crate::app::session_chat_context_menu::{
     GpuiSessionChatFileResolutionError, resolve_session_chat_file,
 };
+use crate::app::switch_requests::AgentShow;
 use crate::app::window::toast::*;
 use crate::prelude::*;
 use crate::shared_settings;
@@ -86,6 +87,7 @@ impl GhostexGpuiApp {
                     gx_session_id,
                     resolved.file_path,
                     external,
+                    None,
                     window,
                     cx,
                 ),
@@ -108,12 +110,14 @@ impl GhostexGpuiApp {
 
     /// A file of this computer, in a browser through this computer's gxserver. `session` is the
     /// gxserver session whose chat names a file outside the project.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_local_file_in_browser(
         &mut self,
         project_id: String,
         session: Option<String>,
         file_path: PathBuf,
         external: bool,
+        agent_show: Option<AgentShow>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -124,6 +128,7 @@ impl GhostexGpuiApp {
             path,
             &file_path,
             external,
+            agent_show,
             window,
             cx,
         );
@@ -157,6 +162,7 @@ impl GhostexGpuiApp {
             path.to_string(),
             &display,
             external,
+            None,
             window,
             cx,
         );
@@ -170,9 +176,11 @@ impl GhostexGpuiApp {
         path: String,
         display: &Path,
         external: bool,
+        agent_show: Option<AgentShow>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        let keep_keyboard = agent_show.is_some();
         let mut params = serde_json::json!({
             "action": "browserLink",
             "path": path,
@@ -224,6 +232,7 @@ impl GhostexGpuiApp {
                     this.remove_gpui_app_toast(GPUI_SESSION_CHAT_FILE_OPENING_TOAST_ID, cx);
                     let reason = browser_link_failure(&answer, remote.as_ref().map(|(key, _)| key));
                     this.report_session_chat_file_open_failure(&reason, cx);
+                    this.restore_show(agent_show, cx);
                     return;
                 };
                 match remote {
@@ -260,16 +269,37 @@ impl GhostexGpuiApp {
                                 this.report_session_chat_file_open_failure(&error, cx);
                             }
                         } else {
+                            if let Some(show) = &agent_show
+                                && !this.agent_show_allows_file(
+                                    show,
+                                    local_project_id.as_deref().unwrap_or_default(),
+                                    shared_settings::SharedFileOpenTarget::Browser,
+                                    window,
+                                    cx,
+                                )
+                            {
+                                this.restore_show(Some(show.clone()), cx);
+                                return;
+                            }
+                            let previous_press = this.agent_show_press;
+                            this.agent_show_press = keep_keyboard;
                             this.open_browser_url_from_renderer_command(
                                 GpuiSidebarOpenBrowserUrlMessage {
                                     url,
-                                    reuse: GpuiBrowserRendererOpenReuse::None,
+                                    // An agent's --show of the same file brings its tab to the
+                                    // front and loads it anew instead of adding a second one.
+                                    reuse: if keep_keyboard {
+                                        GpuiBrowserRendererOpenReuse::Exact
+                                    } else {
+                                        GpuiBrowserRendererOpenReuse::None
+                                    },
                                     from_quick_header: false,
                                     project_id: local_project_id,
                                 },
                                 window,
                                 cx,
                             );
+                            this.agent_show_press = previous_press;
                         }
                     }
                 }
